@@ -1,0 +1,199 @@
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
+import type { QuestionCard, SessionRecord } from "@aaroncx/protocol";
+import { createOpencodeBackend, type OpencodeBackendOptions } from "../../src/index.ts";
+import { type Answer, THIS_KIND, within } from "./codex.ts";
+import { type CodexMonad, monadWith } from "./codex-monad.ts";
+import { type FakeChat, type NextAnswer, startFakeChat } from "./fake-chat.ts";
+import { removeDir } from "./remove-dir.ts";
+
+/**
+ * The pinned opencode behind monad's gate, for tests: with a home folder of its own, one server on loopback in place of every
+ * model, a made-up key, and a proxy that lets nothing out. Everything between a person's message and the disk is what a monadd
+ * has. What the tests look at is the disk and the server, never what opencode says.
+ */
+
+/** opencode is not available on Windows by design (decision record 0021), so its tests do not run there. */
+export const NOT_HERE = process.platform === "win32";
+
+/** What a message led to. */
+export interface OpencodeTurn {
+  /** The cards of the questions that came, in their order. */
+  asked: QuestionCard[];
+  /** How the answer ended, or the sentence of its error. */
+  ended: string;
+  /** What monad told the person meanwhile. */
+  told: string[];
+  /** What the last call of a tool gave the model back. */
+  output: string;
+  /** The requests to a model that it needed. */
+  requests: FakeChat["requests"];
+}
+
+export interface OpencodeBench {
+  /** Everything of this bench is below it. */
+  root: string;
+  /** monad's own folder, and the person's home. */
+  state: string;
+  user: string;
+  repo: string;
+  model: FakeChat;
+  /** What opencode or a command wanted of any other computer. It got nothing. */
+  outside: string[];
+  env: Record<string, string | undefined>;
+  /** Writes a file by its path below the bench. */
+  put(path: string, text: string, mode?: number): string;
+  /** The text of a file below the bench, or undefined. */
+  read(path: string): string | undefined;
+  /** A monad over this bench, whose person is the test. */
+  monad(options?: OpencodeBackendOptions & { idleEndMs?: number; db?: string }): CodexMonad;
+  close(): Promise<void>;
+}
+
+/** The names of the made-up models: opencode gives another set of tools to one of the name gpt. */
+export const PLAIN = "fake/m1";
+export const PATCHES = "fake/gpt-6";
+
+const model = (name: string) => ({
+  name,
+  limit: { context: 200_000, output: 8_000 },
+  capabilities: { tools: true, input: ["text", "image"], output: ["text"], reasoning: { supported: true, effort: ["low", "high"] } },
+});
+
+/** A provider whose server is the bench's, by the name of a real one or of none. */
+export const providerAt = (url: string, models: string[] = ["m1", "gpt-6"]) => ({
+  name: "Fake",
+  package: "@opencode/ai/providers/openai-compatible",
+  settings: { baseURL: url, apiKey: "made-up" },
+  models: Object.fromEntries(models.map((name) => [name, model(name)])),
+});
+
+export function opencodeBench(): OpencodeBench {
+  // Under its real name: what opencode makes of another name has its own tests.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-opencode-")));
+  const [state, repo, user] = ["state", "work/repo", "user"].map((name) => join(root, name)) as [string, string, string];
+  for (const folder of [state, repo, user]) {
+    mkdirSync(folder, { recursive: true });
+  }
+  Bun.spawnSync(["git", "init", "-q", repo]);
+  const fake = startFakeChat();
+  const env = { ...process.env, HOME: user, ZDOTDIR: undefined, MONAD_HOME: state };
+  const outside: string[] = [];
+  // A proxy that lets nothing through: no program of a test reaches another computer.
+  const proxy = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      data(socket, data) {
+        outside.push(data.toString().split("\r\n")[0] ?? "");
+        socket.end();
+      },
+    },
+  });
+  const monads: CodexMonad[] = [];
+  return {
+    root,
+    state,
+    user,
+    repo,
+    model: fake,
+    outside,
+    env,
+    put(path, text, mode) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text, { mode });
+      return join(root, path);
+    },
+    read(path) {
+      try {
+        return readFileSync(join(root, path), "utf8");
+      } catch {
+        return undefined;
+      }
+    },
+    monad({ idleEndMs, db = `monad-${monads.length}.db`, ...options } = {}) {
+      const backend = createOpencodeBackend({
+        env,
+        passedOn: [THIS_KIND],
+        machine: [join(root, "machine")],
+        testProviders: { fake: providerAt(fake.url) },
+        testProxy: `http://127.0.0.1:${proxy.port}`,
+        stderr: "ignore",
+        ...options,
+      });
+      const monad = monadWith({ root, repo }, backend, { idleEndMs, db });
+      monads.push(monad);
+      return monad;
+    },
+    async close() {
+      await Promise.all(monads.map((monad) => monad.stop().catch(() => {})));
+      fake.stop();
+      proxy.stop(true);
+      await removeDir(root);
+    },
+  };
+}
+
+const CHOICE: Record<Answer, "allow_once" | "reject_once"> = { yes: "allow_once", no: "reject_once", always: "allow_once" };
+
+/** One session of a bench's, and the person in front of it. */
+export class OpencodeChat {
+  private constructor(
+    readonly bench: OpencodeBench,
+    readonly monad: CodexMonad,
+    readonly id: string,
+  ) {}
+
+  static async open(bench: OpencodeBench, record: Partial<SessionRecord> = {}, monad: CodexMonad = bench.monad()): Promise<OpencodeChat> {
+    // monad has no name for sessions with opencode yet, and this one gets no special treatment that opencode's would not.
+    return new OpencodeChat(bench, monad, await monad.open({ backend: "claude-acp", model: PLAIN, ...record }));
+  }
+
+  /** The same session in another monad, as after a restart. */
+  over(monad: CodexMonad): OpencodeChat {
+    return new OpencodeChat(this.bench, monad, this.id);
+  }
+
+  /**
+   * One message of the person's, which the model answers with `answers`. Each question gets `answer`, or what a function makes of
+   * it: that one can also change the disk while the question waits.
+   */
+  async turn(answers: NextAnswer[], answer: Answer | ((card: QuestionCard, params: RequestPermissionRequest) => Answer | Promise<Answer>) = "no", text = "go"): Promise<OpencodeTurn> {
+    const { bench, monad, id } = this;
+    bench.model.next.splice(0, Number.POSITIVE_INFINITY, ...answers);
+    const [requests, told] = [bench.model.requests.length, monad.told(id).length];
+    const asked: QuestionCard[] = [];
+    monad.send(id, text);
+    const waiting = () => monad.manager.questions().find(({ sessionId }) => sessionId === id);
+    await within("an answer", (async () => {
+      while (monad.manager.inTurn(id) || (!monad.manager.queue(id).held && monad.manager.queue(id).prompts.length > 0)) {
+        if (waiting() === undefined) {
+          await Bun.sleep(3);
+          continue;
+        }
+        const { card, params } = await monad.question(id);
+        asked.push(card);
+        const wanted = typeof answer === "function" ? await answer(card, params) : answer;
+        await monad.answer(id, CHOICE[wanted]);
+      }
+    })());
+    const said = monad.told(id).slice(told);
+    const made = bench.model.requests.slice(requests);
+    const output = made.at(-1)?.messages.findLast(({ role }) => role === "tool")?.content;
+    return {
+      asked,
+      ended: (said.findLast((each) => each.startsWith("turn_ended: ")) ?? said.at(-1) ?? "").replace(/^\w+: /, ""),
+      told: said.filter((each) => each.startsWith("error: ")).map((each) => each.slice("error: ".length)),
+      output: typeof output === "string" ? output : JSON.stringify(output ?? ""),
+      requests: made,
+    };
+  }
+}
+
+/** Every file below a folder with its text, to see that nothing changed. */
+export function everyFile(folder: string): Record<string, string> {
+  const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((each) => each.isFile());
+  return Object.fromEntries(files.map((each) => [join(each.parentPath, each.name), readFileSync(join(each.parentPath, each.name), "latin1")]).toSorted());
+}

@@ -23,6 +23,14 @@
     "ai": "^7.1.5",
     "zod": "^4"
   },
+  "optionalDependencies": {
+    "@opencode/cli-darwin-arm64": "2.6.7",
+    "@opencode/cli-darwin-x64": "2.6.7",
+    "@opencode/cli-linux-arm64": "2.6.7",
+    "@opencode/cli-linux-x64": "2.6.7",
+    "@opencode/cli-windows-arm64": "2.6.7",
+    "@opencode/cli-windows-x64": "2.6.7"
+  },
   "devDependencies": {
     "@aaroncx/checks": "workspace:*"
   }

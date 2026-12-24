@@ -208,6 +208,8 @@ export interface AcpClientBackendOptions {
   command: string[];
   /** Working directory for the child process and for session/new. */
   cwd: string;
+  /** Where the child process starts, for one that reads settings there and has the session's folder from session/new alone. */
+  startIn?: string;
   /** monad's session id; every outbound event is rewritten to carry it. */
   monadSessionId: SessionId;
   /** Engine callbacks: verbatim update append, permission policy, restore. */
@@ -250,10 +252,10 @@ const HOW_LONG_TO_WAIT_FOR_EXIT_MS = 3000;
 type VendorProcess = Subprocess<"pipe", "pipe", "inherit" | "ignore">;
 
 function spawnVendor(
-  options: Pick<AcpClientBackendOptions, "command" | "cwd" | "env" | "stderr"> & { detached?: boolean },
+  options: Pick<AcpClientBackendOptions, "command" | "cwd" | "startIn" | "env" | "stderr"> & { detached?: boolean },
 ): VendorProcess {
   return Bun.spawn(options.command, {
-    cwd: options.cwd,
+    cwd: options.startIn ?? options.cwd,
     env: options.env,
     stdin: "pipe",
     stdout: "pipe",
@@ -446,6 +448,10 @@ export class AcpClientBackend implements SessionBackend {
     return this.exited.signal.aborted;
   }
 
+  get pid(): number {
+    return this.proc.pid;
+  }
+
   /** The vendor's initialize response, verbatim. */
   get initializeResponse(): InitializeResponse {
     return this.init;
@@ -464,11 +470,11 @@ export class AcpClientBackend implements SessionBackend {
    * Creates a fresh vendor session in cwd and records its id through
    * hooks.setAgentSessionId for restore-on-restart. `mcpServers` becomes
    * part of the vendor's session fingerprint (decision record 0006 fact 3),
-   * so the restore path must pass the identical array.
+   * so the restore path must pass the identical array. `cwd` is another folder than the session's, for a trial before it.
    */
-  async newSession(mcpServers: McpServer[] = []): Promise<string> {
+  async newSession(mcpServers: McpServer[] = [], cwd: string = this.options.cwd): Promise<string> {
     const response = await this.connection.agent.request(methods.agent.session.new, {
-      cwd: this.options.cwd,
+      cwd,
       mcpServers,
       _meta: this.options.sessionMeta,
     });
@@ -477,6 +483,12 @@ export class AcpClientBackend implements SessionBackend {
     this.configOptions = response.configOptions ?? undefined;
     this.options.hooks.setAgentSessionId(response.sessionId);
     return response.sessionId;
+  }
+
+  /** Has the vendor forget its session, for one that was only a trial. */
+  async deleteSession(): Promise<void> {
+    await this.connection.agent.request(methods.agent.session.delete, { sessionId: this.requireVendorSessionId() });
+    this.vendorSessionId = undefined;
   }
 
   /**

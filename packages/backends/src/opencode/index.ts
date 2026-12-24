@@ -1,0 +1,5 @@
+// The pinned opencode with monad's gate in place of its shell (decision record 0021).
+export { createOpencodeBackend, type OpencodeBackendOptions } from "./backend.ts";
+export { OPENCODE_GATE_ENV, runOpencodeGate } from "./gate.ts";
+export { OPENCODE_PROVIDERS, opencodeHome } from "./home.ts";
+export { OPENCODE_PASSED_ON, OPENCODE_VERSION, opencodeUnavailable, resolveOpencode } from "./program.ts";
