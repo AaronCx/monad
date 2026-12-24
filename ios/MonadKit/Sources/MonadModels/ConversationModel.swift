@@ -752,8 +752,8 @@ public final class ConversationModel: Identifiable {
         guard let queue = try? await machine.client.queue(in: session, signatures: false) else { return noAnswer }
         if queue.prompts.contains(where: { [id, LostMessage.id(insteadOf: row)].contains($0.id) }) { return "This message waits on \(machine.name) already." }
         var log = MessageLog(), before: Int64?
-        // A page can begin within a long turn, and then the message of that turn is on the one before.
-        while before ?? .max > row {
+        // A page can begin within a long turn, and then the message of that turn is on the one before. One that came later is enough.
+        while log.newest <= row, before ?? .max > row {
             guard let page = try? await machine.client.events(of: session, before: before) else { return noAnswer }
             log.take(page)
             if page.isFirst { break }

@@ -493,6 +493,20 @@ import Testing
         await stage.end()
     }
 
+    /// Much was said since, and the newest page is enough to know that. The rest would only be read for nothing.
+    @Test func itLooksNoFurtherBackThanItHasTo() async throws {
+        let stage = try await Stage()
+        try await stage.lose()
+        try await stage.offersIt()
+        await stage.host.withhold("event")
+        for number in 0..<900 { await stage.host.add(.prompt, ["prompt": [["type": "text", "text": .string("\(number)")]]], to: stage.session) }
+        let before = await stage.count("GET /sessions/SESSION/events")
+        await stage.phone.talk.sendAnew(stage.phone.last)
+        #expect(stage.phone.talk.problem == Self.another && stage.phone.talk.outbox.isEmpty)
+        #expect(await stage.count("GET /sessions/SESSION/events") == before + 1)
+        await stage.end()
+    }
+
     /// While the phone looks, the person writes something else.
     @Test func whatIsSentWhileItLooksIsAfterIt() async throws {
         let stage = try await Stage()
