@@ -296,8 +296,9 @@ also the size that a session reports to its clients. Calls of tools have their a
 the name and the id of the call, and calls that a model made at once stand one by one as for any server of the owner's. What
 a model thought is shown and does not go back.
 
-**The look before a turn,** where the entry has no key (a word such as `ollama` is none). Each question has 5
-seconds and may bring 1 MiB. Nothing of the chat is in them, no redirect is followed, and a stop ends them.
+**The look before a turn, and before every further request of it.** Each question has 5
+seconds and may bring 1 MiB. Nothing of the chat is in them, no redirect is followed, and a stop ends them. Until 2026-12-24 only the turn had one. The next
+step and a second try then went to whatever had the port by that time (record 0017, "Other model servers").
 
 1. `GET /api/version`. Before 0.12.6 an Ollama does not know `truncate` for a chat, and would cut without a word.
 2. `POST /api/show` with the model's name, for who runs the model, what it can do and what it holds. **A chat goes out only after an
@@ -337,9 +338,10 @@ that company has other prices. Three things say so of one:
 - `remote_host` in a line of the chat's own answer, if the model became another one after the look. That company has the one
   request then. The turn ends, no call in the answer is run, and it gets no more.
 
-An Ollama behind a key is not looked at, because the gateway before it may let the chat alone through. There nobody checks
+An Ollama behind a key is looked at with that key, since 2026-12-24. The gateway before it may let the chat alone through: where it answers
+these questions with an error or with nothing, the chat goes out as before, once with each message and without further questions. There nobody checks
 the version, the size is that of the file, and a model without the tag that such a one passes on is not noticed. The same holds
-behind `openai-compatible`.
+behind `openai-compatible`, which is never looked at.
 
 **How an answer is read.** An answer is asked for as it is, not compressed: Bun unpacks one as a whole before anybody can count it, and
 405 bytes became more than a gigabyte. One that comes compressed all the same is no answer of Ollama's. The answer to a chat is
@@ -675,7 +677,7 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   A computer that is asleep neither takes a connection nor refuses one, and a request would wait for that as long as for a
   slow model. After 5 seconds the turn ends with the sentence for no answer. One that refuses the connection is asked as
   before, with the two further tries, and so is one whose network says at once that nobody is there: Bun gives both the
-  same code. A server on this computer needs no such test, only those questions, one with a key gets none, and none is made where a proxy gets
+  same code. A server on this computer needs no such test, only those questions, one with a key gets it only where it is known to be one of the four, and none is made where a proxy gets
   the request, because the way past it can be shut. `ollama` has a look of its own ("Ollama"). Test: `silent-server.test.ts`.
 - Steps: 100 per turn by default (`loop.maxSteps`, `--max-steps`). The calls of the last step still
   run.

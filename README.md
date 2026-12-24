@@ -432,8 +432,10 @@ paid by use, and what the others lack. Models get text only: a picture in a mess
 | [vLLM](https://docs.vllm.ai) | `vllm serve <model> --enable-auto-tool-choice --tool-call-parser <parser>`; vLLM's pages name the parser for each model | `vllm` |
 
 monad looks at the port that each has by itself, asks whoever is there only what it is and which models it has, and leaves any other program alone.
-A model that LM Studio has not loaded is loaded when a chat goes to it, which can take a minute. A chat that is too long for a model
-is made shorter by monad where that is possible, or ends with a sentence that says so. None of these cuts it in silence: where an old llama.cpp would, monad does not use it.
+A model that LM Studio has not loaded is loaded when a chat goes to it, which can take a minute. It keeps one such model at a time, so when two of your chats need two of
+them, the second one waits until the answer of the first is there. A chat that is too long for a model
+is made shorter by monad where that is possible, or ends with a sentence that says so. LM Studio itself would leave out the middle of such a chat without telling
+anybody, so monad finds out before each request that all of it fits. An old llama.cpp would leave out the beginning, and monad does not use it.
 
 **Yours is not in the list?** `monad harness` says why, where monad knows the program. Is it on another port, on another computer, behind a key, or another program? Then
 give it a name and its address, and monad finds out the rest or asks you:
@@ -443,23 +445,24 @@ monad model add studio --url http://127.0.0.1:5000
 ```
 
 That works with every server that speaks OpenAI's interface (`/v1/chat/completions`). Of a program that is not in the table monad does not know how much text a
-model holds: write it as `contextWindow` beside the model, as in the file above.
+model holds: write it as `contextWindow` beside the model, as in the file above. The same is so behind a gateway with a key that answers chats and nothing else. A model that you write
+into the file yourself needs the name that its server has for it: monad does not send a chat to LM Studio under any other, because that would answer with whatever model is loaded.
 
 **"Only talks. It cannot read files or run commands."** Some models never learned to use tools. You can choose one and chat with it, but it sees only what is
 written in the chat: it cannot open your files, change them or run anything. When you change to it in the middle of a chat it
 gets the words that were said, and a note where another model used tools. Change back to a model with tools and that one has everything again. A
 session in fix or review mode has to work on files and does not take such a model. A llama.cpp that serves a whole folder of models knows this about a
-model only after it was loaded once.
+model only after it was loaded once. `monad exec` with such a model says so beside the answer.
 
 **Ollama** has to be 0.12.6 or later, and nothing has to be set in it. monad asks for the size of text that a chat needs with
 every request: 32,768 tokens, or the model's `contextWindow` in `providers.json`, and never more than the model holds. A larger
 size needs more memory. When a chat gets too long the turn says so, and nothing is left out in silence. After a stop Ollama still
 reads the text of that turn to its end, which can take a minute or more for a long chat, and the next message waits for it. For an Ollama on
 another computer, give it a name and its address: `monad model add pc --url http://my-pc:11434`. An entry of any
-name but `openai-compatible` is asked before each turn which of the four programs it is, and gets the same. Models that Ollama only passes on to its
+name but `openai-compatible` is asked which of the four programs it is, also behind a key, and gets the same. Models that Ollama only passes on to its
 own company (their tag is `cloud`) get no chat: you agreed to your server, and not to that company.
 
-None of these four can prove who it is. monad tells them from other programs by what they say, and a program on this computer that wants to be taken for one, and
+None of these four can prove who it is. monad tells them from other programs by what they say, asks again before every request, and gives a chat to nobody who does not say it. A program on this computer that wants to be taken for one, and
 takes its port while it is not running, gets the next message of a chat that is on it. Before you choose one of its models it is only asked for its lists.
 
 A server that is off, asleep on another computer, or too busy to answer ends the turn after a few seconds with a sentence that says so. The

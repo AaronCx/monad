@@ -58,10 +58,11 @@ no request.
 
 | Command | Result |
 |---|---|
-| `bun run lint` | ok, 517 files |
+| `bun run lint` | ok, 521 files |
 | `bun run typecheck -- --force` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | ok, 245 of 245 files, 5,216 passed, 0 failed, 18 skipped |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | ok, 247 of 247 files, 5,256 passed, 0 failed, 18 skipped |
 | 42 changes, each taking one rule out of the finding, the size, the load, the list or the models that only talk | 33 caught at first. For the other nine a test was added, and catches them |
+| 63 more, for what two readers found in all of that | 55 caught at first. For the other eight a test was added, and catches them |
 | the real programs, with monad's own loop: llama.cpp b13368 with one model and as a router, LM Studio (llmster 0.1.6-1), vLLM 0.35.0 | a turn with a tool, a chat taken over and given back, one that is too long, a stop, a server that ends in the middle: all as record 0017 says |
 | Windows and Linux | not run |
 
@@ -73,6 +74,10 @@ no request.
 - **The true size.** The loop goes by what the server says of the model as it is loaded. A model that LM Studio or a router has not loaded is
   loaded right before the chat, in LM Studio with a size that is enough for a session.
 - **No cut without a word.** A llama.cpp that is known to leave the beginning of a chat out gets none, and one that may drop it in the middle of an answer is told not to.
+  LM Studio leaves out the middle of a chat of several messages, so monad finds out before each request to it that all of it fits (`lm-studio.ts`).
+- **Who answers is asked right before every request with a chat in it,** each step and each second try, at an Ollama too. A program that takes the port in the middle of a turn gets nothing.
+- **Two chats that need two models of one LM Studio** wait for each other, because it keeps one model at a time that a chat brought in.
+- **A server behind a key** is looked at before a turn as well, with that key, and gets the same. A gateway that answers chats alone gets them as before.
 - **An answer of another model than the chat's** ends the turn: LM Studio takes whatever is loaded for a name that it does not have.
 - **Models that only talk** are in the list with `Only talks. It cannot read files or run commands.` in the field for a description, an Ollama's too.
 - **`monad model add`** says which program it found, and sends whoever has one on this computer to the name that it has already.
@@ -88,6 +93,8 @@ no request.
 
 - **Whoever has the port gets the chat** (record 0017, "What remains") holds for these as for Ollama: a program that wants to be taken for one can be.
 - A router's model has no mark until it was loaded once. A vLLM says nothing of tools in its list, and the first message then says how to start it.
+- Behind a gateway that answers chats and nothing else, and under `openai-compatible`, nobody knows how much a model holds but the file.
+- Chats of two processes, such as monadd and `monad exec`, do not wait for each other at one LM Studio. The one whose model is taken away ends with a sentence.
 - LM Studio with windows, with its token and with models on another computer (LM Link), a vLLM with a graphics card, and all three on Windows or on another computer were not tried.
 - Any other server is one with a name and an address, as before.
 - The app has no screen for the change of the model yet.
