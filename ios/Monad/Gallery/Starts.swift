@@ -22,6 +22,32 @@ enum Offered {
         entry("codex-acp", "Codex", ["id": "codex", "name": "Codex"], state, models, hint)
     }
 
+    private static func model(_ id: String, _ name: String, _ sentence: String, _ efforts: [JSONValue] = []) -> JSONValue {
+        ["id": .string(id), "name": .string(name), "description": .string(sentence), "efforts": .array(efforts)]
+    }
+    static let byUse = "You pay by use, with the key on the computer."
+    static func routed(_ price: String = byUse) -> JSONValue {
+        model("openrouter/qwen/qwen4-max", "Qwen4 Max (OpenRouter)", "OpenRouter gets this whole chat and passes it on to whoever runs the model. \(price)")
+    }
+    /// Of four that somebody is signed in with, and each says who gets a chat.
+    static func manyOfOpencode(_ other: JSONValue = routed()) -> [JSONValue] {
+        func id(_ name: String) -> String { name.lowercased().replacing(" ", with: "-") }
+        let efforts: [JSONValue] = ["low", "medium", "high", "xhigh", "max", "default"]
+        let anthropic = ["Opus 5.6", "Opus 5.5", "Sonnet 5.6", "Haiku 5"].map {
+            model("anthropic/claude-\(id($0))", "Claude \($0) (Anthropic)", "Anthropic gets this whole chat. \(byUse)", efforts)
+        }
+        let openai = ["6.2 Sol", "6.2 Luna", "5.5"].map {
+            model("openai/gpt-\(id($0))", "GPT-\($0) (ChatGPT)", "OpenAI gets this whole chat. It counts toward your ChatGPT plan.", efforts)
+        }
+        let passedOn = "GitHub gets this whole chat and passes it on to whoever runs the model. It counts toward your Copilot plan."
+        let copilot = ["Haiku 4.5", "Sonnet 5.6"].map { model("github-copilot/claude-\(id($0))", "Claude \($0) (GitHub Copilot)", passedOn) }
+        return anthropic + openai + [other] + copilot
+    }
+
+    static func opencode(_ state: String = "ready", models: [JSONValue]? = manyOfOpencode(), hint: String? = nil) -> JSONValue {
+        entry("opencode-acp", "opencode", ["id": "opencode", "name": "opencode"], state, models, hint)
+    }
+
     static func qwen(_ state: String = "ready", hint: String? = nil) -> JSONValue {
         entry("native:openai-compatible/qwen", "Qwen3.8 27B", monad, state, [["id": "qwen", "name": "Qwen3.8 27B"]], hint)
     }
@@ -64,6 +90,12 @@ enum StartStep: String, CaseIterable {
     case codexOff = "39-new-session-codex-off"
     /// The first of the computer is off, and what is left is for the person to choose.
     case choose = "40-new-session-choose"
+    /// After a tap on it. Its models say who gets the chat, so none of them is marked.
+    case opencode = "40-new-session-opencode"
+    /// The person took one, and its sentence stands above the place.
+    case opencodeChosen = "40-new-session-opencode-chosen"
+    /// The computer says another sentence of it since.
+    case opencodeChanged = "40-new-session-opencode-changed"
     case noneWorks = "40-new-session-none-works"
     /// It names no harness and gives no reason.
     case noneWorksOlder = "40-new-session-none-works-older"
@@ -91,6 +123,7 @@ enum StartStep: String, CaseIterable {
             ]
         case .choose:
             [Offered.claude("not_signed_in", models: nil, hint: "Claude Code is not signed in. On the computer run: monad harness"), Offered.codex(), Offered.noModel]
+        case .opencode, .opencodeChosen, .opencodeChanged: [Offered.claude(), Offered.codex(), Offered.opencode(), Offered.noModel]
         case .noneWorks: [Offered.claude("not_installed", models: nil, hint: "Claude Code is not set up for monad. On the computer run: monad harness"), Offered.unreadable]
         case .noneWorksOlder: [Offered.claude("not_signed_in", models: nil)]
         case .unfolded: [Offered.claude(), Offered.qwen()]
@@ -122,9 +155,19 @@ enum StartStep: String, CaseIterable {
             new.effort = "max"
             new.model = new.models.first { $0.name == "Sonnet 5.5" }
         case .codex, .codexOff: new.choose(harness: "codex")
+        case .opencode: new.choose(harness: "opencode")
+        case .opencodeChosen, .opencodeChanged:
+            new.choose(harness: "opencode")
+            new.model = new.models.first { $0.name == "Qwen4 Max (OpenRouter)" }
+            if self == .opencodeChanged {
+                await demo.studio.set(backends: [Offered.claude(), Offered.opencode(models: Offered.manyOfOpencode(Offered.routed("It has no price there now.")))])
+                await demo.app.machines.first?.refresh()
+            }
         case .choose, .noneWorks, .noneWorksOlder, .cannotConfirm, .unfolded, .providers: break
         }
         guard isReached(new) else { throw Gallery.NotReached(name: rawValue) }
+        // With the page of all its models.
+        if new.harness == "opencode" { return Gallery.Stage(view: AnyView(NewSessionSheet(new: new) { _ in })) }
         return Gallery.Stage(view: AnyView(NavigationStack { NewSessionScreen(new: new) { _ in } }))
     }
 
@@ -134,6 +177,9 @@ enum StartStep: String, CaseIterable {
         case .whyNot, .large: new.harness == "claude-code" && new.explained == "monad" && new.canStart
         case .codex: new.harness == "codex" && new.canStart
         case .codexOff: new.harness == "claude-code" && new.explained == "codex" && new.canStart
+        case .opencode: new.isModelMissing && new.allModels != nil && !new.canStart
+        case .opencodeChosen: new.canStart && new.modelLine != nil && new.changeNotice == nil
+        case .opencodeChanged: new.canStart && new.changeNotice != nil
         case .choose: new.harness == nil && !new.shown.noneWorks && !new.canStart
         case .noneWorks: new.shown.noneWorks && new.model == nil
         case .noneWorksOlder: new.shown.noneWorks && !new.shown.showsHarnesses

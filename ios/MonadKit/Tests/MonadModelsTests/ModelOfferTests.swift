@@ -30,6 +30,18 @@ enum Entry {
     }
     static let codexIsOff = codex("not_signed_in", nil, hint: "Codex is not signed in. On the computer run: monad harness login codex")
 
+    static let plan = "OpenAI gets this whole chat. It counts toward your ChatGPT plan."
+    static let byUse = "Anthropic gets this whole chat. You pay by use, with the key on the computer."
+    /// An agent of which the model says who gets the chat. `id`: that of the harness, too.
+    static func opencode(_ state: String = "ready", _ models: [JSONValue]? = [opus, gpt()], hint: JSONValue? = nil, id: String = "opencode") -> JSONValue {
+        entry("\(id)-acp", id, state, ["id": .string(id), "name": .string(id)], ["models": models.map(JSONValue.array), "hint": hint])
+    }
+    static let opus = model("anthropic/claude-opus-5-6", "Claude Opus 5.6 (Anthropic)", ["low", "high"], description: .string(byUse))
+    static func gpt(_ sentence: String? = plan) -> JSONValue {
+        model("openai/gpt-6.2-sol", "GPT-6.2 Sol (ChatGPT)", ["low", "high"], description: sentence.map(JSONValue.string))
+    }
+    static let opencodeIsOff = opencode("not_signed_in", nil, hint: "opencode has no provider. On the computer run: monad harness login opencode")
+
     static func loop(_ model: String, _ state: String = "ready", provider: String = "openai-compatible", hint: JSONValue? = nil) -> JSONValue {
         entry("native:\(provider)/\(model)", model, state, ["id": "monad", "name": "monad"], ["models": [Entry.model(model, model)], "hint": hint])
     }

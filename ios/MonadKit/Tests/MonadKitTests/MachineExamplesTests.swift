@@ -210,6 +210,19 @@ import Testing
         #expect(try Self.read(backends: [entry]).backends?.first?.canBeChosen == isOne)
     }
 
+    /// Only there an id begins with who has the model. Which agent it is counts for nothing, so one that comes later is known by it too.
+    @Test func whereTheModelDecides() throws {
+        let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
+        let entries = try examples.flatMap { try Self.read($0.answer).backends ?? [] }.filter { $0.models?.isEmpty == false }
+        #expect(Set(entries.filter { MachineInfo.Backend.modelDecides($0.id, $0.models ?? []) }.map(\.id)) == ["opencode-acp"])
+        #expect(entries.filter { $0.id == "opencode-acp" }.allSatisfy { MachineInfo.Backend.modelDecides($0.id, $0.models ?? []) })
+        let plain = ModelChoice(id: "opus", name: "Opus"), named = ModelChoice(id: "anthropic/opus", name: "Opus")
+        #expect(MachineInfo.Backend.modelDecides("newcomer-acp", [plain, named]))
+        #expect(!MachineInfo.Backend.modelDecides("newcomer-acp", [plain]) && !MachineInfo.Backend.modelDecides("newcomer-acp", []))
+        // The entry says it there, and a slash is part of a name.
+        #expect(!MachineInfo.Backend.modelDecides("native:openrouter/qwen/qwen4", [ModelChoice(id: "qwen/qwen4", name: "qwen4")]))
+    }
+
     /// The name of a company does not say that it is the company: its requests can go to another server.
     @Test func whoGetsAChatOnEachModel() throws {
         let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples

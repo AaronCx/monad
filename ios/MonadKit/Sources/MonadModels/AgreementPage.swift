@@ -28,6 +28,12 @@ public struct AgreementPage: Identifiable, Equatable, Sendable {
     /// The model as the computer had it when the page opened. Nothing that comes later changes it under the eyes of the person: the computer
     /// compares what is signed with what holds by then.
     public let entry: MachineInfo.Backend
+    /// The same, where the model says who gets the chat and not the entry.
+    let model: ModelItem?
+    /// Which model.
+    public let title: String
+    /// Who gets the chat, in whole. Nothing of the app stands beside it.
+    public let sentence: String
     /// Above the sentence: what became of the last tap, or why there has to be another one.
     public private(set) var note: String?
     /// The tap is under way, and there is no way back until its answer is there.
@@ -37,13 +43,16 @@ public struct AgreementPage: Identifiable, Equatable, Sendable {
     /// What of the sentence was on screen.
     private(set) var reading = Reading()
 
-    public var title: String { Exact.shown(entry.name) }
-    /// Who gets the chat, in whole. Nothing of the app stands beside it.
-    public var sentence: String { Exact.shown(entry.provider?.ask ?? "") }
     /// All of the sentence was on screen since something covered it or moved its lines.
     public var isRead: Bool { reading.isComplete }
 
-    init(_ entry: MachineInfo.Backend, note: String? = nil) { (self.entry, self.note) = (entry, note) }
+    init(_ entry: MachineInfo.Backend, note: String? = nil) {
+        (self.entry, model, title, sentence, self.note) = (entry, nil, Exact.shown(entry.name), Exact.shown(entry.provider?.ask ?? ""), note)
+    }
+
+    init(_ model: ModelItem, of entry: MachineInfo.Backend, on machine: String, note: String? = nil) {
+        (self.entry, self.model, title, sentence, self.note) = (entry, model, Exact.shown(model.name), ModelWords.whoGetsIt(model, machine), note)
+    }
 
     fileprivate mutating func saw(_ reading: Reading) { (self.reading, canSign) = (reading, false) }
 

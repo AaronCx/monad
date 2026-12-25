@@ -136,6 +136,13 @@ you can try again there. For Claude Code, for Codex and on a `monadd` without `p
 There is no page then, and the sheet says only that the computer chooses the endpoint and that a remote provider can get the messages.
 The name of a model alone, also one with `native:`, says nothing about where it runs.
 
+On an agent such as opencode the model decides **who gets the chat**, so the app marks none by itself. After a
+tap on that agent the sheet asks you to choose one, and until then nothing can start. What the computer says of
+your model stands right above the place and **Start**, and the question for your finger has its name. Where there
+is no room for all of those words, or where the computer says something else since your tap, the button is
+**Next** and opens the page with them. Here too the phone reads them once more before it asks for your finger.
+When you come back to that agent, your model is marked again, as long as the computer still says the same of it.
+
 **In a conversation** the model stands below the message field, with the effort if it is not **Default**. It is
 what the next message runs on. Tap it to choose another one. The harness is the title of that sheet and stays as
 it is for the whole session. A choice counts from the next message on, also while a turn runs. The sheet stays
@@ -150,7 +157,7 @@ agreement first, the same page as before a start says who gets the whole chat. *
 when all of it was on screen, and asks for a face or a finger. **Not now** leaves everything as it was. The page
 cannot be pulled away, and it is there again after you folded the phone. The conversation keeps the sentence that
 was agreed to. Where the model is paid by use, **, paid** stands behind its name below the message field. A chat
-on Claude Code has only the models of that.
+on any other harness has only models of that.
 
 On an older computer and while the computer is away, the model is only text. Each change is a row in the
 conversation with who made it, also when that was on another device. The harness and the provider are also in the
