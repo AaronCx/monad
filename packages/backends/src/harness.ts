@@ -8,6 +8,8 @@ export interface Harness {
   /** What a phone knows it by. It stays when the program gets another name. */
   id: string;
   name: string;
+  /** MachineBackendSchema.readsUnasked: whether its model reads files in the session's folder without a question. */
+  readsUnasked: boolean;
 }
 
 type Env = Record<string, string | undefined>;
@@ -62,7 +64,8 @@ export const HARNESSES = {
   "claude-acp": CLAUDE_HARNESS,
   "codex-acp": CODEX_HARNESS,
   "opencode-acp": OPENCODE_HARNESS,
-  native: { id: "monad", name: "monad" },
+  // The policy answers for a read that is surely inside the folder (engine/policy.ts).
+  native: { id: "monad", name: "monad", readsUnasked: true },
 } satisfies Record<BackendSpec["kind"], Harness>;
 
 /** How a harness stands now. */

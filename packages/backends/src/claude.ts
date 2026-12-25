@@ -1148,6 +1148,8 @@ export function claudeCanDecide(
 export const CLAUDE_HARNESS: AcpHarness = {
   id: "claude-code",
   name: "Claude Code",
+  // It asks about no read in its working directory.
+  readsUnasked: true,
   version: CLAUDE_CODE_VERSION,
   commandEnv: BACKEND_CMD_ENV,
   command: resolveBackendCommand,

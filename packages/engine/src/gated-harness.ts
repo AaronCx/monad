@@ -18,6 +18,12 @@ export function onlyTalks(backend: string): string | undefined {
   return name && `${name} is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp.`;
 }
 
+/**
+ * The modes in which a phone can start a session with this backend: the machine's list names them, and a start in any other is refused
+ * (mode_refused). A fix needs a copy of a registered folder besides.
+ */
+export const modesToStart = (backend: string): SessionMode[] => (onlyTalks(backend) === undefined ? ["interactive", "fix"] : ["interactive"]);
+
 const isOpencode = (backend: string): boolean => parseBackendId(backend)?.kind === "opencode-acp";
 
 export const NEEDS_MODEL = "opencode takes no model by itself. Pick one for this chat.";

@@ -15,7 +15,7 @@ import {
   type ServerLook,
   wholeName,
 } from "@aaroncx/backends/native";
-import type { Receiver } from "@aaroncx/engine";
+import { modesToStart, type Receiver } from "@aaroncx/engine";
 import { type HarnessEntry, type MachineBackend, type ModelProvider, NATIVE_PROVIDERS, parseBackendId } from "@aaroncx/protocol";
 import { SharedReadings } from "./shared-readings.ts";
 
@@ -83,8 +83,8 @@ const isGatedKind = (id: string): id is GatedKind => Object.hasOwn(GATED, id);
 
 /** The entry of such a one, in the states that a list has: one that monad does not start here is as good as not set up. */
 function gatedEntry(kind: GatedKind, look: GatedLook): ListedHarness {
-  const { id, name } = HARNESSES[kind];
-  return { id: kind, name, harness: { id, name }, ...look, state: look.state === "not_available" ? "not_installed" : look.state };
+  const { id, name, readsUnasked } = HARNESSES[kind];
+  return { id: kind, name, harness: { id, name }, modes: modesToStart(kind), readsUnasked, ...look, state: look.state === "not_available" ? "not_installed" : look.state };
 }
 
 const gatedEntries = (looks: Partial<Record<GatedKind, GatedLook>>): ListedHarness[] =>
@@ -104,15 +104,16 @@ export function harnessList(
   seen: (server: ProviderPlace) => HarnessLook = () => ({ state: "unknown" }),
   gated: Partial<Record<GatedKind, GatedLook>> = {},
 ): ListedHarness[] {
-  const { id, name } = HARNESSES["claude-acp"];
-  const loop: MachineBackend["harness"] = { ...HARNESSES.native };
+  const { id, name, readsUnasked } = HARNESSES["claude-acp"];
+  const loop: MachineBackend["harness"] = { id: HARNESSES.native.id, name: HARNESSES.native.name };
   const places = new Map((native.providers ?? []).map((place) => [place.id, place]));
   const provider = (name: string) => {
     const place = places.get(name);
     return place && { provider: providerOf(place, computer) };
   };
   const asked = new Map((native.servers ?? []).map(({ provider, look }) => [provider, look]));
-  const list: ListedHarness[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }, ...gatedEntries(gated)];
+  const first: ListedHarness = { id: "claude-acp", name: "Claude", harness: { id, name }, modes: modesToStart("claude-acp"), readsUnasked, ...claude };
+  const list: ListedHarness[] = [first, ...gatedEntries(gated)];
   for (const { id, model, holdsLittle, onlyTalks } of native.models) {
     const place = places.get(providerName(id));
     const look = !place
@@ -127,7 +128,9 @@ export function harnessList(
     const marks = [...(onlyTalks ? [ONLY_TALKS] : []), ...(holdsLittle ? ["Holds little text. Good for short tasks."] : [])];
     const name = nameOf(model); // The file can name a model by its path.
     const models = [{ id: model, name, ...(marks.length > 0 ? { description: marks.join(" ") } : {}) }];
-    list.push({ id, name, harness: loop, ...provider(providerName(id)), models, ...look });
+    // The loop gives one that only talks no tools, so it reads nothing.
+    const holds = { modes: modesToStart(id), readsUnasked: HARNESSES.native.readsUnasked && !onlyTalks };
+    list.push({ id, name, harness: loop, ...provider(providerName(id)), models, ...holds, ...look });
   }
   // No session can name the ids from here on, so a start on one is refused like one on a backend that does not exist.
   for (const { provider: name, wrong } of native.unready ?? []) {

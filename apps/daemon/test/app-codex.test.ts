@@ -43,7 +43,7 @@ const setup = (before: GatedLook | undefined = READY) =>
 test("the machine's list has it right after Claude, with its models, and only that everything asks", async () => {
   const { phone, seen } = await setup();
   const list = async () => MachineResponseSchema.parse((await phone.machine()).json).backends?.map(({ permissions: _permissions, ...entry }) => entry);
-  const entry = { id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" } };
+  const entry = { id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, modes: ["interactive" as const], readsUnasked: false };
   expect((await list())?.map(({ id }) => id)).toEqual(["claude-acp", "codex-acp", LOCAL]);
   expect((await list())?.[1]).toEqual({ ...entry, state: "ready", version: "1", models: MODELS });
   const { permissions } = MachineResponseSchema.parse((await phone.machine()).json).backends?.[1] ?? {};
@@ -115,6 +115,20 @@ test("a start goes where one with Claude goes, and is trusted as far: a project,
   await waitFor(() => s.got.some((turn) => turn.model === "gpt-b"), "the first message");
   expect(s.got.at(-1)).toEqual({ backend: "codex-acp", model: "gpt-b", effort: "low", text: "Look at the build" });
   expect(s.store.get(id)?.backend).toBe("codex-acp");
+});
+
+test("a start goes in exactly the modes that the list names, for every agent", async () => {
+  const s = await setup();
+  const { backends = [] } = MachineResponseSchema.parse((await s.phone.machine()).json);
+  expect(backends.map(({ id, modes }) => [id, modes])).toEqual([["claude-acp", ["interactive", "fix"]], ["codex-acp", ["interactive"]], [LOCAL, ["interactive", "fix"]]]);
+  for (const { id: backend, modes } of backends) {
+    const answers: Array<[mode: string, answer: unknown]> = [];
+    for (const mode of ["interactive", "fix", "review", "plan"]) {
+      const { status, json } = await s.start({ backend, mode, projectId: s.project.id, ownCopy: true });
+      answers.push([mode, status === 200 ? json.mode : json.error.code]);
+    }
+    expect([backend, answers]).toEqual([backend, answers.map(([mode]) => [mode, modes?.some((each) => each === mode) ? mode : "mode_refused"])]);
+  }
 });
 
 test("the same start sent twice makes one session, and another one under its id is refused", async () => {

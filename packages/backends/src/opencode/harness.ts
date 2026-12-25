@@ -8,6 +8,8 @@ import { OPENCODE_VERSION } from "./program.ts";
 export const OPENCODE_HARNESS = {
   id: "opencode",
   name: "opencode",
+  // OpencodeCalls lets a read, a search and a listing inside the folder pass.
+  readsUnasked: true,
   version: OPENCODE_VERSION,
   options: { model: "model", effort: "effort" },
   // Without a word of the person's a model has the effort that it has by itself.

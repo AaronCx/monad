@@ -37,7 +37,17 @@ test("the machine's list has it with who gets a chat on each model, and what the
   const { backends = [] } = MachineResponseSchema.parse((await phone.machine()).json);
   expect(backends.map(({ id }) => id)).toEqual(["claude-acp", "opencode-acp", LOCAL]);
   const { permissions = [], ...entry } = backends[1] ?? {};
-  expect(entry).toEqual({ id: "opencode-acp", name: "opencode", harness: { id: "opencode", name: "opencode" }, state: "ready", version: "1", hint: HINT, models: MODELS });
+  expect(entry).toEqual({
+    id: "opencode-acp",
+    name: "opencode",
+    harness: { id: "opencode", name: "opencode" },
+    state: "ready",
+    version: "1",
+    hint: HINT,
+    models: MODELS,
+    modes: ["interactive"],
+    readsUnasked: true,
+  });
   expect(permissions).toEqual([
     { id: "ask", offered: true },
     { id: "auto", offered: false, reason: "harness_cannot", message: "This agent has no judge that could decide by itself. Only Claude Code has one." },
