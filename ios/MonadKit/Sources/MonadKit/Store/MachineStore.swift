@@ -23,8 +23,8 @@ public actor MachineStore {
     /// What `prepend` found.
     public struct Older: Equatable, Sendable {
         public var rows: [TranscriptRow] = []
-        /// Rows that were the ends of some of these. What they said is in those now.
-        public var gone: Set<Int64> = []
+        /// Rows that were the ends of some of these, each with the row that has what it said now.
+        public var gone: [Int64: Int64] = [:]
     }
 
     private struct Open {
@@ -284,19 +284,19 @@ public actor MachineStore {
             call.take(end)
             found.rows[index].content = .tool(call)
             found.rows[index].lastSeq = rest.lastSeq
-            found.gone.insert(rest.position)
+            found.gone[rest.position] = found.rows[index].position
             if now.builder.holds(rest.position) { whole.insert(found.rows[index].position) }
         }
         if isSameTurn, let plan = builder.plan, let rest = border.first(where: \.isPlan), let index = found.rows.firstIndex(where: { $0.position == plan }) {
             (found.rows[index].content, found.rows[index].lastSeq) = (rest.content, rest.lastSeq)
-            found.gone.insert(rest.position)
+            found.gone[rest.position] = plan
         }
         // The same note again is one note, also when a plan, another model or the end of an older call is between the two.
         if isSameTurn, let last = found.rows.lastIndex(where: { $0.position == builder.newest }), case .other(let kind) = found.rows[last].content,
-            let rest = border.first(where: { !found.gone.contains($0.position) && !$0.isBeside && $0.call?.isContinued != true }), case .other(kind) = rest.content
+            let rest = border.first(where: { found.gone[$0.position] == nil && !$0.isBeside && $0.call?.isContinued != true }), case .other(kind) = rest.content
         {
             found.rows[last].lastSeq = rest.lastSeq
-            found.gone.insert(rest.position)
+            found.gone[rest.position] = found.rows[last].position
             whole.insert(found.rows[last].position)
         }
         // What became of a message can be on the page after it.
@@ -315,9 +315,9 @@ public actor MachineStore {
             found.rows.filter { row in
                 // Of this turn, or of an earlier one and not over.
                 whole.contains(row.position) || goesOn && (row.position >= turn || row.call.map { !$0.isOver || $0.isAsking } ?? false)
-            }, insteadOf: found.gone, from: builder)
-        now.unsaved = now.unsaved.filter { !found.gone.contains($0.key) }.merging(Self.byPosition(found.rows)) { $1 }
-        now.gone.formUnion(found.gone)
+            }, insteadOf: Set(found.gone.keys), from: builder)
+        now.unsaved = now.unsaved.filter { found.gone[$0.key] == nil }.merging(Self.byPosition(found.rows)) { $1 }
+        now.gone.formUnion(found.gone.keys)
         now.hasStart = now.hasStart || page.isFirst
         open[session] = now
         try? save(session: session)
