@@ -13,20 +13,22 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Three machines at once: one after the other it takes more than an hour.
+# Three machines at once: one after the other it takes hours.
 jobs:
   look:
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        # The second takes what the first leaves, also a file of tests that is new. Not those that need a real monadd (make realtest).
+        # The third takes what the two before leave, also a file of tests that is new. Not those that need a real monadd (make realtest).
         include:
           - { part: conversations, ui: "-only-testing:MonadUITests/DemoTests" }
-          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests -skip-testing:MonadUITests/RealComputerTests" }
+          - { part: starts and models, ui: "-only-testing:MonadUITests/StartTests -only-testing:MonadUITests/FolderTests -only-testing:MonadUITests/ModelListTests -only-testing:MonadUITests/SwitchTests -only-testing:MonadUITests/AgreementTests -only-testing:MonadUITests/ScrollTests" }
+          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests -skip-testing:MonadUITests/StartTests -skip-testing:MonadUITests/FolderTests -skip-testing:MonadUITests/ModelListTests -skip-testing:MonadUITests/SwitchTests -skip-testing:MonadUITests/AgreementTests -skip-testing:MonadUITests/ScrollTests -skip-testing:MonadUITests/RealComputerTests" }
           - { part: pictures }
     name: ${{ matrix.part }}
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: ios
@@ -61,12 +63,13 @@ jobs:
         run: |
           set -o pipefail
           for _ in {1..60}; do (( $(sysctl -n vm.loadavg | awk '{print int($2)}') < 6 )) && break; sleep 10; done; sysctl -n vm.loadavg
-          make uitest UI="${{ matrix.ui }}" | grep -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:"
+          make uitest UI="${{ matrix.ui }}" | grep --line-buffered -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:"
       - name: Draw
         if: matrix.part == 'pictures'
         run: scripts/gallery.sh "$RUNNER_TEMP/gallery"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        # Also when the time was over.
+        if: failure() || cancelled()
         with:
           name: uitests-${{ strategy.job-index }}
           path: ios/build/UITests.xcresult
