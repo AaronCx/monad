@@ -6,6 +6,7 @@ const mac = (settings: string | undefined, host = "Robins-Mac.local") => compute
 test("a Mac is called as its settings call it", () => {
   expect(mac("Robin\u2019s Mac\n")).toBe("Robin\u2019s Mac");
   expect(mac("  Studio  \n over there\n")).toBe("Studio over there");
+  expect(mac("Mac-1735.local\n")).toBe("Mac-1735"); // So GitHub calls its Macs.
 });
 
 test("without one that a phone would take, it is the host name, and .local is no part of a name", () => {

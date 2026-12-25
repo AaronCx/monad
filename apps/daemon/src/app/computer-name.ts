@@ -13,9 +13,10 @@ function inSettings(): string | undefined {
 
 /**
  * What a phone calls this computer where nobody gave it a name for phones: on a Mac the one from its settings, and elsewhere, or where
- * a phone would not take that one, the host name without the ".local" that a network in a house puts behind it.
+ * a phone would not take that one, the host name. Without the ".local" that a network in a house puts behind it.
  */
 export function computerName({ host = hostname(), platform = process.platform, settings = inSettings } = {}): string {
   const own = platform === "darwin" ? MachineNameSchema.safeParse(settings() ?? "").data : undefined;
-  return own ?? (host.replace(/\.local$/i, "") || host);
+  const name = own ?? host;
+  return name.replace(/\.local$/i, "") || name;
 }
