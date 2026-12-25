@@ -1371,6 +1371,7 @@ extension MachineStore {
         let screen = try await open()
         let words = isUnsure ? Self.mayBeThere : Self.isNotThere
         func said() -> [String?] { screen.app.sessions.map(\.undelivered) }
+        try await eventually("the list") { screen.app.sessions.count == 1 }
         let sending = try await send("run it", in: screen)
         await screen.talk.close()
         // That it is on its way is no news.
