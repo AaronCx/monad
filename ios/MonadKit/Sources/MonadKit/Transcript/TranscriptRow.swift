@@ -15,6 +15,8 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     public var becomes: LogEvent.Becomes?
     /// Of the end of such a turn: where the message is.
     public var notSent: Int64?
+    /// Of an error that is none: the computer only tells of something. Nil where it does not say so.
+    public var isNotice: Bool?
     /// Of an error that is none: which message in the queue waits, and for what it did then.
     public var held: MessageHeld?
 

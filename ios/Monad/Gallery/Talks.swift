@@ -39,6 +39,8 @@ enum TalkStep: String, CaseIterable {
     case readOnly = "82-read-only"
     /// The computer takes a message there only signed for that, which this app does not do.
     case nothingAsks = "82-nothing-asks"
+    /// The computer tells of two things, and neither is a failure.
+    case told = "102-told"
 
     private static let qwen = "native:studio/qwen3.8-27b", gpt = "native:pc/gpt-oss-120b", sonnet = "native:anthropic/claude-sonnet-5-5"
     private static let studio = FakeMachine.Provider("studio", ["qwen3.8-27b"], address: "here", isHere: true)
@@ -52,7 +54,7 @@ enum TalkStep: String, CaseIterable {
         let folded = shot("", Gallery.folded), large = shot("-large", Gallery.folded, .accessibility3)
         return switch self {
         case .groups: [folded, large, shot("-unfolded", Gallery.unfolded)]
-        case .off, .switched, .refused, .tooLong, .paid, .failed, .asking, .readOnly, .nothingAsks: [folded, large]
+        case .off, .switched, .refused, .tooLong, .paid, .failed, .asking, .readOnly, .nothingAsks, .told: [folded, large]
         // All of it, with what stands further down.
         case .session: [shot("", Gallery.tall(960)), shot("-large", Gallery.tall(2000), .accessibility3)]
         case .signed: [shot("", Gallery.tall(960))]
@@ -72,7 +74,7 @@ enum TalkStep: String, CaseIterable {
     private var model: String? {
         switch self {
         case .claude, .choiceAndMessage: "opus"
-        case .codex: "gpt-6.2-sol"
+        case .codex, .told: "gpt-6.2-sol"
         default: nil
         }
     }
@@ -80,7 +82,7 @@ enum TalkStep: String, CaseIterable {
     private var backend: String {
         switch self {
         case .claude, .choiceAndMessage: "claude-acp"
-        case .codex: "codex-acp"
+        case .codex, .told: "codex-acp"
         case .fixed: "native:studio/qwen3.8-27b@http://127.0.0.1:8080/v1"
         case .refused, .failed: Self.gpt
         case .paid, .session: Self.sonnet
@@ -90,7 +92,7 @@ enum TalkStep: String, CaseIterable {
 
     private func stage() async throws -> Gallery.Stage {
         let demo = Demo(pace: .milliseconds(1)), isOff = self == .off
-        await demo.studio.set(backends: self == .codex ? [Offered.claude(), Offered.codex()] : [Offered.claude()])
+        await demo.studio.set(backends: backend == "codex-acp" ? [Offered.claude(), Offered.codex()] : [Offered.claude()])
         await demo.studio.set(providers: [Self.studio, Self.pc(isRunning: !isOff), Self.anthropic(hasKey: !isOff)])
         let session = await demo.studio.tell(
             "Compare the two parsers", project: "atlas", backend: backend, model: model, context: 0.22,
@@ -142,6 +144,15 @@ enum TalkStep: String, CaseIterable {
             await studio.add(.prompt, ["prompt": [["type": "text", "text": "And on the large file?"]]], to: session)
             await studio.add(.error, ["message": "502 Bad Gateway"], to: session)
             try await wait { talk.items.contains { talk.note(on: $0.row)?.provider != nil } }
+        case .told:
+            func tells(_ message: String) async { await studio.add(.error, ["message": .string(message), "notice": true], to: session) }
+            await studio.add(.prompt, ["prompt": [["type": "text", "text": "Join the two parsers into one file."]]], to: session)
+            await tells(
+                "monad refused a change of Codex's by itself, without asking you: it names one file twice, or could, and then a text can get lost. Codex was told that you refused.")
+            await studio.add(.update, ["update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "Then I do it in two steps."]]], to: session)
+            await tells("A command that Codex started still runs. It ends when you stop Codex's next answer or close this session in the app. Leaving the terminal does not end it.")
+            await studio.add(.turnEnded, ["stopReason": "end_turn"], to: session)
+            try await wait { talk.items.count { talk.note(on: $0.row)?.isNoFault == true } == 2 }
         case .choiceAndMessage:
             await studio.set(refusedModels: ["opus"])
             try await send("And on the large file?", in: talk)
