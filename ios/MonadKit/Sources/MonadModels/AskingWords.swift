@@ -171,11 +171,16 @@ public enum AskingWords {
         }
     }
 
-    /// At each of them, and true whatever they wait for. Nil where the computer does not say what it was signed for.
-    static func signature(_ message: WaitingQueue.Message, in word: SessionSummary.Permissions) -> String? {
+    /// At each of them, and true whatever they wait for. Nil where the computer does not say what it was signed for. `isKeptBack`: it says that this
+    /// one cannot start there.
+    static func signature(_ message: WaitingQueue.Message, in word: SessionSummary.Permissions, isKeptBack: Bool = false) -> String? {
         if message.withDenial { return "Words with a no. They cannot start before this session asks." }
-        return message.permissions.map { $0 == word ? "Signed for this session." : "Not signed for this. It cannot start before this session asks." }
+        return message.permissions.map { signed in
+            if signed != word { return "Not signed for this. \(cannotStart)" }
+            return isKeptBack ? cannotStart : "Signed for this session."
+        }
     }
+    private static let cannotStart = "It cannot start before this session asks."
 
     /// Under them. Only a session where messages are not signed goes on with the next one.
     static let takingBack = "Taking one back starts nothing. What stands behind it waits on."
