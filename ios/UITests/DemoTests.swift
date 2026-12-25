@@ -34,9 +34,10 @@ extension XCUIApplication {
         let end = coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start - 0.21))
         // It leaves nothing in motion. A page that goes on by itself takes the row on to the upper edge, where a tap is for the system.
         coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start)).press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
-        // The simulator of a busy Mac can lose the end of a touch that puts the keyboard away. For iOS the finger still moves the page then, until
-        // the next touch, and nothing can be chosen. This one is beside everything.
-        if isWriting { coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.75)).tap() }
+        // For the first of these drags after a launch iOS loads a library of its own, for two seconds and more on a busy Mac, and the end of a touch that
+        // comes meanwhile is lost. For iOS the finger still moves the page then, until the next touch, and nothing can be chosen. This one is beside
+        // everything, but where the keyboard has stayed it would type a letter.
+        if isWriting, keyboards.firstMatch.waitForNonExistence(timeout: 3) { coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.75)).tap() }
     }
 
     /// On a busy Mac the keyboard does not come with the first tap, or iOS takes it away again, and the cursor with it.
@@ -655,6 +656,25 @@ final class DemoTests: XCTestCase {
         XCTAssert(text("tile 1280 of 4096").exists && !text("tile 64 of 4096").exists)
         app.buttons["Show the lines above"].firstMatch.tap()
         XCTAssert(text("tile 64 of 4096").waitForExistence(timeout: 10) && app.buttons["Show only the end"].firstMatch.exists)
+    }
+
+    /// 4,600 lines, as many as the phone keeps, in a step that is opened: from Codex, from Claude Code, and of a new file. The page grew by 100 screens
+    /// then, and was empty until somebody scrolled.
+    func testAStepWithMuchInItLeavesTheConversationInSight() {
+        for (page, line, isChange) in [("84-command-long", "tile 4600", false), ("84-command-long-block", "tile 4600", false), ("84-change-long", "tile 1", true)] {
+            app.terminate()
+            app.launchArguments = ["-gallery", page]
+            app.launch()
+            let answer = text("There are 4,096 tiles")
+            // The lines of a change are read as one.
+            let part = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", line)).firstMatch
+            XCTAssert(part.waitForExistence(timeout: 60), "\(page): the step is not open")
+            XCTAssert(answer.waitForExistence(timeout: 10) && answer.isHittable, "\(page): the answer is not on screen")
+            // A drag in the step moves what is in it, and the conversation stays where it is. What was printed begins at its end, a change at its top.
+            let place = answer.frame.minY
+            if isChange { app.swipeUp() } else { app.swipeDown() }
+            XCTAssertEqual(answer.frame.minY, place, accuracy: 2, "\(page): the conversation went away with the step")
+        }
     }
 
     /// At the upper end of a conversation nothing is left to scroll, so what stands over its first line would cover that for good.

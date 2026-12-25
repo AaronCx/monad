@@ -141,6 +141,9 @@ struct ToolStep: View {
     @Binding var isOpen: Bool
     @Binding var showsAll: Bool
     @ScaledMetric(relativeTo: .subheadline) private var ring: CGFloat = 14
+    /// A command, its changes and what it printed scroll in themselves where they are higher. With a row that grows by many screens at a tap the
+    /// conversation loses its place, and nothing of it is drawn then.
+    static let highest: CGFloat = 320
 
     var body: some View {
         HStack(alignment: .top, spacing: Look.Gap.medium) {
@@ -199,17 +202,23 @@ struct ToolStep: View {
     @ViewBuilder private var details: some View {
         // Nothing of a command is hidden when one looks at it.
         if let command = call.command, command != call.title {
-            Text(verbatim: Exact.shown(command)).font(.code).foregroundStyle(Look.ink).textSelection(.enabled)
+            Text(verbatim: Exact.shown(command)).font(.code).foregroundStyle(Look.ink).textSelection(.enabled).scrolls(above: Self.highest)
         }
-        ForEach(Array(zip(call.changes, item.diffs).enumerated()), id: \.offset) { _, change in
-            if call.changes.count > 1 || !call.title.contains(change.0.path.split(separator: "/").last ?? "") { Text(verbatim: Exact.shown(change.0.path)).font(.fact).foregroundStyle(Look.quiet) }
-            // A line of it is three texts.
-            DiffView(diff: change.1).accessibilityElement(children: .combine)
+        if !item.diffs.isEmpty {
+            VStack(alignment: .leading, spacing: Look.Gap.small) {
+                ForEach(Array(zip(call.changes, item.diffs).enumerated()), id: \.offset) { _, change in
+                    if call.changes.count > 1 || !call.title.contains(change.0.path.split(separator: "/").last ?? "") { Text(verbatim: Exact.shown(change.0.path)).font(.fact).foregroundStyle(Look.quiet) }
+                    // A line of it is three texts.
+                    DiffView(diff: change.1).accessibilityElement(children: .combine)
+                }
+            }
+            .scrolls(above: Self.highest)
         }
         if !item.printed.isEmpty {
             PrintedBlock(lines: item.printed, output: call.output ?? "", isRunning: !call.isOver, showsAll: $showsAll)
         } else if !item.blocks.isEmpty {
-            MarkdownView(blocks: item.blocks).font(.footnote).textSelection(.enabled)
+            // The end of what a command printed says how it went. Anything else is read from its beginning.
+            MarkdownView(blocks: item.blocks).font(.footnote).textSelection(.enabled).scrolls(above: Self.highest, isEndFirst: call.kind == .execute)
         }
         Group {
             if let note = Printed.note(on: call) { Text(note) }
