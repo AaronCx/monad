@@ -197,6 +197,7 @@ extension FakeHarnesses {
     mutating func move(
         _ session: String, on now: Choice, to backend: String, with agreement: JSONValue? = nil, by device: String, at time: Int64
     ) throws(Refusal) -> Move? {
+        if Self.isGated(now.backend) || Self.isGated(backend) { throw .otherAgent }
         guard isOffered(backend, to: session), let from = Self.loop(now.backend), !from.hasAddress, let to = Self.loop(backend) else { throw .model }
         let recent = recentChanges(by: device, at: time)
         guard recent.count < 10 else { throw .tooOften }

@@ -61,7 +61,7 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// It can come at any moment of a turn and ends nothing there: a message goes on after it.
-    var isBeside: Bool {
+    public var isBeside: Bool {
         if case .options = content { true } else { isPlan }
     }
 }

@@ -590,6 +590,20 @@ import Testing
         await screen.app.end()
     }
 
+    /// The app offers none there. Whoever gets to one all the same reads why it does not go, and what to do.
+    @Test func aModelOfAnotherProviderIsRefusedInItsWords() async throws {
+        let host = FakeMachine(name: "Studio")
+        await host.set(backends: [Entry.claude(), Entry.opencode()])
+        let screen = try await Screen(host, session: await host.tell("a", backend: "opencode-acp", model: "anthropic/claude-opus-5-6"))
+        try await screen.open()
+        try await screen.isMarked("anthropic/claude-opus-5-6, high")
+        #expect(await !screen.talk.choose(model: "openai/gpt-6.2-sol"))
+        let said = "A chat with opencode stays with the provider that it began with, because another one would get all of it. For a model of another provider start a new chat."
+        #expect(screen.talk.optionsProblem == said && screen.talk.choiceProblem == "Your change of the model or effort did not count. \(said)")
+        #expect(screen.marked == "anthropic/claude-opus-5-6, high")
+        await screen.app.end()
+    }
+
     /// The list was old, and by now the computer has another one.
     @Test func whatIsNotOfferedAnyMoreGoesOffTheList() async throws {
         let screen = try await screen()

@@ -292,6 +292,12 @@ public actor FakeMachine: Transport {
         plans += Array(repeating: Plan(route: route, fate: .refused(status: status, code: code, ran: ran)), count: times)
     }
 
+    /// What it says then. For two of its codes monadd has a sentence that says no more than the code, and the app knows them.
+    public static func sentence(of code: String) -> String {
+        let stock = [FakeHarnesses.Refusal.model, .effort].first { $0.body["error"]?["code"]?.string == code }
+        return stock?.body["error"]?["message"]?.string ?? "The computer says \(code)."
+    }
+
     /// The computer itself says this to a request that somebody holds, and does nothing that it asks for.
     public func answer(_ request: URLRequest, _ status: Int, _ body: Data) -> (Data, HTTPURLResponse) {
         switch door.admit(request, now: now, sender) {
@@ -704,7 +710,8 @@ public actor FakeMachine: Transport {
             bodies.append((requests.last ?? "", body))
             if let plan, case .refused(let status, let code, let ran) = plans.remove(at: plan).fate {
                 if ran { _ = answer(asking) }
-                return door.refuse(asked, status, code)
+                let said = encoded((status, Self.refusal(code, Self.sentence(of: code))))
+                return door.answer(asked, status: said.0, body: said.1)
             }
             await lookFor(asking)
             if isRevoked(asking.sender) { return door.refuse(asked, 401, "device_revoked") }
@@ -718,12 +725,12 @@ public actor FakeMachine: Transport {
         }
     }
 
-    /// monadd looks for a model of its own loop that a start or a choice names and that is not in its list, and at Codex before each start. All else is
-    /// judged after that.
+    /// monadd looks for a model of its own loop that a start or a choice names and that is not in its list, and at the gated harnesses before each start.
+    /// All else is judged after that.
     private func lookFor(_ asking: Asking) async {
         let route = "\(asking.method) \(asking.path.last ?? "")"
         guard ["POST sessions", "PUT options", "POST provider"].contains(route), let backend = asking.body["backend"]?.string,
-            FakeHarnesses.loop(backend) != nil ? !harnesses.isOffered(backend, to: asking.path.dropFirst().first ?? "") : backend == FakeHarnesses.codex && route == "POST sessions"
+            FakeHarnesses.loop(backend) != nil ? !harnesses.isOffered(backend, to: asking.path.dropFirst().first ?? "") : FakeHarnesses.isGated(backend) && route == "POST sessions"
         else { return }
         if heldLook != nil { await withCheckedContinuation { heldLook?.append($0) } }
         harnesses.look()
@@ -1191,7 +1198,7 @@ public actor FakeMachine: Transport {
 
     private func options(of session: String) -> JSONValue {
         let now = talks[session]?.summary
-        var fields = value(SessionOptions(models: harnesses.models(of: session, on: now?.backend ?? ""), model: now?.model, effort: now?.effort)).object ?? [:]
+        var fields = value(SessionOptions(models: choice(of: session).map { harnesses.models(of: session, on: $0) } ?? [], model: now?.model, effort: now?.effort)).object ?? [:]
         if hasDetails { fields["backend"] = now.map { .string($0.backend) } }
         let own = harnesses.own(of: session)
         if !own.isEmpty { fields["own"] = .array(own) }
@@ -1474,7 +1481,10 @@ public actor FakeMachine: Transport {
             }
             for step in script(prompt.text) {
                 if Task.isCancelled { break }
-                await play(step, in: session, isPast: false)
+                if await !play(step, in: session, isPast: false) {
+                    end(session, wasCancelled: true)
+                    return
+                }
             }
             end(session, wasCancelled: Task.isCancelled)
         }
@@ -1627,7 +1637,9 @@ public actor FakeMachine: Transport {
 
     private func update(_ update: [String: JSONValue], _ session: String) { append(.update, ["update": .object(update)], to: session) }
 
-    private func play(_ step: Step, in session: String, isPast: Bool) async {
+    /// Whether the answer goes on. opencode ends it after a no.
+    @discardableResult
+    private func play(_ step: Step, in session: String, isPast: Bool) async -> Bool {
         let call = "call-\(seq)"
         func pause(_ factor: Int = 1) async { if !isPast, pace > .zero { try? await Task.sleep(for: pace * factor) } else { await Task.yield() } }
         func describe(_ title: String, _ kind: String, _ command: String?, _ change: FileChange?, _ purpose: String?, _ status: String) -> [String: JSONValue] {
@@ -1679,14 +1691,23 @@ public actor FakeMachine: Transport {
             talks[session]?.summary.openQuestions = 1
             announce(session)
             tell(frame("question", value(question)))
-            if isPast { return }
+            if isPast { return true }
             let isAllowed = await withCheckedContinuation { answers[call] = $0 }
             if isAllowed { denied.remove(session) } else { denied.insert(session) }
             if isAllowed { await pause(6) }
+            if !isAllowed, !Task.isCancelled, talks[session]?.summary.backend == FakeHarnesses.opencode {
+                let said: JSONValue = [["type": "content", "content": ["type": "text", "text": "The user declined this tool call"]]]
+                update(["sessionUpdate": "tool_call_update", "toolCallId": .string(call), "status": "failed", "content": said], session)
+                update(["sessionUpdate": "usage_update", "used": 12, "size": 432_000, "cost": ["amount": .number(0.000576), "currency": "USD"]], session)
+                append(.error, ["message": "A no ends opencode's answer. Write a message to go on: what waits goes out then too."], to: session)
+                holdRest(of: session)
+                return false
+            }
             finish(isAllowed ? "completed" : "failed", isAllowed ? output : nil)
         case .plan(let entries):
             update(["sessionUpdate": "plan", "entries": .array(entries.map { ["content": .string($0.0), "status": .string($0.1)] })], session)
         }
+        return true
     }
 
     private func settle(_ key: String, yes: Bool?, by: String?, device: String? = nil) {
