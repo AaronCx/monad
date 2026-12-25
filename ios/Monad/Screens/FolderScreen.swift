@@ -24,9 +24,13 @@ struct NewSessionSheet: View {
 }
 
 extension View {
-    /// Open too, as on the folded phone. Before iOS 27.2 the system puts it in the middle there.
+    /// Open too, as on the folded phone. Before iOS 27.2 the system puts it in the middle there, and Xcode 27.1 does not know of it.
     @ViewBuilder fileprivate func titleAtTheLeft() -> some View {
+        #if compiler(>=6.4.2)
         if #available(iOS 27.2, *) { toolbarTitleAlignment(.leading) } else { self }
+        #else
+        self
+        #endif
     }
 }
 
