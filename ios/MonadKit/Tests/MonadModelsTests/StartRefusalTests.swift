@@ -225,7 +225,7 @@ import Testing
         new.tap(try #require(new.rows.first { $0.isChosen }))
         #expect(!new.canStart && new.placeNotice == "Looking for it")
         try await eventually("somebody looked") { new.canStart }
-        #expect(new.placeLine == "In github/loglens on Studio. The agent can read all of it." && new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll])
+        #expect(new.placeLine == "In github/loglens on Studio. The agent can read all of it." && new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll(true)])
         await stage.host.letGo()
         // The sheet said it, so the conversation has nothing to add.
         let item = try #require(await new.start())
@@ -318,7 +318,7 @@ import Testing
         let session = try #require(await new.start()).summary.id
         #expect(stage.read.reasons == ["Start a session in \u{201C}github/loglens\u{201D} on Studio"])
         let talk = stage.machine.conversation(session)
-        let notice = "This folder is no repository. Some agents read everything in it without asking."
+        let notice = "This folder is no repository. The agent can read everything in it without asking."
         #expect(talk.folderNotice == notice && talk.isSigned && talk.whySigned != nil)
         await talk.open()
         try await eventually("the first answer") { talk.link == .live && !talk.isWorking && talk.items.count == 2 }

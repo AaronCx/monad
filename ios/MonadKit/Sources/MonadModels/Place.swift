@@ -29,7 +29,7 @@ public enum Place: Equatable, Sendable {
 
 public struct PickedFolder: Equatable, Sendable {
     public var ref: FolderRef
-    /// In one that is none the agent reads everything without asking. Nil while nobody knows it, and then nothing starts there.
+    /// In one that is none most agents read everything without asking. Nil while nobody knows it, and then nothing starts there.
     public var repository: Bool?
     /// Of the project that is there, by what the level above says of it. With one area inside another the list can name the same folder by
     /// another way.
@@ -185,6 +185,8 @@ struct NamedPlace {
     /// Where the way begins, when there are several areas, or when the way alone could be the name of a registered folder.
     var area: String?
     var machine: String
+    /// What the computer says of the agent. Nil from an older one.
+    var readsUnasked: Bool?
     /// Both only in a registered folder.
     var isFix = false
     var isInCopy = false
