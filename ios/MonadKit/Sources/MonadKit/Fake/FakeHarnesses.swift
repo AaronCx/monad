@@ -69,6 +69,7 @@ struct FakeHarnesses: Sendable {
             [
                 "id": "claude-acp", "name": "Claude", "state": "ready", "harness": ["id": "claude-code", "name": "Claude Code"], "version": "2.1.341",
                 "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]],
+                "modes": FakeMachine.Provider.modes(), "readsUnasked": true,
             ],
             .object((local.object ?? [:]).merging(["name": "On this computer", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]]) { $1 }),
         ]
@@ -90,18 +91,18 @@ struct FakeHarnesses: Sendable {
     /// Those that count still.
     func recentChanges(by device: String, at time: Int64) -> [Int64] { (changes[device] ?? []).filter { $0 > time - changeWindow } }
 
-    /// The list as an app of this computer gets it. An older one does not say who gets a chat, or has no fields for the harness and does not name
-    /// what is not there.
+    /// The list as an app of this computer gets it. An older one does not say who gets a chat and how a session can start, or has no fields for the
+    /// harness and does not name what is not there.
     var listed: [JSONValue] {
         let known = backends.map { one -> JSONValue in
             guard var fields = one.object else { return one }
-            if !capabilities.contains("providers-v1") { fields["provider"] = nil }
+            if !capabilities.contains("providers-v1") { for name in ["provider", "modes", "readsUnasked"] { fields[name] = nil } }
             if let models = fields["id"]?.string.flatMap({ catalog[$0] }) { fields["models"] = models.isEmpty ? nil : .array(models.map(Self.fields)) }
             return .object(fields)
         }
         if capabilities.contains("harness-v1") { return known }
         return known.filter { $0["state"]?.string != "not_installed" }.map { one in
-            .object((one.object ?? [:]).filter { !["harness", "hint", "version"].contains($0.key) })
+            .object((one.object ?? [:]).filter { !["harness", "hint", "version", "modes", "readsUnasked"].contains($0.key) })
         }
     }
 

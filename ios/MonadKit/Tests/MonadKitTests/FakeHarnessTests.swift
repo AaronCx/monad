@@ -285,7 +285,8 @@ import Testing
         let old = await studio.tell("b", backend: "native:openai/old", model: nil), alone = await studio.tell("c", backend: "native:openai-compatible/qwen@http://127.0.0.1:9/v1", model: nil)
         // It has an entry of its own then, which leads back to it.
         let entry = MachineInfo.Backend(
-            id: "native:openai/old", name: "old", state: .ready, harness: .init(id: "monad", name: "monad"), models: [ModelChoice(id: "old", name: "old")])
+            id: "native:openai/old", name: "old", state: .ready, harness: .init(id: "monad", name: "monad"), models: [ModelChoice(id: "old", name: "old")],
+            modes: ["interactive", "fix"], readsUnasked: true)
         #expect(try await client.options(of: old) == SessionOptions(models: [ModelChoice(id: "old", name: "old"), ModelChoice(id: "gpt", name: "gpt")], model: "old", backend: entry.id, own: [entry]))
         #expect(try await client.options(of: alone) == SessionOptions(models: [ModelChoice(id: "qwen", name: "qwen")], model: "qwen", backend: "\(local)/qwen@http://127.0.0.1:9/v1"))
         await #expect(throws: Self.noModel) { try await client.choose(model: "llama", effort: nil, in: alone) }

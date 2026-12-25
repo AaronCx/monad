@@ -22,13 +22,16 @@ extension FakeMachine {
         public var isLoading: Bool
         /// The models of the server that monadd does not offer: "1 model of ollama: 1 runs at another company".
         public var leavesOut: String?
+        /// Those of its models that can use no tools: they only talk.
+        public var onlyTalk: Set<String>
 
         public init(
             _ id: String, _ models: [String], address: String? = nil, isHere: Bool = false, hasKey: Bool = false, isRunning: Bool = true, unsaid: Int = 0,
-            isLoading: Bool = false, leavesOut: String? = nil
+            isLoading: Bool = false, leavesOut: String? = nil, onlyTalk: Set<String> = []
         ) {
             (self.id, self.models, self.address, self.isHere) = (id, models, address, isHere)
             (self.hasKey, self.isRunning, self.unsaid, self.isLoading, self.leavesOut) = (hasKey, isRunning, unsaid, isLoading, leavesOut)
+            self.onlyTalk = onlyTalk
             if isFound { self.isHere = true }
         }
     }
@@ -39,6 +42,8 @@ extension FakeMachine {
 extension FakeMachine.Provider {
     private static let companies = ["anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter"]
     static let harness: JSONValue = ["id": "monad", "name": "monad"]
+    /// How a session with a model can start. A fix reads and runs, so it takes one that can.
+    static func modes(onlyTalks: Bool = false) -> JSONValue { onlyTalks ? ["interactive"] : ["interactive", "fix"] }
     /// The servers that monadd finds on the computer by itself, and the marks of their addresses.
     static let found = [
         "ollama": "6f6c6c616d610000", "lm-studio": "6c6d73747564696f", "llama-cpp": "6c6c616d61637070", "llama-cpp-2": "6c6c616d63707032",
@@ -84,6 +89,8 @@ extension FakeMachine.Provider {
             "state": !isListed && isHere ? "unknown" : "ready",
         ]
         fields["provider"] = who(on: machine)
+        fields["modes"] = Self.modes(onlyTalks: onlyTalk.contains(model))
+        fields["readsUnasked"] = .bool(!onlyTalk.contains(model))
         if isListed, !isRunning, isHere || isAsked { (fields["state"], fields["hint"]) = ("unreachable", isOff) }
         return .object(fields)
     }
@@ -159,7 +166,7 @@ extension FakeHarnesses {
             let who = who(loop.provider)
             var fields: [String: JSONValue] = [
                 "id": .string(backend), "name": .string(loop.model), "harness": FakeMachine.Provider.harness, "state": who?["here"] == true ? "unknown" : "ready",
-                "models": [["id": .string(loop.model), "name": .string(loop.model)]],
+                "models": [["id": .string(loop.model), "name": .string(loop.model)]], "modes": FakeMachine.Provider.modes(), "readsUnasked": true,
             ]
             fields["provider"] = who
             return .object(fields)
