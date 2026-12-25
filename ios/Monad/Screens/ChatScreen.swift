@@ -161,8 +161,7 @@ struct ChatScreen: View {
         // question comes late, and the person has opened something else by then, it waits until that is closed.
         .comesBack(Binding(get: { isCovered }, set: { if $0, !isCovered { sheet = .model } }), while: talk.agreement != nil)
         // Whoever does not see the notice would wait for an answer that cannot come. How many wait there is no news.
-        .onChange(of: talk.waitsFor) { if talk.waitsFor != nil { sayWhatWaits() } }
-        .onChange(of: talk.holdReason != nil) { if talk.holdReason != nil, talk.waitsFor == nil { sayWhatWaits() } }
+        .onChange(of: Held(isSaid: talk.heldNotice != nil, waitsFor: talk.waitsFor, hasReason: talk.holdReason != nil)) { sayWhatWaits() }
         .onChange(of: talk.choiceProblem) { if sheet != .model, let problem = talk.choiceProblem { announce(problem) } }
         // As soon as it begins to go, or what was read there would come here for a moment.
         .onChange(of: sheet) { before, _ in if before == .model { talk.forgetOptionsProblem() } }
@@ -180,6 +179,12 @@ struct ChatScreen: View {
     private var isCovered: Bool { isUnder || sheet != nil || noting != nil }
 
     private func sayWhatWaits() { if let notice = talk.heldNotice { announce(notice) } }
+
+    private struct Held: Equatable {
+        var isSaid: Bool
+        var waitsFor: ConversationModel.WaitsFor?
+        var hasReason: Bool
+    }
 
     private struct Top: Equatable {
         var isNear: Bool
@@ -264,6 +269,10 @@ struct ChatScreen: View {
                 if let notice = talk.machine.notice { ProblemLine(text: notice) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { linesHeight = $0 }
+            // Whoever does not see them hears each as it comes. The notice of the computer is announced for the whole app.
+            .onChange(of: talk.problem) { if let problem = talk.problem { announce(problem) } }
+            .onChange(of: talk.takenNotice) { if let notice = talk.takenNotice { announce(notice) } }
+            .onChange(of: talk.folderNotice, initial: true) { if let notice = talk.folderNotice { announce(notice) } }
             if let item = talk.questions.first, room > 0 { question(item) }
             if !talk.showsComposer {
                 HStack {

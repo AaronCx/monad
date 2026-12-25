@@ -142,6 +142,13 @@ private struct LevelScreen: View {
         .onChange(of: folder.state == .level ? folder.countNotice : nil) { _, count in
             if let count { announce(count) }
         }
+        .onChange(of: folder.state) {
+            switch folder.state {
+            case .failed(let words), .gone(let words): announce(words)
+            case .loading, .level: break
+            }
+        }
+        .onChange(of: folder.problem) { if let problem = folder.problem { announce(problem) } }
     }
 
     private nonisolated static let page = "page"
