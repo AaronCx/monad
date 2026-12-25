@@ -138,12 +138,17 @@ public final class NewSessionModel {
         var about: About?
         /// The computer refused the model or the effort. Else it can be that who gets the chat has to be read once more.
         var isRefusal = false
+        /// Why, in the words of the computer. The list says no more than that it is gone.
+        var saysWhy = false
         /// The list had the reason since. What is put right there would else bring this back.
         var isInList = false
     }
     private var outcome: Outcome?
-    /// Why the last try did not start a session. Once `modelNotice` had the reason, only what else there is to say.
-    public var problem: String? { (outcome?.isInList == true || outcome?.about == .choice && modelNotice != nil ? whatStays : outcome)?.words }
+    /// Why the last try did not start a session. Once the list had the reason, only what else there is to say.
+    public var problem: String? {
+        let isInList = outcome?.isInList == true || outcome?.about == .choice && whyNot != nil
+        return (isInList && outcome?.saysWhy != true ? whatStays : outcome)?.words
+    }
     /// Whatever is chosen since, a session of an earlier try can be there.
     private var whatStays: Outcome? { unsure.isEmpty ? nil : Outcome(words: Self.earlier) }
     /// Another one is chosen, which nobody refused.
@@ -276,8 +281,11 @@ public final class NewSessionModel {
     /// Where nobody knows what the model has, nothing speaks against an effort.
     private var effortUnavailable: Bool { effort.map { chosen?.choice?.efforts?.contains($0) == false } ?? false }
 
-    /// Why nothing can be started with what is chosen. The app takes no other one by itself: that can be one of another provider.
-    public var modelNotice: String? {
+    /// Why nothing can be started with what is chosen. Not beside a refusal that says more, unless what runs the model is off since: that is news.
+    public var modelNotice: String? { outcome?.saysWhy == true && model.flatMap { offer.off($0.backend) } == nil ? nil : whyNot }
+
+    /// The app takes no other one by itself: that can be one of another provider.
+    private var whyNot: String? {
         guard let model, let machine else { return nil }
         let name = Exact.shown(chosen?.name ?? model.name)
         if modelUnavailable {
@@ -291,7 +299,7 @@ public final class NewSessionModel {
     /// refusal has the words of that.
     public var isNoticeKnown: Bool {
         guard let outcome, outcome.isRefusal, let modelNotice else { return false }
-        return model.flatMap { offer.off($0.backend)?.hint } == nil || outcome.words.hasPrefix(modelNotice)
+        return !outcome.saysWhy && model.flatMap { offer.off($0.backend)?.hint } == nil || outcome.words.hasPrefix(modelNotice)
     }
 
     /// The first harness of the computer, or monad's own loop where that is off. Any other one can be of another company and on another bill, so it
@@ -390,8 +398,8 @@ public final class NewSessionModel {
 
     /// What a refusal said of the choice goes for good with the notice of the list that has the reason. When that comes once more, it is news.
     private func endRefusals() async {
-        for await _ in Observations({ (self.outcome?.isRefusal, self.modelNotice) }) {
-            let isInList = modelNotice != nil
+        for await _ in Observations({ (self.outcome?.isRefusal, self.whyNot) }) {
+            let isInList = whyNot != nil
             guard let outcome, outcome.isRefusal, outcome.isInList != isInList else { continue }
             if isInList { self.outcome?.isInList = true } else { self.outcome = whatStays }
         }
@@ -703,7 +711,8 @@ public final class NewSessionModel {
         } else if page != nil, code == "nonce_refused" || !isSent && !failure.isFinal {
             page?.stays(words)
         } else {
-            (page, outcome) = (nil, Outcome(words: words, about: about, isRefusal: about == .choice))
+            let saysWhy = ["model_unavailable", "effort_unavailable"].contains(code) && !Words.saysNoReason(failure)
+            (page, outcome) = (nil, Outcome(words: words, about: about, isRefusal: about == .choice, saysWhy: saysWhy))
         }
     }
 

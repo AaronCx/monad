@@ -104,6 +104,96 @@ import Testing
                 == RowNote(words: "The agent did not get a message: the effort was not accepted."))
     }
 
+    /// Where the model decides who gets a chat, only the computer says what is wrong with it. At Claude Code the row says no more than which of the two it was.
+    @Test(arguments: [
+        ("opencode-acp", "github-copilot/opus", "The agent did not get a message. The computer said:"), ("claude-acp", "opus", "The agent did not get a message: the model was not accepted."),
+    ]) @MainActor func aRefusedMessageHasTheReasonOfItsModel(backend: String, model: String, words: String) async throws {
+        let host = FakeMachine(name: "Studio")
+        await host.set(backends: [Entry.claude(), Entry.opencode("ready", [Entry.model("github-copilot/opus", "Opus"), Entry.model("github-copilot/haiku", "Haiku")])])
+        let session = await host.tell("a", backend: backend, model: model)
+        await host.set(refusedModels: [model])
+        let app = try await app(with: host)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.canSend && talk.options != nil }
+        talk.draft = "go"
+        await talk.send()
+        try await eventually("its row") { talk.items.last.flatMap { talk.note(on: $0.row) } != nil }
+        let note = talk.note(on: try #require(talk.items.last).row)
+        let said = "GitHub Copilot does not offer your account the model \"github-copilot/opus\" (offered: github-copilot/haiku). The message waits: choose another model, and it is sent."
+        #expect(note?.words == words && note?.said == (backend == "opencode-acp" ? said : nil))
+        await talk.close()
+        await app.end()
+    }
+
+    // MARK: A no
+
+    /// One turn of a log, from its message on. A call is asked about and gets this answer.
+    private static func turn(_ answer: JSONValue = ["outcome": "selected", "optionId": "reject"], from seq: Int64 = 1, then events: [(LogEvent.Kind, JSONValue)]) -> [LogEvent] {
+        let call: JSONValue = ["toolCallId": "c", "title": "touch never.txt", "kind": "execute", "status": "pending"]
+        let options: JSONValue = [["optionId": "once", "name": "Allow once", "kind": "allow_once"], ["optionId": "reject", "name": "Reject", "kind": "reject_once"]]
+        let before: [(LogEvent.Kind, JSONValue)] = [
+            (.prompt, ["prompt": [["type": "text", "text": "Go"]]]), (.update, ["update": .object((call.object ?? [:]).merging(["sessionUpdate": "tool_call"]) { $1 })]), says("I make it."),
+            (.permissionRequested, ["toolCall": call, "options": options]), (.permissionResolved, ["outcome": answer, "by": "Duo", "toolCallId": "c"]),
+        ]
+        return (before + events).enumerated().map { LogEvent(seq: seq + Int64($0), kind: $1.0, payload: $1.1) }
+    }
+    nonisolated private static func says(_ text: String) -> (LogEvent.Kind, JSONValue) {
+        (.update, ["update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": .string(text)]]])
+    }
+    nonisolated private static func call(_ id: String, _ status: String) -> (LogEvent.Kind, JSONValue) {
+        (.update, ["update": ["sessionUpdate": status == "failed" ? "tool_call_update" : "tool_call", "toolCallId": .string(id), "title": "x", "status": .string(status)]])
+    }
+    nonisolated private static let (isFailed, isSaid): ((LogEvent.Kind, JSONValue), (LogEvent.Kind, JSONValue)) = (call("c", "failed"), (.error, ["message": "A no ends the answer."]))
+    nonisolated private static let isCancelled: (LogEvent.Kind, JSONValue) = (.turnEnded, ["stopReason": "cancelled"])
+
+    private static func isNoFault(_ events: [LogEvent]) throws -> Bool {
+        var builder = TranscriptBuilder()
+        events.forEach { builder.apply($0) }
+        let rows = builder.takeChanges()
+        return RowNote.isNoFault(try #require(rows.last { if case .failure = $0.content { true } else { false } }), in: rows)
+    }
+
+    /// With some agents a no ends the answer, and an older computer writes the sentence about it as it writes an error. By the form of the log it is none:
+    /// after a real one the turn does not end once more.
+    @Test func aNoIsNoFault() throws {
+        #expect(try Self.isNoFault(Self.turn(then: [Self.isFailed, Self.isSaid, Self.isCancelled])))
+        // A call behind the denied one can stand after it, and another phone can choose a model at any moment.
+        let chosen: (LogEvent.Kind, JSONValue) = (.optionsChanged, ["backend": "opencode-acp", "model": "x/y"])
+        #expect(try Self.isNoFault(Self.turn(then: [Self.call("d", "in_progress"), Self.isFailed, Self.call("d", "failed"), chosen, Self.isSaid, chosen, Self.isCancelled])))
+        // The rows on the screen can begin within the turn.
+        #expect(try Self.isNoFault(Array(Self.turn(then: [Self.isFailed, Self.isSaid, Self.isCancelled]).dropFirst())))
+
+        // It was allowed, or somebody stopped it, or the agent went on after the no.
+        #expect(try !Self.isNoFault(Self.turn(["outcome": "selected", "optionId": "once"], then: [Self.isFailed, Self.isSaid, Self.isCancelled])))
+        #expect(try !Self.isNoFault(Self.turn(["outcome": "cancelled"], then: [Self.isFailed, Self.isSaid, Self.isCancelled])))
+        #expect(try !Self.isNoFault(Self.turn(then: [Self.isFailed, Self.says("Then I do it otherwise."), Self.isSaid, Self.isCancelled])))
+        // No end after it, or another one.
+        let next: (LogEvent.Kind, JSONValue) = (.prompt, ["prompt": [["type": "text", "text": "Go on"]]])
+        for end in [[], [(.turnEnded, ["stopReason": "refusal"])], [next, Self.isCancelled]] as [[(LogEvent.Kind, JSONValue)]] {
+            #expect(try !Self.isNoFault(Self.turn(then: [Self.isFailed, Self.isSaid] + end)))
+        }
+        // The no was in an earlier turn.
+        #expect(try !Self.isNoFault(Self.turn(then: [Self.isFailed, Self.isCancelled, next, Self.call("e", "in_progress"), Self.isSaid, Self.isCancelled])))
+    }
+
+    @Test @MainActor func aNoEndsAnAnswerInAChat() async throws {
+        let host = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "touch never.txt"), .say("Never said")] }
+        let session = await host.tell("a", backend: "opencode-acp", model: "anthropic/claude-opus-5-6")
+        let app = try await app(with: host)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        await host.work(on: "Go", in: session)
+        try await eventually("the question") { await !host.open().isEmpty }
+        await host.answerAtTheComputer(try #require(await host.open().first).key, yes: false)
+        try await eventually("the end") { talk.items.last?.row.content == .stopped(reason: "cancelled") }
+        let notes = talk.items.compactMap { talk.note(on: $0.row) }
+        #expect(notes.map(\.words) == ["The computer says:", "Stopped."] && notes.map(\.isNoFault) == [true, false])
+        #expect(notes[0].said == "A no ends opencode's answer. Write a message to go on: what waits goes out then too." && notes[0].provider == nil)
+        await talk.close()
+        await app.end()
+    }
+
     // MARK: An error in the words of a server
 
     private static func rows(_ contents: [TranscriptRow.Content]) -> [TranscriptRow] {
