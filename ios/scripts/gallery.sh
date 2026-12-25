@@ -14,9 +14,12 @@ xcrun simctl install "$UDID" "$APP"
 DATA=$(xcrun simctl get_app_container "$UDID" "$ID" data)
 rm -rf "$DATA/Documents/gallery"
 xcrun simctl launch "$UDID" "$ID" -gallery export "$@"
-for _ in $(seq 1 900); do
-  [[ -f "$DATA/Documents/gallery/done" || -f "$DATA/Documents/gallery/failed" ]] && break
+# How long all of them take depends on how many there are, so it is given up only when no picture came for three minutes.
+last="" still=0
+while [[ ! -f "$DATA/Documents/gallery/done" && ! -f "$DATA/Documents/gallery/failed" && $still -lt 180 ]]; do
   sleep 1
+  now=$(cat "$DATA/Documents/gallery/progress" 2>/dev/null || true)
+  if [[ "$now" == "$last" ]]; then still=$((still + 1)); else last=$now still=0; fi
 done
 mkdir -p "$OUT"
 cp "$DATA"/Documents/gallery/*.png "$OUT"/ 2>/dev/null || true
