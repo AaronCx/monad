@@ -1,5 +1,4 @@
 /// <reference path="./md.d.ts" />
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
@@ -48,7 +47,7 @@ import defaultPromptTemplate from "./review-prompt.md" with { type: "text" };
  * 2. checks: diff base..head, run the configured checks with the review
  *    profile, store the full CheckRunResults. An untrusted PR's config is
  *    read from the base sha and stripped of every executing field, and its
- *    build and test never run; the checks event records which it was.
+ *    lint, typecheck, build and test never run; the checks event records which it was.
  * 3. session_created: vendor session in the worktree, mode review (vendor
  *    plan mode layered by the backend per decision 0007), monad-checks
  *    injected by the daemon's backend factory.
@@ -364,8 +363,7 @@ export async function runReviewPlaybook(
   try {
     // Decision record 0009. A trusted review reads the worktree, as M2 did.
     // An untrusted review reads the PR BASE, which is the last state a repo
-    // maintainer approved, and then drops every field that decides what runs
-    // so lint and typecheck fall back to the detected toolchain.
+    // maintainer approved, and then drops every field that decides what runs.
     const loaded =
       trust === "trusted"
         ? await loadConfig(worktree)

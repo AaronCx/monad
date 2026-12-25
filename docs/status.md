@@ -3785,7 +3785,7 @@ these docs: `untrusted-tool-resolution.test.ts` 29 pass, 1 skip, 0 fail, and `no
 | On Windows a DLL loaded by name is looked for in the worktree, and whether a Bun shim's own search for node honours NoDefaultCurrentDirectoryInExePath is unknown (both not measured); volta's Windows shims are copies in a directory named `bin`, which the shim rule misses (inferred) | not measured on Windows | owner decision 2; R2 hardening for volta |
 | A bun older than 1.2.15 (or 1.3.3 for `.env`) that a wrapper starts, a compiled program that a wrapper or a Windows Bun shim starts, and an absolute interpreter in a `#!` line have only BUN_OPTIONS against them (inferred) | the tool's own file and its node are checked; what a wrapper starts is not | owner decision 2, else R2 hardening |
 | The checkout's top is found by its `.git` entry, so GIT_DIR with GIT_WORK_TREE, or a run inside an initialized submodule, is bounded lower (inferred) | review worktrees and normal clones have the entry | R2 hardening |
-| The review playbook appends "dependencies were not installed for this untrusted PR ..." to the summary of a skipped lint or typecheck, which misstates why it skipped | the table cell shows the skip's own reason | a later checks unit |
+| The review playbook appends "dependencies were not installed for this untrusted PR ..." to the summary of a skipped lint or typecheck, which misstates why it skipped | the table cell shows the skip's own reason | gone 2026-12-25: neither runs in an untrusted review |
 
 ### Limits that remain
 
@@ -3805,7 +3805,8 @@ these docs: `untrusted-tool-resolution.test.ts` 29 pass, 1 skip, 0 fail, and `no
 ### Owner decisions
 
 1. **Untrusted lint and typecheck skip on a machine without biome, tsc or ruff installed
-   globally.** Install them globally (outside any repository, on monadd's PATH), or later a
+   globally.** (Since 2026-12-25 this is about `monad checks --untrusted` alone: in reviews and sessions neither runs on
+   untrusted code, wherever a tool is installed.) Install them globally (outside any repository, on monadd's PATH), or later a
    toolchain monad owns, such as pinned `@biomejs/biome` and `typescript` under the monad state
    directory, searched explicitly instead of monadd's PATH. Until then they skip on the development
    Mac.
@@ -5225,9 +5226,8 @@ None.
   with `contextWindow` equal to the server's context size. A loopback server needs no file:
   `monad run --backend native:openai-compatible/<model>@http://127.0.0.1:8080/v1`.
 - Decide, when Unit 5 has numbers, whether fix mode should auto-allow allowlisted native shell
-  commands (decision 0011 says what such a change must do), whether review sessions should
-  confine reads to the worktree (both backends), and whether the model should learn why a
-  policy refused a call. Each is a security change with its own verify pass.
+  commands (decision 0011 says what such a change must do), and whether the model should learn why a
+  policy refused a call. (That review sessions confine reads to the worktree was built on 2026-12-25.) Each is a security change with its own verify pass.
 - **Unit 3's owner decisions** (the Unit 3 section has them in full). First: untrusted lint and
   typecheck are skipped on a machine without biome, tsc or ruff installed globally, this Mac
   included; install them globally, or choose a toolchain monad owns later. Second: whether

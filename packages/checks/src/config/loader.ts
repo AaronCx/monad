@@ -189,8 +189,9 @@ export interface SanitizedConfig {
  * Strips every config field that decides what monad executes or what monad's
  * own prompt says, leaving the fields that only describe what to look for.
  * Applied to any config an untrusted session got from a worktree, and to the
- * base config of an untrusted review so lint and typecheck run the DETECTED
- * toolchain rather than a supplied command line (decision record 0009).
+ * base config of an untrusted review, so that no command line comes from there.
+ * What `monad checks --untrusted` runs for lint and typecheck is the DETECTED
+ * toolchain (decision record 0009).
  *
  * `checks.secrets.custom_patterns` goes too: arbitrary regexes from a PR are
  * a ReDoS lever even with the scanner's execution bound. `extends` is already

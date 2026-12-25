@@ -823,7 +823,9 @@ the folder, on a disk that takes `docs` and `Docs` for one name. What the vendor
 and it grows. So there is no list of what is bad any more, but one of what is there:
 
 1. RULE vendorSessionMeta, `tools`: a review has Read, Grep and Glob, and the tools of monad-checks. No shell. MEASURED:
-   nothing else is offered but a placeholder that does nothing, and a call of Bash is an error, also after a switch from fix. A tool that a new version brings stays out by itself.
+   nothing else is offered but a placeholder that does nothing, and a call of Bash is an error. After a switch from fix the
+   vendor still lists its other tools to the model, and every call of one is an error. A tool that a new version brings stays
+   out by itself.
 2. RULE vendorSessionMeta, ask rules for all three: monad's policy judges each read and search. The vendor's own idea
    of what is inside counts for nothing.
 3. RULE decideReviewPermission: allowed is what is surely inside the review's folder (staysInside: the containment of
@@ -843,8 +845,8 @@ and it grows. So there is no list of what is bad any more, but one of what is th
    a `tsconfig.json` that names it had `tsc` print the values of an outside file, and an `extends` in `biome.json` its lines,
    before the model had called anything. Line numbers alone would be enough to spell such a file out, so no message is
    passed on at all. Record 0009 had listed this as a residual since Unit 3.
-7. RULE vendorSessionMeta: `outputStyle` and `language` have no value of the user's in a review of an untrusted pull request,
-   and `agent` in none. MEASURED: the agent that the user's settings name there brought its whole prompt, and its `tools`
+7. RULE vendorSessionMeta: in a session that begins as a review `outputStyle` and `language` have no value of the user's
+   where the pull request is untrusted, and `agent` has none in any. MEASURED: the agent that the user's settings name there brought its whole prompt, and its `tools`
    line took Grep, Glob and every tool of monad-checks away.
 8. RULE resolveConfig (packages/checks/src/mcp.ts): the configuration of an untrusted session comes from the base of its
    diff, without one from the last commit, and without that it is the defaults. MEASURED before: in a folder with no default
@@ -870,8 +872,9 @@ What is left:
   report, and `--post` publishes that before anybody has read it. OPEN, for the owner: that `--post` shows the report of an
   untrusted pull request and asks first. Nothing may post one by itself before this is closed.
 - A trusted review runs the checks of the pull request's own files (decision 0009), and what they run can read anything.
-- A session that is switched to a review keeps its conversation: what a person let it read in fix mode, and the user's
-  `CLAUDE.md`, stay before the model (MEASURED, for the vendor and for a native session).
+- A session that is switched to a review keeps its conversation: what a person let it read in fix mode stays before the
+  model (MEASURED, for the vendor and for a native session), and so do the user's `CLAUDE.md`, output style, language and
+  the agent of their settings. Where that agent has a `tools` line, the review has only the tools in it.
 - In a native session with the mode `review` the answer to a `read_file` through a link tells whether there is a file at its
   end: "Permission denied" or "monad cannot tell where it leads". `monad review` is no native session.
 - A pull request can hide files from Grep with an `.ignore` of its own. Glob, Read and `show_diff` still show them.

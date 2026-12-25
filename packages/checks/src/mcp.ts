@@ -302,7 +302,7 @@ async function showDiff(binding: ChecksMcpBinding, args: Record<string, unknown>
   const whole = await patchBetween(bounds.base, bounds.head, binding.cwd);
   const patch = file === undefined ? whole : patchOf(whole, file);
   if (patch === undefined) {
-    return `This diff has no change under the name ${JSON.stringify(file)}. git writes some names in quotes: call show_diff without a file to see all of it.`;
+    return `This diff has no change under the name ${JSON.stringify(file)}. It shows commits only, and git writes some names in quotes: call show_diff without a file to see all of it.`;
   }
   const bytes = Buffer.from(patch);
   if (from >= bytes.length) {

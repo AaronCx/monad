@@ -50,7 +50,7 @@ export const CHECKS_TOOLS = [
   checksTool(
     "show_diff",
     "Show what this session's diff changes, as git prints it: of a pull request all that it changes, " +
-      "otherwise the branch against the default branch. A long one comes in parts.",
+      "otherwise the commits of the branch against the default branch, without what is not committed. A long one comes in parts.",
     z.object({
       file: z.string().optional().describe("Only this file, by its path from the root of the repository"),
       from: z.number().int().min(0).optional().describe("Go on at this byte, as the part before says"),

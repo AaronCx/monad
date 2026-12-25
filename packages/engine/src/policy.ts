@@ -1293,7 +1293,7 @@ function reviewVerdictFor(
         kind: "reject",
         message:
           "execute is blocked in review mode; the monad-checks tools (run_checks) are the " +
-          "sanctioned way to run lint, typecheck, build, and test. If you need something " +
+          "only way to run what may run here. If you need something " +
           "else, say so in your review instead of running it.",
       };
     case "switch_mode":
