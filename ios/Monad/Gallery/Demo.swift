@@ -373,6 +373,11 @@ struct DemoScreen: View {
                     await demo.app.machines.first?.refresh()
                     if UserDefaults.standard.string(forKey: "asks") == "open" { Task { await demo.askInTheOpen(talk, after: .seconds(10)) } }
                 }
+                if UserDefaults.standard.bool(forKey: "tall") {
+                    let lines = { (turn: Int) in (1...30).map { "Answer \(turn), line \($0)." }.joined(separator: "\n\n") }
+                    _ = await demo.studio.tell("A tall talk", project: "atlas", turns: (1...300).map { ("Question \($0)", [.say(lines($0))]) })
+                    await demo.app.machines.first?.refresh()
+                }
                 if UserDefaults.standard.bool(forKey: "prints") { await demo.prints() }
                 // The app is busy most of the time, for so many seconds, and hears late of what a finger did.
                 let busy = UserDefaults.standard.double(forKey: "stalls")

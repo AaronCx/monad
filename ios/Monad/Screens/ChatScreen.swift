@@ -12,6 +12,7 @@ struct ChatScreen: View {
     /// The box of a step in which somebody scrolled. It is not the same as reading further up: the end stays in sight, and nothing older is loaded.
     @State private var boxBeingRead: UUID?
     @State private var isTouched = false
+    @State private var reading = TryPlace()
     @State private var isNearEnd = true
     /// Nothing is below what is on the screen.
     @State private var isAtEnd = true
@@ -79,6 +80,10 @@ struct ChatScreen: View {
                         }
                     }
                     .padding(.bottom, isStep && self.isStep(index + 1) ? 0 : Look.Gap.large)
+                    .onGeometryChange(for: CGRect?.self) { place in
+                        let frame = place.frame(in: .scrollView(axis: .vertical))
+                        return frame.minY <= 0 && frame.maxY > 0 ? frame : nil
+                    } action: { if let frame = $0 { (reading.row, reading.top, reading.height) = (item.id, frame.minY, frame.height) } }
                 }
                 if talk.isAtEnd { ForEach(talk.outbox) { waiting($0) } }
             }
@@ -112,6 +117,10 @@ struct ChatScreen: View {
         }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 600 } action: { isNearTop = $1 }
         .onScrollGeometryChange(for: Bool.self) { Self.below($0) < 8 } action: { isAtEnd = $1 }
+        .onScrollGeometryChange(for: [CGFloat].self) { [$0.contentOffset.y, $0.contentSize.height, $0.containerSize.height, $0.contentInsets.top] } action: { was, now in
+            if was[1] != now[1] || abs(was[0] - now[0]) > 60 { Try.say("offset \(Int(was[0])) to \(Int(now[0])), content \(Int(was[1])) to \(Int(now[1])), room \(Int(now[2])), inset \(Int(now[3])), touched \(isTouched)") }
+            (reading.offset, reading.content, reading.room) = (now[0], now[1], now[2])
+        }
         .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height < $0.containerSize.height + 80 } action: { isShort = $1 }
         .id(beginning)
         // Only for someone who went up: while a conversation opens, its top is near for a moment, and what is loaded then takes
@@ -216,7 +225,24 @@ struct ChatScreen: View {
     private func loadOlder() async {
         let first = talk.items.first?.id, top = position.viewID(type: Int64.self) ?? first
         await talk.loadOlder(isAtTheEnd: isFollowing)
-        if let top, !isFollowing, talk.items.first?.id != first { position.scrollTo(id: top, anchor: .top) }
+        guard !isFollowing, talk.items.first?.id != first else { return }
+        Try.say("older came: view \(top ?? -1), reading \(reading.row ?? -1) at \(Int(reading.top)) of \(Int(reading.height)), room \(Int(reading.room)), touched \(isTouched)")
+        switch Try.way {
+        case 0: if let top { position.scrollTo(id: top, anchor: .top) }
+        case 2:
+            if let row = reading.row {
+                let rest = reading.room - reading.height
+                position.scrollTo(id: row, anchor: abs(rest) < 1 ? .top : UnitPoint(x: 0, y: reading.top / rest))
+            }
+        case 3:
+            let (offset, content) = (reading.offset, reading.content)
+            Task {
+                for _ in 0..<20 where reading.content == content { try? await Task.sleep(for: .milliseconds(5)) }
+                Try.say("grew by \(Int(reading.content - content))")
+                position.scrollTo(y: offset + reading.content - content)
+            }
+        default: break
+        }
     }
 
     /// How far the end is below the screen. `containerSize` is without the room at the edges, so with it nobody was ever at the end.

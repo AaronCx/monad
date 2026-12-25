@@ -1,4 +1,5 @@
 import MonadModels
+import OSLog
 import SwiftUI
 import UIKit
 
@@ -428,4 +429,15 @@ struct QuietButton: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 50)
             .background(Look.sunken.opacity(configuration.isPressed ? 0.6 : 1), in: .rect(cornerRadius: Look.corner, style: .continuous))
     }
+}
+
+enum Try {
+    static let way = UserDefaults.standard.integer(forKey: "try")
+    static let log = Logger(subsystem: "hang", category: "probe")
+    static func say(_ words: String) { log.notice("BOX \(way) \(words, privacy: .public)") }
+}
+
+@MainActor final class TryPlace {
+    var row: Int64?
+    var top: CGFloat = 0, height: CGFloat = 0, room: CGFloat = 0, offset: CGFloat = 0, content: CGFloat = 0
 }
