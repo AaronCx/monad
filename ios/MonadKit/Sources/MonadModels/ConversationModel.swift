@@ -1318,7 +1318,7 @@ public final class ConversationModel: Identifiable {
         }
         // Since the tap. Nobody should confirm what cannot go out. Of one that can have arrived the computer still says what became of it.
         if let summary, !summary.writable, !place.isUnsure { return set(.failed(FolderWords.readOnly(isClosed: summary.state == .closed)), of: one.id) }
-        if let cannotWrite { return set(place.isUnsure ? .unsure("\(Self.unsure) \(cannotWrite)") : .failed(cannotWrite), of: one.id) }
+        if let cannotWrite { return set(unsent(place, cannotWrite), of: one.id) }
         do {
             let receipt = try await machine.client.send(
                 one.prompt, to: session, reason: FolderWords.reason(ofMessageTo: summary, on: machine.name, onMac: machine.isMac),
@@ -1367,16 +1367,20 @@ public final class ConversationModel: Identifiable {
             }
             let isUnsigned = if case .refused(_, "signature_required", _) = error { true } else { error == .notAsked }
             // The next one would ask for a finger without a tap, which would be taken for this one, and go out before it. From the end, as in `stop`.
-            if isUnsigned {
-                for other in line.reversed() where other !== place {
-                    needsFinger(other)
-                    leave(other)
-                }
-            }
+            let others = isUnsigned ? line.filter { $0 !== place } : []
+            others.reversed().forEach(leave)
             // This one is not signed by itself: "Again" does it, when the person says so.
             await readAnew(after: error)
+            // Only now it is known whether that helps the others. Each can have been taken back meanwhile.
+            for other in others {
+                guard case .waiting? = outbox.first(where: { $0.id == other.message })?.state else { continue }
+                if let whyNotSend { set(unsent(other, whyNotSend), of: other.message) } else { needsFinger(other) }
+            }
         }
     }
+
+    /// What stands at a message that cannot go out. An earlier try can have arrived all the same.
+    private func unsent(_ place: Place, _ why: String) -> Outgoing.State { place.isUnsure ? .unsure("\(Self.unsure) \(why)") : .failed(why) }
 
     /// Such a refusal says that what this phone knew of the session was old. No news say it where a folder went off the list.
     private func readAnew(after failure: MachineFailure) async {

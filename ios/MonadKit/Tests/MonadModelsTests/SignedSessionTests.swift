@@ -277,6 +277,36 @@ import Testing
         await screen.end()
     }
 
+    /// What the session is now is read before anything is said of the others, and nothing goes out meanwhile. Where this app cannot write, no finger
+    /// helps them. One of them is taken back while that is read, and is in the field then.
+    @Test(arguments: [false, true]) func whatIsBehindItIsNotToldToTryAgainInVain(isCovered: Bool) async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await screen.host.withhold("session")
+        await screen.host.set(permissions: .skip, of: screen.session)
+        let (answer, read) = (Gate(), Gate())
+        await screen.line.after("POST prompt") { await answer.wait() }
+        async let first: Void = screen.send("a")
+        try await eventually("refused, and its answer is on its way") { await answer.isWaitedFor }
+        async let second: Void = screen.send("b")
+        try await eventually("it waits for the other one") { screen.states.count == 2 }
+        async let third: Void = screen.send("c")
+        try await eventually("so does the next") { screen.states == [.sending, .waiting(isUnsure: false), .waiting(isUnsure: false)] }
+        await screen.line.before("GET \(screen.session)") { await read.wait() }
+        if isCovered { talk.cover(true, on: Self.here) }
+        await answer.open()
+        try await eventually("the session is read") { await read.isWaitedFor }
+        #expect(screen.states.dropFirst() == [.waiting(isUnsure: false), .waiting(isUnsure: false)] && screen.app.notice == nil)
+        await talk.takeBack(try #require(talk.outbox.last).id)
+        #expect(talk.draft == "c")
+        await read.open()
+        _ = await (first, second, third)
+        #expect(screen.states.count == 2 && screen.states.last == .failed("Nothing asks here" + Self.how) && screen.app.notice == nil)
+        #expect(screen.asked.reasons.isEmpty && talk.draft == "c")
+        #expect(await screen.count("POST /sessions/\(screen.session)/prompt") == 1)
+        await screen.end()
+    }
+
     // MARK: Only over its own conversation
 
     /// The screen of the conversation.
