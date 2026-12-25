@@ -93,7 +93,7 @@ import Testing
     }
 
     @Test(arguments: [
-        (SessionSummary.Mode.interactive, true, "The agent can read everything in its folder without asking, so each message needs your fingerprint."),
+        (SessionSummary.Mode.interactive, true, "Some agents read everything in a folder like this without asking, so each message needs your fingerprint."),
         (.interactive, false, nil), (.interactive, nil, nil), (.fix, true, nil), (.fix, nil, nil),
     ] as [(SessionSummary.Mode, Bool?, String?)])
     func theSheetOfTheSessionSaysWhatTheFingerIsFor(mode: SessionSummary.Mode, signs: Bool?, why: String?) async throws {
