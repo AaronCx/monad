@@ -30,12 +30,13 @@ import Testing
             #expect(new.offersFix && new.isFix && new.placeLine == fixes)
             new.choose(harness: harness)
             // Of opencode no model is chosen yet, and it takes no fix with any.
-            #expect(new.harness == harness && !new.offersFix && !new.isFix && new.placeLine == asks)
+            #expect(new.harness == harness && !new.offersFix && !new.isFix && new.placeLine == asks && new.fixNotice == Self.isLost)
             new.choose(harness: "claude-code")
             #expect(new.offersFix && !new.isFix && new.placeLine == asks)
         }
         // Where the computer does not say it, it refuses what it does not take.
         new.isFix = true
+        #expect(new.fixNotice == nil)
         new.choose(harness: "monad")
         #expect(new.offersFix && new.isFix && new.placeLine == fixes)
         await stage.app.end()
@@ -55,6 +56,39 @@ import Testing
         await stage.app.end()
     }
 
+    /// A computer that has just started does not know it for a moment. Whoever read that they are asked has not chosen the fix again by that.
+    @Test func aFixThatAListTookAwayComesBackOnlyWithATap() async throws {
+        let (stage, new) = try await qwen()
+        let watching = Task { await new.watch() }
+        new.isFix = true
+        await stage.host.set(providers: [Self.studio(onlyTalks: true)])
+        await stage.machine.refresh()
+        try await eventually("it is said") { new.fixNotice == Self.isLost }
+        #expect(!new.isFix && new.problem == nil && new.canStart)
+        await stage.host.set(providers: [Self.studio()])
+        await stage.machine.refresh()
+        #expect(new.offersFix && !new.isFix && new.placeLine == "In harbor on Studio, in a copy" && new.fixNotice == Self.isLost)
+        // It stood there at the tap on "Start", so it was read, and another tap on the same choice changes nothing.
+        await stage.host.refuse("POST /sessions", 502, "start_failed")
+        #expect(await new.start() == nil && new.fixNotice == nil)
+        new.isFix = false
+        #expect(try await stage.starts.map(\.mode) == [.interactive] && new.problem == "The computer says start_failed.")
+        for isFix in [true, false] {
+            new.isFix = isFix
+            #expect(new.isFix == isFix && new.fixNotice == nil)
+        }
+        // It is of a registered folder, and there is no such choice for a chat.
+        new.isFix = true
+        await stage.host.set(providers: [Self.studio(onlyTalks: true)])
+        await stage.machine.refresh()
+        try await eventually("once more") { new.fixNotice == Self.isLost }
+        new.choose(.chat)
+        #expect(new.fixNotice == nil)
+        watching.cancel()
+        await watching.value
+        await stage.app.end()
+    }
+
     /// The list was from before, so the start finds it out. The sheet offers no fix then, and why stays there.
     @Test func whyThereIsNoFixStays() async throws {
         let (stage, new) = try await qwen()
@@ -64,12 +98,12 @@ import Testing
         await stage.host.set(providers: [Self.studio(onlyTalks: true)])
         let said = "This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools."
         #expect(await new.start() == nil && new.problem == said)
-        try await eventually("read again") { !new.offersFix }
+        try await eventually("read again") { new.fixNotice == Self.isLost }
         for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
-        #expect(!new.isFix && new.problem == said && new.canStart)
+        #expect(!new.offersFix && !new.isFix && new.problem == said && new.canStart)
         // Whoever has read it says that they are to be asked.
         new.isFix = false
-        #expect(new.problem == nil)
+        #expect(new.problem == nil && new.fixNotice == nil)
         #expect(await new.start() != nil)
         #expect(try await stage.starts.map(\.mode) == [.fix, .interactive])
         watching.cancel()
@@ -152,6 +186,8 @@ import Testing
     }
 
     // MARK: Helpers
+
+    private static let isLost = "The app went back to \u{201C}Ask me\u{201D}."
 
     private static func studio(onlyTalks: Bool = false) -> FakeMachine.Provider {
         FakeMachine.Provider("studio", ["qwen"], address: "one", isHere: true, onlyTalk: onlyTalks ? ["qwen"] : [])

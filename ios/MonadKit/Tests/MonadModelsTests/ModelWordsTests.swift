@@ -42,7 +42,7 @@ import Testing
     private static let atAStart = [
         ModelWords.whatAHarnessIs, ModelWords.unchecked("Studio"), ModelWords.ownModel, ModelWords.ownModelOfSeveral, ModelWords.notAvailable("Studio"), ModelWords.noneWorks("Studio"),
         ModelWords.gone("Opus 5.5", "Studio"), ModelWords.off("Opus 5.5", "Studio"), ModelWords.effortGone("Opus 5.5"),
-        ModelWords.changedBeforeTheStart("Studio"), ModelWords.tooLateToStart, ModelWords.noHit,
+        ModelWords.changedBeforeTheStart("Studio"), ModelWords.tooLateToStart, ModelWords.noHit, ModelWords.fixLost,
     ]
     private static let inASession = [
         ModelWords.runsItsOwn("Claude Code"), ModelWords.notOffered, ModelWords.effortsNotKnown, ModelWords.noOptions("Studio"), ModelWords.fromTheNextOn,
@@ -206,6 +206,7 @@ import Testing
                 "Opus 5.5 is not offered on Studio now. Choose another one.", "Opus 5.5 cannot start on Studio now. Choose another one.",
                 "Opus 5.5 does not have this effort now. Choose another one or Default.",
                 "The settings on Studio changed. Read this once more.", "That did not count: it came too late. Start once more.", "No model with these words.",
+                "The app went back to \u{201C}Ask me\u{201D}.",
             ])
     }
 
