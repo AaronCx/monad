@@ -4,7 +4,7 @@ import Observation
 
 /// What a new session will be.
 @Observable @MainActor
-public final class NewSessionModel {
+public final class NewSessionModel: OffersModels {
     public var text = "" {
         didSet { if text != oldValue { forget(.command) } }
     }
@@ -216,38 +216,14 @@ public final class NewSessionModel {
         return groups
     }
 
-    /// The words that lead to the page with all of them. Nil while the sheet has room for them.
-    public var allModels: String? {
-        let count = modelGroups.reduce(0) { $0 + $1.items.count }
-        return count > 8 ? ModelWords.all(count) : nil
-    }
-
-    /// What of them stands on the sheet: of a long list only the chosen one, under who gets a chat there. What does not work is on the page.
-    public var groupsOnSheet: [ModelGroup] {
-        guard allModels != nil else { return modelGroups }
-        return modelGroups.compactMap { group in
-            group.items.first { $0.id == model?.id }.map { ModelGroup(id: group.id, title: group.title, items: [$0]) }
-        }
-    }
+    public var markedModel: String? { model?.id }
 
     /// What the computer says of these models. It stands with all of them: on their page, and on the sheet where they have none.
     public var hints: [String] { (shown.harnesses.first { $0.id == harness }?.hints ?? []).map(Exact.shown) }
     public var hintsOnSheet: [String] { allModels == nil ? hints : [] }
 
-    /// What is looked for on the page with all of them. It is here, so that it is not lost when the phone is folded.
     public var modelSearch = ""
-    /// What stands on that page.
-    public var groupsOnPage: [ModelGroup] { modelGroups.found(by: modelSearch) }
-    /// In the place of the models, where the search finds none.
-    public var noHit: String? { groupsOnPage.isEmpty && !modelGroups.isEmpty ? ModelWords.noHit : nil }
-    /// For VoiceOver, while something is looked for.
-    public var hitsNotice: String? {
-        if modelSearch.allSatisfy(\.isWhitespace) || modelGroups.isEmpty { return nil }
-        let count = groupsOnPage.reduce(0) { $0 + $1.items.count + $1.off.count }
-        return count == 0 ? ModelWords.noHit : ModelWords.models(count)
-    }
-
-    /// From that page back to the sheet, also with the one that was marked already.
+    /// From the page with all of them back to the sheet, also with the one that was marked already.
     public func take(_ model: ModelItem) { (self.model, trail, modelSearch) = (model, [], "") }
 
     /// The computer cannot say whether the chosen one works, which is said beside it.
