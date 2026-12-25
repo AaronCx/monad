@@ -277,6 +277,9 @@ own, so nothing is hidden by what came later. Only the last lines are on screen,
 ended, so nothing below moves when more comes. **Show the lines above** brings the others, and the copy button
 takes all that the phone has. A step that you opened stays open until you leave the conversation.
 
+A command that never got a yes printed nothing. What stands there then is what the agent or the computer says
+of it.
+
 Where an agent sends the lines while the command runs, as Codex does, they are there at once. Below them the app
 says when they may not be all. That is so while the command runs, also when the rest comes only with its end, and
 for good when no end told the phone what was printed, as when you stop the turn. Codex says only at the end what
