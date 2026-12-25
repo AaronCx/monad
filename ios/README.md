@@ -277,8 +277,10 @@ own, so nothing is hidden by what came later. Only the last lines are on screen,
 ended, so nothing below moves when more comes. **Show the lines above** brings the others, and the copy button
 takes all that the phone has. A step that you opened stays open until you leave the conversation.
 
-A command that never got a yes printed nothing. What stands there then is what the agent or the computer says
-of it.
+Claude Code sends all of it at the end, as one block of code. That is shown whole, without **Show the lines
+above**, and with the steps of a progress bar on one line: the carriage return between them is written out, as
+`\u{D}`. A command that never got a yes printed nothing. What stands there then is what the agent or the
+computer says of it.
 
 Where an agent sends the lines while the command runs, as Codex does, they are there at once. Below them the app
 says when they may not be all. That is so while the command runs, also when the rest comes only with its end, and
