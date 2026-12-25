@@ -391,11 +391,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       expect(shown).toBe(say);
       return monad;
     };
+    const hung = () => (existsSync(pid) ? Number(readFileSync(pid, "utf8")) : 0);
     let monad = await refusedAfter(3);
-    if (!existsSync(pid)) {
+    if (hung() === 0) {
       monad = await refusedAfter(20); // This computer is so busy that what comes before Codex took all of the three seconds.
     }
-    expect(await stillAlive(() => [Number(readFileSync(pid, "utf8"))])).toEqual([]);
+    expect(hung()).toBeGreaterThan(0); // Of a program without a number nobody can say that it is gone.
+    expect(await stillAlive(() => [hung()])).toEqual([]);
     const { id } = monad.manager.createRecord({ cwd: bench.repo, backend: "codex-acp" });
     monad.send(id, "one");
     await monad.idle(id);
