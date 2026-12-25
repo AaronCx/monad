@@ -338,6 +338,40 @@ import Testing
         await app.becomeInactive()
     }
 
+    /// Codex asks once more when a command failed in its sandbox, and only the reason of that card is another one. Whoever gets it right after
+    /// a yes takes it for the first, and that the yes did not arrive.
+    @Test func aSecondQuestionAboutTheSameIsSaidToBeNew() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        let sessions = [await studio.tell("a"), await studio.tell("b")]
+        let choices: JSONValue = [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]
+        func ask(_ command: String, because reason: JSONValue, in session: Int = 0) async throws -> QuestionItem {
+            await studio.ask(
+                ["title": "touch", "folder": "/w", "kind": "execute", "command": .string(command), "reason": reason, "choices": choices], in: sessions[session])
+            let key = await studio.open().last?.key
+            try await eventually("a question") { app.questions.contains { $0.question.key == key } }
+            return try #require(app.questions.first { $0.question.key == key })
+        }
+        func answer(_ item: QuestionItem, yes: Bool) async { #expect(await app.machines[0].answer(item, yes: yes) == nil) }
+        let command = "touch ../\u{E9}"
+        // A no to one of them is none to the next.
+        let denied = try await ask(command, because: "It may run outside the sandbox.")
+        await answer(denied, yes: false)
+        let first = try await ask(command, because: "It may run outside the sandbox.")
+        #expect(!denied.isAgain && !first.isAgain)
+        await answer(first, yes: true)
+        // Another command, also one that for Swift is the same, and another session.
+        for (other, session) in [("touch ../b", 0), ("touch ../e\u{301}", 0), (command, 1)] {
+            #expect(try await !ask(other, because: "It failed in the sandbox.", in: session).isAgain, "\(other) in \(session)")
+        }
+        let second = try await ask(command, because: "It failed in the sandbox.")
+        #expect(second.isAgain && second.id != first.id)
+        // A yes to something else, and nobody takes this one for the first any more.
+        await answer(try #require(app.questions.first { $0.card?.command == "touch ../b" }), yes: true)
+        #expect(app.questions.allSatisfy { !$0.isAgain })
+        await app.becomeInactive()
+    }
+
     /// What happens while everything is read anew is newer than what is read.
     @Test func newsDuringARefresh() async throws {
         let studio = FakeMachine(name: "Studio")
