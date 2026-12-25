@@ -156,7 +156,7 @@ struct FakeHarnesses: Sendable {
 
     // MARK: What is there, and what is known of it
 
-    mutating func add(_ backend: JSONValue) { backends.append(backend) }
+    mutating func add(_ backend: JSONValue, at place: Int?) { backends.insert(backend, at: place ?? backends.count) }
 
     /// Another list, of which no vendor told anything yet.
     mutating func set(_ backends: [JSONValue]) { (self.backends, catalog, settings) = (backends, [:], nil) }
