@@ -90,6 +90,7 @@ struct NewSessionScreen: View {
         // What is left of a refusal once another model is chosen was heard with it.
         .onChange(of: new.problem) { before, now in if let now, before?.hasSuffix(now) != true { announce(new.problem) } }
         .onChange(of: new.modelNotice) { announce(new.isNoticeKnown ? nil : new.modelNotice) }
+        .onChange(of: new.pickedNotice) { announce(new.pickedNotice) }
         .onChange(of: new.effortNotice) { announce(new.effortNotice) }
         .onChange(of: new.modelLine) { if let notice = new.changeNotice, let line = new.modelLine { announce("\(notice) \(line)") } }
         .onChange(of: new.keyNotice) { announce(new.keyNotice) }
@@ -134,9 +135,9 @@ struct NewSessionScreen: View {
             if offer.showsHarnesses { Flow { ForEach(offer.harnesses) { chip($0) } } }
             if offer.noneWorks {
                 ProblemLine(text: ModelWords.noneWorks(computer)).padding(.horizontal, Look.Gap.hair)
-                ForEach(offer.harnesses) { why($0.name, reasons($0)) }
-            } else if let one = offer.harnesses.first(where: { $0.id == new.explained }) {
-                why(one.name, reasons(one))
+                ForEach(offer.harnesses) { why($0.name, new.reasons($0)) }
+            } else if !new.explained.isEmpty {
+                ForEach(new.explained) { why($0.name, new.reasons($0)) }
             } else {
                 QuietLine(text: new.harness == nil ? ModelWords.chooseAHarness : ModelWords.whatAHarnessIs)
             }
@@ -147,7 +148,7 @@ struct NewSessionScreen: View {
         Button {
             touched()
             new.choose(harness: harness.id)
-            if harness.state == .off { announce(reasons(harness).joined(separator: " ")) } else if new.isModelMissing { announce(ModelWords.chooseAModel) }
+            if harness.state == .off { announce(new.reasons(harness).joined(separator: " ")) } else if new.isModelMissing { announce(ModelWords.chooseAModel) }
         } label: {
             Chip(text: Exact.shown(harness.name), isOn: harness.id == new.harness, isOff: harness.state == .off)
         }
@@ -198,13 +199,6 @@ struct NewSessionScreen: View {
         }
         .font(.footnote).foregroundStyle(Look.quiet).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.horizontal, Look.Gap.hair)
         .accessibilityElement(children: .combine)
-    }
-
-    private func reason(_ off: ModelOffer.Off) -> String { off.hint.map(Exact.shown) ?? ModelWords.notAvailable(computer) }
-
-    /// Each with its name, where that does not stand above them already: an older computer names no harness.
-    private func reasons(_ harness: ModelOffer.Harness) -> [String] {
-        harness.off.map { harness.off.count > 1 || harness.name.isEmpty ? "\(Exact.shown($0.name)): \(reason($0))" : reason($0) }
     }
 
     // MARK: Below
