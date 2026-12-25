@@ -16,6 +16,8 @@ public struct LogEvent: Codable, Hashable, Sendable {
         public static let reviewReport = Kind(rawValue: "review_report")
         public static let turnEnded = Kind(rawValue: "turn_ended")
         public static let optionsChanged = Kind(rawValue: "options_changed")
+        /// Who says yes in the session is another one.
+        public static let permissionsChanged = Kind(rawValue: "permissions_changed")
         public static let error = Kind(rawValue: "error")
         public static let closed = Kind(rawValue: "closed")
         /// The phone's own: an event that it could not read. Its place in the log is known.
