@@ -189,7 +189,7 @@ actor Between: Transport {
         for _ in 0..<40 { await between.next("GET /stream", .says(status, Between.html)) }
         await app.becomeActive()
         try await eventually("off") { if case .off(_, .noMonadd) = machine.reach { true } else { false } }
-        #expect(Words.of(.noMonadd, machine.name) == "Studio is on, but monadd does not answer there.")
+        #expect(Words.of(.noMonadd, machine.name) == "Studio is on, but monadd does not answer there. Run \"monad daemon start\" on the computer.")
         try await eventually("tried again until it answers") { machine.reach == .online }
         // What monadd itself says stays what it is.
         await between.next("GET /projects", .computer(status, Between.refusal("mixed_unavailable")))

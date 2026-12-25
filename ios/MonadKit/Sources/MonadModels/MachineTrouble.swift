@@ -16,8 +16,11 @@ public struct MachineTrouble: Equatable, Sendable {
         switch failure {
         case .noMonadd:
             title = "\(name) is on, but monadd does not answer there"
-            // monadd closes its door when its last phone is taken off, so this one never hears that it was removed.
-            text = "Is it running? If this phone was taken off the list there, pair it again."
+            // Most often it only has to be started, as after a restart of the computer, and nobody needs another pairing for that. But monadd also
+            // closes its door when its last phone is taken off, so this one never hears that it was removed. So the new pairing comes second.
+            text =
+                "\(Words.startIt) That changes nothing about the pairing. "
+                + "If it does not help, this phone may have been taken off the list there: pair it again."
             line = "On, but monadd does not answer there"
             canPairAgain = true
         case _ where failure.isOutOfReach:

@@ -127,7 +127,7 @@ import Testing
     /// A failure that is new here has to get its sentence, or this does not compile.
     private func sentence(_ failure: MachineFailure) -> String {
         switch failure {
-        case .noMonadd: "Studio is on, but monadd does not answer there."
+        case .noMonadd: "Studio is on, but monadd does not answer there. Run \"monad daemon start\" on the computer."
         case .lineBroke, .lineClosed, .lineTooSlow: "The answer of Studio did not come through. The connection broke, or it is too slow."
         case .busy: "Studio did not answer in time. It can be busy, or the connection is too slow."
         case .unreachable: "Studio cannot be reached. Is it awake, and is Tailscale on here and there?"
@@ -196,6 +196,19 @@ import Testing
         }
     }
 
+    /// After a restart of the computer monadd only has to be started, and another pairing is work for nothing. So what starts it comes first. And
+    /// nobody is told to start it where something else is wrong.
+    @Test func monaddIsStartedBeforeAnybodyPairsAgain() throws {
+        for failure in Self.all {
+            let isNamed = [MachineTrouble(failure, Self.name).text, Words.of(failure, Self.name)].map { $0.contains("\"monad daemon start\"") }
+            #expect(isNamed == [failure == .noMonadd, failure == .noMonadd], "\(failure)")
+        }
+        let text = MachineTrouble(.noMonadd, Self.name).text
+        let start = try #require(text.firstRange(of: "monad daemon start"))
+        let pair = try #require(text.firstRange(of: "pair it again"))
+        #expect(start.upperBound < pair.lowerBound)
+    }
+
     @Test func theListSaysWhatIsWrongWithAComputer() {
         func trouble(_ failure: MachineFailure) -> [String] {
             let trouble = MachineTrouble(failure, Self.name)
@@ -205,7 +218,9 @@ import Testing
             trouble(.unreachable("x")) == ["Studio cannot be reached", "Is it awake, and is Tailscale on here and there?", "Cannot be reached"])
         #expect(
             trouble(.noMonadd) == [
-                "Studio is on, but monadd does not answer there", "Is it running? If this phone was taken off the list there, pair it again.",
+                "Studio is on, but monadd does not answer there",
+                "Run \"monad daemon start\" on the computer. That changes nothing about the pairing. "
+                    + "If it does not help, this phone may have been taken off the list there: pair it again.",
                 "On, but monadd does not answer there",
             ])
         #expect(
@@ -283,6 +298,24 @@ import Testing
             await studio.set(standIn: nil)
             try await eventually("it is there again") { machine.reach == .online }
         }
+        await app.end()
+    }
+
+    /// The computer was restarted, and later somebody starts monadd there. The app says how, and goes on with the pairing that it had.
+    @Test func onceMonaddIsStartedThePhoneIsBackWithTheSamePairing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, _) = try await appWithSomethingBetween(studio)
+        await studio.set(standIn: .tailscale)
+        try await eventually("it says how to start it") {
+            machine.absence == "Studio is on, but monadd does not answer there. Run \"monad daemon start\" on the computer."
+        }
+        #expect(machine.trouble?.text.hasPrefix("Run \"monad daemon start\" on the computer. That changes nothing about the pairing.") == true)
+        // It has another door after a start.
+        await studio.openDoor()
+        await studio.set(standIn: nil)
+        try await eventually("it is there again") { machine.reach == .online }
+        #expect(machine.trouble == nil && machine.absence == nil && app.machines.count == 1)
+        #expect(await studio.deviceList == ["Duo"])
         await app.end()
     }
 

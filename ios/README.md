@@ -58,8 +58,11 @@ the pairing is done, also drafts and messages that were not sent. Nothing of it 
 
 **Once it is paired,** the phone says of a computer that
 
-- it cannot be reached: it is off or asleep, or Tailscale is off here or there;
-- `monadd` does not answer there: the computer is on, and `monadd` is not running or listens for no phone now;
+- it cannot be reached: it is off or asleep, Tailscale is off here or there, or its address was taken back with
+  `monad device unexpose`;
+- `monadd` does not answer there: the computer is on, and `monadd` is not running or listens for no phone now. After
+  a restart of the computer nothing starts it by itself. Run `monad daemon start` there: that changes nothing about
+  the pairing. If it does not help, this phone may have been taken off the list there: pair it again;
 - something else answers at its address: whoever it was could not show that it is your computer, and nothing
   that it said is believed or shown. If monad was set up anew there, pair the phone again;
 - it removed this phone: the computer said so itself and signed it. That is final. You can still read what is

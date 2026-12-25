@@ -68,6 +68,8 @@ struct VoidKey: DeviceKey {
 public enum Words {
     static let isItAwake = "Is it awake, and is Tailscale on here and there?"
     static let isItBusy = "It can be busy, or the connection is too slow."
+    /// Nothing starts monadd by itself after a restart of the computer. Where it runs already, the command says so and changes nothing.
+    static let startIt = "Run \"monad daemon start\" on the computer."
     /// What VoiceOver says of a session's ring, whatever the reason is. The reason stands with its computer, and only one of them is that this
     /// is out of reach.
     public static let nothingComes = "Nothing comes from this computer"
@@ -75,7 +77,7 @@ public enum Words {
 
     public static func of(_ failure: MachineFailure, _ machine: String) -> String {
         switch failure {
-        case .noMonadd: "\(machine) is on, but monadd does not answer there."
+        case .noMonadd: "\(machine) is on, but monadd does not answer there. \(startIt)"
         case _ where failure.isBrokenLine: "The answer of \(machine) did not come through. The connection broke, or it is too slow."
         case .busy: "\(machine) did not answer in time. \(isItBusy)"
         case .unreachable: "\(machine) cannot be reached. \(isItAwake)"
