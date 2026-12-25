@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,6 +103,13 @@ test("without MONAD_SANDBOX=1 the sandbox policy is refused, and nothing runs", 
   expect(fake.requests.length).toBe(before);
   expect(existsSync(join(where.cwd, "held.txt"))).toBe(false);
   expect(existsSync(where.home)).toBe(false);
+}, 30_000);
+
+test("a run leaves nothing in the folder for temporary files", async () => {
+  const where = place();
+  expect((await exec(["--backend", fake.backend, "hello"], where)).code).toBe(0);
+  expect((await exec(["--backend", fake.backend, "--policy", "sandbox", "perm"], { ...where, env: { MONAD_SANDBOX: "1" } })).code).toBe(0);
+  expect(readdirSync(where.tmp).filter((name) => name.startsWith("monad"))).toEqual([]);
 }, 30_000);
 
 test("with the sandbox a write runs unasked, and the summary is the last line and the file", async () => {
