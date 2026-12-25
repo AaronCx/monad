@@ -138,6 +138,9 @@ struct CodexExamples: Decodable {
         #expect(cards.map(\.otherNameOfYes) == ["Yes, proceed", "Yes, proceed", "Yes, proceed"])
         let other = "No, and tell Codex what to do differently"
         #expect(cards.map(\.otherNameOfNo) == ["No, continue without running it", other, other])
+        // opencode says "Allow once" and "Reject" on each of its cards, and that is no more than the buttons say.
+        let short = try CodexExamples.read("opencode").cards.map { try QuestionCard(reading: Self.text($0.card)) }
+        #expect(short.count == 6 && short.allSatisfy { $0.reject?.id == "reject" && $0.otherNameOfNo == nil && $0.allowOnce?.id == "once" && $0.otherNameOfYes == nil })
 
         struct Made: Decodable { var name, card: String }
         let made = try JSONDecoder().decode([Made].self, from: fixture("question-cards")).compactMap { made in
@@ -145,7 +148,7 @@ struct CodexExamples: Decodable {
         }
         #expect(made.sorted() == ["EnterPlanMode: No, start implementing now", "ExitPlanMode 2: No, keep planning", "ExitPlanMode: No, keep planning"])
 
-        for usual in ["No", "Deny", "Deny once", "no", "DENY ONCE"] { #expect(try Self.no(#"{"id":"n","name":"\#(usual)","kind":"reject_once"}"#) == nil, "\(usual)") }
+        for usual in ["No", "Deny", "Deny once", "Reject", "Reject once", "no", "DENY ONCE"] { #expect(try Self.no(#"{"id":"n","name":"\#(usual)","kind":"reject_once"}"#) == nil, "\(usual)") }
         for other in ["", "No ", #"No\u200b"#, "Never"] { #expect(try Self.no(#"{"id":"n","name":"\#(other)","kind":"reject_once"}"#) != nil, "\(other)") }
         // Where nobody can say no, there is no name for it.
         #expect(try Self.no(#"{"id":"n","name":"No, never","kind":"reject_always"}"#) == nil)
