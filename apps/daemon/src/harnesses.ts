@@ -128,8 +128,8 @@ export function harnessList(
     const marks = [...(onlyTalks ? [ONLY_TALKS] : []), ...(holdsLittle ? ["Holds little text. Good for short tasks."] : [])];
     const name = nameOf(model); // The file can name a model by its path.
     const models = [{ id: model, name, ...(marks.length > 0 ? { description: marks.join(" ") } : {}) }];
-    // The loop gives one that only talks no tools, so it reads nothing.
-    const holds = { modes: modesToStart(id), readsUnasked: HARNESSES.native.readsUnasked && !onlyTalks };
+    // The loop gives one that only talks no tools, so it reads and changes nothing.
+    const holds = { modes: modesToStart(id, !onlyTalks), readsUnasked: HARNESSES.native.readsUnasked && !onlyTalks };
     list.push({ id, name, harness: loop, ...provider(providerName(id)), models, ...holds, ...look });
   }
   // No session can name the ids from here on, so a start on one is refused like one on a backend that does not exist.

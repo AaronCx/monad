@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GatedLook } from "@aaroncx/backends";
+import type { NativeSetup } from "@aaroncx/backends/native";
 import { type BackendFactory, Projects, type RunOptions, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import { type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionSummarySchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -14,6 +15,8 @@ import { TestPhone } from "./proof-phone.ts";
 /** A phone at the door of a monadd without programs: a made-up Codex or opencode, and a look at it that the test sets. */
 
 export const LOCAL = "native:pc/qwen";
+/** One of the same server's that has no tools. It is in the list once a test has it found (`seen.found`). */
+export const TALKS = "native:pc/gemma";
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
@@ -78,9 +81,9 @@ export async function gatedDoor({ kind, before, startsOr }: GatedDoorOptions) {
     },
   });
   const started: Array<{ trust?: string; cwd: string }> = [];
-  /** What a look sees now, what the list has, and how often somebody waited for a look. */
-  const seen: { now?: GatedLook; listed?: GatedLook; looks: number } = { now: before, listed: before, looks: 0 };
-  const native = { models: [{ id: LOCAL, model: "qwen" }], providers: [{ id: "pc", baseURL: "http://192.0.2.7:11434/v1", here: false, paid: false, keyed: false }] };
+  /** What a look sees now, what the list has, how often somebody waited for a look, and the models that the next look finds at the server. */
+  const seen: { now?: GatedLook; listed?: GatedLook; looks: number; found: NativeSetup["models"] } = { now: before, listed: before, looks: 0, found: [] };
+  const native: NativeSetup = { models: [{ id: LOCAL, model: "qwen" }], providers: [{ id: "pc", baseURL: "http://192.0.2.7:11434/v1", here: false, paid: false, keyed: false }] };
   const projects = new Projects(store, { env, home: join(root, "somebody") });
   const door = new AppDoor({
     manager,
@@ -93,6 +96,7 @@ export async function gatedDoor({ kind, before, startsOr }: GatedDoorOptions) {
         seen.looks += 1;
         seen.listed = seen.now;
       }
+      native.models.push(...seen.found.splice(0));
     },
     canDecide: () => true,
     dbPath,

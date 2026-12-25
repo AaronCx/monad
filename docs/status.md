@@ -71,7 +71,7 @@ optional on the wire: absent means "not known". Records 0014 (cards, events, the
 
 ### What landed
 
-- **The list says what an agent can**: `modes`, from the function that also refuses a start, and `readsUnasked`.
+- **The list says what an agent can**: `modes`, from the function that also refuses a start, and `readsUnasked`. A model that only talks takes no fix from a phone any more: each one ended at its first message.
 - **A card says that a no ends the answer** (`noEndsAnswer`, for Codex's changes and all of opencode's), **and that an entry of its changes is one place of a file** (`part`). Only what
   monad itself knows sets either.
 - **An `error` event that tells of no failure has `notice`**: a no that ended an answer, a command that still runs, a change that monad refused, and five more kinds.

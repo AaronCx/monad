@@ -81,6 +81,9 @@ export const no = (code: AppErrorCode, why?: Error): Refused => ({ ok: false, co
 /** Codex, opencode and every other agent keep a chat of their own, so none goes from one to the other (decision records 0020 and 0021). */
 const STAYS = "A chat stays with the agent that it began with. For another agent start a new chat.";
 
+/** For a model whose server says that it has no tools (decision record 0017). */
+const NO_FIX = "This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools.";
+
 const isGated = (backend: string): boolean => gatedHarness(backend) !== undefined;
 
 /** Rows of one device within a minute about what it may not: a request whose signature does not hold costs it nothing. */
@@ -537,6 +540,10 @@ export class AppWriting {
     const spec = parseBackendId(body.backend);
     if (!offer || !spec) {
       return no("backend_unavailable");
+    }
+    // An agent that takes no fix was refused before the look. That a model only talks is known after it.
+    if (offer.modes?.every((mode) => mode !== body.mode)) {
+      return no("mode_refused", new Error(NO_FIX));
     }
     const gated = isGated(body.backend);
     if (gated && offer.state !== "ready") {

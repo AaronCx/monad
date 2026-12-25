@@ -516,7 +516,7 @@ session is untrusted). `backend` must be one the machine offers: `claude-acp`, o
 each model `providers.json` names and that could run (record 0016), never with a base URL, so a phone never names an
 address. Since 2026-12-23 a model that a server of the owner's has is offered too; where the list does not have the one that is named,
 the start waits for a look at its server, two seconds at most, and is judged then. `mode` is `interactive`, or `fix` together with `ownCopy` in a registered folder; anything else is
-`mode_refused`. A model or effort that the backend is known not to offer is refused next, before anything is made
+`mode_refused`, and after that look so is a fix with a model that only talks (record 0017). A model or effort that the backend is known not to offer is refused next, before anything is made
 (`model_unavailable`, `effort_unavailable`); for a chat with Claude that is known by what it said it offers. What it
 never said, and what is chosen in a registered or a picked folder, whose settings decide too, is checked with the same
 codes when its vendor starts (below). A first message that monad does not send (`command_refused`, "A message" below)

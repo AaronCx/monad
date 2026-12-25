@@ -20,9 +20,11 @@ export function onlyTalks(backend: string): string | undefined {
 
 /**
  * The modes in which a phone can start a session with this backend: the machine's list names them, and a start in any other is refused
- * (mode_refused). A fix needs a copy of a registered folder besides.
+ * (mode_refused). A fix needs a copy of a registered folder besides. `hasTools` is false of a model whose server says that it has none:
+ * it can change no file, and a fix would end at its first message (decision record 0017).
  */
-export const modesToStart = (backend: string): SessionMode[] => (onlyTalks(backend) === undefined ? ["interactive", "fix"] : ["interactive"]);
+export const modesToStart = (backend: string, hasTools = true): SessionMode[] =>
+  hasTools && onlyTalks(backend) === undefined ? ["interactive", "fix"] : ["interactive"];
 
 const isOpencode = (backend: string): boolean => parseBackendId(backend)?.kind === "opencode-acp";
 

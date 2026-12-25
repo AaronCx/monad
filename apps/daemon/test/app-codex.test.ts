@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { GatedLook } from "@aaroncx/backends";
 import { BackendSetupError, onlyTalks, SessionOptionError } from "@aaroncx/engine";
 import { MachineResponseSchema, SessionOptionsSchema } from "@aaroncx/protocol";
-import { gatedDoor, LOCAL, refusal } from "./fixtures/gated-door.ts";
+import { gatedDoor, LOCAL, refusal, TALKS } from "./fixtures/gated-door.ts";
 import { waitFor } from "./helpers.ts";
 
 /**
@@ -129,6 +129,21 @@ test("a start goes in exactly the modes that the list names, for every agent", a
     }
     expect([backend, answers]).toEqual([backend, answers.map(([mode]) => [mode, modes?.some((each) => each === mode) ? mode : "mode_refused"])]);
   }
+});
+
+test("a model that only talks takes no fix, also where only the start's own look finds it, and nothing is made", async () => {
+  const s = await setup();
+  const before = s.made();
+  s.seen.found = [{ id: TALKS, model: "gemma", onlyTalks: true }];
+  const fix = { backend: TALKS, mode: "fix", projectId: s.project.id, ownCopy: true };
+  const why = "This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools.";
+  for (const more of [fix, fix, { ...fix, model: "gemma" }]) {
+    expect(refusal(await s.start(more))).toEqual([400, "mode_refused", why]);
+  }
+  expect(s.made()).toEqual(before);
+  const { backends = [] } = MachineResponseSchema.parse((await s.phone.machine()).json);
+  expect(backends.at(-1)).toMatchObject({ id: TALKS, modes: ["interactive"], readsUnasked: false });
+  expect((await s.started200({ ...fix, mode: "interactive" })).backend).toBe(TALKS);
 });
 
 test("the same start sent twice makes one session, and another one under its id is refused", async () => {

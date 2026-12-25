@@ -489,7 +489,7 @@
               "mark": "6f6c6c616d610000"
             },
             "models": [{ "id": "gemma3:4b", "name": "gemma3:4b", "description": "Only talks. It cannot read files or run commands." }],
-            "modes": ["interactive", "fix"],
+            "modes": ["interactive"],
             "readsUnasked": false
           },
           {
@@ -576,7 +576,7 @@
               "mark": "6c6d73747564696f"
             },
             "models": [{ "id": "smollm2-135m-instruct", "name": "smollm2-135m-instruct", "description": "Only talks. It cannot read files or run commands. Holds little text. Good for short tasks." }],
-            "modes": ["interactive", "fix"],
+            "modes": ["interactive"],
             "readsUnasked": false
           },
           {

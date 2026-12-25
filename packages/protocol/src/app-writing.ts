@@ -343,8 +343,8 @@ export const MachineBackendSchema = z.strictObject({
   models: z.array(ModelChoiceSchema).optional(),
   /**
    * The modes that POST /app/v1/sessions takes with it, whatever its state is. Any other is refused with mode_refused, and so is "fix"
-   * anywhere but in a copy of a registered folder. Absent is not known, as with `readsUnasked`: an older monadd sends neither, and an
-   * entry that no session can name has none.
+   * anywhere but in a copy of a registered folder. A model that only talks has no "fix", and says so only once its server was asked.
+   * Absent is not known, as with `readsUnasked`: an older monadd sends neither, and an entry that no session can name has none.
    */
   modes: z.array(SessionModeSchema).optional(),
   /**
