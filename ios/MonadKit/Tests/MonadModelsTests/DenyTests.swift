@@ -78,7 +78,7 @@ import Testing
 
     // MARK: The no did not go through
 
-    enum Trouble: CaseIterable { case putAway, takenBack, answeredElsewhere, noNumberAnyMore, noAnswer, noAnswerBefore }
+    enum Trouble: CaseIterable { case putAway, takenBack, answeredElsewhere, stoppedHere, noNumberAnyMore, noAnswer, noAnswerBefore }
 
     /// No second finger is asked for, and the words stay with their "Again".
     @Test(arguments: Trouble.allCases) func whatBecameOfTheNoDecidesAboutTheWords(trouble: Trouble) async throws {
@@ -88,6 +88,10 @@ import Testing
         case .putAway: room.asked.isRefused = true
         case .takenBack: room.asked.meanwhile = { @MainActor in await room.host.agentTakesBack(item.question.key) }
         case .answeredElsewhere: await room.line.before("POST permissions") { await room.host.answerAtTheComputer(item.question.key, yes: true) }
+        // The computer names who stopped it as it names who answered, so it can have been a no of this phone.
+        case .stoppedHere:
+            await room.line.before("POST permissions") { @MainActor in await room.talk.stop() }
+            state = Self.inDoubt
         // Somebody had another session ask, which voids the numbers of all.
         case .noNumberAnyMore: await room.line.before("POST permissions") { await room.host.forbid(.skip) }
         case .noAnswer:

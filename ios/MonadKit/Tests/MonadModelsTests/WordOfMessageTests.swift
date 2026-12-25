@@ -245,6 +245,22 @@ import Testing
         await room.end()
     }
 
+    /// Before any finger was asked for, too. The second one was meant for what holds there now, but it was to come after the first.
+    @Test func oneThatIsKeptBeforeItsFingerKeepsTheNextOneToo() async throws {
+        let room = try await room(.auto), number = Gate()
+        await room.line.before("POST challenge") { await number.wait() }
+        async let first: Void = send("a", in: room)
+        try await eventually("it needs a number") { await number.isWaitedFor }
+        try await room.choose(.skip)
+        async let second: Void = send("b", in: room)
+        try await eventually("it waits for the other one") { states(room) == [.sending, .waiting(isUnsure: false)] }
+        await number.open()
+        _ = await (first, second)
+        #expect(states(room) == [.failed(Self.kept(in: .skip)), .failed(Self.notYet)] && room.asked.reasons.isEmpty)
+        #expect(await room.prompts().isEmpty)
+        await room.end()
+    }
+
     /// The finger for the second one would be taken for the first.
     @Test func oneThatWaitedTooLongKeepsTheNextOneToo() async throws {
         let room = try await room(.skip), talk = room.talk, request = Gate()

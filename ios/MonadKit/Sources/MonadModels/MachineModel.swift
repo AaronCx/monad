@@ -359,7 +359,6 @@ public final class MachineModel: Identifiable {
             accessGeneration = UUID()
             reach = .unpaired
             (questions, unreadableQuestions, wishes) = ([], [], [:])
-            askNow()
             lastSettlement = nil
             answerNotice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(failure, name))" : nil
             notAsked = []
