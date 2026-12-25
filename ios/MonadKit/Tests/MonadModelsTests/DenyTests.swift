@@ -137,7 +137,7 @@ import Testing
             try? await eventually("the news") { room.word == .skip }
         }
         await room.talk.deny(item, sending: Self.words)
-        #expect(states(room) == [.failed("Not sent: nothing asks in this session now. Again sends it there.")] && room.asked.reasons.count == 1)
+        #expect(states(room) == [.failed("Not sent: when its turn came, nothing asked in this session. Again sends it to the session as it is now.")] && room.asked.reasons.count == 1)
         await room.end()
     }
 
@@ -161,7 +161,7 @@ import Testing
             try? await eventually("the news") { room.word?.rawValue == "later" }
         }
         await room.talk.deny(item, sending: Self.words)
-        #expect(states(room) == [.failed("This app does not know who says yes here, so it cannot send. Tap Ask me.")])
+        #expect(states(room) == [.failed("Not sent: it was not known who says yes in this session.")])
         #expect(await log(room) == ["answered"])
         await room.end()
     }
