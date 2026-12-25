@@ -82,14 +82,15 @@ model, failed by a slip of the test, which tapped where the button had just been
 - A test of the start of Codex looked too early whether an ended program is gone. Main was red by it.
 
 An agent that had not written any of it read the branch and found nine things, among them that a starter that was ended at a bad moment left a monadd behind. All are mended. The starter was then ended by a
-signal in the middle of its start and of a test, had its port taken, and had a command that failed: nothing was left in any of eleven cases. Only where the starter itself is killed hard does the command go on.
+signal and by Ctrl-C, in the middle of its start and of a test, had its port taken, and had a command that failed: nothing was left in any of thirteen cases. Only where the starter itself is killed hard does the command go on.
 
 ### Limits that remain
 
 - A simulator has no camera and no Secure Enclave. The link is typed in instead of scanned, and the key is a software key. A real iPhone is the next step.
 - No real account was used with any agent, and no real model.
 - These tests need a Mac with a simulator and are not part of CI. CI runs the same computer with the phone of monadd's tests (`apps/daemon/test/whole-computer.test.ts`).
-- With the keyboard up, a drag that puts it away stops the app for about two seconds in the simulator. The session that builds the app has the cause in hand.
+- In the simulator the first drag that puts the keyboard away stops the app for one to three seconds. Half of that is iOS, which loads a library of its own then. Whether a real iPhone does is not
+  measured. The other half is the app's sheet for a new session, which asked too often for the list of models; that is being mended.
 
 ## What the app asked for after Codex and opencode
 

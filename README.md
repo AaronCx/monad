@@ -825,12 +825,13 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 
 ## Honest limitations
 
-- The phone workflow is in development, and no real iPhone has been paired yet. With a real `monadd` only the app's
-  code without its screens has been tried, on a Mac, with keys in software and `monadd` in its test mode: it paired, and
-  worked with interactive sessions. No turn of a mixed session was among that, and of fix mode only single requests.
-  Nothing has gone through a real `tailscale serve`. Changes, usage and limits have demo screens, and the host has no
-  routes for them yet. The host has the routes for changing the model during a session, and the app has not used them
-  with a real computer. Until a real phone has answered a permission question, handle those on the computer.
+- The phone workflow is in development, and no real iPhone has been paired yet. The app has worked with a real `monadd`
+  in a simulator: it paired, and used Claude Code, Codex, opencode and a local model in interactive sessions, changed the
+  model in a chat and stopped an answer. The models were pretend ones, `monadd` was in its test mode, and the keys were in
+  software. No turn of a mixed session was among that, and of fix mode only single requests, by the app's code without its
+  screens. Once, on 2026-12-25, most of it also went through a real `tailscale serve`. Changes, usage and limits have demo
+  screens, and the host has no routes for them yet.
+  Until a real phone has answered a permission question, handle those on the computer.
   The [approval card guide](ios/README.md#reading-a-permission-card) explains how a card
   distinguishes invisible characters from literal escapes. Stopping a turn can leave later messages queued.
 - The local draft, hosted review and return to local have been tested with synthetic providers.
