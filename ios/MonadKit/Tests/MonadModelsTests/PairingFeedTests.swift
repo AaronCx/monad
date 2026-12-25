@@ -678,7 +678,7 @@ actor Between: Transport {
         await studio.ask(["title": "first", "folder": "/w", "choices": []], in: session)
         try await eventually("a question") { machine.questions.count == 1 }
         await studio.hold("/permissions")
-        async let refreshed: Void = machine.refresh()
+        let refreshed = Task { await machine.refresh() }
         try await eventually("the list is on its way") { await studio.isHolding }
         await studio.set(isReachable: false)
         await studio.answerAtTheComputer(machine.questions[0].key, yes: false)
@@ -686,7 +686,7 @@ actor Between: Transport {
         await studio.set(isReachable: true)
         try await eventually("a new stream") { await studio.requests.count { $0 == "GET /stream" } == 2 }
         await studio.letGo()
-        await refreshed
+        await refreshed.value
         let open = await studio.open().map(\.key)
         try await eventually("what is open there") { machine.reach == .online && machine.questions.map(\.key) == open }
         await app.end()
@@ -698,13 +698,13 @@ actor Between: Transport {
         let session = await studio.tell("a")
         let (app, machine, between) = try await appWithSomethingBetween(studio)
         await between.next("GET /permissions", .silence)
-        async let refreshed: Void = machine.refresh()
+        let refreshed = Task { await machine.refresh() }
         try await eventually("it is asked") { await between.count("GET /permissions") == 2 }
         await studio.hangUp()
         try await eventually("a new stream") { await between.count("GET /stream") == 2 }
         await studio.ask(["title": "x", "folder": "/w", "choices": []], in: session)
         try await eventually("the question") { app.questions.count == 1 && machine.queueConnection != nil }
-        await refreshed
+        await refreshed.value
         #expect(machine.reach == .online)
         await app.end()
     }

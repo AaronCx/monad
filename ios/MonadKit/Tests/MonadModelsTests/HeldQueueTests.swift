@@ -261,14 +261,14 @@ import Testing
         await screen.send("first")
         try await eventually("the question") { await !screen.host.open().isEmpty }
         await screen.line.after("POST prompt") { await answer.wait() }
-        async let sent: Void = screen.send("go")
+        let sent = Task { await screen.send("go") }
         try await eventually("there, and the answer is on its way") { await answer.isWaitedFor }
         await screen.host.hold(queueOf: screen.session, for: .asking)
         try await eventually("the row") { screen.talk.items.last.map { screen.talk.canTakeBack($0.id) } == true }
         let row = try #require(screen.talk.items.last).id
         #expect(screen.waiting == ["go: sending"] && !screen.talk.offersTakeBack(row))
         await answer.open()
-        await sent
+        await sent.value
         #expect(screen.waiting == ["go: queued"] && !screen.talk.offersTakeBack(row))
         await screen.app.end()
     }

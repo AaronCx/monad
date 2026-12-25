@@ -157,7 +157,8 @@ actor Line: Transport {
     }
 }
 
-/// Opened once.
+/// Opened once. What stands at it is started with `Task` and not with `async let`: a test that gives up before it opens the gate would wait for an
+/// `async let` for good, and with it the whole run.
 actor Gate {
     private var isOpen = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
