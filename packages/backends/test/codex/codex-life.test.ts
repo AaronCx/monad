@@ -221,7 +221,9 @@ describe.skipIf(WINDOWS)("a crash", () => {
     closers.push(() => again.stop());
     again.send(id, "two");
     await again.idle(id);
-    expect(again.told(id)).toEqual(["prompt: one", "turn_ended: end_turn", "prompt: two", "turn_ended: end_turn"]);
+    const told = again.told(id);
+    // Red once in some two hundred runs, with a Codex that did not start in time. The log says what it waited for.
+    expect([told, told.at(-1)?.startsWith("error") ? logged() : ""]).toEqual([["prompt: one", "turn_ended: end_turn", "prompt: two", "turn_ended: end_turn"], ""]);
     expect(["one", "two"].map((text) => times(bench, text))).toEqual([1, 1]);
   }, LIMIT);
 });
@@ -383,7 +385,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const refusedAfter = async (seconds: number) => {
       const monad = codexMonad(bench, { pair: { adapter, codex: hangs }, startLimitMs: seconds * 1000, db: `hangs-${seconds}.db` });
       closers.push(() => monad.stop());
-      expect(await refusal(monad)).toEqual({ whole: `Codex did not start within ${seconds} seconds`, shown: say });
+      const { whole, shown } = await refusal(monad);
+      const waited = ["git and the start files of the shells", "the adapter", "a new conversation"].map((what) => `Codex did not start within ${seconds} seconds. It still waited for ${what}`);
+      expect(waited).toContain(whole ?? "nothing");
+      expect(shown).toBe(say);
       return monad;
     };
     let monad = await refusedAfter(3);

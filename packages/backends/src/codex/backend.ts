@@ -86,13 +86,15 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
     const signal = AbortSignal.any([stop, late.signal]);
     let start: CodexStart | undefined;
     let acp: AcpClientBackend | undefined;
+    /** What a start that takes too long still waits for. For monadd's log. */
+    let waitsFor = "git and the start files of the shells";
     /** Why this start ends, as the engine keeps the message for it. The log says the sentence without a stop at its end. */
     const failed = (error: unknown): unknown => {
       if (stop.aborted || error instanceof SessionOptionError || error instanceof BackendSetupError) {
         return error;
       }
       if (late.signal.aborted) {
-        return new BackendSetupError(`Codex did not start within ${startLimitMs / 1000} seconds`, TOO_LATE);
+        return new BackendSetupError(`Codex did not start within ${startLimitMs / 1000} seconds. It still waited for ${waitsFor}`, TOO_LATE);
       }
       const ended = start?.ended() ?? (error instanceof GateError ? error.message : undefined);
       if (ended !== undefined) {
@@ -107,6 +109,7 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
     };
     try {
       start = await prepareCodexStart({ ...rest, cwd: record.cwd, env, trust: record.trust, signal });
+      waitsFor = "the adapter";
       // The gate takes no other name for the folder.
       const folder = realpathSync.native(record.cwd);
       const calls = new CodexCalls(folder, hooks.onUpdate);
@@ -142,12 +145,14 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
         sessionMeta: {},
         signal,
       });
+      waitsFor = record.agentSessionId === undefined ? "a new conversation" : "the conversation that it had";
       const session = await converse(acp, record.agentSessionId, start, hooks);
       start.confirm(session);
       acp.noteOffer();
       for (const [model, its] of effortsHere(env)) {
         efforts.set(model, its);
       }
+      waitsFor = "the model";
       await acp.applyOptions({ model: record.model, effort: record.effort });
       return new CodexBackend(acp, start, calls, hooks, forAnyone);
     } catch (error) {
