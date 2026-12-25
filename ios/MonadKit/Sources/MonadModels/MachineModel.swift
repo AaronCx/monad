@@ -11,6 +11,8 @@ public struct QuestionItem: Identifiable, Equatable, Sendable {
     public let machine: String
     public let session: String
     public let id: ID
+    /// This phone said yes to the same just before, and that was another question.
+    public let isAgain: Bool
 
     /// Swift strings can compare equal with different bytes. The signed card uses the bytes.
     /// A fresh nonce for the very same question does not change what the person saw.
@@ -704,6 +706,8 @@ public final class MachineModel: Identifiable {
     @ObservationIgnored private var outstandingAnswers = 0
     /// What was answered from here, unless it is known that the answer did not arrive. The computer can have taken it.
     @ObservationIgnored private var tried: Set<QuestionItem.ID> = []
+    /// The last yes from here in each session: to which question, and to what.
+    private var allowed: [String: (key: String, what: Data)] = [:]
 
     private func identity(_ question: Question) -> QuestionItem.ID {
         QuestionItem.ID(question, pairing: accessGeneration, computer: name)
@@ -711,11 +715,21 @@ public final class MachineModel: Identifiable {
 
     public var questionItems: [QuestionItem] {
         questions.map { question in
-            QuestionItem(
-                question: question, card: try? question.readCard(), machineId: id, machine: name,
+            let card = try? question.readCard(), last = allowed[question.sessionId]
+            return QuestionItem(
+                question: question, card: card, machineId: id, machine: name,
                 session: question.sessionTitle ?? sessions.first { $0.id == question.sessionId }?.title ?? "A session",
-                id: identity(question))
+                id: identity(question), isAgain: last.map { $0.key != question.key && $0.what == Self.what(card) } ?? false)
         }
+    }
+
+    /// What a yes is about, by its bytes. Two questions about one call, as when a sandbox stopped a command, differ only in their reason.
+    private static func what(_ card: QuestionCard?) -> Data? {
+        guard var card else { return nil }
+        card.reason = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return try? encoder.encode(card)
     }
 
     /// What an answer did not do. The card that it was for can be gone by then, so it is said elsewhere too.
@@ -856,7 +870,11 @@ public final class MachineModel: Identifiable {
         do {
             let receipt = try await client.answer(
                 item.question, with: choice, note: note, machine: name, ifPending: { [weak self] in self?.pending(item) == true },
-                onSending: { isSent = $0 })
+                onSending: { [weak self] in
+                    isSent = $0
+                    // Not when the receipt is here: the next question can come before it.
+                    if $0, yes, let what = Self.what(item.card) { self?.allowed[item.question.sessionId] = (item.question.key, what) }
+                })
             guard item.id.pairing == accessGeneration else { return nil }
             settle(item, by: receipt.by)
             if receipt.accepted { return nil }
