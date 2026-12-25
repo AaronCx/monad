@@ -375,7 +375,8 @@ public final class ConversationModel: Identifiable, OffersModels {
     public var isSigned: Bool { summary?.needsSignature == true }
     /// For the sheet of the session, below `permissions`. Nil where there is nothing to add to that, and on a phone that was removed: it hears no
     /// news, and nothing that is done at the computer lets it write again.
-    public var whySigned: String? { machine.reach == .unpaired ? nil : FolderWords.whySigned(summary) }
+    public var whySigned: String? { machine.reach == .unpaired ? nil : FolderWords.whySigned(summary, reads: readsUnasked) }
+    private var readsUnasked: Bool? { present.flatMap { entries.entry($0)?.readsUnasked } }
     /// By its name, or whose it is where nobody chose one.
     public var model: String? {
         guard let summary else { return nil }
@@ -432,7 +433,7 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     /// Above the composer: the sheet of the start said that the folder is a repository, and it was none any more. The first message was in by
     /// then. Until the person writes the next one, because whoever does that knows. What stays true of it is `whySigned`.
-    public var folderNotice: String? { machine.openedUnasked.contains(session) ? FolderWords.noRepository : nil }
+    public var folderNotice: String? { machine.openedUnasked.contains(session) ? FolderWords.noRepository(readsUnasked) : nil }
 
     /// What to say at a message that is `queued`, instead of only that. Nil when there is no more to say.
     public func note(for one: Outgoing) -> String? {
@@ -1513,7 +1514,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         if let cannotWrite { return set(unsent(place, cannotWrite), of: one.id) }
         do {
             let receipt = try await machine.client.send(
-                one.prompt, to: session, reason: FolderWords.reason(ofMessageTo: summary, on: machine.name, onMac: machine.isMac),
+                one.prompt, to: session, reason: FolderWords.reason(ofMessageTo: summary, reads: readsUnasked, on: machine.name, onMac: machine.isMac),
                 ifCurrent: { self.goesOn(place) }, mayAsk: { self.isOnScreen }, onSending: { place.isOut = $0 })
             // With an answer it has its place on the computer. What is asked for from here on is for its row alone.
             leave(place)

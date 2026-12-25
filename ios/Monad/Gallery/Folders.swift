@@ -39,6 +39,8 @@ enum FolderPicture: String, CaseIterable {
     case wasNone = "62-folder-was-no-repository"
     /// It is no repository, and all that is so there is open.
     case more = "62-folder-more"
+    /// The same with an agent that asks for each read.
+    case codex = "101-folder-codex"
     /// Its area was taken away.
     case marked = "63-folder-marked"
     case looking = "63-folder-looking"
@@ -77,6 +79,9 @@ enum FolderPicture: String, CaseIterable {
         case .noArea: await studio.set(areas: [])
         case .wasNone:
             await studio.set(harnessCapabilities: ["harness-v1", "options-v1", "providers-v1"])
+            await app.machines.first?.refresh()
+        case .codex:
+            await studio.set(backends: [Offered.claude(), Offered.codex()])
             await app.machines.first?.refresh()
         case .nothing:
             await studio.set(projects: [])
@@ -123,7 +128,9 @@ enum FolderPicture: String, CaseIterable {
         case .wasNone:
             new.choose(.folder(PickedFolder(ref: DemoFolders.ref("tools", "loglens"), repository: true)))
             await studio.set(areas: [(DemoFolders.code, [DemoFolders.Folder("tools", [DemoFolders.Folder("loglens")])])])
-        case .more: new.choose(.folder(PickedFolder(ref: DemoFolders.ref("clients", "lighthouse"), repository: false)))
+        case .more, .codex:
+            new.choose(.folder(PickedFolder(ref: DemoFolders.ref("clients", "lighthouse"), repository: false)))
+            if self == .codex { new.choose(harness: "codex") }
         case .marked:
             new.choose(.folder(PickedFolder(ref: DemoFolders.ref("tools", "loglens"), repository: true)))
             await studio.set(areas: [])
@@ -152,7 +159,7 @@ enum FolderPicture: String, CaseIterable {
         switch self {
         case .star: new.isStarred && new.place?.project?.name == "monad" && new.canStart
         case .picked, .wasNone: new.placeFacts.count == 1 && new.canStart
-        case .more: new.placeFacts.count == 2 && new.canStart
+        case .more, .codex: new.placeFacts.count == 2 && new.canStart && (new.harness == "codex") == (self == .codex)
         case .marked, .looking: new.placeNotice != nil && !new.canStart
         case .noLists: new.foldersProblem != nil && new.place == nil
         case .nothing: new.nothingToChoose != nil && new.place == .chat
@@ -163,7 +170,7 @@ enum FolderPicture: String, CaseIterable {
 
     private func view(of new: NewSessionModel) -> AnyView {
         switch self {
-        case .more: AnyView(NavigationStack { NewSessionScreen(new: new, open: { _ in }, showsMore: true) })
+        case .more, .codex: AnyView(NavigationStack { NewSessionScreen(new: new, open: { _ in }, showsMore: true) })
         case .noHit:
             AnyView(
                 NavigationStack(path: .constant(new.trail)) {

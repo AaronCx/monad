@@ -16,13 +16,14 @@ import Testing
     ]
     private static let sentences = [
         FolderWords.registeredByNow, FolderWords.unusable(starts[6]), FolderWords.unusable(starts[8]), FolderWords.unanswered(starts[6]), FolderWords.noLists("Studio"),
-        FolderWords.cannotBeUsed, FolderWords.notKnown, FolderWords.onlyWithoutCopy, FolderWords.asksFirst, FolderWords.readsAll, FolderWords.readsFiles, FolderWords.gitRunsPrograms, FolderWords.whichRules,
-        FolderWords.noInstructions, FolderWords.noRepository, FolderWords.noAnswer("Studio"), FolderWords.isEmpty, FolderWords.onlyTheFirst(5_000), FolderWords.unreadable(1),
+        FolderWords.cannotBeUsed, FolderWords.notKnown, FolderWords.onlyWithoutCopy, FolderWords.asksFirst, FolderWords.gitRunsPrograms, FolderWords.whichRules,
+        FolderWords.noInstructions, FolderWords.signedAnyway, FolderWords.noRepository(nil), FolderWords.noRepository(true), FolderWords.noAnswer("Studio"), FolderWords.isEmpty, FolderWords.onlyTheFirst(5_000), FolderWords.unreadable(1),
         FolderWords.unreadable(3), FolderWords.noHit("Developer", isAll: true), FolderWords.noHit("Developer", isAll: false), FolderWords.noDeeper,
         FolderWords.notAsked, FolderWords.notAskedAgain, FolderWords.notAsked(in: "Build fix", isUnsure: false), FolderWords.notAsked(in: "Build fix", isUnsure: true),
         FolderWords.readOnly(isClosed: false), FolderWords.readOnly(isClosed: true), FolderWords.queued(isSigned: false), FolderWords.queued(isSigned: true),
         FolderWords.waiting(isSigned: false), FolderWords.waiting(isSigned: true),
     ] + [1, 58].flatMap { count in [true, false].compactMap { FolderWords.repositories(count, isAll: $0) } }
+        + [nil, true].flatMap { [FolderWords.readsAll($0), FolderWords.readsFiles($0)].compactMap(\.self) }
     /// These end with what one types.
     private static let commands = [FolderWords.register, FolderWords.nothingRegistered, FolderWords.nameAnArea, FolderWords.noAreas("Studio")]
     private static let labels = [

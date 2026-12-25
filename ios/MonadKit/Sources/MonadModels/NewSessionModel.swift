@@ -491,7 +491,7 @@ public final class NewSessionModel: OffersModels {
     /// As the computer has it now. By that the sheet says who gets the chat, and the same goes out with the start.
     private var entry: MachineInfo.Backend? { model.flatMap { model in machine?.info?.backends?.entry(model.backend) } }
     /// The same, or that of the tapped harness while none of its models is chosen.
-    private var agent: MachineInfo.Backend? {
+    var agent: MachineInfo.Backend? {
         guard let picked, let info = machine?.info else { return entry }
         return info.backends?.first { info.harness(of: $0.id)?.id == picked }
     }
