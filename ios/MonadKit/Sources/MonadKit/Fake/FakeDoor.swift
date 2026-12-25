@@ -157,7 +157,7 @@ struct FakeDoor: Sendable, KeptFromLogs {
             "POST /app/v1/sessions": 2_097_152, "POST /app/v1/sessions/:id/prompt": 2_097_152, "POST /app/v1/sessions/:id/permissions/:key": 2_097_152,
             "POST /app/v1/mixed/:id/preview": 300_000,
         ]
-        let asked = "\(request.method) \(request.target)".split(separator: "/")
+        let asked = "\(request.method) \(request.target.prefix { $0 != "?" })".split(separator: "/")
         return larger.first { route, _ in
             let parts = route.split(separator: "/")
             return parts.count == asked.count && zip(parts, asked).allSatisfy { $0 == $1 || $0.hasPrefix(":") }

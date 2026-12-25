@@ -396,6 +396,9 @@ private typealias Turns = Studio.Turns
             ("POST", "/app/v1/mixed/0b7a4f6e-2c1d-4e3f-8a9b-5c6d7e8f9a0b/preview", 300_000), ("POST", "/app/v1/search", 64 << 10), ("POST", "/app/v1/mixed", 64 << 10),
             ("PATCH", session, 64 << 10), ("PUT", "\(session)/options", 64 << 10), ("POST", "\(session)/cancel", 64 << 10), ("POST", "/app/v1/pair", 64 << 10),
             ("POST", "/app/v1/mixed/0b7a4f6e-2c1d-4e3f-8a9b-5c6d7e8f9a0b/confirm", 64 << 10), ("POST", "/app/v1/challenge", 64 << 10),
+            // What stands behind the path has no say in it.
+            ("POST", "/app/v1/sessions?permissions=auto", 2 << 20), ("POST", "\(session)/prompt?permissions=skip", 2 << 20),
+            ("POST", "\(session)/asking?permissions=skip", 64 << 10), ("POST", "\(session)/cancel?permissions=skip", 64 << 10),
         ]
         for (method, target, limit) in limits {
             #expect(Courier.largestBody(method, target) == limit, "\(method) \(target)")
