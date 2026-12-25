@@ -182,7 +182,7 @@ struct ToolStep: View {
     private var head: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
-                name.lineLimit(isOpen ? nil : 1).foregroundStyle(Look.ink)
+                name.lineLimit(isOpen && !isTitleLong ? nil : 1).foregroundStyle(Look.ink)
                 Spacer(minLength: 0)
                 if !item.diffs.isEmpty { Counts(added: item.added, removed: item.removed) }
             }
@@ -196,13 +196,22 @@ struct ToolStep: View {
     private var name: Text {
         call.title.isEmpty
             ? Text("A step without a name").font(.subheadline)
-            : Text(verbatim: Exact.shown(call.title)).font(call.command == nil ? .subheadline : .subheadline.monospaced())
+            : Text(verbatim: Exact.shown(short ?? call.title)).font(call.command == nil ? .subheadline : .subheadline.monospaced())
     }
+
+    /// Most agents call a command by itself, and that can be a whole file. The head has one line of it then, and the details have the rest.
+    private var isTitleLong: Bool { call.title.utf8.count > 400 || call.title.count(where: \.isNewline) > 5 }
+
+    /// The three dots are for VoiceOver too, which does not see that a line is cut.
+    private var short: String? { isTitleLong && call.title.count > 200 ? call.title.prefix(200) + "\u{2026}" : nil }
+
+    /// What the head does not say, or not to its end.
+    private var told: [String] { [isTitleLong ? call.title : nil, call.command == call.title ? nil : call.command].compactMap(\.self) }
 
     @ViewBuilder private var details: some View {
         // Nothing of a command is hidden when one looks at it.
-        if let command = call.command, command != call.title {
-            Text(verbatim: Exact.shown(command)).font(.code).foregroundStyle(Look.ink).textSelection(.enabled).scrolls(above: Self.highest)
+        ForEach(Array(told.enumerated()), id: \.offset) { _, words in
+            Text(verbatim: Exact.shown(words)).font(.code).foregroundStyle(Look.ink).textSelection(.enabled).scrolls(above: Self.highest)
         }
         if !item.diffs.isEmpty {
             VStack(alignment: .leading, spacing: Look.Gap.small) {

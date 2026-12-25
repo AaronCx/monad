@@ -26,8 +26,8 @@ final class ScrollTests: XCTestCase {
         finger.press(forDuration: 0.05, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: -way)), withVelocity: .slow, thenHoldForDuration: rest)
     }
 
-    private func openTheQuestions() {
-        launchDemo(app, ["-traces", "YES", "-asks", "row"])
+    private func openTheQuestions(_ more: [String] = []) {
+        launchDemo(app, ["-traces", "YES", "-asks", "row"] + more)
         XCTAssert(questions.waitForExistence(timeout: 20))
         XCTAssert(questions.label.contains("5 questions"), questions.label)
         questions.tap()
@@ -67,6 +67,30 @@ final class ScrollTests: XCTestCase {
         checkTheMiddleCanBeAllowed("opening it again")
         middle(name)?.tap()
         Thread.sleep(forTimeInterval: 2)
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(questions.waitForExistence(timeout: 10))
+        XCTAssert(questions.label.contains("4 questions"), "the tap did nothing: \(questions.label)")
+    }
+
+    /// An app that is busy as the finger comes hears of the whole drag in one go, when the finger is gone. The page has not moved then.
+    func testADragThatTheAppHearsOfLateAnswersNothing() {
+        openTheQuestions(["-stalls", "1.5"])
+        for name in ["Deny", "Allow once"] {
+            for way in [60, -60, 80, -80] as [CGFloat] {
+                checkTheMiddleCanBeAllowed("a drag that was heard late")
+                guard let button = middle(name) else { return XCTFail("no \(name)") }
+                scroll(on: button, by: way, thenRest: 0)
+                Thread.sleep(forTimeInterval: 2)
+            }
+        }
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(questions.waitForExistence(timeout: 10))
+        XCTAssert(questions.label.contains("5 questions"), "a drag answered one: \(questions.label)")
+        // A tap is still one, however late it is heard.
+        questions.tap()
+        checkTheMiddleCanBeAllowed("opening it again")
+        middle("Deny")?.tap()
+        Thread.sleep(forTimeInterval: 3)
         app.buttons["Close"].firstMatch.tap()
         XCTAssert(questions.waitForExistence(timeout: 10))
         XCTAssert(questions.label.contains("4 questions"), "the tap did nothing: \(questions.label)")

@@ -71,6 +71,7 @@ struct PermissionCard: View {
     @State private var position = ScrollPosition()
     @Environment(\.visibleArea) private var area
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.finger) private var finger
 
     private static let pause: Duration = {
         #if DEBUG
@@ -132,6 +133,9 @@ struct PermissionCard: View {
             ready = nil
         }
     }
+
+    /// In the list a finger that moves the page can go up on a button. Not for the menu of "Deny": a finger may slide to what it chooses there.
+    private func tapped(_ act: () -> Void) { if finger?.isDragging != true { act() } }
 
     private func say(_ yes: Bool) {
         guard isSettled, !isBusy, !area.isNull, !yes || (isRead && isReady) else { return }
@@ -213,14 +217,14 @@ struct PermissionCard: View {
         } label: {
             Text("Deny")
         } primaryAction: {
-            say(false)
+            tapped { say(false) }
         }
         .buttonStyle(QuietButton(tint: Look.failed))
     }
 
     @ViewBuilder private var allow: some View {
         // Nobody allows what they have not had on screen. Both are of one size, so that the card is the same before and after.
-        Button { if isRead { say(true) } else { readOn() } } label: {
+        Button { tapped { if isRead { say(true) } else { readOn() } } } label: {
             ZStack {
                 Label("Allow once", systemImage: "touchid").opacity(isRead ? 1 : 0)
                 Label("Read on", systemImage: "arrow.down").opacity(isRead ? 0 : 1)
@@ -381,7 +385,7 @@ struct QuestionList: View {
                         HStack {
                             Text(item.session).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
                             Spacer()
-                            if let open { Button("Open") { open(item) }.font(.subheadline).foregroundStyle(Look.act) }
+                            if let open { Button("Open") { open(item) }.buttonStyle(ChoiceButton()).font(.subheadline).foregroundStyle(Look.act) }
                         }
                         .padding(.horizontal, Look.Gap.hair)
                         PermissionCard(
@@ -395,5 +399,6 @@ struct QuestionList: View {
             .frame(maxWidth: Look.readingWidth).padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
         .scrollPosition($position)
+        .choosesOnlyByTaps()
     }
 }

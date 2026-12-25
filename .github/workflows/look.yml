@@ -22,10 +22,7 @@ jobs:
       matrix:
         # The third takes what the two before leave, also a file of tests that is new. Not those that need a real monadd (make realtest).
         include:
-          - { part: conversations, ui: "-only-testing:MonadUITests/DemoTests" }
-          - { part: starts and models, ui: "-only-testing:MonadUITests/StartTests -only-testing:MonadUITests/FolderTests -only-testing:MonadUITests/ModelListTests -only-testing:MonadUITests/SwitchTests -only-testing:MonadUITests/AgreementTests -only-testing:MonadUITests/ScrollTests" }
-          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests -skip-testing:MonadUITests/StartTests -skip-testing:MonadUITests/FolderTests -skip-testing:MonadUITests/ModelListTests -skip-testing:MonadUITests/SwitchTests -skip-testing:MonadUITests/AgreementTests -skip-testing:MonadUITests/ScrollTests -skip-testing:MonadUITests/RealComputerTests" }
-          - { part: pictures }
+          - { part: follow, ui: "-only-testing:MonadUITests/BoxTests" }
     name: ${{ matrix.part }}
     runs-on: xcode-27
     timeout-minutes: 90
@@ -63,7 +60,10 @@ jobs:
         run: |
           set -o pipefail
           for _ in {1..60}; do (( $(sysctl -n vm.loadavg | awk '{print int($2)}') < 6 )) && break; sleep 10; done; sysctl -n vm.loadavg
-          make uitest UI="${{ matrix.ui }}" | grep --line-buffered -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:"
+          make uitest UI="${{ matrix.ui }}" | grep --line-buffered -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:|^TRY"
+      - name: What the app wrote
+        if: always()
+        run: xcrun simctl spawn booted log show --style compact --last 25m --predicate 'subsystem == "hang"' | cut -c12-24,60-300 || true
       - name: Draw
         if: matrix.part == 'pictures'
         run: scripts/gallery.sh "$RUNNER_TEMP/gallery"

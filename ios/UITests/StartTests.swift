@@ -148,13 +148,17 @@ final class StartTests: XCTestCase {
         picture("the sheet")
     }
 
+    /// All of it. Where it has too little room it scrolls, and then its beginning is above the upper edge of that.
     private func isRightAbovePlace(_ sentence: String) -> Bool {
-        app.staticTexts.matching(NSPredicate(format: "label == %@", sentence)).allElementsBoundByIndex.contains {
-            $0.isHittable && (-1...20).contains(place.frame.minY - $0.frame.maxY)
+        let named = NSPredicate(format: "label == %@", sentence)
+        return app.staticTexts.matching(named).allElementsBoundByIndex.contains { said in
+            said.isHittable && (-1...20).contains(place.frame.minY - said.frame.maxY)
+                && app.scrollViews.containing(named).allElementsBoundByIndex.allSatisfy { $0.frame.minY <= said.frame.minY + 1 }
         }
     }
 
-    /// With large letters, a refusal above it and the keyboard up, the sentence does not fit above the button, and at the largest letters not even alone.
+    /// With large letters, a refusal above it and the keyboard up, the sentence may not fit above the button, and at the largest letters it does not even
+    /// alone.
     func testWhatHasNoRoomIsReadFirst() {
         let sentence = "OpenRouter gets this whole chat and passes it on to whoever runs the model. You pay by use, with the key on the computer."
         for (letters, writes) in [("UICTContentSizeCategoryXXXL", true), ("UICTContentSizeCategoryAccessibilityXXXL", false)] {
@@ -167,8 +171,8 @@ final class StartTests: XCTestCase {
                 XCTAssertLessThanOrEqual((next.exists ? next : start).frame.maxY, app.keyboards.firstMatch.frame.minY + 1, "the keyboard covers the button")
             }
             picture("\(letters): the sheet")
-            // Open there can be room for it, and then it needs no page.
-            if writes, app.frame.width > 600, !next.exists {
+            // Where there is room for it with the keyboard up, it needs no page: then all of it has to stand right above the place.
+            if writes, !next.exists {
                 XCTAssert(start.isEnabled && isRightAbovePlace(sentence), "it would start unread")
                 continue
             }
