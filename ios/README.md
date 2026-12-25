@@ -89,8 +89,9 @@ messages saved on the phone. To go on, pair it again. A computer also refuses a 
 in to Tailscale with another account than at the pairing. Sign in with that account again, and the app
 goes on by itself. It does not resend a failed message.
 
-Archiving only takes a session off the list. Its agent goes on, an open question still waits for an
-answer, and what you typed and did not send stays on the phone. The search finds the session again.
+Archiving takes a session off the list. Where the session asks a person it does nothing else: its agent goes on, an
+open question still waits for an answer, and what you typed and did not send stays on the phone. The search finds
+the session again. [Where not everything asks](#when-a-session-does-not-ask) the computer also has it ask again.
 
 Check the conversation before retrying an uncertain send.
 The demo includes permission cards, changes, usage, plan limits and in-session model controls.
@@ -216,32 +217,24 @@ escaped. Long previews may be clipped on screen. Tap **Refresh** to check again.
 On a computer advertising `queue-signatures-v1`, **No signature recorded** means the computer
 has none on file for this send. This includes older entries without a record. Where messages are
 signed, such a message cannot start when it reaches the front. Later messages wait behind it.
-Messages are signed in fix mode, in a session in which nothing asks a person, and where a session was
-started from a phone in a folder that is neither registered nor a repository, because most agents read
-all that is in it without asking. The computer says of each session whether it is one.
+Messages are signed in fix mode, in a session [in which not everything asks](#when-a-session-does-not-ask), and
+where a session was started from a phone in a folder that is neither registered nor a repository, because most
+agents read all that is in it without asking. The computer says of each session whether it is one.
 **Signature recorded** applies only to that send and grants no other permission. With only
 `prompt-v1`, the phone reads the older queue and shows **Signature status unavailable**.
 An unavailable queue or a failed read does not mean the queue is empty.
+
+**Take back** at a message asks the computer for it and puts its text into the message field, also when it was sent
+from another device. When something else stands in the field, the message stays in the conversation instead, and
+**Again** sends it. Where phones may only read there is no such button.
 
 **On hold** describes the whole queue. It says what the messages wait for where the computer said
 that. A stop, an error or a restart can also leave it on hold, and then this view does not say why. With
 a computer that has `details-v1` the conversation can say more.
 It only reads the queue while open and active.
-It never sends a message or releases a hold. Sending a new message can restart earlier work.
+By itself it never sends a message or releases a hold. Sending a new message can restart earlier work.
 Where messages are not signed, taking a message back can do that too. Where they are, as in fix mode,
 that starts nothing: the phone needs a signed send to resume a held queue.
-
-A session can be one in which not everything asks a person. A line above the place to write says so for as
-long as it is so: **Claude decides**, **Nothing asks**, or **May act without asking** where this version does
-not know the word. **Ask me** has the session ask, and needs no fingerprint. Where Claude decides and an
-answer runs it is called **Stop and ask me**, because that answer is stopped. The line says how many waiting
-messages start by it. The app goes on with it, for as long as it is on screen, until the computer says that
-the session asks. After more than five minutes in the background it needs another tap. "As last heard" means
-that the computer has not said it since the app is connected to it.
-A message to such a session is signed for the word that stood in the line when you sent it, and the question
-for your fingerprint names it. When somebody chose the other one meanwhile, the message stays on the phone, and
-**Again** sends it for what stands there then. When the session asks by then, it goes out and you are asked. The
-computer says which phones may write there at all. On any other one **Send** is grey until the session asks.
 
 When the model or the effort of a message was not accepted, the agent did not get that message. It waits on
 the computer again as the first one, and the queue is on hold. The conversation has a row that says so, on
@@ -280,7 +273,8 @@ whose turn comes, if it knows by then that the messages on the computer are on h
 asks for nothing more that was taken back, because that can let them go on too.
 
 The words that go with a no do not wait in this line. They go out with the no, ahead of messages that still
-wait on the phone, because a no must never wait behind a message.
+wait on the phone, because a no must never wait behind a message. Where not everything asks they are
+[a message of their own](#when-a-session-does-not-ask).
 
 For a message that may be on the computer, **Take back** asks the computer first. When the computer
 cannot be asked, the text returns with a warning that the message may still run. The phone asks again
@@ -292,6 +286,39 @@ In the Debug simulator, launch with `-demo YES -waitingDemo YES` and open **Wait
 **Older queue** or **Paused queue** for synthetic examples. The first queue empties when the
 demo enters the background. With `-demo YES -refuses YES` the model of **Names for a sourdough starter** is not
 accepted any more, so a message there comes back and waits for another choice.
+
+## When a session does not ask
+
+A session can be one in which not everything asks a person. A line above the place to write says so for as
+long as it is so: **Claude decides**, **Nothing asks**, or **May act without asking** where this version does
+not know the word. **Ask me** has the session ask, and needs no fingerprint. Where Claude decides and an
+answer runs it is called **Stop and ask me**, because that answer is stopped. The line says how many waiting
+messages start by it. The app goes on with it, for as long as it is on screen, until the computer says that
+the session asks. After more than five minutes in the background it needs another tap. "As last heard" means
+that the computer has not said it since the app is connected to it.
+
+**A message** to such a session is signed for the word that stood in the line when you sent it, and the question
+for your fingerprint names it. When somebody chose the other one meanwhile, the message stays on the phone, and
+**Again** sends it for what stands there then. When the session asks by then, it goes out and you are asked. The
+computer says which phones may write there at all. On any other one **Send** is grey until the session asks.
+
+**What waits there** starts only when it was signed for that very word. **Waiting messages** says at each message
+whether it was. The first one that was not holds up all that stand behind it, also what you would send now, so **Send**
+is grey. Take that one back, or tap **Ask me**: then each of them starts, and you are asked. Taking one back starts
+nothing.
+
+**A no can have words** there too. The no goes first. When the computer has said that it counted, your words go as
+the next message, so you are asked for your fingerprint twice. When the no did not count, or nobody knows, they stay
+in the conversation, and **Again** sends them. In **Needs you** there is only the no, because the words need the
+conversation. Where this phone may not write there are none either.
+
+**The list and the search** say it at each such session, also at rest, and the order of the list does not change by it.
+Where no question waits, **Needs you** counts them, such as "Nothing asks in 2 sessions." The sheet behind the session
+ring says on which phone it was chosen. When this phone may not choose it, the computer's sentence stands there, with
+the command to type at the computer.
+
+**Archiving** has the session ask again. When that stops what Claude is doing or starts messages that wait, the app
+says it and asks first.
 
 ## What a command printed
 
@@ -454,14 +481,16 @@ turn open until you stop it. **Studio** also names an area with made up folders,
 a new session, and it can run Claude Code, Codex and monad's own loop. With `-pairs YES` as well, **Add a computer**
 has the terminal of a computer that is not paired below it, to go through a pairing. `-gallery export` renders the
 screen gallery, and with `-only 2` those pictures whose names begin with "2".
-`-gallery 90-opencode-picked` opens a new session on a computer whose opencode has 184 models.
+`-gallery 90-opencode-picked` opens a new session on a computer whose opencode has 184 models, and
+`-gallery 112-asking-keyboard` a conversation in which Claude decides.
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
 the phone signs, seals and checks the same bytes as monadd, one of `packages/protocol/src/machine-examples.json`,
 whole answers about what a computer can run sessions on, one of `packages/protocol/src/folder-examples.json`, the
-same for the folders in which one can start, one of `packages/protocol/src/modes-examples.json`, the same for
-sessions in which not everything asks, one of `packages/protocol/src/codex-examples.json`, starts, refusals,
+same for the folders in which one can start, one each of `packages/protocol/src/modes-examples.json` and
+`packages/protocol/src/auto-examples.json`, the same for sessions in which nothing asks and for those in which Claude
+decides, one of `packages/protocol/src/codex-examples.json`, starts, refusals,
 questions and the log of a command with Codex, one of `packages/protocol/src/opencode-examples.json`, the same with
 opencode, two conversations as claude-agent-acp 0.117.1 sent them, and the permission cards that monadd makes for
 each tool, with neutral names and paths.
