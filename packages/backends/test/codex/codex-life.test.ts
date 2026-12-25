@@ -6,6 +6,7 @@ import { resolveCodexPair } from "../../src/codex/pair.ts";
 import { type CodexBench, codexBench, lateCodex, within } from "../fixtures/codex.ts";
 import { type CodexMonad, codexMonad } from "../fixtures/codex-monad.ts";
 import { command, patch } from "../fixtures/fake-responses.ts";
+import { stillAlive } from "../native/helpers.ts";
 
 /**
  * What becomes of a session with Codex when something in it ends or cannot start (decision record 0020): a person can go on, or
@@ -389,7 +390,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (!existsSync(pid)) {
       monad = await refusedAfter(20); // This computer is so busy that what comes before Codex took all of the three seconds.
     }
-    expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow("ESRCH");
+    expect(await stillAlive(() => [Number(readFileSync(pid, "utf8"))])).toEqual([]);
     const { id } = monad.manager.createRecord({ cwd: bench.repo, backend: "codex-acp" });
     monad.send(id, "one");
     await monad.idle(id);

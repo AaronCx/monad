@@ -68,14 +68,13 @@ test("every agent is ready", async () => {
 });
 
 test.each(HERE.map((agent) => [agent]))("%s does what was allowed, and not what was refused", async (agent) => {
-  const mark = `${agent}.txt`;
+  const [mark, before] = [`${agent}.txt`, on.messages().length];
   on.next(agent, `echo ${agent} > ${mark}`);
   const id = await start(agent);
   await answer(await question(id), mark, "allow_once");
-  await waitFor(async () => (await on.file(mark)) !== undefined, "the file");
+  await rest(id); // The file is there a moment before what is in it.
   expect((await on.file(mark))?.trim()).toBe(agent);
   expect(on.asked()[agent]).not.toEqual([]);
-  await rest(id);
 
   const other = `${agent}-no.txt`;
   on.next(agent, `echo ${agent} > ${other}`);
@@ -83,7 +82,7 @@ test.each(HERE.map((agent) => [agent]))("%s does what was allowed, and not what 
   await answer(await question(id), other, "reject_once");
   await rest(id);
   expect(await on.file(other)).toBeUndefined();
-  expect(on.messages()).toHaveLength(2 * (HERE.indexOf(agent) + 1));
+  expect(on.messages()).toHaveLength(before + 2);
 });
 
 test("what plays the person at the computer answers programs of this Mac, and no page in a browser", async () => {
