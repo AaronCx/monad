@@ -28,6 +28,13 @@ public final class ConversationModel: Identifiable {
         /// The newest event that was known when it was first sent: it can only come after that one. Nil from an earlier version.
         var after: Int64?
         public var id: String { prompt.id }
+        /// Why it is not known to be on the computer.
+        var why: String? {
+            switch state {
+            case .failed(let why), .unsure(let why): why
+            case .waiting, .sending, .sent, .queued, .withdrawn: nil
+            }
+        }
         /// It is surely not on the computer, and what still comes of it is from before. One in the place of a lost one can go out from another phone.
         var isOnlyHere: Bool {
             switch state {
@@ -199,6 +206,7 @@ public final class ConversationModel: Identifiable {
         didSet {
             guard outbox != oldValue else { return }
             keep()
+            sayWhatFailed(since: oldValue)
             machine.forgetNotAsked(oldValue.filter { !outbox.contains($0) }.map(\.id), in: session)
             // One that went back is shown here or in the conversation.
             let changed = Set(outbox.map(\.id)).symmetricDifference(oldValue.map(\.id))
@@ -208,7 +216,9 @@ public final class ConversationModel: Identifiable {
     private(set) var options: SessionOptions?
     /// What the news had said when the computer was asked for these.
     @ObservationIgnored private var newsBeforeOptions: SessionSummary?
-    public private(set) var problem: String?
+    public private(set) var problem: String? {
+        didSet { if problem != nil, problem != oldValue { isNew(.problem) } }
+    }
     /// What is written and not sent. It survives the end of the app.
     public var draft = "" {
         didSet { if !draft.utf8.elementsEqual(oldValue.utf8), isDraftLoaded { keepDraft() } }
@@ -228,7 +238,11 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var willWrite = false
     @ObservationIgnored private var isDraftLoaded = false
     private var taken: [Taken] = [] {
-        didSet { if taken != oldValue { keep() } }
+        didSet {
+            guard taken != oldValue else { return }
+            keep()
+            if Set(taken.filter(\.mayRun).map(\.prompt.id)) != Set(oldValue.filter(\.mayRun).map(\.prompt.id)) { isNew(.taken) }
+        }
     }
     /// The first one is on its way, and the others wait until it is known what became of it, or that nobody knows.
     @ObservationIgnored private var line: [Place] = []
@@ -424,10 +438,56 @@ public final class ConversationModel: Identifiable {
         return Seen(backend: summary.backend, seq: summary.lastSeq)
     }
 
+    // MARK: Said aloud
+
+    /// What VoiceOver has to say by itself, once each time that it comes. It is kept here, because the screen is another one after folding.
+    private enum Unsaid: Hashable {
+        case problem, taken
+        case message(String)
+    }
+    @ObservationIgnored private var unsaid: Set<Unsaid> = []
+    /// Goes up with each, also when its words are those of before.
+    public private(set) var newsSoFar = 0
+
+    private func isNew(_ what: Unsaid) {
+        // Whoever opens it later reads what stands there.
+        guard screens > leaving else { return }
+        unsaid.insert(what)
+        newsSoFar += 1
+    }
+
+    /// What of it was not said yet and still holds.
+    public func takeNews() -> String? {
+        guard screens > leaving else { return nil }
+        var said: [String?] = []
+        if unsaid.remove(.problem) != nil { said.append(problem) }
+        // Where a notice of the computer stands for one, that says it. When it goes without having been said, because the message is on screen by
+        // then, it is said here.
+        for one in outbox where !machine.hasNotice(of: one.id) && unsaid.remove(.message(one.id)) != nil { said.append(one.why.map { "Your message: \($0)" }) }
+        if unsaid.remove(.taken) != nil { said.append(takenNotice) }
+        var news: [String] = []
+        for words in said.compactMap(\.self) where !news.contains(words) { news.append(words) }
+        return news.isEmpty ? nil : news.joined(separator: "\n")
+    }
+
+    /// The notice of the computer has said it.
+    func wasSaid(_ message: String) { unsaid.remove(.message(message)) }
+
+    private func sayWhatFailed(since before: [Outgoing]) {
+        // What the phone had kept was so before.
+        guard isDraftLoaded else { return }
+        for one in outbox where one.why != nil && before.first(where: { $0.id == one.id })?.state != one.state {
+            // Only because it is being taken back. What comes of that is said.
+            if case .unsure = one.state, withdrawing.contains(one.id) { continue }
+            isNew(.message(one.id))
+        }
+    }
+
     // MARK: On screen
 
     /// Each `open` goes with a `close`.
     public func open() async {
+        if screens == 0 { unsaid = [] }
         screens += 1
         // On this one nobody has read it yet.
         agreement?.readAnew()

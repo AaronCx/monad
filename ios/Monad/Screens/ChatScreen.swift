@@ -271,9 +271,9 @@ struct ChatScreen: View {
                 if let notice = talk.machine.notice { ProblemLine(text: notice) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { linesHeight = $0 }
-            // Whoever does not see them hears each as it comes. The notice of the computer is announced for the whole app.
-            .onChange(of: talk.problem) { announce(talk.problem) }
-            .onChange(of: talk.takenNotice) { announce(talk.takenNotice) }
+            // Whoever does not see them hears each as it comes, and why a message did not go out. The notice of the computer is announced for the
+            // whole app.
+            .onChange(of: talk.newsSoFar, initial: true) { announce(talk.takeNews()) }
             .onChange(of: talk.folderNotice, initial: true) { announce(talk.folderNotice) }
             if let item = talk.questions.first, room > 0 { question(item) }
             if !talk.showsComposer {

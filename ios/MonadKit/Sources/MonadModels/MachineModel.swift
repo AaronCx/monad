@@ -716,7 +716,10 @@ public final class MachineModel: Identifiable {
     func takeNotices() -> String? {
         let news = together(isAnswerSaid ? nil : answerNotice, notAsked.filter { !$0.isSaid })
         isAnswerSaid = true
-        for index in notAsked.indices { notAsked[index].isSaid = true }
+        for index in notAsked.indices {
+            notAsked[index].isSaid = true
+            conversations[notAsked[index].session]?.model?.wasSaid(notAsked[index].message)
+        }
         return news
     }
 
@@ -733,6 +736,7 @@ public final class MachineModel: Identifiable {
         notAsked.append(NotAsked(message: message, session: session, isUnsure: isUnsure))
         noticesSoFar += 1
     }
+    func hasNotice(of message: String) -> Bool { notAsked.contains { $0.message == message } }
     /// Nil for all of the session: its conversation is open, and says it at each of them.
     func forgetNotAsked(_ messages: [String]? = nil, in session: String) {
         notAsked.removeAll { $0.session == session && messages?.contains($0.message) != false }

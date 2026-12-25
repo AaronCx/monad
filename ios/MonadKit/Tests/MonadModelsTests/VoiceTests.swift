@@ -98,3 +98,142 @@ import Testing
         await app.end()
     }
 }
+
+/// What stands below a conversation, or at a message there, is said once, when it comes, for whoever does not see it.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SpokenNewsTests {
+    @MainActor private struct Screen {
+        let host: FakeMachine
+        let line: Line
+        let app: AppModel
+        let talk: ConversationModel
+
+        func send(_ text: String) async {
+            talk.draft = text
+            await talk.send()
+        }
+        func end() async {
+            await talk.close()
+            await app.end()
+        }
+    }
+    private nonisolated static let here = UUID()
+    private nonisolated static let needsFinger = "Your message: Not sent yet, because it needs your fingerprint."
+
+    /// "first" waits for an answer, and everything else is over at once.
+    private func open(signs: Bool = false) async throws -> Screen {
+        let host = FakeMachine(name: "Studio") { $0 == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \($0)")] }
+        let session = await host.tell("Build fix")
+        await host.set(signsMessages: signs, of: session)
+        let line = Line(host)
+        var services = environment([host])
+        services.transport = { line }
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(host.device(named: "Duo", key: key), name: host.name, key: key)
+        await app.becomeActive()
+        try await eventually("online") { app.machines.first?.reach == .online }
+        let talk = app.machines[0].conversation(session)
+        talk.enter(Self.here, isCovered: false)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        #expect(talk.takeNews() == nil)
+        return Screen(host: host, line: line, app: app, talk: talk)
+    }
+
+    /// The person wrote it, and hears why it did not go. "Again" can end in the same way, and that is said too.
+    @Test func aMessageThatDidNotGoOutIsSaidWithItsReason() async throws {
+        let screen = try await open(), talk = screen.talk
+        await screen.host.refuse("POST /sessions/*/prompt", 409, "queue_full", times: 2)
+        for isAgain in [false, true] {
+            let before = talk.newsSoFar
+            if isAgain { await talk.sendAgain(try #require(talk.outbox.first).id) } else { await screen.send("go") }
+            let why = if case .failed(let why)? = talk.outbox.first?.state { why } else { "" }
+            #expect(!why.isEmpty && talk.newsSoFar != before && talk.takeNews() == "Your message: \(why)")
+            #expect(talk.takeNews() == nil)
+        }
+        // The phone is folded: the new screen finds nothing that was not said, and the old one goes.
+        let new = UUID()
+        await talk.open()
+        talk.enter(new, isCovered: false)
+        #expect(talk.takeNews() == nil)
+        talk.leave(Self.here)
+        await talk.close()
+        #expect(talk.takeNews() == nil)
+        // Nor does a line that was away for a moment make it new.
+        await screen.host.hangUp()
+        await talk.networkChanged()
+        try await eventually("back") { talk.link == .live && talk.canSend && talk.machine.reach == .online }
+        #expect(talk.takeNews() == nil)
+        await screen.end()
+    }
+
+    /// Two that end in the same moment with the same words are said once, and one that is over before it could be said is not said any more.
+    @Test func onlyWhatStillHoldsIsSaid() async throws {
+        let screen = try await open(), talk = screen.talk
+        await screen.line.after("POST prompt", times: 3) { throw URLError(.networkConnectionLost) }
+        await screen.host.withhold("event")
+        await screen.send("one")
+        await screen.send("two")
+        let lost = "Not sure whether it arrived. The answer of Studio did not come through. The connection broke, or it is too slow."
+        #expect(talk.outbox.map(\.state) == [.unsure(lost), .unsure(lost)] && talk.takeNews() == "Your message: \(lost)")
+        let before = talk.newsSoFar
+        await screen.send("three")
+        #expect(talk.newsSoFar != before)
+        await screen.host.withhold(nil)
+        await screen.host.hangUp()
+        await talk.networkChanged()
+        try await eventually("in the conversation") { talk.outbox.isEmpty }
+        #expect(talk.takeNews() == nil)
+        await screen.end()
+    }
+
+    /// Taken back without an answer, twice with the same words.
+    @Test func whatStandsAboveTheFieldIsSaidEachTime() async throws {
+        let screen = try await open(), talk = screen.talk
+        await screen.send("first")
+        try await eventually("it asks") { talk.isWorking }
+        for _ in 0..<2 {
+            await screen.send("go")
+            let one = try #require(talk.outbox.last)
+            #expect(one.state == .queued && talk.takeNews() == nil)
+            await screen.host.refuse("DELETE /sessions/\(talk.session)/queue/\(one.id)", 500, "internal")
+            let before = talk.newsSoFar
+            await talk.takeBack(one.id)
+            let problem = try #require(talk.problem)
+            #expect(talk.newsSoFar != before && talk.takeNews() == problem && talk.takeNews() == nil)
+        }
+        await screen.end()
+    }
+
+    /// The notice of the computer says it where the conversation is not on screen, and the message does where it is. Under the lock nobody heard the
+    /// notice, and then it is gone.
+    @Test(arguments: [false, true]) func whatNeedsAFingerIsSaidOnce(isLocked: Bool) async throws {
+        let screen = try await open(signs: true), (app, talk) = (screen.app, screen.talk)
+        await screen.line.before("POST challenge") { @MainActor in talk.cover(true, on: Self.here) }
+        await screen.send("go")
+        #expect(app.notice != nil && talk.outbox.count == 1)
+        #expect(talk.takeNews() == nil)
+        if !isLocked { #expect(app.takeNotices() == app.notice) }
+        talk.cover(false, on: Self.here)
+        #expect(app.takeNotices() == nil)
+        #expect(talk.takeNews() == (isLocked ? Self.needsFinger : nil))
+        // Here it is on screen from the beginning.
+        await screen.host.refuse("POST /sessions/*/prompt", 403, "signature_required")
+        await talk.sendAgain(try #require(talk.outbox.first).id)
+        let said = try #require(talk.takeNews())
+        #expect(said.hasPrefix("Your message: ") && app.takeNotices() == nil && talk.takeNews() == nil)
+        await screen.end()
+    }
+
+    /// What stands there when a conversation is opened is read with it.
+    @Test func whatWasThereBeforeIsNoNews() async throws {
+        let screen = try await open(), talk = screen.talk
+        await screen.host.refuse("POST /sessions/*/prompt", 500, "internal")
+        await screen.send("go")
+        await talk.close()
+        #expect(talk.takeNews() == nil)
+        await talk.open()
+        #expect(talk.outbox.count == 1 && talk.takeNews() == nil)
+        await screen.end()
+    }
+}
