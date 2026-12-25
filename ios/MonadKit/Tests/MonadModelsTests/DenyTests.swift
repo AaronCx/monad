@@ -22,6 +22,7 @@ import Testing
         for one in [Word.auto, .skip] { await room.host.allow(one, on: room.talk.deviceId) }
         if word != .ask { try await room.choose(word) }
         try await room.askBetweenTwoAnswers()
+        try await eventually("one can write there") { room.talk.offersNote }
         return (room, try #require(room.talk.questions.first))
     }
     private func states(_ room: AskingRoom) -> [State] { room.talk.outbox.map(\.state) }

@@ -168,7 +168,7 @@ import Testing
         let new = await stage.sheet()
         new.choose(Self.notes)
         let talk = stage.machine.conversation(try #require(await new.start()).summary.id)
-        #expect(talk.isSigned && talk.whySigned == why)
+        try await eventually("why it is signed") { talk.isSigned && talk.whySigned == why }
         await talk.open()
         try await eventually("the first answer") { talk.link == .live && talk.canSend && !talk.isWorking }
         talk.draft = "And the tests"
