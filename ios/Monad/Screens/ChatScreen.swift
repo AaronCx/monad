@@ -116,6 +116,10 @@ struct ChatScreen: View {
                     case 10: if below >= 1 { toTheEnd(false); Task { fresh() } } else { fresh() }
                     case 11: if below >= 1 { toTheEnd(true) } else { fresh() }
                     case 12: if below >= 1 { position.scrollTo(edge: .bottom); Task { fresh() } } else { fresh() }
+                    case 13:
+                        if below >= 1 { withAnimation(.snappy(duration: 0.2)) { position.scrollTo(edge: .bottom) } completion: { if !isTouched { fresh() } } } else { fresh() }
+                    case 14:
+                        if below >= 1 { position.scrollTo(y: context.geometry.contentOffset.y + context.geometry.contentInsets.top + below); Task { fresh() } } else { fresh() }
                     default: break
                     }
                 }
