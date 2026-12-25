@@ -247,7 +247,7 @@ export async function streamReview(
 }
 
 /** Prints the playbook's non-update events; updates go through the renderer. */
-function renderEvent(event: EventRecord, renderer: Renderer): void {
+export function renderEvent(event: EventRecord, renderer: Renderer): void {
   switch (event.kind) {
     case "worktree_ready": {
       const payload = event.payload as {
@@ -291,8 +291,8 @@ function renderEvent(event: EventRecord, renderer: Renderer): void {
       renderer.onUpdate(event.payload as Parameters<Renderer["onUpdate"]>[0]);
       return;
     case "error": {
-      const payload = event.payload as { message?: string };
-      renderer.line(`error: ${displayLine(payload.message ?? "unknown")}`);
+      const { message = "unknown", notice } = event.payload as { message?: string; notice?: boolean };
+      renderer.onError({ sessionId: event.sessionId, message, notice });
       return;
     }
     default:

@@ -19,10 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The second takes what the first leaves, also a file of tests that is new.
+        # The second takes what the first leaves, also a file of tests that is new. Not those that need a real monadd (make realtest).
         include:
           - { part: conversations, ui: "-only-testing:MonadUITests/DemoTests" }
-          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests" }
+          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests -skip-testing:MonadUITests/RealComputerTests" }
           - { part: pictures }
     name: ${{ matrix.part }}
     runs-on: xcode-27

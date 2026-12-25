@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { EventRecord } from "@aaroncx/protocol";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
 import { displayProse, displayText, Renderer } from "../src/render.ts";
+import { renderEvent } from "../src/review.ts";
 
 /**
  * Renderer contract for attach (decision record 0004): updates buffer until
@@ -156,6 +158,17 @@ describe("Renderer update kinds", () => {
     renderer.ensureLine();
     const line = "A no ends opencode's answer.\n";
     expect(captured).toBe(`[replay] ${line}[replay] you: hi\n--- live ---\n${line}${line}error: ${line}`);
+  });
+
+  test("nor is it in a review", () => {
+    const renderer = new Renderer({ divider: false });
+    renderer.beginLive(0);
+    const said = (payload: object) =>
+      renderEvent({ id: "e", sessionId: "s", seq: 1, kind: "error", createdAt: "2026-12-25T00:00:00.000Z", payload } as unknown as EventRecord, renderer);
+    said({ message: "The agent did not get the file.", notice: true });
+    said({ message: "the backend \u001b[2Jended" });
+    said({});
+    expect(captured).toBe("The agent did not get the file.\nerror: the backend \\u{1b}[2Jended\nerror: unknown\n");
   });
 
   test("so do the news of who says yes in the session, and live without it", () => {
