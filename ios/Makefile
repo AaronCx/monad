@@ -45,3 +45,4 @@ release: generate
 	strings - build/DerivedData/Build/Products/Release-iphonesimulator/Monad.app/Monad > build/strings.txt
 	grep -q SecureEnclaveKey build/strings.txt
 	! grep -E '$(DEBUG_NAMES)' build/strings.txt
+	plutil -extract NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPITypeReasons.0 raw build/DerivedData/Build/Products/Release-iphonesimulator/Monad.app/PrivacyInfo.xcprivacy

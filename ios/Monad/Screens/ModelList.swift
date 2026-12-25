@@ -228,12 +228,13 @@ private struct ChoosesOnlyByTaps: ViewModifier {
     /// Of each finger on the page: another one can rest there while one taps.
     private var starts: [ObjectIdentifier: CGFloat] = [:]
     private var dragging: Set<ObjectIdentifier> = []
-    private var left = -TimeInterval.infinity
+    /// When one went that had moved the page.
+    private var left: ContinuousClock.Instant?
 
     /// One moves the page, or did a moment ago. What is chosen without a finger, by a voice or a keyboard, is no drag.
-    var isDragging: Bool { !dragging.isEmpty || ProcessInfo.processInfo.systemUptime - left < 1 }
+    var isDragging: Bool { !dragging.isEmpty || left.map { .now - $0 < .seconds(1) } ?? false }
 
-    fileprivate func comes(_ touch: UITouch) { (starts[ObjectIdentifier(touch)], left) = (touch.location(in: nil).y, -.infinity) }
+    fileprivate func comes(_ touch: UITouch) { (starts[ObjectIdentifier(touch)], left) = (touch.location(in: nil).y, nil) }
 
     /// As far as iOS lets one move before the page does. `event` has the places between, where it says several in one go.
     fileprivate func moves(_ touch: UITouch, _ event: UIEvent) {
@@ -243,11 +244,11 @@ private struct ChoosesOnlyByTaps: ViewModifier {
 
     fileprivate func goes(_ touch: UITouch) {
         starts[ObjectIdentifier(touch)] = nil
-        if dragging.remove(ObjectIdentifier(touch)) != nil { left = ProcessInfo.processInfo.systemUptime }
+        if dragging.remove(ObjectIdentifier(touch)) != nil { left = .now }
     }
 
     fileprivate func areAllGone() {
-        if !dragging.isEmpty { left = ProcessInfo.processInfo.systemUptime }
+        if !dragging.isEmpty { left = .now }
         (starts, dragging) = ([:], [])
     }
 }
