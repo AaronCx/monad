@@ -632,9 +632,12 @@ public final class MachineModel: Identifiable {
             // The answer to a request comes over another line, and can overtake the news that the computer told before it.
             if summary.lastSeq >= self.summary(of: summary.id)?.lastSeq ?? 0 { put(summary) }
         case .sessionGone(let id):
-            // It is archived. Its agent goes on, and what it asks still waits for a person. Where not everything asked everything does now, and no
-            // news say that.
-            if refreshing == nil, asking(in: id)?.isFree == true { numbersAreVoid() }
+            // It is archived. Its agent goes on, and what it asks still waits for a person. Where not everything asked the computer had it ask first,
+            // after all that is known of it here, and no news say that.
+            if asking(in: id)?.isFree == true {
+                changes[id] = (newest(of: id) + 1, .ask)
+                numbersAreVoid()
+            }
             hear(id)
             conversations[id]?.model?.queueChanged()
             if var summary = summary(of: id) {
