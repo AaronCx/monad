@@ -537,26 +537,13 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     var changedFiles: Int { Set((changes ?? []).map { Array($0.path.utf8) }).count }
 
     /// Whether all that an answer would allow can be shown.
-    public var isWhole: Bool { cut != true && missing == nil && !hasMore && hasCompleteAction && !isTooLong }
-
-    /// One text of it is: iOS may draw nothing of it. Each line of a command and of a change is one, and so is each path.
-    private var isTooLong: Bool {
-        func hasLongLine(_ text: String) -> Bool { Exact.isTooLong(text) && Exact.lines(text).contains(where: Exact.isTooLong) }
-        let names = (paths ?? []) + (changes ?? []).map(\.path) + choices.map(\.name) + [folder, tool, reason].compactMap(\.self)
-        if names.contains(where: Exact.isTooLong) || command.map(hasLongLine) == true { return true }
-        let isTitleInLines = command == nil && changes == nil
-        if isTitleInLines ? hasLongLine(title) : command?.utf8.elementsEqual(title.utf8) != true && Exact.isTooLong(title) { return true }
-        // Only what is shown of a file: a line that stays as it is can be of any length.
-        return (changes ?? []).contains { change in
-            (hasLongLine(change.new) || change.old.map(hasLongLine) == true) && LineDiff(change).hunks.contains { $0.lines.contains { Exact.isTooLong($0.text) } }
-        }
-    }
+    public var isWhole: Bool { cut != true && missing == nil && !hasMore && hasCompleteAction }
 
     /// Why it can only be allowed at the computer.
     public var whyNotWhole: String? {
         if isWhole { return nil }
         if hasMore { return "This version of the app cannot show all of it." }
-        if cut == true || missing == nil && hasCompleteAction && isTooLong { return "Too long to show whole." }
+        if cut == true { return "Too long to show whole." }
         if missing != nil { return "Something is not on this card." }
         if !isKindKnown { return "This version of the app does not know this kind of action." }
         if changes?.contains(where: \.changesNothing) == true { return "The old and the new text of a change are the same." }

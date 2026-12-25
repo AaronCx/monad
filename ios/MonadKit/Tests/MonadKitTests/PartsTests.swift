@@ -44,18 +44,28 @@ import Testing
         #expect(!parts.contains { $0.hasPrefix("\u{202D}") && $0.contains("bbbb") })
     }
 
+    /// The sign that ends such a line stays in it, or an empty row would follow.
+    @Test func aLineFromTheRightEndsWithItsSign() {
+        let line = String(repeating: "\u{5D0}", count: 39) + " "
+        #expect(words(AttributedString(Exact.shown(line + "\nls")).parts(letters: 40)) == ["\u{202D}\(line)\u{202C}", "ls"])
+    }
+
     /// iOS may draw nothing of it, so nobody could read it. Its beginning is shown.
-    @Test func aTextThatIsTooHighIsKnown() {
-        func long(_ letter: String, _ count: Int) -> String { String(repeating: letter, count: count) }
-        #expect(!Exact.isTooLong(long("a", Exact.most)) && Exact.isTooLong(long("a", Exact.most + 1)))
+    @Test(arguments: [(Exact.Letters.usual, 40_000, 20), (.large, 4000, 8)]) func aTextThatIsTooHighIsKnown(letters: Exact.Letters, most: Int, row: Int) {
+        func long(_ text: String, _ count: Int) -> String { String(repeating: text, count: count) }
+        func isTooLong(_ text: String) -> Bool { Exact.isTooLong(text, in: letters) }
+        #expect(!isTooLong(long("a", most)) && isTooLong(long("a", most + 1)))
         // Each line has a row, also an empty one.
-        #expect(!Exact.isTooLong(long("\n", 400)) && Exact.isTooLong(long("\n", 500)))
+        #expect(!isTooLong(long("\n", most / row)) && isTooLong(long("\n", most / row + 1)))
+        // As wide as two. For Swift a letter and all signs behind it that change its look are one, and each has its place on the screen.
+        #expect(!isTooLong(long("\u{4E2D}", most / 2)) && isTooLong(long("\u{4E2D}", most / 2 + 1)))
+        #expect(isTooLong(long("a\u{1F3FB}\u{1F3FB}\u{1F3FB}", most / 6)))
         // This one is written out, with eight signs for one.
-        #expect(Exact.forApproval("\u{202E}") == #"\u{202E}"# && Exact.isTooLong(long("\u{202E}", 501)) && !Exact.isTooLong(long("\u{202E}", 499)))
-        for text in [long("a", 9000), long("\u{202E}", 3000), long("\n", 3000), long("\u{5D0}", 9000)] {
-            let beginning = Exact.beginning(text)
-            #expect(!Exact.isTooLong(beginning) && text.hasPrefix(beginning) && beginning.count > 300)
+        #expect(Exact.forApproval("\u{202E}") == #"\u{202E}"# && isTooLong(long("\u{202E}", most / 8 + 1)) && !isTooLong(long("\u{202E}", most / 8)))
+        for text in [long("a", most * 3), long("\u{202E}", most), long("\n", most), long("\u{5D0}", most * 3), long("a\u{1F3FB}", most)] {
+            let beginning = Exact.beginning(text, in: letters)
+            #expect(!isTooLong(beginning) && text.hasPrefix(beginning) && beginning.count > most / 30)
         }
-        #expect(Exact.beginning("rm -rf ~/work") == "rm -rf ~/work")
+        #expect(Exact.beginning("rm -rf ~/work", in: letters) == "rm -rf ~/work")
     }
 }

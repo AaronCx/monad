@@ -252,7 +252,8 @@ struct MixedSession: View {
             .replacingOccurrences(of: "\n", with: "\\n\n")
         return VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.headline)
-            Text(verbatim: "\"" + Exact.shown(escaped) + "\"")
+            // All of it has to be seen before it is sent.
+            LongText(parts: AttributedString("\"" + Exact.shown(escaped) + "\"").parts(letters: 1000))
                 .font(.body.monospaced())
                 .textSelection(.enabled)
         }

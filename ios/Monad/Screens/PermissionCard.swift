@@ -35,8 +35,10 @@ struct Said: View {
     var text: String
     /// A word of the app before it, for those who hear it.
     var heard = ""
+    @Environment(\.cardLetters) private var letters
+
     var body: some View {
-        let words = Exact.quoted(Exact.shown(Exact.beginning(text)))
+        let words = Exact.quoted(Exact.shown(letters.map { Exact.beginning(text, in: $0) } ?? text))
         Text(verbatim: words).accessibilityLabel(Text(verbatim: heard + words))
     }
 }
@@ -84,6 +86,7 @@ struct PermissionCard: View {
     private static let fade: CGFloat = 28
 
     private var machine: String { item.machine }
+    private var letters: Exact.Letters { type.isAccessibilitySize ? .large : .usual }
     private var isSettled: Bool { settledAmong == among }
     private var isRead: Bool { seen.isRead(in: area, type) }
     private var isReady: Bool { isRead && seen.sight == ready }
@@ -96,8 +99,9 @@ struct PermissionCard: View {
             if let card = item.card {
                 head(card.heading)
                 subject(card)
-                if let why = card.whyNotWhole { notWhole(why, card.missing) }
-                let (yes, no) = isReadOnly ? (nil, nil) : (card.allowOnce, card.reject)
+                let why = card.whyNotWhole(in: letters)
+                if let why { notWhole(why, card.missing) }
+                let (yes, no) = isReadOnly ? (nil, nil) : (why == nil ? card.allowOnce : nil, card.reject)
                 // Not in the box that scrolls: a no needs nothing read.
                 if no != nil, let name = card.otherNameOfNo {
                     ExactText(name, before: "The agent calls the no \u{201C}", after: "\u{201D}.").font(.fact).foregroundStyle(Look.ink)
@@ -117,6 +121,7 @@ struct PermissionCard: View {
                 Text("This version of the app cannot read it. Answer it on \(machine).").font(.footnote).foregroundStyle(Look.ink)
             }
         }
+        .environment(\.cardLetters, letters)
         .padding(Look.Gap.large)
         .card(edge: Look.waitsText.opacity(0.5))
         .accessibilityElement(children: .contain)

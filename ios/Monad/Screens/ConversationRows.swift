@@ -186,7 +186,11 @@ struct ToolStep: View {
                 Spacer(minLength: 0)
                 if !item.diffs.isEmpty { Counts(added: item.added, removed: item.removed) }
             }
-            if let note = CallNote(call, mine: deviceId) { Label(note.words, systemImage: note.symbol).font(.footnote).foregroundStyle(note.isBad ? Look.failed : Look.quiet) }
+            if let note = CallNote(call, mine: deviceId) {
+                // It can have a whole command in it.
+                Label { LongText(parts: AttributedString(note.words).parts(letters: 1000)) } icon: { Image(systemName: note.symbol) }
+                    .font(.footnote).foregroundStyle(note.isBad ? Look.failed : Look.quiet)
+            }
             if let purpose = call.purpose { Said(text: purpose).font(.footnote).foregroundStyle(Look.quiet).lineLimit(2) }
         }
         .contentShape(.rect)

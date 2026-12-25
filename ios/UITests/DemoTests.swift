@@ -277,6 +277,7 @@ final class DemoTests: XCTestCase {
         app.activate()
         XCTAssert(app.buttons["Unlock"].waitForExistence(timeout: 20), "the app did not lock itself")
         XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard is above the lock")
+        XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 4), "the keyboard came back above the lock")
         XCTAssertFalse(composer.exists && composer.isHittable, "the conversation is open under the lock")
     }
 

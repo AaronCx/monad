@@ -12,7 +12,7 @@ enum CardStep: String, CaseIterable {
     case moves = "85-card-moves"
     /// Right after a yes to another one.
     case second = "85-card-second-question"
-    /// A whole file in one line. iOS may draw nothing of it, so it can only be allowed at the computer.
+    /// A whole file in one line. Of so many large letters iOS may draw nothing, so then it can only be allowed at the computer.
     case endless = "85-card-endless-line"
 
     var shots: [Gallery.Shot] {
@@ -21,7 +21,7 @@ enum CardStep: String, CaseIterable {
         let large = Gallery.Shot(rawValue + "-large", size: Gallery.tall(2600), type: .accessibility3) { try await stage(isWhole: true) }
         return switch self {
         case .second: [chat]
-        case .endless: [chat, Gallery.Shot(rawValue + "-large", type: .accessibility3) { try await stage(isWhole: false) }]
+        case .endless: [chat, Gallery.Shot(rawValue + "-large", size: Gallery.unfolded, type: .accessibility1) { try await stage(isWhole: false) }]
         default: [chat, large]
         }
     }
@@ -41,7 +41,7 @@ enum CardStep: String, CaseIterable {
         let no = Self.choices(no: "No, and tell Codex what to do differently")
         return switch self {
         case .command, .second: Self.run("touch new.txt")
-        case .endless: Self.run("echo '" + String(repeating: "bW9uYWQg", count: 15_000) + "' | base64 -d > words.txt")
+        case .endless: Self.run("echo '" + String(repeating: "bW9uYWQg", count: 5_200) + "' | base64 -d > words.txt")
         case .change:
             ["title": "Add added.txt, Change text.txt", "tool": "apply_patch", "kind": "edit", "folder": "~/code/atlas", "choices": no, "paths": ["added.txt", "text.txt"],
              "changes": [["path": "added.txt", "new": "hello\n"], ["path": "text.txt", "old": "one\ntwo\n", "new": "1\ntwo\n"]]]
