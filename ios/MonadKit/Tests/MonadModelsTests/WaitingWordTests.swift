@@ -164,6 +164,17 @@ import Testing
         await room.end()
     }
 
+    /// Sent as it is, the next message would only have it refused once more.
+    @Test func whereAnotherModelIsNeededThatIsSaid() async throws {
+        let room = try await room(.auto, behind: [])
+        await room.host.hold(queueOf: room.session, for: .message)
+        try await eventually("for a message") { room.talk.whyOnHold == "It waits for your next message. To have this session ask does not start it." }
+        await room.host.add(.error, ["message": "No such model.", "refused": "model", "promptId": "p1", "waits": "message"], to: room.session)
+        let words = "1 message waits here. The model was not accepted. Choose another one, then send a message. If this one was signed, that can start it first."
+        try await eventually("another model, not \(room.talk.whyOnHold)") { room.talk.whyOnHold == words }
+        await room.end()
+    }
+
     @Test func eachSaysWhatItWasSignedFor() async throws {
         let room = try await room(.auto, first: Self.note)
         await room.host.setQueueSample(in: room.session, signatures: true, held: true, rows: [(Self.note.0, Self.note.1, true), ("p1", "Go", true)])
@@ -204,6 +215,8 @@ import Testing
         await room.talk.takeBack(waiting: messages[1].id)
         #expect(room.talk.draft == (isFieldFull ? "Something else" : text) && room.talk.problem == nil)
         #expect(room.talk.outbox.map(\.state) == (isFieldFull ? [.withdrawn] : []))
+        // It is about to leave the list, and a second tap would put it into the field.
+        if isFieldFull { #expect(!room.talk.canTakeBack(waiting: messages[1].id)) }
         #expect(try await waiting(room).map(\.preview) == ["Go", "last"])
         #expect(await room.prompts().isEmpty)
         await room.end()
@@ -216,6 +229,54 @@ import Testing
         await room.talk.takeBack(waiting: "p1")
         #expect(room.talk.outbox.map(\.prompt.text) == ["Go"] && room.talk.outbox.map(\.state) == [.queued] && room.talk.problem != nil)
         #expect(room.talk.draft.isEmpty && room.talk.canTakeBack(waiting: "p1"))
+        await room.end()
+    }
+
+    /// One that is on its way can be in the list already.
+    @Test func whatIsOnItsWayIsNotTakenBackThere() async throws {
+        let room = try await AskingRoom(), talk = room.talk, answer = Gate()
+        await room.host.withhold("event")
+        await room.line.after("POST prompt") { await answer.wait() }
+        talk.draft = "go"
+        async let sending: Void = talk.send()
+        try await eventually("on its way") { await answer.isWaitedFor }
+        let id = try #require(talk.outbox.first).id
+        #expect(talk.outbox.map(\.state) == [.sending] && !talk.canTakeBack(waiting: id))
+        await answer.open()
+        await sending
+        #expect(talk.outbox.map(\.state) == [.sent] && !talk.canTakeBack(waiting: id))
+        await room.end()
+    }
+
+    /// The answer to it was lost, so nobody knew here whether it arrived. The list says that it waits there.
+    @Test func whatTheListHasIsTakenBackAlsoWhereThatWasNotKnown() async throws {
+        let room = try await AskingRoom(), talk = room.talk
+        await room.write("first")
+        try await eventually("an answer runs") { talk.isWorking }
+        await room.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        talk.draft = "go"
+        await talk.send()
+        #expect(talk.outbox.map(\.state) == [.unsure("Not sure whether it arrived. \(Words.of(.lineBroke, "Studio"))")])
+        talk.draft = "Something else"
+        await talk.takeBack(waiting: try #require(talk.outbox.first).id)
+        #expect(talk.outbox.map(\.state) == [.withdrawn] && talk.draft == "Something else")
+        #expect(try await waiting(room).isEmpty)
+        await room.end()
+    }
+
+    /// It had come back once, and somebody else is faster now. What the log says of that first time is no reason to ask once more.
+    @Test func whatSomebodyElseTookBackMeanwhileIsNotSaidToRun() async throws {
+        let room = try await AskingRoom(), other = try await app(with: room.host), talk = room.talk
+        await room.host.set(refusedModels: ["opus"])
+        await room.write("Go")
+        try await eventually("it is back") { room.machine.heldMessages(in: room.session) == 1 }
+        let id = try #require(try await waiting(room).first).id
+        await room.line.before("DELETE queue") { @MainActor in try await other.machines[0].client.withdraw(prompt: id, from: room.session) }
+        await talk.takeBack(waiting: id)
+        #expect(talk.draft == "Go" && talk.outbox.isEmpty && talk.takenNotice == nil && talk.problem == nil)
+        // Of the other phone, and one of this phone.
+        #expect(await room.count("DELETE /sessions/\(room.session)/queue/\(id)") == 2)
+        await other.end()
         await room.end()
     }
 
