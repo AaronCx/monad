@@ -191,7 +191,7 @@ public final class NewSessionModel {
     // MARK: What it can run on
 
     /// By the newest answer. What can be started is judged by this one, and never by what stands there from before.
-    private var offer: ModelOffer { ModelOffer(machine?.info, on: machine?.name) }
+    private var offer: ModelOffer { machine?.offer ?? ModelOffer(nil) }
     /// What stands on the sheet.
     public var shown: ModelOffer { frozen ?? offer }
     /// All of the newest answer in one list, also what cannot be chosen.
