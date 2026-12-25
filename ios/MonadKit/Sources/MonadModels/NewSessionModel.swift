@@ -78,8 +78,7 @@ public final class NewSessionModel {
             guard model?.id != oldValue?.id else { return }
             // It says who gets a chat on the other one.
             page = nil
-            forget(.choice)
-            forget(.agent)
+            forget(.choice, .agent, .start)
             let before = harness(of: oldValue)
             lastHarness = model.flatMap { shown.harness(of: $0.backend)?.id }
             // It stays only where the new one has it too, and never for another harness.
@@ -120,15 +119,18 @@ public final class NewSessionModel {
     @ObservationIgnored private var isSeen = false
     /// It changes files by itself, always in a copy. Only for a registered folder, like the next one: elsewhere neither counts.
     public var isFix = false {
-        didSet { if isFix != oldValue { forget(.agent) } }
+        didSet { if isFix != oldValue { forget(.agent, .start) } }
     }
-    public var inItsOwnCopy = true
+    public var inItsOwnCopy = true {
+        didSet { if inItsOwnCopy != oldValue { forget(.start) } }
+    }
     public private(set) var isBusy = false
 
     /// What came of the last try to start.
     private struct Outcome {
-        /// `agent`: only what runs it, or how, does not take this start, and the list of the computer says nothing of it.
-        enum About { case choice, agent, place }
+        /// `agent`: only what runs it, or how, does not take this start, and the list of the computer says nothing of it. `start`: the same, or it is for
+        /// the folder. Only the words of the computer say which.
+        enum About { case choice, agent, start, place }
         var words: String
         /// What it is said of. Nil where another model and another place would change nothing about it.
         var about: About?
@@ -141,7 +143,7 @@ public final class NewSessionModel {
     /// Whatever is chosen since, a session of an earlier try can be there.
     private var whatStays: Outcome? { unsure.isEmpty ? nil : Outcome(words: Self.earlier) }
     /// Another one is chosen, which nobody refused.
-    private func forget(_ about: Outcome.About) { if outcome?.about == about { outcome = whatStays } }
+    private func forget(_ others: Outcome.About...) { if let about = outcome?.about, others.contains(about) { outcome = whatStays } }
 
     @ObservationIgnored private let choosing: Shown<ModelOffer>
     @ObservationIgnored private let asking: OpenPage
@@ -438,7 +440,7 @@ public final class NewSessionModel {
     /// What was wrong with the last place is not said of the next one. And the settings of another folder can offer what these left out.
     func placeChosen(isOther: Bool) {
         forget(.place)
-        if isOther { forget(.choice) }
+        if isOther { forget(.choice, .start) }
     }
 
     /// What came when it was not the moment for it.
@@ -640,7 +642,8 @@ public final class NewSessionModel {
         var about: Outcome.About? =
             switch code {
             case "model_unavailable", "effort_unavailable", "backend_unavailable": .choice
-            case "start_failed", "mode_refused", "command_refused": .agent
+            case "mode_refused", "command_refused": .agent
+            case "start_failed", "project_rules_unreadable": .start
             default: nil
             }
         // What stands on the sheet was not so any more.
