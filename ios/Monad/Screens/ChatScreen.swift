@@ -351,6 +351,7 @@ struct ChatScreen: View {
                         _ = await talk.machine.answer(item, yes: yes)
                     }
                     .id(item.id)
+                    .choosesOnlyByTaps()
                     if talk.questions.count > 1 { Text("\(talk.questions.count - 1) more after this one").font(.caption).foregroundStyle(Look.quiet) }
                 }
                 QuestionStrip(count: talk.questions.count) {

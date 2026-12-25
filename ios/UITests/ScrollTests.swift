@@ -129,6 +129,25 @@ final class ScrollTests: XCTestCase {
 
     func testADragThatTheAppHearsOfLateChangesNoSession() { checkNoSessionIsChanged(isLate: true) }
 
+    /// Nothing scrolls under the card in a conversation, and iOS takes a finger for one on the button up to some 70 points beside it.
+    func testAShortDragOnTheCardInAConversationAnswersNothing() {
+        app.launchArguments = ["-gallery", "02-chat-asks"]
+        app.launch()
+        let deny = app.buttons["Deny"].firstMatch, allow = app.buttons["Allow once"].firstMatch
+        XCTAssert(deny.waitForExistence(timeout: 60))
+        for button in [deny, allow] {
+            for (x, y) in [(0, 30), (0, -30), (40, 0), (-40, 0)] as [(CGFloat, CGFloat)] {
+                XCTAssert(button.wait(for: \.isEnabled, toEqual: true, timeout: 15), "a drag by \(x), \(y) before this one answered it")
+                let start = button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: x, dy: y)), withVelocity: .slow, thenHoldForDuration: 0)
+                Thread.sleep(forTimeInterval: 1.5)
+                XCTAssert(deny.exists && allow.exists, "a drag by \(x), \(y) on \(button.label) answered it")
+            }
+        }
+        deny.tap()
+        XCTAssert(deny.waitForNonExistence(timeout: 15), "the tap did nothing")
+    }
+
     /// By a drag on the buttons of a session, on the sheet about it.
     private func checkNoSessionIsChanged(isLate: Bool = false) {
         launchDemo(app, ["-traces", "YES", "-stalls", isLate ? "YES" : "NO"])
