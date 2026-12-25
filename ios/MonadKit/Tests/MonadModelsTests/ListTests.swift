@@ -49,6 +49,19 @@ import Testing
         await room.end()
     }
 
+    /// The computer has it ask before that, and only tells that it is gone. The search finds it all the same.
+    @Test func oneThatWasPutAwayElsewhereIsNotSaidToActAlone() async throws {
+        let room = try await AskingRoom(), other = try await app(with: room.host)
+        let session = await room.host.tell("Another one")
+        await room.host.choose(.auto, in: session, by: room.pocket)
+        try await eventually("chosen") { room.machine.whoDecides(in: session) == "Claude decides" }
+        #expect(await other.machines[0].mark(session, archived: true) == nil)
+        try await eventually("gone from the list") { !room.machine.sessions.contains { $0.id == session } }
+        #expect(room.machine.asking(in: session) == Asking(word: .ask, isSure: true) && room.machine.whoDecides(in: session) == nil)
+        await other.end()
+        await room.end()
+    }
+
     // MARK: Needs you
 
     /// "Nothing waits for you" is no reason to be calm where nothing asks.
