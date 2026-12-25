@@ -588,7 +588,7 @@ private struct ConfirmedKey: DeviceKey {
         #expect(talk.problem == "The computer says internal.")
         await talk.stop()
         #expect(await screen.bodies(path).last == ["promptSeq": .integer(first)])
-        #expect(await studio.summary(of: screen.session)?.state == .waiting)
+        try await eventually("it goes on to its question") { await studio.summary(of: screen.session)?.state == .waiting }
         #expect(talk.problem?.hasPrefix("Studio works on another message by now.") == true, "\(talk.problem ?? "")")
         // The person was told of it, and means it now. Its row is still not here.
         let second = try #require(await turn())

@@ -82,12 +82,17 @@ final class ManualClock: Clock, @unchecked Sendable {
 }
 
 /// Waits for something that other tasks bring about.
-func eventually(_ what: Comment, _ isSo: () async throws -> Bool) async throws {
-    for _ in 0..<2000 {
+func eventually(_ what: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ isSo: () async throws -> Bool) async throws {
+    // The looks alone are soon used up while a busy Mac works on what they wait for. The time alone is over while all tests wait for their turn.
+    let end = ContinuousClock.now + .seconds(20)
+    var looks = 0
+    while looks < 2000 || ContinuousClock.now < end {
         if try await isSo() { return }
         try await Task.sleep(for: .milliseconds(2))
+        looks += 1
     }
-    Issue.record("never: \(what)")
+    // The test ends here. What follows asks for what never came, and a place in an array that is not there ends all tests.
+    try #require(Bool(false), "never: \(what)", sourceLocation: sourceLocation)
 }
 
 /// Collects what a stream gives, for looking at it while it goes on.
