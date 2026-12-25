@@ -129,7 +129,7 @@ struct ChatScreen: View {
         .overlay(alignment: .bottomTrailing) { down }
         .bottomBar { foot }
         .measuresVisibleArea(isCovered: sheet != nil || noting != nil) { if abs(room - $0.height) >= 1 { room = $0.height } }
-        .asksForNote($noting) { item, note in Task { await talk.machine.answer(item, yes: false, note: note) } }
+        .asksForNote($noting, goAlone: talk.wordsGoAlone) { item, note in Task { await talk.deny(item, sending: note) } }
         .navigationBarTitleDisplayMode(.inline)
         // What scrolls under the title does not show through it.
         .toolbarBackground(Look.page, for: .navigationBar)
@@ -156,8 +156,12 @@ struct ChatScreen: View {
                 case .changes: ChangesScreen(changes: ChangesModel(talk))
                 case .session: SessionScreen(talk: talk) { self.sheet = .model }
                 case .questions:
-                    QuestionList(items: talk.questions, now: talk.machine.now, notice: talk.machine.notice, isReadOnly: { _ in isReadOnly }, whenDone: { self.sheet = nil }) { item, yes, note in
-                        _ = await talk.machine.answer(item, yes: yes, note: note)
+                    QuestionList(
+                        items: talk.questions, now: talk.machine.now, notice: talk.machine.notice, isReadOnly: { _ in isReadOnly },
+                        canNote: { _ in !talk.wordsGoAlone }, whenDone: { self.sheet = nil }
+                    ) { item, yes, note in
+                        // The session can have gone on without asking while the words were written. They are kept in the conversation then.
+                        if yes { _ = await talk.machine.answer(item, yes: true) } else { await talk.deny(item, sending: note) }
                     }
                     .navigationTitle("Needs you").navigationBarTitleDisplayMode(.inline).closeButton()
                 case .waiting: WaitingMessagesScreen(talk: talk) { self.sheet = .model }.id(ObjectIdentifier(talk)).closeButton()
@@ -361,7 +365,7 @@ struct ChatScreen: View {
         Capped(height: max(60, room - linesHeight - (hasLowerPart ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
             ViewThatFits(in: .vertical) {
                 VStack(spacing: Look.Gap.small) {
-                    PermissionCard(item: item, isReadOnly: isReadOnly, among: talk.questions.map(\.id), note: { noting = item }) { yes in
+                    PermissionCard(item: item, isReadOnly: isReadOnly, among: talk.questions.map(\.id), note: talk.offersNote ? { noting = item } : nil) { yes in
                         _ = await talk.machine.answer(item, yes: yes)
                     }
                     .id(item.id)
@@ -428,7 +432,9 @@ struct ChatScreen: View {
             if let why = talk.whyNotSend {
                 Text(why).font(.caption).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
                     .scrolls(above: max(60, room * 0.3), on: Look.raised)
-            } else if talk.isWorking { Text("New messages join the queue").font(.caption).foregroundStyle(Look.quiet) }
+            } else if let what = talk.whatSendingStarts ?? (talk.isWorking ? "New messages join the queue" : nil) {
+                Text(what).font(.caption).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: Look.Gap.small) {
                 if !talk.commands.isEmpty {
                     Button { sheet = .commands } label: { Text(verbatim: "/").font(.title3.monospaced().weight(.medium)).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }

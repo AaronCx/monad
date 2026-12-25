@@ -8,6 +8,8 @@ struct WaitingMessagesScreen: View {
     private let choose: () -> Void
     @State private var model: WaitingMessagesModel
     @State private var onScreen = false
+    /// Why one could not be taken back.
+    @State private var problem: String?
     @Environment(\.scenePhase) private var phase
     @Environment(\.phoneCovered) private var covered
     @Environment(\.isUnderSomething) private var under
@@ -63,6 +65,7 @@ struct WaitingMessagesScreen: View {
                     .accessibilityHint("Shows the models and efforts").accessibilityIdentifier("waiting.choose")
             }
         }
+        if let problem { ProblemLine(text: problem) }
         if queue.prompts.isEmpty {
             Text("No messages are waiting.")
         } else {
@@ -75,22 +78,38 @@ struct WaitingMessagesScreen: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Look.sunken, in: .rect(cornerRadius: Look.smallCorner))
                         .accessibilityIdentifier("waiting.preview.\(index)")
-                    signature(message.signatureRecorded)
-                        .font(.subheadline.weight(.semibold))
+                    signature(message)
+                        .font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("waiting.signature.\(index)")
+                    if talk.summary?.writable == true {
+                        Button {
+                            Task {
+                                await talk.takeBack(waiting: message.id)
+                                problem = talk.problem
+                            }
+                        } label: {
+                            Text("Take back").frame(minHeight: 44).contentShape(.rect)
+                        }
+                        .font(.subheadline).foregroundStyle(Look.act)
+                        .disabled(!talk.canTakeBack(waiting: message.id)).accessibilityIdentifier("waiting.takeback.\(index)")
+                    }
                 }
                 .padding(Look.Gap.large).card()
             }
-            Text(FolderWords.waiting(isSigned: talk.isSigned))
+            Text(talk.about(queue))
                 .font(.footnote).foregroundStyle(Look.quiet)
         }
     }
 
-    @ViewBuilder private func signature(_ value: Bool?) -> some View {
-        switch value {
-        case .some(true): Text("Signature recorded")
-        case .some(false): Text("No signature recorded").foregroundStyle(Look.waitsText)
-        case nil: Text("Signature status unavailable").foregroundStyle(Look.quiet)
+    @ViewBuilder private func signature(_ message: WaitingQueue.Message) -> some View {
+        if let words = talk.signature(message) {
+            Text(words).foregroundStyle(message.permissions == talk.asking?.word ? Look.ink : Look.waitsText)
+        } else {
+            switch message.signatureRecorded {
+            case .some(true): Text("Signature recorded")
+            case .some(false): Text("No signature recorded").foregroundStyle(Look.waitsText)
+            case nil: Text("Signature status unavailable").foregroundStyle(Look.quiet)
+            }
         }
     }
 }

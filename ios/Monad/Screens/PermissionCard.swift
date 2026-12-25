@@ -4,11 +4,15 @@ import SwiftUI
 
 extension View {
     /// Asks for the words that go with a no. Not on the card: the keyboard for them can take its place.
-    func asksForNote(_ item: Binding<QuestionItem?>, deny: @escaping (QuestionItem, String?) -> Void) -> some View { modifier(NoteAlert(item: item, deny: deny)) }
+    /// `goAlone`: they follow the no as a message, because the session does not ask. That can change while somebody writes them.
+    func asksForNote(_ item: Binding<QuestionItem?>, goAlone: Bool = false, deny: @escaping (QuestionItem, String?) -> Void) -> some View {
+        modifier(NoteAlert(item: item, goAlone: goAlone, deny: deny))
+    }
 }
 
 private struct NoteAlert: ViewModifier {
     @Binding var item: QuestionItem?
+    var goAlone: Bool
     var deny: (QuestionItem, String?) -> Void
     @State private var note = ""
     @State private var isShown = false
@@ -16,13 +20,13 @@ private struct NoteAlert: ViewModifier {
     func body(content: Content) -> some View {
         content.alert("Deny, and say why", isPresented: $isShown, presenting: item) { item in
             TextField("What should it do instead?", text: $note)
-            Button("Deny", role: .destructive) {
+            Button(goAlone ? AskingWords.denyAndSend : "Deny", role: .destructive) {
                 deny(item, note.isEmpty ? nil : note)
                 end()
             }
             Button("Cancel", role: .cancel, action: end)
         } message: { _ in
-            Text("The session gets your words as the next message.")
+            Text(goAlone ? AskingWords.wordsGoAlone : "The session gets your words as the next message.")
         }
         .comesBack($isShown, while: item != nil)
     }
@@ -58,8 +62,8 @@ struct PermissionCard: View {
     var among: [QuestionItem.ID]
     /// Brings the card to the top, where it is in something that scrolls.
     var show: () -> Void = {}
-    /// Asks for the words that go with a no.
-    var note: () -> Void
+    /// Asks for the words that go with a no. Nil where none can go.
+    var note: (() -> Void)?
     /// Says yes or no. What goes wrong is said outside, because the card can be gone by then.
     var answer: (_ yes: Bool) async -> Void
     @State private var seen = Seen()
@@ -215,14 +219,20 @@ struct PermissionCard: View {
 
     // MARK: Answers
 
-    private var deny: some View {
-        Menu {
-            Button("Deny", systemImage: "xmark") { say(false) }
-            Button("Deny with a note", systemImage: "text.bubble", action: note)
-        } label: {
-            Text("Deny")
-        } primaryAction: {
-            tapped { say(false) }
+    @ViewBuilder private var deny: some View {
+        Group {
+            if let note {
+                Menu {
+                    Button("Deny", systemImage: "xmark") { say(false) }
+                    Button("Deny with a note", systemImage: "text.bubble", action: note)
+                } label: {
+                    Text("Deny")
+                } primaryAction: {
+                    tapped { say(false) }
+                }
+            } else {
+                Button("Deny") { tapped { say(false) } }
+            }
         }
         .buttonStyle(QuietButton(tint: Look.failed))
     }
@@ -349,6 +359,8 @@ struct QuestionList: View {
     var nothing = "Nothing waits for you."
     /// The session of this one is known, and a phone may only read it.
     var isReadOnly: (QuestionItem) -> Bool = { _ in false }
+    /// Words can go with a no there. Not where they would be a message: the conversation is not on screen, and that asks for a finger only there.
+    var canNote: (QuestionItem) -> Bool = { _ in true }
     /// When nothing is left here to answer or to read.
     var whenDone: () -> Void = {}
     var answer: (_ item: QuestionItem, _ yes: Bool, _ note: String?) async -> Void
@@ -395,7 +407,7 @@ struct QuestionList: View {
                         .padding(.horizontal, Look.Gap.hair)
                         PermissionCard(
                             item: item, waited: Ago.text(item.question.askedAt, now: now), tallest: nil, isReadOnly: isReadOnly(item), among: items.map(\.id),
-                            show: { withAnimation { position.scrollTo(id: item.id, anchor: .top) } }, note: { noting = item }
+                            show: { withAnimation { position.scrollTo(id: item.id, anchor: .top) } }, note: canNote(item) ? { noting = item } : nil
                         ) { yes in await answer(item, yes, nil) }
                     }
                 }

@@ -815,10 +815,23 @@ public final class MachineModel: Identifiable {
         apply(event)
     }
 
+    /// What became of a yes or a no.
+    enum Answered {
+        case accepted
+        /// It did not count, and no earlier try did.
+        case refused
+        /// It went out without an answer, or an earlier one did.
+        case inDoubt
+    }
+
     /// Says yes or no to what is on the card. Nil when it went through, or when nothing of the question is left and `notice`
     /// says why. A note is kept nowhere, so whoever wrote one is told when it did not go out.
-    public func answer(_ item: QuestionItem, yes: Bool, note: String? = nil) async -> String? {
+    public func answer(_ item: QuestionItem, yes: Bool, note: String? = nil) async -> String? { await answer(item, yes: yes, note: note) { _ in } }
+
+    func answer(_ item: QuestionItem, yes: Bool, note: String? = nil, onEnd: (Answered) -> Void) async -> String? {
         let isRetry = tried.contains(item.id)
+        var ended = isRetry ? Answered.inDoubt : .refused
+        defer { onEnd(ended) }
         /// Whoever reads that nothing was sent would not look whether the earlier try was taken.
         let notThisTry = "This try\(note == nil ? " was" : " and its note were") not sent, but an earlier one may have arrived. Check the conversation."
         guard item.id.pairing == accessGeneration else {
@@ -833,6 +846,7 @@ public final class MachineModel: Identifiable {
         func addNote() { if let said = answerNotice { answerNotice = said + noteInDoubt } }
         /// `by` as the computer said it.
         func settled(by: String?) -> String {
+            if by == nil { ended = .refused } else if by == "this" { ended = .inDoubt }
             let didNotCount = "so your \(yes ? "yes" : note == nil ? "no" : "no and your note") did not count."
             guard let by else {
                 let why = "\(item.session): the agent took this question back or stopped,"
@@ -862,6 +876,11 @@ public final class MachineModel: Identifiable {
         answerNotice = nil
         if isKeyGone {
             answerNotice = unsent("This phone has no key for \(name) any more. Pair it again.")
+            return answerNotice
+        }
+        // Its words would be signed for the answer alone, and hold up every later message there.
+        if note != nil, asking(in: item.question.sessionId)?.isFree == true {
+            answerNotice = unsent("\(item.session): \(AskingWords.noWords)")
             return answerNotice
         }
         guard isOpen(item) else {
@@ -894,11 +913,15 @@ public final class MachineModel: Identifiable {
                 })
             guard item.id.pairing == accessGeneration else { return nil }
             settle(item, by: receipt.by)
-            if receipt.accepted { return nil }
+            if receipt.accepted {
+                ended = .accepted
+                return nil
+            }
             answerNotice = settled(by: receipt.by)
             return nil
         } catch {
             let isUnsure = error.mayHaveRun && isSent
+            if isUnsure { ended = .inDoubt }
             if !isRetry, !isUnsure { tried.remove(item.id) }
             guard item.id.pairing == accessGeneration else {
                 addNote()
@@ -933,7 +956,11 @@ public final class MachineModel: Identifiable {
                 // Only a new list says that the question still waits, and so that no earlier try counted. Why this one was turned
                 // away is left out: "answer once more" is wrong then, and with very large letters the card needs the room.
                 words = notThisTry
-            } else { words = unsent(words) }
+            } else {
+                words = unsent(words)
+                // It is known by now that the question still waits.
+                ended = .refused
+            }
             answerNotice = "\(item.session): \(words)"
             if pending(item) { return words }
             return nil

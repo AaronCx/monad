@@ -120,6 +120,49 @@ public enum AskingWords {
     /// A number of the computer was not good any more, and nothing says why.
     static let didNotCount = "That did not count: it took too long, or somebody had a session ask again. Try it once more."
 
+    // MARK: What waits there
+
+    /// Where a message would only wait behind that one.
+    static func takeBackFirst(_ button: String) -> String { "Take back the first message that waits, or tap \(button)." }
+    /// Where that one was signed for what holds there now.
+    static let startsFirst = "Sending can start what waits first."
+
+    /// After a stop or a failed answer. The computer does not say here which of them were signed for this.
+    static func startFirst(_ count: Int) -> String {
+        count == 1 ? "1 message waits here. If it was signed for this, it starts first when you send."
+            : "\(count) messages wait here. Those that were signed for this start first when you send."
+    }
+
+    /// Above the list of them. Nil for what is said as in any session.
+    static func hold(_ heldFor: HeldFor?, _ count: Int) -> String? {
+        switch heldFor {
+        case .asking: "\(count == 1 ? "It starts" : "They start") when this session asks."
+        case .message where count == 1: "It waits for your next message. To have this session ask does not start it."
+        case .message: "They wait for your next message. To have this session ask starts none of them."
+        case .choice, .switching, nil: nil
+        }
+    }
+
+    /// At each of them, and true whatever they wait for. Nil where the computer does not say what it was signed for.
+    static func signature(_ message: WaitingQueue.Message, in word: SessionSummary.Permissions) -> String? {
+        if message.withDenial { return "Words with a no. They cannot start before this session asks." }
+        return message.permissions.map { $0 == word ? "Signed for this session." : "Not signed for this. It cannot start before this session asks." }
+    }
+
+    /// Under them. Only a session where messages are not signed goes on with the next one.
+    static let takingBack = "Taking one back starts nothing. What stands behind it waits on."
+
+    // MARK: A no with words
+
+    /// They are not signed for a session that does not ask, and would hold up what comes after them. So they follow the no as a message.
+    public static let denyAndSend = "Deny, and send the words"
+    public static let wordsGoAlone = "Your words go as the next message. That needs your fingerprint twice."
+    static let noGoesFirst = "Not sent yet: your no goes first."
+    static let noDidNotCount = "Not sent, because your no did not count."
+    static let noIsInDoubt = "Not sent. It is not sure whether your no arrived."
+    /// Where the conversation is not on screen, and so nothing can ask for the second finger.
+    static let noWords = "Not everything asks in this session any more, so a no goes there without words."
+
     // MARK: A change, in the conversation
 
     /// The computer's sentence, which is not in quotes: nobody else can write this event. `mine` is the id that the computer has for this phone.

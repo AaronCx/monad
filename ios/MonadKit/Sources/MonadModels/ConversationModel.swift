@@ -330,6 +330,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         openChoice = nil
         if machine.heldMessages(in: session) == 0 { saidHold = nil }
         Task { await checkQueued() }
+        Task { await readFirst() }
     }
 
     var canReadQueue: Bool {
@@ -382,7 +383,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         guard count > 0 else { return nil }
         return HeldQueue(
             count: count, first: machine.heldIds(in: session)?.first ?? "", heldFor: machine.heldFor(in: session), saysWhy: machine.info?.supportsDetails == true,
-            refused: openRefusal, needsSignature: summary == nil ? nil : isSigned, isWritable: summary?.writable == true, isMonad: canChangeProvider)
+            refused: openRefusal, needsSignature: summary == nil ? nil : isSigned, isFree: asking?.isFree == true, isWritable: summary?.writable == true, isMonad: canChangeProvider)
     }
 
     /// Nil when none waits for another choice, as far as this phone knows. After a choice nobody knows until the computer has said it.
@@ -425,8 +426,45 @@ public final class ConversationModel: Identifiable, OffersModels {
     public var holdReason: String? { openChoice == nil ? held?.reason : nil }
     /// There too, whatever is known of it.
     public var whyOnHold: String {
+        if asking?.isFree == true, waitsFor == nil, let words = AskingWords.hold(machine.heldFor(in: session), machine.heldMessages(in: session)) { return words }
         let more = machine.info?.supportsDetails == true ? "The conversation can say more." : "The computer does not report the reason."
         return holdReason ?? "A stop, an error or a restart can put the queue on hold. \(more)"
+    }
+
+    /// The first message that waits, and what it was signed for. Only the list of them says that, and no event does.
+    private var firstWaiting: (id: String, word: SessionSummary.Permissions)?
+
+    /// What decides whether a new message gets anywhere, where not everything asks. Nil as long as it is not known, and where nothing waits for that.
+    private var firstWaits: SessionSummary.Permissions? {
+        guard machine.heldFor(in: session) == .asking, let firstWaiting, machine.heldIds(in: session)?.first == firstWaiting.id else { return nil }
+        return firstWaiting.word
+    }
+
+    private func readFirst() async {
+        guard screens > 0, machine.heldFor(in: session) == .asking, machine.heldIds(in: session)?.first != firstWaiting?.id,
+            machine.info?.capabilities.contains("queue-signatures-v1") == true,
+            let first = try? await machine.client.queue(in: session, signatures: true).prompts.first, let word = first.permissions
+        else { return }
+        firstWaiting = (first.id, word)
+    }
+
+    /// Under the place to write. The line above it says when they start by themselves, and not this.
+    public var whatSendingStarts: String? {
+        guard canSend, let word = firstWaits, word == asking?.word else { return nil }
+        return AskingWords.startsFirst
+    }
+
+    /// Where they are listed, at one of them. Nil in a session that asks, and where only the signature is known.
+    public func signature(_ message: WaitingQueue.Message) -> String? {
+        guard let asking, asking.isFree else { return nil }
+        return AskingWords.signature(message, in: asking.word)
+    }
+
+    /// Under them: what comes of taking one back, and what a signature means there.
+    public func about(_ queue: WaitingQueue) -> String {
+        if asking?.isFree == true { return AskingWords.takingBack }
+        let words = FolderWords.waiting(isSigned: isSigned)
+        return queue.held && queue.prompts.count > 1 && !isSigned && summary?.writable == true ? "Taking one back can start the others. \(words)" : words
     }
 
     /// What the app says of a row that is no message and no step. Nil for any other.
@@ -753,8 +791,10 @@ public final class ConversationModel: Identifiable, OffersModels {
     private var cannotWrite: String? {
         if wish != nil { return AskingWords.waits }
         guard let asking, asking.isFree else { return nil }
-        guard !asking.isKnown || options?.permissions?.first(where: { $0.id == asking.word })?.offered == false else { return nil }
-        return AskingWords.cannotWrite(asking, askingLine?.button ?? AskingWords.askMe)
+        let button = askingLine?.button ?? AskingWords.askMe
+        if !asking.isKnown || options?.permissions?.first(where: { $0.id == asking.word })?.offered == false { return AskingWords.cannotWrite(asking, button) }
+        // It would only wait behind that one, and the finger would be for nothing.
+        return firstWaits.map { $0 != asking.word } == true ? AskingWords.takeBackFirst(button) : nil
     }
 
     /// Where a phone cannot write, the place to write goes, but not with something in it.
@@ -816,6 +856,7 @@ public final class ConversationModel: Identifiable, OffersModels {
                 await checkSent()
                 await checkQueued()
                 await checkHold()
+                await readFirst()
             }
         case .disconnected(let failure, _):
             queueRevision = UUID()
@@ -962,7 +1003,9 @@ public final class ConversationModel: Identifiable, OffersModels {
     }
 
     /// The same message, with the same id: if it did arrive, it is not said twice.
-    public func sendAgain(_ id: String) async {
+    public func sendAgain(_ id: String) async { await sendAgain(id, for: asking?.word) }
+
+    private func sendAgain(_ id: String, for word: SessionSummary.Permissions?) async {
         guard canSend, !withdrawing.contains(id), let one = outbox.first(where: { $0.id == id }) else { return }
         let isUnsure: Bool
         switch one.state {
@@ -971,10 +1014,40 @@ public final class ConversationModel: Identifiable, OffersModels {
         case .waiting, .sending, .sent, .queued, .withdrawn: return
         }
         (problem, outcome) = (nil, nil)
-        let place = queueUp(id, for: asking?.word, isUnsure: isUnsure, wasTakenBack: false)
+        let place = queueUp(id, for: word, isUnsure: isUnsure, wasTakenBack: false)
         defer { leave(place) }
         set(line.first === place ? .sending : .waiting(isUnsure: isUnsure), of: id)
         await goOut(from: place)
+    }
+
+    // MARK: A no with words
+
+    /// They go out as a message, and not with the answer.
+    public var wordsGoAlone: Bool { asking?.isFree == true }
+    /// Whether somebody can write them at a question. Where nothing can be sent they would only stay here.
+    public var offersNote: Bool { !wordsGoAlone || canSend }
+
+    /// In a session that asks the words go with the no. In any other one nobody signed them for what holds there, and in the queue they would hold up
+    /// every later message. So the no goes alone there, and then they do. They are here before that, so they are never lost.
+    public func deny(_ item: QuestionItem, sending words: String?) async {
+        let text = words?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard wordsGoAlone, !text.isEmpty else {
+            _ = await machine.answer(item, yes: false, note: text.isEmpty ? nil : words)
+            return
+        }
+        let one = new(text, .failed(AskingWords.noGoesFirst)), word = asking?.word
+        // "Again" would be faster than the no.
+        withdrawing.insert(one.id)
+        outbox.append(one)
+        var end = MachineModel.Answered.refused
+        _ = await machine.answer(item, yes: false) { end = $0 }
+        withdrawing.remove(one.id)
+        switch end {
+        case .accepted where canSend: await sendAgain(one.id, for: word)
+        case .accepted: set(.failed(whyNotSend ?? notSent), of: one.id)
+        case .refused: set(.failed(AskingWords.noDidNotCount), of: one.id)
+        case .inDoubt: set(.failed(AskingWords.noIsInDoubt), of: one.id)
+        }
     }
 
     /// Sends a message in the place of one that the agent did not get, by the row of that. It is a new one: the computer sends the old one no more.
@@ -1200,17 +1273,36 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     private func heldMessage(_ row: Int64) -> String? { items.first { $0.id == row }?.row.held?.promptId }
 
-    /// Takes back the message that this row names. It can be one that never was among those here, as the first one of a session, and then its text
-    /// comes from the queue. From there on it is like any that waits, so it is not lost when no answer comes.
+    /// Takes back the message that this row names.
     public func takeBack(row: Int64) async {
         guard canTakeBack(row), let id = heldMessage(row) else { return }
+        await takeBack(waiting: id)
+    }
+
+    /// The same where they are listed. One that is on its way, or taken back already, is about to leave the list.
+    public func canTakeBack(waiting id: String) -> Bool {
+        guard summary?.writable == true, !withdrawing.contains(id) else { return false }
+        return switch outbox.first(where: { $0.id == id })?.state {
+        case .sending, .sent, .withdrawn: false
+        case .waiting, .queued, .failed, .unsure, nil: true
+        }
+    }
+
+    /// Takes back one that waits there. It can be one that never was among those here, as the first one of a session or one of another phone, and then
+    /// its text comes from the queue. From there on it is like any that waits, so it is not lost when no answer comes.
+    public func takeBack(waiting id: String) async {
+        guard canTakeBack(waiting: id) else { return }
         problem = nil
-        if !outbox.contains(where: { $0.id == id }) {
-            let text: String?
+        if let one = outbox.first(where: { $0.id == id }) {
+            // The computer says that it waits there, whatever was known of it here.
+            if one.why != nil { set(.queued, of: id) }
+        } else {
+            // One that starts right after the answer has a higher number in the log than this.
+            let after = known, text: String?
             do { text = try await machine.client.text(ofWaiting: id, in: session) } catch { return problem = machine.words(for: error) }
             guard let text else { return problem = waitsNoMore }
             if !outbox.contains(where: { $0.id == id }) {
-                outbox.insert(Outgoing(prompt: NewPrompt(id: id, text: text), state: .queued, after: row), at: 0)
+                outbox.insert(Outgoing(prompt: NewPrompt(id: id, text: text), state: .queued, after: after), at: 0)
             }
         }
         await takeBack(id)
@@ -1884,6 +1976,8 @@ public final class ConversationModel: Identifiable, OffersModels {
         /// The models of its agent in the list of the computer. That is read for other reasons too, and when it says something else of who gets the chat
         /// and who pays, the options do so by then.
         var listed: [ModelChoice]?
+        /// Whether this phone may write where not everything asks is in no news, and it counts only there.
+        var word: SessionSummary.Permissions?
     }
 
     private var occasion: Occasion? {
@@ -1891,7 +1985,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         return Occasion(
             connection: connections, backend: summary.backend, runsOn: summary.runsOn,
             row: max(lastChoice, refusals.values.map(\.seq).max() ?? 0), rest: isWorking ? nil : summary.lastSeq,
-            listed: machine.info?.backends?.entry(summary.backend)?.models)
+            listed: machine.info?.backends?.entry(summary.backend)?.models, word: asking?.word)
     }
 
     /// Reads them each time that they can be others, for as long as the conversation is on screen.

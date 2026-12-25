@@ -13,6 +13,8 @@ struct HeldQueue: Equatable {
     var refused: OptionRefused?
     /// Nil when it is not known.
     var needsSignature: Bool?
+    /// Not everything asks there, and only what was signed for that starts.
+    var isFree = false
     var isWritable: Bool
     /// On the computer's own loop, where the same model again can do as well.
     var isMonad: Bool
@@ -49,6 +51,7 @@ struct HeldQueue: Equatable {
         switch heldFor {
         case .asking: return "\(what) until this session asks again."
         case .switching: return "\(what) while the computer changes how this session works."
+        case .message where isFree: return AskingWords.startFirst(count)
         case nil where saysWhy: return "\(what). Sending a message can start \(count == 1 ? "it" : "them")."
         case .choice, .message, nil:
             return switch (needsSignature == true, count) {

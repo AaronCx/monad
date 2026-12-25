@@ -50,6 +50,17 @@ import Testing
         await room.end()
     }
 
+    /// The computer allowed it before the other phone chose. No news say that, and a question that is open keeps the session from coming to rest.
+    @Test func whatThisPhoneMayIsReadAnewWithTheWord() async throws {
+        let room = try await AskingRoom()
+        try await eventually("not yet") { room.talk.options?.permissions?.first { $0.id == .auto }?.offered == false }
+        try await room.askBetweenTwoAnswers()
+        await room.host.allow(.auto, on: room.talk.deviceId)
+        try await room.choose(.auto)
+        try await eventually("it may write there") { room.talk.canSend }
+        await room.end()
+    }
+
     /// The question of the phone has room for so many letters.
     @Test func theQuestionHasRoomForTheLongestName() {
         let longest = String(repeating: "m", count: 32)
