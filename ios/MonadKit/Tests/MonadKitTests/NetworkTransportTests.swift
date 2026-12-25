@@ -497,6 +497,13 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         request.httpBody = Data("{}".utf8)
         // monadd gives a body 30 seconds.
         #expect(transport.prepared(request, isStream: false).timeoutInterval == 50)
+        // A start can take 50 s there when its agent hangs, and the answer says so.
+        var sessions = URLRequest(url: URL(string: "https://monad.example:7443/app/v1/sessions")!)
+        #expect(transport.prepared(sessions, isStream: false).timeoutInterval == 20)
+        (sessions.httpMethod, sessions.httpBody) = ("POST", request.httpBody)
+        #expect(transport.prepared(sessions, isStream: false).timeoutInterval == 80)
+        sessions.url?.append(path: "s1/prompt")
+        #expect(transport.prepared(sessions, isStream: false).timeoutInterval == 50)
         let prepared = transport.prepared(request, isStream: false)
         #expect(prepared.url == request.url && prepared.httpBody == request.httpBody)
     }

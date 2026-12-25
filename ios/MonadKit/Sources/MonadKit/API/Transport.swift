@@ -101,7 +101,9 @@ public final class NetworkTransport: Transport {
         var request = request
         // monadd gives a body 30 seconds to come before it looks at the request.
         let bodyTime: TimeInterval = request.httpBody?.isEmpty ?? true ? 0 : 30
-        request.timeoutInterval = isStream ? 60 : patience + bodyTime
+        // An agent that hangs gets 50 seconds there before the answer says that it did not start.
+        let agentTime: TimeInterval = request.httpMethod == "POST" && request.url?.path() == "/app/v1/sessions" ? 30 : 0
+        request.timeoutInterval = isStream ? 60 : patience + bodyTime + agentTime
         if let otherAddress {
             // Behind the address nothing may change, not even its spelling, or the proof does not fit.
             let parts = request.url?.absoluteString.split(separator: "/", maxSplits: 3, omittingEmptySubsequences: false) ?? []

@@ -232,7 +232,7 @@ private actor Replies: Transport {
         #expect(await new.start() == nil)
         #expect(await studio.requests.count { $0 == "POST /sessions" } == 1)
         // The computer was there, so nobody has to look whether it is awake.
-        #expect(new.problem == "The answer of Studio did not come through. The connection broke, or it is too slow. \(Self.unsure)")
+        #expect(new.problem == "The answer of Studio did not come through. The connection broke, or it is too slow.\n\(Self.unsure)")
         if isEdited {
             new.text = "Remove all old migrations"
             #expect(new.problem?.hasSuffix(Self.unsure) == true)
@@ -303,7 +303,7 @@ private actor Replies: Transport {
         #expect(new.problem?.hasSuffix(Self.unsure) == true)
         await studio.set(isReachable: false)
         #expect(await new.start() == nil)
-        #expect(new.problem == "Studio cannot be reached. Is it awake, and is Tailscale on here and there? \(Self.earlier)")
+        #expect(new.problem == "Studio cannot be reached. Is it awake, and is Tailscale on here and there?\n\(Self.earlier)")
         #expect(await studio.requests.count { $0 == "POST /sessions" } == 1)
         await app.end()
     }
@@ -316,7 +316,7 @@ private actor Replies: Transport {
         new.text = "Remove all old migrations"
         for _ in 0..<2 {
             #expect(await new.start() == nil)
-            #expect(new.problem == "The computer said why. \(Self.earlier)")
+            #expect(new.problem == "The computer said why\n\(Self.earlier)")
         }
         await app.end()
     }
@@ -326,7 +326,7 @@ private actor Replies: Transport {
         let studio = FakeMachine(name: "Studio")
         let (app, new) = try await ready(studio, Replies(studio, .refused(500, "internal"), .refused(502, "start_failed"), .refused(400, "invalid_request")))
         #expect(await new.start() == nil)
-        #expect(new.problem == "The computer said why. \(Self.unsure)")
+        #expect(new.problem == "The computer said why\n\(Self.unsure)")
         for _ in 0..<2 {
             #expect(await new.start() == nil)
             #expect(new.problem == "The computer said why")

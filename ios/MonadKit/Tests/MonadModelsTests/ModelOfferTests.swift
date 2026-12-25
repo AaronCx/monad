@@ -24,6 +24,12 @@ enum Entry {
         entry("claude-acp", "Claude", state, ["id": "claude-code", "name": "Claude Code"], ["models": models.map(JSONValue.array), "hint": hint])
     }
 
+    /// With a model that has the same name as one of Claude's.
+    static func codex(_ state: String = "ready", _ models: [JSONValue]? = [model("opus", "Opus", ["low", "high"]), model("other", "Other")], hint: JSONValue? = nil) -> JSONValue {
+        entry("codex-acp", "Codex", state, ["id": "codex", "name": "Codex"], ["models": models.map(JSONValue.array), "hint": hint])
+    }
+    static let codexIsOff = codex("not_signed_in", nil, hint: "Codex is not signed in. On the computer run: monad harness login codex")
+
     static func loop(_ model: String, _ state: String = "ready", provider: String = "openai-compatible", hint: JSONValue? = nil) -> JSONValue {
         entry("native:\(provider)/\(model)", model, state, ["id": "monad", "name": "monad"], ["models": [Entry.model(model, model)], "hint": hint])
     }

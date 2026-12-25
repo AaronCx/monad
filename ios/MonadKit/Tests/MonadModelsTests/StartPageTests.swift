@@ -366,7 +366,7 @@ private actor Known: Transport {
         }
         if isAfterTheTap { await stage.line.before("POST sessions", change) } else { await change() }
         #expect(await new.start() == nil)
-        #expect((new.needsPage ? new.page?.note : new.problem) == "\(Self.changed) \(Self.earlier)")
+        #expect((new.needsPage ? new.page?.note : new.problem) == "\(Self.changed)\n\(Self.earlier)")
         await stage.app.end()
     }
 

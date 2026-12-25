@@ -74,6 +74,7 @@ public final class NewSessionModel {
             // It says who gets a chat on the other one.
             page = nil
             forget(.choice)
+            forget(.agent)
             let before = harness(of: oldValue)
             lastHarness = model.flatMap { shown.harness(of: $0.backend)?.id }
             // It stays only where the new one has it too, and never for another harness.
@@ -109,13 +110,16 @@ public final class NewSessionModel {
     /// The computer has answered twice since the sheet asked it first, so it has looked meanwhile.
     @ObservationIgnored private var isSeen = false
     /// It changes files by itself, always in a copy. Only for a registered folder, like the next one: elsewhere neither counts.
-    public var isFix = false
+    public var isFix = false {
+        didSet { if isFix != oldValue { forget(.agent) } }
+    }
     public var inItsOwnCopy = true
     public private(set) var isBusy = false
 
     /// What came of the last try to start.
     private struct Outcome {
-        enum About { case choice, place }
+        /// `agent`: only what runs it, or how, does not take this start, and the list of the computer says nothing of it.
+        enum About { case choice, agent, place }
         var words: String
         /// What it is said of. Nil where another model and another place would change nothing about it.
         var about: About?
@@ -549,7 +553,12 @@ public final class NewSessionModel {
             "queue_full",
         ].contains(code)
         let isUnsure = failure.mayHaveRun && isSent && !isRecorded
-        var about: Outcome.About? = ["model_unavailable", "effort_unavailable", "backend_unavailable"].contains(code) ? .choice : nil
+        var about: Outcome.About? =
+            switch code {
+            case "model_unavailable", "effort_unavailable", "backend_unavailable": .choice
+            case "start_failed", "mode_refused", "command_refused": .agent
+            default: nil
+            }
         // What stands on the sheet was not so any more.
         if about == .choice || code == "start_failed" { isDue = true }
         if ["project_unavailable", "folder_changed"].contains(code), place?.id == named.place.id {
@@ -577,8 +586,9 @@ public final class NewSessionModel {
         }
     }
 
-    /// The same with that an earlier try may have started a session, where one may.
-    private func withEarlier(_ words: String) -> String { unsure.isEmpty ? words : "\(MachineModel.sentence(words)) \(Self.earlier)" }
+    /// The same with that an earlier try may have started a session, where one may. On a line of its own: the words of the computer can end with a
+    /// command, and nothing may be put to that.
+    private func withEarlier(_ words: String) -> String { unsure.isEmpty ? words : "\(words)\n\(Self.earlier)" }
 
     /// Whoever reads only that this try failed would start a second session beside one that runs.
     private func words(for failure: MachineFailure, _ machine: MachineModel, isUnsure: Bool) -> String {
@@ -590,6 +600,6 @@ public final class NewSessionModel {
         }
         let doubt = isUnsure ? "The session may have started all the same. Check the list of sessions." : Self.earlier
         if failure.isDoubt { return doubt }
-        return isUnsure ? "\(MachineModel.sentence(words)) \(doubt)" : withEarlier(words)
+        return isUnsure ? "\(words)\n\(doubt)" : withEarlier(words)
     }
 }
