@@ -85,6 +85,37 @@ import Testing
         await room.end()
     }
 
+    /// Whoever does not see the line hears of each tap that it did not do it. Of the tries that follow by themselves only what is new.
+    @Test func whatATapDidNotDoIsSaidAloudOnce() async throws {
+        let room = try await AskingRoom(), talk = room.talk, gates = (0..<4).map { _ in Gate() }
+        try await room.choose(.skip)
+        await room.host.refuse(Self.route, 500, "oops", times: 4)
+        await room.host.refuse(Self.route, 429, "clock_differs")
+        for (passed, gate) in zip([1, 1, 0, 0], gates) {
+            await room.line.before("POST ask-again", times: passed) {}
+            await room.line.before("POST ask-again") { await gate.wait() }
+        }
+        #expect(talk.takeNews() == nil)
+        talk.askAgain()
+        try await eventually("the first try failed") { await gates[0].isWaitedFor }
+        #expect(talk.takeNews() == Self.notYet && talk.takeNews() == nil)
+        await gates[0].open()
+        try await eventually("two more did") { await gates[1].isWaitedFor }
+        #expect(talk.takeNews() == nil)
+        // The words are those of before, and whoever hears nothing would think that this tap did it.
+        talk.askAgain()
+        await gates[1].open()
+        try await eventually("so did one after another tap") { await gates[2].isWaitedFor }
+        #expect(talk.takeNews() == Self.notYet)
+        await gates[2].open()
+        try await eventually("and one for another reason") { await gates[3].isWaitedFor }
+        #expect(talk.takeNews() == "Not confirmed yet. The clocks of this phone and of Studio differ by more than a minute. Set both to the right time.")
+        await gates[3].open()
+        try await room.asks()
+        #expect(talk.takeNews() == nil)
+        await room.end()
+    }
+
     @Test func aLockedPhoneGoesOnWhenItIsUnlocked() async throws {
         let room = try await AskingRoom()
         try await room.choose(.skip)
