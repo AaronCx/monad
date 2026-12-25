@@ -10,13 +10,16 @@ import Testing
         ["ask", "auto", "skip", "later"].flatMap { word in [true, false].map { AskingWords.name(Asking(word: .init(rawValue: word), isSure: $0)) } }
         + [SessionSummary.Mode.interactive, .fix, .review].flatMap { mode in [true, false].map { AskingWords.permissions(Asking(word: .ask, isSure: $0), mode) } }
         + [SessionSummary.Permissions.auto, .skip].flatMap { word in
-            [AskingWords.whySigned(word), AskingWords.cannotWrite(Asking(word: word, isSure: true), AskingWords.stopAndAsk)].compactMap(\.self)
+            [
+                AskingWords.whySigned(word), AskingWords.cannotWrite(Asking(word: word, isSure: true), AskingWords.stopAndAsk),
+                AskingWords.reason(ofMessageFor: word, on: "Studio"), AskingWords.notSent(in: word),
+            ].compactMap(\.self)
         }
         + [
             AskingWords.cannotWrite(Asking(word: .init(rawValue: "later"), isSure: true), AskingWords.askMe), AskingWords.askMe, AskingWords.stopAndAsk, AskingWords.stops,
             AskingWords.risk, AskingWords.notYet(nil), AskingWords.waiting(1, until: nil), AskingWords.waiting(2, until: "at 17:15"), AskingWords.waiting(2, until: "Fri at 00:15"),
             AskingWords.yours, AskingWords.isPlanning, AskingWords.stillPlans, AskingWords.anHourAfter, AskingWords.asksAgain("at 17:15"), AskingWords.isLate("Studio"),
-            AskingWords.asksNow, AskingWords.waits, AskingWords.notSent,
+            AskingWords.asksNow, AskingWords.waits, AskingWords.notSent, AskingWords.didNotCount,
         ]
 
     @Test func noneHasAWordOfATerminalOrPromisesTooMuch() {

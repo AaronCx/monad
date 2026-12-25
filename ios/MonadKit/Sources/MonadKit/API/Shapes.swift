@@ -102,6 +102,9 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     /// It takes what was shown with a start, and says what becomes of a message that nobody got, what a held queue waits for, where the folder
     /// of a session is, and that the folders changed. An older one refuses a start with `shown`.
     public var supportsDetails: Bool { capabilities.contains("details-v1") }
+    /// A session there can be one in which not everything asks a person, and any phone can have it ask again. A computer that has the one without the
+    /// other is of a day in which nobody could choose that.
+    public var supportsModes: Bool { capabilities.contains("modes-v1") && supportsDetails }
     /// It can name areas, whose folders a phone looks into and starts sessions in.
     public var supportsFolders: Bool { capabilities.contains("folders-v1") }
 
@@ -679,17 +682,29 @@ public struct SessionOptions: Codable, Hashable, Sendable {
     /// Models of monad's own loop that this session runs or ran on and that the list of the computer does not have. They are chosen like those of
     /// the list, in this session only. Nil where there is none.
     public var own: [MachineInfo.Backend]?
+    /// Who can say yes in this session, and for each whether this phone may choose it. Nil from a computer without modes-v1.
+    public var permissions: [PermissionOffer]?
+}
+
+/// Whether the computer lets this phone have somebody else than a person say yes, and write where that is so already.
+public struct PermissionOffer: Codable, Hashable, Sendable {
+    public var id: SessionSummary.Permissions
+    public var offered: Bool
+    /// Why it does not, by its name and as the computer's sentence.
+    public var reason: String?
+    public var message: String?
 }
 
 extension SessionOptions {
-    /// What providers-v1 and details-v1 brought says more of an answer that is good without it, so in a form that this version does not know it
+    /// What providers-v1, details-v1 and modes-v1 brought says more of an answer that is good without it, so in a form that this version does not know it
     /// is missing.
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             models: try fields.decode([ModelChoice].self, forKey: .models), model: try fields.decodeIfPresent(String.self, forKey: .model),
             effort: try fields.decodeIfPresent(String.self, forKey: .effort), backend: try? fields.decodeIfPresent(String.self, forKey: .backend),
-            own: (try? fields.decodeIfPresent(Lenient<MachineInfo.Backend>.self, forKey: .own))?.items)
+            own: (try? fields.decodeIfPresent(Lenient<MachineInfo.Backend>.self, forKey: .own))?.items,
+            permissions: (try? fields.decodeIfPresent(Lenient<PermissionOffer>.self, forKey: .permissions))?.items)
     }
 }
 

@@ -38,6 +38,11 @@ public enum AskingWords {
         }
     }
 
+    /// What the phone asks to confirm for a message there.
+    static func reason(ofMessageFor word: SessionSummary.Permissions, on machine: String) -> String {
+        "Send to a session in which \(word == .auto ? "Claude decides" : "nothing asks"), on \(machine)"
+    }
+
     // MARK: The line above the place to write
 
     public static let askMe = "Ask me"
@@ -108,6 +113,12 @@ public enum AskingWords {
     }
     /// At a message whose turn came meanwhile.
     static let notSent = "Not sent: it is not known who says yes in this session."
+    /// At one that was meant for another word. "Again" is a tap for this one.
+    static func notSent(in word: SessionSummary.Permissions) -> String {
+        "Not sent: \(word == .auto ? "Claude decides" : "nothing asks") in this session now. Again sends it there."
+    }
+    /// A number of the computer was not good any more, and nothing says why.
+    static let didNotCount = "That did not count: it took too long, or somebody had a session ask again. Try it once more."
 
     // MARK: A change, in the conversation
 
