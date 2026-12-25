@@ -513,6 +513,9 @@ public actor FakeMachine: Transport {
     /// `monad permissions allow`: this phone may choose the word from now on.
     public func allow(_ word: SessionSummary.Permissions, on device: String) { permissions.allow(word, on: device) }
 
+    /// The same, when this phone was named before and is not named any more. Wherever the word holds it still does.
+    public func forbid(_ word: SessionSummary.Permissions, on device: String) { permissions.forbid(word, on: device) }
+
     /// `monad permissions forbid`: no phone may choose it, and wherever it holds the session asks again.
     public func forbid(_ word: SessionSummary.Permissions) {
         permissions.forbid(word)
@@ -1148,7 +1151,7 @@ public actor FakeMachine: Transport {
             case ("POST", "close", 3):
                 close(id, by: device)
                 return (200, [:])
-            case ("GET", "options", 3): return harnesses.capabilities.contains("options-v1") ? (200, options(of: id)) : nothing
+            case ("GET", "options", 3): return harnesses.capabilities.contains("options-v1") ? (200, options(of: id, for: device)) : nothing
             case ("PUT", "options", 3):
                 guard harnesses.capabilities.contains("options-v1") else { return nothing }
                 do { return try change(id, to: FakeHarnesses.change(in: body, knowsProviders: harnesses.capabilities.contains("providers-v1")), by: device, at: asking.number) }
@@ -1264,12 +1267,13 @@ public actor FakeMachine: Transport {
         talks[session]?.summary.project == nil ? .chat : copies.contains(session) ? .copy : .folder
     }
 
-    private func options(of session: String) -> JSONValue {
+    private func options(of session: String, for device: String) -> JSONValue {
         let now = talks[session]?.summary
         var fields = value(SessionOptions(models: choice(of: session).map { harnesses.models(of: session, on: $0) } ?? [], model: now?.model, effort: now?.effort)).object ?? [:]
         if hasDetails { fields["backend"] = now.map { .string($0.backend) } }
         let own = harnesses.own(of: session)
         if !own.isEmpty { fields["own"] = .array(own) }
+        if hasModes { fields["permissions"] = permissions.offers(to: device) }
         return .object(fields)
     }
 
@@ -1279,7 +1283,7 @@ public actor FakeMachine: Transport {
         guard let summary = talks[session]?.summary, let now = choice(of: session) else { return Self.nothing }
         if summary.state == .closed { return (409, Self.refusal("session_closed", "This session is closed.")) }
         guard summary.writable else { return (403, Self.refusal("not_writable", "A phone can read this session but not write to it.")) }
-        if chosen[session] ?? 0 > number { return (200, options(of: session)) }
+        if chosen[session] ?? 0 > number { return (200, options(of: session, for: device)) }
         var who: [String: JSONValue] = ["by": .string(devices[device]?.name ?? ""), "deviceId": .string(device)]
         do {
             if let backend = change.backend {
@@ -1295,7 +1299,7 @@ public actor FakeMachine: Transport {
             }
         } catch { return (error.status, error.body) }
         chosen[session] = number
-        return (200, options(of: session))
+        return (200, options(of: session, for: device))
     }
 
     /// From the next message on. The log has it first, and then the news.

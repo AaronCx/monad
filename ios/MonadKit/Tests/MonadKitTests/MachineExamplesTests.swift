@@ -274,12 +274,9 @@ import Testing
         #expect(read.map(\.backend) == ["native:pc/unnamed", "native:anthropic/claude-x"] && read.map(\.model) == ["unnamed", "claude-x"])
         #expect(read.map { $0.models.map(\.id) } == [["unnamed", "qwen3:8b"], ["claude-x"]])
         #expect(read.map { $0.own?.map(\.id) } == [["native:pc/unnamed"], ["native:pc/unnamed"]] && read[1].own?.first?.provider?.mark == "7c353269a6fdfb25")
-        // Nothing of it is lost but who can say yes there, for which this version has no place.
-        for (example, options) in zip(examples, read) {
-            var fields = try #require(example.answer.object)
-            #expect(fields.removeValue(forKey: "permissions") != nil)
-            #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(options)) == .object(fields))
-        }
+        #expect(read.map { $0.permissions?.map(\.id) } == Array(repeating: [.ask, .auto, .skip], count: 2))
+        // Nothing of it is lost.
+        for (example, options) in zip(examples, read) { #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(options)) == example.answer) }
     }
 
     @Test func anAnswerIsReadWithoutWhatIsNew() throws {
