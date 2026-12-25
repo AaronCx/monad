@@ -226,8 +226,14 @@ export async function unexposeDoor(deps: DoorDeps): Promise<number> {
       return 1;
     }
     const use = portUse(config, port);
+    const args = ["serve", `--https=${port}`, "off"];
+    if (use.kind === "monad" && saved?.address === undefined) {
+      say(
+        `No address for phones is saved here, and tailscale serve forwards port ${port} to ${use.target}. monad leaves it alone, because it may be another program's. If it is monad's, this ends it: ${shown(deps.tailscale, args)}`,
+      );
+      return 1;
+    }
     if (use.kind === "monad") {
-      const args = ["serve", `--https=${port}`, "off"];
       say(`Running: ${shown(deps.tailscale, args)}`);
       const run = await runTailscale(deps.tailscale, args, true);
       if (run.code !== 0) {

@@ -353,6 +353,19 @@ describe("monad device unexpose", () => {
     expect(nothing.output).toContain("monad's door was not published.");
   });
 
+  test("without a saved address a forward to this machine may be another program's: names it, and changes nothing", async () => {
+    serve(OURS);
+    for (const config of [undefined, { machineId: MACHINE }]) {
+      if (config !== undefined) writeAppConfig(config, configPath);
+      const terminal = new FakeTerminal();
+      expect(await unexposeDoor({ tailscale, terminal, configPath })).toBe(1);
+      expect(changes()).toEqual([]);
+      expect(terminal.output).toBe(
+        `No address for phones is saved here, and tailscale serve forwards port 7443 to http://127.0.0.1:7332. monad leaves it alone, because it may be another program's. If it is monad's, this ends it: ${shown(tailscale, ["serve", "--https=7443", "off"])}\n`,
+      );
+    }
+  });
+
   test("removes an address outside ts.net like any other", async () => {
     writeAppConfig({ machineId: MACHINE, address: "https://monad-test.example:7443" }, configPath);
     const terminal = new FakeTerminal();

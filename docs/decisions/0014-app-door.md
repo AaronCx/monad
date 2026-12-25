@@ -2280,7 +2280,8 @@ no `node:http` client, and a test holds it to that.
   command, runs it on the terminal so that whatever tailscale says or asks is seen, saves the address, and fetches it
   once: the first connection waits while Tailscale gets the certificate, which took 36 seconds when measured. It never
   runs `tailscale cert` or `funnel`. `unexpose` runs `tailscale serve --https=7443 off` only when that port forwards to
-  127.0.0.1, leaves any other serve alone, and removes the address; paired phones stay paired.
+  127.0.0.1 and an address is saved here, leaves any other serve alone, and removes the address; paired phones stay
+  paired. Without a saved address the forward may be another program's: it names it and the command that ends it.
 - **`pair`** needs a terminal on stdin and stdout, opens a pairing through the master listener, draws the link as a QR
   code with the link under it and the minutes left, and reads the pairing's state every second, also after a read that
   got no answer. Once a phone has asked, it shows the phone's name (control characters as text) and asks for the six
