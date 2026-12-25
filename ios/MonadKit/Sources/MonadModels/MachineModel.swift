@@ -95,7 +95,18 @@ public final class MachineModel: Identifiable {
     private(set) var knowsQuestions = false
     /// The keys of those that this version of the app cannot read.
     private(set) var unreadableQuestions: Set<String> = []
-    public private(set) var info: MachineInfo?
+    public private(set) var info: MachineInfo? { didSet { made = nil } }
+    @ObservationIgnored private var made: (name: String, offer: ModelOffer)?
+    /// What a session can be started on, by the newest answer. The page for it reads this dozens of times whenever it is drawn, and opencode alone
+    /// can have 160 models, so it is made once.
+    var offer: ModelOffer {
+        // Both are read also where it is made already, or nobody would hear that they changed.
+        let (info, name) = (info, name)
+        if let made, made.name.isSameId(name) { return made.offer }
+        let offer = ModelOffer(info, on: name)
+        made = (name, offer)
+        return offer
+    }
     /// For `Exact.name`: an accent apart from its letter is the same name there.
     public var isMac: Bool { info?.platform == "darwin" }
     @ObservationIgnored private var infoOrder = AnswerOrder()

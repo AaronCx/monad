@@ -1,7 +1,16 @@
+import Observation
+import Synchronization
 import Testing
 
 @testable import MonadKit
 @testable import MonadModels
+
+/// How often a change was said.
+private final class Times: Sendable {
+    private let times = Mutex(0)
+    var count: Int { times.withLock(\.self) }
+    func up() { times.withLock { $0 += 1 } }
+}
 
 /// To find one of 200 models by what a person knows of its name.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct ModelSearchTests {
@@ -79,6 +88,32 @@ import Testing
         await new.lookAgain()
         new.modelSearch = "haiku"
         #expect(new.groupsOnPage.isEmpty && new.noHit == nil && new.hitsNotice == nil)
+        await app.end()
+    }
+
+    /// The page asks for them dozens of times whenever it is drawn, also while a finger moves it and the keyboard goes. Made anew each time, they took
+    /// more than half of the time in which the app stood still then.
+    @Test func theModelsOfOneAnswerAreMadeOnce() async throws {
+        /// Where the list lies in memory. One that was made anew lies elsewhere while the first is held.
+        func place(_ items: [ModelItem]) -> UnsafeRawPointer? { items.withUnsafeBytes { $0.baseAddress } }
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.opencode("ready", Self.models)])
+        let app = try await app(with: studio), new = NewSessionModel(app)
+        await new.load()
+        let first = new.shown, items = first.harnesses[1].groups[0].items
+        #expect(!items.isEmpty && place(new.shown.harnesses[1].groups[0].items) == place(items))
+        // The next answer and another name of the computer are seen all the same, also by whoever only looked at the list that was made already.
+        let heard = Times()
+        withObservationTracking { _ = new.shown } onChange: { heard.up() }
+        await studio.set(providers: [.init("pc", ["qwen"], address: "one", isHere: true)])
+        await new.lookAgain()
+        #expect(heard.count == 1 && new.shown != first)
+        #expect(new.shown.harnesses.flatMap(\.groups).compactMap(\.title).last == "On Studio")
+        _ = new.shown
+        withObservationTracking { _ = new.shown } onChange: { heard.up() }
+        app.machines[0].isNamesake = true
+        #expect(heard.count == 2)
+        #expect(new.shown.harnesses.flatMap(\.groups).compactMap(\.title).last == "On \(app.machines[0].name)" && app.machines[0].name != "Studio")
         await app.end()
     }
 }
