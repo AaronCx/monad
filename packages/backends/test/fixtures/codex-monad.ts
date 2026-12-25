@@ -23,10 +23,8 @@ export interface CodexMonad {
   answer(id: string, kind: "allow_once" | "reject_once", words?: string): Promise<QuestionCard>;
   /** Waits until no turn runs. */
   idle(id: string): Promise<void>;
-  /** What the log has of these kinds, each as its kind and what a person reads of it. */
+  /** The messages, the ends of the turns and the errors in the log, each as its kind and what a person reads of it. An error that says of itself that nothing failed is a `notice`. */
   told(id: string): string[];
-  /** Of the errors in the log those that say of themselves that nothing failed, as `told` has them. */
-  notices(id: string): string[];
   /** The updates of the log. */
   updates(id: string): Array<Record<string, any>>;
   /** Ends this monad as a monadd that stops does. */
@@ -90,13 +88,8 @@ export function monadWith(
     idle: (id) => until("the end of the turn", () => !manager.inTurn(id)),
     told: (id) =>
       store.replayKinds(id, ["prompt", "turn_ended", "error"]).map(({ kind, payload }) => {
-        const { prompt, stopReason, message } = payload as { prompt?: Array<{ text: string }>; stopReason?: string; message?: string };
-        return `${kind}: ${prompt?.[0]?.text ?? stopReason ?? message}`;
-      }),
-    notices: (id) =>
-      store.replayKinds(id, ["error"]).flatMap(({ payload }) => {
-        const { message, notice } = payload as ErrorPayload;
-        return notice ? [`error: ${message}`] : [];
+        const { prompt, stopReason, message, notice } = payload as { prompt?: Array<{ text: string }>; stopReason?: string } & Partial<ErrorPayload>;
+        return `${notice ? "notice" : kind}: ${prompt?.[0]?.text ?? stopReason ?? message}`;
       }),
     updates: (id) => store.replayKinds(id, ["update"]).map(({ payload }) => (payload as { update: Record<string, any> }).update),
     async stop() {

@@ -15,6 +15,7 @@ import {
   type SetSessionModeOptions,
 } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
+import { toldBy } from "./fixtures/log-events.ts";
 
 let dirs: string[] = [];
 let stores: SessionStore[] = [];
@@ -191,6 +192,23 @@ describe("SessionManager prompt", () => {
     await Bun.sleep(1);
     backends[0]!.pendingTurns[1]!.resolve({ stopReason: "end_turn" });
     await retry;
+  });
+
+  test("a message that the log does not take is told as a failure, and the next one goes", async () => {
+    const { store, manager, backends } = makeManager();
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const append = spyOn(store, "append").mockImplementationOnce(() => {
+      throw new Error("database or disk is full");
+    });
+    await expect(manager.prompt(id, makePrompt(id))).rejects.toThrow("database or disk is full");
+    append.mockRestore();
+    expect(store.replay(id).slice(1).map(({ kind, payload }) => ({ kind, payload }))).toEqual([{ kind: "error", payload: { message: "database or disk is full" } }]);
+    expect([manager.get(id)?.status, backends[0]!.pendingTurns]).toEqual(["idle", []]);
+
+    const next = manager.prompt(id, makePrompt(id));
+    await Bun.sleep(1);
+    backends[0]!.pendingTurns[0]!.resolve({ stopReason: "end_turn" });
+    await next;
   });
 });
 
@@ -403,8 +421,8 @@ describe("a vendor mode the session does not allow", () => {
     }
     expect(backend.modesSet).toHaveLength(6);
     expect(backend.closed).toBe(false);
-    expect(errorPayloads(store.replay(record.id)).map((payload) => payload.message)).toEqual(
-      Array(6).fill(SET_AGAIN),
+    expect(errorPayloads(store.replay(record.id)).map(toldBy)).toEqual(
+      Array(6).fill(`notice: ${SET_AGAIN}`),
     );
   });
 
@@ -428,7 +446,7 @@ describe("a vendor mode the session does not allow", () => {
         refuse: false,
         reports: 3,
         modesSet: ["interactive", "interactive"],
-        logged: [SET_AGAIN, SET_AGAIN],
+        logged: [`notice: ${SET_AGAIN}`, `notice: ${SET_AGAIN}`],
       },
       { stop: "a failed set_mode", refuse: true, reports: 1, modesSet: ["interactive"], logged: [] },
     ];
@@ -458,7 +476,7 @@ describe("a vendor mode the session does not allow", () => {
       expect([stop, backend.modesSet]).toEqual([stop, modesSet]);
       expect([stop, backend.closed]).toEqual([stop, true]);
       expect([stop, manager.activeBackends()]).toEqual([stop, []]);
-      const messages = errorPayloads(store.replay(record.id)).map((payload) => payload.message);
+      const messages = errorPayloads(store.replay(record.id)).map(toldBy);
       expect([stop, messages]).toEqual([stop, logged]);
     }
   });
@@ -511,7 +529,7 @@ describe("a vendor mode the session does not allow", () => {
       expect([label, backend.closed, manager.activeBackends()]).toEqual([label, true, []]);
       // Whoever was told that it failed must not have the next message change files unasked.
       expect([label, manager.get(record.id)?.mode]).toEqual([label, "interactive"]);
-      const messages = errorPayloads(store.replay(record.id)).map((payload) => payload.message);
+      const messages = errorPayloads(store.replay(record.id)).map(toldBy);
       expect([label, messages]).toEqual([label, [...logged, "ACP connection closed"]]);
     }
   });
@@ -689,7 +707,7 @@ describe("a vendor mode the session does not allow", () => {
       expect([label, await switching]).toEqual([label, switched]);
       await Bun.sleep(5);
       expect([label, backend.closed, manager.activeBackends()]).toEqual([label, true, []]);
-      const messages = errorPayloads(store.replay(record.id)).map((payload) => payload.message);
+      const messages = errorPayloads(store.replay(record.id)).map(toldBy);
       expect([label, messages]).toEqual([label, logged]);
     }
   });

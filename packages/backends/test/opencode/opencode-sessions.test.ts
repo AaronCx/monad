@@ -288,7 +288,7 @@ describe.skipIf(NOT_HERE)("a conversation goes on", () => {
     const again = chat.over(bench.monad({ db: "monad-0.db" }));
     again.monad.manager.recoverStates();
     const { ended } = await again.turn(["hello", "hello"], "yes", "three");
-    expect([ended, again.monad.told(chat.id).filter((each) => each.startsWith("error: "))]).toEqual(["end_turn", []]);
+    expect([ended, again.monad.told(chat.id).filter((each) => /^(error|notice): /.test(each))]).toEqual(["end_turn", []]);
     const last = bench.model.requests.at(-1);
     expect([last?.effort, bench.read("work/repo/made")]).toEqual(["low", undefined]);
     for (const text of ["one", "two", "waits", "three"]) {
@@ -489,7 +489,6 @@ describe.skipIf(NOT_HERE)("a provider that does not answer", () => {
     const answer = chat.turn([]);
     await until("the word of it", () => monad.told(id).length > 1);
     expect(monad.told(id).at(-1)).toMatch(/^error: The model did not answer, and opencode tries again: .*Slow down/);
-    expect(monad.notices(id)).toEqual([]);
     await monad.manager.cancel(id);
     expect((await answer).ended).toBe("cancelled");
   }, LIMIT);

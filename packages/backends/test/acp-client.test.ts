@@ -335,10 +335,8 @@ describe("AcpClientBackend against the fake agent", () => {
       "turn_ended",
     ]);
     const error = added.find((e) => e.kind === "error");
-    expect((error?.payload as { message: string }).message).toContain("NOT restored");
-    expect((error?.payload as { agentSessionId: string }).agentSessionId).toBe(
-      vendorId as string,
-    );
+    // Something is lost, so it is no notice.
+    expect(error?.payload).toEqual({ message: expect.stringContaining("NOT restored"), agentSessionId: vendorId });
 
     const fresh = second.get(record.id)?.agentSessionId;
     expect(fresh?.startsWith("fake-vendor-")).toBe(true);
@@ -357,9 +355,7 @@ describe("AcpClientBackend against the fake agent", () => {
 
     const added = store.replay(record.id).slice(before.length);
     const error = added.find((e) => e.kind === "error");
-    expect((error?.payload as { message: string }).message).toContain(
-      "does not support session/load",
-    );
+    expect(error?.payload).toEqual({ message: expect.stringContaining("does not support session/load"), agentSessionId: record.agentSessionId });
     expect(second.get(record.id)?.agentSessionId?.startsWith("fake-vendor-")).toBe(true);
   });
 });

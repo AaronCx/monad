@@ -16,6 +16,7 @@ import { Projects } from "../src/projects.ts";
 import { type BackendHooks, type SessionBackend, type SessionClient, SessionManager, SessionWriteError, type SubmittedPrompt } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
 import { mcpToolRequest } from "./fixtures/claude-agent-acp-0.117.1.ts";
+import { toldBy } from "./fixtures/log-events.ts";
 
 /**
  * The sessions in which nothing asks (decision record 0018): what can become one, for which phones, the only moments in
@@ -177,7 +178,7 @@ function open(at: Place, options: Options = {}) {
     devices.add({ id: crypto.randomUUID(), name, keyKind: "secure-enclave", publicKey: key(), requestKey: key(), machineKeys: "keys", pairingId: crypto.randomUUID() });
   const changes = (id: string) => store.replayKinds(id, ["permissions_changed"]).map(({ payload }) => payload as Record<string, unknown>);
   const by = (id: string) => store.replayKinds(id, ["permission_resolved"]).map(({ payload }) => (payload as { by: string }).by);
-  const errors = (id: string) => store.replayKinds(id, ["error"]).map(({ payload }) => (payload as { message: string }).message);
+  const errors = (id: string) => store.replayKinds(id, ["error"]).map(({ payload }) => toldBy(payload));
   return { store, devices, projects, manager, backends, pair, changes, by, errors, stop };
 }
 
@@ -720,12 +721,12 @@ describe("a message in a session in which nothing asks", () => {
     expect(s.errors(s.id)).toEqual([]);
     running.end();
     await idle(s);
-    expect(s.errors(s.id)).toEqual([WAITS]);
+    expect(s.errors(s.id)).toEqual([`notice: ${WAITS}`]);
     for (const promptId of ["signed", "signed too"]) {
       expect(s.manager.submit(s.id, s.message({ promptId }))).toEqual({ state: "queued" });
     }
     expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "asking", prompts: [{ promptId: "note" }, { promptId: "signed" }, { promptId: "signed too" }] });
-    expect(s.errors(s.id)).toEqual([WAITS]);
+    expect(s.errors(s.id)).toEqual([`notice: ${WAITS}`]);
     // Whoever holds a phone that is not locked can take a message back. That is no word on those behind it.
     s.manager.withdraw(s.id, "note");
     await Bun.sleep(20);
@@ -739,7 +740,7 @@ describe("a message in a session in which nothing asks", () => {
       expect(await s.backend.ask("touch x")).toEqual(YES as never);
       s.backend.turns[at + 1]?.end();
     }
-    expect(s.errors(s.id)).toEqual([WAITS]);
+    expect(s.errors(s.id)).toEqual([`notice: ${WAITS}`]);
   });
 
   test("the log names the message, and what it waits for in the queue's own word, for each that comes to the front", async () => {
@@ -862,7 +863,7 @@ describe("a message in a session in which nothing asks", () => {
         await until(() => !s.manager.inTurn(s.id) || s.manager.queue(s.id).prompts.length === 0, "the end of the turn");
       }
       await idle(s);
-      expect([looks, s.backend.turns.map(({ text }) => text), s.errors(s.id).filter((said) => !said.startsWith("A message waits"))]).toEqual([looks, ["say 1", "say 2"], []]);
+      expect([looks, s.backend.turns.map(({ text }) => text), s.errors(s.id).filter((said) => !said.startsWith("notice: A message waits"))]).toEqual([looks, ["say 1", "say 2"], []]);
     }
   });
 

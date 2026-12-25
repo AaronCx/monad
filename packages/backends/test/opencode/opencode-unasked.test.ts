@@ -110,7 +110,7 @@ describe.skipIf(NOT_HERE)("what opencode does not ask about", () => {
     // What a later opencode knows as a command without a limit. This one drops the word, and a card without it would be right.
     const { asked, told } = await chat.turn([shell("touch p1", { persistent: true, cwd: "../other" })], "yes");
     expect(asked).toEqual([]);
-    expect(told).toEqual([`opencode asked for its tool shell in a form that monad does not know (persistent).${END}`]);
+    expect(told).toEqual([`notice: opencode asked for its tool shell in a form that monad does not know (persistent).${END}`]);
     expect(bench.read("work/repo/p1")).toBeUndefined();
   }, LIMIT);
 });
@@ -136,8 +136,7 @@ describe.skipIf(NOT_HERE)("what monad refuses by itself", () => {
   const isRefused = async (of: OpencodeChat, call: ReturnType<typeof tool>, why: string) => {
     const before = everyFile(join(bench.root, "work"));
     const { asked, ended, told, requests } = await of.turn([call], "yes");
-    expect({ asked, ended, requests: requests.length, told }).toEqual({ asked: [], ended: "cancelled", requests: 1, told: [why + END] });
-    expect(of.monad.notices(of.id).at(-1)).toBe(`error: ${why}${END}`);
+    expect({ asked, ended, requests: requests.length, told }).toEqual({ asked: [], ended: "cancelled", requests: 1, told: [`notice: ${why}${END}`] });
     expect(everyFile(join(bench.root, "work"))).toEqual(before);
   };
 
@@ -282,8 +281,6 @@ describe.skipIf(NOT_HERE)("what a yes is for", () => {
     const { output, told, ended } = await chat.turn([shell("trap '' TERM; (sleep 5; echo x > stubborn) & wait; sleep 5", { timeout: 1_000 })], "yes", "the stubborn one");
     expect(output).toContain("moved to the background");
     expect({ told, ended }).toEqual({ told: ["A command of opencode's took longer than its limit, and monad ended it and opencode. Your next message starts opencode again."], ended: "end_turn" });
-    // That is a failure: what it was to do is not done.
-    expect(chat.monad.notices(chat.id)).not.toContain(`error: ${told[0]}`);
     const before = bench.model.requests.length;
     await Bun.sleep(5_000);
     expect([bench.read("work/repo/stubborn"), bench.model.requests.length]).toEqual([undefined, before]);
@@ -301,9 +298,9 @@ describe.skipIf(NOT_HERE)("what a yes is for", () => {
         await Bun.sleep(5);
       }
     })());
-    const said = "error: A no ends opencode's answer.";
+    const said = "notice: A no ends opencode's answer.";
     expect(monad.told(id).slice(length)).toEqual(["prompt: make it", said, "turn_ended: cancelled", "prompt: not that one", "turn_ended: end_turn"]);
-    expect([monad.notices(id).at(-1), bench.read("work/repo/made")]).toEqual([said, undefined]);
+    expect(bench.read("work/repo/made")).toBeUndefined();
   }, LIMIT);
 
   test("a yes that opencode did not use is gone with its answer", async () => {

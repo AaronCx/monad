@@ -189,7 +189,7 @@ describe("the cards", () => {
   }, LIMIT);
 
   test("a patch with one place for two things does nothing and asks nobody, the log says so, and the answer goes on", async () => {
-    const NOT_ASKED = "error: monad refused a change of Codex's by itself, without asking you: it names one file twice, or could, and then a text can get lost. Codex was told that you refused.";
+    const NOT_ASKED = "notice: monad refused a change of Codex's by itself, without asking you: it names one file twice, or could, and then a text can get lost. Codex was told that you refused.";
     const files = ["m1.txt", "m2.txt"];
     for (const name of files) {
       writeFileSync(join(bench.repo, name), `${name}\n`);
@@ -204,7 +204,6 @@ describe("the cards", () => {
       const { length } = monad.told(id);
       await monad.idle(id);
       expect([monad.told(id).slice(length), files.map(read), there("m3.txt")]).toEqual([[NOT_ASKED, "turn_ended: end_turn"], ["m1.txt\n", "m2.txt\n"], [false]]);
-      expect(monad.notices(id).at(-1)).toBe(NOT_ASKED);
     }
   }, LIMIT);
 
@@ -290,7 +289,7 @@ describe("a stop", () => {
 
   test("also ends one that Codex left running, and so does the end of the session: the log says that one runs, once", async () => {
     const said =
-      "error: A command that Codex started still runs. It ends when you stop Codex's next answer or close this session in the app. Leaving the terminal does not end it.";
+      "notice: A command that Codex started still runs. It ends when you stop Codex's next answer or close this session in the app. Leaving the terminal does not end it.";
     const ways: Array<[marks: string, told: string[], end: (id: string) => Promise<unknown>]> = [
       ["left-1", [], (id) => monad.manager.cancel(id)],
       ["left-2", [], (id) => monad.manager.close(id)],
@@ -320,7 +319,6 @@ describe("a stop", () => {
         monad.send(id, "next");
         await monad.idle(id);
         expect(monad.told(id)).toEqual(["prompt: go", said, "turn_ended: end_turn", "prompt: talk", "turn_ended: end_turn", ...told, "prompt: next", "turn_ended: end_turn"]);
-        expect(monad.notices(id)).toEqual([said]);
       }
     }
   }, LIMIT);
@@ -345,7 +343,7 @@ test("a no to a change ends the answer: the log says so, and what waits stays un
   await monad.answer(id, "reject_once");
   await monad.idle(id);
   const said = "A no to a change ends Codex's answer. Write a message to go on: what waits goes out then too.";
-  expect([monad.told(id), there("refused.txt")]).toEqual([["prompt: change it", `error: ${said}`, "turn_ended: cancelled"], [false]]);
+  expect([monad.told(id), there("refused.txt")]).toEqual([["prompt: change it", `notice: ${said}`, "turn_ended: cancelled"], [false]]);
   expect(monad.manager.queue(id)).toMatchObject({ held: true, prompts: [{ text: "waits" }] });
   // A no to a command does not end it.
   bench.model.next.push(command(touch("refused.txt")));
@@ -357,7 +355,6 @@ test("a no to a change ends the answer: the log says so, and what waits stays un
     }
   })());
   expect(monad.told(id).slice(3)).toEqual(["prompt: waits", "turn_ended: end_turn", "prompt: and on", "turn_ended: end_turn"]);
-  expect(monad.notices(id)).toEqual([`error: ${said}`]);
 }, LIMIT);
 
 test("a no to a change with words: they go out by themselves, with what waited before them, so nobody is told to write", async () => {
@@ -372,9 +369,8 @@ test("a no to a change with words: they go out by themselves, with what waited b
       await Bun.sleep(5);
     }
   })());
-  const said = "error: A no to a change ends Codex's answer.";
+  const said = "notice: A no to a change ends Codex's answer.";
   expect(monad.told(id)).toEqual(["prompt: change it", said, "turn_ended: cancelled", "prompt: waits", "turn_ended: end_turn", "prompt: not that one", "turn_ended: end_turn"]);
-  expect(monad.notices(id)).toEqual([said]);
 }, LIMIT);
 
 describe("the commands of Codex's own", () => {
@@ -390,7 +386,7 @@ describe("the commands of Codex's own", () => {
       monad.send(id, name.startsWith("$") ? name : `/${name}`);
       await monad.idle(id);
     }
-    expect(monad.told(id).filter((line) => line.startsWith("error"))).toEqual([]);
+    expect(monad.told(id).filter((line) => /^(error|notice)/.test(line))).toEqual([]);
   }, LIMIT);
 });
 
@@ -460,7 +456,7 @@ describe("the model and the effort", () => {
       expect(await say("four")).toEqual(["gpt-6-sol", "medium"]);
       own.manager.setOptions(id, { backend: "codex-acp", model: "gpt-6.2-sol" });
       expect(await say("five")).toEqual(["gpt-6.2-sol", "low"]);
-      expect(own.told(id).filter((line) => line.startsWith("error"))).toEqual([]);
+      expect(own.told(id).filter((line) => /^(error|notice)/.test(line))).toEqual([]);
       expect(JSON.stringify(bench.model.requests.at(-1)?.input)).toContain('"one"');
     } finally {
       await own.stop();

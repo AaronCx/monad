@@ -490,8 +490,19 @@ test.each([
   const id = await start();
   const error = `mixed destination failed: ${reason}`;
   expect(await turn(id, draft)).toEqual({ status: 502, body: { error } });
-  expect(sessions.show(id).events.at(-1)).toMatchObject({ kind: "error", payload: { message: error } });
+  const { kind, payload } = sessions.show(id).events.at(-1)!;
+  expect({ kind, payload }).toEqual({ kind: "error", payload: { message: error, _meta: expect.any(Object) } });
   expect(requests).toHaveLength(1);
+});
+
+test("a destination that breaks in a way of its own is a failure too, without the error's words", async () => {
+  const info = { name: "local", model: "m", backend: "native:openai-compatible/m", transport: "loopback" as const };
+  const broken = () => ({ info, prepare: () => () => Promise.reject(new Error("private words")) });
+  sessions = new MixedSessions(store, Object.assign(broken, { list: () => [info] }));
+  const id = await start();
+  await expect(sessions.turn(id, draft)).rejects.toThrow("mixed destination failed");
+  const { kind, payload } = sessions.show(id).events.at(-1)!;
+  expect({ kind, payload }).toEqual({ kind: "error", payload: { message: "mixed destination failed", _meta: expect.any(Object) } });
 });
 
 test("a turn ends when its time is over, and says so", async () => {

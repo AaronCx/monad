@@ -8,6 +8,7 @@ import { PROMPT_ID_META_KEY, type SessionMode, type SessionRecord } from "@aaron
 import { BackendSetupError, hereMark, OLLAMA_MARK, type Receiver, type SessionBackend, type SessionChange, SessionManager, SessionOptionError } from "../src/session.ts";
 import { type RunOptions, SessionStore } from "../src/store.ts";
 import type { SessionOrigin } from "../src/writing-tables.ts";
+import { toldBy } from "./fixtures/log-events.ts";
 
 /**
  * Another model or effort for a session that is there (decision record 0014, "Model and effort"): when it holds, what
@@ -166,7 +167,7 @@ const modelsOf = ({ seen }: Open) => seen.turns.map(({ text, on }) => `${text}: 
 const eventsOf = ({ store }: Open, id: string, kind: "prompt" | "error" | "options_changed") =>
   store.replay(id).filter((event) => event.kind === kind);
 const firstPrompt = (monad: Open, id: string) => eventsOf(monad, id, "prompt")[0]?.seq;
-const errorsOf = (monad: Open, id: string) => eventsOf(monad, id, "error").map(({ payload }) => (payload as { message: string }).message);
+const errorsOf = (monad: Open, id: string) => eventsOf(monad, id, "error").map(({ payload }) => toldBy(payload));
 const idle = ({ store }: Open, id: string) => until(() => store.get(id)?.status === "idle", "the end of the turn");
 
 describe("another model or effort", () => {
