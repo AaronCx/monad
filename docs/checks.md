@@ -47,7 +47,9 @@ monad checks [--staged | --base <ref>] [--only a,b] [--full] [--json]
   and `test` never run. With `--staged` they are read at HEAD, the commit the staged changes go on
   top of, since a staged pull request (`git merge --squash`) brings its own `.monad.yml` into the
   checkout; before the first commit the defaults hold and no baseline counts. So HEAD has to be a
-  commit of yours: on the pull request's branch, use `--base`. It needs git 2.38 or later
+  commit of yours: on the pull request's branch, use `--base`. `lint` and `typecheck` do run here, unlike in a
+  session, and what they print can hold lines of other files of your computer ("Extension points" below), so look
+  before you publish it. It needs git 2.38 or later
   (docs/architecture.md); on an older git it refuses to start, naming the version it found.
   Use it on a branch someone else pushed, and with the compiled `monad`: run from source
   (`bun apps/cli/src/main.ts`), bun itself loads the checkout's `bunfig.toml`, whose `preload` is
@@ -154,8 +156,14 @@ checks:
 
 A configured command wins over detection, runs in the repo root (or the review worktree), and
 its non-zero exit is the check's failure. It is honored only for a TRUSTED session. In a review
-of an untrusted PR the config comes from the PR base and every `command` is stripped, so `lint`
-and `typecheck` fall back to detection and `build` and `test` do not run at all.
+of an untrusted PR the config comes from the PR base and every `command` is stripped, and `lint`,
+`typecheck`, `build` and `test` do not run at all.
+
+`lint` and `typecheck` do not, because their tool reads the PR's own configuration, which can name any file of
+the computer, and its messages quote what it read. In a review the model gets them, and `--post` publishes its report
+(decision record 0007, "What a review can read"). So they are off for untrusted code in every review and session,
+and run only in `monad checks --untrusted`, whose reader is the person who started it. The rest of this section is
+about that command.
 
 Detection reads the worktree too, so it is bounded the same way. An untrusted run uses only
 detections whose command line monad chose and whose configuration can neither carry code nor name
@@ -224,7 +232,7 @@ when its tests fail, so with the default (`warn`) it warns.
 | dependency install | as configured | skipped unless `--install` |
 | `secrets`, `file_patterns`, `agent_patterns` | run | run |
 | `dependencies` | run; the audit runs in the worktree | run; the audit sees a copy of the lockfile and of every `package.json`, never the PR's `.npmrc`, `bunfig.toml` or `.env`, which could send your credentials to a registry of its own |
-| `lint`, `typecheck` | run, detected or configured; `biome`, `tsc` and `eslint` through `bunx` | run, detected only, and only detections whose command line and config cannot execute PR-authored code or write where the PR's config says; the tool only from monad's PATH, never through the worktree and never `bunx`, with a small environment; skipped, with the reason, where there is none (see above) |
+| `lint`, `typecheck` | run, detected or configured; `biome`, `tsc` and `eslint` through `bunx` | in a review or a session never, reported as skipped with the reason; in `monad checks --untrusted` run, detected only, and only detections whose command line and config cannot execute PR-authored code or write where the PR's config says; the tool only from monad's PATH, never through the worktree and never `bunx`, with a small environment; skipped, with the reason, where there is none (see above) |
 | `build`, `test` | run in the full profile | never; reported as skipped (its status is pass), with a reason that names the trust level |
 | agent `run_checks` profile | as asked | forced to fast, with the reason in the result |
 | the PR's `.claude/settings*.json` (hooks, permission rules) and `.mcp.json` | not loaded | not loaded |

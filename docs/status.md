@@ -65,12 +65,17 @@ model. Record 0007, "What a review can read", has the rules, the measurements an
 - Claude Code has no shell in a review, and three tools of its own: to read, to search and to list files. monad judges every call, and refuses
   what is not surely inside the review's folder, also behind a link.
 - `show_diff` is new in monad-checks. It shows what the pull request changes, for Claude Code and for monad's own loop, which could not see it before.
+- A linter and a type checker no longer run on a stranger's code where a model reads what they say. The pull request's configuration could have them
+  quote any file, before the model had done anything. This needed `tsc`, `biome` or `ruff` installed for the whole computer. `monad checks --untrusted`
+  runs them as before.
 - What Claude Code remembers about the repository is no longer told in a review, nor the user's own `CLAUDE.md` in one that is not trusted.
 - In fix mode a read outside the folder that Claude Code asks about goes to a person. Until now monad allowed it.
 
 A first version of this did not hold: an agent that had not written it went around it with one short command, and found that it could remove a link
 of the user's. It was thrown away. The tests that said "a review runs the commands that look" and "reads are allowed anywhere" say the new rules
-now, and each new one also shows what happened without the rule.
+now, and each new one also shows what happened without the rule. A second look at the new rules, by one agent that read them and one that attacked
+them, found the linter, a link with a bracket in its name, and that Claude Code tells the model the address of the account. The last one is
+open: `--post` publishes a report before anybody has read it (record 0007, "What is left").
 
 ## A first evening with it, looked through before it happens
 

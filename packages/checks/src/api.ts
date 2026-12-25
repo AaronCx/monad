@@ -33,6 +33,14 @@ export interface RunChecksInput {
    * level explicitly.
    */
   trust?: TrustLevel;
+  /**
+   * Whether a model reads what the checks say, or a report publishes it. An
+   * untrusted run then starts no linter and no type checker: their
+   * configuration is the pull request's, which can have them read any file of
+   * the computer, and their messages quote it (decision record 0007). Only
+   * `monad checks`, whose reader is the person who started it, leaves it out.
+   */
+  forModel?: boolean;
   /** How the checks start a program (shown.ts). runCommand when absent. */
   run?: CommandRunner;
   /**
@@ -64,6 +72,7 @@ export async function runChecks(input: RunChecksInput): Promise<CheckRunResults>
       profile: input.profile ?? "fast",
       only: input.only,
       trust: input.trust,
+      forModel: input.forModel,
       run: input.run,
     },
   );

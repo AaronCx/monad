@@ -70,7 +70,7 @@ below.)
 | baseline of accepted findings read from | the worktree | the same commit as the config; none before the first commit |
 | `monad-ignore` comments in the files | count | do not count |
 | dependency audit | in the worktree | on a copy of the lockfile and every `package.json` |
-| the lint and typecheck tool | `bunx` for biome, tsc and eslint, the rest by name, with the daemon's environment | only from monad's PATH, reached without passing through the worktree, never `bunx`, with a small environment of its own; skipped, with the reason, where there is none (R1 Unit 3) |
+| the lint and typecheck tool | `bunx` for biome, tsc and eslint, the rest by name, with the daemon's environment | only from monad's PATH, reached without passing through the worktree, never `bunx`, with a small environment of its own; skipped, with the reason, where there is none (R1 Unit 3). Since 2026-12-25 only in `monad checks --untrusted`: where a model reads the result, none (decision 0007) |
 | execute requests in fix mode | the frozen allowlist runs alone, for the vendor's `Bash` tool; the rest goes to a human | every one goes to a human |
 | hooks, fsmonitor, embedded bare repositories and the user's filter, diff and merge drivers in the vendor's git | as the user's config says | off |
 | the vendor's own git (the git status in its system prompt; EnterWorktree, Agent and Workflow worktrees) | on | off |
@@ -82,7 +82,8 @@ The base commit is the right ref for config because it is the last state a repo 
 approved. It is already stored as `pr.baseSha` (the computed merge base), so no extra git work
 is needed.
 
-Untrusted lint and typecheck still run. Their value is high, and after the command fields are
+(Since 2026-12-25 only in `monad checks --untrusted`: decision 0007, "What a review can read".) Untrusted lint and
+typecheck still run. Their value is high, and after the command fields are
 dropped they are the detected toolchain rather than a PR-supplied command. Without an install
 they often degrade to "no linter detected" or a failing tool invocation, and the check summary
 says which happened rather than implying a clean pass. (R1 Unit 3: they run only with a tool
@@ -966,7 +967,8 @@ from source with `bun` still loads both.
 - An untrusted pull request's tool config can still name files outside the worktree to read
   (tsconfig `files` and `extends`, pyright `extraPaths`, ruff `extend`), and an error message may
   quote them. (R1 Unit 3: pyright no longer runs on an untrusted tree. A `biome.json` `extends`
-  is the same kind of read, see the residuals below.)
+  is the same kind of read. Closed 2026-12-25 for reviews and sessions, where a model gets the message: no
+  linter and no type checker runs there. In `monad checks --untrusted` it stays.)
 - The model's view of the diff still follows `.gitattributes`: the review prompt lists a file
   hidden that way as `+0 -0`, and `git diff` run by the vendor shows "Binary files differ".
 - `monad checks --untrusted --staged` trusts HEAD, which has to be the user's own commit; on a
@@ -1318,8 +1320,7 @@ Each names the unit or owner decision that takes it.
   inside an initialized submodule by the submodule's top. R2 hardening.
 - In an untrusted run, a `biome.json` `extends` may name any absolute file the daemon user can
   read. Biome quotes it in its errors, which MCP run_checks returns to the review agent. It is a
-  read, not a run or a write, and was there before Unit 3. R2 hardening, an owner decision, before
-  R5's GitHub App posts on its own; ruff's `extend` is to be checked the same way.
+  read, not a run or a write, and was there before Unit 3. Closed 2026-12-25, see above.
 - Every program `bun build --compile` made is refused as an untrusted tool, including one built
   with `--no-compile-autoload-dotenv` and `--no-compile-autoload-bunfig`. Telling those apart would
   mean reading the program's module graph flags. Owner decision 1 makes it moot.

@@ -1242,7 +1242,8 @@ function staysInside(params: RequestPermissionRequest, { worktree, containment, 
  * which is inside of nothing, for what cannot be judged. The vendor offers the
  * two only where a session has no shell. It follows no link below the folder,
  * and a Grep's `glob` only leaves files out. A Glob's pattern can be an absolute
- * one, which begins in the folder before its first wildcard.
+ * one, which begins in the folder before its first wildcard, of which the
+ * vendor knows four: a "(" is a letter of a name.
  */
 function searchedBy(params: RequestPermissionRequest): string[] | undefined {
   const name = permissionToolNameTrusted(params);
@@ -1258,7 +1259,7 @@ function searchedBy(params: RequestPermissionRequest): string[] | undefined {
   if (name === "Glob" && /(^|[\\/])\.\.([\\/]|$)/.test(pattern)) {
     folders.push("");
   } else if (name === "Glob" && isAbsolute(pattern)) {
-    folders.push(pattern.replace(/[*?[{(].*$/s, "").replace(/[^\\/]*$/, ""));
+    folders.push(pattern.replace(/[*?[{].*$/s, "").replace(/[^\\/]*$/, ""));
   }
   return folders;
 }

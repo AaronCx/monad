@@ -46,6 +46,7 @@ describe("Engine public exports", () => {
       "sanitizeUntrustedConfig",
       "describeDroppedConfigFields",
       "UNTRUSTED_CONFIG_FIELDS",
+      "READS_ANY_FILE_REASON",
       "UNTRUSTED_SKIP_REASON",
       "LASTGATE_RENAME_NOTICE",
       "runCheckPipeline",

@@ -280,7 +280,9 @@ files of the pull request's folder, see the diff and run monad's checks, and not
 that folder, also not through a link that the pull request brings, no web page, no message to another
 session of yours and no helper agent, whether you trust the pull request or not. What Claude Code remembers
 about your repository is not told to the model in a review, nor is your own `CLAUDE.md` in one of a pull request
-that you do not trust, because a stranger's text could have the model write it into the report. Your allow rules
+that you do not trust, because a stranger's text could have the model write it into the report. The address of your Claude account is told to the
+model by Claude Code itself, which monad cannot stop, and `--post` publishes a report before you have read it: leave it
+out where a pull request's author should not get that address. Your allow rules
 count for nothing in a review, your `permissions.deny` still does, and your plugins are off. When monad cannot
 read the rules in your `~/.claude/settings.json`, no review starts. Your hooks do not run in a review
 either, because one that says yes can be faster than monad's no: a guard has to be a deny rule there too.
@@ -382,13 +384,11 @@ by hand. Everything else, including any doubt, is untrusted, and an untrusted re
   anyway, knowingly, and says so;
 - never runs `build` or `test`, whatever the profile or the agent asks for, and pins the agent's
   `run_checks` calls to the fast profile;
-- still runs `secrets`, `file_patterns`, `dependencies`, `agent_patterns`, and the detected
-  `lint` and `typecheck`, which report honestly when there were no dependencies to work with.
-  Detection is bounded the same way: an untrusted run will not use a checker the PR could point
-  at its own code, so no `bun run typecheck`, no `mypy`, no `pyright`, no `eslint`, and no
-  `swiftlint`. The tool itself comes only from monad's PATH, never from the worktree and never
-  through `bunx`, so where no biome, tsc or ruff is installed outside any repository, untrusted
-  `lint` and `typecheck` are skipped, with the reason ([Checks](docs/checks.md)).
+- still runs `secrets`, `file_patterns`, `dependencies` and `agent_patterns`, but not `lint` and
+  `typecheck`: their tools read the PR's own configuration, which can point them at any file of your
+  computer, and their messages would bring what is there into the review. `monad checks --untrusted`
+  in your terminal does run them, where biome, tsc or ruff is installed outside any repository
+  ([Checks](docs/checks.md)).
 
 A trusted review uses the head's config and toolchain. It installs dependencies by default
 when the worktree has a `package.json` at its root.
@@ -851,7 +851,7 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
   review rather than instructions, but that is a speed bump, not a defense. What stops a PR from
   making monad DO anything is the policy layer plus the trust boundary above: an untrusted PR
   cannot supply a command, a prompt, or an install. In a review the model reads the pull request's
-  files and nothing else of your computer ([decision record 0007](docs/decisions/0007-review-mode-layers.md)).
+  files and no other file of your computer ([decision record 0007](docs/decisions/0007-review-mode-layers.md)).
 - Review quality is the agent's. monad scopes the diff, runs the deterministic checks, shapes
   the prompt, and enforces policy; the judgment in the report is the model's, and the report is
   only structured when the agent ends its message with the contracted json block. Parse failures

@@ -557,7 +557,8 @@ function changesIn(folder: string, home: string, cwd: string): string {
  *   add, nor about its own store in ~/.claude (measured on 2.1.355).
  * - In a review, `autoMemoryEnabled` off, which would put the user's notes on
  *   the repository before the model. In one of a stranger's pull request
- *   CLAUDE_CODE_DISABLE_CLAUDE_MDS keeps the user's own CLAUDE.md out too: what
+ *   CLAUDE_CODE_DISABLE_CLAUDE_MDS keeps the user's own CLAUDE.md out too, and
+ *   `outputStyle` and `language` what their settings say to every session: what
  *   the model knows, that pull request can have it write into the report.
  * - In a review, `managedSettings.allowManagedPermissionRulesOnly`: no allow
  *   rule of the user's counts there, nor the allowed-tools of a command of
@@ -627,6 +628,8 @@ export function vendorSessionMeta(
     settings.autoMemoryEnabled = false;
     if (session.trust !== "trusted") {
       env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1";
+      settings.outputStyle = "default";
+      settings.language = "";
     }
     managedSettings.allowManagedPermissionRulesOnly = true;
     permissions.ask = [...rules.ask, ...VENDOR_ASKS, ...REVIEW_TOOLS];

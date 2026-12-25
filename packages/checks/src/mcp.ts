@@ -376,6 +376,7 @@ async function runSession(
     profile,
     only,
     trust,
+    forModel: true,
     run,
   });
   return { results, trust, asked, profile, dropped };
@@ -419,7 +420,7 @@ async function callTool(
       if (trust === "untrusted") {
         const downgraded = asked === "full" ? " (your requested full profile was downgraded)" : "";
         notes.push(
-          `This is an untrusted session: build and test do not run, and the profile is fast${downgraded}.`,
+          `This is an untrusted session: lint, typecheck, build and test do not run, and the profile is fast${downgraded}.`,
         );
         const droppedNote = describeDroppedConfigFields(dropped);
         if (droppedNote) {

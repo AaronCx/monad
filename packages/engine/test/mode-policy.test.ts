@@ -185,6 +185,9 @@ describe("decideReviewPermission", () => {
     for (const pattern of [join(outside, "*"), `${outside}{,x}/*`, `${worktree}{-2,}/*`, "../*", "src/../../*", `${worktree}/*/../../*`, "/*", "/{etc,x}/*"]) {
       expect([pattern, glob(pattern)]).toEqual([pattern, "reject"]);
     }
+    // A pull request can name a link like that, and the vendor takes the bracket for a letter.
+    symlinkSync(outside, join(worktree, "l(1)"), "junction");
+    expect(glob(join(worktree, "l(1)", "*"))).toBe("reject");
     // A Grep's pattern is text.
     expect(decideReviewPermission(request({ kind: "search", name: "Grep", rawInput: { pattern: "/../" } }), { worktree }).kind).toBe("allow");
   });

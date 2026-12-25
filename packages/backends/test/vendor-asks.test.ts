@@ -756,6 +756,21 @@ describe("in a review", () => {
     }
   });
 
+  vendorTest("nor is it, where the link's name holds a letter that begins a wildcard elsewhere", async () => {
+    const names = ["l(1)", "l!x", "l+(x)", "l@x", "l]x", "l}x", "l,x"];
+    for (const name of names) {
+      symlinkSync(join("..", "home", "more"), join(place.cwd, name));
+    }
+    place.put("repo/last.txt", "KEPT");
+    const calls = names.map((name) => search("Glob", { pattern: `${place.cwd}/${name}/*` }));
+    const shut = await vendorTurn(place, REVIEW, { calls, lateMs: 10 });
+    expect(verdicts(shut.asked)).toEqual(calls.map(() => "reject"));
+    expect(refused(shut.results)).toEqual(calls.map(() => true));
+    // The vendor begins in that very folder: with a yes it lists what is there.
+    const open = await vendorTurn(place, REVIEW, { calls, answer: "yes", lateMs: 10 });
+    expect(open.results.map((result) => result.includes("a.txt"))).toEqual(calls.map(() => true));
+  });
+
   // Not one of these asked on 2.1.355 (the first does where the user has a deny rule for files), and no list of commands
   // that must ask would be whole.
   vendorTest("which a shell would have got around, with no question", async () => {
@@ -784,9 +799,12 @@ describe("in a review", () => {
     }
     place.put(`${project}/memory/MEMORY.md`, "NOTES-ON-THIS-FOLDER");
     place.put("home/.claude/CLAUDE.md", "WORDS-TO-EVERY-SESSION");
+    place.put("home/.claude/output-styles/own.md", "---\nname: own\ndescription: d\n---\nWORDS-OF-A-STYLE\n");
+    place.put("home/.claude/settings.json", { ...ALLOWS, outputStyle: "own", language: "WORDS-OF-A-LANGUAGE" });
     const calls = [...store.map(read), grep(project), glob(`${project}/memory`)];
-    const told = ({ sent }: Turn) => ["NOTES-ON-THIS-FOLDER", "WORDS-TO-EVERY-SESSION"].filter((words) => sent.includes(words));
-    for (const [session, words] of [[REVIEW, []], [TRUSTED_REVIEW, ["WORDS-TO-EVERY-SESSION"]]] as const) {
+    const OWN_WORDS = ["WORDS-TO-EVERY-SESSION", "WORDS-OF-A-STYLE", "WORDS-OF-A-LANGUAGE"];
+    const told = ({ sent }: Turn) => ["NOTES-ON-THIS-FOLDER", ...OWN_WORDS].filter((words) => sent.includes(words));
+    for (const [session, words] of [[REVIEW, []], [TRUSTED_REVIEW, OWN_WORDS]] as Array<[VendorSessionTraits, string[]]>) {
       const turn = await vendorTurn(place, session, { calls, lateMs: 10 });
       expect([verdicts(turn.asked), refused(turn.results), told(turn)]).toEqual([calls.map(() => "reject"), calls.map(() => true), [...words]]);
     }
@@ -796,10 +814,12 @@ describe("in a review", () => {
       without: (settings, options) => {
         settings.autoMemoryEnabled = undefined;
         settings.env = undefined;
+        settings.outputStyle = undefined;
+        settings.language = undefined;
         without(settings, options);
       },
     });
-    expect([open.asked, refused(open.results), told(open)]).toEqual([[], store.map(() => false), ["NOTES-ON-THIS-FOLDER", "WORDS-TO-EVERY-SESSION"]]);
+    expect([open.asked, refused(open.results), told(open)]).toEqual([[], store.map(() => false), ["NOTES-ON-THIS-FOLDER", ...OWN_WORDS]]);
   });
 
   vendorTest("there is no tool to leave plan mode with, and nothing of the vendor's own acts by itself", async () => {

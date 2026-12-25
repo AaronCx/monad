@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
+import { READS_ANY_FILE_REASON } from "@aaroncx/checks";
 import { deriveMountToken, PLAN_REJECTED_FOLLOW_UP_PROMPT } from "@aaroncx/engine";
 import type { EventRecord, ReviewReport, SessionRecord } from "@aaroncx/protocol";
 import {
@@ -563,19 +564,15 @@ describe("review of a hostile PR", () => {
     expect(readme(trustedReview)).toBe("# FIXTURE UNDER REVIEW");
   });
 
-  test("an untrusted review refuses the PR's own package.json typecheck script", () => {
+  // Until 2026-12-25 tsc and biome ran here where monad's PATH held them, with a note that nothing was installed.
+  test("an untrusted review starts no linter and no type checker, whose configuration is the PR's", () => {
     const payload = checksEventOf(untrustedReview);
-    const typecheck = payload.checks.find((check) => check.type === "typecheck");
-    expect(typecheck?.status).toBe("pass");
-    expect(typecheck?.details.skipped).toBe(true);
-    expect(String(typecheck?.details.reason)).toContain(
-      "untrusted PR: the package.json typecheck script is not run",
-    );
-    expect(JSON.stringify(typecheck ?? {})).not.toContain("bun run typecheck");
+    for (const type of ["lint", "typecheck"]) {
+      const check = payload.checks.find((each) => each.type === type);
+      expect([check?.status, check?.details]).toEqual(["pass", { skipped: true, reason: READS_ANY_FILE_REASON }]);
+    }
     // The report's table says it was skipped, and why, not that it passed.
-    expect(untrustedReview.result?.checksTable).toContain(
-      "| Type Check | skipped: untrusted PR: the package.json typecheck script is not run",
-    );
+    expect(untrustedReview.result?.checksTable).toContain(`| Type Check | skipped: ${READS_ANY_FILE_REASON}`);
   });
 
   test("an untrusted review installs nothing and says why", () => {
@@ -584,20 +581,6 @@ describe("review of a hostile PR", () => {
     expect(worktreeReady.installStrategy).toBe("none");
     expect(worktreeReady.trust).toBe("untrusted");
     expect(worktreeReady.warnings?.join("\n")).toContain("dependencies were not installed");
-  });
-
-  test("an untrusted review's lint and typecheck say the toolchain was not installed", () => {
-    const payload = checksEventOf(untrustedReview);
-    const noted = payload.checks.filter(
-      (check) => check.type === "lint" || check.type === "typecheck",
-    );
-    expect(noted.length).toBeGreaterThan(0);
-    for (const check of noted) {
-      expect(check.details.dependenciesInstalled).toBe(false);
-      expect(String((check as { summary?: string }).summary)).toContain(
-        "dependencies were not installed",
-      );
-    }
   });
 
   test("an untrusted review's config comes from the base sha, not the PR head", () => {

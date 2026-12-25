@@ -829,7 +829,8 @@ and it grows. So there is no list of what is bad any more, but one of what is th
 3. RULE decideReviewPermission: allowed is what is surely inside the review's folder (staysInside: the containment of
    an edit in fix mode, and the one spelling that the vendor opens as written). For Grep and Glob the adapter's
    `locations` leave out most folders, so the policy reads the call's `path`, and the start of an absolute Glob
-   pattern (searchedBy). A test fails when one of the two gets a new parameter. Neither follows a link below the
+   pattern (searchedBy). In that pattern `*`, `?`, `[` and `{` end the folder's name and nothing else does (MEASURED), so a
+   link called `l(1)` is judged as one. A test fails when one of the two gets a new parameter. Neither follows a link below the
    folder that it searches (MEASURED). In fix mode what is not inside and what the vendor asks about goes to a person.
    monad's own `read_file` opens the path that it names, so for a native session the spelling does not count.
 4. RULE vendorSessionMeta: `autoMemoryEnabled: false` in every review, and CLAUDE_CODE_DISABLE_CLAUDE_MDS in one of
@@ -837,6 +838,12 @@ and it grows. So there is no list of what is bad any more, but one of what is th
 5. `show_diff`, a tool of monad-checks, in place of `git diff`: the session's own diff, all of it or one file, in parts
    of at most 15,000 bytes. It names no commit and reads git's objects only, so a link shows where it leads, and nothing of
    what is there. It says so where git calls a file binary, because a `.gitattributes` of the pull request decides that.
+6. RULE runChecks, `forModel`: on untrusted code no linter and no type checker runs where a model gets what it says. Their
+   configuration is the pull request's. MEASURED with TypeScript 5.9.3 and Biome 1.9.4 on monadd's PATH: a committed link and
+   a `tsconfig.json` that names it had `tsc` print the values of an outside file, and an `extends` in `biome.json` its lines,
+   before the model had called anything. Line numbers alone would be enough to spell such a file out, so no message is
+   passed on at all. Record 0009 had listed this as a residual since Unit 3.
+7. RULE vendorSessionMeta: `outputStyle` and `language` have no value of the user's in a review of an untrusted pull request.
 
 A native session asks monad about every command and every read anyway, and the policy refuses the commands. It had no
 way to see the diff until now.
@@ -844,13 +851,23 @@ way to see the diff until now.
 What it costs: no `git log` and no `git blame`, so a review sees no commit message and no history; in a review of the
 user's own folder (`--mode review`) `show_diff` shows what is committed and says so, but not what is only changed; a search
 that names a folder with `..` in it is refused, also where it stays inside; the vendor puts a very large search result in a
-file of its own, which the review cannot open; two entries in the log for each read; and a user who wants their own instructions in the review of a stranger's pull request has to put them into
-`review.prompt`, in the `.monad.yml` of the base branch. In a review of the user's own folder (`--mode review`) all of
-this holds too.
+file of its own, which the review cannot open, and so the answer of a `run_checks` with hundreds of findings; two entries
+in the log for each read; no lint and no type check of a stranger's code; and nobody can give the review of an
+untrusted pull request instructions of their own, because `review.prompt` does not count there either (decision 0009). In a
+review of the user's own folder (`--mode review`) all of this holds too.
 
-What is left: what the vendor tells the model by itself about the computer and the account (the folder's path, with the
-user's name in it, and the system); and the pull request's own files, whose checks a trusted review runs
-(decision 0009). A fix session is not closed in this way, because a person sees its commands before they run: there the
+What is left:
+
+- What the vendor tells the model by itself about the computer and the account: the folder's path, with the user's name in
+  it, the system, the names of the user's `additionalDirectories`, and, with a Claude login, the address of the account
+  (MEASURED; with an API key it is not there, and no switch for it was found). A stranger's text can ask for these in the
+  report, and `--post` publishes that before anybody has read it. OPEN, for the owner: that `--post` shows the report of an
+  untrusted pull request and asks first. Nothing may post one by itself before this is closed.
+- A trusted review runs the checks of the pull request's own files (decision 0009).
+- A pull request can hide files from Grep with an `.ignore` of its own. Glob, Read and `show_diff` still show them.
+- `show_diff` makes the whole diff anew for each call, and one of more than 64 MiB cannot be shown, as no check can run on it.
+
+A fix session is not closed in this way, because a person sees its commands before they run: there the
 vendor reads without a question where an allow rule of the user's says so, in the folders of their `additionalDirectories`
 and in its own store (MEASURED), and the model is told what the vendor remembers and the user's `CLAUDE.md`.
 

@@ -184,27 +184,6 @@ function countPatchLines(patch: string): { added: number; removed: number } {
   return { added, removed };
 }
 
-/**
- * The honest half of decision record 0009's install trade: an untrusted PR
- * gets no `bun install`, so `lint` and `typecheck` ran against a tree with no
- * node_modules. They still run, because a detected linter whose command line
- * monad chose can still say something useful, but whatever they said has to
- * carry the caveat rather than read like a verdict on the PR's code.
- */
-export const NO_DEPS_NOTE =
-  "dependencies were not installed for this untrusted PR, so this result may reflect the " +
-  "missing toolchain rather than the code";
-
-function noteUninstalledToolchain(results: CheckRunResults): void {
-  for (const check of results.checks) {
-    if (check.type !== "lint" && check.type !== "typecheck") {
-      continue;
-    }
-    check.summary = check.summary ? `${check.summary} (${NO_DEPS_NOTE})` : NO_DEPS_NOTE;
-    check.details = { ...check.details, dependenciesInstalled: false };
-  }
-}
-
 /** Caps one untrusted string, naming the truncation so the model sees it. */
 function cap(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}\n(truncated)` : text;
@@ -449,14 +428,8 @@ export async function runReviewPlaybook(
       config,
       profile,
       trust,
+      forModel: true,
     });
-    if (
-      trust === "untrusted" &&
-      install.installStrategy === "none" &&
-      existsSync(join(worktree, "package.json"))
-    ) {
-      noteUninstalledToolchain(results);
-    }
     mustBeOpen();
     // configSource is on the event, not inside CheckRunResults, so the
     // transcript says which rules judged this PR and where they came from.

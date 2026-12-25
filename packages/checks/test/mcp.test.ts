@@ -5,7 +5,7 @@ import { createServer, type Server } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createChecksMcpServer, type ChecksMcpServer } from "../src/mcp";
-import { setGitVersion, type CheckRunResults } from "../src/index";
+import { READS_ANY_FILE_REASON, setGitVersion, type CheckRunResults } from "../src/index";
 import { makeFixtureRepo, type FixtureRepo } from "./fixtures/make-repo";
 import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
@@ -198,9 +198,19 @@ describe("tools over the MCP client", () => {
       expect(text).toContain(
         `${repo.planted.secret.file}:${repo.planted.secret.line}`,
       );
-      expect(text).toContain(
-        `${repo.planted.lintError.file}:${repo.planted.lintError.line}`,
-      );
+      // Of an untrusted session, whose code may not say what a linter reads.
+      expect(text).toContain(`skipped: ${READS_ANY_FILE_REASON}`);
+    } finally {
+      await client.close();
+    }
+  }, 30_000);
+
+  test("run_checks of a trusted session names what the linter found, with file:line", async () => {
+    const client = await connectClient("trusted");
+    try {
+      const result = await client.callTool({ name: "run_checks", arguments: { only: ["lint"] } });
+      const [{ text }] = result.content as [{ text: string }];
+      expect(text).toContain(`${repo.planted.lintError.file}:${repo.planted.lintError.line}`);
     } finally {
       await client.close();
     }

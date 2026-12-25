@@ -49,7 +49,9 @@ reading the worktree, and a detected `bun run typecheck` runs whatever the PR pu
 command line and the tool's configuration format cannot carry code. That configuration can still
 name files for the tool to write, outside the worktree too, so the command line also switches off
 everything of that kind (tsc's build info and trace, ruff's fixes and cache), and a tool without
-such a switch is not run. Decision record 0009 has the table.
+such a switch is not run. And it can name files for the tool to read, whose text the messages quote, so where a
+model reads those messages, in every review and session, no such tool runs on untrusted code at all (record 0007).
+Decision record 0009 has the table.
 
 It also includes monad's own binaries, which can be started inside a pull request's tree. A
 standalone executable made by Bun loads the `bunfig.toml` (whose `preload` is code) and the `.env`
