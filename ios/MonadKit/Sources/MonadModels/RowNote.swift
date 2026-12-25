@@ -44,9 +44,7 @@ public struct RowNote: Equatable, Sendable {
     static func isNoFault(_ row: TranscriptRow, in rows: [TranscriptRow]) -> Bool {
         guard case .failure(let message) = row.content, !message.isEmpty else { return false }
         if row.isNotice == true { return true }
-        guard row.notSent == nil, row.held == nil,
-            let after = rows.first(where: { $0.position > row.position && !$0.isBeside }), after.content == .stopped(reason: "cancelled"), after.notSent == nil
-        else { return false }
+        guard rows.first(where: { $0.position > row.position && !$0.isBeside })?.content == .stopped(reason: "cancelled") else { return false }
         let before = rows.prefix { $0.position < row.position }, turn = before.last(where: \.isPrompt)?.position ?? 0
         let denied = before.flatMap { $0.call?.permissions ?? [] }.filter { $0.outcome == .denied }.compactMap(\.seq).max()
         guard let denied, denied > turn else { return false }
