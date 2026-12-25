@@ -346,22 +346,22 @@ import Testing
         let machine = app.machines[0]
         for round in 0..<20 {
             await studio.hold("/permissions")
-            async let refreshed: Void = machine.refresh()
+            let refreshed = Task { await machine.refresh() }
             try await eventually("it is asked") { await studio.isHolding }
             // The list without it is on its way already.
             await studio.ask(["title": .string("q\(round)"), "folder": "/w", "choices": [["id": "y", "name": "Yes", "kind": "allow_once"]]], in: session)
             try await eventually("news") { machine.questions.count == 1 }
             await studio.letGo()
-            await refreshed
+            await refreshed.value
             #expect(machine.questions.count == 1)
             // And the other way round.
             await studio.hold("/permissions")
-            async let again: Void = machine.refresh()
+            let again = Task { await machine.refresh() }
             try await eventually("it is asked") { await studio.isHolding }
             await studio.answerAtTheComputer(machine.questions[0].key, yes: false)
             try await eventually("gone") { machine.questions.isEmpty }
             await studio.letGo()
-            await again
+            await again.value
             #expect(machine.questions.isEmpty)
         }
         await app.becomeInactive()
@@ -1932,11 +1932,11 @@ private struct SlowKey: DeviceKey {
         let question = try await asks(studio, app)
         await between.keep("question-settled")
         await studio.hold("/permissions")
-        async let refreshed: Void = machine.refresh()
+        let refreshed = Task { await machine.refresh() }
         try await eventually("it is asked") { await studio.isHolding }
         #expect(await machine.answer(question, yes: true) == nil && app.questions.isEmpty)
         await studio.letGo()
-        await refreshed
+        await refreshed.value
         #expect(app.questions.isEmpty && app.notice == nil)
         #expect(await machine.answer(question, yes: true) == nil)
         #expect(app.notice == Self.perhaps)
