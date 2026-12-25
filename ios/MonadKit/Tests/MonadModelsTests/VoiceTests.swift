@@ -187,6 +187,42 @@ import Testing
         await screen.end()
     }
 
+    /// With something else in the field it stays where it is, and only the words at it say that nobody knows whether it runs.
+    @Test(arguments: [false, true]) func aMessageThatWasTakenBackAndStaysIsSaid(isQueued: Bool) async throws {
+        let screen = try await open(), talk = screen.talk
+        var ahead: [Task<Void, Never>] = []
+        if isQueued {
+            await screen.send("first")
+            try await eventually("it asks") { talk.isWorking }
+            await screen.send("go")
+            let id = try #require(talk.outbox.last).id
+            #expect(talk.outbox.last?.state == .queued && talk.takeNews() == nil)
+            await screen.host.refuse("DELETE /sessions/\(talk.session)/queue/\(id)", 409, "not_queued")
+            await screen.host.refuse("GET /sessions/*/events", 500, "internal")
+        } else {
+            // The first try can have arrived, and the second one waits behind another message.
+            await screen.line.after("POST prompt", times: 1) { throw URLError(.networkConnectionLost) }
+            await screen.host.withhold("event")
+            await screen.send("go")
+            #expect(talk.takeNews() != nil)
+            await screen.host.hold("/prompt")
+            talk.draft = "two"
+            ahead.append(Task { await talk.send() })
+            try await eventually("it goes out") { await screen.host.isHolding }
+            let id = try #require(talk.outbox.first).id
+            ahead.append(Task { await talk.sendAgain(id) })
+            try await eventually("it waits") { talk.outbox.contains { $0.state == .waiting(isUnsure: true) } }
+        }
+        talk.draft = "something else"
+        let one = try #require(talk.outbox.first { $0.prompt.text == "go" }), before = talk.newsSoFar
+        await talk.takeBack(one.id)
+        #expect(talk.outbox.first { $0.id == one.id }?.state == .unsure("Not sure whether it arrived."))
+        #expect(talk.newsSoFar != before && talk.takeNews() == "Your message: Not sure whether it arrived." && talk.takeNews() == nil)
+        await screen.host.letGo()
+        for task in ahead { await task.value }
+        await screen.end()
+    }
+
     /// Taken back without an answer, twice with the same words.
     @Test func whatStandsAboveTheFieldIsSaidEachTime() async throws {
         let screen = try await open(), talk = screen.talk

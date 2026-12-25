@@ -506,7 +506,7 @@ public final class ConversationModel: Identifiable {
         // What the phone had kept was so before.
         guard isDraftLoaded else { return }
         for one in outbox where one.why != nil && before.first(where: { $0.id == one.id })?.state != one.state {
-            // Only because it is being taken back. What comes of that is said.
+            // Only because it is being taken back. What comes of that is said there.
             if case .unsure = one.state, withdrawing.contains(one.id) { continue }
             isNew(.message(one.id))
         }
@@ -1020,7 +1020,11 @@ public final class ConversationModel: Identifiable {
     /// Takes a message back. Its text is in the field again, unless something else is there.
     public func takeBack(_ id: String) async {
         guard var one = outbox.first(where: { $0.id == id }), withdrawing.insert(id).inserted else { return }
-        defer { withdrawing.remove(id) }
+        defer {
+            withdrawing.remove(id)
+            // Something else is in the field, so it stays where it is, and only the words at it say so.
+            if case .unsure? = outbox.first(where: { $0.id == id })?.state { isNew(.message(id)) }
+        }
         problem = nil
         if case .waiting(let isUnsure) = one.state {
             line.first { $0.message == id }.map(leave)
