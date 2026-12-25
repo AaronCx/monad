@@ -26,6 +26,8 @@ public struct AppEnvironment: Sendable {
     public var now: @Sendable () -> Date = { .now }
     /// Between two questions of a pairing, between two reads of what a session can run on, and until a touch there is over.
     public var pause: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// Asks who holds the phone before the app opens, and says whether it may.
+    public var mayOpen: @Sendable () async -> Bool = { false }
 
     public init(
         secrets: any SecretStore, folder: URL?, transport: @escaping @Sendable () -> any Transport, newKey: @escaping @Sendable () throws -> any DeviceKey,

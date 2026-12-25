@@ -50,6 +50,7 @@ public final class AppModel {
     public private(set) var isLoaded = false
 
     public let environment: AppEnvironment
+    public let lock: Lock
     /// Adding a computer. There is one, whoever looks at it.
     @ObservationIgnored public private(set) lazy var pairing = PairingModel(self)
     /// Called with the id of a computer right before it goes: somebody took it off this phone, or one with other keys takes its place. What
@@ -64,6 +65,7 @@ public final class AppModel {
 
     public init(_ environment: AppEnvironment) {
         self.environment = environment
+        lock = Lock(environment)
     }
 
     /// Reads the Keychain. It cannot be read while the phone is locked, and then nothing is thrown away.

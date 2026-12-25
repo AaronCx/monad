@@ -77,6 +77,11 @@ phone that is paired, `monadd` stops listening for phones. That phone hears that
 something at that moment, as it can with the app open. Otherwise it says that the computer cannot be reached, or
 that `monadd` does not answer there.
 
+**Deleting the app does not end a pairing.** iOS keeps the Keychain of an app that is deleted. After a new install
+the computers are there again, and the app asks who you are if it did before. Drafts and messages that were not sent
+are gone. To end a pairing, remove the computer in **Settings** before you delete the app, or run
+`monad device revoke` on the computer.
+
 ## Ordinary coding sessions
 
 Open **Sessions** to follow or search work across computers. Tap **New session** and enter a
@@ -462,7 +467,7 @@ each tool, with neutral names and paths.
   needs to find the phone's two keys again. Of a pairing that is under way: the link with its secret, when it was read,
   the random number of each side, how often the four digits were entered, the door, and the same for the two keys. That
   goes when the pairing is done or the code ended. Of codes that ended, the last 100: a hash of the link and when it
-  was read.
+  was read. And that the app asks who you are when it opens, if it does.
 - Requests use HTTPS on a port Tailscale Funnel cannot use, to a host in `ts.net`, and follow no redirects. No
   answer is cached, and no cookie or password is kept. Only a Debug build takes another host, or connects to a
   `monadd` in test mode on the same device.

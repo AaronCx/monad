@@ -5,7 +5,6 @@ import SwiftUI
 @main
 struct MonadApp: App {
     @State private var app = AppModel(.phone())
-    @State private var lock = Lock()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -24,6 +23,8 @@ struct MonadApp: App {
         }
     }
 
+    private var lock: Lock { app.lock }
+
     private var real: some View {
         RootView(app: app)
             .environment(\.isUnderSomething, lock.isLocked || lock.isCovered)
@@ -33,6 +34,7 @@ struct MonadApp: App {
             .task { for await _ in NetworkWatch().changes() { await app.networkChanged() } }
             // It can come after the app is on screen, and until then nothing can be signed.
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                Task { await lock.phoneUnlocked() }
                 Task { await app.phoneUnlocked() }
             }
             .onChange(of: phase, initial: true) { _, now in
