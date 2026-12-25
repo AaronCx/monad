@@ -514,6 +514,11 @@ public final class NewSessionModel {
         guard let machine, let model, let decider, !decider.isSaid(as: model) else { return nil }
         return ModelWords.changedBeforeTheStart(machine.name)
     }
+    /// Both, for VoiceOver to say by itself. Not while the page is open: VoiceOver goes to what that says of it.
+    public var spokenChange: String? {
+        guard page == nil, let changeNotice, let modelLine else { return nil }
+        return "\(changeNotice) \(modelLine)"
+    }
     /// The last line that was measured, and whether all of it was on screen.
     private var seenLine: (line: String, isWhole: Bool)?
     private var isLineSeen: Bool { seenLine.map { $0.isWhole && $0.line.isSameId(modelLine) } ?? false }

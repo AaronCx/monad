@@ -92,7 +92,7 @@ struct NewSessionScreen: View {
         .onChange(of: new.modelNotice) { announce(new.isNoticeKnown ? nil : new.modelNotice) }
         .onChange(of: new.pickedNotice) { announce(new.pickedNotice) }
         .onChange(of: new.effortNotice) { announce(new.effortNotice) }
-        .onChange(of: new.modelLine) { if let notice = new.changeNotice, let line = new.modelLine { announce("\(notice) \(line)") } }
+        .onChange(of: new.modelLine) { announce(new.spokenChange) }
         .onChange(of: new.keyNotice) { announce(new.keyNotice) }
         .onChange(of: new.machine?.absence) { announce(new.machine?.absence) }
         .navigationTitle("New session")

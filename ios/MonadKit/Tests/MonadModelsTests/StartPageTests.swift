@@ -439,6 +439,7 @@ private actor Known: Transport {
         await stage.host.set(backends: Self.list(after))
         await stage.machine.refresh()
         #expect(new.changeNotice == Self.changed && new.modelLine == line(after) && new.problem == nil && new.modelNotice == nil && new.canStart)
+        #expect(new.spokenChange == "\(Self.changed) \(line(after))")
         // That it was on screen is not enough, or whoever looks away for a moment would not know of it.
         new.seeLine()
         #expect(new.needsPage)
@@ -473,6 +474,8 @@ private actor Known: Transport {
         #expect(await new.start() == nil)
         let page = try #require(new.page)
         #expect(page.id != before && page.note == Self.changed && page.sentence == Entry.byUse && page.title == Self.sol && !page.canSign && !page.isBusy)
+        // VoiceOver goes to the note, and the sheet below would say the same at that moment.
+        #expect(new.changeNotice != nil && new.spokenChange == nil)
         #expect(await stage.asked("POST /challenge") == 0 && !new.isBusy)
         #expect(await new.start() == nil)
         try await new.readPage()
