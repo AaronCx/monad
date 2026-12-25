@@ -12,7 +12,7 @@ public enum ModelWords {
     /// The vendor's own, for which none is sent at a start.
     public static let defaultEffort = "Default"
     /// The computer names the others by a word of its own, as "high".
-    public static func name(ofEffort effort: String) -> String { Exact.shown(effort).capitalized }
+    public static func name(ofEffort effort: String) -> String { effort == "xhigh" ? "Extra high" : Exact.shown(effort).capitalized }
 
     public static func asking(_ machine: String) -> String { "Asking \(machine)" }
     /// Nobody looked yet, or a look gave no clear answer.
@@ -55,9 +55,7 @@ public enum ModelWords {
     }
     static func chosen(_ model: String, under title: String?) -> String { "\(Exact.shown(model)) is chosen\(title.map { ", \($0)" } ?? "")" }
     static let keepsItsModel = "This session keeps its model."
-    static func runsOnlyThese(_ harness: String, other: String) -> String {
-        "\(Exact.shown(harness)) runs only these. For another model start a session on \(Exact.shown(other))."
-    }
+    static func runsOnlyThese(_ harness: String) -> String { "\(Exact.shown(harness)) runs only these. For another agent start a new session." }
 
     // MARK: Where the model of a session is chosen
 

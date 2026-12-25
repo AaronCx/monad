@@ -17,7 +17,8 @@ public struct RowNote: Equatable, Sendable {
         case .stopped(""), .stopped("cancelled"): self.init(words: "Stopped.")
         case .stopped(let reason): self.init(words: "Stopped. The reason given:", said: reason)
         case .failure(""): self.init(words: "Something failed.")
-        case .failure(let message): self.init(words: "An error was reported:", said: message)
+        // Also what is no error comes so, as that a no ended the answer.
+        case .failure(let message): self.init(words: "The computer reports:", said: message)
         case .other(let kind):
             switch LogEvent.Kind(rawValue: kind) {
             case .unreadable: self.init(words: "Something this app cannot read")
