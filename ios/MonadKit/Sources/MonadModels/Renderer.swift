@@ -4,8 +4,10 @@ import MonadKit
 /// A row with what is expensive to make of it: done once for each version of the row, and not on the main thread.
 public struct ConversationItem: Identifiable, Equatable, Sendable {
     public var row: TranscriptRow
-    /// The text of a message, or the output of a call.
+    /// The text of a message, or the output of a call that is no command.
     public var blocks: [MarkdownBlock] = []
+    /// What a command printed, line by line and to the letter. Empty where it came as one block of code: that is in `blocks`.
+    public var printed: [String] = []
     /// One for each changed file of a call.
     public var diffs: [LineDiff] = []
 
@@ -25,12 +27,23 @@ actor Renderer {
             case .agent(let text, _), .thought(let text, _):
                 item.blocks = blocks(of: text, at: row.position)
             case .tool(let call):
-                item.blocks = call.output.map { MarkdownDocument($0).blocks } ?? []
+                if let output = call.output {
+                    if call.kind != .execute || isBlockOfCode(output, of: call) { item.blocks = MarkdownDocument(output).blocks } else { item.printed = Printed.lines(output) }
+                }
                 item.diffs = call.changes.map { LineDiff($0, onCard: false) }
             default: break
             }
             return item
         }
+    }
+
+    /// So Claude Code sends all that a command printed. In pieces these backticks are from the command, and all that comes after them would be one block
+    /// until they are closed.
+    private func isBlockOfCode(_ output: String, of call: ToolCall) -> Bool {
+        guard call.isPieces != true, output.hasPrefix("```") else { return false }
+        let blocks = MarkdownDocument(output).blocks
+        guard blocks.count == 1, case .code(_, isClosed: true) = blocks[0].kind else { return false }
+        return true
     }
 
     private func blocks(of text: String, at position: Int64) -> [MarkdownBlock] {

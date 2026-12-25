@@ -269,6 +269,22 @@ In the Debug simulator, launch with `-demo YES -waitingDemo YES` and open **Wait
 demo enters the background. With `-demo YES -refuses YES` the model of **Names for a sourdough starter** is not
 accepted any more, so a message there comes back and waits for another choice.
 
+## What a command printed
+
+Tap a step to open it. What a command printed stands there to the letter and line by line, with what is hidden
+in it written out: no line of it is a heading, a list or a link. Each step of a progress bar is a line of its
+own, so nothing is hidden by what came later. Only the last lines are on screen, also when the command has
+ended, so nothing below moves when more comes. **Show the lines above** brings the others, and the copy button
+takes all that the phone has. A step that you opened stays open until you leave the conversation.
+
+Where an agent sends the lines while the command runs, as Codex does, they are there at once. Below them the app
+says when they may not be all. That is so while the command runs, also when the rest comes only with its end, and
+for good when no end told the phone what was printed, as when you stop the turn. Codex says only at the end what
+came first. Of a very long output the middle is left out.
+
+In the Debug simulator, launch with `-demo YES -prints YES` and open **Count the tiles** for a command that
+prints for about 20 seconds.
+
 ## Reading a permission card
 
 Read the whole action and its place. **Read on** shows what is further down, and **Allow once** comes when

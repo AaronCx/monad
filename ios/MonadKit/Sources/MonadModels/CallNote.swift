@@ -36,3 +36,17 @@ public struct CallNote: Equatable, Sendable {
 
     private init(_ words: String, _ symbol: String, isBad: Bool = false) { (self.words, self.symbol, self.isBad) = (words, symbol, isBad) }
 }
+
+extension ToolCall {
+    /// What its ring says, for those who do not see it.
+    public var spokenState: String {
+        if isAsking { return "Waits for you" }
+        return switch status {
+        case .completed: "Done"
+        case .failed: "Failed"
+        // Not "Stopped": the agent can let a command go on when its answer has ended.
+        case Self.stopped, Self.unknown: "Its end is not known here"
+        default: "Working"
+        }
+    }
+}

@@ -66,7 +66,7 @@ enum Gallery {
     static var shots: [Shot] {
         let screens = [
             Shot("01-home") { RootView(app: $0.app) },
-            Shot("02-chat-asks") { busy in pushed { ChatScreen(talk: busy.upload, opened: busy.edits) } },
+            upload("02-chat-asks", isOpen: true) { busy in pushed { ChatScreen(talk: busy.upload) } },
             Shot("03-chat-answer") { busy in pushed { ChatScreen(talk: busy.demo.talk("map")) } },
             Shot("04-needs-you", size: tall(1100)) { busy in NavigationStack { NeedsYouScreen(app: busy.app) { _ in } } },
             Shot("05-long-command") { busy in pushed { ChatScreen(talk: busy.demo.talk("clean")) } },
@@ -78,9 +78,9 @@ enum Gallery {
                 await demo.app.becomeActive()
                 return Stage(view: AnyView(RootView(app: demo.app)))
             }),
-            Shot("13-unfolded-asks", size: unfolded) { RootView(app: $0.app, selection: $0.demo.selection("upload")) },
+            upload("13-unfolded-asks", size: unfolded) { RootView(app: $0.app, selection: $0.demo.selection("upload")) },
             Shot("14-unfolded-answer", size: unfolded) { RootView(app: $0.app, selection: $0.demo.selection("map")) },
-            Shot("15-large-text", type: .accessibility2) { busy in pushed { ChatScreen(talk: busy.upload) } },
+            upload("15-large-text", type: .accessibility2) { busy in pushed { ChatScreen(talk: busy.upload) } },
             Shot("16-large-text-home", type: .accessibility1) { RootView(app: $0.app) },
             Shot("17-settings") { busy in NavigationStack { SettingsScreen(app: busy.app) {} } },
             Shot("18-session") { busy in NavigationStack { SessionScreen(talk: busy.upload) {} } },
@@ -135,8 +135,19 @@ enum Gallery {
             },
         ]
         let steps = PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) } + FolderPicture.allCases.flatMap { pictures(of: $0) }
-        let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots) + OpencodePicture.allCases.flatMap(\.shots)
-        return (screens + notices + models + messages + steps + pages).sorted { $0.name < $1.name }
+        let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots) + PrintStep.allCases.flatMap(\.shots)
+        let agents = OpencodePicture.allCases.flatMap(\.shots)
+        return (screens + notices + models + messages + steps + pages + agents).sorted { $0.name < $1.name }
+    }
+
+    /// Of the conversation that several pictures share, with its edits open or closed.
+    private static func upload(
+        _ name: String, size: CGSize = folded, type: DynamicTypeSize = .large, isOpen: Bool = false, @ViewBuilder _ view: @escaping @MainActor (Busy) -> some View
+    ) -> Shot {
+        Shot(name, size: size, type: type, stage: {
+            let busy = await busy.value
+            return Stage(view: AnyView(view(busy)), act: { busy.upload.opened = isOpen ? busy.edits : [] })
+        })
     }
 
     private static func pictures(of step: StartStep) -> [Shot] {
