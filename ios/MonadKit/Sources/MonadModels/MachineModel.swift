@@ -72,17 +72,26 @@ public final class MachineModel: Identifiable {
     @ObservationIgnored private var isStreamOpen = false
     private var queueVerification: UUID?
     var queueConnection: UUID? { machineFeedOpen ? queueVerification : nil }
-    /// The messages in each queue that waits for a person, and how many they are: one that this version cannot read waits too.
-    private var heldQueues: [String: (count: Int, ids: [String], heldFor: HeldFor?)] = [:]
+    /// The messages that wait in a session, and how many they are: one that this version cannot read waits too.
+    private struct Queue {
+        /// They wait for a person.
+        var isHeld: Bool
+        var count: Int
+        var ids: [String]
+        var heldFor: HeldFor?
+    }
+    private var queues: [String: Queue] = [:]
+    /// Nil also when it is not known.
+    private func queue(in session: String, isHeld: Bool) -> Queue? { machineFeedOpen ? queues[session].flatMap { $0.isHeld == isHeld ? $0 : nil } : nil }
     /// Zero also when it is not known.
-    func heldMessages(in session: String) -> Int { machineFeedOpen ? heldQueues[session]?.count ?? 0 : 0 }
+    func heldMessages(in session: String) -> Int { queue(in: session, isHeld: true)?.count ?? 0 }
     /// Nil when it does not wait for a person, and when that is not known.
-    func heldIds(in session: String) -> [String]? { machineFeedOpen ? heldQueues[session]?.ids : nil }
+    func heldIds(in session: String) -> [String]? { queue(in: session, isHeld: true)?.ids }
     /// Nil also where the computer does not say it.
-    func heldFor(in session: String) -> HeldFor? { machineFeedOpen ? heldQueues[session]?.heldFor : nil }
+    func heldFor(in session: String) -> HeldFor? { queue(in: session, isHeld: true)?.heldFor }
     /// What the computer answered of a queue, for somebody who knows that no news of it came since the question.
     func heard(_ queue: WaitingQueue, of session: String) {
-        heldQueues[session] = queue.held ? (queue.prompts.count, queue.prompts.map(\.id), queue.heldFor) : nil
+        queues[session] = Queue(isHeld: queue.held, count: queue.prompts.count, ids: queue.prompts.map(\.id), heldFor: queue.heldFor)
     }
     /// Goes up when the folders of the computer changed, and when that can have been missed. Whoever shows some of them reads them anew.
     private(set) var folderNews = 0
@@ -163,8 +172,12 @@ public final class MachineModel: Identifiable {
     /// Goes up with every page that came. The end of the list asks for the next one each time, also where one brought nothing new.
     public private(set) var pages = 0
     /// When something was last heard of a session. A page that was asked for before that is older.
-    @ObservationIgnored private var heard: [String: Int] = [:]
+    private var heard: [String: Int] = [:]
     @ObservationIgnored private var hearings = 0
+    /// Nothing was read since the stream was opened.
+    @ObservationIgnored private var isNewConnection = false
+    /// What was heard before this is from an earlier connection, in which some news can have been missed.
+    private var freshFrom = 0
     @ObservationIgnored private var lastSeen: Date?
     /// A view asks for one while it is drawn, so it must not be told when they change.
     @ObservationIgnored private var conversations: [String: Weak] = [:]
@@ -194,6 +207,9 @@ public final class MachineModel: Identifiable {
     /// Shows what the phone has, and then what the computer says, for as long as the app is on screen.
     public func start() {
         isOn = true
+        // Somebody can have chosen anew meanwhile, and the answer that a late one would stop is one of which nobody here knows.
+        wishes = wishes.filter { now.timeIntervalSince($0.value.since) <= Self.longestWish }
+        wishes.keys.forEach(goOnAsking)
         connect()
         for conversation in conversations.values { conversation.model?.cameOnScreen() }
     }
@@ -203,6 +219,7 @@ public final class MachineModel: Identifiable {
     func phoneUnlocked() async {
         unlocks += 1
         if missed == .locked { readAgainNow() }
+        askNow()
         await stream?.phoneUnlocked()
         for conversation in conversations.values { await conversation.model?.phoneUnlocked() }
     }
@@ -215,6 +232,8 @@ public final class MachineModel: Identifiable {
 
     public func stop() async {
         isOn = false
+        // Whoever waits for the next try finds that there is none.
+        askNow()
         streamClosed()
         queueVerification = nil
         let loop = loop
@@ -278,9 +297,9 @@ public final class MachineModel: Identifiable {
             if Task.isCancelled || reach == .unpaired { break }
             switch item {
             case .opened:
-                isStreamOpen = true
+                (isStreamOpen, isNewConnection) = (true, true)
                 // The new stream names each queue that has messages. One that emptied meanwhile it does not name.
-                heldQueues = [:]
+                queues = [:]
                 // What was asked before the break can be answered as it was then, or never.
                 if let refreshing {
                     refreshing.cancel()
@@ -339,7 +358,8 @@ public final class MachineModel: Identifiable {
             losing = nil
             accessGeneration = UUID()
             reach = .unpaired
-            (questions, unreadableQuestions) = ([], [])
+            (questions, unreadableQuestions, wishes) = ([], [], [:])
+            askNow()
             lastSettlement = nil
             answerNotice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(failure, name))" : nil
             notAsked = []
@@ -445,6 +465,11 @@ public final class MachineModel: Identifiable {
             for (session, conversation) in conversations where conversation.model != nil && !page.sessions.contains(where: { $0.id == session }) {
                 Task { await find(session, again: true) }
             }
+            if isNewConnection {
+                // The stream tells of each session from here on, and what it did not tell before it was open only this page says.
+                hearings += 1
+                (freshFrom, isNewConnection) = (hearings, false)
+            }
             page.sessions.forEach { put($0) }
             drop(gone)
             questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
@@ -460,6 +485,7 @@ public final class MachineModel: Identifiable {
             later.forEach(apply)
             try? await store.save(page.sessions + archived(gone))
             for event in later { await keep(event) }
+            askNow()
             return true
         } catch {
             guard !Task.isCancelled else { return false }
@@ -573,7 +599,7 @@ public final class MachineModel: Identifiable {
         found()
         if case .queue(let session, let held, let count, let ids, let heldFor) = event {
             // All of it anew, and so without a word where this one has none.
-            heldQueues[session] = held == true ? count.map { ($0, ids ?? [], heldFor) } : nil
+            queues[session] = if let held, let count { Queue(isHeld: held, count: count, ids: ids ?? [], heldFor: heldFor) } else { nil }
             conversations[session]?.model?.queueChanged()
             return
         }
@@ -603,9 +629,12 @@ public final class MachineModel: Identifiable {
     private func apply(_ event: MachineEvent) {
         switch event {
         case .session(let summary):
-            put(summary)
+            // The answer to a request comes over another line, and can overtake the news that the computer told before it.
+            if summary.lastSeq >= self.summary(of: summary.id)?.lastSeq ?? 0 { put(summary) }
         case .sessionGone(let id):
-            // It is archived, and that is all: its agent goes on, and what it asks still waits for a person.
+            // It is archived. Its agent goes on, and what it asks still waits for a person. Where not everything asked everything does now, and no
+            // news say that.
+            if refreshing == nil, asking(in: id)?.isFree == true { numbersAreVoid() }
             hear(id)
             conversations[id]?.model?.queueChanged()
             if var summary = summary(of: id) {
@@ -658,6 +687,8 @@ public final class MachineModel: Identifiable {
     private func isOlder(_ session: SessionSummary, asked: Int) -> Bool { heard[session.id] ?? 0 <= asked }
 
     private func put(_ summary: SessionSummary, asked: Int? = nil) {
+        let wasFree = asking(in: summary.id)?.isFree == true
+        defer { heardWhoSaysYes(in: summary.id, wasFree: wasFree) }
         hear(summary.id, asked: asked)
         // One that is archived while it is open is still known.
         if others[summary.id] != nil || summary.archived { others[summary.id] = summary }
@@ -942,13 +973,137 @@ public final class MachineModel: Identifiable {
             }
             // Two can be under way, and the earlier answer can come last.
             guard found.lastSeq >= summary(of: session)?.lastSeq ?? 0 else { return found }
+            guard isListed else {
+                let wasFree = asking(in: session)?.isFree == true
+                others[session] = found
+                hear(session, asked: asked)
+                heardWhoSaysYes(in: session, wasFree: wasFree)
+                return found
+            }
             others[session] = found
-            guard isListed else { return found }
             put(found, asked: asked)
             try? await store.save([found])
             return found
         }
         return nil
+    }
+
+    // MARK: Who says yes
+
+    /// The newest change of it in the log of each session, of those that were read here.
+    private var changes: [String: (seq: Int64, to: SessionSummary.Permissions)] = [:]
+    private(set) var wishes: [String: Wish] = [:]
+    /// Those that are being asked for, each with the pause before its next try.
+    @ObservationIgnored private var askings: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var pauses: [String: Task<Void, Never>] = [:]
+    /// Somebody who comes back after that may not want it any more.
+    private static let longestWish = 300.0
+
+    /// The log and the news of a session both say it, each with its number, and the higher one counts. Nil where nothing is known of the session.
+    public func asking(in session: String) -> Asking? {
+        guard let summary = summary(of: session) else { return nil }
+        let change = changes[session].flatMap { $0.seq > summary.lastSeq ? $0.to : nil }
+        return Asking(word: change ?? summary.permissions ?? .ask, isSure: isCurrent(session))
+    }
+
+    /// What is known of it is what the computer said since the line to it is there. A short break changes nothing.
+    private func isCurrent(_ session: String) -> Bool { reach.isHopeful && knowsQuestions && heard[session] ?? -1 >= freshFrom }
+
+    /// It is on the list from before, and what was read since the line is there had nothing of it. Where that is still to be read, it says enough.
+    func isLeftOut(_ session: String) -> Bool { reach.isHopeful && knowsQuestions && !isCurrent(session) }
+
+    /// A row of its log says it.
+    func noted(_ change: PermissionsChanged, at seq: Int64, in session: String) {
+        guard seq > changes[session]?.seq ?? 0 else { return }
+        let wasFree = asking(in: session)?.isFree == true
+        changes[session] = (seq, change.to)
+        heardWhoSaysYes(in: session, wasFree: wasFree)
+    }
+
+    private func heardWhoSaysYes(in session: String, wasFree: Bool) {
+        guard let asking = asking(in: session), !asking.isFree else { return }
+        // Not once more: each try makes the open numbers of all phones void.
+        if let wish = wishes[session], newest(of: session) > wish.after { endWish(session) }
+        // What is being read now has the numbers of after that, or the news of it are applied once more when it is there.
+        if wasFree, refreshing == nil { numbersAreVoid() }
+    }
+
+    private func newest(of session: String) -> Int64 { max(summary(of: session)?.lastSeq ?? 0, changes[session]?.seq ?? 0) }
+
+    /// A session that is made to ask takes the numbers of all open questions with it. With new ones a card stays as it is, and read.
+    private func numbersAreVoid() {
+        guard !questions.isEmpty else { return }
+        Task {
+            _ = await refreshing?.value
+            await refresh()
+        }
+    }
+
+    /// Whether an answer runs in a session in which not everything asks. That it waits does not say so: a question can be open between two answers.
+    /// But only while one runs the computer does not say when it asks again.
+    func isAnswering(_ session: String) -> Bool {
+        guard let summary = summary(of: session) else { return false }
+        return summary.state == .running || summary.state == .waiting && summary.permissionsUntil == nil
+    }
+
+    /// How many messages go out by it when this session is made to ask. After a stop or a failed answer none does, and where nothing asks an answer
+    /// that runs goes on, and what stands behind it follows as it would have. Zero also when it is not known.
+    func startsWhenItAsks(in session: String) -> Int {
+        guard let word = asking(in: session)?.word, word != .ask else { return 0 }
+        if let held = queue(in: session, isHeld: true) { return held.heldFor == .asking ? held.count : 0 }
+        // The answer is stopped, and that is no Stop of a person's.
+        return word == .auto && isAnswering(session) ? queue(in: session, isHeld: false)?.count ?? 0 : 0
+    }
+
+    /// Has a session ask, and goes on with that until the computer says that it does, for as long as the app is on screen. One more tap is a try at once.
+    public func askAgain(_ session: String) {
+        guard !ended, reach != .unpaired else { return }
+        if wishes[session] == nil { wishes[session] = Wish(after: newest(of: session), since: now) } else { wishes[session]?.since = now }
+        pauses[session]?.cancel()
+        goOnAsking(session)
+    }
+
+    private func endWish(_ session: String) {
+        wishes[session] = nil
+        pauses[session]?.cancel()
+    }
+
+    /// Ends each pause. A request that is under way goes on.
+    private func askNow() { pauses.values.forEach { $0.cancel() } }
+
+    private func goOnAsking(_ session: String) {
+        guard isOn, askings[session] == nil else { return }
+        askings[session] = Task {
+            var failures = 0
+            while isOn, let wish = wishes[session] {
+                let before = unlocks
+                do throws(MachineFailure) {
+                    let reply = try await client.askAgain(in: session)
+                    // Somebody can have tapped anew after another change, and this answer is not to that.
+                    if wishes[session]?.after == wish.after { endWish(session) }
+                    let wasFree = asking(in: session)?.isFree == true
+                    await accept(reply) { _ in }
+                    // Else the news were first, or this was one try too many, and the numbers are void all the same.
+                    if !wasFree { numbersAreVoid() }
+                } catch {
+                    guard wishes[session]?.after == wish.after else { continue }
+                    if case .refused(_, "not_found", _) = error {
+                        endWish(session)
+                        conversations[session]?.model?.cannotAsk(words(for: error))
+                        continue
+                    }
+                    wishes[session]?.failure = error
+                    // Whoever unlocked the phone meanwhile does not say so again.
+                    if error == .locked, unlocks != before { continue }
+                    let pause = Task { [time = environment.backoff.pause(after: error, failures: failures)] in _ = try? await Task.sleep(for: time) }
+                    failures += 1
+                    pauses[session] = pause
+                    await pause.value
+                    pauses[session] = nil
+                }
+            }
+            askings[session] = nil
+        }
     }
 
     /// The same one for as long as someone has it, so that two screens of it are never two connections.
@@ -992,7 +1147,8 @@ public final class MachineModel: Identifiable {
     ) async -> Result<SessionSummary, MachineFailure> {
         do {
             let summary = try await client.start(new, reason: reason, isOneTry: isOneTry, mayAsk: mayAsk, onSending: onSending)
-            put(summary)
+            // The news of it can be here already, and know more.
+            await accept(summary) { _ in }
             return .success(summary)
         } catch {
             return .failure(error)

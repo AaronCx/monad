@@ -231,10 +231,15 @@ It never sends a message or releases a hold. Sending a new message can restart e
 Where messages are not signed, taking a message back can do that too. Where they are, as in fix mode,
 that starts nothing: the phone needs a signed send to resume a held queue.
 
-Where the sheet of a session says **Nothing asks**, **Decides by itself** or **May not ask**, this app cannot
-write yet. The computer takes a message there only when it was signed for just that, and the app does not
-sign it. It says so where you write, asks for no fingerprint and sends nothing. To write there, have the
-session ask again. On the computer: `monad permissions ask <session>`.
+A session can be one in which not everything asks a person. A line above the place to write says so for as
+long as it is so: **Claude decides**, **Nothing asks**, or **May act without asking** where this version does
+not know the word. **Ask me** has the session ask, and needs no fingerprint. Where Claude decides and an
+answer runs it is called **Stop and ask me**, because that answer is stopped. The line says how many waiting
+messages start by it. The app goes on with it, for as long as it is on screen, until the computer says that
+the session asks. After more than five minutes in the background it needs another tap. "As last heard" means
+that the computer has not said it since the app is connected to it.
+Until such a session asks, this app cannot write there. The computer takes a message only when it was signed
+for just that, and the app does not sign it yet: it asks for no fingerprint and sends nothing.
 
 When the model or the effort of a message was not accepted, the agent did not get that message. It waits on
 the computer again as the first one, and the queue is on hold. The conversation has a row that says so, on

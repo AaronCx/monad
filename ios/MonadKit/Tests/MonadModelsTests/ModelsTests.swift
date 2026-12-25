@@ -772,7 +772,7 @@ import Testing
         await studio.set(permissions: value.map(SessionSummary.Permissions.init(rawValue:)), of: session)
         let app = try await app(with: studio)
         let usual = [SessionSummary.Mode.interactive: "Asks", .fix: "Fixes by itself", .review: "Read only"][mode]
-        let words = ["auto": "Decides by itself", "skip": "Nothing asks", "later": "May not ask"]
+        let words = ["auto": "Claude decides", "skip": "Nothing asks", "later": "May act without asking"]
         #expect(app.machines[0].conversation(session).permissions == value.flatMap { words[$0] } ?? usual)
         await app.becomeInactive()
     }

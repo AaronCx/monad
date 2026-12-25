@@ -142,25 +142,30 @@ import Testing
 
     // MARK: Where not everything asks
 
-    private nonisolated static let how = ", so this app cannot write. On the computer: monad permissions ask <session>"
+    private nonisolated static let how = "This phone can write here once the session asks. Tap Ask me."
 
     /// The computer takes a message there only signed for that very word, and this version signs none. A finger would be asked for nothing, with
     /// words that say less than is so.
-    @Test(arguments: [("skip", "Nothing asks here"), ("auto", "The agent decides by itself here"), ("later", "This session may not ask")])
-    func whereNotEverythingAsksNothingIsSigned(value: String, words: String) async throws {
+    @Test(arguments: [
+        ("skip", how, "Nothing asks here, so each message needs your fingerprint."),
+        ("auto", how, "Claude decides by itself here, so each message needs your fingerprint."),
+        ("later", "This app does not know who says yes here, so it cannot send. Tap Ask me.", nil),
+    ] as [(String, String, String?)])
+    func whereNotEverythingAsksNothingIsSigned(value: String, words: String, why: String?) async throws {
         let screen = try await open(signs: true)
         let talk = screen.talk
         await screen.host.set(permissions: .init(rawValue: value), of: screen.session)
-        try await eventually("the news") { talk.whyNotSend == words + Self.how }
-        #expect(!talk.canSend && talk.showsComposer && talk.whySigned == words + Self.how)
+        try await eventually("the news") { talk.whyNotSend == words }
+        #expect(!talk.canSend && talk.showsComposer && talk.isSigned && talk.whySigned == why)
         await screen.send("go")
         #expect(talk.draft == "go" && screen.states.isEmpty && screen.asked.reasons.isEmpty)
-        // What waits there goes out by itself, and that is still said.
+        // What waits there goes out by itself, and the line says so.
         await screen.host.setQueueSample(in: screen.session, signatures: true, held: true, rows: [("p", "Go on", true)])
         await screen.host.hold(queueOf: screen.session, for: .asking)
-        try await eventually("it waits") { talk.heldNotice == "1 message waits here until this session asks again." }
+        try await eventually("it waits") { talk.askingLine?.waiting == "1 message waits. It starts when this session asks." }
+        #expect(talk.heldNotice == nil)
         await screen.host.hold(queueOf: screen.session, for: .message)
-        try await eventually("no message can start it") { talk.heldNotice == nil }
+        try await eventually("no message can start it") { talk.askingLine?.waiting == nil && talk.heldNotice == nil }
         await screen.host.set(permissions: .ask, of: screen.session)
         try await eventually("it asks again") { talk.canSend && talk.whyNotSend == nil }
         await screen.end()
@@ -178,7 +183,7 @@ import Testing
         try await eventually("the news") { screen.talk.summary?.permissions == .skip }
         await request.open()
         _ = await (first.value, second.value)
-        #expect(screen.states.count == 2 && screen.states.last == .failed("Nothing asks here" + Self.how))
+        #expect(screen.states.count == 2 && screen.states.last == .failed(Self.how))
         #expect(screen.asked.reasons.count == 1)
         #expect(await screen.prompts().isEmpty)
         await screen.end()
@@ -190,23 +195,23 @@ import Testing
         await screen.host.withhold("session")
         await screen.host.set(permissions: .skip, of: screen.session)
         await screen.send("go")
-        #expect(screen.states.count == 1 && !screen.talk.canSend && screen.talk.whyNotSend == "Nothing asks here" + Self.how)
+        #expect(screen.states.count == 1 && !screen.talk.canSend && screen.talk.whyNotSend == Self.how)
         #expect(await screen.prompts().isEmpty)
         await screen.end()
     }
 
-    /// Nobody tells that phone any more who says yes there, and no command on the computer lets it write again. A closed session is closed for a phone
+    /// Nobody tells that phone any more who says yes there, and that the session asks does not let it write again. A closed session is closed for a phone
     /// that is paired anew too.
     @Test(arguments: [false, true]) func aRemovedPhoneIsToldThatFirst(isClosed: Bool) async throws {
         let screen = try await open(signs: true)
         let talk = screen.talk
         await screen.host.set(permissions: .skip, of: screen.session)
         if isClosed { try await close(screen) }
-        try await eventually("the news") { talk.whyNotSend == (isClosed ? Self.closed : "Nothing asks here" + Self.how) }
+        try await eventually("the news") { talk.whyNotSend == (isClosed ? Self.closed : Self.how) }
         await screen.host.revokeAll()
         try await eventually("removed") { talk.machine.reach == .unpaired }
         #expect(talk.whyNotSend == (isClosed ? Self.closed : "Studio removed this phone. Pair it again to write here."))
-        // The sheet of the session has the command too.
+        // The sheet of the session speaks of messages too.
         #expect(talk.whySigned == nil)
         await screen.end()
     }
@@ -306,7 +311,7 @@ import Testing
         #expect(talk.draft == "c")
         await read.open()
         _ = await (first.value, second.value, third.value)
-        #expect(screen.states.count == 2 && screen.states.last == .failed("Nothing asks here" + Self.how) && screen.app.notice == nil)
+        #expect(screen.states.count == 2 && screen.states.last == .failed(Self.how) && screen.app.notice == nil)
         #expect(screen.asked.reasons.isEmpty && talk.draft == "c")
         #expect(await screen.count("POST /sessions/\(screen.session)/prompt") == 1)
         await screen.end()

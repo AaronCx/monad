@@ -1079,6 +1079,8 @@ public actor FakeMachine: Transport {
                 // No session in which not a person says yes goes out of sight.
                 if body["archived"] == true, let word = talk.summary.permissions, word != .ask {
                     nonces = [:]
+                    // Its news come a moment later, as one: that it is gone, and not that it asks.
+                    talks[id]?.summary.archived = true
                     askAgain(id, .person, by: device)
                     talk = talks[id] ?? talk
                 }

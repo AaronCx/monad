@@ -281,10 +281,10 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// The page that says who gets this chat, until the person has decided. It is kept here because the screen is another one after folding: one
     /// that finds a page shows it. Only `notNow`, an answer of the computer, or the end of the last screen ends it.
     public private(set) var agreement: AgreementPage? {
-        get { asking.page }
-        set { asking.page = newValue }
+        get { openPage.page }
+        set { openPage.page = newValue }
     }
-    @ObservationIgnored private let asking: OpenPage
+    @ObservationIgnored private let openPage: OpenPage
     /// The yes under it.
     @ObservationIgnored private var yes: AskedYes?
     /// Goes up with every connection of the feed.
@@ -339,7 +339,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         self.machine = machine
         self.backoff = backoff
         choosing = Shown { await machine.pause($0) }
-        asking = OpenPage { await machine.pause($0) }
+        openPage = OpenPage { await machine.pause($0) }
     }
 
     public var summary: SessionSummary? { machine.summary(of: session) }
@@ -348,11 +348,18 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     /// A message can be sent: it goes out now, or when the turn ends.
     public var isWorking: Bool { [.running, .waiting].contains(summary?.state) }
-    /// The computer takes each message only signed, as far as this phone knows.
-    public var isSigned: Bool { summary?.needsSignature == true }
+    /// The computer takes each message only signed, as far as this phone knows. Where not everything asks it is so for that alone, and what a late
+    /// summary says of that time is not so any more.
+    public var isSigned: Bool {
+        guard let summary, let asking else { return false }
+        return asking.isFree || (summary.permissions ?? .ask) == .ask && summary.needsSignature
+    }
     /// For the sheet of the session, below `permissions`. Nil where there is nothing to add to that, and on a phone that was removed: it hears no
     /// news, and nothing that is done at the computer lets it write again.
-    public var whySigned: String? { machine.reach == .unpaired ? nil : FolderWords.whySigned(summary, reads: readsUnasked) }
+    public var whySigned: String? {
+        guard machine.reach != .unpaired, let asking, isSigned else { return nil }
+        return asking.isFree ? AskingWords.whySigned(asking.word) : FolderWords.whySigned(summary, reads: readsUnasked)
+    }
     private var readsUnasked: Bool? { present.flatMap { entries.entry($0)?.readsUnasked } }
     /// By its name, or whose it is where nobody chose one.
     public var model: String? {
@@ -360,21 +367,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         return machine.model(of: summary) ?? machine.info?.backend(summary.backend) ?? summary.backend
     }
     /// Who decides what the agent may do there, in as few words as a row has room for.
-    public var permissions: String {
-        switch summary?.permissions {
-        case nil, .ask: break
-        case .auto: return "Decides by itself"
-        case .skip: return "Nothing asks"
-        // From a newer computer. That it asks would perhaps be false, so that is not said.
-        default: return "May not ask"
-        }
-        return switch summary?.mode {
-        case .interactive: "Asks"
-        case .fix: "Fixes by itself"
-        case .review: "Read only"
-        case let mode: mode?.rawValue ?? ""
-        }
-    }
+    public var permissions: String { asking.map { AskingWords.permissions($0, summary?.mode) } ?? "" }
     /// The newest refusal of a message that waits for a person there, from this phone or another one.
     private var heldRefusal: Refusal? { machine.heldIds(in: session)?.compactMap { refusals[$0] }.max { $0.seq < $1.seq } }
 
@@ -387,7 +380,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         guard count > 0 else { return nil }
         return HeldQueue(
             count: count, first: machine.heldIds(in: session)?.first ?? "", heldFor: machine.heldFor(in: session), saysWhy: machine.info?.supportsDetails == true,
-            refused: openRefusal, needsSignature: summary?.needsSignature, isWritable: summary?.writable == true, isMonad: canChangeProvider)
+            refused: openRefusal, needsSignature: summary == nil ? nil : isSigned, isWritable: summary?.writable == true, isMonad: canChangeProvider)
     }
 
     /// Nil when none waits for another choice, as far as this phone knows. After a choice nobody knows until the computer has said it.
@@ -422,6 +415,8 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// messages are signed only one that was starts, and taking one back starts none.
     public var heldNotice: String? {
         guard openChoice == nil, let held, canSend || cannotWrite != nil && held.goesOnByItself else { return nil }
+        // The line above says it.
+        if held.heldFor == .asking, askingLine?.waiting != nil { return nil }
         return held.notice
     }
     /// The same for the list of them, where they can also only be read. Nil where the computer did not say why they wait.
@@ -451,6 +446,59 @@ public final class ConversationModel: Identifiable, OffersModels {
     private var sure: Seen? {
         guard let summary, let first = isAtStart ? 0 : window.rows.first?.position, first <= summary.lastSeq, summary.lastSeq <= logEnd else { return nil }
         return Seen(backend: summary.backend, seq: summary.lastSeq)
+    }
+
+    // MARK: Who says yes
+
+    /// Nil where nothing is known of the session.
+    public var asking: Asking? { machine.asking(in: session) }
+    private var wish: Wish? { machine.wishes[session] }
+
+    /// Has the session ask. It needs no finger, and goes on when the conversation is closed.
+    public func askAgain() {
+        problem = nil
+        machine.askAgain(session)
+    }
+    /// The computer does not know the session any more.
+    func cannotAsk(_ why: String) { problem = why }
+
+    /// Above the place to write, for as long as not everything asks here, or a tap on its button is not confirmed. Nil where the session asks, and on
+    /// a phone that was removed: a tap would do nothing there.
+    public var askingLine: AskingWords.Line? {
+        guard machine.reach != .unpaired, let asking, asking.isFree || wish != nil else { return nil }
+        let isAnswering = machine.isAnswering(session), isStopped = asking.word == .auto && isAnswering
+        let until = summary?.permissionsUntil.flatMap { time in Ago.parse(time).map { (time, over: machine.now.timeIntervalSince($0)) } }
+        var line = AskingWords.Line(first: AskingWords.name(asking), button: isStopped ? AskingWords.stopAndAsk : AskingWords.askMe, isBusy: wish != nil)
+        line.notYet = wish?.failure.map { AskingWords.notYet(AskingWords.isWaitedOut($0) ? nil : machine.words(for: $0)) }
+        let count = machine.startsWhenItAsks(in: session)
+        if count > 0 { line.waiting = AskingWords.waiting(count, until: until.flatMap { $0.over < 0 ? Ago.until($0.0, now: machine.now) : nil }) }
+        if !asking.isSure || !asking.isKnown { line.risk = AskingWords.risk }
+        line.isLate = until.map { $0.over >= 60 } == true
+        guard !line.hasTaps else { return line }
+        line.more =
+            if questions.contains(where: canAnswer) { AskingWords.yours } else if asking.word == .auto, isPlanning {
+                isAnswering ? AskingWords.isPlanning : AskingWords.stillPlans
+            } else if isAnswering { AskingWords.anHourAfter } else if line.isLate { AskingWords.isLate(machine.name) } else {
+                until.map { AskingWords.asksAgain(Ago.until($0.0, now: machine.now)) }
+            }
+        return line
+    }
+
+    private func canAnswer(_ item: QuestionItem) -> Bool { summary?.writable == true && !machine.isKeyGone && item.card?.allowOnce != nil }
+
+    /// The time at which it was to ask again is over, and the computer has not said that it does. For each such time it is asked once.
+    public func lookAfterItsTime() async {
+        guard let line = askingLine, line.isLate, let until = summary?.permissionsUntil, until != lookedAfter else { return }
+        lookedAfter = until
+        await machine.find(session, again: true)
+    }
+    @ObservationIgnored private var lookedAfter: String?
+
+    /// What VoiceOver says when the line comes, when it goes, and when it is another one.
+    public var spokenAsking: String? {
+        guard let asking else { return nil }
+        if let askingLine { return askingLine.first }
+        return asking.isSure && summary?.mode == .interactive ? AskingWords.asksNow : permissions
     }
 
     // MARK: Said aloud
@@ -699,7 +747,11 @@ public final class ConversationModel: Identifiable, OffersModels {
     public var canSend: Bool {
         !isEnded && machine.reach != .unpaired && summary?.writable == true && cannotWrite == nil && !(isSigned && machine.isKeyGone)
     }
-    private var cannotWrite: String? { FolderWords.cannotWrite(summary?.permissions) }
+    /// Where not everything asks, the computer takes a message only signed for that very word, and this version signs none.
+    private var cannotWrite: String? {
+        if wish != nil { return AskingWords.waits }
+        return asking.flatMap { $0.isFree ? AskingWords.cannotWrite($0, askingLine?.button ?? AskingWords.askMe) : nil }
+    }
 
     /// Where a phone cannot write, the place to write goes, but not with something in it.
     public var showsComposer: Bool { summary?.writable != false || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -754,7 +806,7 @@ public final class ConversationModel: Identifiable, OffersModels {
             link = .live
             connections += 1
             problem = nil
-            Task { await machine.find(session) }
+            Task { await machine.find(session, again: machine.isLeftOut(session)) }
             Task {
                 await askForTaken()
                 await checkSent()
@@ -809,6 +861,7 @@ public final class ConversationModel: Identifiable, OffersModels {
                 (lastChoice, newestChoice) = (row.position, Seen(backend: change.backend, seq: row.position))
                 if case .unsureYes(let yes) = outcome, isRow(row, of: yes) { outcome = nil }
                 isSeen(on: change.backend, isNow: false)
+            case .permissions(let change): machine.noted(change, at: row.position, in: session)
             default: break
             }
         }
@@ -982,6 +1035,11 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// try. Also when the turn failed since the tap, or somebody else stopped it. Then the message stays here, and its row says so.
     private func goesOn(_ place: Place) -> Bool {
         guard line.contains(where: { $0 === place }) else { return false }
+        if wish != nil {
+            set(unsent(place, AskingWords.notSent), of: place.message)
+            leave(place)
+            return false
+        }
         guard isOnHold, !place.knowsHold, !(place.isAfterStop && isStopped) else { return true }
         keepBack(place)
         return false
@@ -1445,7 +1503,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         if let cannotWrite { return set(unsent(place, cannotWrite), of: one.id) }
         do {
             let receipt = try await machine.client.send(
-                one.prompt, to: session, reason: FolderWords.reason(ofMessageTo: summary, reads: readsUnasked, on: machine.name, onMac: machine.isMac),
+                one.prompt, to: session, reason: isSigned ? FolderWords.reason(ofMessageTo: summary, reads: readsUnasked, on: machine.name, onMac: machine.isMac) : nil,
                 ifCurrent: { self.goesOn(place) }, mayAsk: { self.isOnScreen }, onSending: { place.isOut = $0 })
             // With an answer it has its place on the computer. What is asked for from here on is for its row alone.
             leave(place)
@@ -1498,7 +1556,7 @@ public final class ConversationModel: Identifiable, OffersModels {
             // Only now it is known whether that helps the others. Each can have been taken back meanwhile.
             for other in others {
                 guard case .waiting? = outbox.first(where: { $0.id == other.message })?.state else { continue }
-                if let whyNotSend { set(unsent(other, whyNotSend), of: other.message) } else { needsFinger(other) }
+                if let whyNotSend { set(unsent(other, wish == nil ? whyNotSend : AskingWords.notSent), of: other.message) } else { needsFinger(other) }
             }
         }
     }
@@ -1974,7 +2032,7 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     /// What of the sentence on the page is on screen, each time that this changes: also when something covers it, and then it is nothing. `page` is
     /// the id for which it was measured.
-    public func saw(_ reading: Reading, of page: AgreementPage.ID) { asking.saw(reading, of: page) }
+    public func saw(_ reading: Reading, of page: AgreementPage.ID) { openPage.saw(reading, of: page) }
 
     /// In the place of the yes, where this phone cannot give one.
     public var whyNoYes: String? { machine.isKeyGone ? ModelWords.noKey : nil }

@@ -123,7 +123,7 @@ enum OpencodePicture: String, CaseIterable {
 }
 
 /// The keyboard is up. A picture is drawn in a window that has none, so there a plain block takes its room.
-private struct Writing<Content: View>: View {
+struct Writing<Content: View>: View {
     var isWriting: Bool
     @ViewBuilder var content: Content
     @Environment(\.isPicture) private var isPicture

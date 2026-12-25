@@ -28,8 +28,9 @@ struct ChatScreen: View {
     /// Between the bar above and the keyboard.
     @State private var room: CGFloat = 0
     @State private var composerHeight: CGFloat = 0
-    /// Without the notice above it.
+    /// Without what is above it.
     @State private var fieldHeight: CGFloat = 0
+    @State private var askingHeight: CGFloat = 0
     @State private var linesHeight: CGFloat = 0
     @State private var noting: QuestionItem?
     /// Where "Send" was is "Stop" a moment later, and a second tap would stop what the first one began.
@@ -301,23 +302,42 @@ struct ChatScreen: View {
             // whole app.
             .onChange(of: talk.newsSoFar, initial: true) { announce(talk.takeNews()) }
             .onChange(of: talk.hold) { announce(talk.takeNews()) }
+            .onChange(of: talk.askingLine == nil ? nil : talk.asking?.word) { announce(talk.spokenAsking) }
             if let item = talk.questions.first, room > 0 { question(item) }
-            if !talk.showsComposer {
-                HStack {
-                    Text(Self.isOnlyRead).font(.footnote).foregroundStyle(Look.quiet)
-                    if canStop { stop }
-                }
-                .padding(.vertical, Look.Gap.small)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
-            } else if hasComposer {
+            // The question gets what this leaves.
+            if hasLowerPart {
                 VStack(spacing: Look.Gap.small) {
-                    if hasRoom, room > 0, let notice = talk.heldNotice { held(notice) }
-                    composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { fieldHeight = $0 }
+                    asking
+                    if !talk.showsComposer {
+                        HStack {
+                            Text(Self.isOnlyRead).font(.footnote).foregroundStyle(Look.quiet)
+                            if canStop { stop }
+                        }
+                        .padding(.vertical, Look.Gap.small)
+                    } else if hasComposer {
+                        if hasRoom, room > 0, let notice = talk.heldNotice { held(notice) }
+                        composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { fieldHeight = $0 }
+                    } else if canStop {
+                        stop
+                    }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
-            } else if canStop {
-                stop.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             }
+        }
+    }
+
+    private var hasLowerPart: Bool { hasComposer || canStop || talk.askingLine != nil }
+
+    /// It gives way to nothing: neither to a question, nor to the keyboard, nor to large letters. There is a time of day in it.
+    @ViewBuilder private var asking: some View {
+        if talk.askingLine != nil {
+            TimelineView(.everyMinute) { _ in
+                if let line = talk.askingLine {
+                    AskingLine(line: line, isShort: isWriting, limit: max(60, room * 0.3), ask: { talk.askAgain() }, showWaiting: { sheet = .waiting })
+                        .task(id: line.isLate ? talk.summary?.permissionsUntil : nil) { await talk.lookAfterItsTime() }
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { askingHeight = $0 }
         }
     }
 
@@ -338,7 +358,7 @@ struct ChatScreen: View {
     /// The card, when all of it has room: between the bar above and what is below it. Otherwise it is opened on its own screen,
     /// because a part of it that nobody sees could be the one that matters.
     private func question(_ item: QuestionItem) -> some View {
-        Capped(height: max(60, room - linesHeight - (hasComposer || canStop ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
+        Capped(height: max(60, room - linesHeight - (hasLowerPart ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
             ViewThatFits(in: .vertical) {
                 VStack(spacing: Look.Gap.small) {
                     PermissionCard(item: item, isReadOnly: isReadOnly, among: talk.questions.map(\.id), note: { noting = item }) { yes in
@@ -358,7 +378,7 @@ struct ChatScreen: View {
     /// Before something is sent, because what waits can start with it. It never takes the place of what one writes, and leaves some for the
     /// conversation: with very large letters it scrolls.
     private func held(_ notice: String) -> some View {
-        Capped(height: max(60, (room - linesHeight - fieldHeight) * 2 / 3)) {
+        Capped(height: max(60, (room - linesHeight - fieldHeight - (talk.askingLine == nil ? 0 : askingHeight + Look.Gap.small)) * 2 / 3)) {
             ViewThatFits(in: .vertical) {
                 heldButtons(notice)
                 // "Choose" stays in sight while some lines have room above it.
