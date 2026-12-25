@@ -146,6 +146,7 @@ enum Gallery {
         // As much as the phone shows at once, and the whole page.
         case .large: [shot("", folded, .accessibility3), shot("-whole", tall(2600), .accessibility3)]
         case .providers: [shot("", tall(1700))]
+        case .codex, .codexOff, .choose: [shot("", tall(1180)), shot("-folded", folded), shot("-large", tall(2600), .accessibility3)]
         default: [shot("", tall(1180))]
         }
     }

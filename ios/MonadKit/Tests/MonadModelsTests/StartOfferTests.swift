@@ -59,11 +59,7 @@ extension FakeMachine {
 /// What a computer offers can be old, so it is asked again while somebody starts a session.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct StartOfferTests {
     private static let ready: [JSONValue] = [Entry.claude(), Entry.loop("qwen")]
-    /// One of a later computer, with a model that has the same name as one of Claude's.
-    private static let codex: JSONValue = [
-        "id": "codex-acp", "name": "Codex", "state": "ready", "harness": ["id": "codex", "name": "Codex"],
-        "models": [Entry.model("opus", "Opus", ["low", "high"]), Entry.model("other", "Other")],
-    ]
+    nonisolated private static let codex = Entry.codex()
     private static let silent: [JSONValue] = [Entry.claude("unreachable", nil, hint: "Claude Code does not start."), Entry.loop("qwen")]
 
     // MARK: One read
@@ -162,6 +158,48 @@ extension FakeMachine {
         #expect(sheet.new.shown.harnesses.first?.state == .ready)
         for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
         #expect(sheet.new.model?.name == "qwen" && sheet.new.harness == "monad" && sheet.new.canStart)
+        await sheet.close()
+    }
+
+    nonisolated private static let claudeIsOff = Entry.claude("not_signed_in", nil, hint: "Sign in.")
+
+    /// Another agent is another company, perhaps on a bill. Only the first of the computer and monad's own loop are chosen without a tap.
+    @Test func noOtherAgentIsChosenByTheApp() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Self.claudeIsOff, Self.codex, Entry.noModel])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(new.model == nil && new.harness == nil && new.modelGroups.isEmpty && !new.canStart && new.explained == nil && !new.shown.noneWorks)
+        #expect(await new.start() == nil)
+        #expect(try await studio.started.isEmpty)
+        // Its first model, and no effort.
+        new.choose(harness: "codex")
+        #expect(new.harness == "codex" && new.model?.name == "Opus" && new.model?.backend == "codex-acp" && new.effort == nil && new.canStart)
+        // What was tapped stays, also when the first one works again.
+        await studio.set(backends: [Entry.claude(), Self.codex, Entry.noModel])
+        await sheet.app.machines[0].refresh()
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(new.harness == "codex" && new.canStart)
+        await sheet.close()
+    }
+
+    /// The same with something that the app may choose.
+    @Test(arguments: [(claudeIsOff, Entry.loop("qwen"), "monad"), (Entry.claude(), Entry.noModel, "claude-code")] as [(JSONValue, JSONValue, String)])
+    func oneOfTheseIsChosenBesideAnotherAgent(claude: JSONValue, loop: JSONValue, harness: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Self.claudeIsOff, Self.codex, Entry.noModel])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(new.model == nil)
+        // Nobody tapped yet.
+        await studio.set(backends: [claude, Self.codex, loop])
+        await sheet.app.machines[0].refresh()
+        try await eventually("a choice") { new.model != nil }
+        #expect(new.harness == harness && new.canStart)
         await sheet.close()
     }
 
@@ -629,6 +667,33 @@ extension FakeMachine {
         #expect(new.shown.harnesses.map(\.state) == [.ready, .ready] && new.explained == nil && new.harness == "claude-code")
         new.choose(harness: "monad")
         #expect(new.harness == "monad" && new.model?.name == "qwen" && new.explained == nil)
+        await sheet.close()
+    }
+
+    /// Whoever put it right at the computer sees that here, also long after the tap.
+    @Test func whatIsExplainedIsReadAgain() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.codexIsOff])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        new.choose(harness: "codex")
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(new.explained == "codex")
+        let looks = await studio.looks
+        sheet.pauses.end(5)
+        try await sheet.rests(15)
+        #expect(await studio.looks == looks + 1)
+        await studio.set(backends: [Entry.claude(), Self.codex])
+        sheet.pauses.end(15)
+        try await sheet.rests(30)
+        #expect(await studio.looks == looks + 2)
+        #expect(new.explained == nil && new.harness == "claude-code" && new.model?.name == "Opus" && new.canStart)
+        // There is nothing more to wait for.
+        sheet.pauses.end(30)
+        try await sheet.rests(30)
+        #expect(await studio.looks == looks + 2)
         await sheet.close()
     }
 
@@ -1248,7 +1313,7 @@ extension FakeMachine {
     @Test func anotherComputer() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
         await studio.set(backends: [Entry.claude(), Entry.noModel])
-        await tower.set(backends: [Entry.claude("not_signed_in", nil), Self.codex, Entry.noModel])
+        await tower.set(backends: [Entry.claude("not_signed_in", nil), Self.codex, Entry.loop("qwen")])
         let sheet = try await Sheet(studio, tower)
         let new = sheet.new
         try await sheet.rests(2)
@@ -1259,9 +1324,9 @@ extension FakeMachine {
         let (before, others) = (await tower.looks, await studio.looks)
         new.machine = sheet.app.machine(tower.id)
         #expect(new.model == nil && new.harness == nil && new.effort == nil && new.explained == nil && !new.canStart)
-        #expect(new.shown.harnesses.map(\.state) == [.off, .ready, .off])
+        #expect(new.shown.harnesses.map(\.state) == [.off, .ready, .ready])
         try await eventually("a choice") { new.canStart }
-        #expect(new.model?.backend == "codex-acp" && new.harness == "codex" && new.effort == nil)
+        #expect(new.model?.name == "qwen" && new.harness == "monad" && new.effort == nil)
         try await sheet.rests(2)
         #expect(await tower.looks == before + 1)
         #expect(await studio.looks == others)

@@ -245,9 +245,13 @@ public final class NewSessionModel {
     /// The refusal of the last try has said it already, in other words, and nobody has to hear it twice. What to do is only in a hint.
     public var isNoticeKnown: Bool { outcome?.isRefusal == true && model.flatMap { offer.off($0.backend)?.hint } == nil }
 
-    /// The first of the computer that can be chosen. One that was not checked is as good as a ready one: the next can be of another provider,
-    /// and perhaps a paid one.
-    private var firstChoice: ModelItem? { (model == nil || isOpen) && frozen == nil ? offer.harnesses.first { $0.state != .off }.flatMap(first) : nil }
+    /// The first harness of the computer, or monad's own loop where that is off. Any other one can be of another company and on another bill, so it
+    /// needs a tap, and without one nothing is chosen. One that was not checked is as good as a ready one.
+    private var firstChoice: ModelItem? {
+        guard model == nil || isOpen, frozen == nil else { return nil }
+        let first = offer.harnesses.first?.id
+        return offer.harnesses.first { $0.state != .off && ($0.id == first || $0.items.allSatisfy(\.isNative)) }.flatMap(self.first)
+    }
     /// Nobody should begin with a bill because of the order in a file.
     private func first(of harness: ModelOffer.Harness) -> ModelItem? { harness.items.first { $0.provider?.paid != true } ?? harness.items.first }
     private func chooseFirst() {
@@ -327,7 +331,7 @@ public final class NewSessionModel {
     }
 
     /// Now and 2 s later: monadd answers with what it saw last, and looks only then. After that only while nobody can say that the chosen one
-    /// can be started.
+    /// can be started, and while the sheet says of one why it cannot be chosen: that is perhaps being put right.
     private func look() async {
         isDue = false
         var answers = 0
@@ -336,7 +340,7 @@ public final class NewSessionModel {
             var isFirst = false
             // An older computer does not say how its harnesses stand, so there is nothing to wait for.
             let isOlder = machine?.info?.supportsHarnesses == false
-            if isOlder ? answers == 0 : answers < 2 || chosen?.isUnchecked != false {
+            if isOlder ? answers == 0 : answers < 2 || explained != nil || chosen?.isUnchecked != false {
                 if !canRead {
                     isDue = true
                 } else if await machine?.readOffer() == true {
