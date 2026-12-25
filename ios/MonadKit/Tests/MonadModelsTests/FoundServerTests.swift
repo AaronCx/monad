@@ -122,7 +122,7 @@ import Testing
             #expect(next.model == nil && next.harness == nil && next.shown.noneWorks && next.shown.showsHarnesses && !next.canStart && next.modelNotice == nil)
             // A tap on it says why.
             next.choose(harness: "monad")
-            #expect(next.model == nil && next.explained == "monad" && next.shown.off("native:ollama")?.hint == answer.hint)
+            #expect(next.model == nil && next.explained.map(\.id) == ["monad"] && next.shown.off("native:ollama")?.hint == answer.hint)
         } else {
             #expect(next.model?.name == (answer == .ofOthers ? "qwen3-0.6b" : "qwen3:8b") && next.harness == "monad" && next.canStart && !next.isUnchecked)
         }

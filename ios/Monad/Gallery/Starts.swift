@@ -21,6 +21,8 @@ enum Offered {
     static func codex(_ state: String = "ready", models: [JSONValue]? = [sol, gpt], hint: String? = nil) -> JSONValue {
         entry("codex-acp", "Codex", ["id": "codex", "name": "Codex"], state, models, hint)
     }
+    static let codexIsOff = codex(
+        "not_signed_in", models: nil, hint: "Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)")
 
     /// What the models of one provider are called, in the order of monadd: the newest of each family, then the next of each.
     private static func names(_ families: [String], _ versions: [String]) -> [String] { versions.flatMap { version in families.map { $0.replacing("#", with: version) } } }
@@ -123,12 +125,7 @@ enum StartStep: String, CaseIterable {
         case .otherHarness: [Offered.claude(), Offered.qwen("unknown"), Offered.noKey]
         case .whyNot, .modelGone, .effortLost, .cannotConfirm, .large: [Offered.claude(), Offered.noModel]
         case .codex: [Offered.claude(), Offered.codex(), Offered.noModel]
-        case .codexOff:
-            [
-                Offered.claude(),
-                Offered.codex("not_signed_in", models: nil, hint: "Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)"),
-                Offered.noModel,
-            ]
+        case .codexOff: [Offered.claude(), Offered.codexIsOff, Offered.noModel]
         case .choose:
             [Offered.claude("not_signed_in", models: nil, hint: "Claude Code is not signed in. On the computer run: monad harness"), Offered.codex(), Offered.noModel]
         case .noneWorks: [Offered.claude("not_installed", models: nil, hint: "Claude Code is not set up for monad. On the computer run: monad harness"), Offered.unreadable]
@@ -171,9 +168,9 @@ enum StartStep: String, CaseIterable {
     private func isReached(_ new: NewSessionModel) -> Bool {
         switch self {
         case .otherHarness: new.harness == "monad" && new.canStart
-        case .whyNot, .large: new.harness == "claude-code" && new.explained == "monad" && new.canStart
+        case .whyNot, .large: new.harness == "claude-code" && new.explained.map(\.id) == ["monad"] && new.canStart
         case .codex: new.harness == "codex" && new.canStart
-        case .codexOff: new.harness == "claude-code" && new.explained == "codex" && new.canStart
+        case .codexOff: new.harness == "claude-code" && new.explained.map(\.id) == ["codex"] && new.canStart
         case .choose: new.harness == nil && !new.shown.noneWorks && !new.canStart
         case .noneWorks: new.shown.noneWorks && new.model == nil
         case .noneWorksOlder: new.shown.noneWorks && !new.shown.showsHarnesses
