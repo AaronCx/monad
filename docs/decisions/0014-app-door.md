@@ -165,7 +165,8 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 | `POST /app/v1/mixed/:id/cancel` | device+signature | Stop one turn, by its prompt's number |
 
 `GET /app/v1/machine` answers `{id, name, platform, version, capabilities, backends}`: the machine id, the name from
-`app.json` or the host name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`,
+`app.json` (`monad device pair --name`) or else what the computer is called (on a Mac the name from its settings, since 2026-12-25;
+elsewhere the host name without `.local`), `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`,
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
 `mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1`,
@@ -1593,8 +1594,9 @@ chunks for the next request and answers that with a 400 of its own, unsigned, wh
 next on that connection; and monadd cannot tell that trailers came. This costs the app nothing as far as is known.
 Measured: `URLSession` on macOS 27.2 names the length of every `httpBody`, over HTTP/1.1 (by the phone's side) and over
 HTTP/2, and the app sends no other body; `ReverseProxy` of Go 1.26 passes such a body on with its length, and only one
-without a length in chunks. Assumed: that an iPhone does the same, and that `tailscale serve` passes a body on as
-`ReverseProxy` does.
+without a length in chunks. Measured on 2026-12-25 with `URLSession` on another Mac, through a real `tailscale serve`
+(1.106.4): the length of a body arrives, the Host is the address in the link, Tailscale's header with the sender's login is
+there, and an answer that says nothing for 110 seconds still comes. Assumed: that an iPhone does the same.
 
 At most eight refusals of one device or pairing wait at a time, because somebody who kept one request can send it on as
 many connections as he likes. A ninth goes out at once, and its connection is cut half a second later, with what is in

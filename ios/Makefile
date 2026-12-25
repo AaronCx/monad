@@ -2,7 +2,7 @@ DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
 export DEVELOPER_DIR
 JOBS ?= 4
 
-.PHONY: generate build release test uitest
+.PHONY: generate build release test uitest realtest
 
 # The engine, on this Mac, without a simulator.
 test:
@@ -24,6 +24,10 @@ uitest: generate
 	udid=$$(scripts/sim.sh "$(SIM)") && xcodebuild test -project Monad.xcodeproj -scheme Monad -destination "id=$$udid" \
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- \
 	  -resultBundlePath build/UITests.xcresult $(UI)
+
+# The same app with a real monadd on this Mac and every agent, on made-up models. Needs Bun and what `bun install` brings.
+realtest:
+	scripts/real-computer.sh $(MAKE) uitest UI="-only-testing:MonadUITests/RealComputerTests"
 
 # As it goes to the store, where nothing of `#if DEBUG` may exist: the keys that tests use, the computer's side of the proof, the
 # computers of the demo, and the way to a monadd of a test on this device. The other name shows that the look is at the right place.

@@ -1,0 +1,315 @@
+import XCTest
+
+/// The app with a real monadd, as on a person's first evening with it: paired by its link, a session with every agent, a yes and a no,
+/// another model, a stop, and a computer that goes and comes back. Behind the agents are model servers that do what the test says. What
+/// counts is the file on that computer.
+///
+/// Needs `ios/scripts/real-computer.sh`, and fails without it: a test that is left out would look like one that holds.
+@MainActor
+final class RealComputerTests: XCTestCase {
+    private let app = XCUIApplication()
+    /// Pairing takes a minute, so the tests of one run share it. The host of the computer that this phone is paired with.
+    private static var paired: String?
+
+    /// Without a port it is found by its address, through Tailscale.
+    private struct Computer: Decodable { let host: String; let appPort: Int? }
+    private struct File: Decodable { let text: String? }
+    private struct Session: Decodable { let id, backend, status: String }
+
+    override func setUp() async throws { continueAfterFailure = false }
+
+    // MARK: The computer
+
+    /// What the person at the computer does, and what the model behind an agent does next (whole-computer.ts, `remoteControl`).
+    @discardableResult private func computer(_ act: String, _ body: [String: String] = [:]) async throws -> Data {
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:47331/\(act)")))
+        (request.httpMethod, request.timeoutInterval) = ("POST", 60)
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "\(act): \(String(decoding: data, as: UTF8.self))")
+        return data
+    }
+
+    private func file(_ name: String) async throws -> String? { try JSONDecoder().decode(File.self, from: await computer("file", ["name": name])).text }
+    private func asked(_ agent: String) async throws -> [String] { try JSONDecoder().decode([String: [String]].self, from: await computer("asked"))[agent] ?? [] }
+    private func sessions() async throws -> [Session] { try JSONDecoder().decode([String: [Session]].self, from: await computer("sessions"))["sessions"] ?? [] }
+
+    private func wait(_ what: String, seconds: TimeInterval = 60, until isSo: () async throws -> Bool) async throws {
+        let end = Date(timeIntervalSinceNow: seconds)
+        repeat {
+            if try await isSo() { return }
+            try await Task.sleep(for: .milliseconds(300))
+        } while Date() < end
+        picture("waiting for \(what)")
+        XCTFail("\(what) did not come")
+    }
+
+    /// The session of this test, which is the newest, neither works nor asks.
+    private func rest() async throws { try await wait("the end of the answer") { try await self.sessions().last?.status == "idle" } }
+
+    // MARK: The phone
+
+    private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+    private func text(_ part: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch }
+
+    private func picture(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        (shot.name, shot.lifetime) = (name, .keepAlways)
+        add(shot)
+    }
+
+    /// What is under the bar below, or fades before it, is out of reach.
+    private func press(_ name: String, above bar: XCUIElement? = nil) { press(app.buttons[name].firstMatch, name, above: bar) }
+    private func press(_ wanted: XCUIElement, _ name: String, above bar: XCUIElement? = nil) {
+        if !wanted.waitForExistence(timeout: 20) { picture("no \(name)") }
+        XCTAssert(wanted.exists, name)
+        var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (bar?.exists == true ? bar!.frame.minY - 22 : app.frame.maxY - 40) }
+        for _ in 0..<12 where !isThere { app.scrollOn() }
+        if !isThere { picture("\(name) is out of reach") }
+        XCTAssert(isThere, "\(name) is out of reach")
+        wanted.tap()
+    }
+
+    /// The app, paired with the computer of this run and with no other.
+    private func begin() async throws {
+        let here = try JSONDecoder().decode(Computer.self, from: await computer("about"))
+        app.launchEnvironment["MONAD_APP_PORT"] = here.appPort.map(String.init)
+        app.launch()
+        if Self.paired != here.host {
+            try await pair(here)
+            Self.paired = here.host
+        }
+        XCTAssert(app.buttons["New session"].firstMatch.waitForExistence(timeout: 30), "no list")
+    }
+
+    private func pair(_ here: Computer) async throws {
+        let add = app.buttons["Add a computer"].firstMatch
+        XCTAssert(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 60), "the app did not start")
+        if !add.exists { removeEveryComputer() }
+        press("Add a computer")
+        struct Link: Decodable { let link: String }
+        let link = try JSONDecoder().decode(Link.self, from: await computer("link")).link
+        press("Paste the link instead")
+        let field = app.alerts.firstMatch.secureTextFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText(link)
+        app.alerts.firstMatch.buttons["Continue"].tap()
+
+        let shown = element("pair.six")
+        if !shown.waitForExistence(timeout: 60) { picture("no digits") }
+        XCTAssert(shown.exists && text(here.host).exists, "no digits, or not of this computer")
+        picture("the six digits")
+        struct Four: Decodable { let done: String }
+        let answer = try await computer("digits", ["digits": shown.label.filter(\.isNumber)])
+        let four = try JSONDecoder().decode(Four.self, from: answer).done
+        let entry = element("pair.four")
+        for _ in 0..<6 where !entry.isHittable { app.scrollOn() }
+        app.write(four, in: entry)
+        let go = app.buttons["Continue"].firstMatch
+        XCTAssert(go.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        go.tap()
+        if !app.buttons["Show the sessions"].firstMatch.waitForExistence(timeout: 60) { picture("not paired") }
+        press("Show the sessions")
+    }
+
+    /// Also what a run that was cut off has left.
+    private func removeEveryComputer() {
+        app.buttons["Settings"].firstMatch.tap()
+        let remove = app.buttons["Remove"].firstMatch
+        XCTAssert(app.buttons["Add a computer"].firstMatch.waitForExistence(timeout: 15))
+        while remove.exists {
+            remove.tap()
+            // The question has a button of the same name, in front.
+            let sure = app.buttons.matching(identifier: "Remove").allElementsBoundByIndex.last { $0.isHittable }
+            XCTAssertNotNil(sure)
+            sure?.tap()
+            _ = text("Its sessions, drafts and unsent messages go").waitForNonExistence(timeout: 20)
+        }
+        press("Close")
+    }
+
+    /// A new session in the folder, with the first model that the computer names, or with `model`. `words` end with a full stop: the
+    /// keyboard changes the last word of others when the field is left.
+    private func start(_ harness: String, model: String? = nil, _ words: String) async throws {
+        app.buttons["New session"].firstMatch.tap()
+        let place = app.buttons["start.place"].firstMatch
+        let field = app.textFields["What should it do?"].waitForExistence(timeout: 15) ? app.textFields["What should it do?"] : app.textViews["What should it do?"]
+        app.write(words, in: field)
+        app.scrollOn()
+        press("Harbour", above: place)
+        press(harness, above: place)
+        XCTAssert(app.buttons[harness].firstMatch.wait(for: \.isSelected, toEqual: true, timeout: 10), "\(harness) is not chosen")
+        if let model { try choose(model, above: place) }
+        picture("\(harness) is chosen")
+        let (next, go) = (app.buttons["Next"].firstMatch, app.buttons["Start"].firstMatch)
+        try await wait("a start with \(harness)") { (next.exists && next.isEnabled) || (go.exists && go.isEnabled) }
+        if next.exists {
+            next.tap()
+            let readOn = app.buttons["Read on"].firstMatch
+            for _ in 0..<20 where !go.exists || !go.isEnabled {
+                if readOn.exists { readOn.tap() }
+                try await Task.sleep(for: .milliseconds(600))
+            }
+            picture("who gets the chat")
+        }
+        go.tap()
+        // Not the button "Changes", as in the demo: a monadd that cannot tell them yet has none.
+        if !app.scrollViews["conversation"].waitForExistence(timeout: 90) { picture("no session with \(harness)") }
+        XCTAssert(app.scrollViews["conversation"].exists, "the session with \(harness) did not open")
+    }
+
+    /// In the sheet, or on the page with all of them.
+    private func choose(_ model: String, above bar: XCUIElement) throws {
+        let all = app.buttons.matching(NSPredicate(format: "label MATCHES 'All [0-9]+ models'")).firstMatch
+        if !app.buttons[model].firstMatch.waitForExistence(timeout: 5) {
+            press(all, "All models", above: bar)
+            app.write(model, in: app.searchFields.firstMatch)
+        }
+        press(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", model)).firstMatch, model)
+        XCTAssert(bar.waitForExistence(timeout: 10), "a tap on \(model) does not go back")
+    }
+
+    /// The buttons of this name in front, where they can be tapped now. A card that is drawn anew has none for a moment, and a question to
+    /// an element that is gone fails the test, so each is asked for a picture of itself, which only throws.
+    private func ready(_ name: String) -> XCUIElement? {
+        app.buttons.matching(identifier: name).allElementsBoundByIndex.first { (try? $0.snapshot())?.isEnabled == true && $0.isHittable }
+    }
+
+    /// The question, on a screen of its own where the conversation has no room for it, as above a keyboard, with all of it read.
+    private func readTheQuestion(about part: String) async throws -> XCUIElement {
+        var yes: XCUIElement?
+        try await wait("a question that can be allowed", seconds: 120) {
+            yes = self.ready("Allow once")
+            if yes == nil { (self.ready("Read on") ?? self.ready("strip"))?.tap() }
+            return yes != nil
+        }
+        picture("the question")
+        XCTAssert(text(part).exists, "the question does not say \(part)")
+        return try XCTUnwrap(yes)
+    }
+
+    private func say(_ words: String) {
+        app.write(words, in: element("Message"))
+        app.buttons["Send"].firstMatch.tap()
+    }
+
+    // MARK: Every agent
+
+    /// Nothing happens before the yes, all of it after it, and nothing after a no.
+    private func checkAgent(_ agent: String, _ harness: String, model: String? = nil) async throws {
+        try await begin()
+        let (first, second) = ("\(agent)-yes.txt", "\(agent)-no.txt")
+        try await computer("next", ["agent": agent, "command": "echo written by \(agent) > \(first)"])
+        try await start(harness, model: model, "Please write a note.")
+        let yes = try await readTheQuestion(about: first)
+        let before = try await file(first)
+        XCTAssertNil(before, "it was done before the yes")
+        yes.tap()
+        try await wait("the file") { try await self.file(first) == "written by \(agent)\n" }
+        try await rest()
+
+        try await computer("next", ["agent": agent, "command": "echo written by \(agent) > \(second)"])
+        say("And another one.")
+        _ = try await readTheQuestion(about: second)
+        let no = try XCTUnwrap(ready("Deny"), "no Deny in reach")
+        no.tap()
+        try await rest()
+        let after = try await file(second)
+        XCTAssertNil(after, "it was done after a no")
+        XCTAssert(text("Denied by you").waitForExistence(timeout: 20), "the conversation does not say who said no")
+        picture("the conversation with \(harness)")
+    }
+
+    func testClaudeCode() async throws { try await checkAgent("claude-acp", "Claude Code") }
+    func testCodex() async throws { try await checkAgent("codex-acp", "Codex") }
+    func testOpencode() async throws { try await checkAgent("opencode-acp", "opencode", model: "Claude Opus 5.6") }
+    func testMonadWithALocalModel() async throws { try await checkAgent("native", "monad", model: "qwen3:8b") }
+
+    // MARK: What goes on in a chat
+
+    /// The model behind the next message is the other one, and the chat goes on.
+    func testAnotherModelInTheChat() async throws {
+        try await begin()
+        try await start("monad", model: "qwen3:8b", "Say hello.")
+        XCTAssert(text("echo: Say hello.").waitForExistence(timeout: 60), "no answer")
+        let first = try await asked("native").last
+        XCTAssertEqual(first, "qwen3:8b")
+        element("chat.model").tap()
+        let other = app.buttons["gemma4:12b"].firstMatch
+        XCTAssert(other.waitForExistence(timeout: 20))
+        // For half a second after something moved no tap on the list counts.
+        for _ in 0..<4 where !other.isSelected {
+            other.tap()
+            _ = other.wait(for: \.isSelected, toEqual: true, timeout: 5)
+        }
+        picture("the other model")
+        XCTAssert(other.isSelected, "the tap did not count")
+        press("Close")
+        say("Say it again.")
+        XCTAssert(text("echo: Say it again.").waitForExistence(timeout: 60), "the chat does not go on")
+        let second = try await asked("native").last
+        XCTAssertEqual(second, "gemma4:12b")
+    }
+
+    /// A command that would run for minutes ends with the answer, and what stands behind it never happens.
+    func testStop() async throws {
+        try await begin()
+        try await computer("next", ["agent": "codex-acp", "command": "echo on > stop-began.txt; sleep 20; echo off > stop-ended.txt"])
+        try await start("Codex", "Take your time.")
+        try await readTheQuestion(about: "stop-began.txt").tap()
+        try await wait("the command") { try await self.file("stop-began.txt") != nil }
+        press("Stop")
+        XCTAssert(text("Stopped").waitForExistence(timeout: 30), "nothing says that it stopped")
+        try await rest()
+        try await Task.sleep(for: .seconds(22))
+        let ended = try await file("stop-ended.txt")
+        XCTAssertNil(ended, "the command went on")
+    }
+
+    // MARK: What gets lost
+
+    /// The app is ended while a question waits, and the question is there again.
+    func testTheAppComesBackToItsQuestion() async throws {
+        try await begin()
+        try await computer("next", ["agent": "claude-acp", "command": "echo later > later.txt"])
+        try await start("Claude Code", "Wait for me.")
+        _ = try await readTheQuestion(about: "later.txt")
+        app.terminate()
+        app.launch()
+        press(app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Wait for me.'")).firstMatch, "the session")
+        try await readTheQuestion(about: "later.txt").tap()
+        try await wait("the file") { try await self.file("later.txt") == "later\n" }
+    }
+
+    /// monadd ends and comes back, as with an update. The app says so and finds it again by itself. What was sent just then may have arrived,
+    /// so it goes out once more only by a tap, and it stands in the log once. Where the app knew already, it stayed in the field.
+    func testTheComputerComesBack() async throws {
+        try await begin()
+        try await start("monad", model: "qwen3:8b", "Say one.")
+        XCTAssert(text("echo: Say one.").waitForExistence(timeout: 60), "no answer")
+        try await rest()
+        try await computer("down")
+        say("Say two.")
+        try await Task.sleep(for: .seconds(5))
+        picture("without the computer")
+        XCTAssert(text("Not connected").exists, "nothing says that the computer is gone")
+        try await computer("up")
+        XCTAssert(text("Not connected").waitForNonExistence(timeout: 120), "the app does not find it again")
+        picture("after it came back")
+        press(app.buttons["Again"].exists ? "Again" : "Send")
+        XCTAssert(text("echo: Say two.").waitForExistence(timeout: 60), "the message did not go out again")
+        try await rest()
+        let messages = try JSONDecoder().decode([String: [String]].self, from: await computer("messages"))["messages"] ?? []
+        XCTAssertEqual(messages.filter { $0.contains("Say two.") }.count, 1, "\(messages)")
+    }
+
+    /// The last one of a run: nothing of the computer stays on this phone.
+    func testZTheComputerIsRemoved() async throws {
+        try await begin()
+        removeEveryComputer()
+        Self.paired = nil
+        XCTAssert(app.staticTexts["Your computer is the one that works"].waitForExistence(timeout: 20), "something is still there")
+        picture("without a computer")
+    }
+}
