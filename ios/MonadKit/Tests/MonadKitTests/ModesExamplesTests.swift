@@ -145,6 +145,21 @@ struct AskingExamples: Decodable {
         #expect(try JSONDecoder().decode(SessionOptions.self, from: JSONEncoder().encode(later)).permissions == nil)
     }
 
+    /// What a message was signed for while it waits. Where the computer does not say it, nobody may take that for a session that asks.
+    @Test func aWaitingMessageSaysWhatItWasSignedFor() throws {
+        let queues = try AskingExamples.read(.skip).requests.map(\.answer).filter { $0["prompts"] != nil }
+        #expect(!queues.isEmpty)
+        for wire in queues {
+            let session = try #require(wire["sessionId"]?.string), rows = try #require(wire["prompts"]?.array)
+            let queue = try WaitingQueue.read(wire, session: session, signatures: true)
+            #expect(queue.prompts.map { $0.permissions?.rawValue } == rows.map { $0["permissions"]?.string } && queue.prompts.contains { $0.permissions == .skip })
+        }
+        let older: JSONValue = [
+            "sessionId": "s", "held": false, "prompts": [["id": "a", "text": "Go", "queuedAt": "2026-12-23T16:15:20.644Z", "deviceId": .null, "signatureRecorded": true]],
+        ]
+        #expect(try WaitingQueue.read(older, session: "s", signatures: true).prompts.map(\.permissions) == [nil])
+    }
+
     @Test(arguments: words) func everyChangeIsRead(word: SessionSummary.Permissions) throws {
         let events = try AskingExamples.read(word).events
         #expect(events.count == (word == .auto ? 16 : 8))

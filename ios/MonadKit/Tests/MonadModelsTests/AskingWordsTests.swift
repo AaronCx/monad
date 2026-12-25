@@ -21,9 +21,18 @@ import Testing
             AskingWords.yours, AskingWords.isPlanning, AskingWords.stillPlans, AskingWords.anHourAfter, AskingWords.asksAgain("at 17:15"), AskingWords.isLate("Studio"),
             AskingWords.asksNow, AskingWords.waits, AskingWords.notSent, AskingWords.didNotCount,
         ]
+    /// Of what waits, and of a no with words.
+    private static let waiting: [String] = {
+        let counted: [String?] = [1, 2].flatMap { [AskingWords.startFirst($0), AskingWords.hold(.asking, $0), AskingWords.hold(.message, $0)] }
+        let others = [
+            AskingWords.takeBackFirst(AskingWords.askMe), AskingWords.startsFirst, AskingWords.takingBack, AskingWords.denyAndSend, AskingWords.wordsGoAlone,
+            AskingWords.noGoesFirst, AskingWords.noDidNotCount, AskingWords.noIsInDoubt, AskingWords.noWords,
+        ]
+        return counted.compactMap(\.self) + others
+    }()
 
     @Test func noneHasAWordOfATerminalOrPromisesTooMuch() {
-        for words in Self.all {
+        for words in Self.all + Self.waiting {
             let parts = words.lowercased().split { !$0.isLetter }
             #expect(["skip", "auto", "yolo", "dangerous", "safe", "sandbox"].allSatisfy { !parts.contains($0) }, "\(words)")
             #expect(!words.contains("\u{2013}") && !words.contains("\u{2014}"), "\(words)")
