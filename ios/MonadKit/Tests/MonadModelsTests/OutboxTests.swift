@@ -100,10 +100,22 @@ extension MachineStore {
         let session: String
         let talk: ConversationModel
 
+        /// What the agent got. A message that waited behind another one begins when that one is over, which can be after all the answers.
         func prompts() async -> [String] {
-            await host.log(of: session).filter { $0.kind == .prompt }.compactMap { $0.payload["prompt"]?.array?.first?["text"]?.string }
+            await rest()
+            return await host.log(of: session).filter { $0.kind == .prompt }.compactMap { $0.payload["prompt"]?.array?.first?["text"]?.string }
         }
-        func ids() async -> [String] { await host.log(of: session).compactMap { $0.payload["_meta"]?["monad.sh/promptId"]?.string } }
+        func ids() async -> [String] {
+            await rest()
+            return await host.log(of: session).compactMap { $0.payload["_meta"]?["monad.sh/promptId"]?.string }
+        }
+        /// Until the agent works on nothing more, on a slow Mac and with many messages too. If it goes on for longer, what is there by then counts.
+        func rest() async {
+            for _ in 0..<10_000 {
+                guard await host.summary(of: session)?.state == .running else { return }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+        }
         @MainActor var states: [ConversationModel.Outgoing.State] { talk.outbox.map(\.state) }
         func end() async {
             await talk.close()
@@ -368,6 +380,8 @@ extension MachineStore {
             await screen.host.openDoor()
             let sending = [try await tap("a\(round)", in: screen), try await tap("b\(round)", in: screen)]
             for one in sending { await one.value }
+            // What the agent has not got when monadd starts again waits once more, and stands there twice.
+            await screen.rest()
         }
         #expect(await screen.prompts() == (0..<10).flatMap { ["a\($0)", "b\($0)"] })
         await screen.end()
@@ -448,6 +462,7 @@ extension MachineStore {
         await screen.host.letGo()
         try await eventually("a new one went out") { await screen.line.count == 3 }
         #expect(screen.states == [.sending, .waiting(isUnsure: false)])
+        try await eventually("it asks") { await !screen.host.open().isEmpty }
         let question = try #require(await screen.host.open().first)
         await screen.host.answerAtTheComputer(question.key, yes: true)
         try await eventually("the next one went out") { await screen.line.count == 4 }
@@ -674,6 +689,8 @@ extension MachineStore {
         await one.value
         #expect(screen.talk.problem == nil && screen.talk.draft == (meanwhile == .takenBack ? "one" : ""))
         if meanwhile == .stopped { #expect(try sent("one", in: screen) == ConversationModel.Outgoing(prompt: old.prompt, state: Self.inDoubt, after: old.after)) }
+        // A stop ends the turn that asks.
+        if meanwhile != .stopped { try await eventually("it asks") { await !screen.host.open().isEmpty } }
         for question in await screen.host.open() { await screen.host.answerAtTheComputer(question.key, yes: true) }
         let all = ["wait", "two"] + (meanwhile == .nothing ? ["one"] : [])
         try await eventually("all of them") { await screen.prompts() == all }
@@ -715,6 +732,7 @@ extension MachineStore {
         }
         for one in sending { await one.value }
         #expect(screen.talk.problem == nil && screen.talk.draft.isEmpty)
+        try await eventually("it asks") { await !screen.host.open().isEmpty }
         let question = try #require(await screen.host.open().first)
         await screen.host.answerAtTheComputer(question.key, yes: true)
         try await eventually("all of them") { await screen.prompts() == ["wait", "three", "two"] }

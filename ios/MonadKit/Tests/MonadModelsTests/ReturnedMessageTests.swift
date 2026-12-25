@@ -330,9 +330,10 @@ extension FakeMachine {
     /// The page of the log is from while it ran, and before it is here the news have brought its start and its refusal.
     @Test func whatTheLogSaidBeforeTheRefusalIsOldForWhatIsTakenBack() async throws {
         let screen = try await openWithOneThatStarts()
+        // Or the phone sees that it left the queue, and reads the log by itself.
+        await screen.line.before("GET queue", times: .max) { throw URLError(.networkConnectionLost) }
         try await letItStart(screen)
         let (host, session) = (screen.host, screen.session)
-        await screen.line.before("GET queue", times: .max) { throw URLError(.networkConnectionLost) }
         await screen.line.after("GET events") {
             try await screen.hear(true)
             try await screen.isShown(["first", "go"])
@@ -1082,6 +1083,8 @@ extension FakeMachine {
         #expect(screen.talk.waitsFor == .choice(refused))
         #expect(try screen.talk.note(for: screen.talk.firstBelow()) == "Queued. The model was not accepted.")
         try await screen.sendFromAir("other")
+        // With another one behind it the first is tried again, and while that goes on it does not stand below the conversation.
+        try await screen.isShown(["refused: model", "refused: model"], ["go: queued"])
         try await says(screen, "2 messages wait here. The model was not accepted. Choose another one, then they can go out.")
         #expect(try screen.talk.note(for: screen.talk.firstBelow()) == "Queued. The model was not accepted. Taking it back can start the others.")
         await screen.host.chooseAtTheComputer(model: "sonnet", in: screen.session)
@@ -1097,6 +1100,7 @@ extension FakeMachine {
         try await screen.isShown(["refused: model"], ["go: queued"])
         try await says(screen, Self.choiceAndMessage)
         try await screen.sendFromAir("other", isSigned: true)
+        try await screen.isShown(["refused: model", "refused: model"], ["go: queued"])
         try await says(screen, "2 messages wait here. The model was not accepted. Choose another one, then send a message. If they were signed, that can start them first.")
         // There taking it back starts nothing.
         #expect(try screen.talk.note(for: screen.talk.firstBelow()) == "Queued. The model was not accepted.")

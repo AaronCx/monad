@@ -472,6 +472,8 @@ import Testing
         case "started and lost":
             await stage.host.endNext(.failed("The agent ended."))
             await air.talk.sendAnew(row)
+            // Until then it has only started.
+            try await stage.ended()
             (words, sent) = (Self.startedAndLost, ["go", "go"])
         case "another":
             await air.send("other")

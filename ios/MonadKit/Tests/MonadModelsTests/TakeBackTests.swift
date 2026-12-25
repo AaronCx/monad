@@ -206,8 +206,10 @@ private actor BadLine: Transport {
     @Test func aMessageThatMayHaveArrivedStaysTheSameOne() async throws {
         let screen = try await open()
         var sent = ""
+        weak var left: ConversationModel?
         do {
             let talk = screen.talk
+            left = talk
             await talk.open()
             await send("first", in: talk)
             await screen.line.lose(.reply)
@@ -227,6 +229,7 @@ private actor BadLine: Transport {
         // The draft is not written with every letter.
         let store = screen.app.machines[0].store
         try await eventually("the draft is kept") { try await store.draft(for: screen.session) == "delete it" }
+        try await eventually("nobody has it open") { left == nil }
         let again = screen.talk
         #expect(again.draft.isEmpty)
         await again.open()
@@ -578,8 +581,10 @@ private actor BadLine: Transport {
     /// nobody looked.
     @Test(arguments: [0, 400], [true, false]) func theSameWordsLaterAreANewMessage(later: Int, isSeen: Bool) async throws {
         let screen = try await open()
+        weak var left: ConversationModel?
         do {
             let talk = screen.talk
+            left = talk
             await talk.open()
             await send("first", in: talk)
             // Or the phone would have no copy to let go of below, and would not be sure of this one either.
@@ -603,6 +608,7 @@ private actor BadLine: Transport {
         for index in 0..<later { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("later \(index)")]]], to: screen.session) }
         let store = screen.app.machines[0].store
         try await eventually("the empty field is kept") { try await store.draft(for: screen.session).isEmpty }
+        try await eventually("nobody has it open") { left == nil }
         // Then the conversation begins with the newest rows.
         try await store.trim(to: 0)
         let again = screen.talk
@@ -633,8 +639,10 @@ private actor BadLine: Transport {
             await talk.close()
             let store = screen.app.machines[0].store
             try await eventually("the empty field is kept") { try await store.draft(for: screen.session).isEmpty }
-            // Nobody has the first one any more, so what is known comes from the store.
+            // Once nobody has the first one any more, what is known comes from the store.
+            weak let left = talk
             talk = screen.app.machines[0].conversation("another")
+            try await eventually("nobody has it open") { left == nil }
             talk = screen.talk
             #expect(talk.takenNotice == nil)
             await talk.open()

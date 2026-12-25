@@ -131,6 +131,8 @@ import Testing
         let screen = try await open(refuses: ["opus"])
         await screen.send("go")
         try await screen.says(Self.refused + "it can go out.")
+        // The news of the queue can come before the message is back below the conversation.
+        try await eventually("it is back") { screen.waiting == ["go: queued"] }
         #expect(try screen.waiting == ["go: queued"] && screen.talk.note(for: screen.talk.firstBelow()) == "Queued. The model was not accepted.")
         _ = try await screen.air.cancel(screen.session)
         try await screen.says(Self.refused + "send a message. That can start it first.")
@@ -206,8 +208,8 @@ import Testing
         await screen.host.set(providers: [])
         await screen.send("go")
         try await screen.says("1 message waits here. Its model did not get it. Choose a model, the same one or another, then it can go out.")
-        // The news of the queue can come before the row that says why.
-        try await eventually("the refusal") { try screen.talk.note(for: screen.talk.firstBelow()) != nil }
+        // The news of the queue can come before the row that says why, and before the message is back below the conversation.
+        try await eventually("the refusal") { screen.talk.outbox.first.flatMap { screen.talk.note(for: $0) } != nil }
         #expect(try screen.talk.note(for: screen.talk.firstBelow()) == "Queued. Its model did not get it.")
         let row = try #require(screen.talk.items.last?.row)
         let note = try #require(screen.talk.note(on: row))
@@ -245,6 +247,7 @@ import Testing
         let screen = try await open(refuses: ["opus"])
         await screen.send("go")
         try await screen.says(Self.refused + "it can go out.")
+        try await eventually("it is back") { screen.waiting == ["go: queued"] }
         await screen.host.hold(queueOf: screen.session, for: .asking)
         try await eventually("the row") { screen.talk.items.last.map { screen.talk.canTakeBack($0.id) } == true }
         let row = try #require(screen.talk.items.last).id
@@ -256,6 +259,7 @@ import Testing
     @Test func whatIsBeingSentHasNoButtonYet() async throws {
         let screen = try await open(), answer = Gate()
         await screen.send("first")
+        try await eventually("the question") { await !screen.host.open().isEmpty }
         await screen.line.after("POST prompt") { await answer.wait() }
         async let sent: Void = screen.send("go")
         try await eventually("there, and the answer is on its way") { await answer.isWaitedFor }
@@ -278,6 +282,7 @@ import Testing
         }
         await say(600)
         await screen.send("first")
+        try await eventually("the question") { await !screen.host.open().isEmpty }
         await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
         await screen.send("go")
         await screen.host.hold(queueOf: screen.session, for: .asking)
@@ -301,6 +306,7 @@ import Testing
     @Test func whatTheComputerGivesBackLaterMayRunNoMore() async throws {
         let screen = try await open()
         await screen.send("first")
+        try await eventually("the question") { await !screen.host.open().isEmpty }
         await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
         await screen.send("go")
         let old = try #require(screen.talk.outbox.last).id
@@ -326,6 +332,7 @@ import Testing
     @Test(.timeLimit(.minutes(1)), arguments: SecondTry.allCases) func whatWasTakenBackTwiceIsThereOnce(second: SecondTry) async throws {
         let screen = try await open(), gate = Gate()
         await screen.send("first")
+        try await eventually("the question") { await !screen.host.open().isEmpty }
         await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
         await screen.send("go")
         let old = try #require(screen.talk.outbox.last).id

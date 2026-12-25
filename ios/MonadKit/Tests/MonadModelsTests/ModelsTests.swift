@@ -372,8 +372,10 @@ import Testing
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("a")
         let app = try await app(with: studio)
+        weak var left: ConversationModel?
         do {
             let talk = app.machines[0].conversation(session)
+            left = talk
             await talk.open()
             try await eventually("live") { talk.link == .live }
             await studio.set(isReachable: false)
@@ -383,7 +385,7 @@ import Testing
             #expect(why.hasPrefix("Not sure whether it arrived."))
             await talk.close()
         }
-        try await Task.sleep(for: .milliseconds(30))
+        try await eventually("nobody has it open") { left == nil }
         let again = app.machines[0].conversation(session)
         await again.open()
         #expect(again.outbox.map(\.prompt.text) == ["important"])
