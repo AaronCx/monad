@@ -135,7 +135,7 @@ enum Gallery {
             },
         ]
         let steps = PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) } + FolderPicture.allCases.flatMap { pictures(of: $0) }
-        let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots)
+        let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots) + OpencodePicture.allCases.flatMap(\.shots)
         return (screens + notices + models + messages + steps + pages).sorted { $0.name < $1.name }
     }
 
@@ -146,8 +146,6 @@ enum Gallery {
         // As much as the phone shows at once, and the whole page.
         case .large: [shot("", folded, .accessibility3), shot("-whole", tall(2600), .accessibility3)]
         case .providers: [shot("", tall(1700))]
-        // Of large letters the foot is what counts: "Next" stands there where the sentence has no room.
-        case .opencode, .opencodeChosen, .opencodeChanged: [shot("", tall(1180)), shot("-folded", folded), shot("-unfolded", unfolded), shot("-large", folded, .accessibility3)]
         case .codex, .codexOff, .choose: [shot("", tall(1180)), shot("-folded", folded), shot("-large", tall(2600), .accessibility3)]
         default: [shot("", tall(1180))]
         }
@@ -328,7 +326,7 @@ enum Gallery {
                 let isWide = shot.size.width > 600
                 let stage = try await shot.stage()
                 // A window beside the app's own is not told that the app is in front.
-                let host = UIHostingController(rootView: stage.view.environment(\.scenePhase, .active))
+                let host = UIHostingController(rootView: stage.view.environment(\.scenePhase, .active).environment(\.isPicture, true))
                 let window = UIWindow(windowScene: scene)
                 window.frame = CGRect(origin: .zero, size: shot.size)
                 window.overrideUserInterfaceStyle = style
