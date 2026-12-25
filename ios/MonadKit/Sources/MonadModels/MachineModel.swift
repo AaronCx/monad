@@ -800,10 +800,14 @@ public final class MachineModel: Identifiable {
         notAsked.removeAll { $0.session == session && messages?.contains($0.message) != false }
     }
 
-    /// The question is as it was on screen, as far as this phone knows, also when its computer is out of reach.
-    private func isOpen(_ item: QuestionItem) -> Bool {
-        !ended && item.machineId == id && item.machine == name && questions.contains { $0.key == item.question.key && identity($0) == item.id }
+    /// The question as it was on screen, as far as this phone knows, also when its computer is out of reach. Its number can be a newer one: whoever
+    /// writes words for a no takes a while, and any session that is made to ask makes the numbers of all void.
+    private func open(_ item: QuestionItem) -> Question? {
+        guard !ended, item.machineId == id, item.machine == name else { return nil }
+        return questions.first { $0.key == item.question.key && identity($0) == item.id }
     }
+
+    private func isOpen(_ item: QuestionItem) -> Bool { open(item) != nil }
 
     private func pending(_ item: QuestionItem) -> Bool { reach.isHopeful && isOpen(item) }
 
@@ -883,7 +887,7 @@ public final class MachineModel: Identifiable {
             answerNotice = unsent("\(item.session): \(AskingWords.noWords)")
             return answerNotice
         }
-        guard isOpen(item) else {
+        guard let question = open(item) else {
             answerNotice = end ?? unsent("\(item.session): this question changed or does not wait any more on \(name). Check the current question.")
             return nil
         }
@@ -902,7 +906,7 @@ public final class MachineModel: Identifiable {
         var isSent = false
         do {
             let receipt = try await client.answer(
-                item.question, with: choice, note: note, machine: name, ifPending: { [weak self] in self?.pending(item) == true },
+                question, with: choice, note: note, machine: name, ifPending: { [weak self] in self?.pending(item) == true },
                 onSending: { [weak self] in
                     isSent = $0
                     // Not when the receipt is here: the next question can come before it. A second yes to the same can be refused, and its card is

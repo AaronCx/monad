@@ -132,21 +132,22 @@ import Testing
         ["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"],
     ]
 
-    /// The number of the question was too old, so the computer turned the answer away. The next answer needs a new one, and that comes only
+    /// The first answer was not confirmed, and took the number of the question all the same. The next one needs a new number, and that comes only
     /// with a new list of the questions, which is asked for in vain.
     @Test(arguments: noNumber) func anAnswerThatGotNoNewNumberWasNotSent(reply: [Between.Reply]) async throws {
-        let studio = FakeMachine(name: "Studio")
-        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let studio = FakeMachine(name: "Studio"), finger = Finger()
+        let (app, machine, between) = try await appWithSomethingBetween(studio) { AskingKey(key: try SoftwareKey(rawRepresentation: $0), finger: finger) }
         await studio.ask(["title": "x", "folder": "/w", "choices": Self.choices], in: studio.tell("Tidy up"))
         try await eventually("a question") { app.questions.count == 1 }
         let item = app.questions[0]
         let path = "POST /sessions/\(item.question.sessionId)/permissions/\(item.question.key)"
-        await between.next(path, .computer(401, Between.refusal("nonce_refused")))
+        finger.isAway = true
         _ = await machine.answer(item, yes: false, note: "use the other folder")
+        finger.isAway = false
         let lists = await between.count("GET /permissions")
         await between.next("GET /permissions", reply)
         _ = await machine.answer(item, yes: false, note: "use the other folder")
-        #expect(await between.count(path) == 1)
+        #expect(await between.count(path) == 0)
         #expect(await between.count("GET /permissions") == lists + reply.count)
         #expect(await between.count("POST /challenge") == 0)
         #expect(app.notice?.hasSuffix("Your note was not sent.") == true && app.notice?.contains("Not sure") == false, "\(app.notice ?? "")")

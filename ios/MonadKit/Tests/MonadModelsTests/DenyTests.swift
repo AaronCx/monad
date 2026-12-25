@@ -114,6 +114,19 @@ import Testing
         await room.end()
     }
 
+    /// To write them takes a while, and meanwhile some session can have been made to ask: the card is the same then, and has another number.
+    @Test(arguments: [Word.ask, .auto]) func whileTheyAreWrittenTheCardCanGetAnotherNumber(word: Word) async throws {
+        let (room, item) = try await room(word), another = await room.host.tell("Another one")
+        await room.host.choose(.skip, in: another, by: room.pocket)
+        try await eventually("chosen") { room.machine.asking(in: another)?.word == .skip }
+        room.machine.askAgain(another)
+        try await eventually("a new number") { room.talk.questions.first.map { $0.question.nonce != item.question.nonce } == true }
+        await room.talk.deny(item, sending: Self.words)
+        try await eventually("both") { await log(room) == ["answered", word == .ask ? "words of a no" : "a message"] }
+        #expect(room.asked.reasons.count == (word == .ask ? 1 : 2) && room.app.notice == nil)
+        await room.end()
+    }
+
     // MARK: It changes between the two
 
     /// The person agreed to their words for what stood there at the tap.
