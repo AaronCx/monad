@@ -296,8 +296,7 @@ import Testing
         await talk.stop()
         #expect(talk.problem == "The computer says internal.")
         await talk.networkChanged()
-        try await eventually("its row") { talk.link == .live && talk.items.count == 4 }
-        #expect(talk.problem == Self.failed)
+        try await eventually("its row, and what is so now") { talk.link == .live && talk.items.count == 4 && talk.problem == Self.failed }
         #expect(await screen.stops() == 1)
         await gate.open()
         await sending.value

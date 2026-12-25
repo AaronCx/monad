@@ -274,6 +274,8 @@ actor Between: Transport {
         let talk = machine.conversation(session)
         await talk.open()
         try await eventually("the original conversation loads from the computer") { talk.link == .live && talk.items.count == 2 }
+        // The last thing that it asks for, or that could be counted below.
+        try await eventually("what it can run on was asked for") { await studio.requests.contains { $0.hasSuffix("/options") } }
         await talk.close()
         await app.becomeInactive()
 
