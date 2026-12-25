@@ -39,8 +39,14 @@ public final class Lock {
 
     public static func asks(_ change: Int) { asking += change }
 
-    /// The app is still there but not in front: the first picture of the app switcher is taken from this.
-    public func stepsBack() { if Self.asking == 0, !isAsking { isCovered = true } }
+    /// The app is still there but not in front: the first picture of the app switcher is taken from this. On its way to the front it is this too,
+    /// and a keyboard that is still up has to go before anybody sees it.
+    public func stepsBack() {
+        lockAfterLong()
+        if Self.asking == 0, !isAsking { isCovered = true }
+    }
+
+    private func lockAfterLong() { if let leftAt, now() - leftAt > Self.grace, isOn != false { isLocked = true } }
 
     public func left() {
         isCovered = true
@@ -48,13 +54,21 @@ public final class Lock {
         shallAsk = true
     }
 
-    public func came() async {
-        if let leftAt, now() - leftAt > Self.grace, isOn != false { isLocked = true }
+    /// The app is in front again. At once, and only the question after it may wait: the person can leave again before that comes to its turn, and
+    /// would leave the app without its cover, and without the time that they left.
+    public func isBack() {
+        // Before the cover goes, or who never wanted the question sees its button for a moment.
+        read()
+        lockAfterLong()
         (isCovered, leftAt) = (false, nil)
-        await ask()
     }
 
-    /// The Keychain can be read again. That can come after the app is on screen.
+    func came() async {
+        isBack()
+        await phoneUnlocked()
+    }
+
+    /// Asks who it is, if the app is in front. Also when the Keychain can be read again, which can come after that.
     public func phoneUnlocked() async { if !isCovered { await ask() } }
 
     /// While the setting cannot be read nobody is asked: most never wanted the question. The button is there meanwhile.

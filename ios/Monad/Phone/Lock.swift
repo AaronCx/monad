@@ -31,10 +31,35 @@ private struct LockCover: View {
     }
 }
 
+/// Around the whole app: the cover of its lock, and what the lock has to know of the app.
+struct Locked: ViewModifier {
+    var lock: Lock
+    var phase: ScenePhase
+
+    func body(content: Content) -> some View {
+        let isUp = lock.isLocked || lock.isCovered
+        content
+            .environment(\.isUnderSomething, isUp)
+            .environment(\.phoneCovered, isUp)
+            .background { CoverWindow(lock: lock, isUp: isUp, isLocked: lock.isLocked) }
+            .onChange(of: phase, initial: true) { _, now in
+                switch now {
+                case .active:
+                    lock.isBack()
+                    Task { await lock.phoneUnlocked() }
+                case .background: lock.left()
+                case .inactive: lock.stepsBack()
+                default: break
+                }
+            }
+    }
+}
+
 /// Holds the cover in a window of its own: above every sheet, and what is under it stays as it was.
 struct CoverWindow: UIViewRepresentable {
     var lock: Lock
     var isUp: Bool
+    var isLocked: Bool
 
     final class Anchor: UIView {
         var cover: UIWindow?
@@ -60,7 +85,11 @@ struct CoverWindow: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: Anchor, context _: Context) { view.cover?.isHidden = !isUp }
+    func updateUIView(_ view: Anchor, context _: Context) {
+        view.cover?.isHidden = !isUp
+        // The keyboard is above every window of the app. It would show words of what is being written, and write on.
+        if isLocked { view.window?.endEditing(true) }
+    }
 
     static func dismantleUIView(_ view: Anchor, coordinator _: ()) { view.cover = nil }
 }

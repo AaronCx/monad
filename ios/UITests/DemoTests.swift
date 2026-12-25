@@ -259,6 +259,27 @@ final class DemoTests: XCTestCase {
         checkTheEnd("Answer 400.", isAbove: question, within: 110, "the keyboard came")
     }
 
+    /// The keyboard is above the cover of the lock. It would show words of what is being written there, and write on for whoever holds the phone now.
+    func testTheLockTakesTheKeyboardAway() {
+        start(["-asksWho", "YES"])
+        open("Names for a sourdough starter")
+        XCTAssert(composer.waitForExistence(timeout: 10))
+        app.write("Only for me", in: composer)
+        app.leaveDemo()
+        // Whoever is back within a minute is not asked, and can write on.
+        app.activate()
+        XCTAssert(app.wait(for: .runningForeground, timeout: 10) && composer.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertFalse(app.buttons["Unlock"].exists, "the lock came too early")
+        app.write(".", in: composer)
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard, so this shows nothing")
+        app.leaveDemo()
+        Thread.sleep(forTimeInterval: 62)
+        app.activate()
+        XCTAssert(app.buttons["Unlock"].waitForExistence(timeout: 20), "the app did not lock itself")
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard is above the lock")
+        XCTAssertFalse(composer.exists && composer.isHittable, "the conversation is open under the lock")
+    }
+
     func testAMessageAndItsAnswer() {
         start()
         open("Names for a sourdough starter")

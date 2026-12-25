@@ -78,6 +78,56 @@ private final class Settings: UserDefaults, @unchecked Sendable {
         #expect(lock.isLocked == asks && holder.asked == (asks ? 2 : 1))
     }
 
+    /// Each time counts for itself.
+    @Test func severalShortLooksElsewhereAreNoLongOne() async {
+        holder.isOwner = true
+        #expect(start().set(true) == nil)
+        let lock = start()
+        await lock.came()
+        for _ in 0..<3 {
+            lock.left()
+            time.now += .seconds(40)
+            await lock.came()
+        }
+        #expect(!lock.isLocked && holder.asked == 1)
+    }
+
+    /// The question about it can come late, when the app is busy. By then the person can be gone again.
+    @Test func whoeverLeavesAgainAtOnceLeavesItCovered() async {
+        holder.isOwner = true
+        #expect(start().set(true) == nil)
+        let lock = start()
+        await lock.came()
+        lock.left()
+        time.now += .seconds(5)
+        lock.isBack()
+        let asking = Task { await lock.phoneUnlocked() }
+        lock.stepsBack()
+        lock.left()
+        await asking.value
+        #expect(lock.isCovered)
+        holder.isOwner = false
+        time.now += .seconds(3600)
+        await lock.came()
+        #expect(lock.isLocked && holder.asked == 2)
+    }
+
+    /// On its way to the front the app is there before it is active.
+    @Test func whoeverComesLateFindsItLockedFromTheFirstMoment() async {
+        holder.isOwner = true
+        #expect(start().set(true) == nil)
+        let lock = start()
+        await lock.came()
+        lock.stepsBack()
+        #expect(!lock.isLocked)
+        lock.left()
+        time.now += .seconds(61)
+        lock.stepsBack()
+        #expect(lock.isLocked && lock.isCovered && holder.asked == 1)
+        await lock.came()
+        #expect(!lock.isLocked && !lock.isCovered && holder.asked == 2)
+    }
+
     /// Who said no has a button. Otherwise the question would come again and again, because it puts the app aside itself.
     @Test func itAsksByItselfOnceEachTimeTheAppComes() async {
         #expect(start().set(true) == nil)
@@ -129,6 +179,9 @@ private final class Settings: UserDefaults, @unchecked Sendable {
         secrets.set(isLocked: false)
         await lock.phoneUnlocked()
         #expect(lock.isLocked && lock.isCovered && holder.asked == 0)
+        // Nobody who never wanted it sees the button for a moment.
+        lock.isBack()
+        #expect(lock.isLocked == isOn)
         await lock.came()
         #expect(lock.isLocked == isOn && !lock.isCovered && holder.asked == (isOn ? 1 : 0))
     }
@@ -143,6 +196,20 @@ private final class Settings: UserDefaults, @unchecked Sendable {
         holder.isOwner = true
         await lock.unlock()
         #expect(!lock.isLocked && holder.asked == 2)
+    }
+
+    /// And whoever comes later finds it locked, also while it cannot be read.
+    @Test func whatCannotBeReadLocksAgainAfterAMinute() async {
+        holder.isOwner = true
+        secrets.set(isLocked: true)
+        let lock = start()
+        await lock.came()
+        await lock.unlock()
+        #expect(!lock.isLocked)
+        lock.left()
+        time.now += .seconds(61)
+        await lock.came()
+        #expect(lock.isLocked)
     }
 
     /// It was in the settings of the app. It counts until the Keychain has it, and once it has, the old one says nothing any more.
