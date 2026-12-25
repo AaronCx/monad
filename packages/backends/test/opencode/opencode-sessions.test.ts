@@ -3,6 +3,8 @@ import { Database } from "bun:sqlite";
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RequestError } from "@agentclientprotocol/sdk";
+import { AcpClientBackend } from "../../src/acp-client.ts";
 import { signOutOpencode } from "../../src/index.ts";
 import { THIS_KIND, within } from "../fixtures/codex.ts";
 import { forever, shell, tool } from "../fixtures/fake-chat.ts";
@@ -393,6 +395,24 @@ describe.skipIf(NOT_HERE)("opencode ends by itself", () => {
     const next = await chat.turn(["hello"], "no", "three");
     expect([next.ended, next.asked, bench.model.requests.length]).toEqual(["end_turn", [], requests + 1]);
     expect([bench.read("work/repo/made"), next.requests[0]?.text.includes('"one"')]).toEqual([undefined, true]);
+  }, LIMIT);
+
+  test("its server first, and the other process can still say so: that is the same end, and the next message goes on", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    await chat.turn(["hello"], "no", "one");
+    // The real one says it in the 20 milliseconds before it ends too, and that is seen in one of thirteen tries.
+    const prompt = spyOn(AcpClientBackend.prototype, "prompt").mockImplementationOnce(async (_params, beforeSend) => {
+      beforeSend();
+      throw new RequestError(-32603, "OpenCode server is unavailable", { errorName: "ServerUnavailable" });
+    });
+    try {
+      expect((await chat.turn([], "no", "two")).ended).toBe(ENDED);
+    } finally {
+      prompt.mockRestore();
+    }
+    const next = await chat.turn(["hello"], "no", "three");
+    expect([next.ended, next.requests[0]?.text.includes('"one"')]).toEqual(["end_turn", true]);
   }, LIMIT);
 
   test("in a command that got a yes: the command ends with it", async () => {

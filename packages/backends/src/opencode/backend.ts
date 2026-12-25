@@ -45,6 +45,8 @@ const NOT_THERE = -32602;
 const LIMIT_REACHED = -32003;
 /** opencode's name for the error that nobody is there for the model of the chat. */
 const NO_ROUTE = "provider.no-route";
+/** Its name for the error that its own server is gone. The process that says so ends too, a moment later. */
+const NO_SERVER = "ServerUnavailable";
 
 const notTaken = (provider: string): string => `${nameOf(provider)} did not take the key or the sign-in that is on the computer. Run there: monad harness login opencode`;
 const signedOut = (provider: string): string =>
@@ -430,7 +432,8 @@ class OpencodeBackend implements SessionBackend {
   /** Why an answer failed, for the log and for whoever sent the message. One that opencode never had waits, and the engine keeps it for that. */
   private failed(error: unknown, isSent: boolean): unknown {
     const code = codeOf(error);
-    const isGone = this.isOver || (code === undefined && !(error instanceof SessionOptionError));
+    const data = ((error as RequestError | undefined)?.data ?? {}) as { errorName?: unknown };
+    const isGone = this.isOver || (code === undefined && !(error instanceof SessionOptionError)) || data.errorName === NO_SERVER;
     if (!isGone && !isSent) {
       return error;
     }
@@ -442,7 +445,6 @@ class OpencodeBackend implements SessionBackend {
       console.error(`monadd: opencode ended in the middle of an answer: ${this.last ?? messageOf(error)}`);
       return saying(error instanceof MessageTooLargeError ? TOO_LARGE : ENDED);
     }
-    const data = ((error as RequestError).data ?? {}) as { errorName?: unknown };
     if (code === NOT_SIGNED_IN || data.errorName === NO_ROUTE) {
       // The next message gets an opencode with the sign-in of then.
       this.end();
