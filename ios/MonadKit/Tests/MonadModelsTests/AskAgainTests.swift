@@ -202,6 +202,22 @@ import Testing
         await room.end()
     }
 
+    /// After hours in the back all of that can take long, and who comes back wants to see this first.
+    @Test func inFrontAgainItDoesNotWaitForTheList() async throws {
+        let room = try await AskingRoom(isPatient: true)
+        try await room.choose(.skip)
+        await room.host.refuse(Self.route, 500, "oops")
+        room.talk.askAgain()
+        try await room.says("not yet") { $0.notYet == Self.notYet }
+        await room.app.becomeInactive()
+        await room.host.hold("/sessions")
+        await room.app.becomeActive()
+        try await eventually("the next try") { await room.tries == 2 }
+        await room.host.letGo()
+        try await room.asks()
+        await room.end()
+    }
+
     /// While the app is in front, whoever tapped is there.
     @Test func inFrontItIsNeverOld() async throws {
         let room = try await AskingRoom(isPatient: true)
@@ -229,6 +245,26 @@ import Testing
         await room.host.choose(.skip, in: another, by: room.pocket)
         try await eventually("the next news") { room.machine.asking(in: another)?.word == .skip }
         #expect(room.word == .ask && room.talk.askingLine == nil)
+        await room.end()
+    }
+
+    /// The list was written before somebody chose, and comes after the tap. That the session asks in it is older than the tap.
+    @Test func aListOfBeforeEndsNoWish() async throws {
+        let room = try await AskingRoom(isPatient: true)
+        // The log would know better.
+        await room.host.withhold("event")
+        await room.host.hold("/sessions")
+        async let reading: Void = room.machine.refresh()
+        try await eventually("the list is on its way") { await room.host.isHolding }
+        try await room.choose(.auto)
+        await room.host.refuse(Self.route, 500, "oops")
+        room.talk.askAgain()
+        try await room.says("not yet") { $0.notYet == Self.notYet }
+        await room.host.letGo()
+        await reading
+        try await eventually("it asks") { await room.host.summary(of: room.session)?.permissions == .ask }
+        #expect(await room.tries == 2)
+        try await room.asks()
         await room.end()
     }
 
@@ -337,6 +373,71 @@ import Testing
         let card = try #require(room.machine.questions.first)
         #expect(await other.machines[0].mark(session, archived: true) == nil)
         try await eventually("a new number") { room.machine.questions.first.map { $0.nonce != card.nonce } == true }
+        await other.end()
+        await room.end()
+    }
+
+    /// The first try did it, and nobody hears of that before the second one is on its way. That one takes the numbers once more.
+    @Test func afterOneTryTooManyTheCardIsAnsweredAtTheFirstTryToo() async throws {
+        let room = try await AskingRoom(), second = Gate()
+        try await room.choose(.skip)
+        try await room.askBetweenTwoAnswers()
+        await room.host.withhold("session", "event")
+        await room.host.refuse(Self.route, 500, "oops", ran: true)
+        await room.line.before("POST ask-again") {}
+        await room.line.before("POST ask-again") { await second.wait() }
+        room.talk.askAgain()
+        try await eventually("the second one") { await second.isWaitedFor }
+        let first = room.machine.questions.first?.nonce
+        await room.host.withhold()
+        try await room.asks()
+        try await eventually("a new number") { room.machine.questions.first.map { $0.nonce != first } == true }
+        let nonce = room.machine.questions.first?.nonce
+        await second.open()
+        try await eventually("another number") { room.machine.questions.first.map { $0.nonce != nonce } == true }
+        #expect(await room.tries == 2)
+        #expect(await room.machine.answer(try #require(room.talk.questions.first), yes: true) == nil)
+        #expect(room.asked.reasons.count == 1 && room.machine.notice == nil)
+        await room.end()
+    }
+
+    /// The list of the questions is read after that of the sessions, so what it brings is new enough.
+    @Test func whatIsReadAnewIsReadOnce() async throws {
+        let room = try await AskingRoom(), read = "GET /permissions"
+        try await room.choose(.skip)
+        try await room.askBetweenTwoAnswers()
+        // Its log can be faster than the list, and then the numbers have to be read.
+        await room.talk.close()
+        await room.app.becomeInactive()
+        await room.host.end(room.session, for: .person)
+        let before = await room.count(read)
+        await room.app.becomeActive()
+        try await room.asks()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await room.count(read) == before + 1)
+        await room.end()
+    }
+
+    /// One of a later page is on no list of this phone, and what the computer says of it when it is asked is all there is.
+    @Test func ofOneThatIsNotListedTheComputerIsAsked() async throws {
+        let room = try await AskingRoom(others: 55)
+        await room.host.ask(AskingRoom.card, in: try #require(room.machine.sessions.first).id)
+        await room.host.set(permissions: .skip, of: room.session)
+        let other = try await app(with: room.host), machine = other.machines[0], talk = machine.conversation(room.session)
+        #expect(machine.asking(in: room.session) == nil)
+        await talk.open()
+        try await eventually("found") { machine.asking(in: room.session) == Asking(word: .skip, isSure: true) }
+        #expect(!machine.sessions.contains { $0.id == room.session })
+        await room.host.refuse(Self.route, 500, "oops", times: 100_000)
+        talk.askAgain()
+        try await eventually("not yet") { talk.askingLine?.notYet == Self.notYet }
+        await room.host.withhold("session", "event")
+        await room.host.end(room.session, for: .person)
+        let nonce = try #require(machine.questions.first).nonce
+        await machine.find(room.session, again: true)
+        #expect(machine.asking(in: room.session) == Asking(word: .ask, isSure: true) && machine.wishes.isEmpty)
+        try await eventually("a new number") { machine.questions.first.map { $0.nonce != nonce } == true }
+        await talk.close()
         await other.end()
         await room.end()
     }
