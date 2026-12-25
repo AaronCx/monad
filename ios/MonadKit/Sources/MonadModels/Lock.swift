@@ -29,10 +29,10 @@ public final class Lock {
     private static var asking = 0
     private let environment: AppEnvironment
     private let former: UserDefaults
+    private let now: () -> ContinuousClock.Instant
 
-    init(_ environment: AppEnvironment, former: UserDefaults = .standard) {
-        self.environment = environment
-        self.former = former
+    init(_ environment: AppEnvironment, former: UserDefaults = .standard, now: @escaping () -> ContinuousClock.Instant = { .now }) {
+        (self.environment, self.former, self.now) = (environment, former, now)
         read()
         isCovered = isOn != false
     }
@@ -44,12 +44,12 @@ public final class Lock {
 
     public func left() {
         isCovered = true
-        leftAt = leftAt ?? .now
+        leftAt = leftAt ?? now()
         shallAsk = true
     }
 
     public func came() async {
-        if let leftAt, .now - leftAt > Self.grace, isOn != false { isLocked = true }
+        if let leftAt, now() - leftAt > Self.grace, isOn != false { isLocked = true }
         (isCovered, leftAt) = (false, nil)
         await ask()
     }

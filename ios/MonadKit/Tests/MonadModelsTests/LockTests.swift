@@ -15,6 +15,8 @@ import Testing
     }
 }
 
+@MainActor private final class Time { var now = ContinuousClock.now }
+
 /// What an app has outside the Keychain, in memory. iOS deletes it with the app.
 private final class Settings: UserDefaults, @unchecked Sendable {
     var on: Set<String> = []
@@ -26,11 +28,65 @@ private final class Settings: UserDefaults, @unchecked Sendable {
     private let secrets = FakeSecrets()
     private let holder = Holder()
 
+    private let time = Time()
+
     /// The app starts. Without `settings` it was just installed.
     private func start(_ settings: Settings = Settings()) -> Lock {
         var phone = environment([], secrets: secrets)
         phone.mayOpen = { [holder] in await holder.answer() }
-        return Lock(phone, former: settings)
+        return Lock(phone, former: settings) { [time] in time.now }
+    }
+
+    /// The picture of the app switcher is taken when the app steps back, and what stands there is private.
+    @Test func whatIsOpenIsCoveredBeforeItsPictureIsTaken() async {
+        for leaves in [false, true] {
+            let lock = start()
+            await lock.came()
+            #expect(!lock.isCovered)
+            if leaves { lock.left() } else { lock.stepsBack() }
+            #expect(lock.isCovered)
+            await lock.came()
+            #expect(!lock.isCovered)
+        }
+    }
+
+    /// A question of the phone itself, for a finger or the camera, puts the app aside too. What it is about has to stay in sight.
+    @Test func nothingIsCoveredWhileThePhoneAsks() async {
+        let lock = start()
+        await lock.came()
+        Lock.asks(1)
+        lock.stepsBack()
+        #expect(!lock.isCovered)
+        Lock.asks(-1)
+        lock.stepsBack()
+        #expect(lock.isCovered)
+    }
+
+    /// Whoever looks at something else for a moment is not asked again. The time counts from when they left, however often iOS says it.
+    @Test(arguments: [(59, false), (61, true)]) func afterAMinuteItAsksAgain(seconds: Int, asks: Bool) async {
+        holder.isOwner = true
+        #expect(start().set(true) == nil)
+        let lock = start()
+        await lock.came()
+        #expect(!lock.isLocked && holder.asked == 1)
+        holder.isOwner = false
+        lock.left()
+        time.now += .seconds(30)
+        lock.left()
+        time.now += .seconds(seconds - 30)
+        await lock.came()
+        #expect(lock.isLocked == asks && holder.asked == (asks ? 2 : 1))
+    }
+
+    /// Who said no has a button. Otherwise the question would come again and again, because it puts the app aside itself.
+    @Test func itAsksByItselfOnceEachTimeTheAppComes() async {
+        #expect(start().set(true) == nil)
+        let lock = start()
+        for _ in 0..<3 { await lock.came() }
+        #expect(lock.isLocked && holder.asked == 1)
+        lock.left()
+        await lock.came()
+        #expect(lock.isLocked && holder.asked == 2)
     }
 
     /// iOS keeps the Keychain when an app is deleted, so the pairing is there after a new install. What stands in front of it has to be too.
