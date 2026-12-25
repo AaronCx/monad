@@ -193,4 +193,12 @@ struct CodexExamples: Decodable {
         // Neither the piece nor the end says what it belongs to.
         #expect(recorded.suffix(2).map { build([$0]).first?.call?.kind } == [.execute, .execute])
     }
+
+    /// With opencode. It never ran, and its end says that in the place where others have what they printed.
+    @Test func aCommandThatGotANo() throws {
+        struct Recorded: Decodable { var no: [LogEvent] }
+        let call = try #require(build(try JSONDecoder().decode(Recorded.self, from: fixture("opencode-examples")).no).first?.call)
+        #expect(call.command == "touch never.txt" && call.kind == .execute && call.status == .failed && !call.isContinued)
+        #expect(call.permissions.map(\.outcome) == [.denied] && call.output == "The user declined this tool call" && call.isPieces == nil)
+    }
 }
