@@ -5,7 +5,9 @@ import Observation
 /// What a new session will be.
 @Observable @MainActor
 public final class NewSessionModel {
-    public var text = ""
+    public var text = "" {
+        didSet { if text != oldValue { forget(.command) } }
+    }
     private var selectedMachine: MachineModel?
     public var machine: MachineModel? {
         get { selectedMachine }
@@ -78,7 +80,7 @@ public final class NewSessionModel {
             guard model?.id != oldValue?.id else { return }
             // It says who gets a chat on the other one.
             page = nil
-            forget(.choice, .agent, .start)
+            forget(.choice, .agent, .command, .start)
             let before = harness(of: oldValue)
             lastHarness = model.flatMap { shown.harness(of: $0.backend)?.id }
             // It stays only where the new one has it too, and never for another harness.
@@ -119,7 +121,7 @@ public final class NewSessionModel {
     @ObservationIgnored private var isSeen = false
     /// It changes files by itself, always in a copy. Only for a registered folder, like the next one: elsewhere neither counts.
     public var isFix = false {
-        didSet { if isFix != oldValue { forget(.agent, .start) } }
+        didSet { if isFix != oldValue { forget(.agent, .command, .start) } }
     }
     public var inItsOwnCopy = true {
         didSet { if inItsOwnCopy != oldValue { forget(.start) } }
@@ -128,9 +130,9 @@ public final class NewSessionModel {
 
     /// What came of the last try to start.
     private struct Outcome {
-        /// `agent`: only what runs it, or how, does not take this start, and the list of the computer says nothing of it. `start`: the same, or it is for
-        /// the folder. Only the words of the computer say which.
-        enum About { case choice, agent, start, place }
+        /// `agent`: only what runs it, or how, does not take this start, and the list of the computer says nothing of it. `command`: the same, or it is
+        /// what the text begins with. `start`: the same, or it is for the folder. Only the words of the computer say which.
+        enum About { case choice, agent, command, start, place }
         var words: String
         /// What it is said of. Nil where another model and another place would change nothing about it.
         var about: About?
@@ -673,7 +675,8 @@ public final class NewSessionModel {
         var about: Outcome.About? =
             switch code {
             case "model_unavailable", "effort_unavailable", "backend_unavailable": .choice
-            case "mode_refused", "command_refused": .agent
+            case "mode_refused": .agent
+            case "command_refused": .command
             case "start_failed", "project_rules_unreadable": .start
             default: nil
             }
