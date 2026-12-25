@@ -39,7 +39,7 @@ export const QuestionChangeSchema = z.strictObject({
   /**
    * This is one place of the file, with some whole lines around what changes, and there can be more of the file before and after it.
    * Several entries can then have the same path. Such an entry always has an `old`, "" where lines only come in at a place without any
-   * around it. Absent is "not known": what Claude Code and monad's own loop send is as much of a file as the model chose.
+   * around it, and where the file is written as it was: then `new` is "" too. Absent is "not known": what Claude Code and monad's own loop send is as much of a file as the model chose.
    */
   part: z.literal(true).optional(),
 });

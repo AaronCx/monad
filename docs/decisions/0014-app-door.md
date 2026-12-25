@@ -1188,7 +1188,7 @@ places, the choices and the request itself. A card that was cut, or that says `m
 and can be denied.
 
 **What is only a part of a file.** An entry with `part` shows whole lines around a change, and the file can have more before and after them.
-Several entries can then have one path. It always has an `old`, which is empty where lines come in with none around them. Only what monad
+Several entries can then have one path. It always has an `old`, which is empty where lines come in with none around them, and where a file is written as it was (`new` is empty then too). Only what monad
 itself knows sets the mark: for opencode it makes the change from the file on the disk and leaves the rest out itself; for Codex, whose
 patches show each place with a line before and after it, it compares the entry with the file that it reads, and one that holds the
 whole file has no mark. A new file, one that goes and one that is replaced as a whole have none. Under the names that carry this from an

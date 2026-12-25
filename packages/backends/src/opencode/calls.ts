@@ -360,7 +360,7 @@ export class OpencodeCalls {
       return { type: "diff", path: to, newText: after };
     }
     const part = changedPart(now, after);
-    if (part.before !== now && now !== after) {
+    if (part.before !== now) {
       beside.parts.push(to);
     }
     return { type: "diff", path: to, oldText: part.before, newText: part.after };

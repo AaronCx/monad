@@ -278,7 +278,10 @@ describe.skipIf(process.platform === "win32")("the questions of opencode", () =>
       isPart("all.txt", lines.join(""), "x\n"),
       isPart("end.txt", lines.join(""), [...lines, "9\n"].join("")),
       isPart("start.txt", lines.join(""), ["new\n", ...lines].join("")),
-    ]).toEqual([undefined, undefined, undefined, undefined, true, true]);
+      // Written as it is: the card shows nothing of it, and the file is not empty.
+      isPart("same.txt", lines.join(""), lines.join("")),
+      isPart("still-empty.txt", "", ""),
+    ]).toEqual([undefined, undefined, undefined, undefined, true, true, true, undefined]);
     // One that moves has the place where it goes, and one that goes is whole.
     put("repo/a.txt", lines.join(""));
     put("repo/b.txt", lines.join(""));
