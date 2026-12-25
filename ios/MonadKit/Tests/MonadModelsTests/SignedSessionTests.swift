@@ -192,6 +192,20 @@ import Testing
         await screen.end()
     }
 
+    /// Nobody tells that phone any more who says yes there, and no command on the computer lets it write again. A closed session is closed for a phone
+    /// that is paired anew too.
+    @Test(arguments: [false, true]) func aRemovedPhoneIsToldThatFirst(isClosed: Bool) async throws {
+        let screen = try await open(signs: true)
+        let talk = screen.talk
+        await screen.host.set(permissions: .skip, of: screen.session)
+        if isClosed { try await close(screen) }
+        try await eventually("the news") { talk.whyNotSend == (isClosed ? Self.closed : "Nothing asks here" + Self.how) }
+        await screen.host.revokeAll()
+        try await eventually("removed") { talk.machine.reach == .unpaired }
+        #expect(talk.whyNotSend == (isClosed ? Self.closed : "Studio removed this phone. Pair it again to write here."))
+        await screen.end()
+    }
+
     // MARK: What waits there
 
     /// As in fix mode: neither taking one back nor another model is signed, so neither lets the others go on.

@@ -600,9 +600,10 @@ public final class ConversationModel: Identifiable {
         if canSend { return nil }
         // Before the others, because to pair again changes nothing of it.
         if let summary, !summary.writable { return FolderWords.readOnly(isClosed: summary.state == .closed) }
+        // Nothing that is done at the computer helps that phone, and nobody tells it any more who says yes there.
+        if machine.reach == .unpaired { return "\(machine.name) removed this phone. Pair it again to write here." }
         if let cannotWrite { return cannotWrite }
         if isSigned, machine.isKeyGone { return "This phone has no key any more. Pair it again to write here." }
-        if machine.reach == .unpaired { return "\(machine.name) removed this phone. Pair it again to write here." }
         return "\(machine.name) has not said yet what this session is, so nothing can be sent."
     }
 
