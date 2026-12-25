@@ -541,7 +541,8 @@
         "choices": [
           { "id": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
           { "id": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once" }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     },
     {
@@ -561,7 +562,8 @@
         "choices": [
           { "id": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
           { "id": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once" }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     }
   ],

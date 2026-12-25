@@ -121,7 +121,7 @@ export function everyOpencodeActionAsks(name: string, program?: () => string): v
       const no = await chat.turn([one], "no");
       expect({ work: everyFile(join(bench.root, "work")), user: everyFile(bench.user), hits }).toEqual({ ...before, hits: 0 });
       expect(no.asked.map(({ title }) => title.replaceAll(bench.root, "ROOT").replace(/http\S+/, "WEB"))).toEqual([card]);
-      expect(no.ended).toBe("cancelled");
+      expect([no.ended, no.asked[0]?.noEndsAnswer]).toEqual(["cancelled", true]);
       expect(no.requests).toHaveLength(1);
 
       setUp();

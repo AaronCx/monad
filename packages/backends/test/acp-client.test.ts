@@ -19,7 +19,7 @@ import type {
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { monadStateDir, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
-import { COMMANDS_META_KEY, type EventRecord, UNREAD_META_KEY } from "@aaroncx/protocol";
+import { COMMANDS_META_KEY, type EventRecord, NO_ENDS_ANSWER_META_KEY, PARTS_META_KEY, UNREAD_META_KEY } from "@aaroncx/protocol";
 import {
   AcpClientBackend,
   BACKEND_CMD_ENV,
@@ -244,10 +244,10 @@ describe("AcpClientBackend against the fake agent", () => {
   }
 
   test("what monad itself says beside a question is not taken from the agent", async () => {
-    const theirs = { [COMMANDS_META_KEY]: "in /repo:\nls", [UNREAD_META_KEY]: "nothing", other: 1 };
-    const { _meta } = await askedAs({ request: { _meta: theirs } });
+    const theirs = { [COMMANDS_META_KEY]: "in /repo:\nls", [UNREAD_META_KEY]: "nothing", [NO_ENDS_ANSWER_META_KEY]: true, [PARTS_META_KEY]: ["/repo/a"] };
+    const { _meta } = await askedAs({ request: { _meta: { ...theirs, other: 1 } } });
     expect(_meta).toMatchObject({ other: 1 });
-    expect([COMMANDS_META_KEY, UNREAD_META_KEY].filter((key) => key in (_meta ?? {}))).toEqual([]);
+    expect(Object.keys(theirs).filter((key) => key in (_meta ?? {}))).toEqual([]);
   });
 
   test("a yes for good is offered only where it lasts", async () => {

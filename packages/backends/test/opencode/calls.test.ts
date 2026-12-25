@@ -259,8 +259,32 @@ describe.skipIf(process.platform === "win32")("the questions of opencode", () =>
     // opencode's word for the old text does not count.
     const card = cardOf(calls.decide(question("edit", { path: "long.txt", oldString: "line 20", newString: "changed" }, diff("long.txt", after, "something else"))));
     const around = (middle: string) => [...lines.slice(17, 20), middle, ...lines.slice(21, 24)].join("");
-    expect(card).toMatchObject({ title: "Change long.txt", tool: "edit_file", changes: [{ path: join(folder, "long.txt"), old: around("line 20\n"), new: around("changed\n") }] });
+    expect(card).toMatchObject({ title: "Change long.txt", tool: "edit_file", changes: [{ path: join(folder, "long.txt"), old: around("line 20\n"), new: around("changed\n"), part: true }] });
     expect(card.missing).toBeUndefined();
+  });
+
+  test("a change that shows not all of its file says so, and one that does says nothing", () => {
+    const lines = Array.from({ length: 9 }, (_, index) => `${index}\n`);
+    const isPart = (name: string, before: string | undefined, after: string): boolean | undefined => {
+      if (before !== undefined) {
+        put(`repo/${name}`, before);
+      }
+      return cardOf(calls.decide(question("write", { path: name, content: after }, diff(name, after)))).changes?.[0]?.part;
+    };
+    expect([
+      isPart("new.txt", undefined, "x\n"),
+      isPart("small.txt", "one\ntwo\n", "uno\ntwo\n"),
+      isPart("empty.txt", "", "x\n"),
+      isPart("all.txt", lines.join(""), "x\n"),
+      isPart("end.txt", lines.join(""), [...lines, "9\n"].join("")),
+      isPart("start.txt", lines.join(""), ["new\n", ...lines].join("")),
+    ]).toEqual([undefined, undefined, undefined, undefined, true, true]);
+    // One that moves has the place where it goes, and one that goes is whole.
+    put("repo/a.txt", lines.join(""));
+    put("repo/b.txt", lines.join(""));
+    const moved = lines.with(8, "x\n").join("");
+    const card = cardOf(calls.decide(patch(["*** Update File: a.txt", "*** Move to: c.txt", "@@", "-8", "+x", "*** Delete File: b.txt"], [...diff("c.txt", moved).content, ...diff("b.txt", "").content])));
+    expect(card.changes?.map(({ path, part }) => [path, part])).toEqual([[join(folder, "c.txt"), true], [join(folder, "b.txt"), undefined]]);
   });
 
   test("a change through a link says where it lands, and one outside cannot be allowed from a phone", () => {

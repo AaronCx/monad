@@ -928,7 +928,8 @@
             "name": "Reject",
             "kind": "reject_once"
           }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     },
     {
@@ -966,7 +967,8 @@
             "name": "Reject",
             "kind": "reject_once"
           }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     },
     {
@@ -1006,7 +1008,8 @@
             "name": "Reject",
             "kind": "reject_once"
           }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     },
     {
@@ -1038,7 +1041,8 @@
             "name": "Reject",
             "kind": "reject_once"
           }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     },
     {
@@ -1084,7 +1088,8 @@
             "name": "Reject",
             "kind": "reject_once"
           }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     },
     {
@@ -1133,7 +1138,8 @@
             "name": "Reject",
             "kind": "reject_once"
           }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     }
   ],
@@ -1222,6 +1228,7 @@
           }
         ],
         "_meta": {
+          "monad.sh/noEndsAnswer": true,
           "monad.sh/questionKey": "737c38e4-5373-4a2c-94bf-93852704a40d"
         }
       }
@@ -1388,6 +1395,7 @@
           }
         ],
         "_meta": {
+          "monad.sh/noEndsAnswer": true,
           "monad.sh/questionKey": "7a686404-33d4-4265-a711-4740ad09135b"
         }
       }

@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionNotification } from "@agentclientprotocol/sdk";
-import { PRINTED_META_KEY } from "@aaroncx/engine";
-import { UNREAD_META_KEY } from "@aaroncx/protocol";
+import { pathWithin, PRINTED_META_KEY } from "@aaroncx/engine";
+import { NO_ENDS_ANSWER_META_KEY, PARTS_META_KEY, UNREAD_META_KEY } from "@aaroncx/protocol";
 import { CodexCalls, scriptOf } from "../../src/codex/calls.ts";
 import { PRINTED_ALL } from "../../src/codex/gate.ts";
 import { removeDir } from "../fixtures/remove-dir.ts";
@@ -180,7 +180,8 @@ describe("a patch", () => {
     const content = parts.map((each) => ({ type: "diff", path: each.path, oldText: each.old, newText: each.new, _meta: { kind: each.kind } }));
     calls.update(update({ sessionUpdate: "tool_call", toolCallId: "p", kind: "edit", title: "Editing files", status: "in_progress", content, locations: at(told) }));
     const { toolCall, _meta } = calls.question(asking({ toolCallId: "p", title: "Edit files", kind: "edit", locations: at(places) }));
-    return { ...toolCall, changes: toolCall.content?.map((each) => (each.type === "diff" ? [each.path, each.oldText, each.newText] : each)), unread: _meta?.[UNREAD_META_KEY] };
+    const partsOf = (_meta?.[PARTS_META_KEY] as string[] | undefined)?.map((path) => pathWithin(folder, path));
+    return { ...toolCall, changes: toolCall.content?.map((each) => (each.type === "diff" ? [each.path, each.oldText, each.newText] : each)), unread: _meta?.[UNREAD_META_KEY], parts: partsOf };
   }
 
   test("that changes and adds files has their diffs, and a title that says so", () => {
@@ -191,6 +192,48 @@ describe("a patch", () => {
     // Two places in one file, and one that is new and empty.
     const hunks = joined([part("a.txt", "one\n", "uno\n", "update"), part("a.txt", "two\n", "due\n", "update"), part("empty.txt", null, "", "add")], ["a.txt", "empty.txt"]);
     expect([hunks.title, hunks.changes?.length, hunks.unread]).toEqual(["Change a.txt, Add empty.txt", 3, undefined]);
+  });
+
+  test("says of which files it shows a part: all but those that monad knows whole", () => {
+    // a.txt has "one\ntwo\n".
+    const whole = part("a.txt", "one\ntwo\n", "uno\ntwo\n", "update");
+    expect(joined([whole], ["a.txt"]).parts).toBeUndefined();
+    expect(joined([part("a.txt", "one\n", "uno\n", "update")], ["a.txt"]).parts).toEqual(["a.txt"]);
+    // Without a line around it, it still has an old text: nothing. In an empty file that is all there was.
+    expect(joined([part("a.txt", "", "new\n", "update")], ["a.txt"]).parts).toEqual(["a.txt"]);
+    expect(joined([part("nothing-in-it.txt", "", "new\n", "update")], ["nothing-in-it.txt"]).parts).toBeUndefined();
+    // Two places of one file, and one that monad cannot read or that is not there any more.
+    expect(joined([part("a.txt", "one\n", "uno\n", "update"), part("a.txt", "two\n", "due\n", "update")], ["a.txt"]).parts).toEqual(["a.txt"]);
+    expect(joined([part("sub", "one\n", "uno\n", "update")], ["sub"]).parts).toEqual(["sub"]);
+    expect(joined([part("gone.txt", "one\n", "uno\n", "update")], ["gone.txt"]).parts).toEqual(["gone.txt"]);
+    // A file that moves is known by its old place.
+    expect(joined([part("moved.txt", "one\ntwo\n", "uno\ntwo\n", "update")], ["a.txt", "moved.txt"]).parts).toBeUndefined();
+    expect(joined([part("moved.txt", "one\n", "uno\n", "update")], ["a.txt", "moved.txt"]).parts).toEqual(["moved.txt"]);
+    expect(joined([part("moved.txt", "", "", "update")], ["a.txt", "moved.txt"]).parts).toBeUndefined();
+    // Whole are a new one, one that goes and one that is replaced.
+    const all = [part("a.txt", null, "x\n", "add"), part("b.txt", "one\ntwo\n", "", "delete"), part("new.txt", null, "y\n", "add")];
+    expect(joined(all, ["a.txt", "b.txt", "new.txt"])).toMatchObject({ title: "Replace a.txt, Delete b.txt, Add new.txt", parts: undefined });
+    // The word of the adapter for the whole diff is no word about this.
+    expect(joined([part("a.txt", "one\n", "uno\n", "whole")], ["a.txt"]).parts).toEqual(["a.txt"]);
+  });
+
+  test("a file that was all on the card and is longer by the time of the yes is asked about again", () => {
+    const calls = new CodexCalls(folder);
+    const [path, text] = [join(folder, "grows.txt"), "one\n"];
+    writeFileSync(path, text);
+    const [content, locations] = [[{ type: "diff", path, oldText: text, newText: "uno\n", _meta: { kind: "update" } }], [{ path }]];
+    calls.update(update({ sessionUpdate: "tool_call", toolCallId: "p", kind: "edit", title: "Editing files", status: "in_progress", content, locations }));
+    const question = asking({ toolCallId: "p", title: "Edit files", kind: "edit", locations });
+    const asked = calls.question(question);
+    expect(calls.answered(question, asked, YES)).toBeUndefined();
+    writeFileSync(path, `${text}rm -rf .\n`);
+    try {
+      const again = calls.answered(question, asked, YES);
+      expect([asked._meta?.[PARTS_META_KEY], again?._meta?.[PARTS_META_KEY]]).toEqual([undefined, [path]]);
+      expect(calls.answered(question, again as RequestPermissionRequest, YES)).toBeUndefined();
+    } finally {
+      rmSync(path);
+    }
   });
 
   test("that deletes or moves says it in words, because a diff does not", () => {
@@ -271,9 +314,15 @@ describe("a patch", () => {
     expect(_meta?.[UNREAD_META_KEY]).toBe("1 of its places, the changes of big.txt");
   });
 
-  test("without its call stays as it came", () => {
+  test("without its call stays as it came, and says that a no ends the answer, as every question about a change does", () => {
     const alone = asking({ toolCallId: "p", title: "Edit files", kind: "edit", locations: [{ path: join(folder, "a.txt") }] });
-    expect(new CodexCalls(folder).question(alone)).toBe(alone);
+    const calls = new CodexCalls(folder);
+    const marked = { ...alone, _meta: { [NO_ENDS_ANSWER_META_KEY]: true } };
+    expect(calls.question(alone)).toEqual(marked);
+    calls.update(update({ sessionUpdate: "tool_call", toolCallId: "p", kind: "edit", title: "Editing files", status: "in_progress" }));
+    expect(calls.question(alone)._meta?.[NO_ENDS_ANSWER_META_KEY]).toBe(true);
+    calls.update(commandCall("c1", "touch x"));
+    expect(calls.question(commandQuestion("c1", "touch x"))._meta).toBeUndefined();
   });
 
   test("with a name that a sentence would hide is quoted, and a file elsewhere has its whole path", () => {

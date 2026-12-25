@@ -117,7 +117,7 @@ test.skipIf(WINDOWS)("the cards, and what a phone gets of a command while it run
   const { json } = await on.phone.send("POST", "/app/v1/sessions", { body, nonce: await on.phone.challenge() });
   const plain = (value: unknown) =>
     JSON.parse(JSON.stringify(value).replaceAll(on.bench.repo, examples.folder).replace(/\/bin\/(ba|z)?sh -lc/g, "/bin/zsh -lc"));
-  const cards: object[] = [];
+  const cards: Array<{ name: string; item: string[]; card: object }> = [];
   let asked: Question | undefined;
   for (const { name, item } of examples.cards) {
     asked = await on.question(json.id, asked);
@@ -125,6 +125,8 @@ test.skipIf(WINDOWS)("the cards, and what a phone gets of a command while it run
     expect((await on.answer(asked, "allow_once")).status).toBe(200);
   }
   expect(cards).toEqual(examples.cards);
+  // Letter by letter, as the phone reads and signs them.
+  expect(cards.map(({ card }) => JSON.stringify(card))).toEqual(examples.cards.map(({ card }: { card: object }) => JSON.stringify(card)));
   asked = await on.question(json.id, asked);
   await on.answer(asked, "allow_once");
   await idle(json.id);

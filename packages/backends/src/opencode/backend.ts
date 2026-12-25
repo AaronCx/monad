@@ -10,6 +10,7 @@ import {
   type SessionBackend,
   SessionOptionError,
 } from "@aaroncx/engine";
+import { NO_ENDS_ANSWER_META_KEY } from "@aaroncx/protocol";
 import type { AcpClientBackend } from "../acp-client.ts";
 import { GateError } from "../codex/gate.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
@@ -310,7 +311,8 @@ class OpencodeBackend implements SessionBackend {
         this.yes.set(params.toolCall.toolCallId, undefined);
         return { outcome: { outcome: "selected", optionId: yes.optionId } };
       }
-      const answer = await this.hooks.requestPermission(decision.ask, signal);
+      const { _meta } = decision.ask;
+      const answer = await this.hooks.requestPermission({ ...decision.ask, _meta: { ..._meta, [NO_ENDS_ANSWER_META_KEY]: true } }, signal);
       if (chosen(params, answer) !== "allow_once") {
         this.refused = true;
         return answer;

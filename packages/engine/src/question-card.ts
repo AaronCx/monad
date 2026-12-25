@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PermissionOption, RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { COMMANDS_META_KEY, isWellFormed, QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
+import { COMMANDS_META_KEY, isWellFormed, NO_ENDS_ANSWER_META_KEY, PARTS_META_KEY, QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
 import { pathWithin, resolvePhysicalPath, vendorOpensAsWritten } from "./containment.ts";
 import { isMonadChecksTool, permissionToolNameTrusted, VENDOR_MUTATING_TOOL_KINDS } from "./policy.ts";
 
@@ -67,15 +67,17 @@ function argumentText(args: Json): string {
   return line.length <= QUESTION_CARD_MAX_BYTES && isShallow(args) ? JSON.stringify(args, null, 2) : line;
 }
 
-/** The diffs among the content of a tool call, and what else it holds: its texts, and what is no text. */
-function readContent(content: unknown): { changes: QuestionChange[]; texts: string[]; unshown: string[] } {
+/** The diffs among the content of a tool call, and what else it holds: its texts, and what is no text. `parts`: PARTS_META_KEY. */
+function readContent(content: unknown, parts: unknown): { changes: QuestionChange[]; texts: string[]; unshown: string[] } {
   const changes: QuestionChange[] = [];
   const texts: string[] = [];
   const unshown: string[] = [];
   for (const entry of Array.isArray(content) ? content : []) {
     const type = isRecord(entry) ? entry.type : undefined;
     if (isRecord(entry) && type === "diff" && typeof entry.path === "string" && typeof entry.newText === "string") {
-      changes.push({ path: entry.path, ...(typeof entry.oldText === "string" ? { old: entry.oldText } : {}), new: entry.newText });
+      const { path, oldText: old, newText } = entry;
+      const isPart = Array.isArray(parts) && parts.includes(path);
+      changes.push({ path, ...(typeof old === "string" ? { old } : {}), new: newText, ...(isPart && typeof old === "string" ? { part: true } : {}) });
       continue;
     }
     const block = isRecord(entry) && type === "content" && isRecord(entry.content) ? entry.content : undefined;
@@ -212,6 +214,8 @@ function choicesOf(options: unknown): { choices: QuestionChoice[]; unread: numbe
 const asksForPlan = (tool: string | undefined, kind: string | undefined): boolean =>
   tool === "ExitPlanMode" || (tool !== "EnterPlanMode" && kind === "switch_mode");
 
+const noEndsAnswer = ({ _meta }: RequestPermissionRequest): Pick<QuestionCard, "noEndsAnswer"> => (_meta?.[NO_ENDS_ANSWER_META_KEY] === true ? { noEndsAnswer: true } : {});
+
 /** A card, and whether the files of its call are still where it says. */
 interface PlacedCard {
   card: QuestionCard;
@@ -242,7 +246,7 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
   const args: Json = isRecord(input) ? input : {};
   /** Nothing said of arguments, or that there are none. */
   const bare = input === undefined || (typeof input === "object" && Object.keys(input).length === 0);
-  const { changes, texts, unshown } = readContent(call.content);
+  const { changes, texts, unshown } = readContent(call.content, params._meta?.[PARTS_META_KEY]);
   missing.push(...unshown);
   const locations: unknown[] = Array.isArray(call.locations) ? call.locations : [];
   const paths = locations.flatMap((location) => (isRecord(location) && typeof location.path === "string" ? [location.path] : []));
@@ -361,6 +365,7 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
     ...(changes.length === 0 ? {} : { changes }),
     ...(paths.length === 0 ? {} : { paths }),
     choices,
+    ...noEndsAnswer(params),
   };
   const all = JSON.stringify(card);
   // JSON writes half of an emoji as an escape, which no phone can show.
@@ -408,7 +413,7 @@ function partOf(card: QuestionCard, length: number, entries: number): QuestionCa
     }
     return list.slice(0, entries);
   };
-  const { title, tool, kind, command, folder, reason, changes, paths, missing } = card;
+  const { title, tool, kind, command, folder, reason, changes, paths, noEndsAnswer, missing } = card;
   // An id is never cut: an answer names a choice by it.
   const choices = card.choices.filter((choice) => choice.id.length <= length);
   const part: QuestionCard = {
@@ -425,10 +430,12 @@ function partOf(card: QuestionCard, length: number, entries: number): QuestionCa
             path: cut(change.path),
             ...(change.old === undefined ? {} : { old: cut(change.old) }),
             new: cut(change.new),
+            ...(change.part && { part: true }),
           })),
         }),
     ...(paths === undefined ? {} : { paths: some(paths, "paths").map(cut) }),
     choices: some(choices, "choices").map(({ id, name, kind: how }) => ({ id, name: cut(name), kind: cut(how) })),
+    ...(noEndsAnswer && { noEndsAnswer }),
     cut: true,
   };
   if (choices.length < card.choices.length) {
@@ -464,7 +471,7 @@ export function questionCard(params: RequestPermissionRequest, folder: string): 
   } catch {
     const { choices } = choicesOf(params.options);
     const title = text(params.toolCall.title) ?? "";
-    const card = { title, folder, choices, missing: "all that it is about, because monad could not write it down" };
+    const card = { title, folder, choices, ...noEndsAnswer(params), missing: "all that it is about, because monad could not write it down" };
     return fitted({ card, isCurrent: () => true });
   }
 }

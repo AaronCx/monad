@@ -32,7 +32,17 @@ export const QuestionChoiceSchema = z.strictObject({ id: z.string(), name: z.str
 export type QuestionChoice = z.infer<typeof QuestionChoiceSchema>;
 
 /** A file before and after; `old` is absent where the agent gave none. */
-export const QuestionChangeSchema = z.strictObject({ path: z.string(), old: z.string().optional(), new: z.string() });
+export const QuestionChangeSchema = z.strictObject({
+  path: z.string(),
+  old: z.string().optional(),
+  new: z.string(),
+  /**
+   * This is one place of the file, with some whole lines around what changes, and there can be more of the file before and after it.
+   * Several entries can then have the same path. Such an entry always has an `old`, "" where lines only come in at a place without any
+   * around it. Absent is "not known": what Claude Code and monad's own loop send is as much of a file as the model chose.
+   */
+  part: z.literal(true).optional(),
+});
 export type QuestionChange = z.infer<typeof QuestionChangeSchema>;
 
 /** What `Question.card` says. The phone allows only what it knows every field of, so a new field needs its app. */
@@ -47,6 +57,8 @@ export const QuestionCardSchema = z.strictObject({
   changes: z.array(QuestionChangeSchema).optional(),
   paths: z.array(z.string()).optional(),
   choices: z.array(QuestionChoiceSchema),
+  /** A no to this ends the agent's whole answer. Absent is "not known". */
+  noEndsAnswer: z.literal(true).optional(),
   /** The question was too large for a card, and this is a part of it. */
   cut: z.literal(true).optional(),
   /** What is not on the card, in words. */

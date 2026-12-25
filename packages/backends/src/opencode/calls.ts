@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { RequestPermissionRequest, SessionNotification, ToolCallContent } from "@agentclientprotocol/sdk";
 import { containmentOf, foldLoosely, pathWithin, resolvePhysicalPath } from "@aaroncx/engine";
-import { UNREAD_META_KEY } from "@aaroncx/protocol";
+import { PARTS_META_KEY, UNREAD_META_KEY } from "@aaroncx/protocol";
 import { filesOf, type PatchPart } from "./patch.ts";
 
 /**
@@ -345,27 +345,34 @@ export class OpencodeCalls {
     return found;
   }
 
-  /** The texts of a file that changes, as a card shows them: `before` is what the disk has now, whatever opencode says. */
-  private changeAt(path: string, after: string, unread: string[]): ToolCallContent[] {
+  /**
+   * The texts of a file that changes, as a card shows them: `before` is what the disk has now, whatever opencode says. `to` is where
+   * the file is afterwards. What the card has to say beside them goes into `beside`.
+   */
+  private changeAt(path: string, after: string, beside: Beside, to = path): Diff {
     if (!isThere(path)) {
-      return [{ type: "diff", path, oldText: null, newText: after }];
+      return { type: "diff", path: to, oldText: null, newText: after };
     }
     // What monad reads for a card goes into its log, so only a file of the session's.
     const now = this.isInside(this.placeOf(path)) ? textIn(path) : undefined;
     if (now === undefined) {
-      unread.push(`the text that ${inWords(pathWithin(this.folder, path))} has now`);
-      return [{ type: "diff", path, newText: after }];
+      beside.unread.push(`the text that ${inWords(pathWithin(this.folder, path))} has now`);
+      return { type: "diff", path: to, newText: after };
     }
     const part = changedPart(now, after);
-    return [{ type: "diff", path, oldText: part.before, newText: part.after }];
+    if (part.before !== now && now !== after) {
+      beside.parts.push(to);
+    }
+    return { type: "diff", path: to, oldText: part.before, newText: part.after };
   }
 
   /** The question of a change, with what this says of its call and no more. */
-  private changing(params: RequestPermissionRequest, call: Partial<RequestPermissionRequest["toolCall"]>, unread: string[], places: string[]): Asked {
+  private changing(params: RequestPermissionRequest, call: Partial<RequestPermissionRequest["toolCall"]>, { unread, parts }: Beside, places: string[]): Asked {
     const before = params._meta?.[UNREAD_META_KEY];
     const left = [...(typeof before === "string" ? [before] : []), ...unread].join(", ");
+    const _meta = { ...params._meta, ...(left === "" ? {} : { [UNREAD_META_KEY]: left }), ...(parts.length === 0 ? {} : { [PARTS_META_KEY]: parts }) };
     const { rawInput: _input, content: _content, ...toolCall } = params.toolCall;
-    return { ask: { ...params, ...(left === "" ? {} : { _meta: { ...params._meta, [UNREAD_META_KEY]: left } }), toolCall: { ...toolCall, ...call } }, places };
+    return { ask: { ...params, _meta, toolCall: { ...toolCall, ...call } }, places };
   }
 
   private change(params: RequestPermissionRequest, name: "write_file" | "edit_file", input: Input): Decision {
@@ -380,10 +387,10 @@ export class OpencodeCalls {
       );
     }
     const place = this.placeOf(path);
-    const unread: string[] = [];
+    const beside: Beside = { unread: [], parts: [] };
     // A write is shown as the model wrote it. For opencode leaves out the mark that a text can begin with.
-    const content = this.changeAt(path, name === "write_file" ? (input.content as string) : diff.newText, unread);
-    return this.changing(params, { name, kind: "edit", title: `${isThere(path) ? "Change" : "Add"} ${shown}`, locations: [{ path }], content }, unread, [place]);
+    const content = [this.changeAt(path, name === "write_file" ? (input.content as string) : diff.newText, beside)];
+    return this.changing(params, { name, kind: "edit", title: `${isThere(path) ? "Change" : "Add"} ${shown}`, locations: [{ path }], content }, beside, [place]);
   }
 
   /**
@@ -410,15 +417,15 @@ export class OpencodeCalls {
       throw new Refused(`opencode asked for a patch that puts a ${taken.kind === "add" ? "new" : "moved"} file in the place of ${inWords(pathWithin(this.folder, at(taken)))}, which is there already.`);
     }
     const say = (path: string) => inWords(pathWithin(this.folder, this.pathOf(path)));
-    const unread: string[] = [];
+    const beside: Beside = { unread: [], parts: [] };
     const [words, content] = [[] as string[], [] as ToolCallContent[]];
     for (const [index, part] of parts.entries()) {
       const after = diffs[index]?.newText ?? "";
-      const [change] = this.changeAt(this.pathOf(part.path), after, unread) as [Diff];
+      const change = this.changeAt(this.pathOf(part.path), after, beside, at(part));
       words.push(part.to === undefined ? `${{ add: "Add", delete: "Delete", update: "Change" }[part.kind]} ${say(part.path)}` : `Move ${say(part.path)} to ${say(part.to)}`);
       // A file that only moves, and an empty one that goes, is no change of a text.
       if (change.oldText !== change.newText) {
-        content.push({ ...change, path: at(part) });
+        content.push(change);
       }
     }
     const kinds = new Set(parts.map(({ kind, to }) => (to !== undefined ? "move" : kind === "delete" ? "delete" : "edit")));
@@ -434,12 +441,18 @@ export class OpencodeCalls {
         ...(kinds.size === 1 && first === "edit" && content.length > 0 ? {} : { rawInput: words.join("\n") }),
         ...(content.length === 0 ? {} : { content }),
       },
-      unread,
+      beside,
       places,
     );
   }
 }
 
 type Diff = Extract<ToolCallContent, { type: "diff" }>;
+
+/** What a card says beside its texts: which of them monad could not read, and which are places of a longer file. */
+interface Beside {
+  unread: string[];
+  parts: string[];
+}
 
 const diffsOf = (params: RequestPermissionRequest): Diff[] => (params.toolCall.content ?? []).filter((part) => part.type === "diff");

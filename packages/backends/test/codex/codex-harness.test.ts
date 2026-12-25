@@ -132,6 +132,7 @@ describe("the cards", () => {
       changes: [{ path: inRepo("a.txt")[0] as string, old: "one\ntwo\n", new: "uno\ntwo\n" }, { path: inRepo("new.txt")[0] as string, new: "new\n" }],
       paths: inRepo("a.txt", "new.txt"),
       choices,
+      noEndsAnswer: true,
     });
     await monad.idle(id);
     expect([read("a.txt"), read("new.txt")]).toEqual(["uno\ntwo\n", "new\n"]);
@@ -148,6 +149,25 @@ describe("the cards", () => {
     expect([said, isDone]).toEqual(process.platform === "win32" && said === "failed" ? ["failed", false] : ["completed", true]);
     // And then no text is gone.
     expect(there("c.txt", "d.txt")).toContain(true);
+  }, LIMIT);
+
+  test("a patch of a longer file: each place that changes with the line before and after it, and that it is a part, of a file outside too", async () => {
+    const lines = Array.from({ length: 20 }, (_, index) => `line ${index}\n`);
+    const outside = join(bench.root, "long.txt");
+    for (const path of [...inRepo("long.txt"), outside]) {
+      writeFileSync(path, lines.join(""));
+    }
+    writeFileSync(join(bench.repo, "short.txt"), "end\n");
+    const hunks = ["@@", " line 4", "+new", " line 5", "@@", "-line 15", "+changed"];
+    says(patch("*** Update File: long.txt", ...hunks, `*** Update File: ${outside}`, ...hunks.slice(0, 4), "*** Update File: short.txt", "@@", "-end", "+END"));
+    const { changes, missing } = await monad.answer(id, "reject_once");
+    await monad.idle(id);
+    const added = { old: "line 4\nline 5\n", new: "line 4\nnew\nline 5\n", part: true };
+    const changed = { old: "line 14\nline 15\nline 16\n", new: "line 14\nchanged\nline 16\n", part: true };
+    const [long, short] = inRepo("long.txt", "short.txt");
+    const all = [{ path: long, ...added }, { path: long, ...changed }, { path: outside, ...added }, { path: short, old: "end\n", new: "END\n" }];
+    const sorted = (list: typeof changes) => list?.toSorted((a, b) => a.path.localeCompare(b.path));
+    expect([missing, sorted(changes)]).toEqual([undefined, sorted(all as typeof changes)]);
   }, LIMIT);
 
   test("a new file where one is: the card shows the text that goes away, also of one that comes while the question waits", async () => {
