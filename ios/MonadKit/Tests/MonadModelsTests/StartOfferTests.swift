@@ -1117,6 +1117,25 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// A try at a model without efforts says nothing of the effort either, so it is still to be said.
+    @Test(arguments: [(400, "model_unavailable"), (500, "internal")]) func aStartInVainDoesNotForgetTheEffortThatWasLost(status: Int, code: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude("ready", [Entry.model("opus", "opus", ["low", "max"]), Entry.model("haiku", "haiku", [])])])
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        new.model = new.models[0]
+        new.effort = "max"
+        new.model = new.models[1]
+        await studio.refuse("POST /sessions", status, code)
+        #expect(await new.start() == nil && new.effortNotice == nil)
+        new.model = new.models[0]
+        #expect(new.effort == nil && new.effortNotice == "Effort is Default again.")
+        // On screen at the tap on "Start", it was read.
+        await studio.refuse("POST /sessions", status, code)
+        #expect(await new.start() == nil && new.effortNotice == nil)
+        await sheet.close()
+    }
+
     /// The computer is there, so nothing else on the sheet says it.
     @Test func withoutItsKeyNothingCanBeStarted() async throws {
         let studio = FakeMachine(name: "Studio")

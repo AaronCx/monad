@@ -492,7 +492,9 @@ public final class NewSessionModel {
         // What stands on the sheet at the tap. The person confirms the words of this one, and the same one is sent.
         guard canStart, page?.canSign != false, let machine, let model, let named else { return nil }
         let provider = page.map(\.entry.provider) ?? entry?.provider
-        (isBusy, isOpen, isEffortLost, outcome) = (true, false, false, nil)
+        (isBusy, isOpen, outcome) = (true, false, nil)
+        // It was read there. At a model without efforts nothing said it, and the start can be in vain.
+        if showsEfforts { isEffortLost = false }
         page?.isBusy = true
         defer {
             isBusy = false
