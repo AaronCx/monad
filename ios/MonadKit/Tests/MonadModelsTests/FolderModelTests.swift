@@ -148,6 +148,67 @@ import Testing
         await stage.app.end()
     }
 
+    /// Whoever taps "Again" in vain sees and hears that the tap did something, though the words are those of before. News that bring the same once
+    /// more are nothing new.
+    @Test func theSameFailureOnceMoreAfterATapIsAnotherOne() async throws {
+        let stage = try await Stage()
+        await stage.app.becomeActive()
+        try await eventually("the news come") { stage.machine.queueConnection != nil }
+        let (_, page) = try await page(stage, "github")
+        let watching = Task { await page.watch() }
+        try await eventually("read") { page.state == .level }
+        #expect(page.failures == 0 && page.failure == nil)
+        func fail(_ isAsked: () async -> Void) async throws -> Gate {
+            let gate = Gate()
+            await stage.line.forget()
+            await stage.line.before("POST folders", times: 4) {
+                await gate.wait()
+                throw URLError(.timedOut)
+            }
+            await isAsked()
+            try await eventually("it is asked") { await gate.isWaitedFor }
+            return gate
+        }
+        for count in 1...2 {
+            var tap: Task<Void, Never>?
+            let answer = try await fail { tap = Task { await page.again() } }
+            #expect(page.problem == nil && page.failure == nil && page.rows.count == 3 && page.failures == count - 1)
+            await answer.open()
+            await tap?.value
+            #expect(page.problem == "Studio did not answer." && page.failure == page.problem && page.failures == count)
+        }
+        let answer = try await fail { await stage.host.set(projects: [Stage.harbor]) }
+        #expect(page.problem == "Studio did not answer.")
+        await answer.open()
+        await stage.line.forget()
+        await stage.host.set(projects: [])
+        try await eventually("read") { page.failure == nil }
+        #expect(page.failures == 2)
+        watching.cancel()
+        await watching.value
+        await stage.app.end()
+    }
+
+    /// The page can go while it is asked. Then it is still owed, and nobody would know that the rows are old.
+    @Test func whatWasAskedOnceMoreAndNotAnsweredIsReadWhenThePageIsBack() async throws {
+        let stage = try await Stage()
+        let (_, page) = try await page(stage, "github")
+        await page.load()
+        await stage.host.hold("/folders")
+        let pull = Task { await page.again() }
+        try await eventually("it is asked") { await stage.host.isHolding }
+        pull.cancel()
+        await stage.host.set(areas: [(Stage.developer, [Folder("github", [Folder("new")])])])
+        await stage.host.letGo()
+        await pull.value
+        #expect(page.rows.count == 3)
+        let watching = Task { await page.watch() }
+        try await eventually("read") { page.rows.map(\.name) == ["new"] }
+        watching.cancel()
+        await watching.value
+        await stage.app.end()
+    }
+
     /// The area was taken off the list, or a folder on the way was moved.
     @Test func aFolderThatGoesAwayInTheMiddle() async throws {
         let stage = try await Stage()

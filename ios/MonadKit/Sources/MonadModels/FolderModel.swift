@@ -32,6 +32,15 @@ public final class FolderModel {
     public private(set) var state = State.loading
     /// Another read of a page that is there had no answer. What was read before still stands there.
     public private(set) var problem: String?
+    /// Why there is no answer, or none that is new, whichever of the two says it.
+    public var failure: String? {
+        switch state {
+        case .failed(let words), .gone(let words): words
+        case .loading, .level: problem
+        }
+    }
+    /// How many of them there were. After a tap on "Again" the next one can have the same words.
+    public private(set) var failures = 0
     /// All of the answer, in its order. It is read again only when the folders changed or the person wants it, so no row moves by itself.
     public private(set) var rows: [Row] = []
     /// Those that the search finds, and all without one.
@@ -111,9 +120,11 @@ public final class FolderModel {
         for await (news, isFree) in Observations({ (self.machine.folderNews, self.reads == 0) }) where isFree && news != heard { await read() }
     }
 
-    /// The person wants it, by a pull or after a failure.
+    /// The person wants it, by a pull or after a failure. What was said of the last read goes meanwhile, or nobody would see that a tap in vain did
+    /// something. A page that goes away before the answer reads it when it is back.
     public func again() async {
         if case .failed = state { state = .loading }
+        (problem, heard) = (nil, nil)
         await read()
     }
 
@@ -126,7 +137,9 @@ public final class FolderModel {
         guard !Task.isCancelled, order.takes(question) else { return }
         // Also without an answer: only other news, or the person, ask once more.
         heard = news
+        let before = failure
         problem = nil
+        defer { if failure != nil, failure != before { failures += 1 } }
         switch answer {
         case .success(let level):
             self.level = level
