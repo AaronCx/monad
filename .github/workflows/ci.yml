@@ -14,19 +14,23 @@ concurrency:
 
 jobs:
   test:
-    name: test (${{ matrix.os }}${{ matrix.part && format(' {0}', matrix.part) }})
+    name: test (${{ matrix.os }} ${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
-        # Linux and Windows do the test files in two jobs. The Mac does all of them in one that may take longer, because
-        # GitHub often has no Mac for many minutes.
+        # Every system does the test files in two jobs. In one, the Mac's took 40 minutes. It is the slowest, so its two may
+        # take longer.
         include:
           - os: ubuntu-latest
             part: 1/2
           - os: ubuntu-latest
             part: 2/2
           - os: macos-latest
-            minutes: 40
+            part: 1/2
+            minutes: 35
+          - os: macos-latest
+            part: 2/2
+            minutes: 35
           - os: windows-latest
             part: 1/2
           - os: windows-latest
@@ -53,7 +57,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
         if: runner.os != 'Windows'
-        run: bun test ${{ matrix.part && format('--shard={0}', matrix.part) }}
+        run: bun test --shard=${{ matrix.part }}
       # GitHub's Windows image has Git's Unix tools (sh, echo, sleep, touch) on
       # PATH in every shell. A normal Windows PC has only git, so they are taken
       # off here: a test, or monad itself, that needs one fails in this step.
