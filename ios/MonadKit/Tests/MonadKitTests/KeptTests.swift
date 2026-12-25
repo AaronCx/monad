@@ -82,6 +82,25 @@ import Testing
         await again.close()
     }
 
+    /// The version before knew no mode and no mark, and kept neither.
+    @Test func whatTheVersionBeforeDidNotKnowIsNotSaid() async throws {
+        let store = try MachineStore(file: file, owner: "one")
+        await store.begin("s", with: EventPage(events: [asks(1, "go"), calls(2, "t")], isFirst: true))
+        await store.close()
+        // As it wrote them.
+        try change("UPDATE sessions SET state = CAST('{\"turnIsOpen\":true,\"newest\":2,\"loose\":[]}' AS BLOB)")
+        let again = try MachineStore(file: file, owner: "one")
+        #expect(try await again.planning(of: "s") == nil)
+        #expect(try await again.rows(of: "s").map(\.call?.decidedBy) == [nil, nil])
+        try await again.apply([decides(3, "t"), update(4, ["sessionUpdate": "current_mode_update", "currentModeId": "plan"])], to: "s")
+        try await again.save(session: "s")
+        await again.close()
+        let last = try MachineStore(file: file, owner: "one")
+        #expect(try await last.planning(of: "s") == true)
+        #expect(try await last.rows(of: "s").map(\.call?.decidedBy) == [nil, "claude"])
+        await last.close()
+    }
+
     /// What it does to a copy of another computer. It knows five tables, and leaves the star of the old one there.
     @Test func aStarThatTheVersionBeforeLeftIsNotUsed() async throws {
         let store = try MachineStore(file: file, owner: "one")

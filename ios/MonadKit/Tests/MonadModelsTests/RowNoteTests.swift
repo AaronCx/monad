@@ -97,6 +97,57 @@ import Testing
         #expect(RowNote(.other(kind: "options_changed")) == RowNote(words: "The model or effort was changed."))
     }
 
+    // MARK: Who says yes from now on
+
+    /// The computer's sentence, whatever its reason is, and who did it. It is not in quotes: an agent cannot write this event.
+    @Test(arguments: [
+        ("Pocket", "d", "You: From now on this session asks."), ("Air", "other", "Air: From now on this session asks."),
+        ("human", nil, "On the computer: From now on this session asks."), ("monad", nil, "From now on this session asks."),
+        // A phone can have any name.
+        ("monad", "other", "monad: From now on this session asks."), ("a\u{202E}b", "other", "a\\u{202E}b: From now on this session asks."),
+    ] as [(String, String?, String)])
+    func whoHadItAsk(by: String, device: String?, words: String) throws {
+        for reason in ["person", "hour", "restart", "computer", "mode", "closed", "model", "address", "harness", "later"] {
+            var payload: [String: JSONValue] = ["from": "auto", "to": "ask", "by": .string(by), "reason": .string(reason), "message": "From now on this session asks."]
+            payload["deviceId"] = device.map(JSONValue.string)
+            #expect(RowNote(.permissions(try #require(PermissionsChanged(payload: .object(payload)))), mine: "d") == RowNote(words: words))
+        }
+    }
+
+    /// As the screen has it, with a phone that chose and one that had it ask.
+    @Test func eachChangeOfWhoSaysYesIsARow() async throws {
+        let host = FakeMachine(name: "Studio")
+        let session = await host.tell("a", turns: [("Look at the build", [.say("ok")])])
+        let app = try await app(with: host)
+        let talk = app.machines[0].conversation(session)
+        await host.choose(.auto, in: session, by: talk.deviceId)
+        await host.end(session, for: .person)
+        await talk.open()
+        try await eventually("all of it") { talk.items.count == 4 }
+        let words = talk.items.compactMap { RowNote($0.row.content, mine: talk.deviceId)?.words }
+        #expect(words.count == 2 && words.first?.hasPrefix("You: Claude decides by itself in this session from now on") == true)
+        #expect(words.last == "On the computer: From now on this session asks. Commands that it has started can go on.")
+        await talk.close()
+        await app.end()
+    }
+
+    /// From the first plan to the yes, and after a no it plans on. What is on disk says it at once, the next time too.
+    @Test(arguments: [true, false]) func whetherClaudePlansIsKnownToTheConversation(isYes: Bool) async throws {
+        let host = FakeMachine(name: "Studio", script: { _ in [.propose("1. Read it"), .say("Done")] })
+        let session = await host.tell("a")
+        let app = try await app(with: host)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("it is there") { talk.canSend }
+        #expect(!talk.isPlanning)
+        await host.work(on: "Make a plan", in: session)
+        try await eventually("the plan") { await host.open().count == 1 && talk.isPlanning }
+        await host.answerAtTheComputer(try #require(await host.open().first).key, yes: isYes)
+        try await eventually("its end") { talk.items.contains { $0.row.call?.isOver == true } && talk.isPlanning == !isYes }
+        await talk.close()
+        await app.end()
+    }
+
     /// The vendor's own text can have any words in it, and what is to do stands where the message waits.
     @Test func aRefusedMessageIsNoErrorOfTheAgent() {
         #expect(
