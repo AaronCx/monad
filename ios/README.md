@@ -282,6 +282,9 @@ of its own, so a step with thousands of lines does not grow by many screens. Wha
 end, all else at its top. Once you scrolled up or down in such a box, more of the output or of the answer below does
 not move what you read. Only the first lines of a command of Codex can still push it down when the command ends.
 
+A conversation goes along with what comes while you are at its end. When you scroll up, also by a few lines, it
+stays there until you come back to the end or tap **To the newest**.
+
 Claude Code sends all of it at the end, as one block of code. That is shown whole, without **Show the lines
 above**, and with the steps of a progress bar on one line: the carriage return between them is written out, as
 `\u{D}`. A command that never got a yes printed nothing. What stands there then is what the agent or the

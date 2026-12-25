@@ -13,6 +13,8 @@ struct ChatScreen: View {
     @State private var boxBeingRead: UUID?
     @State private var isTouched = false
     @State private var isNearEnd = true
+    /// How far the end was below the screen when a finger began to move the page.
+    @State private var belowBefore: CGFloat = 0
     /// Nothing is below what is on the screen.
     @State private var isAtEnd = true
     @State private var isNearTop = false
@@ -99,11 +101,11 @@ struct ChatScreen: View {
         // While someone reads further up, or in the box of a step, nothing moves under their eyes.
         .defaultScrollAnchor(isFollowing && boxBeingRead == nil ? .bottom : .top, for: .sizeChanges)
         .onScrollPhaseChange { _, phase, context in
-            let now = phase == .interacting || phase == .decelerating || phase == .tracking
-            // Where it came to rest counts, also when the last step of it was not measured.
+            let now = phase == .interacting || phase == .decelerating || phase == .tracking, below = Self.below(context.geometry)
+            if phase == .interacting { belowBefore = below }
+            // Where it came to rest counts, also when the last step of it was not measured. Whoever went up by a few lines reads them.
             if isTouched, !now {
-                let below = Self.below(context.geometry)
-                (isFollowing, boxBeingRead) = (below < 80, nil)
+                (isFollowing, boxBeingRead) = (below < 8 || below < 80 && below < belowBefore, nil)
                 if isFollowing { settle(below) }
             }
             if isTouched != now { isTouched = now }

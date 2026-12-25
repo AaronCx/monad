@@ -787,6 +787,25 @@ final class DemoTests: XCTestCase {
         }
     }
 
+    /// Whoever goes up by a few lines reads them. The page went back to its end by itself when the finger was gone.
+    func testAPageThatStandsALittleHigherStaysThere() {
+        app.launchArguments = ["-gallery", "84-command-says-more"]
+        app.launch()
+        let answer = text("There are 4,096 tiles"), more = app.buttons["More"].firstMatch, newest = app.buttons["To the newest"].firstMatch
+        XCTAssert(answer.waitForExistence(timeout: 60) && more.waitForExistence(timeout: 10))
+        let start = answer.standsStill().minY
+        let there = answer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        there.press(forDuration: 0.05, thenDragTo: there.withOffset(CGVector(dx: 0, dy: 60)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        let place = answer.standsStill().minY
+        XCTAssert(place > start + 20 && place < start + 80, "it is \(place - start) points higher")
+        XCTAssert(newest.waitForExistence(timeout: 5), "nothing says how to come back")
+        more.tap()
+        XCTAssert(text("number 1").waitForExistence(timeout: 10))
+        XCTAssertEqual(answer.standsStill().minY, place, accuracy: 2, "what came moved the lines under the reader")
+        newest.tap()
+        XCTAssert(isInSight(text("number 1")), "that is not the newest")
+    }
+
     /// A finger went up and came back to the end. What comes then is seen as before, also above the keyboard.
     func testWhoeverCameBackToTheEndSeesWhatComes() {
         app.launchArguments = ["-gallery", "84-command-says-more"]
