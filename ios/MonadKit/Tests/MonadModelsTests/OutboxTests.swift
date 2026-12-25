@@ -902,19 +902,21 @@ extension MachineStore {
     }
 
     /// Whoever stopped it here knows that what is on the computer waits for them, also while the news of it are still on their way.
-    @Test func whatIsSentAfterAStopGoesOut() async throws {
+    /// `isKnown`: whether the turn has its row here by then. A Stop right after the message can be faster.
+    @Test(arguments: [true, false]) func whatIsSentAfterAStopGoesOut(isKnown: Bool) async throws {
         let screen = try await open()
+        if !isKnown { await screen.host.withhold("event") }
         try await tap("wait", in: screen).value
-        try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
+        if isKnown { try await eventually("its turn runs") { screen.talk.outbox.isEmpty } }
         await screen.line.hang(.answer)
         let one = try await tap("one", in: screen)
         try await eventually("it waits there") { await screen.line.isHanging }
-        await screen.host.withhold("queue")
+        await screen.host.withhold("queue", isKnown ? nil : "event")
         await screen.talk.stop()
         let two = try await tap("two", in: screen)
         await screen.host.withhold(nil)
         await screen.host.hangUp()
-        try await eventually("the news of it") { screen.talk.heldNotice != nil }
+        try await eventually("the news of it") { screen.talk.heldNotice != nil && !screen.talk.items.isEmpty }
         await screen.line.letGo(arrives: false)
         await one.value
         await two.value

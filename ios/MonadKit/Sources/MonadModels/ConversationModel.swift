@@ -1183,7 +1183,9 @@ public final class ConversationModel: Identifiable {
             // In a queue that waits for a person, taking one back can start the others, and nobody does anything now. Where messages
             // are signed it starts none. The computer says which it is, and without its answer nothing is done.
             do {
-                if try await !machine.client.session(session).needsSignature {
+                if try await machine.client.session(session).needsSignature {
+                    knewHold = true
+                } else {
                     let queue = try await machine.client.queue(in: session, signatures: false)
                     if queue.held, queue.prompts.count > 1, queue.prompts.contains(where: { $0.id == one.prompt.id }) { continue }
                     // What is on hold there now lets nothing go on when this one goes, so the news of that hold are no reason to stop.
@@ -1668,9 +1670,11 @@ public final class ConversationModel: Identifiable {
         let unsure = outbox.filter { if case .unsure = $0.state { true } else { false } }.map(\.id) + line.filter(\.isOut).map(\.message)
         do {
             let now = try await machine.client.cancel(session, turn: turn)
+            // Where its row was not here yet, whichever ran was meant. The log went as far as this then, so that is known once its row comes.
+            guard let turn else { return stops[stop] = max(stops[stop] ?? 0, now.lastSeq) }
             // The next message can have started before the news of it came, and that turn was not meant. One that is about to end can
             // still be said to run, so the log says which one it is.
-            guard let turn, [.running, .waiting].contains(now.state) else { return }
+            guard [.running, .waiting].contains(now.state) else { return }
             let page = try await machine.client.events(of: session, limit: 20)
             guard let other = page.events.last(where: { $0.kind == .prompt && $0.seq > turn }) else { return }
             // Its row can take a while. Whoever is told of that turn and stops once more means it.
