@@ -18,7 +18,7 @@ public final class NewSessionModel {
             (place, doubt, known, held, order, isSilent, trail) = (nil, nil, nil, nil, [], false, [])
             (star, keptStar, knowsStar, pickerLists, heard) = (nil, nil, false, nil, nil)
             page = nil
-            (picked, taken) = (nil, [:])
+            (picked, taken, modelSearch) = (nil, [:], "")
             model = nil
             choosing.end()
             (tapped, isSeen) = (nil, false)
@@ -223,8 +223,21 @@ public final class NewSessionModel {
     public var hints: [String] { (shown.harnesses.first { $0.id == harness }?.hints ?? []).map(Exact.shown) }
     public var hintsOnSheet: [String] { allModels == nil ? hints : [] }
 
+    /// What is looked for on the page with all of them. It is here, so that it is not lost when the phone is folded.
+    public var modelSearch = ""
+    /// What stands on that page.
+    public var groupsOnPage: [ModelGroup] { modelGroups.found(by: modelSearch) }
+    /// In the place of the models, where the search finds none.
+    public var noHit: String? { groupsOnPage.isEmpty && !modelGroups.isEmpty ? ModelWords.noHit : nil }
+    /// For VoiceOver, while something is looked for.
+    public var hitsNotice: String? {
+        if modelSearch.allSatisfy(\.isWhitespace) || modelGroups.isEmpty { return nil }
+        let count = groupsOnPage.reduce(0) { $0 + $1.items.count + $1.off.count }
+        return count == 0 ? ModelWords.noHit : ModelWords.models(count)
+    }
+
     /// From that page back to the sheet, also with the one that was marked already.
-    public func take(_ model: ModelItem) { (self.model, trail) = (model, []) }
+    public func take(_ model: ModelItem) { (self.model, trail, modelSearch) = (model, [], "") }
 
     /// The computer cannot say whether the chosen one works, which is said beside it.
     public var isUnchecked: Bool { model.flatMap(shown.find)?.isUnchecked == true }
@@ -293,7 +306,7 @@ public final class NewSessionModel {
         } else if id != harness {
             let next = first(of: one) ?? taken[id].flatMap { old in one.items.first { $0.id.isSameId(old.id) && $0.isSaid(as: old) } }
             if next == nil { picked = id }
-            model = next
+            (model, modelSearch) = (next, "")
         }
     }
     /// The harness is chosen and its model is not.

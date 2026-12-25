@@ -146,7 +146,7 @@ public final class FolderModel {
             rows = level.folders.enumerated().map { index, folder in
                 Row(
                     id: index, name: shown(folder.name), detail: folder.projectId != nil ? FolderWords.isRegistered : folder.repository ? FolderWords.isRepository : nil,
-                    step: step.folder.going(into: folder.name).map { FolderStep(folder: $0, repository: folder.repository, projectId: folder.projectId) }, plain: Self.plain(folder.name))
+                    step: step.folder.going(into: folder.name).map { FolderStep(folder: $0, repository: folder.repository, projectId: folder.projectId) }, plain: folder.name.plain)
             }
             state = .level
             find()
@@ -161,10 +161,13 @@ public final class FolderModel {
         }
     }
 
-    private static func plain(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil) }
-
     private func find() {
-        let words = Self.plain(search.trimmingCharacters(in: .whitespacesAndNewlines))
+        let words = search.trimmingCharacters(in: .whitespacesAndNewlines).plain
         hits = words.isEmpty ? rows : rows.filter { $0.plain.contains(words) }
     }
+}
+
+extension String {
+    /// For a search, without capitals, accents and wide letters.
+    var plain: String { folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil) }
 }

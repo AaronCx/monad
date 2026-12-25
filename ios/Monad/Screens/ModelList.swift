@@ -173,14 +173,18 @@ private struct StayingTitle: View {
 }
 
 extension View {
-    /// For the scroll view of a `ModelList` that is a page of its own: once there are rows, the marked one is in view. After that only a finger
-    /// moves the page.
-    func begins(at marked: String?, hasRows: Bool) -> some View { modifier(BeginsAtARow(marked: marked, hasRows: hasRows)) }
+    /// For the scroll view of a `ModelList` that is a page of its own: once there are rows, the marked one is in view, or the top while something is
+    /// looked for. After that only a finger moves the page, and another `search`, whose hits are read from the top.
+    func begins(at marked: String?, hasRows: Bool, search: String = "") -> some View { modifier(BeginsAtARow(marked: marked, hasRows: hasRows, search: search)) }
+    /// All that is in that scroll view, where one can search in it.
+    func isSearched() -> some View { id(BeginsAtARow.top) }
 }
 
 private struct BeginsAtARow: ViewModifier {
     var marked: String?
     var hasRows: Bool
+    var search: String
+    static let top = "top of the page"
     @State private var hasBegun = false
 
     func body(content: Content) -> some View {
@@ -188,8 +192,9 @@ private struct BeginsAtARow: ViewModifier {
             content.onChange(of: hasRows, initial: true) {
                 guard hasRows, !hasBegun else { return }
                 hasBegun = true
-                if let marked { page.scrollTo(marked) }
+                if let marked, search.isEmpty { page.scrollTo(marked) }
             }
+            .onChange(of: search) { page.scrollTo(Self.top, anchor: .top) }
         }
     }
 }
