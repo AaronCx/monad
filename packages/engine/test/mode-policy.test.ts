@@ -149,6 +149,46 @@ describe("decideReviewPermission", () => {
     expect(decideReviewPermission(request({ kind: "think" }))).toEqual({ kind: "allow" });
   });
 
+  test("judges the folder that Claude Code's Grep and Glob search by their own input, which the locations leave out", () => {
+    const worktree = temporary("monad-review-");
+    const outside = temporary("monad-outside-");
+    mkdirSync(join(worktree, "src"));
+    symlinkSync(outside, join(worktree, "out"), "junction");
+    const verdict = (name: string, input: unknown, locations?: Array<{ path: string }>) => {
+      const params = request({ kind: "search", name, rawInput: input, locations });
+      return [decideReviewPermission(params, { worktree }).kind, decideFixPermission(params, fixIn(worktree)).kind];
+    };
+    const pattern = "a";
+    for (const name of ["Grep", "Glob"]) {
+      for (const path of [undefined, "", ".", "src", "src/not-there", worktree, join(worktree, "src")]) {
+        expect([name, path, ...verdict(name, { pattern, path })]).toEqual([name, path, "allow", "allow"]);
+      }
+      const others = [outside, join("..", "x"), join("src", "..", "..", "x"), "out", join(worktree, "out"), "~", "~/x", " src", "src ", "\u200bsrc", "/", `${worktree}-2`, 7, null, ["src"]];
+      for (const path of others) {
+        expect([name, path, ...verdict(name, { pattern, path })]).toEqual([name, path, "reject", "forward"]);
+      }
+      // An input that is not theirs, and a place that the adapter does name.
+      expect([undefined, "a", {}, { pattern: 7 }].map((input) => verdict(name, input)[0])).toEqual(["reject", "reject", "reject", "reject"]);
+      expect(verdict(name, { pattern }, [{ path: outside }])[0]).toBe("reject");
+    }
+    // Of another tool the input says nothing.
+    expect(verdict("Search", { pattern, path: "src" })[0]).toBe("reject");
+  });
+
+  test("and the folder that an absolute pattern of Glob begins in", () => {
+    const worktree = temporary("monad-review-");
+    const outside = temporary("monad-outside-");
+    const glob = (pattern: string) => decideReviewPermission(request({ kind: "search", name: "Glob", rawInput: { pattern } }), { worktree }).kind;
+    for (const pattern of ["**/*.ts", "src/*", "{a,b}/..c", "a..b/*", join(worktree, "*.ts"), join(worktree, "src", "{a,b}", "*")]) {
+      expect([pattern, glob(pattern)]).toEqual([pattern, "allow"]);
+    }
+    for (const pattern of [join(outside, "*"), `${outside}{,x}/*`, `${worktree}{-2,}/*`, "../*", "src/../../*", `${worktree}/*/../../*`, "/*", "/{etc,x}/*"]) {
+      expect([pattern, glob(pattern)]).toEqual([pattern, "reject"]);
+    }
+    // A Grep's pattern is text.
+    expect(decideReviewPermission(request({ kind: "search", name: "Grep", rawInput: { pattern: "/../" } }), { worktree }).kind).toBe("allow");
+  });
+
   test("allows any monad-checks tool regardless of kind", () => {
     expect(decideReviewPermission(checksToolRequest())).toEqual({ kind: "allow" });
   });
@@ -689,11 +729,11 @@ describe("ModeAwarePermissionPolicy", () => {
       const { policy, resolved } = makeModePolicy({ mode: "interactive", cwd: "/tmp" }, undefined, checks);
       const run = await policy.request(SESSION_ID, runChecks(), NEVER_ASKED);
       expect(run.outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
-      for (const tool of ["list_checks", "check_config"]) {
+      for (const tool of ["list_checks", "check_config", "show_diff"]) {
         const other = await policy.request(SESSION_ID, mcpToolRequest({ tool }), NEVER_ASKED);
         expect(other.outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
       }
-      expect(resolved.map(({ meta }) => meta.by)).toEqual(Array(3).fill("policy:interactive"));
+      expect(resolved.map(({ meta }) => meta.by)).toEqual(Array(4).fill("policy:interactive"));
       expect([checks.asked.length, checks.allowed]).toEqual([1, []]);
     }
   });
@@ -1277,7 +1317,7 @@ describe("monad-checks recognition", () => {
   });
 
   test("every served suffix is a monad tool", () => {
-    for (const tool of ["run_checks", "list_checks", "check_config"]) {
+    for (const tool of ["run_checks", "list_checks", "check_config", "show_diff"]) {
       expect(isMonadChecksTool(mcpToolRequest({ tool }))).toBe(true);
     }
   });

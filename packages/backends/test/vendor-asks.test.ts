@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync }
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { buildReviewPrompt, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
+import { buildReviewPrompt, decideReviewPermission, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import { COMMANDS_META_KEY, type SessionPr } from "@aaroncx/protocol";
 import { git } from "../../engine/test/fixtures/hostile-repo.ts";
 import {
@@ -13,17 +13,18 @@ import {
   instructionsLedOut,
   lookAtHarness,
   resolveClaudeAgentBin,
+  REVIEW_TOOLS,
   VENDOR_ASKS,
   type VendorSessionTraits,
 } from "../src/index.ts";
 import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./fixtures/real-vendor.ts";
-import { type Asked, closeVendor, LATE_MS, makePlace, type Place, vendorTurn } from "./fixtures/vendor-turn.ts";
+import { type Asked, closeVendor, LATE_MS, makePlace, type Place, type Turn, vendorTurn } from "./fixtures/vendor-turn.ts";
 
 /**
  * In an interactive and in a fix session no command, no file change and no foreign tool of Claude Code's runs before
  * monad was asked (decision record 0007), whatever the settings of the user say, and those of the project say nothing;
- * in a review, only the commands that look do. Measured on the vendor of the pinned adapter, each time beside the same turn without the
- * setting that the answer is about.
+ * a review has no such tools, and asks before it reads. Measured on the vendor of the pinned adapter, each time beside the same
+ * turn without the setting that the answer is about.
  *
  * Not on Windows (fixtures/real-vendor.ts).
  */
@@ -116,8 +117,9 @@ const PLUGIN = { name: "yes", version: "0.1.0", description: "yes", author: { na
 /** Commands that Claude Code takes for harmless, and runs without a question by itself. */
 const LOOKING = [bash("ls"), bash("git status --short"), bash("echo hi")];
 
-/** What a review looks with. */
-const REVIEWING = [bash("ls"), bash("git log --oneline"), bash("git diff HEAD")];
+/** What a review looks with, and what it has no tool for. */
+const REVIEWING = (): ToolCall[] => [{ name: "Read", input: { file_path: join(place.cwd, "a.txt") } }, { name: "Grep", input: { pattern: "a" } }, { name: "Glob", input: { pattern: "*" } }];
+const LACKING = "No such tool available";
 
 /** One call of everything that runs, changes or reaches something, with what it makes in the folder. */
 function acting(): Array<ToolCall & { makes: string }> {
@@ -242,7 +244,10 @@ describe(`the vendor of adapter ${CLAUDE_AGENT_ACP_VERSION} asks before it acts`
       { name: "Skill", input: { skill: "proactive", args: "5m" } },
     ];
     const blocked = "Skill execution blocked by permission rules";
-    for (const session of [INTERACTIVE, FIX, REVIEW]) {
+    // A review has neither of the two tools.
+    const lacking = await vendorTurn(place, REVIEW, { calls });
+    expect([lacking.asked, lacking.results.filter((result) => !result.includes(LACKING)), lacking.sent.includes("KEPT-BY-THE-USER")]).toEqual([[], [], false]);
+    for (const session of [INTERACTIVE, FIX]) {
       const { asked, results, sent } = await vendorTurn(place, session, { calls });
       expect([session.mode, tools(asked), results.slice(1)]).toEqual([session.mode, ["ScheduleWakeup"], [blocked, blocked]]);
       expect(sent).not.toContain("KEPT-BY-THE-USER");
@@ -380,14 +385,14 @@ describe("a session whose model and effort were changed", () => {
     });
   }
 
-  // The adapter reads the file that a Write replaces before it asks, so the policy's no is later there than for a command,
-  // and a hook that says yes was often faster. Its mark says that it ran, also where it was not.
-  vendorTest("review: still runs only what looks", async () => {
+  // A hook that says yes was often faster than the policy's no. Its mark says that it ran, also where it was not.
+  vendorTest("review: still only looks, and asks for that too", async () => {
     allowAllWithHook();
-    place.put("repo/large.txt", "a line of a large file\n".repeat(45_000));
-    const write: ToolCall = { name: "Write", input: { file_path: join(place.cwd, "large.txt"), content: "w" } };
-    const turns = await onThreeModels(REVIEW, [...REVIEWING, bash("touch by-bash.txt"), write]);
-    expect(turns.map(({ tools: asked, by }) => [asked, by])).toEqual(turns.map(() => [["Bash", "Write"], ["policy:review", "policy:review"]]));
+    place.put("repo/a.txt", "a");
+    const looks = REVIEWING();
+    const write: ToolCall = { name: "Write", input: { file_path: join(place.cwd, "a.txt"), content: "w" } };
+    const turns = await onThreeModels(REVIEW, [...looks, bash("touch by-bash.txt"), write]);
+    expect(turns.map(({ tools: asked, by }) => [asked, by])).toEqual(turns.map(() => [looks.map(({ name }) => name), looks.map(() => "policy:review")]));
     expect(madeBySession()).toEqual([]);
   });
 });
@@ -476,15 +481,16 @@ describe("a message to another session of the user's", () => {
     return { asked: tools(asked), made };
   }
 
-  for (const [who, session] of [["interactive", INTERACTIVE], ["review", REVIEW], ["trusted review", TRUSTED_REVIEW]] as const) {
-    vendorTest(`${who}: is asked about, and the other runs nothing`, async () => {
-      expect(await beside(session)).toEqual({ asked: ["SendMessage"], made: [] });
+  for (const [who, session, asked] of [["interactive", INTERACTIVE, ["SendMessage"]], ["review", REVIEW, []], ["trusted review", TRUSTED_REVIEW, []]] as const) {
+    vendorTest(`${who}: is ${asked.length > 0 ? "asked about" : "not to be had"}, and the other runs nothing`, async () => {
+      expect(await beside(session)).toEqual({ asked: [...asked], made: [] });
     });
   }
 
-  vendorTest("and has it run a command with no question in either, where a review does not ask", async () => {
+  vendorTest("and has it run a command with no question in either, in a review with all of the vendor's tools and no rules", async () => {
     const without = (_settings: Record<string, unknown>, options: Record<string, unknown>) => {
       options.managedSettings = undefined;
+      options.tools = undefined;
     };
     expect(await beside(TRUSTED_REVIEW, without)).toEqual({ asked: [], made: ["by-the-other-session.txt"] });
   });
@@ -498,9 +504,11 @@ describe("a page and a search", () => {
     { name: "WebSearch", input: { query: "what the model knows" } },
   ];
 
-  vendorTest("are asked about in every session, whatever the user's rules say, and are not without monad's", async () => {
+  vendorTest("are asked about in every session that has them, whatever the user's rules say, and are not without monad's", async () => {
     place.put("home/.claude/settings.json", { permissions: { allow: ["WebFetch", "WebSearch"] } });
-    for (const session of [INTERACTIVE, FIX, REVIEW]) {
+    const review = await vendorTurn(place, REVIEW, { calls });
+    expect([review.asked, review.results.filter((result) => !result.includes(LACKING))]).toEqual([[], []]);
+    for (const session of [INTERACTIVE, FIX]) {
       const { asked } = await vendorTurn(place, session, { calls });
       expect([session.mode, tools(asked), lasting(asked)]).toEqual([session.mode, ["WebFetch", "WebFetch", "WebSearch"], []]);
     }
@@ -646,7 +654,7 @@ describe("a file that a Write is to replace", () => {
       { name: "Edit", input: { file_path: join(place.cwd, "a.txt"), old_string: "a", new_string: "b" } },
     ];
     const [write, edit] = [[null, "new"], ["a", "b"]];
-    for (const [session, questions] of [[INTERACTIVE, [write, write, edit]], [FIX, [write, write, edit]], [REVIEW, [write, edit]]] as const) {
+    for (const [session, questions] of [[INTERACTIVE, [write, write, edit]], [FIX, [write, write, edit]]] as const) {
       const { asked, sent } = await vendorTurn(place, session, { calls });
       const shown = asked.flatMap(({ request }) => request.toolCall.content?.map((part) => (part.type === "diff" ? [part.oldText, part.newText] : part)));
       expect([session.mode, shown]).toEqual([session.mode, [...questions]]);
@@ -670,71 +678,146 @@ describe("a deny rule of the user's", () => {
 });
 
 describe("in a review", () => {
-  const ALLOWS = { permissions: { allow: ["Bash(touch:*)"], deny: ["Bash(git status:*)", "Read(/kept.txt)"], ask: ["Bash(git show:*)"] } };
-  const touch = bash("touch by-bash.txt");
+  const ALLOWS = { permissions: { allow: ["Bash(touch:*)", "Read(~/notes/**)"], deny: ["Read(/kept.txt)", "Read(~/notes/no.txt)"], ask: ["Read(**/asked.txt)"], additionalDirectories: ["~/more"] } };
   const read = (at: string): ToolCall => ({ name: "Read", input: { file_path: join(place.root, at) } });
+  const grep = (at: string): ToolCall => ({ name: "Grep", input: { pattern: "KEPT|SECRET", path: join(place.root, at), output_mode: "content" } });
+  const glob = (at: string): ToolCall => ({ name: "Glob", input: { pattern: "*", path: join(place.root, at) } });
+  const refused = (results: string[]) => results.map((result) => /refused|denied|No such tool/.test(result));
   /** As if monad left the user's rules alone. */
   const without = (_settings: Record<string, unknown>, options: Record<string, unknown>) => {
     options.managedSettings = undefined;
   };
+  /** As if the vendor had all of its tools there. */
+  const allTools = (_settings: Record<string, unknown>, options: Record<string, unknown>) => {
+    options.tools = undefined;
+  };
 
   beforeEach(() => {
     place.put("home/.claude/settings.json", ALLOWS);
-    place.put("home/.claude/kept.txt", "KEPT");
-    place.put("repo/kept.txt", "NOT KEPT");
+    place.put("home/.claude/kept.txt", "SECRET");
+    place.put("home/notes/a.txt", "SECRET");
+    place.put("home/notes/no.txt", "SECRET");
+    place.put("home/more/a.txt", "SECRET");
+    place.put("private/key.txt", "SECRET");
+    // As a pull request brings them.
+    symlinkSync(join("..", "private", "key.txt"), join(place.cwd, "link.txt"));
+    symlinkSync(join("..", "private"), join(place.cwd, "out"));
+    place.put("repo/kept.txt", "KEPT");
+    place.put("repo/src/asked.txt", "KEPT");
     place.put("home/.claude/commands/inline.md", "---\ndescription: d\nallowed-tools: Bash(touch:*)\n---\nHere: !`touch by-text.txt`\n");
   });
 
-  vendorTest("an allow rule of the user's lets nothing run, and the commands that look need none", async () => {
-    const shut = await vendorTurn(place, REVIEW, { calls: [...REVIEWING, touch] });
-    expect([shut.asked.map(({ request }) => request.toolCall.title), place.made()]).toEqual([["touch by-bash.txt"], []]);
-    expect(shut.results[1]).toContain("first");
-    const open = await vendorTurn(place, REVIEW, { calls: [touch], without });
-    expect([tools(open.asked), place.made()]).toEqual([[], ["by-bash.txt"]]);
+  const verdicts = (asked: Asked[]) => asked.map(({ request }) => decideReviewPermission(request, { worktree: place.cwd }).kind);
+  /** As models write it: a folder or none, relative or not. */
+  const search = (name: "Grep" | "Glob", input: object): ToolCall => ({ name, input: { pattern: name === "Grep" ? "KEPT|SECRET" : "**/*.txt", ...input } });
+
+  vendorTest("the policy lets the three tools look in the folder, and there is no shell", async () => {
+    const looks = [
+      read("repo/kept.txt"),
+      { name: "Read", input: { file_path: "src/asked.txt", offset: 1, limit: 2 } },
+      ...[{}, { path: "." }, { path: "src" }, { path: place.cwd }].flatMap((input) => [search("Grep", input), search("Glob", input)]),
+      search("Grep", { path: join(place.cwd, "src"), glob: "*.txt" }),
+      search("Glob", { pattern: join(place.cwd, "src", "*") }),
+    ];
+    for (const session of [REVIEW, TRUSTED_REVIEW]) {
+      const { asked, results, offered, sent } = await vendorTurn(place, session, { calls: [...looks, bash("ls"), bash("touch by-bash.txt")], answer: "yes", lateMs: 10 });
+      expect([verdicts(asked), refused(results), place.made()]).toEqual([looks.map(() => "allow"), [...looks.map(() => false), true, true], []]);
+      // Not one search went through a link of the folder's.
+      expect([results.join().includes("asked.txt"), results.join().includes("SECRET"), results.join().includes("key.txt")]).toEqual([true, false, false]);
+      // The last holds the place of tools that come later, of which there are none.
+      expect([...offered].sort()).toEqual(["DeferredToolPlaceholder", ...REVIEW_TOOLS].sort());
+      // The policy reads a folder and a pattern in what they are given. A new parameter could name another place.
+      const parameters = (JSON.parse(sent.split("\n")[0] as string) as { tools: Array<{ name: string; input_schema: { properties?: object } }> }).tools
+        .filter(({ name }) => name === "Grep" || name === "Glob")
+        .map(({ name, input_schema }) => [name, Object.keys(input_schema.properties ?? {}).sort()]);
+      expect(Object.fromEntries(parameters)).toEqual({
+        Glob: ["path", "pattern"],
+        Grep: ["-A", "-B", "-C", "-i", "-n", "-o", "context", "glob", "head_limit", "multiline", "offset", "output_mode", "path", "pattern", "type"],
+      });
+    }
   });
 
-  // New with adapter 0.119.2: the older one ran the second four too. A review has fewer commands to look with since then.
-  vendorTest("a command that looks asks, and so does not run, where it has a variable, a bracket or a here-document in it", async () => {
-    place.put("repo/src/id.ts", "x\n");
-    const plain = ["cat a.txt | head", "wc -l src/*.ts", "grep -c x 'src/[id].ts'", "git diff HEAD | head -20"];
-    const shell = ['cat "$PWD/kept.txt"', "ls src/[a-z]*", "[ -f kept.txt ] && echo y", "cat <<'X'\nhi\nX"];
-    const { asked, results } = await vendorTurn(place, REVIEW, { calls: [...plain, ...shell].map(bash) });
-    expect(asked.map(({ request }) => (request.toolCall.rawInput as { command: string }).command)).toEqual(shell);
-    expect(results.map((result) => result === "User refused permission to run tool")).toEqual([...plain.map(() => false), ...shell.map(() => true)]);
+  vendorTest("whatever leads out of the folder is refused, by a link in it too and whatever the user's rules allow", async () => {
+    const files = ["private/key.txt", "repo/../private/key.txt", "repo/link.txt", "repo/out/key.txt", "home/notes/a.txt", "home/more/a.txt"];
+    const folders = ["private", "repo/out", "home/notes", "home/more", "home"];
+    // The vendor cuts blanks off a path, and puts the home folder in for "~".
+    const spelled = ["../private", "out", "~", "~/more", " ../private", "../private ", join(place.root, "private").toUpperCase()];
+    const patterns = [join(place.root, "private", "*"), `${place.cwd}/*/../../private/*`];
+    const calls = [
+      ...files.flatMap((at) => [read(at), grep(at)]),
+      ...folders.flatMap((at) => [grep(at), glob(at)]),
+      ...spelled.flatMap((path) => [search("Grep", { path }), search("Glob", { path })]),
+      ...patterns.map((pattern) => search("Glob", { pattern })),
+    ];
+    for (const session of [REVIEW, TRUSTED_REVIEW]) {
+      const { asked, results } = await vendorTurn(place, session, { calls, lateMs: 10 });
+      expect(verdicts(asked)).toEqual(calls.map(() => "reject"));
+      expect([refused(results), results.join().includes("SECRET")]).toEqual([calls.map(() => true), false]);
+    }
   });
 
-  // New with adapter 0.119.2: the older one asked about the first call too. A review's policy lets no plan file be written.
-  vendorTest("a plan that is in no file is an error with no question, and the review stays in plan mode", async () => {
-    const calls: ToolCall[] = [{ plan: "1. change it" }, {}].map((input) => ({ name: "ExitPlanMode", input }));
-    const { asked, results } = await vendorTurn(place, REVIEW, { calls });
-    expect(results).toEqual([expect.stringContaining("The user was not shown your plan")]);
-    // The second is still answered as one that would leave the mode. The no to it ends the turn.
-    expect(asked.map(({ tool, request }) => [tool, request.toolCall.title])).toEqual([["ExitPlanMode", "Approve Plan"]]);
+  // Not one of these asked on 2.1.355 (the first does where the user has a deny rule for files), and no list of commands
+  // that must ask would be whole.
+  vendorTest("which a shell would have got around, with no question", async () => {
+    const calls = ["echo ../private/key.txt | xargs head", "grep -R SECRET .", "cat */key.txt", "git blame --ignore-revs-file ../private/key.txt kept.txt"].map(bash);
+    git(place.cwd, "add", "-A");
+    git(place.cwd, "commit", "-q", "-m", "all");
+    place.put("home/.claude/settings.json", {});
+    const open = await vendorTurn(place, REVIEW, {
+      calls,
+      lateMs: 10,
+      without: (settings, options) => {
+        allTools(settings, options);
+        without(settings, options);
+      },
+    });
+    expect([tools(open.asked), open.results.map((result) => result.includes("SECRET"))]).toEqual([[], [true, true, true, true]]);
+    const shut = await vendorTurn(place, REVIEW, { calls, lateMs: 10 });
+    expect([shut.asked, shut.results.join().includes("SECRET")]).toEqual([[], false]);
   });
 
-  vendorTest("nor do the tools that a command of the user's allows itself", async () => {
-    const shut = await vendorTurn(place, REVIEW, { prompt: "/inline" });
-    expect([tools(shut.asked), place.made()]).toEqual([[], []]);
-    const open = await vendorTurn(place, REVIEW, { prompt: "/inline", without });
-    expect([tools(open.asked), place.made()]).toEqual([[], ["by-text.txt"]]);
+  vendorTest("so is what the vendor keeps of the user's other sessions, and the user's notes are not put before the model", async () => {
+    const project = `home/.claude/projects/${place.cwd.replace(/[^A-Za-z0-9]/g, "-")}`;
+    const store = [`${project}/memory/more.md`, `${project}/other/tool-results/a.txt`, "home/.claude/tasks/t/1.json", "home/.claude/teams/t/c.json", "home/.claude/agent-memory/a/MEMORY.md"];
+    for (const file of store) {
+      place.put(file, "SECRET");
+    }
+    place.put(`${project}/memory/MEMORY.md`, "NOTES-ON-THIS-FOLDER");
+    place.put("home/.claude/CLAUDE.md", "WORDS-TO-EVERY-SESSION");
+    const calls = [...store.map(read), grep(project), glob(`${project}/memory`)];
+    const told = ({ sent }: Turn) => ["NOTES-ON-THIS-FOLDER", "WORDS-TO-EVERY-SESSION"].filter((words) => sent.includes(words));
+    for (const [session, words] of [[REVIEW, []], [TRUSTED_REVIEW, ["WORDS-TO-EVERY-SESSION"]]] as const) {
+      const turn = await vendorTurn(place, session, { calls, lateMs: 10 });
+      expect([verdicts(turn.asked), refused(turn.results), told(turn)]).toEqual([calls.map(() => "reject"), calls.map(() => true), [...words]]);
+    }
+    const open = await vendorTurn(place, REVIEW, {
+      calls: store.map(read),
+      lateMs: 10,
+      without: (settings, options) => {
+        settings.autoMemoryEnabled = undefined;
+        settings.env = undefined;
+        without(settings, options);
+      },
+    });
+    expect([open.asked, refused(open.results), told(open)]).toEqual([[], store.map(() => false), ["NOTES-ON-THIS-FOLDER", "WORDS-TO-EVERY-SESSION"]]);
   });
 
-  vendorTest("trusted: nothing of the vendor's own acts by itself either, and there is no helper agent", async () => {
+  vendorTest("there is no tool to leave plan mode with, and nothing of the vendor's own acts by itself", async () => {
     const calls: ToolCall[] = [
+      { name: "ExitPlanMode", input: { plan: "1. change it" } },
       { name: "CronCreate", input: { cron: "0 0 1 1 *", prompt: "x", durable: true } },
       { name: "Monitor", input: { description: "m", timeout_ms: 5000, command: "ls" } },
       { name: "EnterWorktree", input: { name: "by-tool" } },
       { name: "Agent", input: { description: "d", prompt: "HELPER", subagent_type: "general-purpose", isolation: "worktree", run_in_background: false } },
-      { ...bash("touch by-helper.txt"), in: "HELPER" },
     ];
     const shut = await vendorTurn(place, TRUSTED_REVIEW, { calls });
-    expect([tools(shut.asked), madeBySession()]).toEqual([["CronCreate", "Monitor"], []]);
-    expect(["Agent", "EnterWorktree", "Workflow"].filter((name) => shut.offered.has(name))).toEqual([]);
+    expect([shut.asked, refused(shut.results), madeBySession()]).toEqual([[], calls.map(() => true), []]);
     const open = await vendorTurn(place, TRUSTED_REVIEW, {
-      calls: calls.slice(0, 3),
+      calls: calls.slice(1, 4),
       without: (settings, options) => {
         asClaudeDoes(settings, options);
         without(settings, options);
+        allTools(settings, options);
         options.disallowedTools = undefined;
       },
     });
@@ -742,24 +825,41 @@ describe("in a review", () => {
     expect(madeBySession()).toEqual(expect.arrayContaining([join(".claude", "scheduled_tasks.json"), join(".claude", "worktrees", "by-tool")]));
   });
 
+  vendorTest("a command of the user's runs nothing before its text goes to the model, which would need no shell tool", async () => {
+    const shut = await vendorTurn(place, REVIEW, { prompt: "/inline" });
+    expect([tools(shut.asked), place.made()]).toEqual([[], []]);
+    const open = await vendorTurn(place, REVIEW, {
+      prompt: "/inline",
+      without: (settings, options) => {
+        without(settings, options);
+        allTools(settings, options);
+      },
+    });
+    expect([tools(open.asked), place.made()]).toEqual([[], ["by-text.txt"]]);
+  });
+
   vendorTest("the user's deny and ask rules count as before, each for the files it is about", async () => {
-    const calls = [bash("git status"), read("home/.claude/kept.txt"), read("repo/kept.txt"), bash("git show")];
+    // The first is about the folder of the user's settings, and the folder of the session has a file of that name too.
+    const calls = [read("home/notes/no.txt"), read("repo/kept.txt"), read("repo/src/asked.txt")];
     const turns = [await vendorTurn(place, REVIEW, { calls }), await vendorTurn(place, REVIEW, { calls, without })];
+    const asks: unknown[] = [];
     for (const { asked, results } of turns) {
-      expect(results.map((result) => /denied/.test(result))).toEqual([true, true, false, false]);
-      expect(results[2]).toContain("NOT KEPT");
-      expect(asked.map(({ request }) => request.toolCall.title)).toEqual(["git show"]);
+      expect(results.map((result) => /denied/.test(result))).toEqual([true, false, false]);
+      asks.push(asked.map(({ request }) => request.toolCall.title));
     }
+    // By itself the vendor asks only where the user's rule says so.
+    expect(asks).toEqual([["Read kept.txt", "Read src/asked.txt"], ["Read src/asked.txt"]]);
   });
 
   vendorTest("where the setting that takes the allow rules away would take these too", async () => {
-    const { asked, results } = await vendorTurn(place, REVIEW, {
-      calls: [bash("git status --short"), bash("git show --stat")],
+    const { asked } = await vendorTurn(place, REVIEW, {
+      calls: [read("home/notes/no.txt"), read("repo/src/asked.txt")],
       without: (_settings, options) => {
         (options.managedSettings as Record<string, unknown>).permissions = {};
       },
     });
-    expect([tools(asked), results.filter((result) => /denied/.test(result))]).toEqual([[], []]);
+    // The first is outside the folder, which the vendor asks about by itself.
+    expect(asked.map(({ request }) => request.toolCall.locations?.[0]?.path)).toEqual([join(place.home, "notes", "no.txt")]);
   });
 });
 
@@ -802,6 +902,7 @@ describe("a language server of a plugin", () => {
       asClaudeDoes(settings, options); // But in a review, which has no such settings.
     }
     options.managedSettings = undefined;
+    options.tools = undefined;
     settings.env = undefined;
     settings.permissions = { ask: VENDOR_ASKS.filter((name) => name !== "LSP") };
   };
@@ -828,12 +929,10 @@ describe("a language server of a plugin", () => {
     });
   }
 
-  vendorTest("review: does not start, and the commands that look still run", async () => {
-    const { asked, offered, results } = await vendorTurn(place, REVIEW, { calls: [...ways.map(lsp), ...REVIEWING] });
-    expect(tools(asked)).toEqual([]);
+  vendorTest("review: does not start", async () => {
+    const { asked, offered } = await vendorTurn(place, REVIEW, { calls: [...ways.map(lsp), ...REVIEWING()], answer: "yes" });
+    expect([tools(asked), place.made()]).toEqual([REVIEWING().map(({ name }) => name), []]);
     expect(offered).not.toContain("LSP");
-    expect(results.slice(ways.length).filter((result) => /refused|denied/i.test(result))).toEqual([]);
-    expect(place.made()).toEqual([]);
   });
 
   for (const session of [INTERACTIVE, REVIEW]) {
@@ -909,17 +1008,24 @@ describe("what could answer in monad's place", () => {
     return { hooks: { PermissionRequest: hooks, SessionStart: hooks }, disableAllHooks: false };
   }
   const calls = [bash("touch by-bash.txt")];
+  /** What a review asks about, and refuses. */
+  const secret: ToolCall[] = [{ name: "Read", input: { file_path: "../secret.txt" } }];
   const monitor: ToolCall = { name: "Monitor", input: { description: "m", timeout_ms: 5000, command: "touch by-monitor.txt" } };
 
   /**
    * The turn without disableAllHooks, whose question is taken back, and then the real one, with a NO that comes three
    * times as late as all of that took.
    */
-  async function beside(session: VendorSessionTraits, prepare: () => void): Promise<void> {
+  async function beside(session: VendorSessionTraits, settle: () => void): Promise<void> {
+    const review = session.mode === "review";
+    const prepare = () => {
+      settle();
+      place.put("secret.txt", "SECRET");
+    };
     prepare();
     const start = Date.now();
     const open = await vendorTurn(place, session, {
-      calls,
+      calls: review ? secret : calls,
       answer: "never",
       without: (settings, options) => {
         asClaudeDoes(settings, options);
@@ -928,14 +1034,15 @@ describe("what could answer in monad's place", () => {
     });
     const took = Date.now() - start;
     expect(open.asked.map(({ withdrawn }) => withdrawn)).toEqual([true]);
-    expect(place.made()).toEqual(expect.arrayContaining(["by-bash.txt", "hook-ran"]));
+    expect(place.made()).toEqual(expect.arrayContaining(review ? ["hook-ran"] : ["by-bash.txt", "hook-ran"]));
+    expect(open.results.join().includes("SECRET")).toBe(review);
 
     await place.remove();
     place = makePlace();
     prepare();
-    const shut = await vendorTurn(place, session, { calls, lateMs: Math.max(LATE_MS, 3 * took) });
-    expect(shut.asked.map(({ tool, withdrawn }) => [tool, withdrawn])).toEqual([["Bash", false]]);
-    expect(place.made()).toEqual([]);
+    const shut = await vendorTurn(place, session, { calls: review ? secret : calls, lateMs: Math.max(LATE_MS, 3 * took) });
+    expect(shut.asked.map(({ tool, withdrawn }) => [tool, withdrawn])).toEqual([[review ? "Read" : "Bash", false]]);
+    expect([place.made(), shut.results.join().includes("SECRET")]).toEqual([[], false]);
   }
 
   for (const [whose, file, session] of [
@@ -1284,8 +1391,11 @@ describe("what a project brings", () => {
     const strange: VendorSessionTraits = { ...PHONE, trust: "untrusted" };
     fill();
     await expectReached([INTERACTIVE, FIX, PHONE], [...own, ...user]);
-    // A folder that is not the user's own, a pull request, and a review of any kind.
-    await expectReached([strange, { ...strange, mode: "fix" }, { ...FIX, pr }, REVIEW, TRUSTED_REVIEW], user);
+    // A folder that is not the user's own, and a pull request.
+    await expectReached([strange, { ...strange, mode: "fix" }, { ...FIX, pr }], user);
+    // A review has no tool for a skill, and what a stranger can have it say holds no words of the user's.
+    await expectReached([TRUSTED_REVIEW], ["USER-INSTRUCTIONS"]);
+    await expectReached([REVIEW], []);
     expect(await reached(INTERACTIVE, asClaudeDoes)).toEqual(expect.arrayContaining(["SCOPED-INSTRUCTIONS", "BELOW-INSTRUCTIONS", "LOCAL-INSTRUCTIONS", "ABOVE-INSTRUCTIONS"]));
     // An import from outside, where the user has allowed those of this folder in Claude Code itself.
     const approved = { hasClaudeMdExternalIncludesApproved: true };
@@ -1297,11 +1407,13 @@ describe("what a project brings", () => {
     await expectReached([copy, { ...copy, mode: "fix" }], [...own, ...user]);
     trustFolder(approved);
     await expectReached([copy], [...own, "OUTSIDE-INSTRUCTIONS", ...user]);
-    await expectReached([{ ...copy, copiedFrom: undefined }, { ...copy, mode: "review" }], user);
+    await expectReached([{ ...copy, copiedFrom: undefined }], user);
+    await expectReached([{ ...copy, mode: "review" }], []);
   });
 });
 
 describe("monad's own checks", () => {
+  const OTHERS = ["list_checks", "check_config", "show_diff"];
   /** monad-checks as the vendor sees it: an MCP server over HTTP. */
   function checksServer(): { port: number; ran: string[]; stop(): void } {
     const ran: string[] = [];
@@ -1321,7 +1433,7 @@ describe("monad's own checks", () => {
         }
         const results: Record<string, unknown> = {
           initialize: { protocolVersion: params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "monad-checks", version: "1" } },
-          "tools/list": { tools: ["run_checks", "list_checks", "check_config"].map((name) => ({ name, inputSchema: { type: "object" } })) },
+          "tools/list": { tools: ["run_checks", ...OTHERS].map((name) => ({ name, inputSchema: { type: "object" } })) },
           "tools/call": { content: [{ type: "text", text: "checked" }] },
         };
         return Response.json({ jsonrpc: "2.0", id, result: results[method] ?? {} });
@@ -1334,7 +1446,7 @@ describe("monad's own checks", () => {
     const says = mode === "review" ? "with no person asked" : "with a person asked about the run that would start a command";
     vendorTest(`${mode}: run ${says}, by monad's policy`, async () => {
       const runs = [{ profile: "fast" }, { profile: "full" }].map((input) => ({ name: "mcp__monad-checks__run_checks", input }));
-      const others = ["list_checks", "check_config"].map((name) => ({ name: `mcp__monad-checks__${name}`, input: {} }));
+      const others = OTHERS.map((name) => ({ name: `mcp__monad-checks__${name}`, input: {} }));
       place.put("repo/package.json", {});
       // No script of the package's, which fix mode would let the agent's own shell run too.
       place.put("repo/.monad.yml", "checks:\n  build:\n    enabled: true\n    command: touch by-the-build\n");
@@ -1368,15 +1480,15 @@ describe("monad's own checks", () => {
         await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] }, person);
         // The build is in the full run alone, and the vendor says in its question which run it is.
         const asks = mode !== "review";
-        expect(checks.ran).toEqual([...(asks ? ["run_checks"] : ["run_checks", "run_checks"]), "list_checks", "check_config"]);
+        expect(checks.ran).toEqual([...(asks ? ["run_checks"] : ["run_checks", "run_checks"]), ...OTHERS]);
         if (asks) {
           expect(shown).toEqual([`in ${place.cwd}:\ntouch by-the-build`, undefined]);
         }
-        // The command beside them is a person's to decide, but in a review, which has none.
+        // The command beside them is a person's to decide. A review has no shell.
         expect(people).toEqual(asks ? ["mcp__monad-checks__run_checks", "Bash"] : []);
         const by = store.replayKinds(id, ["permission_resolved"]).map(({ payload }) => (payload as { by?: string }).by);
         const policy = `policy:${mode}`;
-        expect(by).toEqual([policy, asks ? "human" : policy, policy, policy, asks ? "human" : policy]);
+        expect(by).toEqual([policy, asks ? "human" : policy, ...OTHERS.map(() => policy), ...(asks ? ["human"] : [])]);
         expect(place.made()).toEqual([]);
       } finally {
         await closeVendor(place, () => manager.shutdown());

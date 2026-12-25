@@ -121,14 +121,19 @@ const USER_TIER_ONLY_META = {
 
 const WORKTREE_MAKERS = ["Agent", "EnterWorktree", "Workflow"];
 
-/** The options of a trusted review, whose policy refuses whatever asks: none of the user's allow rules counts there. */
+/** What a review asks about: everything, what it has no tool for too. */
+const REVIEW_TOOLS = ["Read", "Grep", "Glob"];
+const REVIEW_ASKS = ["Bash", ...ASKS, ...REVIEW_TOOLS];
+
+/** The options of a trusted review, whose policy answers whatever asks: none of the user's allow rules counts there. */
 const REVIEW_META = {
   claudeCode: {
     options: {
-      settings: { ...SETTINGS, env: ENV },
+      settings: { ...SETTINGS, autoMemoryEnabled: false, env: ENV as Record<string, string> },
       ...EVERY,
-      managedSettings: { strictKnownMarketplaces: [], allowManagedPermissionRulesOnly: true, permissions: { deny: DENIES, ask: ASKS } },
+      managedSettings: { strictKnownMarketplaces: [], allowManagedPermissionRulesOnly: true, permissions: { deny: DENIES, ask: REVIEW_ASKS } },
       strictMcpConfig: true,
+      tools: REVIEW_TOOLS,
       disallowedTools: WORKTREE_MAKERS,
     },
   },
@@ -154,7 +159,10 @@ function untrusted(meta: typeof USER_TIER_ONLY_META | typeof INSTRUCTED_META | t
 }
 const UNTRUSTED_META = untrusted(USER_TIER_ONLY_META);
 const COPY_META = untrusted(INSTRUCTED_META);
-const UNTRUSTED_REVIEW_META = untrusted(REVIEW_META);
+/** And of a review none of the user's own instructions, which a stranger's pull request could have it write down. */
+const UNTRUSTED_REVIEW_META = untrusted({
+  claudeCode: { options: { ...REVIEW_META.claudeCode.options, settings: { ...REVIEW_META.claudeCode.options.settings, env: { ...ENV, CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" } } } },
+});
 
 interface RecordedOpen {
   method: string;
@@ -294,8 +302,8 @@ describe("what counts of the user's and the project's configuration (decision re
         const rules = what.includes("project's rules") ? ["Read(project)", ...(copiedFrom ? folders : [])] : [];
         expect(refusingRules(session, cwd, { HOME: home, USERPROFILE: home }).deny).toEqual(what === "user's rules" ? ["Read(user)"] : rules);
         const own = what.includes("servers") ? OWN_FOLDER_META : instructions ? INSTRUCTED_META : USER_TIER_ONLY_META;
-        const meta = mode === "review" ? REVIEW_META : own;
-        expect(vendorSessionMeta(session)).toEqual(trust === "trusted" ? meta : untrusted(meta as typeof INSTRUCTED_META));
+        const [meta, strangers] = mode === "review" ? [REVIEW_META, UNTRUSTED_REVIEW_META] : [own, untrusted(own as typeof INSTRUCTED_META)];
+        expect(vendorSessionMeta(session)).toEqual(trust === "trusted" ? meta : strangers);
       });
     }
   }
@@ -431,7 +439,7 @@ describe("the user's own rules in a review", () => {
       permissions: {
         // A path with one slash is meant from the folder of the user's settings.
         deny: ["Bash(rm:*)", "Bash(/usr/bin/env:*)", "Read(~/a)", "Read(//b)", "Read(~/.claude/c)", "Edit(!~/.claude/d)", ...DENIES],
-        ask: ["Bash(git push:*)", ...ASKS],
+        ask: ["Bash(git push:*)", ...REVIEW_ASKS],
       },
     });
   });
@@ -475,7 +483,7 @@ describe("the project's own rules", () => {
       [{ mode: "interactive", trust: "untrusted", fromPhone: true }, all],
       [{ mode: "fix", trust: "untrusted", fromPhone: true }, all],
       // A pull request could keep a file from its reviewer.
-      [{ mode: "review", trust: "trusted" }, { deny: DENIES, ask: ASKS }],
+      [{ mode: "review", trust: "trusted" }, { deny: DENIES, ask: REVIEW_ASKS }],
       [{ mode: "fix", trust: "trusted", pr: PR }, { deny: DENIES, ask: [] }],
       [{ mode: "interactive", trust: "untrusted" }, { deny: DENIES, ask: [] }],
     ];

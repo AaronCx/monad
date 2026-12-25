@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { basename, dirname, join, normalize } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import type {
   PermissionOption,
   RequestPermissionRequest,
@@ -943,7 +943,7 @@ const MONAD_CHECKS_TOOL_PREFIX = `mcp__${MONAD_CHECKS_SERVER_NAME}__`;
  * after the prefix must be one of these: a name monad does not serve is not
  * monad's tool, whoever is claiming it.
  */
-const MONAD_CHECKS_TOOL_NAMES = new Set(["run_checks", "list_checks", "check_config"]);
+const MONAD_CHECKS_TOOL_NAMES = new Set(["run_checks", "list_checks", "check_config", "show_diff"]);
 
 /**
  * Tool call kinds an MCP call can arrive as. The adapter gives every
@@ -1185,10 +1185,10 @@ function lessTrusted(first: PolicyVerdict, second: PolicyVerdict): PolicyVerdict
 /**
  * The review policy verdict for one request. Total: review never forwards.
  * Allowed: think, any monad-checks tool, and a read or search inside the
- * review's folder (staysInside), which without `context` is none. The vendor
- * asks about a read only where it leads out of that folder, so an answer that
- * did not look there let a stranger's pull request have any file of the
- * computer read into a report that --post publishes. Everything else
+ * review's folder (staysInside), which without `context` is none. This is all
+ * that keeps a stranger's pull request from having any file of the computer
+ * read into a report that --post publishes: a review has the vendor ask about
+ * every read and search (vendorSessionMeta). Everything else
  * is rejected, with a message naming what was blocked so the transcript
  * shows it. A missing kind (absent, or one the SDK's schema did not
  * recognize and replaced with undefined) takes the default branch, the
@@ -1219,15 +1219,45 @@ function staysInside(
   params: RequestPermissionRequest,
   { worktree, containment }: Pick<FixPolicyContext, "worktree" | "containment">,
 ): boolean {
-  const locations = params.toolCall?.locations ?? [];
+  const located = (params.toolCall?.locations ?? []).map(({ path }) => path);
+  const searched = searchedBy(params);
+  const paths = [...located, ...(searched ?? [])];
   return (
-    locations.length > 0 &&
-    locations.every(
-      ({ path }) =>
+    paths.length > 0 &&
+    paths.every(
+      (path) =>
         componentsInside(worktree, path, { ...containment, base: worktree }) !== undefined &&
-        vendorOpensAsWritten(path, containment),
+        vendorOpensAsWritten(path, containment, searched !== undefined),
     )
   );
+}
+
+/**
+ * The folders that a call of Claude Code's Grep or Glob searches, by its own
+ * input, because the adapter's `locations` leave them out: measured on 0.119.2,
+ * a Grep in another folder has none. Undefined for every other call, and "",
+ * which is inside of nothing, for what cannot be judged. The vendor offers the
+ * two only where a session has no shell. It follows no link below the folder,
+ * and a Grep's `glob` only leaves files out. A Glob's pattern can be an absolute
+ * one, which begins in the folder before its first wildcard.
+ */
+function searchedBy(params: RequestPermissionRequest): string[] | undefined {
+  const name = permissionToolNameTrusted(params);
+  if (name !== "Grep" && name !== "Glob") {
+    return undefined;
+  }
+  const input = params.toolCall?.rawInput;
+  const { path = "", pattern } = isRecord(input) ? input : {};
+  if (typeof path !== "string" || typeof pattern !== "string") {
+    return [""];
+  }
+  const folders = [path === "" ? "." : path];
+  if (name === "Glob" && /(^|[\\/])\.\.([\\/]|$)/.test(pattern)) {
+    folders.push("");
+  } else if (name === "Glob" && isAbsolute(pattern)) {
+    folders.push(pattern.replace(/[*?[{(].*$/s, "").replace(/[^\\/]*$/, ""));
+  }
+  return folders;
 }
 
 function reviewVerdictFor(

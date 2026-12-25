@@ -280,13 +280,14 @@ function hasSpaceAtEnd(path: string): boolean {
  * plus format characters another engine might trim), and already NFC.
  * expandPath then only normalizes it (drops "." and doubled separators),
  * which resolvePhysicalPath does too.
+ *
+ * With `atHome`, a relative path will do as well: for a call of a session that
+ * has no shell, whose vendor is always in the session's folder. Not one that
+ * begins with "~".
  */
-export function vendorOpensAsWritten(path: string, host: ContainmentHost = {}): boolean {
-  return (
-    !hasSpaceAtEnd(path) &&
-    path === path.normalize("NFC") &&
-    pathForm(path, hostFrom(host)) === "absolute"
-  );
+export function vendorOpensAsWritten(path: string, host: ContainmentHost = {}, atHome = false): boolean {
+  const form = pathForm(path, hostFrom(host));
+  return !hasSpaceAtEnd(path) && path === path.normalize("NFC") && (form === "absolute" || (atHome && form === "relative" && !path.startsWith("~")));
 }
 
 /**
