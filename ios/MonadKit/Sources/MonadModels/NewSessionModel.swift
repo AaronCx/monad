@@ -199,7 +199,8 @@ public final class NewSessionModel {
         // A harness that named no model when it was chosen can name some by now. What was chosen is none of them, so it stands above them.
         if let model, model.choice == nil, let own = shown.find(model), let index = groups.firstIndex(where: { $0.items.contains { $0.backend == own.backend } }),
             !groups[index].items.contains(where: { $0.id == own.id }) {
-            groups[index].items.insert(own, at: 0)
+            // A title says who gets a chat on what is under it, and which model this one is, nobody knows.
+            if groups[index].title == nil { groups[index].items.insert(own, at: 0) } else { groups.insert(ModelGroup(id: own.id, items: [own]), at: 0) }
         }
         return groups
     }
@@ -217,6 +218,10 @@ public final class NewSessionModel {
             group.items.first { $0.id == model?.id }.map { ModelGroup(id: group.id, title: group.title, items: [$0]) }
         }
     }
+
+    /// What the computer says of these models. It stands with all of them: on their page, and on the sheet where they have none.
+    public var hints: [String] { (shown.harnesses.first { $0.id == harness }?.hints ?? []).map(Exact.shown) }
+    public var hintsOnSheet: [String] { allModels == nil ? hints : [] }
 
     /// From that page back to the sheet, also with the one that was marked already.
     public func take(_ model: ModelItem) { (self.model, trail) = (model, []) }

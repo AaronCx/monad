@@ -51,7 +51,7 @@ public enum ModelWords {
     }
     /// A row to VoiceOver, which does not see the title above it. `title` is that of its group.
     public static func spoken(_ item: ModelItem, under title: String?, isMarked: Bool) -> String {
-        [Exact.shown(item.name), title, item.note.map(Exact.shown), isMarked ? "selected" : nil].compactMap(\.self).joined(separator: ", ")
+        [Exact.shown(item.name), title, item.noteInRow.map(Exact.shown), isMarked ? "selected" : nil].compactMap(\.self).joined(separator: ", ")
     }
     static func chosen(_ model: String, under title: String?) -> String { "\(Exact.shown(model)) is chosen\(title.map { ", \($0)" } ?? "")" }
     static let keepsItsModel = "This session keeps its model."

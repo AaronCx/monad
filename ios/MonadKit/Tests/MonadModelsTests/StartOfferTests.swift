@@ -812,6 +812,109 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// The chosen one stands on the sheet under what is said of it, and above it nobody else is named.
+    @Test func theSheetSaysItAboveTheModel() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let many = (1...8).map { Entry.model("anthropic/claude-\($0)", "Claude \($0)", description: .string(Entry.byUse)) }
+        await studio.set(backends: [Entry.claude(), Entry.opencode("ready", many + [Entry.gpt()])])
+        let sheet = try await Sheet(studio), new = sheet.new
+        new.choose(harness: "opencode")
+        #expect(new.allModels == "All 9 models" && new.groupsOnSheet.isEmpty && new.modelGroups.map(\.title) == [Entry.byUse, Entry.plan])
+        new.model = try model(new, Self.gpt)
+        #expect(new.groupsOnSheet.map(\.title) == [Entry.plan] && new.groupsOnSheet[0].items.map(\.name) == ["GPT-6.2 Sol (ChatGPT)"])
+        await sheet.close()
+    }
+
+    /// An agent named no model, and now it names some that say who gets the chat. Which one it runs by itself, nobody knows.
+    @Test func itsOwnModelStandsUnderNobodysSentence() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.opencode("ready", nil, id: "newcomer")])
+        let sheet = try await Sheet(studio), new = sheet.new
+        new.choose(harness: "newcomer")
+        #expect(new.model?.choice == nil && new.canStart)
+        await studio.set(backends: [Entry.claude(), Entry.opencode(id: "newcomer")])
+        await new.lookAgain()
+        #expect(new.modelGroups.map(\.title) == [nil, Entry.byUse, Entry.plan] && new.modelGroups.map { $0.items.count } == [1, 1, 1])
+        #expect(new.modelGroups[0].items[0].id == new.model?.id && new.modelGroups[0].items[0].noteInRow == "Its own model." && new.modelLine == nil)
+        #expect(Set(new.modelGroups.map(\.id)).count == 3)
+        await sheet.close()
+    }
+
+    // MARK: What the computer says of a list
+
+    private static let planCanLack = "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins."
+    private static let hasMore = "OpenRouter has more models than this list, and you start a session with any of those on the computer: monad harness models opencode"
+    private static func copilot(_ names: String...) -> [JSONValue] {
+        names.map { Entry.model("github-copilot/\($0)", $0, description: "GitHub gets this whole chat and passes it on to whoever runs the model. It counts toward your Copilot plan.") }
+    }
+
+    /// It says something of the models that can be chosen, so it stands with them: on their page, or on the sheet where there is none. What is off has a
+    /// place of its own.
+    @Test func theHintOfAReadyOneIsShownAsItIs() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let few = [Entry.opus, Entry.gpt()], many = few + Self.copilot("a", "b", "c", "d", "e", "f", "g")
+        await studio.set(backends: [Entry.claude(), Entry.opencode("ready", few, hint: .string("\(Self.planCanLack) \(Self.hasMore)")), Entry.noModel])
+        let sheet = try await Sheet(studio), new = sheet.new
+        #expect(new.hints.isEmpty && new.hintsOnSheet.isEmpty)
+        new.choose(harness: "opencode")
+        // Nothing is put to the command at its end.
+        #expect(new.hints == ["\(Self.planCanLack) \(Self.hasMore)"] && new.hintsOnSheet == new.hints && new.explained == nil)
+        await studio.set(backends: [Entry.claude(), Entry.opencode("ready", many, hint: .string("\(Self.hasMore)\u{200B}")), Entry.noModel])
+        await new.lookAgain()
+        #expect(new.allModels != nil && new.hints == ["\(Self.hasMore)\\u{200B}"] && new.hintsOnSheet.isEmpty)
+        await studio.set(backends: [Entry.claude(), Entry.opencode("ready", many), Entry.noModel])
+        await new.lookAgain()
+        #expect(new.hints.isEmpty)
+        new.choose(harness: "monad")
+        #expect(new.explained == "monad" && new.hints.isEmpty)
+        // A server says it of each of its models.
+        let loads: JSONValue = "pc still loads its model. Open the list again in a moment."
+        await studio.set(backends: ["a", "b"].map { Entry.loop($0, "unknown", hint: loads) } + [Entry.loop("c", "unreachable", hint: "Start it there.")])
+        await new.lookAgain()
+        #expect(new.shown.harnesses.map(\.hints) == [["pc still loads its model. Open the list again in a moment."]])
+        await sheet.close()
+    }
+
+    /// GitHub says what the plan has only as a chat begins. From then on both the next sheet and that chat have the list without the others.
+    @Test func afterTheFirstCopilotChatTheListIsAnother() async throws {
+        let studio = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "x")] }
+        func offered(_ names: String..., hint: String? = nil) -> [JSONValue] {
+            [Entry.claude(), Entry.opencode("ready", [Entry.gpt()] + names.flatMap { Self.copilot($0) }, hint: hint.map(JSONValue.string))]
+        }
+        await studio.set(backends: offered("haiku", "opus", hint: Self.planCanLack))
+        let app = try await app(with: studio)
+        let machine = app.machines[0]
+        func sheet() async -> NewSessionModel {
+            let new = NewSessionModel(app)
+            new.text = "Try this"
+            await new.load()
+            _ = await machine.readOffer()
+            new.choose(harness: "opencode")
+            return new
+        }
+        func names(_ groups: [ModelGroup]) -> [String] { groups.flatMap(\.items).map(\.name) }
+        let first = await sheet()
+        #expect(names(first.modelGroups) == ["GPT-6.2 Sol (ChatGPT)", "haiku", "opus"] && first.hints == [Self.planCanLack])
+        first.model = first.models.first { $0.name == "haiku" }
+        if let line = first.modelLine {
+            var whole = Reading()
+            whole.saw(from: 0, to: 100, of: 100)
+            first.saw(whole, ofLine: line)
+        }
+        let session = try #require(await first.start()).summary.id
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("the first list") { names(talk.modelGroups).contains("opus") }
+        try await eventually("the question") { await !studio.open().isEmpty }
+        await studio.set(backends: offered("haiku"))
+        await studio.set(models: Self.copilot("haiku"), of: session)
+        await studio.answerAtTheComputer(try #require(await studio.open().first).key, yes: true)
+        try await eventually("what the plan has") { names(talk.modelGroups) == ["haiku"] }
+        let next = await sheet()
+        #expect(names(next.modelGroups) == ["GPT-6.2 Sol (ChatGPT)", "haiku"] && next.hints.isEmpty)
+        await app.end()
+    }
+
     /// The list would change while somebody looks for a model in it.
     @Test func twoAnswersAreEnough() async throws {
         let studio = FakeMachine(name: "Studio")
