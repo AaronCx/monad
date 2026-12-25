@@ -16,9 +16,12 @@ import Testing
         #expect(Printed.lines(output) == lines)
     }
 
-    private static func item(_ output: String?, _ kind: ToolPatch.Kind = .execute, isPieces: Bool? = nil) async throws -> ConversationItem {
-        var call = ToolCall(id: "t")
+    private static func item(
+        _ output: String?, _ kind: ToolPatch.Kind = .execute, isPieces: Bool? = nil, asked: [ToolCall.Permission.Outcome?] = [], isContinued: Bool = false
+    ) async throws -> ConversationItem {
+        var call = ToolCall(id: "t", isContinued: isContinued)
         (call.kind, call.output, call.isPieces) = (kind, output, isPieces)
+        call.permissions = asked.enumerated().map { ToolCall.Permission(seq: Int64($0.offset), outcome: $0.element) }
         return try #require(await Renderer().render([TranscriptRow(position: 1, lastSeq: 1, ts: "", content: .tool(call))]).first)
     }
 
@@ -46,6 +49,23 @@ import Testing
             let item = try await Self.item(text, isPieces: true)
             #expect(item.printed == text.components(separatedBy: "\n") && item.blocks.isEmpty, "\(text)")
         }
+    }
+
+    /// Its end says so in the words of the agent or of the computer, and "Output" over them would be untrue.
+    @Test func whatNeverRanPrintedNothing() async throws {
+        let words = "Permission denied; the call did not run. Do not retry it unchanged."
+        for asked in [[.denied], [.cancelled], [.cancelled, .denied]] as [[ToolCall.Permission.Outcome?]] {
+            let item = try await Self.item(words, asked: asked)
+            #expect(item.printed.isEmpty && item.blocks == MarkdownDocument(words).blocks, "\(asked)")
+        }
+        // Codex runs a command in its sandbox after the first yes, and asks again when it failed there.
+        for asked in [[], [nil], [.unclear], [.allowed], [.allowed, .denied], [.allowed, .cancelled]] as [[ToolCall.Permission.Outcome?]] {
+            let item = try await Self.item("# one", asked: asked)
+            #expect(item.printed == ["# one"] && item.blocks.isEmpty, "\(asked)")
+        }
+        // What came as pieces was printed, and before the first thing that is here there can have been a yes.
+        let pieces = try await Self.item("# one", isPieces: true, asked: [.denied]), end = try await Self.item("# one", asked: [.denied], isContinued: true)
+        #expect(pieces.printed == ["# one"] && end.printed == ["# one"])
     }
 
     private static func call(_ status: ToolPatch.Status, isPieces: Bool? = true, restIsLater: Bool? = nil, asks: Bool = false) -> ToolCall {
