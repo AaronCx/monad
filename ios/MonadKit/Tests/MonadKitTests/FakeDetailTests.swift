@@ -182,6 +182,7 @@ import Testing
         let said = try await chat.next(.error)
         let held = try #require(MessageHeld(payload: said.payload))
         #expect(held.heldFor == .asking && held.promptId == "note-c0" && held.message?.hasPrefix("A message waits: nothing asks in this session") == true && said.notSent == nil)
+        #expect(said.payload["notice"] == true)
         let queue = try await chat.phone.queue(in: chat.session, signatures: true)
         #expect(queue.heldFor == .asking && queue.prompts.map(\.withDenial) == [true, false])
         await chat.studio.letQueueGo(in: chat.session)
@@ -204,8 +205,8 @@ import Testing
         var chat = try await chat()
         await chat.studio.setQueueSample(in: chat.session, signatures: true, held: true, rows: [("p1", "Go", true)])
         await chat.studio.hold(queueOf: chat.session, for: .message)
-        let held = try #require(MessageHeld(payload: try await chat.next(.error).payload))
-        #expect(held.heldFor == .message && held.promptId == "p1" && held.message == "This session was stopped before its first message was sent. So that waits: send a message, and both are sent. Or take it back.")
+        let said = try await chat.next(.error).payload, held = try #require(MessageHeld(payload: said))
+        #expect(said["notice"] == true && held.heldFor == .message && held.promptId == "p1" && held.message == "This session was stopped before its first message was sent. So that waits: send a message, and both are sent. Or take it back.")
     }
 
     /// Whoever took a message back has the state of now without another question, in fix mode too.

@@ -517,7 +517,7 @@ public actor FakeMachine: Transport {
             case .choice, .switching: nil
             }
         guard let why, hasDetails, let first = queued[session]?.first else { return }
-        append(.error, ["message": .string(why), "heldFor": .string(reason.rawValue), "promptId": .string(first.prompt.id)], to: session)
+        append(.error, ["message": .string(why), "heldFor": .string(reason.rawValue), "promptId": .string(first.prompt.id), "notice": true], to: session)
     }
 
     /// What it waited for has come: the session asks again, or the switch of its mode failed.
@@ -1699,7 +1699,7 @@ public actor FakeMachine: Transport {
                 let said: JSONValue = [["type": "content", "content": ["type": "text", "text": "The user declined this tool call"]]]
                 update(["sessionUpdate": "tool_call_update", "toolCallId": .string(call), "status": "failed", "content": said], session)
                 update(["sessionUpdate": "usage_update", "used": 12, "size": 432_000, "cost": ["amount": .number(0.000576), "currency": "USD"]], session)
-                append(.error, ["message": "A no ends opencode's answer. Write a message to go on: what waits goes out then too."], to: session)
+                append(.error, ["message": "A no ends opencode's answer. Write a message to go on: what waits goes out then too.", "notice": true], to: session)
                 holdRest(of: session)
                 return false
             }

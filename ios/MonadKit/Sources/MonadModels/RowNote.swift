@@ -38,10 +38,13 @@ public struct RowNote: Equatable, Sendable {
 
     init(words: String, said: String? = nil) { (self.words, self.said) = (words, said) }
 
-    /// With some agents a no ends the answer, and monadd says that in an error. What tells it from a real one is the form of the log: a call of this turn
-    /// was denied, the agent said nothing after it, and the turn ends once more. After a real error it does not.
+    /// The computer says of an error that it only tells of something. An older one does not: with some agents a no ends the answer, and it says that in an
+    /// error. What tells that from a real one is the form of the log: a call of this turn was denied, the agent said nothing after it, and the turn ends
+    /// once more. After a real error it does not.
     static func isNoFault(_ row: TranscriptRow, in rows: [TranscriptRow]) -> Bool {
-        guard case .failure(let message) = row.content, !message.isEmpty, row.notSent == nil, row.held == nil,
+        guard case .failure(let message) = row.content, !message.isEmpty else { return false }
+        if row.isNotice == true { return true }
+        guard row.notSent == nil, row.held == nil,
             let after = rows.first(where: { $0.position > row.position && !$0.isBeside }), after.content == .stopped(reason: "cancelled"), after.notSent == nil
         else { return false }
         let before = rows.prefix { $0.position < row.position }, turn = before.last(where: \.isPrompt)?.position ?? 0

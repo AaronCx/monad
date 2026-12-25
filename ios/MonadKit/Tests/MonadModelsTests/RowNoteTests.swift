@@ -177,6 +177,42 @@ import Testing
         #expect(try !Self.isNoFault(Self.turn(then: [Self.isFailed, Self.isCancelled, next, Self.call("e", "in_progress"), Self.isSaid, Self.isCancelled])))
     }
 
+    /// A newer computer says of each such sentence that nothing failed, so nobody has to find it out, wherever it stands.
+    @Test func whatTheComputerOnlyTellsIsNoFault() throws {
+        func tells(_ message: String, _ isNotice: Bool = true) -> (LogEvent.Kind, JSONValue) { (.error, ["message": .string(message), "notice": .bool(isNotice)]) }
+        let refused = tells("monad refused a change of Codex's by itself, without asking you: it names one file twice, or could, and then a text can get lost. Codex was told that you refused.")
+        // The agent goes on after it, or somebody else stopped it.
+        #expect(try Self.isNoFault(Self.turn(["outcome": "selected", "optionId": "once"], then: [refused, Self.says("Then in two steps."), (.turnEnded, ["stopReason": "end_turn"])])))
+        #expect(try Self.isNoFault(Self.turn(["outcome": "cancelled"], then: [tells("A command that Codex started still runs."), Self.isCancelled])))
+        #expect(try Self.isNoFault([LogEvent(seq: 1, kind: .error, payload: tells("The mode was set again.").1)]))
+        // Without words there is nothing that it tells.
+        #expect(try !Self.isNoFault([LogEvent(seq: 1, kind: .error, payload: tells("").1)]))
+        #expect(try !Self.isNoFault(Self.turn(["outcome": "cancelled"], then: [tells("It broke.", false), Self.isCancelled])))
+    }
+
+    /// The same in a chat. Of a message that waits the row says it itself, and no provider has said any of this.
+    @Test func whatTheComputerTellsStandsQuietly() async throws {
+        let host = FakeMachine(name: "Studio")
+        await host.set(providers: [.init("pc", ["qwen"], address: "one")])
+        let session = await host.tell("a", backend: "native:pc/qwen", model: nil, turns: [("Go", [.say("Yes.")])])
+        await host.add(.error, ["message": "The model does not get this project's instructions.", "notice": true], to: session)
+        await host.add(.error, ["message": "Bad Gateway"], to: session)
+        await host.add(.error, ["message": "A message waits.", "heldFor": "asking", "promptId": "p", "notice": true], to: session)
+        await host.add(.error, ["message": "A message waits.", "heldFor": "asking", "promptId": "p"], to: session)
+        let app = try await app(with: host)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        func notes() -> [RowNote] { talk.items.compactMap { talk.note(on: $0.row) } }
+        // Whose the error is comes with the news of the session.
+        try await eventually("all of it") { talk.items.count == 6 && notes().contains { $0.provider != nil } }
+        let notes = notes(), waits = "A message had to wait. The computer said:"
+        #expect(notes.map(\.words) == ["The computer says:", "The computer reports:", waits, waits])
+        #expect(notes.map(\.isNoFault) == [true, false, true, false] && notes.map(\.provider) == [nil, "pc", nil, nil])
+        #expect(notes[0].said == "The model does not get this project's instructions." && notes[2].said == "A message waits.")
+        await talk.close()
+        await app.end()
+    }
+
     @Test @MainActor func aNoEndsAnAnswerInAChat() async throws {
         let host = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "touch never.txt"), .say("Never said")] }
         let session = await host.tell("a", backend: "opencode-acp", model: "anthropic/claude-opus-5-6")
