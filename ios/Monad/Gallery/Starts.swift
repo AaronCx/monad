@@ -115,7 +115,7 @@ enum StartStep: String, CaseIterable {
     case noneWorksOlder = "40-new-session-none-works-older"
     /// The computer does not offer the chosen one any more.
     case modelGone = "41-new-session-model-gone"
-    /// After a tap on another model, which does not have the effort of before.
+    /// After a tap on another agent, which keeps no effort of before and takes no fix.
     case effortLost = "41-new-session-effort-lost"
     /// The computer is there, and the key that a finger unlocks is void.
     case cannotConfirm = "41-new-session-cannot-confirm"
@@ -127,8 +127,8 @@ enum StartStep: String, CaseIterable {
     private var offered: [JSONValue] {
         switch self {
         case .otherHarness: [Offered.claude(), Offered.qwen("unknown"), Offered.noKey]
-        case .whyNot, .modelGone, .effortLost, .cannotConfirm, .large: [Offered.claude(), Offered.noModel]
-        case .codex: [Offered.claude(), Offered.codex(), Offered.noModel]
+        case .whyNot, .modelGone, .cannotConfirm, .large: [Offered.claude(), Offered.noModel]
+        case .codex, .effortLost: [Offered.claude(), Offered.codex(), Offered.noModel]
         case .codexOff: [Offered.claude(), Offered.codexIsOff, Offered.noModel]
         case .choose:
             [Offered.claude("not_signed_in", models: nil, hint: "Claude Code is not signed in. On the computer run: monad harness"), Offered.codex(), Offered.noModel]
@@ -161,7 +161,8 @@ enum StartStep: String, CaseIterable {
             await demo.app.machines.first?.refresh()
         case .effortLost:
             new.effort = "max"
-            new.model = new.models.first { $0.name == "Sonnet 5.5" }
+            new.isFix = true
+            new.choose(harness: "codex")
         case .codex, .codexOff: new.choose(harness: "codex")
         case .choose, .noneWorks, .noneWorksOlder, .cannotConfirm, .unfolded, .providers: break
         }
@@ -179,7 +180,7 @@ enum StartStep: String, CaseIterable {
         case .noneWorks: new.shown.noneWorks && new.model == nil
         case .noneWorksOlder: new.shown.noneWorks && !new.shown.showsHarnesses
         case .modelGone: new.modelNotice != nil && !new.canStart
-        case .effortLost: new.effortNotice != nil && new.canStart
+        case .effortLost: new.place?.project != nil && new.effortNotice != nil && new.fixNotice != nil && new.canStart
         case .cannotConfirm: new.keyNotice != nil && new.model != nil && !new.canStart
         case .unfolded: true
         case .providers: new.modelGroups.count == Offered.providers.count && new.model != nil

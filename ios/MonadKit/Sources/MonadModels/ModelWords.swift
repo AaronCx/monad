@@ -67,6 +67,7 @@ public enum ModelWords {
     /// While a turn runs, or it would seem to change that one.
     static let fromTheNextOn = "This counts from the next message on."
     static let effortLost = "Effort is \(defaultEffort) again."
+    static let fixLost = "The app went back to \u{201C}Ask me\u{201D}."
     /// While a message waits for another choice: the tap would seem to do nothing.
     static let nothingChanged = "That holds already, so nothing changed. Choose another one."
     /// The same for a chat that can go to another provider: a message whose answer has not begun goes along.

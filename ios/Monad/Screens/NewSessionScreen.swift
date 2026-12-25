@@ -91,7 +91,11 @@ struct NewSessionScreen: View {
         .onChange(of: new.problem) { before, now in if let now, before?.hasSuffix(now) != true { announce(new.problem) } }
         .onChange(of: new.modelNotice) { announce(new.isNoticeKnown ? nil : new.modelNotice) }
         .onChange(of: new.pickedNotice) { announce(new.pickedNotice) }
-        .onChange(of: new.effortNotice) { announce(new.effortNotice) }
+        // One tap can lose both. In one piece, or one would cut the other off.
+        .onChange(of: [new.effortNotice, new.fixNotice].compactMap(\.self)) { before, now in
+            let news = now.filter { !before.contains($0) }
+            if !news.isEmpty { announce(news.joined(separator: " ")) }
+        }
         .onChange(of: new.modelLine) { announce(new.spokenChange) }
         .onChange(of: new.keyNotice) { announce(new.keyNotice) }
         .onChange(of: new.machine?.absence) { announce(new.machine?.absence) }
@@ -241,6 +245,7 @@ struct NewSessionScreen: View {
         if let problem = new.problem { ProblemLine(text: problem) }
         whyNot
         if let notice = new.effortNotice { QuietLine(text: notice) }
+        if let notice = new.fixNotice { QuietLine(text: notice) }
         // Right above what it is about.
         if let notice = new.changeNotice { ProblemLine(text: notice) }
     }
