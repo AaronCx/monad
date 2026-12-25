@@ -264,7 +264,7 @@ import Testing
     /// Whatever stood in the line for its turn was not written for a session of which nobody knows who says yes.
     @Test func nothingIsSentMeanwhile() async throws {
         let room = try await AskingRoom(isPatient: true), request = Gate()
-        let talk = room.talk, notSent = "Not sent: it is not known who says yes in this session."
+        let talk = room.talk, notSent = "Not sent: it was not known who says yes in this session."
         await room.line.before("POST prompt") { await request.wait() }
         talk.draft = "a"
         async let first: Void = talk.send()
@@ -298,7 +298,7 @@ import Testing
         }
         room.talk.draft = "a"
         await room.talk.send()
-        #expect(room.asked.reasons.count == 1 && room.talk.outbox.first?.state == .failed("Not sent: it is not known who says yes in this session."))
+        #expect(room.asked.reasons.count == 1 && room.talk.outbox.first?.state == .failed("Not sent: it was not known who says yes in this session."))
         #expect(await room.count("POST /sessions/\(room.session)/prompt") == 0)
         await room.end()
     }

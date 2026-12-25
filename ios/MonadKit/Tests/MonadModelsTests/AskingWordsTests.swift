@@ -19,7 +19,7 @@ import Testing
             AskingWords.cannotWrite(Asking(word: .init(rawValue: "later"), isSure: true), AskingWords.askMe), AskingWords.askMe, AskingWords.stopAndAsk, AskingWords.stops,
             AskingWords.risk, AskingWords.notYet(nil), AskingWords.waiting(1, until: nil), AskingWords.waiting(2, until: "at 17:15"), AskingWords.waiting(2, until: "Fri at 00:15"),
             AskingWords.yours, AskingWords.isPlanning, AskingWords.stillPlans, AskingWords.anHourAfter, AskingWords.asksAgain("at 17:15"), AskingWords.isLate("Studio"),
-            AskingWords.asksNow, AskingWords.waits, AskingWords.notSent, AskingWords.didNotCount,
+            AskingWords.asksNow, AskingWords.waits, AskingWords.notSent, AskingWords.couldNotWrite, AskingWords.didNotCount,
         ]
     /// Of what waits, of a no with words, and where sessions are listed.
     private static let waiting: [String] = {

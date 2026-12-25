@@ -1068,7 +1068,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         withdrawing.remove(one.id)
         switch end {
         case .accepted where canSend: await sendAgain(one.id, for: word)
-        case .accepted: set(.failed(whyNotSend ?? notSent), of: one.id)
+        case .accepted: set(.failed(whyKept ?? notSent), of: one.id)
         case .refused: set(.failed(AskingWords.noDidNotCount), of: one.id)
         case .inDoubt: set(.failed(AskingWords.noIsInDoubt), of: one.id)
         }
@@ -1155,7 +1155,14 @@ public final class ConversationModel: Identifiable, OffersModels {
         guard let asking else { return place.word == .ask ? nil : AskingWords.notSent }
         guard asking.isFree else { return nil }
         guard asking.isKnown else { return AskingWords.notSent }
-        return cannotWrite ?? (asking.word == place.word ? nil : AskingWords.notSent(in: asking.word))
+        if cannotWrite != nil { return AskingWords.couldNotWrite }
+        return asking.word == place.word ? nil : AskingWords.notSent(in: asking.word)
+    }
+
+    /// Why nothing can be sent, in the words for a message that stays here.
+    private var whyKept: String? {
+        guard let whyNotSend, whyNotSend == cannotWrite else { return whyNotSend }
+        return wish == nil && asking?.isKnown == true ? AskingWords.couldNotWrite : AskingWords.notSent
     }
 
     /// For those behind a message that did not go out, where each needs a finger. The next question would come at once, without a tap and in the very same
@@ -1171,8 +1178,8 @@ public final class ConversationModel: Identifiable, OffersModels {
     private func stay(_ others: [Place]) {
         for other in others {
             guard case .waiting? = outbox.first(where: { $0.id == other.message })?.state else { continue }
-            if let whyNotSend {
-                set(unsent(other, wish == nil ? whyNotSend : AskingWords.notSent), of: other.message)
+            if let whyKept {
+                set(unsent(other, whyKept), of: other.message)
             } else if other.word != .ask, !isSigned {
                 // It asks by now, and nobody has to be told of a finger.
                 keepBack(other)

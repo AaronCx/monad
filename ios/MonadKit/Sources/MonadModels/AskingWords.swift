@@ -139,11 +139,12 @@ public enum AskingWords {
     static func cannotWrite(_ asking: Asking, _ button: String) -> String {
         asking.isKnown ? "This phone can write here once the session asks. Tap \(button)." : "This app does not know who says yes here, so it cannot send. Tap \(button)."
     }
-    /// At a message whose turn came meanwhile.
-    static let notSent = "Not sent: it is not known who says yes in this session."
-    /// At one that was meant for another word. "Again" is a tap for this one.
+    /// At a message whose turn came meanwhile. It still stands there when that is over, so all of these say what was, and name no button of the line.
+    static let notSent = "Not sent: it was not known who says yes in this session."
+    static let couldNotWrite = "Not sent: when its turn came, this phone could not write here."
+    /// At one that was meant for another word. "Again" is a new tap.
     static func notSent(in word: SessionSummary.Permissions) -> String {
-        "Not sent: \(word == .auto ? "Claude decides" : "nothing asks") in this session now. Again sends it there."
+        "Not sent: when its turn came, \(word == .auto ? "Claude decided" : "nothing asked") in this session. Again sends it to the session as it is now."
     }
     /// A number of the computer was not good any more, and nothing says why.
     static let didNotCount = "That did not count: it took too long, or somebody had a session ask again. Try it once more."

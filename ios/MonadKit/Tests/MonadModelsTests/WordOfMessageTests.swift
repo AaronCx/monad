@@ -19,7 +19,10 @@ import Testing
 
     private static func finger(_ word: Word) -> String { "Send to a session in which \(word == .auto ? "Claude decides" : "nothing asks"), on Studio" }
     private static func other(than word: Word) -> Word { word == .auto ? .skip : .auto }
-    private static func kept(in word: Word) -> String { "Not sent: \(word == .auto ? "Claude decides" : "nothing asks") in this session now. Again sends it there." }
+    /// It still stands at the message when the session asks again, so it says what was.
+    private static func kept(in word: Word) -> String {
+        "Not sent: when its turn came, \(word == .auto ? "Claude decided" : "nothing asked") in this session. Again sends it to the session as it is now."
+    }
 
     /// Somebody chose the word on another phone, and the computer allows it this one too.
     private func room(_ word: Word, isAllowed: Bool = true) async throws -> AskingRoom {
@@ -138,7 +141,7 @@ import Testing
                 switch then {
                 case _ where moment == .underWay: Self.changed
                 case .other: Self.kept(in: Self.other(than: word))
-                default: "Not sent: it is not known who says yes in this session."
+                default: "Not sent: it was not known who says yes in this session."
                 }
             try await eventually("the one before it is in the conversation") { room.talk.outbox.map(\.prompt.text) == ["go"] }
             #expect(states(room) == [.failed(why)])
@@ -230,7 +233,8 @@ import Testing
         switch failure {
         case .right:
             #expect(states(room).first == .failed("The computer does not allow this phone that yet. Type there once: monad permissions allow auto"))
-            #expect(last == .failed("This phone can write here once the session asks. Tap Ask me.") && !talk.canSend)
+            // How it can is said where one writes, and goes when that is over. At the message it stays.
+            #expect(last == .failed("Not sent: when its turn came, this phone could not write here.") && talk.whyNotSend?.hasSuffix("Tap Ask me.") == true)
         case .changed: #expect(states(room) == [.failed(Self.changed), .failed(Self.notYet)] && room.word == .skip && talk.canSend)
         case .number:
             let why = "That did not count: it took too long, or somebody had a session ask again. Try it once more."

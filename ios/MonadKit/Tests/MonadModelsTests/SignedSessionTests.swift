@@ -143,6 +143,8 @@ import Testing
     // MARK: Where not everything asks
 
     private nonisolated static let how = "This phone can write here once the session asks. Tap Ask me."
+    /// At a message, where it stays also when the session asks again.
+    private nonisolated static let couldNot = "Not sent: when its turn came, this phone could not write here."
 
     /// The computer takes a message there only from a phone that it allows to choose that very word. From any other one a finger would be asked for nothing.
     @Test(arguments: [
@@ -182,7 +184,7 @@ import Testing
         try await eventually("the news") { screen.talk.summary?.permissions == .skip }
         await request.open()
         _ = await (first.value, second.value)
-        #expect(screen.states.count == 2 && screen.states.last == .failed(Self.how))
+        #expect(screen.states.count == 2 && screen.states.last == .failed(Self.couldNot))
         #expect(screen.asked.reasons.count == 1)
         #expect(await screen.prompts().isEmpty)
         await screen.end()
@@ -310,7 +312,7 @@ import Testing
         #expect(talk.draft == "c")
         await read.open()
         _ = await (first.value, second.value, third.value)
-        #expect(screen.states.count == 2 && screen.states.last == .failed(Self.how) && screen.app.notice == nil)
+        #expect(screen.states.count == 2 && screen.states.last == .failed(Self.couldNot) && screen.app.notice == nil)
         #expect(screen.asked.reasons.isEmpty && talk.draft == "c")
         #expect(await screen.count("POST /sessions/\(screen.session)/prompt") == 1)
         await screen.end()
