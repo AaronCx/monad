@@ -150,7 +150,7 @@ struct ChatScreen: View {
                     ModelScreen(talk: talk).navigationDestination(isPresented: .constant(talk.agreement != nil)) {
                         AgreementScreen(
                             page: talk.agreement, machine: talk.machine.name, yes: ModelWords.agree, whyNoYes: talk.whyNoYes, saw: { talk.saw($0, of: $1) },
-                            notNow: { talk.notNow() }, agree: { Task { if await talk.agree(), let choice = talk.spokenChoice { announce(choice) } } }) {}
+                            notNow: { talk.notNow() }, agree: { Task { if await talk.agree() { announce(talk.spokenChoice) } } }) {}
                     }
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
                 }
@@ -162,7 +162,7 @@ struct ChatScreen: View {
         .comesBack(Binding(get: { isCovered }, set: { if $0, !isCovered { sheet = .model } }), while: talk.agreement != nil)
         // Whoever does not see the notice would wait for an answer that cannot come. How many wait there is no news.
         .onChange(of: Held(isSaid: talk.heldNotice != nil, waitsFor: talk.waitsFor, hasReason: talk.holdReason != nil)) { sayWhatWaits() }
-        .onChange(of: talk.choiceProblem) { if sheet != .model, let problem = talk.choiceProblem { announce(problem) } }
+        .onChange(of: talk.choiceProblem) { if sheet != .model { announce(talk.choiceProblem) } }
         // As soon as it begins to go, or what was read there would come here for a moment.
         .onChange(of: sheet) { before, _ in if before == .model { talk.forgetOptionsProblem() } }
         // No finger is asked for a message while somebody cannot see what it goes to.
@@ -178,7 +178,7 @@ struct ChatScreen: View {
 
     private var isCovered: Bool { isUnder || sheet != nil || noting != nil }
 
-    private func sayWhatWaits() { if let notice = talk.heldNotice { announce(notice) } }
+    private func sayWhatWaits() { announce(talk.heldNotice) }
 
     private struct Held: Equatable {
         var isSaid: Bool
@@ -272,9 +272,9 @@ struct ChatScreen: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { linesHeight = $0 }
             // Whoever does not see them hears each as it comes. The notice of the computer is announced for the whole app.
-            .onChange(of: talk.problem) { if let problem = talk.problem { announce(problem) } }
-            .onChange(of: talk.takenNotice) { if let notice = talk.takenNotice { announce(notice) } }
-            .onChange(of: talk.folderNotice, initial: true) { if let notice = talk.folderNotice { announce(notice) } }
+            .onChange(of: talk.problem) { announce(talk.problem) }
+            .onChange(of: talk.takenNotice) { announce(talk.takenNotice) }
+            .onChange(of: talk.folderNotice, initial: true) { announce(talk.folderNotice) }
             if let item = talk.questions.first, room > 0 { question(item) }
             if !talk.showsComposer {
                 HStack {

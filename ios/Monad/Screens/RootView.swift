@@ -77,7 +77,7 @@ struct RootView: View {
         // One that began before the app was ended goes on by itself, and the person has to see it.
         .onChange(of: app.pairing.goesOn, initial: true) { if app.pairing.goesOn, sheet == nil { sheet = .pair } }
         // It stands in the list, in the conversation or on the sheet of the questions.
-        .onChange(of: app.notice) { before, now in if let now, before?.contains(now) != true { announce(now) } }
+        .onChange(of: app.notice) { before, now in if let now, before?.contains(now) != true { announce(app.notice) } }
         // It says there what a yes did not do. What comes while the sheet goes away nobody has read.
         .onChange(of: sheet) { before, _ in if before == .questions { app.forgetNotice() } }
         .sheet(item: $sheet) { sheet in
@@ -147,12 +147,15 @@ struct ProblemLine: View {
     }
 }
 
-/// VoiceOver says it by itself. Without this priority it can say only once more what it is on.
-func announce(_ words: String) {
+@MainActor let voice = Voice { words, isUrgent in
     var said = AttributedString(words)
-    said.accessibilitySpeechAnnouncementPriority = .high
+    // Without it VoiceOver can say only once more what it is on.
+    if isUrgent { said.accessibilitySpeechAnnouncementPriority = .high }
     AccessibilityNotification.Announcement(said).post()
 }
+
+/// VoiceOver says it by itself, and under the lock what it is by the time that this is gone.
+@MainActor func announce(_ words: @autoclosure @escaping () -> String?, isUrgent: Bool = true) { voice.say(isUrgent: isUrgent, words) }
 
 /// A line that only explains, under what it is about.
 struct QuietLine: View {

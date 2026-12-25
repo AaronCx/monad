@@ -29,6 +29,7 @@ struct MonadApp: App {
             .environment(\.isUnderSomething, lock.isLocked || lock.isCovered)
             .environment(\.phoneCovered, lock.isLocked || lock.isCovered)
             .background { CoverWindow(lock: lock, isUp: lock.isLocked || lock.isCovered) }
+            .onChange(of: lock.isLocked || lock.isCovered, initial: true) { voice.isCovered = $1 }
             .task { for await _ in NetworkWatch().changes() { await app.networkChanged() } }
             // It can come after the app is on screen, and until then nothing can be signed.
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in

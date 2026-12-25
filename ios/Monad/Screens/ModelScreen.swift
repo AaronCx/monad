@@ -43,7 +43,7 @@ struct ModelScreen: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onChange(of: places) { movedAt = .now }
-        .onChange(of: talk.optionsProblem) { if let problem = talk.optionsProblem { announce(problem) } }
+        .onChange(of: talk.optionsProblem) { announce(talk.optionsProblem) }
         .navigationTitle(talk.harness.map(Exact.shown) ?? ModelWords.model)
         .navigationBarTitleDisplayMode(.inline)
         .closeButton()

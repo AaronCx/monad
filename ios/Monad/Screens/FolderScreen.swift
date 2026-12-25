@@ -139,10 +139,8 @@ private struct LevelScreen: View {
             ToolbarItem(placement: .title) { Text(verbatim: folder.title).font(.headline).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.middle) }
         }
         .task(id: phase == .active) { if phase == .active { await folder.watch() } }
-        .onChange(of: folder.state == .level ? folder.countNotice : nil) { _, count in
-            if let count { announce(count) }
-        }
-        .onChange(of: folder.failures) { if let failure = folder.failure { announce(failure) } }
+        .onChange(of: folder.state == .level ? folder.countNotice : nil) { announce(folder.state == .level ? folder.countNotice : nil) }
+        .onChange(of: folder.failures) { announce(folder.failure) }
     }
 
     private nonisolated static let page = "page"

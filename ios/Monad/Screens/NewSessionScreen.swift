@@ -82,13 +82,13 @@ struct NewSessionScreen: View {
         .background { Look.page.ignoresSafeArea() }
         .bottomBar { foot }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-        .onChange(of: new.placeNotice, initial: true) { if let notice = new.placeNotice { announce(notice) } }
+        .onChange(of: new.placeNotice, initial: true) { announce(new.placeNotice) }
         // What is left of a refusal once another model is chosen was heard with it.
-        .onChange(of: new.problem) { before, now in if let now, before?.hasSuffix(now) != true { announce(now) } }
-        .onChange(of: new.modelNotice) { if let notice = new.modelNotice, !new.isNoticeKnown { announce(notice) } }
-        .onChange(of: new.effortNotice) { if let notice = new.effortNotice { announce(notice) } }
-        .onChange(of: new.keyNotice) { if let notice = new.keyNotice { announce(notice) } }
-        .onChange(of: new.machine?.absence) { if let absence = new.machine?.absence { announce(absence) } }
+        .onChange(of: new.problem) { before, now in if let now, before?.hasSuffix(now) != true { announce(new.problem) } }
+        .onChange(of: new.modelNotice) { announce(new.isNoticeKnown ? nil : new.modelNotice) }
+        .onChange(of: new.effortNotice) { announce(new.effortNotice) }
+        .onChange(of: new.keyNotice) { announce(new.keyNotice) }
+        .onChange(of: new.machine?.absence) { announce(new.machine?.absence) }
         .navigationTitle("New session")
         .navigationBarTitleDisplayMode(.inline)
         // Without the sheet the session would still begin, and open over what the person went to.
