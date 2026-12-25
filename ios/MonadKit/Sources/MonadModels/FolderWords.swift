@@ -82,12 +82,12 @@ public enum FolderWords {
     // MARK: What a session in a picked folder is
 
     static let asksFirst = "Every command, change and web page asks first. It works on your files, not on a copy."
-    static let readsAll = "It can read everything in here without asking, so each message needs your fingerprint."
+    static let readsAll = "Some agents read everything in here without asking, so each message needs your fingerprint."
     /// Only of a repository, because the computer registers nothing else.
-    static let register = "For its CLAUDE.md, a copy and fix mode, register it on the computer: monad project add <folder>"
-    static let readsFiles = "It can read every file in here without asking, .env too."
+    static let register = "For a copy, and with some agents its CLAUDE.md and fix mode, register it on the computer: monad project add <folder>"
+    static let readsFiles = "Some agents read every file in here without asking, .env too."
     static let gitRunsPrograms = "A yes to a git command here can run programs that a repository in this folder names."
-    static let whichRules = "Your own deny and ask rules count, and those of this very folder. Those of a folder above or below it do not."
+    static let whichRules = "Claude Code keeps to your own deny and ask rules and to those of this very folder, not to those of a folder above or below it."
     static let noInstructions = "This model is not given the project's instructions or its rules."
 
     // MARK: What to do on the computer
@@ -99,11 +99,11 @@ public enum FolderWords {
 
     // MARK: In a conversation
 
-    // Messages are signed in fix mode, and in a picked folder that is no repository. There the agent reads without a question whatever a person
+    // Messages are signed in fix mode, and in a picked folder that is no repository. There some agents read without a question whatever a person
     // keeps in it.
 
     /// When it was no repository any more as the session began, and the sheet had not said so.
-    static let noRepository = "This folder is no repository, so the agent can read everything in it without asking."
+    static let noRepository = "This folder is no repository. Some agents read everything in it without asking."
 
     /// What the phone asks to confirm for a message. Nil where none is signed. The folder has only its last name there.
     static func reason(ofMessageTo session: SessionSummary?, on machine: String, onMac: Bool) -> String? {
@@ -140,7 +140,7 @@ public enum FolderWords {
     static func whySigned(_ session: SessionSummary?) -> String? {
         if let why = cannotWrite(session?.permissions) { return why }
         guard let session, session.needsSignature, session.mode != .fix else { return nil }
-        return "The agent can read everything in its folder without asking, so each message needs your fingerprint."
+        return "Some agents read everything in a folder like this without asking, so each message needs your fingerprint."
     }
 
     /// Where one writes, when something is written there already. Why it is so the computer does not say.
