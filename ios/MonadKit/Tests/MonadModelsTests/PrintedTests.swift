@@ -17,10 +17,10 @@ import Testing
     }
 
     private static func item(
-        _ output: String?, _ kind: ToolPatch.Kind = .execute, isPieces: Bool? = nil, asked: [ToolCall.Permission.Outcome?] = [], isContinued: Bool = false
+        _ output: String?, _ kind: ToolPatch.Kind = .execute, by name: String? = "Bash", isPieces: Bool? = nil, asked: [ToolCall.Permission.Outcome?] = [], isContinued: Bool = false
     ) async throws -> ConversationItem {
         var call = ToolCall(id: "t", isContinued: isContinued)
-        (call.kind, call.output, call.isPieces) = (kind, output, isPieces)
+        (call.kind, call.name, call.output, call.isPieces) = (kind, name, output, isPieces)
         call.permissions = asked.enumerated().map { ToolCall.Permission(seq: Int64($0.offset), outcome: $0.element) }
         return try #require(await Renderer().render([TranscriptRow(position: 1, lastSeq: 1, ts: "", content: .tool(call))]).first)
     }
@@ -40,6 +40,19 @@ import Testing
         for nothing in [nil, ""] {
             let item = try await Self.item(nothing)
             #expect(item.printed.isEmpty && item.blocks.isEmpty)
+        }
+    }
+
+    /// The others send it as it is, and then these backticks are from the command.
+    @Test func onlyClaudeCodePutsItInABlock() async throws {
+        let text = "```js\nlet a = 1\n```"
+        for name in ["exec_command", "shell", nil] {
+            let item = try await Self.item(text, by: name)
+            #expect(item.printed == ["```js", "let a = 1", "```"] && item.blocks.isEmpty, "\(name ?? "no name")")
+        }
+        for name in ["Bash", "PowerShell"] {
+            let item = try await Self.item(text, by: name)
+            #expect(item.printed.isEmpty && item.blocks.map { String($0.text.characters) } == ["let a = 1"], "\(name)")
         }
     }
 
