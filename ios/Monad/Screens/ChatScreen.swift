@@ -4,8 +4,6 @@ import SwiftUI
 
 struct ChatScreen: View {
     @Bindable var talk: ConversationModel
-    /// Rows that the person opened.
-    @State private var opened: Set<Int64> = []
     @State private var position = ScrollPosition(idType: Int64.self)
     /// Counts how often the scroll view was made anew.
     @State private var beginning = 0
@@ -40,9 +38,9 @@ struct ChatScreen: View {
 
     static let isOnlyRead = "This session can only be read here."
 
-    init(talk: ConversationModel, opened: Set<Int64> = [], sheet: Sheet? = nil) {
+    init(talk: ConversationModel, sheet: Sheet? = nil) {
         self.talk = talk
-        (_opened, _sheet) = (State(initialValue: opened), State(initialValue: sheet))
+        _sheet = State(initialValue: sheet)
     }
 
     private var activity: StateRing.Activity {
@@ -64,7 +62,7 @@ struct ChatScreen: View {
                         ConversationRow(
                             item: item, continuesUp: isStep && self.isStep(index - 1), continuesDown: isStep && self.isStep(index + 1), lost: lost?.words,
                             note: talk.note(on: item.row),
-                            isOpen: Binding(get: { opened.contains(item.id) }, set: { if $0 { opened.insert(item.id) } else { opened.remove(item.id) } })
+                            isOpen: isIn(\.opened, item.id), showsAll: isIn(\.shownWhole, item.id)
                         )
                         if let lost {
                             under(lost, of: item.id)
@@ -194,6 +192,10 @@ struct ChatScreen: View {
         position = ScrollPosition(idType: Int64.self)
         (isFollowing, isNearEnd, isNearTop, isTouched) = (true, true, false, false)
         beginning += 1
+    }
+
+    private func isIn(_ rows: ReferenceWritableKeyPath<ConversationModel, Set<Int64>>, _ row: Int64) -> Binding<Bool> {
+        Binding(get: { talk[keyPath: rows].contains(row) }, set: { if $0 { talk[keyPath: rows].insert(row) } else { talk[keyPath: rows].remove(row) } })
     }
 
     private func isStep(_ index: Int) -> Bool { talk.items.indices.contains(index) && talk.items[index].row.call != nil }

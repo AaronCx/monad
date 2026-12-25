@@ -267,6 +267,21 @@ final class Demo {
         await studio.ask(["title": "bun test", "kind": "execute", "command": "bun test", "folder": "~/code/atlas", "choices": choices], in: session)
     }
 
+    /// A command that prints a line each second, from when somebody looks at it.
+    func prints() async {
+        let printing = await PrintingCommand(on: studio)
+        await app.machines.first?.refresh()
+        Task {
+            while await !studio.requests.contains("GET /sessions/\(printing.session)/events") { try? await Task.sleep(for: .milliseconds(200)) }
+            for tile in 1...20 {
+                try? await Task.sleep(for: .seconds(1))
+                await printing.print(PrintingCommand.tiles(tile...tile))
+            }
+            try? await Task.sleep(for: .seconds(1))
+            await printing.end(PrintingCommand.tiles(1...20))
+        }
+    }
+
     func talk(_ name: String) -> ConversationModel {
         let id = sessions[name]!
         return app.machines.first { $0.summary(of: id) != nil }!.conversation(id)
@@ -356,6 +371,7 @@ struct DemoScreen: View {
                     await demo.app.machines.first?.refresh()
                     if UserDefaults.standard.string(forKey: "asks") == "open" { Task { await demo.askInTheOpen(talk, after: .seconds(10)) } }
                 }
+                if UserDefaults.standard.bool(forKey: "prints") { await demo.prints() }
                 isReady = true
             }
             .onChange(of: phase) { _, now in
