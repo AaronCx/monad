@@ -58,21 +58,48 @@ import Testing
         await stage.app.end()
     }
 
-    /// What only one agent does not take says nothing of another one, and what a fix may not says nothing of a session that asks.
-    @Test(arguments: [(502, "start_failed"), (400, "mode_refused"), (400, "command_refused")]) func aRefusalGoesWithWhatItIsAbout(status: Int, code: String) async throws {
+    /// What the person can change below what they wrote.
+    enum Part: CaseIterable { case folder, copy, model, mode }
+
+    /// What only one agent does not take says nothing of another one, and what a fix may not says nothing of a session that asks. Neither has to do
+    /// with the folder. Why nothing started can lie in all of them.
+    @Test(arguments: [
+        (502, "start_failed", Part.allCases), (409, "project_rules_unreadable", Part.allCases), (400, "mode_refused", [.model, .mode]), (400, "command_refused", [.model, .mode]),
+    ]) func aRefusalGoesWithWhatItIsAbout(status: Int, code: String, about: [Part]) async throws {
         let stage = try await Stage()
         let new = await stage.sheet()
-        for tap in ["model", "mode"] {
+        for part in Part.allCases {
             await stage.host.refuse("POST /sessions", status, code)
             #expect(await new.start() == nil)
             let said = try #require(new.problem)
-            // The same one once more is no other one, and the folder has nothing to do with it.
+            // The same one once more is no other one.
             new.model = new.model
-            new.choose(new.place == .chat ? .project(FolderStage.monad) : .chat)
+            new.choose(try #require(new.place))
             #expect(new.problem == said)
-            if tap == "model" { new.model = new.models.last { $0.backend != new.model?.backend } } else { new.isFix.toggle() }
-            #expect(new.problem == nil && new.canStart)
+            switch part {
+            case .folder: new.choose(.project(FolderStage.harbor))
+            case .copy: new.inItsOwnCopy.toggle()
+            case .model: new.model = new.models.last { $0.backend != new.model?.backend }
+            case .mode: new.isFix.toggle()
+            }
+            #expect(new.problem == (about.contains(part) ? nil : said) && new.canStart, "\(part)")
         }
+        await stage.app.end()
+    }
+
+    /// In the computer's words. Whoever did what they say must not read them any more.
+    @Test func pickAnotherFolder() async throws {
+        let stage = try await Stage()
+        let new = await stage.sheet()
+        let said = "This folder holds monad's own files or lies among them, and a command in it could change what makes Codex ask. So monad does not start Codex here. Pick another folder."
+        await stage.host.set(backends: [Entry.claude(), Entry.codex()])
+        await stage.machine.refresh()
+        new.choose(harness: "codex")
+        await stage.host.set(startFails: said)
+        #expect(await new.start() == nil && new.problem == said)
+        new.choose(Self.loglens)
+        #expect(new.problem == nil && new.canStart)
+        #expect(await new.start() != nil)
         await stage.app.end()
     }
 
