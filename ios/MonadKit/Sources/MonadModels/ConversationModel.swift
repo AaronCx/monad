@@ -445,10 +445,16 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// The first message that waits, and what it was signed for. Only the list of them says that, and no event does.
     private var firstWaiting: (id: String, word: SessionSummary.Permissions)?
 
-    /// What decides whether a new message gets anywhere, where not everything asks. Nil as long as it is not known, and where nothing waits for that.
-    private var firstWaits: SessionSummary.Permissions? {
-        guard machine.heldFor(in: session) == .asking, let firstWaiting, machine.heldIds(in: session)?.first == firstWaiting.id else { return nil }
-        return firstWaiting.word
+    /// The messages of which the log says that they wait until the session asks, each with the place where it says so last.
+    private var keptBack: [String: Int64] = [:]
+    /// That holds until somebody chooses anew. Such a message can have been signed for this very word: by a phone that may not choose it any more.
+    private func isKeptBack(_ id: String) -> Bool { keptBack[id].map { $0 > machine.lastChange(in: session) } ?? false }
+
+    /// Whether a new message gets anywhere, where not everything asks. Nil as long as it is not known, and where nothing waits for that.
+    private var canFirstStart: Bool? {
+        guard machine.heldFor(in: session) == .asking, let first = machine.heldIds(in: session)?.first else { return nil }
+        if isKeptBack(first) { return false }
+        return firstWaiting.flatMap { $0.id == first ? $0.word == asking?.word : nil }
     }
 
     private func readFirst() async {
@@ -460,15 +466,12 @@ public final class ConversationModel: Identifiable, OffersModels {
     }
 
     /// Under the place to write. The line above it says when they start by themselves, and not this.
-    public var whatSendingStarts: String? {
-        guard canSend, let word = firstWaits, word == asking?.word else { return nil }
-        return AskingWords.startsFirst
-    }
+    public var whatSendingStarts: String? { canSend && canFirstStart == true ? AskingWords.startsFirst : nil }
 
     /// Where they are listed, at one of them. Nil in a session that asks, and where only the signature is known.
     public func signature(_ message: WaitingQueue.Message) -> String? {
         guard let asking, asking.isFree else { return nil }
-        return AskingWords.signature(message, in: asking.word)
+        return AskingWords.signature(message, in: asking.word, isKeptBack: isKeptBack(message.id))
     }
 
     /// Under them: what comes of taking one back, and what a signature means there.
@@ -814,7 +817,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         let button = askingLine?.button ?? AskingWords.askMe
         if !asking.isKnown || options?.permissions?.first(where: { $0.id == asking.word })?.offered == false { return AskingWords.cannotWrite(asking, button) }
         // It would only wait behind that one, and the finger would be for nothing.
-        return firstWaits.map { $0 != asking.word } == true ? AskingWords.takeBackFirst(button) : nil
+        return canFirstStart == false ? AskingWords.takeBackFirst(button) : nil
     }
 
     /// Where a phone cannot write, the place to write goes, but not with something in it.
@@ -919,6 +922,7 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// Before `show`, which goes by it.
     private func note(_ rows: [TranscriptRow]) {
         for row in rows {
+            if let held = row.held, held.heldFor == .asking { keptBack[held.promptId] = max(keptBack[held.promptId] ?? 0, row.position) }
             switch row.content {
             case .prompt(_, let id?): messages[id] = max(messages[id] ?? 0, row.position)
             case .refused(let what) where row.position > refusals[what.promptId]?.seq ?? 0: refusals[what.promptId] = Refusal(what: what, seq: row.position)

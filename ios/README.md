@@ -302,10 +302,10 @@ for your fingerprint names it. When somebody chose the other one meanwhile, the 
 **Again** sends it for what stands there then. When the session asks by then, it goes out and you are asked. The
 computer says which phones may write there at all. On any other one **Send** is grey until the session asks.
 
-**What waits there** starts only when it was signed for that very word. **Waiting messages** says at each message
-whether it was. The first one that was not holds up all that stand behind it, also what you would send now, so **Send**
-is grey. Take that one back, or tap **Ask me**: then each of them starts, and you are asked. Taking one back starts
-nothing.
+**What waits there** starts only when it was signed for that very word, on a phone that may still choose it.
+**Waiting messages** says at each message whether it was. The first one that was not holds up all that stand behind
+it, also what you would send now, so **Send** is grey. Take that one back, or tap **Ask me**: then each of them
+starts, and you are asked. Taking one back starts nothing.
 
 **A no can have words** there too. The no goes first. When the computer has said that it counted, your words go as
 the next message, so you are asked for your fingerprint twice. When the no did not count, or nobody knows, they stay

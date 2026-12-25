@@ -47,6 +47,51 @@ import Testing
         await room.end()
     }
 
+    /// The word alone does not tell. The computer takes that from a phone only for as long as it may choose the word, and then says which one waits.
+    @Test func oneThatWasSignedForThisCanHoldUpTheOthersToo() async throws {
+        let room = try await AskingRoom(), talk = room.talk
+        await room.host.allow(.auto, on: talk.deviceId)
+        await room.host.allow(.auto, on: room.pocket)
+        await room.host.choose(.auto, in: room.session, by: talk.deviceId)
+        try await eventually("chosen") { room.word == .auto }
+        await room.write("first")
+        await room.write("Go")
+        try await eventually("a question") { !talk.questions.isEmpty }
+        await room.host.forbid(.auto, on: room.pocket)
+        await room.host.answerAtTheComputer(try #require(await room.host.open().first).key, yes: true)
+        try await eventually("grey, not \(talk.whyNotSend ?? "nothing")") { talk.whyNotSend == Self.takeBack }
+        #expect(!talk.canSend && talk.whatSendingStarts == nil)
+        let message = try #require(try await waiting(room).first)
+        #expect(message.permissions == .auto && talk.signature(message) == "It cannot start before this session asks.")
+        await talk.takeBack(waiting: message.id)
+        #expect(talk.draft == "Go")
+        try await eventually("nothing holds it up") { talk.canSend }
+        await room.end()
+    }
+
+    /// Somebody chose what it was signed for since the computer kept it back.
+    @Test func whatHeldItUpCanBeOver() async throws {
+        let room = try await AskingRoom(), talk = room.talk
+        for word in [Word.auto, .skip] { await room.host.allow(word, on: talk.deviceId) }
+        try await room.choose(.skip)
+        await room.host.holdVendor()
+        await room.write("go")
+        try await eventually("an answer runs") { talk.isWorking }
+        await room.write("then")
+        await talk.stop()
+        await room.host.letVendorGo()
+        try await eventually("stopped") { !talk.isWorking && room.machine.heldFor(in: room.session) == .message }
+        try await room.choose(.auto)
+        await room.host.hold(queueOf: room.session, for: .asking)
+        try await eventually("grey") { talk.whyNotSend == Self.takeBack }
+        let message = try #require(try await waiting(room).first)
+        #expect(talk.signature(message) == "Not signed for this. It cannot start before this session asks.")
+        try await room.choose(.skip)
+        try await eventually("it goes first") { talk.whatSendingStarts == Self.startsFirst }
+        #expect(talk.canSend && talk.signature(message) == "Signed for this session.")
+        await room.end()
+    }
+
     /// The button has another name while Claude does something.
     @Test func theSentenceNamesTheButtonAsItIs() {
         #expect(AskingWords.takeBackFirst("Stop and ask me") == "Take back the first message that waits, or tap Stop and ask me.")

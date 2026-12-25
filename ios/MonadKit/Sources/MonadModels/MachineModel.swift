@@ -1067,6 +1067,9 @@ public final class MachineModel: Identifiable {
         heardWhoSaysYes(in: session, wasFree: wasFree)
     }
 
+    /// Where the log has the newest change that is known. Zero where it is not known to have one.
+    func lastChange(in session: String) -> Int64 { changes[session]?.seq ?? 0 }
+
     private func heardWhoSaysYes(in session: String, wasFree: Bool) {
         guard let asking = asking(in: session), !asking.isFree else { return }
         // Not once more: each try makes the open numbers of all phones void.
