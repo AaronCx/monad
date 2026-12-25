@@ -314,7 +314,7 @@ step and a second try then went to whatever had the port by that time (record 00
 | A gateway before it cannot reach it (502 and above) | In the gateway's words, such as `Bad Gateway` |
 | Another program, under the name `ollama` | `ollama does not answer like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.` |
 | An old one | `ollama is too old for monad: it is version 0.11.4. Update Ollama there to 0.12.6 or later, or choose another model.` |
-| The model is not there (404) | `ollama does not have this model. Fetch it there, or choose another model.` |
+| The model is not there (404) | `ollama does not have this model. Fetch it there with: ollama pull <model>. Or choose another model.` |
 | Another company runs it | `ollama runs this model at another company, and nobody agreed that it gets this chat. Choose another model.` |
 | No answer that says who runs it | `ollama does not say who runs this model, so it gets no chat. Try again later, or choose another model.` |
 | It cannot use tools | The turn goes on without them, but for one in fix or review (record 0017, "Models that only talk"). Until 2026-12-24 every one ended here |

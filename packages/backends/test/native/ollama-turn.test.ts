@@ -227,7 +227,7 @@ describe("where nobody says who runs the model, no chat goes out", () => {
     ["it names the company and nothing else", (shown = {}) => Response.json({ remote_host: shown.remote_host }), elsewhere],
     ["it names the company beside what nobody can read", (shown = {}) => Response.json({ ...shown, model_info: "none", capabilities: 7 }), elsewhere],
     // Some resolve another name of a model for a chat, and not for this question.
-    ["it does not know the model", () => Response.json({ error: "model 'mine' not found" }, { status: 404 }), "does not have this model. Fetch it there, or choose another model."],
+    ["it does not know the model", () => Response.json({ error: "model 'mine' not found" }, { status: 404 }), "does not have this model. Fetch it there with: ollama pull mine. Or choose another model."],
     ["it is in trouble", () => Response.json({ error: "no such file" }, { status: 500 }), unsaid],
     ["it may not say it", () => Response.json({ error: "remote model details are unavailable" }, { status: 403 }), unsaid],
     ["it wants a key for it", () => Response.json({ error: "unauthorized" }, { status: 401 }), "does not accept the API key, or wants one and has none (HTTP 401). Check it on the computer that monad runs on."],
@@ -312,7 +312,7 @@ test("what Ollama says of a model that it cannot run, or has no more, is monad's
       return chats === 1 ? undefined : Response.json({ error: "model 'qwen3:8b' not found" }, { status: 404 });
     };
     const next = await on(server.port);
-    expect(await failed(next.prompt("read it"))).toBe("ollama does not have this model. Fetch it there, or choose another model.");
+    expect(await failed(next.prompt("read it"))).toBe("ollama does not have this model. Fetch it there with: ollama pull qwen3:8b. Or choose another model.");
     expect([results(next.log()).length, chats]).toEqual([1, 2]);
     const logged = log.mock.calls.map(([line]) => String(line)).join("\n");
     expect([RUNNER_GONE, NOT_LOADED].filter((words) => !logged.includes(words))).toEqual([]);

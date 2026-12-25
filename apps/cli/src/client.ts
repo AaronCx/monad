@@ -31,6 +31,8 @@ import { displayLine, displayText, type Renderer } from "./render.ts";
 
 /** The SDK's RequestError.authRequired() code (vendor login missing). */
 const AUTH_REQUIRED_CODE = -32000;
+/** What the SDK makes of an error that monadd throws. Its own words are "Internal error". */
+const INTERNAL_ERROR_CODE = -32603;
 
 export interface AcpSession {
   connection: ClientConnection;
@@ -323,6 +325,7 @@ export class InteractiveSession implements PermissionPrompter {
     if (!this.session || !this.sessionId) {
       throw new Error("sendPrompt before bind");
     }
+    const before = this.renderer.errors;
     try {
       const response = await this.session.connection.agent.request(methods.agent.session.prompt, {
         sessionId: this.sessionId,
@@ -331,7 +334,10 @@ export class InteractiveSession implements PermissionPrompter {
       this.renderer.turnEnded(response.stopReason);
       return response.stopReason;
     } catch (error) {
-      this.renderer.line(describePromptError(error));
+      // The log told already what went wrong, and this says only that something did.
+      if (!(isRequestError(error) && error.code === INTERNAL_ERROR_CODE && this.renderer.errors > before)) {
+        this.renderer.line(describePromptError(error));
+      }
       return undefined;
     }
   }

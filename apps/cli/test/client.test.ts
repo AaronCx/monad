@@ -9,7 +9,7 @@ import {
 } from "@aaroncx/backends";
 import { RequestError, type RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { COMMANDS_META_KEY, NOBODY_TO_ASK_META_KEY, QUESTION_KEY_META_KEY } from "@aaroncx/protocol";
-import { claudeAgentBinHint, commandForEntry, describePromptError, InteractiveSession } from "../src/client.ts";
+import { type AcpSession, claudeAgentBinHint, commandForEntry, describePromptError, InteractiveSession } from "../src/client.ts";
 import { Renderer } from "../src/render.ts";
 
 describe("describePromptError", () => {
@@ -66,6 +66,25 @@ function onTerminal(renderer?: Renderer) {
     },
   };
 }
+
+test("a turn that failed says why once: what the log told already is not followed by a line that says only that something went wrong", async () => {
+  const failing = async (error: RequestError, told: number) => {
+    const lines: string[] = [];
+    const renderer = Object.assign(keeping(lines), { errors: 1 });
+    const session = new InteractiveSession(renderer, folder);
+    const request = async () => {
+      renderer.errors += told;
+      throw error;
+    };
+    session.bind({ connection: { agent: { request } } } as unknown as AcpSession, "s");
+    expect(await session.sendPrompt("hello")).toBeUndefined();
+    return lines;
+  };
+  const internal = new RequestError(-32603, "Internal error");
+  expect(await failing(internal, 1)).toEqual([]);
+  expect(await failing(internal, 0)).toEqual(["error: Internal error"]);
+  expect(await failing(new RequestError(-32602, "no such session"), 1)).toEqual(["error: no such session"]);
+});
 
 test("a permission question shows what the phone's card shows of it, and no control character of what it asks about", async () => {
   const lines: string[] = [];
