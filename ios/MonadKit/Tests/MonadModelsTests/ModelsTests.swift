@@ -21,6 +21,7 @@ import Testing
         await studio.work(on: "go", in: session)
         try await eventually("a question") { app.questions.count == 1 }
         #expect(await app.machines[0].answer(app.questions[0], yes: true)?.contains("Pair it again") == true)
+        try await eventually("nothing is asked for any more") { app.machines[0].knowsQuestions }
         #expect(await app.remove(app.machines[0]) == nil)
         #expect(app.machines.isEmpty)
         #expect(await studio.requests.last == "DELETE /device")
@@ -185,6 +186,7 @@ import Testing
         await studio.set(isReachable: true)
         await again.networkChanged()
         try await eventually("online") { again.machines[0].reach == .online }
+        try await eventually("nothing is asked for any more") { again.machines[0].knowsQuestions }
         // Forgetting it leaves nothing here, and there neither.
         #expect(await again.remove(again.machines[0]) == nil)
         #expect(again.machines.isEmpty)
