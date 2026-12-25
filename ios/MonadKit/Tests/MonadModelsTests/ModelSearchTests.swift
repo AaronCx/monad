@@ -41,6 +41,18 @@ import Testing
         #expect(groups.found(by: "").map(\.off.count) == [0, 1])
     }
 
+    /// The row stands there and says why it is off, so nothing may say that there is none.
+    @Test func whatIsOffCountsAsAHit() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(providers: [.init("pc", ["qwen"], address: "one"), .init("lab", ["llama"], address: "two", isRunning: false)])
+        let app = try await app(with: studio), new = NewSessionModel(app)
+        await new.load()
+        new.choose(harness: "monad")
+        new.modelSearch = "llama"
+        #expect(new.groupsOnPage.map(\.items.count) == [0] && new.groupsOnPage.map(\.off.count) == [1] && new.hitsNotice == "1 model" && new.noHit == nil)
+        await app.end()
+    }
+
     /// A single hit is no choice, and what the computer says of the list holds for all of it.
     @Test func aSearchChoosesNothing() async throws {
         let studio = FakeMachine(name: "Studio")
