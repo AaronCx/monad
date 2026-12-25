@@ -116,6 +116,35 @@ final class SwitchTests: XCTestCase {
         XCTAssert(sheet.exists && row(qwen).isSelected, "the pull chose something, or closed the sheet")
     }
 
+    /// What it offers is on screen at once: the marked model under who gets the chat, its efforts, and the way to the others.
+    func testOpencodeChatOffersOnlyItsProvider() {
+        open("87-opencode-chat-models")
+        let sheet = app.navigationBars["opencode"].firstMatch, opus = "Claude Opus 5.6 (Anthropic)", haiku = "Claude Haiku 4.5 (Anthropic)"
+        let all = app.buttons["All 15 models"].firstMatch, search = app.searchFields.firstMatch, effort = row("Effort, High")
+        XCTAssert(row(opus).waitForExistence(timeout: 60) && row(opus).wait(for: \.isSelected, toEqual: true, timeout: 20), "the model of the chat is not marked")
+        XCTAssert(sheet.exists && text(beginning: "Anthropic gets this whole chat. You pay by use").exists, "nothing says who gets the chat")
+        XCTAssert(text(beginning: "This chat stays with the one that gets it now.").exists)
+        for one in [all, effort] { XCTAssert(one.wait(for: \.isHittable, toEqual: true, timeout: 10), "\(one) is out of sight") }
+        XCTAssertGreaterThanOrEqual(all.frame.height, 44 - 0.001, "it is hard to tap")
+        XCTAssert(effort.isSelected && !row(haiku).exists)
+
+        all.tap()
+        XCTAssert(search.waitForExistence(timeout: 10) && row(opus).wait(for: \.isHittable, toEqual: true, timeout: 10), "the page did not come, or not at the marked model")
+        XCTAssertFalse(row("GPT-6.2 Sol (ChatGPT)").exists, "it offers a model of somebody else")
+        // A finger that pulls the page down does not close it.
+        sheet.swipeDown()
+        XCTAssert(search.exists, "the page is gone")
+        app.write("sol", in: search)
+        XCTAssert(text(beginning: "No model with these words.").waitForExistence(timeout: 10))
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "haiku 4.5")
+        tap(haiku) { search.waitForNonExistence(timeout: 5) }
+        XCTAssert(row(haiku).wait(for: \.isSelected, toEqual: true, timeout: 15) && all.exists, "the tap did not count, or the sheet closed")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(sheet.waitForNonExistence(timeout: 10))
+        XCTAssert(chip.wait(for: \.label, toEqual: "Model, \(haiku), effort High", timeout: 10), chip.label)
+        XCTAssertFalse(sentence.exists, "it asks for a yes, and nobody else gets the chat")
+    }
+
     /// The screen can be a new one after that, and iOS can have closed the sheet.
     func testThePageIsThereAfterTurning() throws {
         open("58-agreement-unfolded")
