@@ -20,7 +20,7 @@ struct CodexExamples: Decodable {
     var command: String
     var log: [LogEvent]
 
-    static func read() throws -> Self { try JSONDecoder().decode(Self.self, from: fixture("codex-examples")) }
+    static func read(_ agent: String = "codex") throws -> Self { try JSONDecoder().decode(Self.self, from: fixture("\(agent)-examples")) }
 }
 
 @Suite struct CodexExamplesTests {
