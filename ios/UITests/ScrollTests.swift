@@ -131,19 +131,26 @@ final class ScrollTests: XCTestCase {
 
     /// Nothing scrolls under the card in a conversation, and iOS takes a finger for one on the button up to some 70 points beside it.
     func testAShortDragOnTheCardInAConversationAnswersNothing() {
-        app.launchArguments = ["-gallery", "02-chat-asks"]
-        app.launch()
+        launchDemo(app, ["-traces", "YES"])
+        let row = app.buttons.containing(.staticText, identifier: "Retry uploads that time out").firstMatch
+        let waits = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '1 question waits for you'")).firstMatch
         let deny = app.buttons["Deny"].firstMatch, allow = app.buttons["Allow once"].firstMatch
-        XCTAssert(deny.waitForExistence(timeout: 60))
+        XCTAssert(waits.waitForExistence(timeout: 20))
+        row.tap()
         for button in [deny, allow] {
-            for (x, y) in [(0, 30), (0, -30), (40, 0), (-40, 0)] as [(CGFloat, CGFloat)] {
-                XCTAssert(button.wait(for: \.isEnabled, toEqual: true, timeout: 15), "a drag by \(x), \(y) before this one answered it")
+            for (x, y) in [(0, 30), (0, -30), (-40, 0), (40, 0)] as [(CGFloat, CGFloat)] {
+                XCTAssert(button.waitForExistence(timeout: 15) && button.wait(for: \.isEnabled, toEqual: true, timeout: 15), "no \(button) before a drag by \(x), \(y)")
                 let start = button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: x, dy: y)), withVelocity: .slow, thenHoldForDuration: 0)
                 Thread.sleep(forTimeInterval: 1.5)
-                XCTAssert(deny.exists && allow.exists, "a drag by \(x), \(y) on \(button.label) answered it")
+                // To the right iOS can take it for the way back to the list, and there the question still waits.
+                if x > 0, !deny.exists {
+                    XCTAssert(waits.waitForExistence(timeout: 10), "a drag by \(x), \(y) on \(button) answered it")
+                    row.tap()
+                } else { XCTAssert(deny.exists && allow.exists, "a drag by \(x), \(y) on \(button) answered it") }
             }
         }
+        XCTAssert(deny.waitForExistence(timeout: 15))
         deny.tap()
         XCTAssert(deny.waitForNonExistence(timeout: 15), "the tap did nothing")
     }
