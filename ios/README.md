@@ -361,7 +361,13 @@ make test      # MonadKit, on the Mac, without a simulator
 make build     # the app, for the simulator
 make release   # unsigned Release simulator build, checks that nothing of the tests and the demo is in it
 make uitest    # runs the synthetic app UI suite on the simulator
+make realtest  # the app against a real monadd on this Mac, with Claude Code, Codex, opencode and a local model
 ```
+
+`make realtest` starts a computer of its own, with a home folder that goes at the end. The agents are the real, pinned programs. The
+models behind them are pretend servers on loopback that do what the test says, so nobody is signed in anywhere and nothing leaves the
+Mac. The app pairs by the link and the digits as a person would. With `EXPOSE=1` it comes through Tailscale, as
+`monad device expose` sets it up. That needs port 7443 of this Mac, which must not be in use.
 
 Launch the Debug simulator app with `-demo YES` to use in-memory computers. Start at step 2
 of the [mixed text walkthrough](#try-a-mixed-text-session) and choose **Studio**. Leave **Project**

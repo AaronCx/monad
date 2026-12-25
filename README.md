@@ -676,6 +676,8 @@ computer. The computer then shows four: type them on the phone, and confirm with
 The six digits tell the computer that it has your phone, and the four tell the phone that it has your computer and not
 somebody who changed the link on its way. If the phone does not take the four, press Ctrl-C on the computer and start
 again. The [iPhone guide](ios/README.md#pair-a-computer) has each step, and what the phone says when something goes wrong.
+On the phone a Mac has the name from its settings, and any other computer its host name.
+`monad device pair --name "Studio"` gives it another one.
 
 `expose` needs Tailscale with MagicDNS and HTTPS certificates on in your tailnet. It says that the
 certificate puts this machine's name in the public certificate logs for good, asks, and runs
