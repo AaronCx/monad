@@ -19,6 +19,10 @@ public actor FakeMachine: Transport {
         /// A call that waits for an answer, and then runs or not.
         case ask(title: String, kind: String, command: String? = nil, change: FileChange? = nil, purpose: String? = nil, output: String? = nil)
         case plan([(String, String)])
+        /// A call that is refused without a question, for this reason, where Claude decides.
+        case refused(title: String, kind: String, command: String? = nil, why: String)
+        /// Claude plans, and asks whether it may go on with this plan. A no ends the answer, and it goes on planning with the next one.
+        case propose(String)
     }
 
     public struct Talk: Sendable {
@@ -30,6 +34,8 @@ public actor FakeMachine: Transport {
     private struct Waiting {
         let prompt: NewPrompt
         let isSigned: Bool
+        /// What it was signed for.
+        var word = SessionSummary.Permissions.ask
         /// The phone that sent it.
         let device: String?
         let queuedAt: String
@@ -153,6 +159,7 @@ public actor FakeMachine: Transport {
     /// What each start made, by the phone and the id of its first message, and why that failed.
     private var starts: [String: (body: Data, session: String, refusal: FakeHarnesses.Refusal?)] = [:]
     private var harnesses: FakeHarnesses
+    private var permissions = FakePermissions()
     private var arrived = 0
     /// Of the last choice that a phone made in each session, its place among all that arrived.
     private var chosen: [String: Int] = [:]
@@ -265,6 +272,7 @@ public actor FakeMachine: Transport {
     public func openDoor() {
         door.openAnew()
         waitsFor = [:]
+        for session in order { askAgain(session, .restart) }
         harnesses.forgetChanges()
         (nonces, replies, pairing) = ([:], [:], nil)
         hangUp()
@@ -434,6 +442,7 @@ public actor FakeMachine: Transport {
             if queued[session]?.isEmpty == true { heldQueues.remove(session) }
             queueChanged(session)
         }
+        for (session, choice) in permissions.chosen where choice.device == device { askAgain(session, .computer) }
     }
 
     /// A session with a past. Without `backend` it is on the first one that has the model, and without `effort` it has a high one where there is
@@ -471,6 +480,7 @@ public actor FakeMachine: Transport {
 
     /// As someone changes it at the computer.
     public func set(mode: SessionSummary.Mode, of session: String) {
+        askAgain(session, .mode)
         talks[session]?.summary.mode = mode
         if talks[session]?.summary.signsMessages != nil { talks[session]?.summary.signsMessages = mode == .fix || unasked.contains(session) }
         if waitsFor[session] == .switching {
@@ -490,7 +500,8 @@ public actor FakeMachine: Transport {
         announce(session)
     }
 
-    /// Nil as from a computer where every session asks. Where not everything asks, each message is signed.
+    /// The word alone, as one that this app does not know could come: nobody chose it, and the log says nothing. Nil as from a computer where every
+    /// session asks. Where not everything asks, each message is signed.
     public func set(permissions: SessionSummary.Permissions?, of session: String) {
         guard let summary = talks[session]?.summary else { return }
         talks[session]?.summary.permissions = permissions
@@ -499,11 +510,40 @@ public actor FakeMachine: Transport {
         announce(session)
     }
 
+    /// `monad permissions allow`: this phone may choose the word from now on.
+    public func allow(_ word: SessionSummary.Permissions, on device: String) { permissions.allow(word, on: device) }
+
+    /// `monad permissions forbid`: no phone may choose it, and wherever it holds the session asks again.
+    public func forbid(_ word: SessionSummary.Permissions) {
+        permissions.forbid(word)
+        nonces = [:]
+        for session in order where talks[session]?.summary.permissions == word { askAgain(session, .computer) }
+    }
+
+    /// As a phone chooses it between two answers. The computer allows it that by then.
+    public func choose(_ word: SessionSummary.Permissions, in session: String, by device: String) {
+        guard let summary = talks[session]?.summary, turns[session] == nil else { return }
+        permissions.allow(word, on: device)
+        permissions.chosen[session] = (device, inAnHour)
+        talks[session]?.summary.permissions = word
+        talks[session]?.summary.signsMessages = true
+        tellWhoDecides(session, summary.permissions ?? .ask, word, .person, FakePermissions.begins(word), by: device)
+        announce(session)
+    }
+
+    /// A phone sends this, signed for what holds there now.
+    public func write(_ text: String, in session: String, by device: String) {
+        _ = submit(NewPrompt(text: text), in: session, isSigned: true, for: talks[session]?.summary.permissions ?? .ask, by: device)
+    }
+
+    /// The session asks again, for this reason. A person or a switch of the mode is one at the computer.
+    public func end(_ session: String, for reason: AsksAgain) { askAgain(session, reason) }
+
     /// An older computer offers fewer: "prompt-v1" alone, or none of them.
     public func set(queueCapabilities: [String]) { self.queueCapabilities = queueCapabilities }
 
-    /// Holds what waits in a session, for a reason that no request of a phone makes. `asking`: nothing asks there, and the first message was not
-    /// signed for that. `switching`: its mode is being switched at the computer. `message`: the session was stopped before its first message was
+    /// Holds what waits in a session, for a reason that no request of a phone makes. `asking`: not everything asks there, and the first message was
+    /// not signed for that. `switching`: its mode is being switched at the computer. `message`: the session was stopped before its first message was
     /// sent. The log has the first message for two of them.
     public func hold(queueOf session: String, for reason: HeldFor) {
         heldQueues.insert(session)
@@ -511,12 +551,16 @@ public actor FakeMachine: Transport {
         queueChanged(session)
         let why: String? =
             switch reason {
-            case .asking:
-                "A message waits: nothing asks in this session, and it was not signed for that by a phone that the computer allows it. It goes out once this session asks again. Or take it back and send it again. What was sent after it waits behind it."
+            case .asking: FakePermissions.waits(talks[session]?.summary.permissions ?? .skip)
             case .message: "This session was stopped before its first message was sent. So that waits: send a message, and both are sent. Or take it back."
             case .choice, .switching: nil
             }
         guard let why, hasDetails, let first = queued[session]?.first else { return }
+        // Of each message it is said once.
+        if reason == .asking {
+            if permissions.told[session] == first.prompt.id { return }
+            permissions.told[session] = first.prompt.id
+        }
         append(.error, ["message": .string(why), "heldFor": .string(reason.rawValue), "promptId": .string(first.prompt.id), "notice": true], to: session)
     }
 
@@ -629,9 +673,10 @@ public actor FakeMachine: Transport {
     }
     private var heldLook: [CheckedContinuation<Void, Never>]?
 
-    /// An older computer has fewer of "harness-v1", "options-v1", "providers-v1" and "details-v1", or none.
+    /// An older computer has fewer of "harness-v1", "options-v1", "providers-v1", "details-v1", "modes-v1" and "auto-v1", or none.
     public func set(harnessCapabilities: [String]) { harnesses.capabilities = harnessCapabilities }
     private var hasDetails: Bool { harnesses.capabilities.contains("details-v1") }
+    private var hasModes: Bool { harnesses.capabilities.contains("modes-v1") }
 
     /// What Claude Code told this session itself, as the settings of its folder have it. Nil for the list of the computer.
     public func set(models: [JSONValue]?, of session: String) { harnesses.set(models: models, of: session) }
@@ -862,7 +907,7 @@ public actor FakeMachine: Transport {
         let isFresh = nonces.removeValue(forKey: asking.approval?.nonce ?? "") == purpose
         guard isSigned(asking, with: key) else { return (401, Self.refusal("signature_invalid", "The request's signature is not valid.")) }
         if isFresh { return nil }
-        return (401, Self.refusal("nonce_refused", "That took too long, or was sent before. Look at the question again and answer once more."))
+        return (401, Self.refusal("nonce_refused", "That took too long, was sent before, or was taken back because somebody had a session ask again. Look at it again, then sign once more."))
     }
 
     private func isSigned(_ asking: Asking, with key: String) -> Bool {
@@ -899,7 +944,8 @@ public actor FakeMachine: Transport {
         "POST /challenge": [], "GET /machine": [], "GET /stream": [], "GET /projects": [], "POST /folders": [], "GET /permissions": [], "GET /limits": [], "POST /search": [],
         "DELETE /device": [], "GET /usage": ["from", "to"], "GET /sessions": ["cursor", "limit", "archived"], "POST /sessions": [], "GET /sessions/*": [],
         "PATCH /sessions/*": [], "GET /sessions/*/events": ["before", "after", "limit"], "GET /sessions/*/queue": ["signatures"],
-        "DELETE /sessions/*/queue/*": [], "POST /sessions/*/prompt": [], "POST /sessions/*/cancel": [], "POST /sessions/*/close": [],
+        "DELETE /sessions/*/queue/*": [], "POST /sessions/*/prompt": ["permissions"], "POST /sessions/*/ask-again": [],
+        "POST /sessions/*/cancel": [], "POST /sessions/*/close": [],
         "GET /sessions/*/options": [], "PUT /sessions/*/options": [], "POST /sessions/*/provider": [], "POST /sessions/*/permissions/*": [], "GET /sessions/*/changes": [],
         "GET /sessions/*/changes/*": ["version"], "GET /mixed": ["before"], "GET /mixed/destinations": [], "POST /mixed": [],
         "GET /mixed/*": ["before", "after"], "POST /mixed/*/preview": [], "POST /mixed/*/confirm": [], "POST /mixed/*/cancel": [],
@@ -967,7 +1013,7 @@ public actor FakeMachine: Transport {
             let from = Int(query["cursor"] ?? "") ?? 0
             let limit = Int(query["limit"] ?? "") ?? 50
             let next: JSONValue = from + limit < sorted.count ? .string(String(from + limit)) : .null
-            return (200, ["sessions": value(sorted.dropFirst(from).prefix(limit).map(seen)), "next": next])
+            return (200, ["sessions": .array(sorted.dropFirst(from).prefix(limit).map(news)), "next": next])
         case ("POST", "sessions", 1):
             return signed {
                 // A start that comes again gives the session that the first one made, or fails like it.
@@ -1030,6 +1076,12 @@ public actor FakeMachine: Transport {
             switch (method, path.dropFirst(2).first ?? "", path.count) {
             case ("GET", "", 2): return (200, summary(id))
             case ("PATCH", "", 2):
+                // No session in which not a person says yes goes out of sight.
+                if body["archived"] == true, let word = talk.summary.permissions, word != .ask {
+                    nonces = [:]
+                    askAgain(id, .person, by: device)
+                    talk = talks[id] ?? talk
+                }
                 if let title = body["title"] { talk.summary.title = title.string }
                 if case .bool(let pinned)? = body["pinned"] { talk.summary.pinned = pinned }
                 if case .bool(let archived)? = body["archived"] { talk.summary.archived = archived }
@@ -1051,18 +1103,28 @@ public actor FakeMachine: Transport {
                 return (200, queue(of: id, includeSignatures: includeSignatures))
             case ("POST", "prompt", 3):
                 let prompt = NewPrompt(id: body["id"]?.string ?? "", text: body["text"]?.string ?? "")
-                if talk.summary.needsSignature {
+                let word = SessionSummary.Permissions(rawValue: query["permissions"] ?? "ask")
+                if query["permissions"] != nil, !hasModes || ![.ask, .auto, .skip].contains(word) { return Self.invalid }
+                // That word is never taken from an address that nobody signed.
+                if talk.summary.needsSignature || word != .ask {
                     if asking.approval == nil {
                         return (
                             401,
                             Self.refusal(
                                 "signature_required",
-                                "This message must be signed: the session changes files by itself, or works in a folder that is not a repository.")
+                                "This message must be signed: not everything asks a person in this session, or its folder is not a repository. If nothing asks there and this app cannot sign it, have the session ask again. On the computer: monad permissions ask <session>")
                         )
                     }
-                    return signed { submit(prompt, in: id, isSigned: true, by: device) }
+                    return signed { submit(prompt, in: id, isSigned: true, for: word, by: device) }
                 }
                 return submit(prompt, in: id, isSigned: false, by: device)
+            case ("POST", "ask-again", 3):
+                guard hasModes else { return nothing }
+                guard body == [:] else { return Self.invalid }
+                // First every open number, of every phone and also where it asks already: a choice that got stuck on its way must not undo this.
+                nonces = [:]
+                askAgain(id, .person, by: device)
+                return (200, summary(id))
             case ("DELETE", "queue", 4):
                 guard talk.summary.writable else { return (403, Self.refusal("not_writable", "A phone can read this session but not write to it.")) }
                 return withdraw(path[3], from: id, releasesHold: !talk.summary.needsSignature)
@@ -1114,7 +1176,11 @@ public actor FakeMachine: Transport {
                     guard body["cardSha256"]?.string == SHA256.hex(Data(question.card.utf8)), let card = try? question.readCard(),
                         let choice = card.choices.first(where: { $0.id == body["choiceId"]?.string })
                     else { return (409, Self.refusal("card_changed", "The question is another one by now.")) }
-                    settle(question.key, yes: choice.kind == .allowOnce, by: devices[device]?.name ?? "", device: device)
+                    settle(question.key, yes: choice.kind == .allowOnce, choice: choice.id, by: devices[device]?.name ?? "", device: device)
+                    // A message of its own, which nobody signed for a session that does not ask.
+                    if let words = body["note"]?.string {
+                        _ = submit(NewPrompt(id: "note-\(UUID().uuidString.lowercased())", text: words), in: id, isSigned: true, withDenial: true, by: device)
+                    }
                     return (200, ["accepted": true, "by": "this"])
                 }
                 // A number that was refused is used up too, and has no answer of its own.
@@ -1291,12 +1357,25 @@ public actor FakeMachine: Transport {
         return summary
     }
 
-    private func summary(_ session: String) -> JSONValue { talks[session].map { value(seen($0.summary)) } ?? .null }
+    /// The same with who had it stop asking. Between two answers it says when that ends.
+    private func news(_ summary: SessionSummary) -> JSONValue {
+        guard let word = summary.permissions, let (device, until) = permissions.chosen[summary.id], var fields = value(seen(summary)).object else {
+            return value(seen(summary))
+        }
+        fields["mode"] = .string(word.rawValue)
+        fields["permissionsBy"] = ["deviceId": .string(device), "name": .string(devices[device]?.name ?? "")]
+        if turns[summary.id] == nil { fields["permissionsUntil"] = .string(until) }
+        return .object(fields)
+    }
+
+    private func summary(_ session: String) -> JSONValue { talks[session].map { news($0.summary) } ?? .null }
 
     private func tick() -> String {
         clock += 1
         return Date(timeIntervalSince1970: 1_797_500_000 + Double(clock)).formatted(.iso8601)
     }
+
+    private var inAnHour: String { Date(timeIntervalSince1970: 1_797_500_000 + Double(clock) + 3600).formatted(.iso8601) }
 
     private func append(_ kind: LogEvent.Kind, _ payload: JSONValue, to session: String) {
         guard talks[session] != nil else { return }
@@ -1316,7 +1395,7 @@ public actor FakeMachine: Transport {
             tell(frame("session-gone", ["id": .string(session)]))
         } else {
             gone.remove(session)
-            tell(frame("session", value(seen(summary))))
+            tell(frame("session", news(summary)))
         }
     }
 
@@ -1344,7 +1423,10 @@ public actor FakeMachine: Transport {
                 "deviceId": waiting.device.map(JSONValue.string) ?? .null,
             ]
             if hasDetails, waiting.prompt.id.hasPrefix("note-") { fields["withDenial"] = true }
-            if includeSignatures { fields["signatureRecorded"] = .bool(waiting.isSigned) }
+            if includeSignatures {
+                fields["signatureRecorded"] = .bool(waiting.isSigned)
+                if hasModes { fields["permissions"] = .string(waiting.word.rawValue) }
+            }
             return .object(fields)
         })
     }
@@ -1373,7 +1455,10 @@ public actor FakeMachine: Transport {
         return (1...2000).contains(ask.utf16.count) && (1...64).contains(mark.utf16.count)
     }
 
-    private func submit(_ prompt: NewPrompt, in session: String, isSigned: Bool, by device: String) -> (Int, JSONValue) {
+    /// `withDenial`: a person signed the no that it came with, which is good for no other word than ask.
+    private func submit(
+        _ prompt: NewPrompt, in session: String, isSigned: Bool, for word: SessionSummary.Permissions = .ask, withDenial: Bool = false, by device: String
+    ) -> (Int, JSONValue) {
         if let receipt = promptReceipts[session]?[prompt.id] {
             guard receipt.text.utf8.elementsEqual(prompt.text.utf8) else {
                 return Self.reused
@@ -1385,22 +1470,31 @@ public actor FakeMachine: Transport {
             return summary.state == .closed ? (409, Self.refusal("session_closed", "This session is closed."))
                 : (403, Self.refusal("not_writable", "A phone can read this session but not write to it."))
         }
-        // The app signs for none of these.
-        if let permissions = talks[session]?.summary.permissions, permissions != .ask {
-            return (409, Self.refusal("permissions_changed", "Who says yes in this session has changed. Look at it again, then send the message once more."))
+        let now = talks[session]?.summary.permissions ?? .ask
+        if now != .ask, !withDenial {
+            guard word == now else {
+                return (
+                    409,
+                    Self.refusal(
+                        "permissions_changed",
+                        "Who says yes in this session has changed. Look at it again, then send the message once more. If the same comes back, have the session ask again. On the computer: monad permissions ask <session>")
+                )
+            }
+            if let refusal = permissions.refusal(of: word, on: device) { return refusal }
         }
-        if turns[session] != nil || queued[session]?.isEmpty == false {
+        let mayGo = now == .ask || word == now
+        if turns[session] != nil || queued[session]?.isEmpty == false || !mayGo {
             guard (queued[session]?.count ?? 0) < 20 else {
                 return (409, Self.refusal("queue_full", "Too many messages wait for this session already."))
             }
-            queued[session, default: []].append(Waiting(prompt: prompt, isSigned: isSigned, device: device, queuedAt: tick()))
+            queued[session, default: []].append(Waiting(prompt: prompt, isSigned: isSigned, word: word, device: device, queuedAt: tick()))
             promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .queued)
-            release(session)
+            if mayGo { release(session) }
             queueChanged(session)
             startNext(in: session)
             return (200, value(PromptReceipt(id: prompt.id, state: .queued)))
         }
-        start(prompt, in: session, isSigned: isSigned, by: device)
+        start(prompt, in: session, isSigned: isSigned, for: word, by: device)
         return (200, value(PromptReceipt(id: prompt.id, state: .started)))
     }
 
@@ -1437,22 +1531,27 @@ public actor FakeMachine: Transport {
     private func startNext(in session: String) {
         guard turns[session] == nil, !heldQueues.contains(session), let next = queued[session]?.first else { return }
         // It may have waited since the session asked for each step, or since phones could write there.
+        if let now = talks[session]?.summary.permissions, now != .ask, talks[session]?.summary.writable == true,
+            next.word != now || permissions.refusal(of: now, on: next.device) != nil
+        { return hold(queueOf: session, for: .asking) }
         guard keepsBack(next, in: session) == nil else {
             heldQueues.insert(session)
             queueChanged(session)
             return
         }
-        start(next.prompt, in: session, isSigned: next.isSigned, by: next.device, hasWaited: true)
+        start(next.prompt, in: session, isSigned: next.isSigned, for: next.word, by: next.device, hasWaited: true)
     }
 
     /// `isSigned` is nil for a message of somebody at the computer. `hasWaited`: it is the first one in the queue, and leaves it.
-    private func start(_ prompt: NewPrompt, in session: String, isSigned: Bool?, by device: String? = nil, hasWaited: Bool = false) {
+    private func start(
+        _ prompt: NewPrompt, in session: String, isSigned: Bool?, for word: SessionSummary.Permissions = .ask, by device: String? = nil, hasWaited: Bool = false
+    ) {
         waitsFor[session] = nil
         promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .started)
         if talks[session]?.summary.title == nil { talks[session]?.summary.title = String(prompt.text.prefix(60)) }
         append(.prompt, ["prompt": [["type": "text", "text": .string(prompt.text)]], "_meta": ["monad.sh/promptId": .string(prompt.id)]], to: session)
         let number = seq
-        unsent[session] = (number, isSigned.map { Waiting(prompt: prompt, isSigned: $0, device: device, queuedAt: tick()) })
+        unsent[session] = (number, isSigned.map { Waiting(prompt: prompt, isSigned: $0, word: word, device: device, queuedAt: tick()) })
         if hasWaited {
             _ = queued[session]?.removeFirst()
             queueChanged(session)
@@ -1593,6 +1692,7 @@ public actor FakeMachine: Transport {
         if let (seq, _) = unsent.removeValue(forKey: session) { fields = fields.merging(["notSent": .integer(seq)]) { $1 }.merging(becomes(.dropped)) { $1 } }
         append(.error, .object(fields), to: session)
         holdRest(of: session)
+        permissions.chosen[session]?.until = inAnHour
         talks[session]?.summary.state = .error
         announce(session)
     }
@@ -1605,6 +1705,7 @@ public actor FakeMachine: Transport {
         var fields: [String: JSONValue] = ["stopReason": wasCancelled || isTakenBack ? "cancelled" : .string(stopReason)]
         if let (seq, _) = unsent.removeValue(forKey: session) { fields = fields.merging(["notSent": .integer(seq)]) { $1 }.merging(becomes(.dropped)) { $1 } }
         append(.turnEnded, .object(fields), to: session)
+        permissions.chosen[session]?.until = inAnHour
         // The end of its last turn does not open a closed session again.
         if talks[session]?.summary.state != .closed { talks[session]?.summary.state = .idle }
         startNext(in: session)
@@ -1620,6 +1721,7 @@ public actor FakeMachine: Transport {
         }
         cancel(session, by: device)
         if unsent[session] != nil { end(session, wasCancelled: true) }
+        askAgain(session, .closed)
         append(.closed, .null, to: session)
         talks[session]?.summary.state = .closed
         talks[session]?.summary.writable = false
@@ -1631,8 +1733,39 @@ public actor FakeMachine: Transport {
         // Whatever the queue waited for, now it waits for a person, and whoever shows it hears that.
         let hasWaited = waitsFor.removeValue(forKey: session) != nil
         if queued[session]?.isEmpty == false, heldQueues.insert(session).inserted || hasWaited { queueChanged(session) }
+        interrupt(session, by: device)
+    }
+
+    private func interrupt(_ session: String, by device: String?) {
         turns[session]?.cancel()
-        for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: devices[device]?.name, device: device) }
+        for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: device.flatMap { devices[$0]?.name }, device: device) }
+    }
+
+    /// Whoever or whatever has it ask. An answer in which Claude decides is stopped by it, since nothing of it could be asked about any more. That
+    /// is no Stop of a person's: what waits goes on, and asks.
+    private func askAgain(_ session: String, _ why: AsksAgain, by device: String? = nil) {
+        guard let summary = talks[session]?.summary, let word = summary.permissions, word != .ask else { return }
+        // A message that has not left yet goes to an agent that asks.
+        let isStopped = word == .auto && ![.closed, .restart].contains(why) && turns[session] != nil && unsent[session] == nil
+        if isStopped { interrupt(session, by: device) }
+        permissions.chosen[session] = nil
+        talks[session]?.summary.permissions = .ask
+        talks[session]?.summary.signsMessages = summary.mode == .fix || unasked.contains(session)
+        tellWhoDecides(session, word, .ask, why, FakePermissions.ends(word, why, wasStopped: isStopped), by: device)
+        if waitsFor[session] == .asking { goOn(session) }
+        announce(session)
+    }
+
+    private func tellWhoDecides(
+        _ session: String, _ from: SessionSummary.Permissions, _ to: SessionSummary.Permissions, _ why: AsksAgain, _ words: String, by device: String?
+    ) {
+        let isAtTheComputer = why == .person || why == .mode
+        var fields: [String: JSONValue] = [
+            "from": .string(from.rawValue), "to": .string(to.rawValue), "reason": .string(why.rawValue), "message": .string(words),
+            "by": .string(device.map { devices[$0]?.name ?? "" } ?? (isAtTheComputer ? "human" : "monad")),
+        ]
+        fields["deviceId"] = device.map(JSONValue.string)
+        append(.permissionsChanged, .object(fields), to: session)
     }
 
     private func update(_ update: [String: JSONValue], _ session: String) { append(.update, ["update": .object(update)], to: session) }
@@ -1640,7 +1773,7 @@ public actor FakeMachine: Transport {
     /// Whether the answer goes on. opencode ends it after a no.
     @discardableResult
     private func play(_ step: Step, in session: String, isPast: Bool) async -> Bool {
-        let call = "call-\(seq)"
+        let call = "call-\(seq)", folder = "~/code/\(talks[session]?.summary.project?.name ?? "chat")"
         func pause(_ factor: Int = 1) async { if !isPast, pace > .zero { try? await Task.sleep(for: pace * factor) } else { await Task.yield() } }
         func describe(_ title: String, _ kind: String, _ command: String?, _ change: FileChange?, _ purpose: String?, _ status: String) -> [String: JSONValue] {
             var fields: [String: JSONValue] = ["toolCallId": .string(call), "title": .string(title), "kind": .string(kind), "status": .string(status)]
@@ -1651,10 +1784,34 @@ public actor FakeMachine: Transport {
             if let change { fields["content"] = [["type": "diff", "path": .string(change.path), "oldText": change.old.map(JSONValue.string) ?? .null, "newText": .string(change.new)]] }
             return fields
         }
-        func finish(_ status: String, _ output: String?) {
+        func text(_ words: String) -> JSONValue { [["type": "content", "content": ["type": "text", "text": .string(words)]]] }
+        /// `isAsked`: a person or monad said yes or no to it. Without that it was Claude where Claude decides.
+        func finish(_ status: String, _ output: String?, isAsked: Bool = false) {
             var fields: [String: JSONValue] = ["sessionUpdate": "tool_call_update", "toolCallId": .string(call), "status": .string(status)]
-            if let output { fields["content"] = [["type": "content", "content": ["type": "text", "text": .string("```console\n\(output)\n```")]]] }
+            if let output { fields["content"] = text("```console\n\(output)\n```") }
+            if !isAsked, talks[session]?.summary.permissions == .auto { fields["_meta"] = ["monad.sh/decidedBy": "claude"] }
             update(fields, session)
+        }
+        /// The person's yes or no to a card, and nil where nobody waits for it: in the past, and where nothing asks.
+        func question(_ card: [String: JSONValue], about fields: [String: JSONValue]) async -> Bool? {
+            let options = (card["choices"]?.array ?? []).map { ["optionId": $0["id"] ?? .null, "name": $0["name"] ?? .null, "kind": $0["kind"] ?? .null] as JSONValue }
+            append(.permissionRequested, ["toolCall": .object(fields), "options": .array(options)], to: session)
+            if !isPast, talks[session]?.summary.permissions == .skip {
+                append(
+                    .permissionResolved,
+                    ["outcome": ["outcome": "selected", "optionId": card["choices"]?.array?.first?["id"] ?? .null], "toolCallId": .string(call), "by": "policy:skip",
+                     "requestSeq": .integer(seq)], to: session)
+                return nil
+            }
+            let question = Question(
+                key: call, sessionId: session, sessionTitle: talks[session]?.summary.title, seq: seq, askedAt: tick(),
+                card: String(decoding: (try? JSONEncoder().encode(JSONValue.object(card))) ?? Data(), as: UTF8.self), nonce: nonce(for: call))
+            questions.append(question)
+            talks[session]?.summary.state = .waiting
+            talks[session]?.summary.openQuestions = 1
+            announce(session)
+            tell(frame("question", value(question)))
+            return isPast ? nil : await withCheckedContinuation { answers[call] = $0 }
         }
         switch step {
         case .think(let text):
@@ -1678,21 +1835,13 @@ public actor FakeMachine: Transport {
         case .ask(let title, let kind, let command, let change, let purpose, let output):
             let fields = describe(title, kind, command, change, purpose, "pending")
             update(fields.merging(["sessionUpdate": "tool_call"]) { $1 }, session)
-            append(.permissionRequested, ["toolCall": .object(fields), "options": [["optionId": "y", "name": "Yes", "kind": "allow_once"], ["optionId": "n", "name": "No", "kind": "reject_once"]]], to: session)
-            var card: [String: JSONValue] = ["title": .string(title), "kind": .string(kind), "folder": .string("~/code/\(talks[session]?.summary.project?.name ?? "chat")"), "choices": [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]]
+            var card: [String: JSONValue] = ["title": .string(title), "kind": .string(kind), "folder": .string(folder), "choices": [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]]
             card["command"] = command.map(JSONValue.string)
             card["reason"] = purpose.map(JSONValue.string)
             if let change { card["changes"] = [["path": .string(change.path), "old": change.old.map(JSONValue.string) ?? .null, "new": .string(change.new)]] }
-            let question = Question(
-                key: call, sessionId: session, sessionTitle: talks[session]?.summary.title, seq: seq, askedAt: tick(),
-                card: String(decoding: (try? JSONEncoder().encode(JSONValue.object(card))) ?? Data(), as: UTF8.self), nonce: nonce(for: call))
-            questions.append(question)
-            talks[session]?.summary.state = .waiting
-            talks[session]?.summary.openQuestions = 1
-            announce(session)
-            tell(frame("question", value(question)))
+            let said = await question(card, about: fields)
             if isPast { return true }
-            let isAllowed = await withCheckedContinuation { answers[call] = $0 }
+            let isAllowed = said ?? true
             if isAllowed { denied.remove(session) } else { denied.insert(session) }
             if isAllowed { await pause(6) }
             if !isAllowed, !Task.isCancelled, talks[session]?.summary.backend == FakeHarnesses.opencode {
@@ -1703,24 +1852,59 @@ public actor FakeMachine: Transport {
                 holdRest(of: session)
                 return false
             }
-            finish(isAllowed ? "completed" : "failed", isAllowed ? output : nil)
+            finish(isAllowed ? "completed" : "failed", isAllowed ? output : nil, isAsked: true)
         case .plan(let entries):
             update(["sessionUpdate": "plan", "entries": .array(entries.map { ["content": .string($0.0), "status": .string($0.1)] })], session)
+        case .refused(let title, let kind, let command, let why):
+            update(describe(title, kind, command, nil, nil, "in_progress").merging(["sessionUpdate": "tool_call"]) { $1 }, session)
+            await pause(6)
+            update(
+                ["sessionUpdate": "tool_call_update", "toolCallId": .string(call), "status": "failed", "content": text("Permission denied: \(why)"),
+                 "_meta": ["monad.sh/decidedBy": "claude"]], session)
+            // For Claude and not for the person, and without a status.
+            let more = "Permission for this action was denied by the Claude Code auto mode classifier. Reason: \(why). If you have other tasks that don't depend on this action, continue working on those."
+            update(["sessionUpdate": "tool_call_update", "toolCallId": .string(call), "content": text(more)], session)
+        case .propose(let plan):
+            func mode(_ id: String) { update(["sessionUpdate": "current_mode_update", "currentModeId": .string(id)], session) }
+            mode("plan")
+            await pause(6)
+            let isAuto = talks[session]?.summary.permissions == .auto, title = #"Approve Plan {"planFilePath":"/plans/plan.md"}"#
+            let fields = describe(title, "switch_mode", nil, nil, nil, "pending")
+            update(fields.merging(["sessionUpdate": "tool_call"]) { $1 }, session)
+            let said = await question([
+                "title": .string(title), "tool": "ExitPlanMode", "kind": "switch_mode", "command": .string(plan), "folder": .string(folder),
+                "choices": [
+                    ["id": isAuto ? "exit-plan-auto" : "exit-plan-default", "name": isAuto ? "Yes, and use auto mode" : "Yes, and manually approve edits", "kind": "allow_once"],
+                    ["id": "reject", "name": "No, keep planning", "kind": "reject_once"],
+                ],
+            ], about: fields)
+            if isPast { return true }
+            finish(said == false ? "failed" : "completed", nil, isAsked: true)
+            if said != false {
+                mode(isAuto ? "auto" : "default")
+                return true
+            }
+            // The agent ends it, and then only the words of the no go on by themselves.
+            if queued[session]?.contains(where: { $0.prompt.id.hasPrefix("note-") }) != true { holdRest(of: session) }
+            turns[session]?.cancel()
         }
         return true
     }
 
-    private func settle(_ key: String, yes: Bool?, by: String?, device: String? = nil) {
+    /// `choice`: the id of the one that was tapped. Without it the card says which one a yes or a no is.
+    private func settle(_ key: String, yes: Bool?, choice: String? = nil, by: String?, device: String? = nil) {
         guard let index = questions.firstIndex(where: { $0.key == key }) else { return }
         let question = questions.remove(at: index)
         settled[key] = (by, device)
-        let outcome: JSONValue = yes.map { ["outcome": "selected", "optionId": $0 ? "y" : "n"] } ?? ["outcome": "cancelled"]
+        let named = yes.map { yes in choice ?? (try? question.readCard())?.choices.first { ($0.kind == .allowOnce) == yes }?.id ?? (yes ? "y" : "n") }
+        let outcome: JSONValue = named.map { ["outcome": "selected", "optionId": .string($0)] } ?? ["outcome": "cancelled"]
         // The log has other words for it than the news.
         let name = by.map { $0 == "computer" ? "human" : $0 } ?? "agent"
         var answer: [String: JSONValue] = ["outcome": outcome, "toolCallId": .string(key), "by": .string(name), "requestSeq": .integer(question.seq)]
         if namesDevices, let device { answer["deviceId"] = .string(device) }
         append(.permissionResolved, .object(answer), to: question.sessionId)
-        talks[question.sessionId]?.summary.state = .running
+        // One can be open between two answers too.
+        talks[question.sessionId]?.summary.state = turns[question.sessionId] == nil ? .idle : .running
         talks[question.sessionId]?.summary.openQuestions = 0
         tell(frame("question-settled", ["key": .string(key), "by": by.map(JSONValue.string) ?? .null]))
         announce(question.sessionId)

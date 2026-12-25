@@ -243,7 +243,7 @@ import Testing
         await screen.host.set(signsMessages: true, of: screen.session)
         await screen.send("go")
         let sent = try #require(screen.talk.outbox.first)
-        #expect(sent.state == .failed("This message must be signed: the session changes files by itself, or works in a folder that is not a repository."))
+        #expect(sent.state == .failed(Self.unsigned))
         #expect(screen.asked.reasons.isEmpty && screen.talk.isSigned && screen.talk.canSend)
         #expect(await screen.prompts().isEmpty)
         await screen.talk.sendAgain(sent.id)
@@ -269,7 +269,7 @@ import Testing
         _ = await (first.value, second.value)
         #expect(screen.asked.reasons.isEmpty)
         #expect(await screen.prompts().isEmpty)
-        #expect(screen.states == [.failed("This message must be signed: the session changes files by itself, or works in a folder that is not a repository."), .failed(Self.notYet)])
+        #expect(screen.states == [.failed(Self.unsigned), .failed(Self.notYet)])
         // It is on screen there, so nobody has to be told elsewhere.
         #expect(screen.app.notice == nil)
         for text in ["a", "b"] {
@@ -317,6 +317,10 @@ import Testing
     /// The screen of the conversation.
     private nonisolated static let here = UUID()
     private nonisolated static let notYet = "Not sent yet, because it needs your fingerprint."
+    /// The computer's.
+    private nonisolated static let unsigned =
+        "This message must be signed: not everything asks a person in this session, or its folder is not a repository. If nothing asks there and this app "
+        + "cannot sign it, have the session ask again. On the computer: monad permissions ask <session>"
     private nonisolated static let notice = "Build fix: a message was not sent yet, because it needs your fingerprint. Open it and tap Again."
     private nonisolated static let unsureNotice =
         "Build fix: not sure whether a message arrived. Trying again needs your fingerprint. Open it and tap Again."

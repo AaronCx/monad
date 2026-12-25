@@ -56,7 +56,7 @@ struct FakeHarnesses: Sendable {
 
     /// The name of the computer, for the sentences.
     let machine: String
-    var capabilities = ["harness-v1", "options-v1", "providers-v1", "details-v1"]
+    var capabilities = ["harness-v1", "options-v1", "providers-v1", "details-v1", "modes-v1", "auto-v1"]
     private(set) var backends: [JSONValue]
     /// What a test wrote as the settings of the loop.
     struct Settings {
