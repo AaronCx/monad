@@ -38,10 +38,10 @@ actor Renderer {
         }
     }
 
-    /// So Claude Code sends all that a command printed. In pieces these backticks are from the command, and all that comes after them would be one block
-    /// until they are closed.
+    /// So Claude Code sends all that a command printed. From any other agent these backticks are from the command, and in pieces all that comes after
+    /// them would be one block until they are closed.
     private func isBlockOfCode(_ output: String, of call: ToolCall) -> Bool {
-        guard call.isPieces != true, output.hasPrefix("```") else { return false }
+        guard ["Bash", "PowerShell"].contains(call.name), call.isPieces != true, output.hasPrefix("```") else { return false }
         let blocks = MarkdownDocument(output).blocks
         guard blocks.count == 1, case .code(_, isClosed: true) = blocks[0].kind else { return false }
         return true
