@@ -1076,6 +1076,30 @@ final class Counter: Transport, @unchecked Sendable {
         for part in [#""kind":"execute","#, #""kind":"delete","#, #""command":" ","#] { #expect(try why(part) == "It does not say what it is about.") }
     }
 
+    /// iOS may draw nothing of a text that is too high. Whoever scrolled through that would allow something that they never saw.
+    @Test func whatIsTooLongToDrawCanOnlyBeAllowedAtTheComputer() throws {
+        let long = String(repeating: "a", count: 5000), many = String(repeating: "echo a\\n", count: 5000)
+        func card(_ part: String, title: String = "t", folder: String = "/w", yes: String = "Allow") throws -> QuestionCard {
+            try QuestionCard(reading: #"{"title":"\#(title)","folder":"\#(folder)",\#(part)"choices":[{"id":"y","name":"\#(yes)","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#)
+        }
+        let command = #""kind":"execute","command":"ls","#
+        let refused = try [
+            card(#""kind":"execute","command":"ls\n\#(long)","#), card(command + #""reason":"\#(long)","#), card(command, title: long), card(command, title: many),
+            card(#""kind":"fetch","#, title: long), card(command, folder: long), card(command, yes: long), card(command + #""tool":"\#(long)","#),
+            card(command + #""paths":["\#(long)"],"#), card(#""kind":"edit","changes":[{"path":"\#(long)","old":"b","new":"c"}],"#),
+            card(#""kind":"edit","changes":[{"path":"a","old":"b","new":"\#(long)"}],"#), card(#""kind":"edit","changes":[{"path":"a","old":"\#(long)","new":"c"}],"#),
+        ]
+        for (index, card) in refused.enumerated() {
+            #expect(card.whyNotWhole == "Too long to show whole." && card.allowOnce == nil && card.reject?.id == "n", "\(index)")
+        }
+        // Many lines are many texts. A title that is the command is not drawn a second time, and what does not change in a file is not drawn at all.
+        let far = String(repeating: "x\\n", count: 9)
+        for card in try [
+            card(#""kind":"execute","command":"\#(many)","#, title: many), card(#""kind":"fetch","#, title: many), card(command),
+            card(#""kind":"edit","changes":[{"path":"a","old":"\#(long)\n\#(far)b","new":"\#(long)\n\#(far)c"}],"#),
+        ] { #expect(card.whyNotWhole == nil && card.allowOnce?.id == "y") }
+    }
+
     /// Cards as monadd makes them. `questionCard` of apps/daemon/src/app/card.ts wrote them, in a test for bun that is not kept,
     /// from one call of each tool that Claude's adapter 0.117.1 asks about (the list in app-card-tools.test.ts), as the adapter's
     /// own code puts it, and of each tool of monad's own loop. The last eight are made up: a delete, a move, an edit without a diff,

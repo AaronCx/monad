@@ -83,6 +83,20 @@ private struct TableBlock: View {
     }
 }
 
+/// iOS draws nothing of a text that is too high, so a long one is several. A finger would select only one of them, which looks like all of it: beside
+/// this there has to be a button that copies the whole.
+struct LongText: View {
+    var parts: [AttributedString]
+
+    var body: some View {
+        if parts.count == 1 {
+            Text(parts[0])
+        } else {
+            VStack(alignment: .leading, spacing: 0) { ForEach(Array(parts.enumerated()), id: \.offset) { Text($1) } }.textSelection(.disabled)
+        }
+    }
+}
+
 struct CodeBlock: View {
     var code: String
     var language: String?
@@ -97,7 +111,7 @@ struct CodeBlock: View {
             }
             .padding(.leading, Look.Gap.medium)
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(CodeInk.colour(Exact.shown(code), language: language)).font(.code).foregroundStyle(Look.ink)
+                LongText(parts: CodeInk.colour(Exact.shown(code), language: language).parts()).font(.code).foregroundStyle(Look.ink)
                     .padding([.horizontal, .bottom], Look.Gap.medium)
             }
         }

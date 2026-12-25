@@ -211,7 +211,13 @@ struct ToolStep: View {
     @ViewBuilder private var details: some View {
         // Nothing of a command is hidden when one looks at it.
         ForEach(Array(told.enumerated()), id: \.offset) { _, words in
-            Text(verbatim: Exact.shown(words)).font(.code).foregroundStyle(Look.ink).textSelection(.enabled).scrolls(above: Self.highest)
+            let parts = AttributedString(Exact.shown(words)).parts(letters: 1000)
+            if parts.count > 1 {
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = words }
+                    .labelStyle(.iconOnly).font(.footnote).foregroundStyle(Look.quiet).frame(minWidth: 44, minHeight: 44).contentShape(.rect).buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            LongText(parts: parts).font(.code).foregroundStyle(Look.ink).textSelection(.enabled).scrolls(above: Self.highest)
         }
         if !item.diffs.isEmpty {
             VStack(alignment: .leading, spacing: Look.Gap.small) {

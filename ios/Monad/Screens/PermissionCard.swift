@@ -36,7 +36,7 @@ struct Said: View {
     /// A word of the app before it, for those who hear it.
     var heard = ""
     var body: some View {
-        let words = Exact.quoted(Exact.shown(text))
+        let words = Exact.quoted(Exact.shown(Exact.beginning(text)))
         Text(verbatim: words).accessibilityLabel(Text(verbatim: heard + words))
     }
 }

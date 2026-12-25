@@ -15,7 +15,7 @@ struct ExactText: View {
     @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 13
 
     init(_ text: String, before: String = "", after: String = "", heard: String = "", of signs: Int? = nil) {
-        self.text = text
+        self.text = Exact.beginning(text)
         self.before = before
         self.after = after
         self.heard = heard
