@@ -24,7 +24,7 @@ struct AllModelsScreen: View {
                     }
                 ) {
                     // The computer has none of them any more. The sheet below this page announces it.
-                    if new.modelGroups.isEmpty, let notice = new.modelNotice { ProblemLine(text: notice) }
+                    if new.modelGroups.isEmpty, let notice = new.modelNotice ?? new.pickedNotice { ProblemLine(text: notice) }
                     if let nothing = new.noHit { QuietLine(text: nothing) }
                 }
                 .gesture(FingerDown(act: touched))

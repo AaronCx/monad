@@ -19,6 +19,10 @@ enum OpencodePicture: String, CaseIterable {
     case noHit = "96-opencode-models-none"
     /// After a tap on it, and nobody is signed in there.
     case off = "97-opencode-off"
+    /// It went off while the person looks at its models, and none is taken yet.
+    case offModels = "97-opencode-off-models"
+    /// The same on the sheet, after a tap on Codex, which is off too.
+    case offBoth = "97-opencode-off-both"
     /// The computer says another sentence of the chosen one since.
     case changed = "98-opencode-changed"
     case changedPage = "99-opencode-changed-page"
@@ -42,7 +46,8 @@ enum OpencodePicture: String, CaseIterable {
 
     private func stage(isUnfolded: Bool) async throws -> Gallery.Stage {
         let demo = Demo(pace: .milliseconds(1)), studio = demo.studio
-        func offer(_ opencode: JSONValue) async { await studio.set(backends: [Offered.claude(), Offered.codex(), opencode, Offered.noModel]) }
+        let codex = self == .offBoth ? Offered.codexIsOff : Offered.codex()
+        func offer(_ opencode: JSONValue) async { await studio.set(backends: [Offered.claude(), codex, opencode, Offered.noModel]) }
         let off = Offered.opencode("not_signed_in", models: [], hint: "opencode is not signed in. On the computer run: monad harness login opencode (it shows with whom you can)")
         await offer(self == .off ? off : Offered.opencode())
         await demo.start(only: ["Studio"])
@@ -52,6 +57,10 @@ enum OpencodePicture: String, CaseIterable {
         new.choose(harness: "opencode")
         switch self {
         case .picked, .off: break
+        case .offModels, .offBoth:
+            if self == .offModels { new.trail = [.models] } else { new.choose(harness: "codex") }
+            await offer(off)
+            await demo.app.machines.first?.refresh()
         case .models, .search, .noHit:
             new.trail = [.models]
             new.modelSearch = self == .search ? "opus copilot" : self == .noHit ? "opus sol" : ""
@@ -88,7 +97,9 @@ enum OpencodePicture: String, CaseIterable {
         case .picked, .models: new.isModelMissing && new.allModels != nil && new.hints.count == 1 && !new.canStart
         case .search: new.groupsOnPage.count == 1 && new.isModelMissing
         case .noHit: new.noHit != nil
-        case .off: new.explained == "opencode" && new.harness == "claude-code"
+        case .off: new.explained.map(\.id) == ["opencode"] && new.harness == "claude-code"
+        case .offModels: new.pickedNotice != nil && new.modelGroups.isEmpty
+        case .offBoth: new.explained.map(\.id) == ["codex", "opencode"] && new.harness == "opencode"
         case .chosen, .page: new.canStart && new.changeNotice == nil && new.problem == nil
         case .chosenNext: new.canStart && new.problem == Self.refusal
         case .changed, .changedPage: new.canStart && new.changeNotice != nil
