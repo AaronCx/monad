@@ -97,6 +97,19 @@ final class StartTests: XCTestCase {
         XCTAssertFalse(notNow.exists)
     }
 
+    /// Three of them have room beside each other. Their row is as wide as they are, rounded, and a hair less put the last one over the
+    /// words below.
+    func testTheAgentsStandInOneRow() {
+        app.launchArguments = ["-gallery", "39-new-session-codex"]
+        app.launch()
+        let agents = ["Claude Code", "Codex", "monad"].map { app.buttons[$0].firstMatch }
+        XCTAssert(agents[2].waitForExistence(timeout: 60), "the sheet did not come")
+        XCTAssertLessThan(agents.map(\.frame.width).reduce(0, +) + 40, app.textViews.firstMatch.exists ? app.textViews.firstMatch.frame.width : app.frame.width, "they have no room here")
+        for agent in agents { XCTAssertEqual(agent.frame.minY, agents[0].frame.minY, accuracy: 1, "\(agent.label) is in another line") }
+        XCTAssertLessThanOrEqual(agents[2].frame.midY, app.staticTexts["The program that runs the session."].firstMatch.frame.minY, "one is over the words")
+        picture("the agents")
+    }
+
     /// The model says who gets the chat, so the app marks none, and what it says stands above "Start".
     func testOpencodeAsksForAModel() {
         app.launchArguments = ["-gallery", "90-opencode-picked"]
