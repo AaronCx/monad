@@ -251,10 +251,13 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
     say(scan);
     const [columns, rows] = [terminal.columns() ?? 80, terminal.rows()];
     if (quietZone !== undefined && rows !== undefined) {
-      // The code, a blank line on both sides of the link, and the line that counts the minutes. A long line takes more rows than one.
-      const needed = drawQr(code, quietZone).length + 3 + [opened.link, scan].reduce((sum, { length }) => sum + Math.ceil(length / columns), 0);
+      // A long line takes more rows than one.
+      const rowsOf = (...lines: string[]) => lines.reduce((sum, { length }) => sum + Math.ceil(length / columns), 0);
+      const hint = (needed: number) => `The code does not fit into this window: it needs ${needed} rows, and there are ${rows}. Make the window taller, or copy the link.`;
+      // The code, a blank line on both sides of the link, and the line that counts the minutes.
+      const needed = drawQr(code, quietZone).length + 3 + rowsOf(opened.link, scan);
       if (rows < needed) {
-        say(`The code does not fit into this window: it needs ${needed} rows, and there are ${rows}. Make the window taller, or copy the link.`);
+        say(hint(needed + rowsOf(hint(needed)))); // The hint stands there too when the window has grown.
       }
     }
 

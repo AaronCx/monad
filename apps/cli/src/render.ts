@@ -140,12 +140,12 @@ export class Renderer {
     this.renderUpdate(params);
   }
 
-  /** How many errors the log has told so far. */
-  errors = 0;
+  /** What the log told of what went wrong since the last message went out. */
+  readonly told = new Set<string>();
 
   /** Handles one incoming _monad.sh/error extension notification. */
   onError(params: MonadErrorNotification): void {
-    this.errors += params.notice ? 0 : 1;
+    this.told.add(params.message);
     if (this.buffer) {
       this.buffer.push({ type: "error", params });
       return;

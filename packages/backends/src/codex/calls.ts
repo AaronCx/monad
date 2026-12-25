@@ -298,7 +298,7 @@ export class CodexCalls {
     this.calls.delete(update.toolCallId);
     const { end } = printed;
     const text = (end.before ?? "") + end.after;
-    const said = text === "" && call.change !== undefined && update.status === "failed" ? "Codex could not make this change." : text;
+    const said = text === "" && call.change !== undefined && update.status === "failed" ? "Codex did not finish this change." : text;
     const content: ToolCallContent[] = [...(update.content ?? []), ...(end.pieces > 0 || said === "" ? [] : [{ type: "content" as const, content: { type: "text" as const, text: said } }])];
     const meta = end.pieces > 0 ? { ..._meta, [PRINTED_META_KEY]: end } : _meta;
     return { ...params, update: { title: call.change ?? call.title, ...update, ...(update._meta || end.pieces > 0 ? { _meta: meta } : {}), ...(content.length === 0 ? {} : { content }) } };
@@ -330,8 +330,8 @@ export class CodexCalls {
       if (!isDeepStrictEqual(now, asked)) {
         return now;
       }
-      if (isYes && call) {
-        call.change = asked.toolCall.title ?? call.title;
+      if (call) {
+        call.change = isYes ? (asked.toolCall.title ?? call.title) : undefined;
       }
       return undefined;
     }

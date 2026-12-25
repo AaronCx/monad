@@ -11,10 +11,10 @@ import {
   discardOwnCopy,
   gatedHarness,
   hasChanges,
-  lacksCommit,
   modelProvider,
   modesToStart,
   NEEDS_MODEL,
+  NoCommitError,
   oneLine,
   onlyTalks,
   permissionsJudge,
@@ -84,7 +84,7 @@ const STAYS = "A chat stays with the agent that it began with. For another agent
 
 /** Where git makes no copy. "In its own copy" is what the app calls the switch. */
 const NO_COPY = 'monad could not make a copy of this folder, so nothing was started. Try again, or switch off "In its own copy".';
-const NO_COMMIT = 'This folder has no commit yet, so there is nothing to make a copy of. Make one on the computer, or switch off "In its own copy".';
+const NO_COMMIT = 'The branch of this folder has no commit yet, so there is nothing to make a copy of. Make one on the computer, or switch off "In its own copy".';
 
 /** For a model whose server says that it has no tools (decision record 0017). */
 const NO_FIX = "This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools.";
@@ -421,8 +421,8 @@ export class AppWriting {
     let folder: SessionFolder;
     try {
       folder = await this.makeFolder(sessionId, place, ownCopy, body.prompt.text);
-    } catch {
-      return no("start_failed", ownCopy && place ? new Error((await lacksCommit(place.path)) ? NO_COMMIT : NO_COPY) : undefined);
+    } catch (error) {
+      return no("start_failed", ownCopy ? new Error(error instanceof NoCommitError ? NO_COMMIT : NO_COPY) : undefined);
     }
     // A revocation that answered while the folder was made: nothing more happens for this device. And git can have taken
     // minutes for a copy, so what was shown is looked at again, in the step that makes the session.

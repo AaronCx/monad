@@ -10,6 +10,8 @@ import {
   chatFolder,
   copyBranchName,
   createOwnCopy,
+  lacksCommit,
+  NoCommitError,
   type FolderHost,
   gcWorktrees,
   hasChanges,
@@ -601,6 +603,45 @@ describe("a folder's state, its own copy and gc", () => {
     const copy = await createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "copy", env });
     expect([existsSync(join(copy.path, "a.txt")), readdirSync(join(copy.path, "sub"))]).toEqual([true, []]);
   });
+
+  test("a branch without a commit is told apart from everything else that stops a copy, and no program of the repository runs for it", async () => {
+    const { root, env } = setup();
+    const refusal = (repoRoot: string) => createOwnCopy({ repoRoot, sessionId: Bun.randomUUIDv7(), title: "copy", env }).then(() => undefined, (error: Error) => error);
+    const empty = join(root, "work", "empty");
+    mkdirSync(empty, { recursive: true });
+    expect(await lacksCommit(empty)).toBe(false); // No repository.
+    git(empty, "init", "-q");
+    expect([await lacksCommit(empty), await refusal(empty)]).toEqual([true, expect.any(NoCommitError)]);
+    const folder = repo(join(root, "work", "app"));
+    expect(await lacksCommit(folder)).toBe(false);
+    git(folder, "checkout", "-q", "--orphan", "new");
+    expect([await lacksCommit(folder), await refusal(folder)]).toEqual([true, expect.any(NoCommitError)]);
+    git(folder, "checkout", "-q", "-f", "main");
+
+    // The commit is lost, and the repository names a program that would get it.
+    const { armed } = fetchTrap(root, folder);
+    lose(folder, "HEAD");
+    expect(() => git(folder, "log")).toThrow();
+    expect(armed()).toBe(true);
+    const error = await refusal(folder);
+    expect([await lacksCommit(folder), error instanceof NoCommitError, error?.message]).toEqual([false, false, expect.stringContaining("git ")]);
+    expect(armed()).toBe(false);
+  });
+
+  // Windows has no pipe in a folder.
+  test.skipIf(process.platform === "win32")("where git waits for a file of the repository, the question for a commit ends, and a copy asks it once", async () => {
+    const { root, env } = setup();
+    const folder = repo(join(root, "work", "app"));
+    execFileSync("mkfifo", [join(folder, ".git", "packed-refs")]);
+    const ending = new AbortController();
+    setTimeout(() => ending.abort(), 500);
+    let from = performance.now();
+    expect(await lacksCommit(folder, ending.signal)).toBe(false);
+    expect(performance.now() - from).toBeLessThan(8_000);
+    from = performance.now();
+    await expect(createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "copy", env })).rejects.toThrow("git worktree add");
+    expect(performance.now() - from).toBeLessThan(18_000); // One wait of ten seconds, not two.
+  }, 60_000);
 
   test("no program that the repository names runs to fetch what it misses: its state, a copy, and gc of one", async () => {
     const { root, env } = setup();

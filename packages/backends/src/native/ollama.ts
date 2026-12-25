@@ -138,7 +138,9 @@ export class BusyServerError extends UnfitServerError {
   }
 }
 export const missing = () => new UnfitServerError("does not have this model. Fetch it there, or choose another model.");
-const notPulled = (modelId: string) => new UnfitServerError(`does not have this model. Fetch it there with: ollama pull ${modelId}. Or choose another model.`);
+/** A person copies the command, and a name can come from the server itself: only one that a shell takes for a single plain word. */
+const notPulled = (modelId: string) =>
+  /^[a-z0-9][\w.:/-]*$/i.test(modelId) ? new UnfitServerError(`does not have this model. Fetch it there with: ollama pull ${modelId}. Or choose another model.`) : missing();
 /** Such a chat would go to another provider than the person agreed to. */
 export const elsewhere = () => new UnfitServerError("runs this model at another company, and nobody agreed that it gets this chat. Choose another model.");
 

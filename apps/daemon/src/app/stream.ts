@@ -14,7 +14,8 @@ import {
   type StreamHello,
   type QueueNews,
 } from "@aaroncx/protocol";
-import { APP_HEADERS, dropAnswer, endWhenTaken, PIECE_BYTES, wireJson } from "./http.ts";
+import type { EndReason } from "./connections.ts";
+import { APP_HEADERS, dropAnswer, endWhenTaken, LAST_READ_MS, PIECE_BYTES, wireJson } from "./http.ts";
 import type { Reply } from "./reply.ts";
 
 /** A sign of life every 15 seconds, for the phone to notice a dead stream; injectable for tests. */
@@ -61,7 +62,7 @@ export interface EventStreamDeps {
   /** Notes that the device is still there. */
   seen: () => void;
   /** Registers how to end the stream among its device's streams of its kind; gives how to forget it. */
-  track: (end: () => void) => () => void;
+  track: (end: (why: EndReason) => void) => () => void;
   /** Without it the events go out as they are. */
   sealed?: SealedStream;
   /** For tests. */
@@ -136,7 +137,7 @@ export class EventStream {
       deps.seen();
       this.push(": keepalive\n\n");
     }, deps.keepaliveMs);
-    this.forget = deps.track(() => this.end());
+    this.forget = deps.track((why) => this.end(why === "replaced" ? LAST_READ_MS : undefined));
     res.writeHead(200, { ...APP_HEADERS, "content-type": "text/event-stream; charset=utf-8" });
     // Bun reports a peer that vanished on the socket only, not on the response.
     res.once("close", this.onClose);
@@ -222,9 +223,10 @@ export class EventStream {
   /**
    * Ends it as a stream that is done. What was handed to the connection still goes, with the rest of an event that went in
    * part. When its device was revoked the phone has LAST_READ_MS for that: then its connection is closed, whatever waits
-   * there (DeviceConnections).
+   * there (DeviceConnections). `stalledMs` is how long it may take nothing of the rest before its connection is dropped: one
+   * whose place a newer stream has is not to stay for minutes, or more would be open than a device may hold.
    */
-  end(): void {
+  end(stalledMs?: number): void {
     if (this.ended) {
       return;
     }
@@ -241,7 +243,7 @@ export class EventStream {
     this.held = undefined;
     this.waitingBytes = 0;
     if (!this.res.writableEnded && !this.res.destroyed) {
-      endWhenTaken(this.req, this.res, typeof next === "string" ? undefined : next);
+      endWhenTaken(this.req, this.res, typeof next === "string" ? undefined : next, stalledMs);
     }
     for (const wake of this.roomWaiters.splice(0)) {
       wake();

@@ -309,10 +309,13 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   monadd of that revocation. It gets only refusals on them, and one ends behind the first body that is refused on it before it was
   read.
 - A device holds at most 2 machine streams and 4 streams of sessions' logs. One more ends the oldest of its kind,
-  as a stream ends that is done, and the phone that still reads that one comes back by number. From milestone 3a until
+  as a stream ends that is done, and the phone that still reads that one comes back by number. Where nobody takes the rest
+  of it for five seconds, its connection is dropped. From milestone 3a until
   2026-12-25 one more was refused with 429 `too_many_streams`, so that a flood of new streams could not push out the
-  ones a phone reads. But only the phone's own key opens a stream, and no request counts twice, so nobody else can do
-  that. The refusal did harm instead. Through `tailscale serve` the connection is tailscaled's, and tailscaled takes the
+  ones a phone reads. But only the phone's own key opens a stream, and no request counts twice, so nobody else can make
+  such a flood. One case is left: a GET that monadd refused because its time was ahead can be sent once more, within the
+  minute in which that time fits, by whoever kept its bytes. That ends one stream, which the phone opens again. The refusal
+  did harm instead. Through `tailscale serve` the connection is tailscaled's, and tailscaled takes the
   signs of life of a phone that is gone as it takes those of one that is there, into its own buffers. So a phone whose
   line broke twice without a goodbye had both places taken by streams that nobody read, got no third machine stream until
   tailscaled gave up on the old ones, and showed no question meanwhile, because it counted the computer as away. The app
@@ -469,8 +472,8 @@ exist.
 - The page limits of 2 MB and 2,000 events are counted within the turn that would be cut, so that a page of
   small turns starts at a prompt whatever its size.
 - A stream that took nothing for two signs of life is cut off as well as one for which 1 MiB waits (above).
-- The cap per device and kind refuses with 429, as the contract says, which replaces milestone 2's "a new one
-  ends the oldest" (above).
+- The cap per device and kind refused with 429 from here until 2026-12-25. Since then a new one ends the oldest again, as in
+  milestone 2 (above).
 
 ## Writing (milestone 3b)
 

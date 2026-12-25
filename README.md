@@ -709,7 +709,7 @@ before one that only reads, and so does opencode. Hidden folders, links,
 
 A session in a registered folder starts **in its own copy**, unless you switch that off: a git worktree of the last
 commit, on a branch of its own. Your folder stays as it is, and what you have not committed is not in the copy. A
-folder without any commit cannot have one. `monad ls` shows where each copy is. To take the work over, commit it
+folder without a commit cannot have one. `monad ls` shows where each copy is. To take the work over, commit it
 there, and in your folder run `git merge` with the branch, whose name begins with `monad/` (`git branch` lists it).
 
 Before you say yes to a git command in such a folder, know where the folder came from. An unpacked archive

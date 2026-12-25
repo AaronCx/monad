@@ -112,7 +112,7 @@ describe("monad project", () => {
     const folder = realpathSync(mkdtempSync(join(tmpdir(), "monad-no-commit-")));
     cleanups.push(() => removeDir(folder));
     git(folder, "init", "-q");
-    const hint = "It has no commit yet, and a copy begins with the last one. So make one first, or switch off the copy when you start a session.\n";
+    const hint = "Its branch has no commit yet, and a copy begins with the last one. So make one first, or switch off the copy when you start a session.\n";
     expect(await run(control(), "add", folder)).toEndWith(hint);
     git(folder, "commit", "-q", "--allow-empty", "-m", "first");
     expect(await run(control(), "add", folder)).not.toContain("commit yet");

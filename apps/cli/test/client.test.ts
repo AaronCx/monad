@@ -67,23 +67,25 @@ function onTerminal(renderer?: Renderer) {
   };
 }
 
-test("a turn that failed says why once: what the log told already is not followed by a line that says only that something went wrong", async () => {
-  const failing = async (error: RequestError, told: number) => {
+test("a turn that failed says why, and once: not again where the log told it already", async () => {
+  const failing = async (error: RequestError, ...told: string[]) => {
     const lines: string[] = [];
-    const renderer = Object.assign(keeping(lines), { errors: 1 });
+    // What was told before this message went out does not count.
+    const renderer = Object.assign(keeping(lines), { told: new Set(["does not have this model."]) });
     const session = new InteractiveSession(renderer, folder);
     const request = async () => {
-      renderer.errors += told;
+      told.forEach((message) => renderer.told.add(message));
       throw error;
     };
     session.bind({ connection: { agent: { request } } } as unknown as AcpSession, "s");
     expect(await session.sendPrompt("hello")).toBeUndefined();
     return lines;
   };
-  const internal = new RequestError(-32603, "Internal error");
-  expect(await failing(internal, 1)).toEqual([]);
-  expect(await failing(internal, 0)).toEqual(["error: Internal error"]);
-  expect(await failing(new RequestError(-32602, "no such session"), 1)).toEqual(["error: no such session"]);
+  const thrown = new RequestError(-32603, "Internal error", { details: "does not have this model." });
+  expect(await failing(thrown, "previous context was not restored", "does not have this model.")).toEqual([]);
+  expect(await failing(thrown)).toEqual(["error: does not have this model."]);
+  expect(await failing(thrown, "previous context was not restored")).toEqual(["error: does not have this model."]);
+  expect(await failing(new RequestError(-32603, "Internal error"), "something")).toEqual(["error: Internal error"]);
 });
 
 test("a permission question shows what the phone's card shows of it, and no control character of what it asks about", async () => {

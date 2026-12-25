@@ -31,8 +31,6 @@ import { displayLine, displayText, type Renderer } from "./render.ts";
 
 /** The SDK's RequestError.authRequired() code (vendor login missing). */
 const AUTH_REQUIRED_CODE = -32000;
-/** What the SDK makes of an error that monadd throws. Its own words are "Internal error". */
-const INTERNAL_ERROR_CODE = -32603;
 
 export interface AcpSession {
   connection: ClientConnection;
@@ -128,6 +126,12 @@ export function commandForEntry(entry: string, platform: NodeJS.Platform = proce
   return /^[\w@%+:,./-]+$/.test(entry) ? entry : `'${entry.replaceAll("'", `'\\''`)}'`;
 }
 
+/** What monadd threw: the SDK calls it "Internal error" and has the words beside it. */
+function reasonOf(error: RequestError): string {
+  const details = (error.data as { details?: unknown } | undefined)?.details;
+  return typeof details === "string" && details.length > 0 ? details : error.message;
+}
+
 /**
  * Maps a failed session/prompt to a user-facing message. auth_required
  * surfaces at prompt time (never at initialize or session/new), and monad
@@ -145,7 +149,7 @@ export function describePromptError(error: unknown): string {
     if (error.code === PROMPT_IN_FLIGHT_ERROR_CODE) {
       return "a prompt is already in flight for this session; wait for the turn to end";
     }
-    return `error: ${displayLine(error.message)}`;
+    return `error: ${displayLine(reasonOf(error))}`;
   }
   return `error: ${displayLine(error instanceof Error ? error.message : String(error))}`;
 }
@@ -158,9 +162,7 @@ export function describePromptError(error: unknown): string {
  */
 export function describeSessionStartError(error: unknown): string {
   if (isRequestError(error)) {
-    const details = (error.data as { details?: unknown } | undefined)?.details;
-    const cause = typeof details === "string" && details.length > 0 ? details : error.message;
-    return `could not start the session: ${cause}`;
+    return `could not start the session: ${reasonOf(error)}`;
   }
   return `could not start the session: ${error instanceof Error ? error.message : String(error)}`;
 }
@@ -325,7 +327,7 @@ export class InteractiveSession implements PermissionPrompter {
     if (!this.session || !this.sessionId) {
       throw new Error("sendPrompt before bind");
     }
-    const before = this.renderer.errors;
+    this.renderer.told.clear();
     try {
       const response = await this.session.connection.agent.request(methods.agent.session.prompt, {
         sessionId: this.sessionId,
@@ -334,8 +336,8 @@ export class InteractiveSession implements PermissionPrompter {
       this.renderer.turnEnded(response.stopReason);
       return response.stopReason;
     } catch (error) {
-      // The log told already what went wrong, and this says only that something did.
-      if (!(isRequestError(error) && error.code === INTERNAL_ERROR_CODE && this.renderer.errors > before)) {
+      // Mostly the log has told it already.
+      if (!(isRequestError(error) && this.renderer.told.has(reasonOf(error)))) {
         this.renderer.line(describePromptError(error));
       }
       return undefined;

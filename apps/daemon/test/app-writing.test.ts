@@ -328,7 +328,7 @@ describe("starting a session", () => {
     const first = await copy("no-commit", project.id);
     expect([first.status, first.json.error]).toEqual([
       502,
-      { code: "start_failed", message: 'This folder has no commit yet, so there is nothing to make a copy of. Make one on the computer, or switch off "In its own copy".' },
+      { code: "start_failed", message: 'The branch of this folder has no commit yet, so there is nothing to make a copy of. Make one on the computer, or switch off "In its own copy".' },
     ]);
     expect((await start(phone, newSession({ id: "itself", text: "Fix the login" }, { projectId: project.id }))).status).toBe(200);
     // Something else in the way: monad's folder for copies is a file.

@@ -239,18 +239,21 @@ describe("a patch", () => {
   test("that got a yes is called what the question said when it is over, and one that failed says so", () => {
     const locations = [{ path: join(folder, "a.txt") }];
     const content = [{ type: "diff", path: locations[0]?.path, oldText: "one\ntwo\n", newText: "", _meta: { kind: "delete" } }];
-    const over = (status: string, answers: RequestPermissionResponse) => {
+    const over = (status: string, ...answers: RequestPermissionResponse[]) => {
       const calls = new CodexCalls(folder);
       calls.update(update({ sessionUpdate: "tool_call", toolCallId: "p", kind: "edit", title: "Editing files", status: "in_progress", content, locations }));
       const question = asking({ toolCallId: "p", title: "Edit files", kind: "edit", locations });
-      expect(calls.answered(question, calls.question(question), answers)).toBeUndefined();
+      for (const answer of answers) {
+        expect(calls.answered(question, calls.question(question), answer)).toBeUndefined();
+      }
       const { title, content: said } = calls.update(update({ sessionUpdate: "tool_call_update", toolCallId: "p", status }))?.update as { title: string; content?: { content: { text: string } }[] };
       return [title, said?.map((part) => part.content.text)];
     };
     expect(over("completed", YES)).toEqual(["Delete a.txt", undefined]);
-    expect(over("failed", YES)).toEqual(["Delete a.txt", ["Codex could not make this change."]]);
+    expect(over("failed", YES)).toEqual(["Delete a.txt", ["Codex did not finish this change."]]);
     // A no has a word of its own.
     expect(over("failed", NO)).toEqual(["Editing files", undefined]);
+    expect(over("failed", YES, NO)).toEqual(["Editing files", undefined]);
   });
 
   test("that deletes or moves says it in words, because a diff does not", () => {

@@ -245,6 +245,17 @@ describe("where nobody says who runs the model, no chat goes out", () => {
     expect(server.paths().filter((path) => path.includes("chat"))).toEqual([]);
   });
 
+  test("a name that a shell would take for more than one word is in no command that a person copies", async () => {
+    const [plain, never] = [["hf.co/some.one/Model-GGUF:Q4_K_M", "mine"], ["x;touch${IFS}made", "$(id)", "-x", "a|b", "a\u202eb", "`id`"]];
+    for (const name of [...plain, ...never]) {
+      const server = ollama({ models: { [name]: { context: 40_960 } } });
+      server.state.show = () => Response.json({ error: "not found" }, { status: 404 });
+      const run = await on(server.port, { models: { [`ollama/${name}`]: {} } }, `native:ollama/${name}`);
+      const how = plain.includes(name) ? ` with: ollama pull ${name}. Or` : ", or";
+      expect(await failed(run.prompt("one"))).toBe(`ollama does not have this model. Fetch it there${how} choose another model.`);
+    }
+  });
+
   test("it says nothing in time", async () => {
     const server = ollama({ models: { mine: { context: 40_960, remote } } });
     server.state.silent = ["/api/show"];
