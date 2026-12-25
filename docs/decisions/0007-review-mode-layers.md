@@ -471,8 +471,8 @@ always). Two things of the project's still count:
   what is committed into a copy, and many people leave `.claude` out of it, so for a copy monad reads
   the registered folder's two files as well. The vendor takes a path like `./.env` or `**/.env` from the
   session's folder, so in a copy it says nothing of the registered folder's own `.env`, which is not
-  committed and lies there only. MEASURED: the vendor then asks before it reads that one, and in a fix
-  session monad's policy says yes to every read by itself. So each such rule is sent twice, as it is and
+  committed and lies there only. MEASURED: the vendor then asks before it reads that one, where the rule means
+  a no. (Until 2026-12-25 a fix session's policy said yes to every read by itself.) So each such rule is sent twice, as it is and
   with the registered folder in front (`inBoth`), and the vendor then refuses the same files in both. A
   rule of the user's own settings is not. MEASURED: with such a path it holds in the copy alone, and one
   with `//` or `~/` wherever it says. Only the settings of the session's own folder count, not those of
@@ -790,7 +790,7 @@ as well, and the vendor has no setting for this kind of hook alone (READ, the SD
 
 The tools that act by themselves act in a review too. MEASURED on a trusted pull request: SendMessage told
 another session of the user's to run a command, which that session's own allow rule let it do, and
-EnterWorktree made a worktree in the user's checkout. RULE: VENDOR_ASKS but for Bash goes with the user's
+EnterWorktree made a worktree in the user's checkout. RULE: VENDOR_ASKS goes with the user's
 ask rules in `managedSettings.permissions`, and the review's policy refuses what asks. An Agent call it
 would allow, so a trusted review starts without Agent, EnterWorktree and Workflow, as an untrusted one
 does (WORKTREE_MAKERS). Since 2026-12-25 a review has none of these tools; the rules stay as a second lock.
@@ -830,7 +830,8 @@ and it grows. So there is no list of what is bad any more, but one of what is th
    an edit in fix mode, and the one spelling that the vendor opens as written). For Grep and Glob the adapter's
    `locations` leave out most folders, so the policy reads the call's `path`, and the start of an absolute Glob
    pattern (searchedBy). A test fails when one of the two gets a new parameter. Neither follows a link below the
-   folder that it searches (MEASURED). In fix mode what is not inside goes to a person.
+   folder that it searches (MEASURED). In fix mode what is not inside and what the vendor asks about goes to a person.
+   monad's own `read_file` opens the path that it names, so for a native session the spelling does not count.
 4. RULE vendorSessionMeta: `autoMemoryEnabled: false` in every review, and CLAUDE_CODE_DISABLE_CLAUDE_MDS in one of
    an untrusted pull request. In a trusted one the user's `CLAUDE.md` still counts.
 5. `show_diff`, a tool of monad-checks, in place of `git diff`: the session's own diff, all of it or one file, in parts
@@ -840,15 +841,18 @@ and it grows. So there is no list of what is bad any more, but one of what is th
 A native session asks monad about every command and every read anyway, and the policy refuses the commands. It had no
 way to see the diff until now.
 
-What it costs: no `git log` and no `git blame`, so a review sees no commit message and no history; a search that names
-a folder with `..` in it is refused, also where it stays inside; two entries in the log for each read; and a
-user who wants their own instructions in the review of a stranger's pull request has to put them into
+What it costs: no `git log` and no `git blame`, so a review sees no commit message and no history; in a review of the
+user's own folder (`--mode review`) `show_diff` shows what is committed and says so, but not what is only changed; a search
+that names a folder with `..` in it is refused, also where it stays inside; the vendor puts a very large search result in a
+file of its own, which the review cannot open; two entries in the log for each read; and a user who wants their own instructions in the review of a stranger's pull request has to put them into
 `review.prompt`, in the `.monad.yml` of the base branch. In a review of the user's own folder (`--mode review`) all of
 this holds too.
 
 What is left: what the vendor tells the model by itself about the computer and the account (the folder's path, with the
 user's name in it, and the system); and the pull request's own files, whose checks a trusted review runs
-(decision 0009).
+(decision 0009). A fix session is not closed in this way, because a person sees its commands before they run: there the
+vendor reads without a question where an allow rule of the user's says so, in the folders of their `additionalDirectories`
+and in its own store (MEASURED), and the model is told what the vendor remembers and the user's `CLAUDE.md`.
 
 ### The question in a terminal
 

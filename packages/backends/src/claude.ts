@@ -397,9 +397,8 @@ function userRules(env: Record<string, string | undefined>): RefusingRules {
 /**
  * A rule of a registered folder, for its copy: as it is, which the vendor takes
  * from the copy, and where its path is a relative one once more as it is meant
- * in the folder itself. The vendor asks before it reads there, but the policy
- * of a fix session says yes to every read, and what is not committed, a `.env`
- * say, is there only.
+ * in the folder itself. What is not committed, a `.env` say, is there only,
+ * and what the rule denies is to be refused, not asked about.
  */
 function inBoth(folder: string, rule: string): string[] {
   const [, tool, path = ""] = FILE_RULE.exec(rule) ?? [];

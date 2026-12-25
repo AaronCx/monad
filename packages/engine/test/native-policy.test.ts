@@ -229,6 +229,20 @@ describe("native monad-checks calls", () => {
 });
 
 describe("native tools in review and fix", () => {
+  // A Mac or Linux keeps a name as it was given, and read_file opens the path that it names.
+  test("a folder's name in letters that Claude Code would write anew keeps nothing out", async () => {
+    const { cwd, outside } = makeDirs();
+    const folder = join(cwd, "Pru\u0308fung");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "a.txt"), "x\n");
+    const at = (path: string, mode: SessionMode, backendKind?: "native") => decide(nativeRead(path), { cwd: folder, mode, backendKind });
+    for (const mode of ["review", "fix"] as const) {
+      expect(await at(join(folder, "a.txt"), mode, "native")).toMatchObject({ decision: "allow", by: `policy:${mode}` });
+      expect((await at(join(outside, "secret.txt"), mode, "native")).decision).toBe(mode === "review" ? "reject" : "forward");
+      expect((await at(join(folder, "a.txt"), mode)).decision).not.toBe("allow");
+    }
+  });
+
   test("review: a read inside is allowed, one outside, the shell and edits are rejected", async () => {
     const { cwd, outside } = makeDirs();
     const review = context("review", cwd, "native");

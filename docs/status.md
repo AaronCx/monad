@@ -66,7 +66,7 @@ model. Record 0007, "What a review can read", has the rules, the measurements an
   what is not surely inside the review's folder, also behind a link.
 - `show_diff` is new in monad-checks. It shows what the pull request changes, for Claude Code and for monad's own loop, which could not see it before.
 - What Claude Code remembers about the repository is no longer told in a review, nor the user's own `CLAUDE.md` in one that is not trusted.
-- In fix mode a read outside the folder goes to a person. Until now it was allowed.
+- In fix mode a read outside the folder that Claude Code asks about goes to a person. Until now monad allowed it.
 
 A first version of this did not hold: an agent that had not written it went around it with one short command, and found that it could remove a link
 of the user's. It was thrown away. The tests that said "a review runs the commands that look" and "reads are allowed anywhere" say the new rules
@@ -3493,8 +3493,8 @@ Most are written up in decision record 0011, "Left open".
 
 - **A stream held open after `data: [DONE]`** ends a complete step as `timeout` with `null` tokens
   (review finding C7). Unit 5's proxy must close its response after `[DONE]`.
-- **Review and fix reads reach any path** except monad's state directory and device files, for both
-  backends, and `monad review --post` publishes the report.
+- Closed 2026-12-25: review and fix reads reached any path except monad's state directory and device files, for both
+  backends, and `monad review --post` publishes the report. See "A review reads only the pull request's folder".
 - **Windows:** nothing is reaped after a crash, a finished call's leftovers are not killed, and no
   native code has run on a real Windows PC.
 - **One monadd per `MONAD_HOME`, by convention only.** Nothing refuses a second one on another port.

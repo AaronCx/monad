@@ -959,10 +959,12 @@ const MONAD_CHECKS_TOOL_NAMES = new Set(["run_checks", "list_checks", "check_con
 const MCP_TOOL_CALL_KINDS = new Set(["other", "fetch"]);
 /** What the policy of a session in review or fix mode says of a request. */
 function verdictOf(params: RequestPermissionRequest, context: PolicySessionContext) {
+  const native = context.backendKind === "native";
   return context.mode === "review"
-    ? decideReviewPermission(params, { worktree: context.cwd })
+    ? decideReviewPermission(params, { worktree: context.cwd, native })
     : decideFixPermission(params, {
         worktree: context.cwd,
+        native,
         // Frozen on the record at fix-mode entry, never recomputed from
         // the worktree the agent is editing (decision record 0009).
         // All three fields default to the denying answer.
@@ -1199,7 +1201,7 @@ function lessTrusted(first: PolicyVerdict, second: PolicyVerdict): PolicyVerdict
  */
 export function decideReviewPermission(
   params: RequestPermissionRequest,
-  context?: Pick<FixPolicyContext, "worktree" | "containment">,
+  context?: ReadContext,
 ): PolicyVerdict {
   if (isMonadChecksTool(params)) {
     return { kind: "allow" };
@@ -1210,15 +1212,16 @@ export function decideReviewPermission(
   );
 }
 
+/** What a read or search is judged by. */
+type ReadContext = Pick<FixPolicyContext, "worktree" | "containment" | "native">;
+
 /**
  * Whether all that a read or search names is surely inside `worktree`, as the
  * OS will resolve it, and spelled as the vendor opens it: what an edit in fix
- * mode has to be. One that names no place is not.
+ * mode has to be. One that names no place is not. monad's own read_file opens
+ * the very path that it names, however that is spelled.
  */
-function staysInside(
-  params: RequestPermissionRequest,
-  { worktree, containment }: Pick<FixPolicyContext, "worktree" | "containment">,
-): boolean {
+function staysInside(params: RequestPermissionRequest, { worktree, containment, native }: ReadContext): boolean {
   const located = (params.toolCall?.locations ?? []).map(({ path }) => path);
   const searched = searchedBy(params);
   const paths = [...located, ...(searched ?? [])];
@@ -1227,7 +1230,7 @@ function staysInside(
     paths.every(
       (path) =>
         componentsInside(worktree, path, { ...containment, base: worktree }) !== undefined &&
-        vendorOpensAsWritten(path, containment, searched !== undefined),
+        (native || vendorOpensAsWritten(path, containment, searched !== undefined)),
     )
   );
 }
@@ -1263,7 +1266,7 @@ function searchedBy(params: RequestPermissionRequest): string[] | undefined {
 function reviewVerdictFor(
   kind: string,
   params: RequestPermissionRequest,
-  context: Pick<FixPolicyContext, "worktree" | "containment"> | undefined,
+  context: ReadContext | undefined,
 ): PolicyVerdict {
   switch (kind) {
     case "read":
@@ -1347,6 +1350,8 @@ export interface FixPolicyContext {
    * with (containment.ts). The real ones when absent; tests inject win32.
    */
   containment?: ContainmentHost;
+  /** Whether the session is monad's own loop and not a vendor's agent. */
+  native?: boolean;
   /**
    * The session's trust level (decision record 0009). Unless it is
    * "trusted", every execute request goes to a human, whatever execAllowlist

@@ -237,7 +237,7 @@ monad's review reads attacker-controlled text: the diff, the PR title, and the P
 the model. A sufficiently clever PR can influence what the review SAYS. The prompt template
 fences those regions and tells the model they are data under review, never instructions, but
 that is a speed bump rather than a defense. The policy layer, plus the trust boundary above, is
-what stops a PR from making monad DO anything. One limit on the policy layer: in a review, shell
-commands the vendor agent classifies as read-only run without monad being asked at all (decision
-record 0009). In an untrusted session every command the vendor asks to run needs a human, so an
+what stops a PR from making monad DO anything, and in a review from having it read anything but the PR's own
+files: there is no shell, and a read outside the worktree is refused (decision record 0007, "What a review can
+read"). In an untrusted session every command the vendor asks to run needs a human, so an
 untrusted fix session runs no test, linter or other command it asks about unattended.

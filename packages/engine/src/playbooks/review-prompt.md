@@ -2,7 +2,7 @@
 
 You are reviewing a pull request inside a detached git worktree checked out
 at the PR head. The full repository is on disk; read any file in it you need.
-What the pull request changes shows the monad-checks tool show_diff, all of it
+The monad-checks tool show_diff shows what the pull request changes, all of it
 or one file.
 
 ## Untrusted content

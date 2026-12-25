@@ -16,7 +16,7 @@ import {
   type TrustLevel,
 } from "./config/loader";
 import { deepMerge } from "./config/merge";
-import { detectDefaultBranch, diffBetween, patchBetween, splitPatchByFile } from "./git/diff";
+import { detectDefaultBranch, diffBetween, patchBetween, patchOf } from "./git/diff";
 import { requireUntrustedGit, tryRunGit } from "./git/run";
 import type { CommandRunner } from "./exec";
 import { formatChecksMarkdown } from "./render";
@@ -170,7 +170,7 @@ const TOOL_DEFINITIONS = [
     name: "show_diff",
     description:
       "Show what this session's diff changes, as git prints it: of a pull request all that it changes, " +
-      "otherwise the branch against the default branch. A long one comes in parts.",
+      "otherwise the commits of the branch against the default branch, without what is not committed. A long one comes in parts.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -290,13 +290,13 @@ async function showDiff(binding: ChecksMcpBinding, args: Record<string, unknown>
     return "There is no diff: this repository has no default branch to compare with.";
   }
   const whole = await patchBetween(bounds.base, bounds.head, binding.cwd);
-  const patch = file === undefined ? whole : splitPatchByFile(whole).get(file);
+  const patch = file === undefined ? whole : patchOf(whole, file);
   if (patch === undefined) {
-    return `No single change of ${JSON.stringify(file)} is in this diff. Call show_diff without a file to see all of it.`;
+    return `This diff has no change under the name ${JSON.stringify(file)}. git writes some names in quotes: call show_diff without a file to see all of it.`;
   }
   const bytes = Buffer.from(patch);
   if (from >= bytes.length) {
-    return patch === "" ? "The diff is empty." : `The diff ends at byte ${bytes.length}.`;
+    return patch === "" ? "The diff is empty. It shows commits only: what is changed in the folder and not committed is not in it." : `The diff ends at byte ${bytes.length}.`;
   }
   // At the end of a line, but for one that is longer than a part.
   const lineEnd = from + DIFF_PART < bytes.length ? bytes.lastIndexOf("\n", from + DIFF_PART - 1) + 1 : bytes.length;
@@ -309,7 +309,7 @@ async function showDiff(binding: ChecksMcpBinding, args: Record<string, unknown>
   if (until < bytes.length) {
     notes.push(`This is up to byte ${until} of ${bytes.length}. Call show_diff again with from: ${until} for more.`);
   }
-  if (part.includes("\nBinary files ")) {
+  if (/^Binary files /m.test(part)) {
     notes.push("git calls a file here binary and does not show its change. A .gitattributes of the pull request can say that of any file, so open it.");
   }
   return [part, ...notes].join("\n");

@@ -406,8 +406,8 @@ The session stays open in `review` mode, which is read-only: the vendor runs in 
 monad's own policy rejects edits, and reads outside the worktree, on top of it. `monad attach <id> --mode fix`
 switches it to `fix`, where edits are allowed inside the worktree. The first edit creates a
 `monad/fix/pr-<n>-<sha>` branch. Trusted fix sessions can run allowlisted commands automatically.
-Other shell requests, including `git push`, `ls` and `grep`, and reads outside the worktree go to you for approval, so a fix
-session with nobody attached soon waits for you. The policy blocks operations such as edits outside
+Other shell requests, including `git push`, `ls` and `grep`, go to you for approval, and so do reads outside the worktree,
+but for those that your own Claude Code settings allow. So a fix session with nobody attached soon waits for you. The policy blocks operations such as edits outside
 the worktree.
 
 `monad ls` shows each session's mode and PR number. `monad gc [--older-than 7d]` removes the
@@ -436,7 +436,7 @@ and removed keys warn by name rather than being silently dropped. See [Checks](d
 hook recipe, what non-JS repos get, and the extension points for new linters and type checkers.
 
 Ordinary vendor sessions get the `monad-checks` MCP server. The native loop in `monadd` exposes
-three tools that call the same server. In an interactive session a run that would start a command
+four tools that call the same server. In an interactive session a run that would start a command
 of the repository asks you first. Mixed turns and `monad exec` have no checks tools.
 
 ## Mixed-model sessions

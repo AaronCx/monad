@@ -144,12 +144,12 @@ whose mode cannot be set does not start. In interactive and fix sessions the ven
 every command, file change and foreign tool: ask rules, the user's sandbox setting and
 `disableAllHooks` go with the session in the settings tier above the user's and the project's, so
 no allow rule or hook of theirs answers in monad's place. No plugin is loaded there either, because
-one can bring a language server, a program that starts with no question. A review keeps the vendor's own
-idea of what only reads, because its policy refuses every command that asks. It loads no plugin either,
+one can bring a language server, a program that starts with no question. A review has no shell: the vendor
+gets three tools to read and search with, each of which asks, and monad's policy allows what is surely inside
+the review's folder. The `monad-checks` tool `show_diff` shows it the changes. It loads no plugin either,
 and of the user's rules only those that deny or ask count there, which monad reads from the user's
 settings file and sends along. No hook runs there either, because one that says yes was often faster than
-monad's no. A review has no helper agents, and what else of the
-vendor's acts by itself asks there too, and is refused. Every session loads the
+monad's no. A review has no helper agents, and nothing else of the vendor's that acts by itself. Every session loads the
 user's settings only, never a project's, so neither a pull request nor a folder of the user's own can bring
 hooks, MCP servers, an environment or rules that allow. monad sends the deny and ask rules of the project
 along, in a trusted folder and in every session that a phone started. The vendor still reads the project's
@@ -604,7 +604,7 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
 
 monadd serves a native session with the shell environment reduced to a short list of variables
 (no token, no key), kills a session's background processes when the session closes, and offers
-its model the three `monad-checks` tools, which call the session's own mount with its derived
+its model the four `monad-checks` tools, which call the session's own mount with its derived
 mount token. Every tool call goes through the session's permission policy, one at a time. A client that
 cancels a question because it has nobody to ask says so in the answer (`_meta["monad.sh/nobodyToAsk"]`), and
 the log, the other windows and the model hear that reason.

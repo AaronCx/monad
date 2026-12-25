@@ -840,11 +840,11 @@ describe("in a review", () => {
 
   vendorTest("the user's deny and ask rules count as before, each for the files it is about", async () => {
     // The first is about the folder of the user's settings, and the folder of the session has a file of that name too.
-    const calls = [read("home/notes/no.txt"), read("repo/kept.txt"), read("repo/src/asked.txt")];
+    const calls = [read("home/notes/no.txt"), read("home/.claude/kept.txt"), read("repo/kept.txt"), read("repo/src/asked.txt")];
     const turns = [await vendorTurn(place, REVIEW, { calls }), await vendorTurn(place, REVIEW, { calls, without })];
     const asks: unknown[] = [];
     for (const { asked, results } of turns) {
-      expect(results.map((result) => /denied/.test(result))).toEqual([true, false, false]);
+      expect(results.map((result) => /denied/.test(result))).toEqual([true, true, false, false]);
       asks.push(asked.map(({ request }) => request.toolCall.title));
     }
     // By itself the vendor asks only where the user's rule says so.

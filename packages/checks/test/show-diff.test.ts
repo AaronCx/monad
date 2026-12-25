@@ -115,7 +115,7 @@ describe("show_diff", () => {
     put("src/a.txt", "one\n");
     commit();
     for (const file of ["b.txt", "/etc/hosts", "../x", ":(top)src", "--output=x", ""]) {
-      expect(await showDiff({ file })).toBe(`No single change of ${JSON.stringify(file)} is in this diff. Call show_diff without a file to see all of it.`);
+      expect(await showDiff({ file })).toStartWith(`This diff has no change under the name ${JSON.stringify(file)}. `);
     }
     for (const args of [{ file: 7 }, { from: -1 }, { from: 1.5 }, { from: "1" }]) {
       await expect(showDiff(args)).rejects.toThrow(/file must be a path|from must be a whole number/);
@@ -147,8 +147,32 @@ describe("show_diff", () => {
     expect(await showDiff({ file: ".gitattributes" })).not.toContain("so open it.");
   });
 
+  test("and where that line is the first of a part, which the pull request decides too", async () => {
+    put("z.txt", "x\n");
+    put(".gitattributes", "z.txt -diff\n");
+    commit();
+    put("z.txt", "hidden\n");
+    const fill = (last: number) => put("a.txt", [...Array(140).fill("y".repeat(99)), "y".repeat(last), ""].join("\n"));
+    fill(1);
+    commit();
+    const before = (await inParts()).join("").indexOf("Binary files ");
+    fill(1 + 14_990 - before); // So a part of 15,000 bytes would end inside of that line.
+    git("add", "-A");
+    git("commit", "-q", "--amend", "-m", "x");
+    const second = await showDiff({ from: 14_990 });
+    expect([(await showDiff({})).includes("with from: 14990 for more"), second.startsWith("Binary files "), second.includes("so open it.")]).toEqual([true, true, true]);
+  });
+
+  test("of a file that became another kind of entry, both halves", async () => {
+    git("update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},src/a.txt`);
+    git("commit", "-q", "-m", "x");
+    const text = await showDiff({ file: "src/a.txt" });
+    expect([text.includes("-two\n"), text.includes("+Subproject commit 1111")]).toEqual([true, true]);
+  });
+
   test("of a session without commits of its own compares with the default branch", async () => {
-    expect(await showDiff({}, {})).toBe("The diff is empty.");
+    put("src/a.txt", "not committed\n");
+    expect(await showDiff({}, {})).toBe("The diff is empty. It shows commits only: what is changed in the folder and not committed is not in it.");
     git("checkout", "-q", "-b", "work");
     put("src/a.txt", "one\nmore\n");
     commit();

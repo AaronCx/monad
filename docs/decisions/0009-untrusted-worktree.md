@@ -1371,7 +1371,7 @@ named. Labels as in the section above; MEASURED names a test in the repository.
 - **Tool identity is never what the call is labelled.** A native call's name and kind come from
   monad's own tool table. The checks tools are recognized only when the record says the session is
   native, the request carries no `_meta` and no legacy rule target, the kind is `other` and the name
-  is one of the three; a name the model invents never produces a request. RULE policy.ts,
+  is one of the four; a name the model invents never produces a request. RULE policy.ts,
   isNativeChecksTool. MEASURED packages/engine/test/native-policy.test.ts ("native monad-checks
   calls").
 - **No permission outlives its answer.** A native request offers `allow_once` and `reject_once` only.
@@ -1381,8 +1381,8 @@ named. Labels as in the section above; MEASURED names a test in the repository.
 
 Residuals, for native sessions:
 
-- Review and fix reads reach any path except monad's state directory and device files, as a vendor's
-  reach any path. `monad review` stays on the vendor in this unit.
+- Closed 2026-12-25: review and fix reads reached any path except monad's state directory and device files, as a
+  vendor's reached any path. Decision 0007, "What a review can read". `monad review` stays on the vendor in this unit.
 - A read through a hard link to a state file is not refused; making one needs a shell command a
   human approved. A link swapped between the last check and the open can still win.
 - What a native command leaves running after a crash of monadd is killed, by recorded start time, at
