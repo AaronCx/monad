@@ -993,8 +993,9 @@ public final class MachineModel: Identifiable {
     ) async -> Result<SessionSummary, MachineFailure> {
         do {
             let summary = try await client.start(new, reason: reason, isOneTry: isOneTry, mayAsk: mayAsk, onSending: onSending)
-            put(summary)
-            return .success(summary)
+            // The agent can be done by now, and the news have said so already.
+            await accept(summary) { _ in }
+            return .success(self.summary(of: summary.id) ?? summary)
         } catch {
             return .failure(error)
         }
