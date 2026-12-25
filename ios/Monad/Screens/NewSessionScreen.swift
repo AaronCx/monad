@@ -91,7 +91,8 @@ struct NewSessionScreen: View {
         .onChange(of: new.machine?.absence) { if let absence = new.machine?.absence { announce(absence) } }
         .navigationTitle("New session")
         .navigationBarTitleDisplayMode(.inline)
-        .closeButton()
+        // Without the sheet the session would still begin, and open over what the person went to.
+        .closeButton(isOff: new.isBusy)
         // Only the model ends it.
         .navigationDestination(isPresented: .constant(new.page != nil)) { page }
         .task { await new.load() }

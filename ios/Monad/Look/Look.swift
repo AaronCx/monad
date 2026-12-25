@@ -93,10 +93,11 @@ extension View {
 }
 
 private struct CloseButton: ViewModifier {
+    var isOff: Bool
     @Environment(\.dismiss) private var dismiss
 
     func body(content: Content) -> some View {
-        content.toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } } }
+        content.toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() }.disabled(isOff) } }
     }
 }
 
@@ -116,8 +117,8 @@ private struct ComesBack: ViewModifier {
 }
 
 extension View {
-    /// Every sheet is closed in the same way.
-    func closeButton() -> some View { modifier(CloseButton()) }
+    /// Every sheet is closed in the same way. `isOff`: something is under way that would go on without it.
+    func closeButton(isOff: Bool = false) -> some View { modifier(CloseButton(isOff: isOff)) }
 
     /// For what only its own buttons end, as an alert with a field. iOS takes it away when the phone is folded shut, as if somebody had tapped
     /// "Cancel". Until it is over it comes back, with what was typed.
