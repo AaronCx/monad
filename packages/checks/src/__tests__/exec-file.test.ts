@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { execFile, type ExecFileError, type ExecFileOptions } from "../exec-file";
+import { execFile, type ExecFileError, type ExecFileOptions, timeLimit } from "../exec-file";
 
 const BUN = process.execPath;
 const POSIX = process.platform !== "win32";
@@ -90,6 +90,20 @@ describe("execFile", () => {
     expect((await answer).error).toMatchObject({ name: "AbortError", code: "ABORT_ERR", cause: "closed" });
     expect(Date.now() - began).toBeLessThan(2000);
   });
+
+  test("a limit for several programs ends the one that runs when it comes, however they were started", async () => {
+    const waits = "setInterval(() => {}, 1000);";
+    // execFile gets the plain one: it was lost behind the first program.
+    const plain = AbortSignal.timeout(4_000);
+    expect((await script("1", { signal: plain })).error).toBeNull();
+    expect((await script(waits, { signal: plain, timeout: 20_000 })).error?.name).toBe("AbortError");
+    const limit = timeLimit(4_000);
+    const spawned = (code: string) => Bun.spawn([BUN, "-e", code], { stdin: "ignore", stdout: "ignore", stderr: "ignore", signal: limit, timeout: 20_000, killSignal: "SIGKILL" }).exited;
+    expect(await spawned("1")).toBe(0);
+    const began = Date.now();
+    expect(await spawned(waits)).not.toBe(0);
+    expect([limit.aborted, Date.now() - began < 15_000]).toEqual([true, true]);
+  }, 60_000);
 
   test("a signal that has fired starts nothing", async () => {
     await new Promise<void>((resolve) => {

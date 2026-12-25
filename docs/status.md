@@ -72,6 +72,9 @@ of a person is mended on the computer's side here, and on the app's side in its 
 An agent that had not written these mends read them and found nine things, two of them serious and new with them: to find out whether a folder has a commit, monad asked git in a way that could start a program named
 by that folder's own config, and without a limit where git waits for a file. The whole test suite was red by the second one too. All nine are mended, each with a test but for a sentence in a record.
 
+A test of these mends waited for good, and that was no fault of the test: in Bun 1.3.14 a signal of `AbortSignal.timeout` never fires once its last listener has gone, as between two programs that get the same one.
+monad had one limit like that, the thirty seconds after a sign-in to opencode, which never ended anything. Every other limit was looked at: they go through `AbortSignal.any` or only to requests, and both work.
+
 Not looked at by anyone, because it needs the real phone: the keys in the Secure Enclave, the camera, Face ID on the pages of a pairing, a connection that breaks on the way through a real `tailscale serve`, the
 signed build and its update over itself, folding a real iPhone Duo, the battery, and real accounts with the agents.
 

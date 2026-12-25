@@ -75,6 +75,8 @@ describe("Engine public exports", () => {
       "LEGACY_BASELINE_PATH",
       // The engine and the CLI start git with it too.
       "execFile",
+      // For programs that the backends start one after the other.
+      "timeLimit",
       "parseAddedLines",
       "diffBetween",
       "getBranchDiff",

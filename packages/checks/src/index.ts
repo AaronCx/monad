@@ -48,7 +48,7 @@ export {
 } from "./config/allowlist";
 
 // How monad starts a program and waits for it
-export { execFile } from "./exec-file";
+export { execFile, timeLimit } from "./exec-file";
 export { withoutIgnorable } from "./ignorable";
 
 // Diff + git helpers

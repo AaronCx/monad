@@ -145,16 +145,26 @@ async function outcome(
       resolve();
     };
   });
-  signal?.addEventListener("abort", abort);
+  const heard = signal && lasting(signal);
+  heard?.addEventListener("abort", abort);
   try {
     await Promise.race([Promise.all([...reading, child.exited]), aborted]);
   } finally {
     clearTimeout(timer);
-    signal?.removeEventListener("abort", abort);
+    heard?.removeEventListener("abort", abort);
   }
   const [stdout, stderr] = streams.map(({ chunks }) => Buffer.concat(chunks)) as [Buffer, Buffer];
   return { why, killed, stdout, stderr };
 }
+
+/**
+ * A signal that says what `signal` says, for as long as it takes. One of AbortSignal.timeout never fires any more once its last
+ * listener has gone, as between two programs that get the same one (measured with Bun 1.3.14; node does not lose it).
+ */
+const lasting = (signal: AbortSignal): AbortSignal => AbortSignal.any([signal]);
+
+/** A limit of `ms` for all that happens from now on, also for several programs one after the other. */
+export const timeLimit = (ms: number): AbortSignal => lasting(AbortSignal.timeout(ms));
 
 function abortError(signal?: AbortSignal): ExecFileError {
   return Object.assign(new Error("The operation was aborted.", { cause: signal?.reason }), {
