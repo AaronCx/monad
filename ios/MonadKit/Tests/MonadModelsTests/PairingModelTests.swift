@@ -1022,10 +1022,10 @@ private struct After: Transport {
         let before = await between.count("POST /pair")
         try await eventually("it goes on") { await between.count("POST /pair") > before }
         await app.becomeInactive()
-        try await Task.sleep(for: .milliseconds(20))
+        // The one that was on its way can still come, however slow this Mac is. Otherwise there is one every 20 ms.
         let asked = await between.count("POST /pair")
-        try await Task.sleep(for: .milliseconds(60))
-        #expect(await between.count("POST /pair") == asked)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await between.count("POST /pair") <= asked + 1)
         await studio.set(isReachable: true)
         await app.becomeActive()
         app.pairing.isOnScreen = true
