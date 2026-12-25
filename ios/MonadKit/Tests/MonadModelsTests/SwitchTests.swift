@@ -276,6 +276,14 @@ import Testing
         await screen.end()
     }
 
+    /// The app offers no model of another agent there. A reason that the computer has stands in its words, and not only that the model is not offered.
+    @Test func theReasonOfTheComputerIsSaid() async throws {
+        let screen = try await S()
+        #expect(await screen.talk.choose(ModelItem(ModelChoice(id: "openai/gpt", name: "GPT"), on: "opencode-acp")) == .failed)
+        #expect(screen.talk.optionsProblem == "A chat stays with the agent that it began with. For another agent start a new chat." && screen.marked == S.qwen)
+        await screen.end()
+    }
+
     @Test(arguments: [
         (429, "too_many_changes", "This phone changed the model or effort on Studio too often"), (401, "login_refused", "Tailscale on this phone has another account"),
         (403, "not_writable", ""), (404, "not_found", ""), (409, "session_closed", ""),
@@ -949,6 +957,29 @@ import Testing
         try await eventually("5 s") { screen.pauses.waiting.contains(5) }
         screen.pauses.end(5)
         try await eventually("the rows of now") { screen.rows.first == Self.isFound }
+        await screen.end()
+    }
+
+    /// The finger that pulls lets go before the answer is there, and what it pulled for is seen all the same.
+    @Test func aScrollKeepsOnlyTheRowsThatAreKept() async throws {
+        let screen = try await S(S.settings() + [Self.asked]), talk = screen.talk, gate = Gate()
+        talk.touched()
+        talk.scrolled(stays: true)
+        await screen.host.set(providers: [Self.found] + S.settings())
+        await screen.line.after("GET machine") { await gate.wait() }
+        let pull = Task { await talk.lookAgain() }
+        try await eventually("asked") { await gate.isWaitedFor }
+        talk.scrolled(stays: false)
+        await gate.open()
+        await pull.value
+        #expect(screen.rows.first == Self.isFound)
+        // Under VoiceOver they stay until it goes, and 5 s from there.
+        talk.touched(stays: true)
+        talk.scrolled(stays: true)
+        try await screen.rests()
+        #expect(!screen.pauses.waiting.contains(5))
+        talk.scrolled(stays: false)
+        try await eventually("5 s") { screen.pauses.waiting.contains(5) }
         await screen.end()
     }
 
