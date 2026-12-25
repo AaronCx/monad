@@ -77,8 +77,7 @@ public final class NewSessionModel: OffersModels {
                 picked = nil
                 if model.saysWhoGetsIt, let harness { taken[harness] = model }
             }
-            // Whoever comes back from an agent without it is asked again.
-            if !offersFix { wantsFix = false }
+            dropFix()
             guard model?.id != oldValue?.id else { return }
             // It says who gets a chat on the other one.
             page = nil
@@ -125,14 +124,21 @@ public final class NewSessionModel: OffersModels {
     public var isFix: Bool {
         get { wantsFix && offersFix }
         set {
-            guard newValue != wantsFix else { return }
-            wantsFix = newValue
+            // A tap on what the app went back to is a choice too.
+            guard newValue != wantsFix || isFixLost else { return }
+            (wantsFix, isFixLost) = (newValue, false)
             forget(.agent, .command, .start)
         }
     }
     private var wantsFix = false
+    /// The person chose a fix, and an agent or a list since then took none.
+    private var isFixLost = false
+    /// The mark says it too, but it can be out of sight, and the line above "Start" just has nothing of a fix any more.
+    public var fixNotice: String? { isFixLost ? ModelWords.fixLost : nil }
     /// Not where the computer says that the agent, or the model, takes none. Where it does not say it, it refuses the start.
     public var offersFix: Bool { agent?.modes?.contains("fix") != false }
+    /// For good, or a session would change files by itself after the person has read that it asks.
+    private func dropFix() { if wantsFix, !offersFix { (wantsFix, isFixLost) = (false, true) } }
     public var inItsOwnCopy = true {
         didSet { if inItsOwnCopy != oldValue { forget(.start) } }
     }
@@ -367,6 +373,7 @@ public final class NewSessionModel: OffersModels {
         async let first: Void = chooseWhenItCan()
         async let news: Void = readFoldersAtNews()
         async let list: Void = endRefusals()
+        async let fix: Void = dropFixWhereItGoes()
         while !Task.isCancelled {
             let round = Task { await look() }
             self.round = round
@@ -375,11 +382,17 @@ public final class NewSessionModel: OffersModels {
         await first
         await news
         await list
+        await fix
     }
 
     /// The first answer with something in it can also come with everything else that is read of a computer.
     private func chooseWhenItCan() async {
         for await _ in Observations({ self.firstChoice }) { chooseFirst() }
+    }
+
+    /// A list can take it away too, and a later one can have it again.
+    private func dropFixWhereItGoes() async {
+        for await _ in Observations({ self.offersFix }) { dropFix() }
     }
 
     /// What a refusal said of the choice goes for good with the notice of the list that has the reason. When that comes once more, it is news.
@@ -610,6 +623,7 @@ public final class NewSessionModel: OffersModels {
         (isBusy, isOpen, outcome) = (true, false, nil)
         // It was read there. At a model without efforts nothing said it, and the start can be in vain.
         if showsEfforts { isEffortLost = false }
+        isFixLost = false
         page?.isBusy = true
         defer {
             isBusy = false
