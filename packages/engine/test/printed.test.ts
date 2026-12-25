@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { SessionRecord } from "@aaroncx/protocol";
 import { pieceOf, PRINTED_META_KEY, printedPiece } from "../src/printed.ts";
 import { SessionStore } from "../src/store.ts";
 
@@ -64,6 +65,24 @@ test("an update is a piece or something else", () => {
   ];
   expect(kinds.map((payload) => pieceOf(store.append(id, "update", payload)))).toEqual(["1", undefined, undefined, undefined, undefined]);
   expect(pieceOf(store.append(id, "error", { message: "no" }))).toBeUndefined();
+});
+
+test("a piece is no activity of its session, and the update that ends the command is", () => {
+  const { store, id, end } = setup();
+  const [long, later] = ["2026-01-01T00:00:00.000Z", "2026-01-02T00:00:00.000Z"];
+  const made = (updatedAt: string) => store.create({ ...(store.get(id) as SessionRecord), id: Bun.randomUUIDv7(), updatedAt }).id;
+  const [still, last] = [made(long), made(later)];
+  const order = () => store.listSessions({ archived: false, limit: 9 }).map((each) => each.id).filter((each) => each === still || each === last);
+  for (const isNote of [false, true]) {
+    const { seq } = store.append(still, "update", printedPiece("s", "one", "1\n", isNote));
+    // It is in the log all the same, and a list that somebody reads page by page has the session where it was.
+    expect(store.listing(still)).toMatchObject({ updatedAt: long, summary: { seq } });
+    expect(order()).toEqual([last, still]);
+    expect(store.listSessions({ archived: false, limit: 9, after: { updatedAt: later, id: last } }).map((each) => each.id)).toEqual([still]);
+  }
+  store.append(still, "update", end("one", { pieces: 1, after: "" }));
+  expect(store.listing(still)?.updatedAt).not.toBe(long);
+  expect(order()).toEqual([still, last]);
 });
 
 test("what no monad wrote stays as it is", () => {

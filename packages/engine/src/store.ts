@@ -983,11 +983,14 @@ export class SessionStore {
           if (!row) {
             throw new Error(`append failed for session ${sessionId}`);
           }
-          this.touch(sessionId);
+          const event: EventRecord = { seq: row.seq, sessionId, ts, kind, payload: payload ?? null };
+          // What a command prints is no activity: a server that somebody left running would stay on top of every list.
+          if (pieceOf(event) === undefined) {
+            this.touch(sessionId);
+          }
           if (kind === "prompt") {
             this.writing.notePromptEvent(sessionId, payload, ts);
           }
-          const event: EventRecord = { seq: row.seq, sessionId, ts, kind, payload: payload ?? null };
           if (index) {
             const cache = this.indexCache.get(sessionId);
             if (cache) {
