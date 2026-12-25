@@ -6,6 +6,7 @@ final class ModelListTests: XCTestCase {
     private let app = XCUIApplication()
 
     override func setUp() async throws { continueAfterFailure = false }
+    override func tearDown() async throws { XCUIDevice.shared.orientation = .portrait }
 
     private func row(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
 
@@ -44,6 +45,38 @@ final class ModelListTests: XCTestCase {
             scroll(by: way)
             XCTAssertEqual(chosen(), before, "a scroll chose something else")
         }
+    }
+
+    /// One of 184 models by what a person knows of its name. The page stays open and nothing is chosen until a row is tapped.
+    func testSearchFindsOneOfMany() {
+        app.launchArguments = ["-gallery", "94-opencode-models"]
+        app.launch()
+        let search = app.searchFields.firstMatch, place = app.buttons["start.place"].firstMatch, words = "claude copilot haiku 4.5"
+        let first = row("Claude Opus 5.6 (Anthropic)"), wanted = row("Claude Haiku 4.5 (GitHub Copilot)")
+        XCTAssert(first.waitForExistence(timeout: 60) && search.waitForExistence(timeout: 10), "the page did not come")
+        XCTAssert(search.isHittable && first.isHittable, "the first model is out of sight")
+        for (one, name) in [(search, "the search"), (first, "a row")] { XCTAssertGreaterThanOrEqual(one.frame.height, 44 - 0.001, "\(name) is hard to tap") }
+
+        // However far down the page is, what is found is read from its top.
+        for _ in 0..<3 { app.scrollOn() }
+        XCTAssertLessThan(first.frame.minY, search.frame.maxY, "the page did not move")
+        app.write("claude", in: search)
+        XCTAssert(wanted.exists && first.frame.minY >= search.frame.maxY, "what was found begins above the page")
+        search.typeText(" copilot haiku 4.5")
+        XCTAssert(first.waitForNonExistence(timeout: 10) && wanted.exists, "the search finds something else")
+        // The return key puts the keyboard away. A single hit is no choice.
+        search.typeText("\n")
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "the keyboard stays")
+        XCTAssert(wanted.exists && !wanted.isSelected && !place.exists, "it was chosen without a tap")
+
+        if !turn(app, to: .landscapeLeft) { XCTContext.runActivity(named: "The app stays upright on this phone, so nothing was turned") { _ in } }
+        XCTAssert(wanted.waitForExistence(timeout: 10) && !first.exists && search.waitForValue(words), "the search is gone after the phone was turned")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssert(wanted.waitForExistence(timeout: 10) && wanted.isHittable, "what was found is out of sight")
+        XCTAssertGreaterThanOrEqual(wanted.frame.height, 44 - 0.001, "it is hard to tap")
+        wanted.tap()
+        XCTAssert(place.waitForExistence(timeout: 10) && search.waitForNonExistence(timeout: 10), "a tap does not go back")
+        XCTAssert(wanted.wait(for: \.isSelected, toEqual: true, timeout: 10), "the tap did not count")
     }
 
     func testARowIsNeverSeenWithoutItsProvider() {
