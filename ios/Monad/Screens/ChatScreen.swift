@@ -160,8 +160,6 @@ struct ChatScreen: View {
         // Only the model ends the page. iOS closes its sheet while the phone is folded, and this screen can be a new one that finds it. When the
         // question comes late, and the person has opened something else by then, it waits until that is closed.
         .comesBack(Binding(get: { isCovered }, set: { if $0, !isCovered { sheet = .model } }), while: talk.agreement != nil)
-        // Whoever does not see the notice would wait for an answer that cannot come. How many wait there is no news.
-        .onChange(of: Held(isSaid: talk.heldNotice != nil, waitsFor: talk.waitsFor, hasReason: talk.holdReason != nil)) { sayWhatWaits() }
         .onChange(of: talk.choiceProblem) { if sheet != .model { announce(talk.choiceProblem) } }
         // As soon as it begins to go, or what was read there would come here for a moment.
         .onChange(of: sheet) { before, _ in if before == .model { talk.forgetOptionsProblem() } }
@@ -177,14 +175,6 @@ struct ChatScreen: View {
     }
 
     private var isCovered: Bool { isUnder || sheet != nil || noting != nil }
-
-    private func sayWhatWaits() { announce(talk.heldNotice) }
-
-    private struct Held: Equatable {
-        var isSaid: Bool
-        var waitsFor: ConversationModel.WaitsFor?
-        var hasReason: Bool
-    }
 
     private struct Top: Equatable {
         var isNear: Bool
@@ -274,7 +264,7 @@ struct ChatScreen: View {
             // Whoever does not see them hears each as it comes, and why a message did not go out. The notice of the computer is announced for the
             // whole app.
             .onChange(of: talk.newsSoFar, initial: true) { announce(talk.takeNews()) }
-            .onChange(of: talk.folderNotice, initial: true) { announce(talk.folderNotice) }
+            .onChange(of: talk.hold) { announce(talk.takeNews()) }
             if let item = talk.questions.first, room > 0 { question(item) }
             if !talk.showsComposer {
                 HStack {

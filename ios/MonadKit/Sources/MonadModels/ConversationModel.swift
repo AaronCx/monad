@@ -319,6 +319,7 @@ public final class ConversationModel: Identifiable {
     func queueChanged() {
         queueRevision = UUID()
         openChoice = nil
+        if machine.heldMessages(in: session) == 0 { saidHold = nil }
         Task { await checkQueued() }
     }
 
@@ -442,7 +443,7 @@ public final class ConversationModel: Identifiable {
 
     /// What VoiceOver has to say by itself, once each time that it comes. It is kept here, because the screen is another one after folding.
     private enum Unsaid: Hashable {
-        case problem, taken
+        case problem, taken, folder
         case message(String)
     }
     @ObservationIgnored private var unsaid: Set<Unsaid> = []
@@ -465,10 +466,37 @@ public final class ConversationModel: Identifiable {
         // then, it is said here.
         for one in outbox where !machine.hasNotice(of: one.id) && unsaid.remove(.message(one.id)) != nil { said.append(one.why.map { "Your message: \($0)" }) }
         if unsaid.remove(.taken) != nil { said.append(takenNotice) }
+        if unsaid.remove(.folder) != nil {
+            said.append(folderNotice)
+            machine.saidUnasked.insert(session)
+        }
+        if let hold {
+            if saidHold.map(hold.goesOn) != true { said.append(heldNotice) }
+            saidHold = hold
+        }
         var news: [String] = []
         for words in said.compactMap(\.self) where !news.contains(words) { news.append(words) }
         return news.isEmpty ? nil : news.joined(separator: "\n")
     }
+
+    /// Whoever does not see that messages wait for a person would wait for an answer that cannot come.
+    public struct Hold: Equatable {
+        fileprivate let waitsFor: WaitsFor?
+        fileprivate let hasReason: Bool
+        /// Empty where the computer did not name them.
+        fileprivate let ids: Set<String>
+
+        /// How many they are is no news.
+        fileprivate func goesOn(since before: Hold) -> Bool {
+            (waitsFor, hasReason) == (before.waitsFor, before.hasReason) && (ids.isEmpty || before.ids.isEmpty || !ids.isDisjoint(with: before.ids))
+        }
+    }
+    /// Nil also while the line is away. `takeNews` knows whether it is the one of before.
+    public var hold: Hold? {
+        heldNotice == nil ? nil : Hold(waitsFor: waitsFor, hasReason: holdReason != nil, ids: Set(machine.heldIds(in: session) ?? []))
+    }
+    /// The last one that was said or read, until it is known to be over.
+    @ObservationIgnored private var saidHold: Hold?
 
     /// The notice of the computer has said it.
     func wasSaid(_ message: String) { unsaid.remove(.message(message)) }
@@ -487,8 +515,14 @@ public final class ConversationModel: Identifiable {
 
     /// Each `open` goes with a `close`.
     public func open() async {
-        if screens == 0 { unsaid = [] }
+        let isFirst = screens == 0
         screens += 1
+        if isFirst {
+            // What stands there is read with the rest. Only of the folder the person had read something else right before.
+            unsaid = []
+            if let hold { saidHold = hold }
+            if folderNotice != nil, !machine.saidUnasked.contains(session) { isNew(.folder) }
+        }
         // On this one nobody has read it yet.
         agreement?.readAnew()
         cameOnScreen()

@@ -225,6 +225,101 @@ import Testing
         await screen.end()
     }
 
+    /// Its messages still wait for the same when the line is back, and how many they are is no news. That they wait once more is.
+    @Test func thatTheQueueIsOnHoldIsSaidWhenItBegins() async throws {
+        let screen = try await open(), (host, talk) = (screen.host, screen.talk)
+        func holds(_ rows: [(String, String, Bool)], _ reason: HeldFor) async {
+            await host.setQueueSample(in: talk.session, signatures: true, held: !rows.isEmpty, rows: rows)
+            if !rows.isEmpty { await host.hold(queueOf: talk.session, for: reason) }
+        }
+        func says(_ words: String?) async throws {
+            try await eventually("\(words ?? "nothing"), not \(talk.heldNotice ?? "nothing")") { talk.heldNotice == words }
+        }
+        let (one, asking) = ("1 message waits here. Sending can start it first.", "2 messages wait here until this session asks again.")
+        let before = talk.hold
+        await holds([("p", "Go on", true)], .message)
+        try await says(one)
+        #expect(talk.hold != before && talk.takeNews() == one && talk.takeNews() == nil)
+        // The line breaks, and nobody knows for a moment.
+        await host.hangUp()
+        try await says(nil)
+        #expect(talk.takeNews() == nil)
+        try await says(one)
+        #expect(talk.takeNews() == nil)
+        // It goes on, and is held once more.
+        await holds([], .message)
+        try await says(nil)
+        await holds([("p", "Go on", true)], .message)
+        try await says(one)
+        #expect(talk.takeNews() == one && talk.takeNews() == nil)
+        // One more waits, and then all of them for something else.
+        await holds([("p", "Go on", true), ("q", "And the tests", true)], .message)
+        try await says("2 messages wait here. Sending a message or taking one back can start them.")
+        #expect(talk.takeNews() == nil)
+        await host.hold(queueOf: talk.session, for: .asking)
+        try await says(asking)
+        #expect(talk.takeNews() == asking && talk.takeNews() == nil)
+        await holds([("p", "Go on", true)], .message)
+        try await says(one)
+        #expect(talk.takeNews() == one)
+        // Another screen has it after folding. Whoever comes back later reads it there.
+        await talk.open()
+        #expect(talk.takeNews() == nil)
+        talk.leave(Self.here)
+        await talk.close()
+        #expect(talk.takeNews() == nil)
+        await talk.close()
+        await talk.open()
+        try await says(one)
+        #expect(talk.takeNews() == nil)
+        // While the line was away the first one went out, and another one is held.
+        await host.set(isReachable: false)
+        try await says(nil)
+        await holds([("q", "And the tests", true)], .message)
+        await host.set(isReachable: true)
+        await talk.machine.networkChanged()
+        try await says(one)
+        #expect(talk.takeNews() == one)
+        await screen.end()
+    }
+
+    /// The tap let it go on, and the next model was not accepted either. The words are those of before, and it is another hold.
+    @Test func aChoiceThatDidNotHelpIsHeard() async throws {
+        let screen = try await open(), (host, talk) = (screen.host, screen.talk)
+        await host.set(refusedModels: ["opus", "sonnet"])
+        let words = "1 message waits here. The model was not accepted. Choose another one, then it can go out."
+        await host.chooseAtTheComputer(model: "opus", in: talk.session)
+        for count in 1...2 {
+            if count == 1 { await screen.send("go") } else { await host.chooseAtTheComputer(model: "sonnet", in: talk.session) }
+            try await eventually("refused, by the word of the computer and by the row") {
+                talk.items.count { if case .refused = $0.row.content { true } else { false } } == count && talk.waitsFor?.refusal.waits != nil && talk.heldNotice == words
+            }
+            #expect(talk.takeNews()?.hasSuffix(words) == true && talk.takeNews() == nil)
+        }
+        await screen.end()
+    }
+
+    /// It stands there until the person writes, and is said once: not after folding, and not when somebody comes back to it.
+    @Test func whatTheSheetDidNotSayOfTheFolderIsSaidOnce() async throws {
+        let screen = try await open(signs: true), (host, app, talk) = (screen.host, screen.app, screen.talk)
+        #expect(talk.takeNews() == nil)
+        let session = await host.tell("Another")
+        app.machines[0].openedUnasked.insert(session)
+        let other = app.machines[0].conversation(session)
+        #expect(other.folderNotice != nil && other.takeNews() == nil)
+        let before = other.newsSoFar
+        await other.open()
+        #expect(other.newsSoFar != before && other.takeNews() == other.folderNotice)
+        #expect(other.takeNews() == nil)
+        await other.open()
+        await other.close()
+        await other.close()
+        await other.open()
+        #expect(other.folderNotice != nil && other.takeNews() == nil)
+        await other.close()
+        await screen.end()
+    }
+
     /// What stands there when a conversation is opened is read with it.
     @Test func whatWasThereBeforeIsNoNews() async throws {
         let screen = try await open(), talk = screen.talk
@@ -234,6 +329,15 @@ import Testing
         #expect(talk.takeNews() == nil)
         await talk.open()
         #expect(talk.outbox.count == 1 && talk.takeNews() == nil)
+        let session = await screen.host.tell("Another")
+        await talk.machine.refresh()
+        await screen.host.setQueueSample(in: session, signatures: true, held: true, rows: [("p", "Go on", true)])
+        await screen.host.hold(queueOf: session, for: .message)
+        let other = talk.machine.conversation(session)
+        try await eventually("it waits") { other.heldNotice != nil }
+        await other.open()
+        #expect(other.heldNotice != nil && other.takeNews() == nil)
+        await other.close()
         await screen.end()
     }
 }

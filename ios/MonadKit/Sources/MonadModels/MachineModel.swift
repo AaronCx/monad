@@ -103,6 +103,8 @@ public final class MachineModel: Identifiable {
     /// Sessions that began in a folder that was no repository any more, though the person had read that it was one, and in which they wrote
     /// nothing since. Only while the app runs.
     var openedUnasked: Set<String> = []
+    /// Those of them where VoiceOver has said so.
+    @ObservationIgnored var saidUnasked: Set<String> = []
 
     private let pairedClient: MachineClient
     /// Requests, including stream reconnects, belong to one uninterrupted pairing.
