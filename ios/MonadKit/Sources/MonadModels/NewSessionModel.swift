@@ -276,8 +276,12 @@ public final class NewSessionModel {
         return effortUnavailable ? ModelWords.effortGone(name) : nil
     }
 
-    /// The refusal of the last try has said it already, in other words, and nobody has to hear it twice. What to do is only in a hint.
-    public var isNoticeKnown: Bool { outcome?.isRefusal == true && model.flatMap { offer.off($0.backend)?.hint } == nil }
+    /// The refusal of the last try has said it already, and nobody has to hear it twice. What to do is only in a hint, and with Codex and opencode the
+    /// refusal has the words of that.
+    public var isNoticeKnown: Bool {
+        guard let outcome, outcome.isRefusal, let modelNotice else { return false }
+        return model.flatMap { offer.off($0.backend)?.hint } == nil || outcome.words.hasPrefix(modelNotice)
+    }
 
     /// The first harness of the computer, or monad's own loop where that is off. Any other one can be of another company and on another bill, so it
     /// needs a tap, and without one nothing is chosen. One that was not checked is as good as a ready one.
