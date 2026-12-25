@@ -6,6 +6,7 @@ import { replaceOwnFile } from "@aaroncx/engine";
 import { CODEX_COMMAND_ENV, CODEX_GATE_ENV, type CodexStart, type CodexStartOptions, codexUnavailable, prepareCodexStart, resolveCodexPair } from "../../src/index.ts";
 import { type CodexBench, codexBench, type CodexSession, lateCodex, speak, THIS_KIND, within } from "../fixtures/codex.ts";
 import { call, command } from "../fixtures/fake-responses.ts";
+import { alive } from "../native/helpers.ts";
 
 /**
  * Decision record 0019: a session starts only behind the gate, only with settings that monad knows, and leaves nothing
@@ -101,9 +102,11 @@ describe.skipIf(WINDOWS)("the start files of the computer's shells", () => {
     expect(Date.now() - began).toBeLessThan(5_000);
     const pidsNow = () => readFileSync(pids, "utf8").trim().split("\n").map(Number);
     expect(pidsNow().length).toBeGreaterThan(1);
-    for (const pid of pidsNow()) {
-      expect(() => process.kill(pid, 0)).toThrow();
+    // An ended program can still be seen for a while. By itself each of these would stay for a minute.
+    for (const until = Date.now() + 10_000; pidsNow().some(alive) && Date.now() < until; ) {
+      await Bun.sleep(5);
     }
+    expect(pidsNow().filter(alive)).toEqual([]);
     // What one starts in good time is the person's, as at every login: a helper, or a git that must not end in the middle.
     rmSync(pids);
     expect(await withFile(".profile", leaves, () => refusal({}))).toBeUndefined();
