@@ -76,6 +76,12 @@ public struct MachineInfo: Codable, Hashable, Sendable {
             let canRun = state == .ready || state == .unknown && (hint == nil || kind == "native")
             return canRun && (models?.isEmpty == false || !needsModel)
         }
+
+        /// Whether a model says who gets the chat, so that nobody but the person chooses one: then an id begins with who has the model. Of monad's own
+        /// loop the entry says it. `models` are those of the entry, or those that a chat on it can have.
+        public static func modelDecides(_ id: String, _ models: [ModelChoice]) -> Bool {
+            id.prefix { $0 != ":" } != "native" && models.contains { $0.id.contains("/") }
+        }
     }
 
     public var id: String

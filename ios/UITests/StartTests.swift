@@ -97,6 +97,42 @@ final class StartTests: XCTestCase {
         XCTAssertFalse(notNow.exists)
     }
 
+    /// The model says who gets the chat, so the app marks none, and what it says stands above "Start".
+    func testOpencodeAsksForAModel() {
+        app.launchArguments = ["-gallery", "40-new-session-opencode"]
+        app.launch()
+        let list = app.buttons["All 10 models"].firstMatch
+        XCTAssert(list.waitForExistence(timeout: 60), "the sheet did not come")
+        // From the one that the app had chosen, too.
+        press("Claude Code")
+        XCTAssert(start.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        press("opencode")
+        XCTAssert(list.waitForExistence(timeout: 10) && app.buttons["opencode"].firstMatch.isSelected)
+        XCTAssert(app.staticTexts["No model is chosen yet."].firstMatch.exists && start.exists && !start.isEnabled && !next.exists, "something can be started")
+        press("All 10 models")
+        let wanted = app.buttons["GPT-6.2 Sol (ChatGPT)"].firstMatch
+        XCTAssert(wanted.waitForExistence(timeout: 10) && !wanted.isSelected, "one is marked")
+        press("GPT-6.2 Sol (ChatGPT)")
+        XCTAssert(start.wait(for: \.isEnabled, toEqual: true, timeout: 15) && !next.exists, "all of the sentence has room")
+        XCTAssert(app.staticTexts["OpenAI gets this whole chat. It counts toward your ChatGPT plan."].firstMatch.isHittable, "nothing says who gets the chat")
+        picture("the sentence stands above the place")
+    }
+
+    /// At the largest letters the sentence is higher than the room above the button, so it has a page.
+    func testWhatHasNoRoomIsReadFirst() {
+        app.launchArguments = ["-gallery", "40-new-session-opencode-chosen-large"]
+        app.launch()
+        XCTAssert(next.waitForExistence(timeout: 60) && next.wait(for: \.isEnabled, toEqual: true, timeout: 15) && !start.exists, "it would start unread")
+        picture("the sentence has no room")
+        next.tap()
+        XCTAssert(notNow.waitForExistence(timeout: 15), "the page did not come")
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'OpenRouter gets this whole chat'")).firstMatch.exists)
+        let readOn = app.buttons["Read on"].firstMatch
+        for _ in 0..<10 where readOn.exists { readOn.tap() }
+        XCTAssert(start.wait(for: \.isEnabled, toEqual: true, timeout: 15), "all of it was on screen")
+        picture("it was read")
+    }
+
     /// Folded, the keyboard leaves room for little more than the text.
     func testAScrollMakesRoomForTheChoices() {
         openTheSheet()

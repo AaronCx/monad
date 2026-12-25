@@ -23,10 +23,10 @@ public enum FolderWords {
         }
     }
 
-    /// What a person reads before the finger. A chat is named as one: had the folder got lost on the way, it is noticed here. `provider`: who gets
-    /// it, where that stood on a page of its own.
-    static func reason(_ start: NamedPlace, with provider: MachineInfo.Provider? = nil) -> String {
-        let whom = provider.map { ", with \(Exact.item($0.inWords(on: start.machine)))" } ?? ""
+    /// What a person reads before the finger. A chat is named as one: had the folder got lost on the way, it is noticed here. `whom`: who gets it,
+    /// where that stood on a page of its own, or the model where that decides it.
+    static func reason(_ start: NamedPlace, with whom: String? = nil) -> String {
+        let whom = whom.map { ", with \(Exact.item($0))" } ?? ""
         if case .chat = start.place { return "Start a chat on \(start.machine)\(whom)" }
         let place = "\(Exact.quoted(start.name))\(start.path.map { " at \(Exact.quoted($0))" } ?? "")\(start.area.map { " of \(Exact.quoted($0))" } ?? "")"
         return "Start a session in \(place) on \(start.machine)\(whom)\(start.isFix ? ". It changes files by itself, in a copy" : "")"
