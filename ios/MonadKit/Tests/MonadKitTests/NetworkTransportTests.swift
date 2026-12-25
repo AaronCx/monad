@@ -541,9 +541,12 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         defer { server.stop() }
         let base = try await server.start()
         func ask(_ path: String, _ patience: TimeInterval) async -> (any Error)? {
-            let transport = NetworkTransport(patience: patience)
+            let transport = NetworkTransport(patience: patience), first = transport.session
             defer { transport.close() }
-            do { _ = try await transport.send(URLRequest(url: base.appending(path: path))) } catch { return error }
+            do { _ = try await transport.send(URLRequest(url: base.appending(path: path))) } catch {
+                #expect(transport.session !== first, "the next one goes out on the dead connection")
+                return error
+            }
             return nil
         }
         // On a busy machine the head can need longer than that.
@@ -760,8 +763,31 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         #expect(!before.contains(last))
         // Nothing is kept: the one that was left, the one that was silent, and the free one, which goes with its session.
         var closings = server.closings.makeAsyncIterator()
+        let start = ContinuousClock.now
         for _ in 0..<3 { _ = await closings.next() }
+        // By itself URLSession closes a free one too, after 25 seconds. The session around it would stay for good.
+        #expect(start.duration(to: .now) < .seconds(15))
         transport.close()
+    }
+
+    /// Each session that nobody ends stays for as long as the app runs.
+    @Test(.timeLimit(.minutes(1))) func aComputerThatIsGoneGetsNoNewConnection() async throws {
+        let server = try Server { _, _ in }
+        defer { server.stop() }
+        let base = try await server.start()
+        let transport = NetworkTransport(silence: .zero), first = transport.session
+        let leaving = Task { _ = try await transport.open(URLRequest(url: base.appending(path: "silent"))) }
+        try await eventually("asked") { server.requests.count == 1 }
+        transport.close()
+        leaving.cancel()
+        _ = await leaving.result
+        #expect(transport.session === first)
+    }
+
+    /// monadd gives a sign of life every 15 seconds, and `ReconnectingStream` waits for 20 at least before it leaves.
+    @Test func aStreamCountsAsSilentBeforeAnybodyLeavesItForThat() {
+        let silence = NetworkTransport().silence
+        #expect(silence > .seconds(15) && silence < .seconds(20))
     }
 
     /// A message can be on its way there, and an agent can take long before it answers.

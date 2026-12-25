@@ -23,7 +23,7 @@ public final class NetworkTransport: Transport {
     private let patience: TimeInterval
     /// When a stream brought nothing for longer than this, a sign of life is missing: monadd gives one every 15 seconds.
     /// `ReconnectingStream` waits for 20 at least before it leaves, so this has to be less.
-    private let silence: Duration
+    let silence: Duration
 
     public convenience init() { self.init(largestAnswer: ProofLimit.sealedAnswer) }
 
