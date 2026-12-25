@@ -828,8 +828,8 @@ private actor BadLine: Transport {
     }
 
     /// Another phone stopped the turn while this one was away, and the news of that come while the computer is asked. Where messages are signed,
-    /// taking one back starts no other, so that is no reason to leave it there.
-    @Test func inFixModeNewsOfAHoldDoNotKeepAMessageThere() async throws {
+    /// taking one back starts no other, so that is no reason to leave it there. `isSwitched`: they are not signed any more by then.
+    @Test(arguments: [false, true]) func inFixModeNewsOfAHoldDoNotKeepAMessageThere(isSwitched: Bool) async throws {
         let screen = try await open(mode: .fix)
         let talk = screen.talk
         await talk.open()
@@ -851,9 +851,20 @@ private actor BadLine: Transport {
         await screen.host.withhold(nil)
         await screen.host.hold(queueOf: screen.session, for: .message)
         try await eventually("the news of it") { talk.heldNotice != nil }
+        if isSwitched {
+            await screen.host.set(mode: .interactive, of: screen.session)
+            try await eventually("the new mode") { !talk.isSigned }
+        }
         await screen.host.letGo()
-        try await eventually("nothing left to warn of") { talk.takenNotice == nil }
-        #expect(await screen.count("DELETE /sessions/\(screen.session)/queue/\(sent)") == 1)
+        if isSwitched {
+            // Whatever it does with the answer is done after this.
+            await talk.machine.refresh()
+            try await eventually("the lists are here again") { talk.machine.knowsQuestions && talk.machine.reach == .online }
+        } else {
+            try await eventually("nothing left to warn of") { talk.takenNotice == nil }
+        }
+        #expect(await screen.count("DELETE /sessions/\(screen.session)/queue/\(sent)") == (isSwitched ? 0 : 1))
+        #expect(await screen.prompts() == ["first"] && (talk.takenNotice != nil) == isSwitched)
         await talk.close()
         await screen.app.end()
     }

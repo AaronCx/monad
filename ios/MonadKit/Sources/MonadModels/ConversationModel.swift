@@ -307,11 +307,13 @@ public final class ConversationModel: Identifiable {
     private var newestChoice: Seen?
     /// The number of the last message in the log, as far as this phone knows. Nil when nobody can say which one it is.
     @ObservationIgnored private var turn: Int64?
-    /// The taps on Stop that have not failed, each with the last message in the log then, or the newest row when nobody could say which one it is.
+    /// The taps on Stop that have not failed, each with the last message in the log then. When nobody could say which one it is, with the end of the log
+    /// as the computer answered, and without a limit until then. Whether it was this Stop that ended the turn is not known: whoever tapped it and
+    /// writes on wants the queue to go on in any case.
     @ObservationIgnored private var stops: [UUID: Int64] = [:]
     /// A Stop that came to nothing, as far as this phone knows. `problem` says so until what it was to end is over.
     struct Unstopped {
-        /// As in `stops`.
+        /// The last message in the log at the tap, or the newest row when nobody could say which one it is.
         let turn: Int64
         /// What had gone out from this phone by then was on the screen too, and gets its number only with its row.
         let sent: [String]
@@ -792,9 +794,11 @@ public final class ConversationModel: Identifiable {
             askForOlderAgain()
             if let stop = unstopped, stop.hasFailed || problem != nil {
                 // Nothing sends a Stop again that did not get through. What it was to end can be over, and only the computer knows that.
+                let words = problem
                 Task {
                     await machine.find(session, again: true)
-                    sayStopFailed()
+                    // Whoever has tapped Stop again meanwhile was told something newer.
+                    if problem == words { sayStopFailed() }
                 }
             } else {
                 problem = nil
@@ -1179,12 +1183,12 @@ public final class ConversationModel: Identifiable {
     /// The computer is back, and can be asked for what was taken back without it.
     private func askForTaken() async {
         for one in taken where one.mayRun {
-            var knewHold = isOnHold
+            var (knewHold, startsNone) = (isOnHold, false)
             // In a queue that waits for a person, taking one back can start the others, and nobody does anything now. Where messages
             // are signed it starts none. The computer says which it is, and without its answer nothing is done.
             do {
                 if try await machine.client.session(session).needsSignature {
-                    knewHold = true
+                    startsNone = true
                 } else {
                     let queue = try await machine.client.queue(in: session, signatures: false)
                     if queue.held, queue.prompts.count > 1, queue.prompts.contains(where: { $0.id == one.prompt.id }) { continue }
@@ -1195,8 +1199,9 @@ public final class ConversationModel: Identifiable {
                 // An older computer cannot say what waits.
             } catch { continue }
             // By now it can have been sent again, or be asked for already. Who asks for it deals with the answer. To wait for that one
-            // and ask once more would go by a queue as it was before. So would asking at all, when the turn was stopped since.
-            if asks[one.prompt.id] == nil, taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }), knewHold || !isOnHold {
+            // and ask once more would go by a queue as it was before. So would asking at all, when the turn was stopped since. Except where
+            // messages are signed, and by the news still are: it can have been switched while the answer was on its way.
+            if asks[one.prompt.id] == nil, taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }), knewHold || !isOnHold || startsNone && isSigned {
                 await settle(one) { false }
             }
         }
@@ -1663,15 +1668,16 @@ public final class ConversationModel: Identifiable {
     }
 
     private func stopTurn() async {
-        let stop = UUID()
-        (problem, stops[stop]) = (nil, turn ?? newest)
+        let (stop, tapped) = (UUID(), turn ?? newest)
+        // Where the row of its turn is not here yet, whichever runs is meant until there is an answer.
+        (problem, stops[stop]) = (nil, turn ?? .max)
         let (turn, sent) = (turn, outbox.filter { $0.state == .sent }.map(\.id))
         // These may have arrived as well. That is enough to know their rows by, and not to stop once more for them without a tap.
         let unsure = outbox.filter { if case .unsure = $0.state { true } else { false } }.map(\.id) + line.filter(\.isOut).map(\.message)
         do {
             let now = try await machine.client.cancel(session, turn: turn)
-            // Where its row was not here yet, whichever ran was meant. The log went as far as this then, so that is known once its row comes.
-            guard let turn else { return stops[stop] = max(stops[stop] ?? 0, now.lastSeq) }
+            // The log went as far as this then, so the turn is known as the one that was stopped once its row comes.
+            guard let turn else { return stops[stop] = max(tapped, now.lastSeq) }
             // The next message can have started before the news of it came, and that turn was not meant. One that is about to end can
             // still be said to run, so the log says which one it is.
             guard [.running, .waiting].contains(now.state) else { return }
@@ -1685,7 +1691,7 @@ public final class ConversationModel: Identifiable {
                 "\(machine.name) works on another message by now. If you want to stop that too, look at it and stop it again.",
                 of: Unstopped(turn: other.seq, sent: [], hasFailed: false))
         } catch {
-            say(machine.words(for: error), of: Unstopped(turn: stops[stop] ?? newest, sent: sent + unsure, hasFailed: true))
+            say(machine.words(for: error), of: Unstopped(turn: tapped, sent: sent + unsure, hasFailed: true))
             Task { await readAnew(after: error) }
         }
         // It stopped nothing, or nobody knows whether it did. So a queue that is on hold later can be news to the person, also for what they

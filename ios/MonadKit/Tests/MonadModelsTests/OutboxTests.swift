@@ -901,18 +901,22 @@ extension MachineStore {
         await screen.end()
     }
 
-    /// Whoever stopped it here knows that what is on the computer waits for them, also while the news of it are still on their way.
-    /// `isKnown`: whether the turn has its row here by then. A Stop right after the message can be faster.
-    @Test(arguments: [true, false]) func whatIsSentAfterAStopGoesOut(isKnown: Bool) async throws {
+    enum Stop: CaseIterable { case known, withoutARow, withoutAnAnswer }
+
+    /// Whoever stopped it here knows that what is on the computer waits for them, also while the news of it are still on their way. A Stop right
+    /// after the message can be faster than the row of its turn, and the news faster than the answer to the Stop.
+    @Test(arguments: Stop.allCases) func whatIsSentAfterAStopGoesOut(stop: Stop) async throws {
         let screen = try await open()
-        if !isKnown { await screen.host.withhold("event") }
+        if stop != .known { await screen.host.withhold("event") }
         try await tap("wait", in: screen).value
-        if isKnown { try await eventually("its turn runs") { screen.talk.outbox.isEmpty } }
+        if stop == .known { try await eventually("its turn runs") { screen.talk.outbox.isEmpty } }
         await screen.line.hang(.answer)
         let one = try await tap("one", in: screen)
         try await eventually("it waits there") { await screen.line.isHanging }
-        await screen.host.withhold("queue", isKnown ? nil : "event")
-        await screen.talk.stop()
+        await screen.host.withhold("queue", stop == .known ? nil : "event")
+        if stop == .withoutAnAnswer { await screen.host.hold("/cancel") }
+        let stopping = Task { await screen.talk.stop() }
+        if stop == .withoutAnAnswer { try await eventually("it is stopped there") { await screen.host.isHolding } } else { await stopping.value }
         let two = try await tap("two", in: screen)
         await screen.host.withhold(nil)
         await screen.host.hangUp()
@@ -921,6 +925,8 @@ extension MachineStore {
         await one.value
         await two.value
         try await eventually("all of them") { await screen.prompts() == ["wait", "one", "two"] }
+        await screen.host.letGo()
+        await stopping.value
         await screen.end()
     }
 

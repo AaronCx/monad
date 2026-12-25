@@ -162,6 +162,28 @@ import Testing
         await screen.end()
     }
 
+    /// Whoever taps Stop again while the computer is asked how it is there gets the reason of that one, and has to know it.
+    @Test func whyASecondStopWasRefusedStaysThere() async throws {
+        let screen = try await open(), talk = screen.talk, gate = Gate()
+        await screen.send("first")
+        try await eventually("it asks") { talk.questions.count == 1 }
+        try await screen.loseTheLine()
+        await talk.stop()
+        #expect(talk.problem == Self.away)
+        await screen.line.after("GET \(talk.session)", times: 9) { await gate.wait() }
+        try await screen.findTheLine()
+        try await eventually("it is asked for") { await gate.count > 0 }
+        await screen.host.refuse("POST /sessions/*/cancel", 429, "too_many_cancels")
+        await talk.stop()
+        let why = talk.problem
+        #expect(why != nil && why != Self.away && why != Self.failed)
+        await gate.open()
+        try await eventually("all of it is read") { talk.machine.reach == .online && talk.isWorking && talk.machine.knowsQuestions }
+        await talk.machine.find(talk.session, again: true)
+        #expect(talk.problem == why)
+        await screen.end()
+    }
+
     enum Before: CaseIterable, Sendable { case itEnds, anotherStop, anotherTurn }
 
     /// A request can hang for most of a minute, and what it was to end can be over by then. Nothing more would be heard that takes the line away.
@@ -259,8 +281,7 @@ import Testing
             try await eventually("what is so now") { talk.problem == Self.failed }
             await gate.open()
         } else {
-            try await eventually("all of it is read") { talk.machine.reach == .online }
-            #expect(talk.problem == Self.failed && talk.questions.count == 1)
+            try await eventually("what is so now") { talk.machine.reach == .online && talk.problem == Self.failed && talk.questions.count == 1 }
             await screen.host.answerAtTheComputer(question, yes: true)
         }
         try await eventually("nothing more is said of it") { talk.problem == nil }
