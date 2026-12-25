@@ -115,15 +115,18 @@ final class RealComputerTests: XCTestCase {
     /// Also what a run that was cut off has left.
     private func removeEveryComputer() {
         app.buttons["Settings"].firstMatch.tap()
-        let remove = app.buttons["Remove"].firstMatch
+        let removes = app.buttons.matching(identifier: "Remove")
         XCTAssert(app.buttons["Add a computer"].firstMatch.waitForExistence(timeout: 15))
-        while remove.exists {
-            remove.tap()
+        while removes.firstMatch.exists {
+            let before = removes.count
+            removes.firstMatch.tap()
             // The question has a button of the same name, in front.
-            let sure = app.buttons.matching(identifier: "Remove").allElementsBoundByIndex.last { $0.isHittable }
+            let sure = removes.allElementsBoundByIndex.last { $0.isHittable }
             XCTAssertNotNil(sure)
             sure?.tap()
-            _ = text("Its sessions, drafts and unsent messages go").waitForNonExistence(timeout: 20)
+            // Its row goes a moment after the question.
+            for _ in 0..<60 where removes.count >= before { Thread.sleep(forTimeInterval: 0.5) }
+            XCTAssertLessThan(removes.count, before, "the computer is still there")
         }
         press("Close")
     }
