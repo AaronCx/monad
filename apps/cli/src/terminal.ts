@@ -66,6 +66,9 @@ export function processTerminal(): Terminal {
           resolve(undefined);
         }
       };
+      // A terminal that is gone is an error here on Linux. One that nobody hears would end monad in the middle of the work.
+      const isGone = (): void => {};
+      stdin.on("error", isGone);
       stdin.setRawMode(true);
       stdin.on("data", listener);
       stdin.resume();
@@ -75,6 +78,7 @@ export function processTerminal(): Terminal {
         stdin.off("data", listener);
         stdin.pause();
         stdin.setRawMode(false);
+        stdin.off("error", isGone);
       }
     },
     async unseen(work) {
