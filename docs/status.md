@@ -64,12 +64,13 @@ optional on the wire: absent means "not known". Records 0014 (cards, events, the
 
 | Command | Result |
 |---|---|
-| `bun run lint` | ok, 599 files |
+| `bun run lint` | ok, 600 files |
 | `bun run typecheck -- --force` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip that others used too | 5,921 pass, 19 skip, 0 fail (282 files). The run before had one failure, the second of the two under "Limits that remain" |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip that others used too | 5,949 pass, 19 skip, 0 fail (282 files). Earlier runs had failures of two tests now and then: see "Sentences about opencode" below |
 | 32 mutations: `notice` put at each of the 22 places that write a failure, and ten that take a rule out of what the two readers found | all caught. 14 of the first 22 were not before their tests were changed |
-| Linux and Windows | not run yet. CI does that with the pull request |
-| the app, a real account, a real phone | not tried |
+| Linux | all tests of opencode in a container, 285 pass. CI does the rest, and Windows, with the pull request |
+| the app's own tests with the new examples | 684 and 919 pass |
+| a real account, a real phone | not tried |
 
 ### What landed
 
