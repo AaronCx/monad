@@ -569,6 +569,36 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// For Codex and opencode the refusal is the hint of the list, word for word. One who hears it has heard it with the refusal.
+    @Test func theHintOfARefusalIsHeardOnce() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Self.codex])
+        let sheet = try await Sheet(studio), new = sheet.new, machine = sheet.app.machines[0]
+        new.choose(harness: "codex")
+        for isEarlier in [false, true] {
+            if isEarlier {
+                await studio.refuse("POST /sessions", 500, "internal", ran: true)
+                #expect(await new.start() == nil)
+                new.text = "Try that"
+            }
+            await studio.look(finds: [Entry.claude(), Entry.codexIsOff])
+            #expect(await new.start() == nil)
+            let hint = "Codex is not signed in. On the computer run: monad harness login codex"
+            #expect(new.problem?.hasPrefix(hint) == true)
+            await machine.refresh()
+            #expect(new.modelNotice == hint && new.isNoticeKnown)
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+            #expect(new.isNoticeKnown)
+            // Another reason than that of the refusal is news.
+            await studio.set(backends: [Entry.claude(), Entry.codex("unreachable", nil, hint: "Codex does not start.")])
+            await machine.refresh()
+            #expect(new.modelNotice == "Codex does not start." && !new.isNoticeKnown)
+            await studio.set(backends: [Entry.claude(), Self.codex])
+            await machine.refresh()
+        }
+        await sheet.close()
+    }
+
     /// Nothing is asked beside a start. What was to be read then is read after it.
     @Test func nothingIsReadWhileAStartIsUnderWay() async throws {
         let studio = FakeMachine(name: "Studio")
