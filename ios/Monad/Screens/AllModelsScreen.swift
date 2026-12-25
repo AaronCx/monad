@@ -11,19 +11,23 @@ struct AllModelsScreen: View {
 
     var body: some View {
         ScrollView {
-            ModelList(
-                computer: Exact.shown(new.machine?.name ?? ""), groups: new.modelGroups, marked: new.model?.id,
-                choose: { new.take($0) },
-                lookAgain: { Task { await new.lookAgain() } },
-                heard: { isInside in
-                    isHeard = isInside
-                    touched()
+            VStack(alignment: .leading, spacing: Look.Gap.wide) {
+                // They can end with a command, to be typed at the computer.
+                ForEach(new.hints, id: \.self) { QuietLine(text: $0).textSelection(.enabled) }
+                ModelList(
+                    computer: Exact.shown(new.machine?.name ?? ""), groups: new.modelGroups, marked: new.model?.id,
+                    choose: { new.take($0) },
+                    lookAgain: { Task { await new.lookAgain() } },
+                    heard: { isInside in
+                        isHeard = isInside
+                        touched()
+                    }
+                ) {
+                    // The computer has none of them any more. The sheet below this page announces it.
+                    if new.modelGroups.isEmpty, let notice = new.modelNotice { ProblemLine(text: notice) }
                 }
-            ) {
-                // The computer has none of them any more. The sheet below this page announces it.
-                if new.modelGroups.isEmpty, let notice = new.modelNotice { ProblemLine(text: notice) }
+                .gesture(FingerDown(act: touched))
             }
-            .gesture(FingerDown(act: touched))
             .frame(maxWidth: Look.readingWidth, alignment: .leading).padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
         .begins(at: new.model?.id, hasRows: !new.modelGroups.isEmpty).choosesOnlyByTaps()

@@ -137,11 +137,13 @@ There is no page then, and the sheet says only that the computer chooses the end
 The name of a model alone, also one with `native:`, says nothing about where it runs.
 
 On an agent such as opencode the model decides **who gets the chat**, so the app marks none by itself. After a
-tap on that agent the sheet asks you to choose one, and until then nothing can start. What the computer says of
-your model stands right above the place and **Start**, and the question for your finger has its name. Where there
-is no room for all of those words, or where the computer says something else since your tap, the button is
-**Next** and opens the page with them. Here too the phone reads them once more before it asks for your finger.
-When you come back to that agent, your model is marked again, as long as the computer still says the same of it.
+tap on that agent the sheet asks you to choose one, and until then nothing can start. The models stand under who
+gets the chat and how that is paid, in the computer's words. What the computer says of the whole list, such as
+that it leaves some models out, stands with it. The sentence of your model stands once more right above the place
+and **Start**, and the question for your finger has its name. Where there is no room for all of it, or where the
+computer says something else since your tap, the button is **Next** and opens the page with it. Here too the phone
+reads the sentence once more before it asks for your finger. When you come back to that agent, your model is
+marked again, as long as the computer still says the same of it.
 
 **In a conversation** the model stands below the message field, with the effort if it is not **Default**. It is
 what the next message runs on. Tap it to choose another one. The harness is the title of that sheet and stays as
