@@ -657,6 +657,18 @@ final class DemoTests: XCTestCase {
         XCTAssert(text("tile 64 of 4096").waitForExistence(timeout: 10) && app.buttons["Show only the end"].firstMatch.exists)
     }
 
+    /// At the upper end of a conversation nothing is left to scroll, so what stands over its first line would cover that for good.
+    func testTheFirstLineIsBelowTheNoticeOfALostConnection() {
+        app.launchArguments = ["-gallery", "72-chat-not-connected"]
+        app.launch()
+        let notice = text("Not connected. This phone keeps trying."), first = text("Count to forty.")
+        XCTAssert(notice.waitForExistence(timeout: 60), "nobody hears that the computer is away")
+        for _ in 0..<8 where !(first.exists && first.isHittable) { app.swipeDown() }
+        app.swipeDown()
+        XCTAssert(first.exists && notice.exists)
+        XCTAssertGreaterThanOrEqual(first.frame.minY, notice.frame.maxY, "the notice covers the first line")
+    }
+
     func testEachLineOfACommandIsReadAsOne() {
         start(["-asks", "odd"])
         open("Clean up old builds")
