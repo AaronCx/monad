@@ -191,7 +191,14 @@ final class RealComputerTests: XCTestCase {
 
     private func say(_ words: String) {
         app.write(words, in: element("Message"))
-        app.buttons["Send"].firstMatch.tap()
+        // iOS takes the typing of a test for a real keyboard, and its own goes away for a second. Send moves down and up with it.
+        let send = app.buttons["Send"].firstMatch
+        var place = CGRect.null
+        for _ in 0..<20 where !app.keyboards.firstMatch.exists || send.frame != place {
+            place = send.frame
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        send.tap()
     }
 
     // MARK: Every agent
