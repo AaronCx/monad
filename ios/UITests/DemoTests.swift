@@ -553,6 +553,8 @@ final class DemoTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.4)
         }
         field.typeText("Wait")
+        // iOS can take its keyboard away for a moment while something is typed. The question has room in the conversation then, and only then.
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         if !allow.exists { openTheStrip() }
         waitUntilItCanBeAllowed("the question cannot be reached with the keyboard up")
         checkThatNothingIsAllowedUnseen(["bun test packages/upload", "~/code/harbor-api"], "on its own screen")
@@ -883,8 +885,7 @@ final class DemoTests: XCTestCase {
         // The keyboard and the bar leave a few lines of the page.
         let (field, why) = (element("pair.four"), element("pair.problem"))
         reach(field, "pair.four")
-        field.tap()
-        field.typeText("1234")
+        app.write("1234", in: field)
         checkThatItCanBeRead(field, "what is typed")
         go.tap()
         func seesWhatIsWrong(_ words: String) {
