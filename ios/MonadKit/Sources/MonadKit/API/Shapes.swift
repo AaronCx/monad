@@ -223,6 +223,12 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
         public static let skip = Permissions(rawValue: "skip")
     }
 
+    /// The phone on which somebody chose that not everything asks.
+    public struct Chooser: Codable, Hashable, Sendable {
+        public var deviceId: String
+        public var name: String
+    }
+
     public struct ProjectName: Codable, Hashable, Sendable {
         public var id: String
         public var name: String
@@ -243,6 +249,10 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
     public var mode: Mode
     /// Nil from a computer where every session asks.
     public var permissions: Permissions?
+    /// Who chose that. Nil where the session asks.
+    public var permissionsBy: Chooser?
+    /// When it asks again by itself. The computer leaves it out while an answer runs, so nil is no "never".
+    public var permissionsUntil: String?
     public var state: State
     public var openQuestions: Int
     public var lastLine: String?
@@ -263,7 +273,8 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
 }
 
 extension SessionSummary {
-    /// Where its folder is says more of a session that is good without it, so in a form that this version does not know it is missing.
+    /// Where its folder is, and who had it not ask until when, says more of a session that is good without it. So in a form that this version does
+    /// not know it is missing.
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -272,6 +283,8 @@ extension SessionSummary {
             picked: try? fields.decodeIfPresent(Bool.self, forKey: .picked), backend: try fields.decode(String.self, forKey: .backend),
             model: try fields.decodeIfPresent(String.self, forKey: .model), effort: try fields.decodeIfPresent(String.self, forKey: .effort),
             mode: try fields.decode(Mode.self, forKey: .mode), permissions: try fields.decodeIfPresent(Permissions.self, forKey: .permissions),
+            permissionsBy: try? fields.decodeIfPresent(Chooser.self, forKey: .permissionsBy),
+            permissionsUntil: try? fields.decodeIfPresent(String.self, forKey: .permissionsUntil),
             state: try fields.decode(State.self, forKey: .state), openQuestions: try fields.decode(Int.self, forKey: .openQuestions),
             lastLine: try fields.decodeIfPresent(String.self, forKey: .lastLine), context: try fields.decodeIfPresent(ContextUse.self, forKey: .context),
             createdAt: try fields.decode(String.self, forKey: .createdAt), lastActiveAt: try fields.decode(String.self, forKey: .lastActiveAt),

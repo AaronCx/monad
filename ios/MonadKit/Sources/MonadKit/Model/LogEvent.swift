@@ -109,6 +109,26 @@ public struct OptionsChanged: Codable, Hashable, Sendable {
     }
 }
 
+/// What a `permissions_changed` event says: who says yes in the session from now on.
+public struct PermissionsChanged: Codable, Hashable, Sendable {
+    public var from: SessionSummary.Permissions
+    public var to: SessionSummary.Permissions
+    /// The name of a device, "human" at the computer, or "monad" where nobody did it.
+    public var by: String
+    public var deviceId: String?
+    /// One word for why, of which there can be more later. The sentence says it.
+    public var reason: String?
+    /// What happened and what becomes of what runs, in the computer's words.
+    public var message: String
+
+    public init?(payload: JSONValue) {
+        guard let from = payload["from"]?.string, let to = payload["to"]?.string, let by = payload["by"]?.string, let message = payload["message"]?.string
+        else { return nil }
+        (self.from, self.to) = (SessionSummary.Permissions(rawValue: from), SessionSummary.Permissions(rawValue: to))
+        (self.by, deviceId, reason, self.message) = (by, payload["deviceId"]?.string, payload["reason"]?.string, message)
+    }
+}
+
 /// What an `error` event says when the vendor did not take the session's model or effort, or its provider cannot be used or nobody agreed to it,
 /// so that a message never reached it. That message is at the front of the queue again, and once it goes on, the log has a second prompt with its
 /// id. An error of any other kind is none of these.
