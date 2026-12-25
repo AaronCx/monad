@@ -186,7 +186,7 @@ extension FakeMachine {
         let screen = try await open()
         await screen.send("go")
         try await screen.isShown(["refused: model"], ["go: queued"])
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(screen.talk.draft == "go" && screen.talk.problem == nil && screen.talk.takenNotice == nil)
         #expect(screen.shown == ["(go)", "refused: model"] && screen.waiting.isEmpty)
         // Another phone does the same with its own.
@@ -205,10 +205,10 @@ extension FakeMachine {
         if closes {
             try await screen.air.close(screen.session)
         } else {
-            try await screen.air.withdraw(prompt: screen.talk.outbox[0].id, from: screen.session)
+            try await screen.air.withdraw(prompt: screen.talk.firstBelow().id, from: screen.session)
         }
         try await screen.isShown(["refused: model"], ["go: failed(\"This message does not wait on Studio any more.\")"])
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(screen.talk.draft == "go")
         #expect(screen.shown == ["(go)", "refused: model"])
         await screen.app.end()
@@ -220,9 +220,9 @@ extension FakeMachine {
         await screen.send("go")
         try await screen.isShown(["refused: model"], ["go: queued"])
         await screen.host.withhold("queue")
-        try await screen.air.withdraw(prompt: screen.talk.outbox[0].id, from: screen.session)
+        try await screen.air.withdraw(prompt: screen.talk.firstBelow().id, from: screen.session)
         let before = await screen.count("DELETE")
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(await screen.count("DELETE") == before + 1)
         #expect(screen.talk.draft == "go" && screen.waiting.isEmpty)
         #expect(screen.talk.problem == nil && screen.talk.takenNotice == nil)
@@ -234,9 +234,9 @@ extension FakeMachine {
         let screen = try await open()
         await screen.send("go")
         try await screen.isShown(["refused: model"], ["go: queued"])
-        try await screen.air.withdraw(prompt: screen.talk.outbox[0].id, from: screen.session)
+        try await screen.air.withdraw(prompt: screen.talk.firstBelow().id, from: screen.session)
         try await screen.isShown(["refused: model"], ["go: failed(\"This message does not wait on Studio any more.\")"])
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(screen.talk.draft == "go" && screen.talk.takenNotice == nil)
         // If it were asked for once more, that would end the notice again.
         await screen.line.before("DELETE queue", times: .max) { throw URLError(.networkConnectionLost) }
@@ -271,7 +271,7 @@ extension FakeMachine {
         try await letItStart(screen)
         let (host, session) = (screen.host, screen.session)
         await screen.line.after("DELETE queue") { try await host.refuseNow(in: session) }
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(screen.talk.draft == "go" && screen.talk.problem == nil && screen.talk.takenNotice == nil)
         #expect(screen.waiting.isEmpty)
         #expect(await screen.count("DELETE") == 2)
@@ -301,7 +301,7 @@ extension FakeMachine {
             try await screen.isShown(["first", "(go)", "refused: model"])
         }
         if isFieldFull { screen.talk.draft = "other" }
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(await screen.count("DELETE") == 2)
         #expect(try await screen.queue().isEmpty)
         #expect(screen.talk.draft == (isFieldFull ? "other" : "go") && screen.waiting == (isFieldFull ? ["go: withdrawn"] : []))
@@ -319,7 +319,7 @@ extension FakeMachine {
         await screen.send("go")
         try await screen.isShown(["refused: model"], ["go: queued"])
         screen.talk.draft = "other"
-        let id = screen.talk.outbox[0].id
+        let id = try screen.talk.firstBelow().id
         await screen.talk.takeBack(id)
         #expect(screen.waiting == ["go: withdrawn"])
         await screen.host.add(.prompt, ["prompt": [["type": "text", "text": "go"]], "_meta": ["monad.sh/promptId": .string(id)]], to: screen.session)
@@ -339,7 +339,7 @@ extension FakeMachine {
             try await host.refuseNow(in: session)
             try await screen.isShown(["first", "(go)", "refused: model"])
         }
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(screen.talk.draft == "go" && screen.waiting.isEmpty && screen.talk.problem == nil && screen.talk.takenNotice == nil)
         #expect(try await screen.queue().isEmpty)
         await screen.app.end()
@@ -359,7 +359,7 @@ extension FakeMachine {
                 await host.chooseAtTheComputer(model: model, in: session)
             }
         }
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(await screen.count("DELETE") == 3)
         #expect(screen.talk.draft == "go" && screen.talk.problem == nil)
         #expect(screen.talk.takenNotice == "The message you took back may have arrived and may still run. Sent again unchanged, it runs only once.")
@@ -398,7 +398,7 @@ extension FakeMachine {
             try await host.refuseNow(in: session)
             try await eventually("on hold") { await machine.heldIds(in: session)?.count == 2 }
         }
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(await screen.count("DELETE") == 1)
         #expect(try await screen.queue() == ["go", "other"])
         #expect(screen.talk.draft == "go" && screen.talk.takenNotice != nil && screen.waiting.isEmpty)
@@ -430,7 +430,7 @@ extension FakeMachine {
             try await eventually("back") { await screen.isBack }
         }
         if isRepeat {
-            await talk.sendAgain(talk.outbox[0].id)
+            try await talk.sendAgain(talk.firstBelow().id)
         } else {
             await host.answerAtTheComputer(try #require(await host.open().first).key, yes: true)
             try await eventually("refused") { screen.shown.last == "refused: model" }
@@ -449,7 +449,7 @@ extension FakeMachine {
         await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
         try await screen.hear(false)
         await screen.send("go")
-        await talk.takeBack(talk.outbox[0].id)
+        try await talk.takeBack(talk.firstBelow().id)
         await host.set(refusedModels: ["opus"])
         // The other one has it asked for, and it runs.
         await screen.line.after("GET events") {
@@ -473,7 +473,7 @@ extension FakeMachine {
         await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
         try await screen.hear(false)
         await screen.send("go")
-        await talk.takeBack(talk.outbox[0].id)
+        try await talk.takeBack(talk.firstBelow().id)
         #expect(talk.takenNotice != nil)
         await host.set(refusedModels: ["opus"])
         // The other one asks for it while the person sends it again.
@@ -503,7 +503,7 @@ extension FakeMachine {
         await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
         try await screen.hear(false)
         await screen.send("go")
-        await talk.takeBack(talk.outbox[0].id)
+        try await talk.takeBack(talk.firstBelow().id)
         #expect(talk.takenNotice != nil)
         await host.set(refusedModels: ["opus"])
         await screen.line.after("DELETE queue") { try await host.refuseNow(in: session) }
@@ -524,7 +524,7 @@ extension FakeMachine {
         await screen.line.before("GET queue", times: .max) { throw URLError(.networkConnectionLost) }
         try await screen.hear(false)
         await screen.send("go")
-        await talk.takeBack(talk.outbox[0].id)
+        try await talk.takeBack(talk.firstBelow().id)
         #expect(talk.takenNotice != nil)
         await host.set(refusedModels: ["opus"])
         await screen.line.after("DELETE queue") {
@@ -584,7 +584,7 @@ extension FakeMachine {
         let (host, session) = (screen.host, screen.session)
         await host.set(refusedModels: ["opus"])
         await screen.line.after("POST prompt") { try await host.refuseNow(in: session) }
-        await screen.talk.sendAgain(screen.talk.outbox[0].id)
+        try await screen.talk.sendAgain(screen.talk.firstBelow().id)
         #expect(screen.waiting == ["go: queued"])
         #expect(await screen.prompts() == ["go"])
         await screen.app.end()
@@ -597,7 +597,7 @@ extension FakeMachine {
         await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
         try await screen.hear(false)
         await screen.send("go")
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(screen.talk.draft == "go" && screen.talk.takenNotice != nil)
         try await eventually("refused") { await screen.host.refusals(in: screen.session) == 1 }
         try await screen.hear(true)
@@ -614,7 +614,7 @@ extension FakeMachine {
         await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
         try await screen.hear(false)
         await screen.send("go")
-        let id = screen.talk.outbox[0].id
+        let id = try screen.talk.firstBelow().id
         try await eventually("on hold") { screen.app.machines[0].heldIds(in: screen.session) == [id] }
         // Another one is on its way when the person sends this one again.
         let talk = screen.talk
@@ -643,7 +643,7 @@ extension FakeMachine {
         await screen.talk.close()
         await screen.talk.open()
         try await eventually("asked for") { await first.isWaitedFor }
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(screen.talk.draft == "go")
         // The same rows come once more.
         await screen.talk.close()
@@ -666,7 +666,7 @@ extension FakeMachine {
         await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
         try await screen.hear(false)
         await screen.send("go")
-        let id = screen.talk.outbox[0].id
+        let id = try screen.talk.firstBelow().id
         await screen.talk.takeBack(id)
         try await eventually("refused") { await screen.host.refusals(in: screen.session) == 1 }
         let gate = Gate()
@@ -694,7 +694,7 @@ extension FakeMachine {
         await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
         await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
         await screen.send("go")
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(screen.talk.draft == "go" && screen.talk.takenNotice != nil)
         await screen.host.set(refusedModels: ["opus"])
         await screen.host.answerAtTheComputer(try #require(await screen.host.open().first).key, yes: true)
@@ -776,7 +776,7 @@ extension FakeMachine {
         await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
         try await screen.hear(false)
         await screen.send("go")
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         try await eventually("refused") { await screen.host.refusals(in: screen.session) == 1 }
         try await screen.sendFromAir("other")
         try await eventually("refused again") { await screen.host.refusals(in: screen.session) == 2 }
@@ -798,7 +798,7 @@ extension FakeMachine {
         try await screen.isShown(["refused: model"], ["go: queued"])
         try await screen.hear(false)
         await screen.host.chooseAtTheComputer(model: "sonnet", in: screen.session)
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(screen.waiting == ["go: sent"] && screen.talk.problem == "This message has started already, so it cannot be taken back.")
         await screen.talk.close()
         await screen.talk.open()
@@ -816,7 +816,7 @@ extension FakeMachine {
         await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
         try await screen.hear(false)
         await screen.send("go")
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         try await eventually("refused") { await screen.host.refusals(in: screen.session) == 1 }
         try await screen.sendFromAir("other", isSigned: true)
         await screen.host.set(mode: .interactive, of: screen.session)
@@ -848,7 +848,7 @@ extension FakeMachine {
         let screen = try await open()
         await screen.send("go")
         try await screen.isShown(["refused: model"], ["go: queued"])
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         screen.talk.draft = ""
         for _ in 0..<2 {
             await screen.talk.close()
@@ -867,7 +867,7 @@ extension FakeMachine {
         try await screen.isShown(["refused: model"], ["go: queued"])
         await screen.host.withhold("queue")
         if isClosed { try await screen.air.close(screen.session) } else { await screen.host.set(isWritable: false, of: screen.session) }
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         if isClosed {
             #expect(screen.talk.draft == "go" && screen.waiting.isEmpty && screen.talk.problem == nil)
         } else {
@@ -886,7 +886,7 @@ extension FakeMachine {
         await screen.send("go")
         #expect(screen.isUnsure)
         if isClosed { try await screen.air.close(screen.session) } else { await screen.host.set(isWritable: false, of: screen.session) }
-        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
         #expect(screen.talk.draft == "go" && screen.waiting.isEmpty && (screen.talk.takenNotice == nil) == isClosed)
         await screen.app.end()
     }
@@ -910,7 +910,7 @@ extension FakeMachine {
         try await waitsAgain(screen)
         #expect(screen.talk.waitsFor == nil && screen.talk.heldNotice == Self.today)
         if isTakenBack {
-            await screen.talk.takeBack(screen.talk.outbox[0].id)
+            try await screen.talk.takeBack(screen.talk.firstBelow().id)
             #expect(screen.talk.draft == "go" && screen.waiting.isEmpty && screen.talk.problem == nil && screen.talk.takenNotice == nil)
             #expect(screen.shown == ["(go)"])
             #expect(try await screen.queue().isEmpty)
@@ -933,7 +933,7 @@ extension FakeMachine {
         #expect(screen.isUnsure)
         await screen.host.openDoor()
         await screen.host.letVendorGo()
-        if isRepeat { await screen.talk.sendAgain(screen.talk.outbox[0].id) }
+        if isRepeat { try await screen.talk.sendAgain(screen.talk.firstBelow().id) }
         try await screen.hear(true)
         try await waitsAgain(screen)
         #expect(screen.talk.problem == nil)
@@ -952,7 +952,7 @@ extension FakeMachine {
         try await screen.air.cancel(screen.session)
         await screen.host.letVendorGo()
         try await eventually("over") { await screen.host.log(of: screen.session).last?.kind == .turnEnded }
-        await screen.talk.sendAgain(screen.talk.outbox[0].id)
+        try await screen.talk.sendAgain(screen.talk.firstBelow().id)
         #expect(screen.talk.problem == nil)
         try await screen.hear(true)
         try await screen.isShown(["(go)"])
@@ -986,7 +986,7 @@ extension FakeMachine {
         try await screen.air.cancel(screen.session)
         await screen.host.letVendorGo()
         try await eventually("over") { await screen.host.log(of: screen.session).last?.kind == .turnEnded }
-        await talk.takeBack(talk.outbox[0].id)
+        try await talk.takeBack(talk.firstBelow().id)
         #expect(talk.draft == "go" && screen.waiting.isEmpty && talk.problem == nil && talk.takenNotice == nil)
         // It is a new one from here on: the computer would only say that the old one has started.
         await talk.send()
@@ -1005,7 +1005,7 @@ extension FakeMachine {
         await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
         try await screen.hear(false)
         await screen.send("go")
-        await talk.takeBack(talk.outbox[0].id)
+        try await talk.takeBack(talk.firstBelow().id)
         #expect(talk.takenNotice != nil)
         try await screen.air.cancel(session)
         await host.letVendorGo()
@@ -1039,7 +1039,7 @@ extension FakeMachine {
         let state = waits ? "queued" : "failed(\"This message does not wait on Studio any more.\")"
         try await eventually("back") { screen.waiting == ["go: \(state)"] && screen.shown.last == "699" }
         if !waits {
-            await screen.talk.sendAgain(screen.talk.outbox[0].id)
+            try await screen.talk.sendAgain(screen.talk.firstBelow().id)
             try await eventually("sent") { screen.shown.last == "go" && screen.waiting.isEmpty }
         }
         await screen.app.end()
@@ -1077,13 +1077,13 @@ extension FakeMachine {
         try await screen.isShown(["refused: model"], ["go: queued"])
         try await says(screen, Self.choice)
         let refused = OptionRefused(
-            refused: .model, promptId: screen.talk.outbox[0].id, waits: .choice,
+            refused: .model, promptId: try screen.talk.firstBelow().id, waits: .choice,
             message: "the vendor does not offer model \"opus\" (offered: sonnet). The message waits: choose another model, and it is sent.")
         #expect(screen.talk.waitsFor == .choice(refused))
-        #expect(screen.talk.note(for: screen.talk.outbox[0]) == "Queued. The model was not accepted.")
+        #expect(try screen.talk.note(for: screen.talk.firstBelow()) == "Queued. The model was not accepted.")
         try await screen.sendFromAir("other")
         try await says(screen, "2 messages wait here. The model was not accepted. Choose another one, then they can go out.")
-        #expect(screen.talk.note(for: screen.talk.outbox[0]) == "Queued. The model was not accepted. Taking it back can start the others.")
+        #expect(try screen.talk.note(for: screen.talk.firstBelow()) == "Queued. The model was not accepted. Taking it back can start the others.")
         await screen.host.chooseAtTheComputer(model: "sonnet", in: screen.session)
         try await screen.isShown(["refused: model", "refused: model", "go", "other"])
         #expect(screen.talk.waitsFor == nil && screen.talk.heldNotice == nil)
@@ -1099,10 +1099,10 @@ extension FakeMachine {
         try await screen.sendFromAir("other", isSigned: true)
         try await says(screen, "2 messages wait here. The model was not accepted. Choose another one, then send a message. If they were signed, that can start them first.")
         // There taking it back starts nothing.
-        #expect(screen.talk.note(for: screen.talk.outbox[0]) == "Queued. The model was not accepted.")
+        #expect(try screen.talk.note(for: screen.talk.firstBelow()) == "Queued. The model was not accepted.")
         await screen.host.chooseAtTheComputer(model: "sonnet", in: screen.session)
         try await says(screen, "2 messages wait here. If they were signed, sending starts them first.")
-        #expect(screen.talk.waitsFor == nil && screen.talk.note(for: screen.talk.outbox[0]) == nil)
+        #expect(try screen.talk.waitsFor == nil && screen.talk.note(for: screen.talk.firstBelow()) == nil)
         await screen.send("and this")
         try await screen.isShown(["refused: model", "refused: model", "go", "other", "and this"])
         await screen.app.end()
@@ -1127,7 +1127,7 @@ extension FakeMachine {
         try await screen.host.refuseNow(in: screen.session)
         try await says(screen, "1 message waits here. Something chosen for it was not accepted. Choose another model or effort, then it can go out.")
         try await screen.isShown(["first"], ["go: queued"])
-        #expect(screen.talk.note(for: screen.talk.outbox[0]) == "Queued. Something chosen for it was not accepted.")
+        #expect(try screen.talk.note(for: screen.talk.firstBelow()) == "Queued. Something chosen for it was not accepted.")
         await screen.app.end()
     }
 

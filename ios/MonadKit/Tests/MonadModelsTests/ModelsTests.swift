@@ -388,7 +388,7 @@ import Testing
         await again.open()
         #expect(again.outbox.map(\.prompt.text) == ["important"])
         // Taken back and sent again as it was, it is the same message, so it cannot be there twice.
-        let id = again.outbox[0].id
+        let id = try again.firstBelow().id
         await again.takeBack(id)
         #expect(again.draft == "important" && again.outbox.isEmpty)
         await studio.set(isReachable: true)
@@ -493,7 +493,7 @@ import Testing
             await talk.send()
         }
         try await eventually("two wait") { talk.outbox.map(\.state) == [.queued, .queued] }
-        await talk.takeBack(talk.outbox[0].id)
+        try await talk.takeBack(talk.firstBelow().id)
         #expect(talk.draft == "second")
         try await eventually("a question") { talk.questions.count == 1 }
         #expect(await app.machines[0].answer(talk.questions[0], yes: true) == nil)
@@ -560,7 +560,7 @@ import Testing
         await studio.set(isReachable: true)
         await talk.open()
         try await eventually("live") { talk.link == .live }
-        await talk.sendAgain(talk.outbox[0].id)
+        try await talk.sendAgain(talk.firstBelow().id)
         try await eventually("the answer") { talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: again"] }
         #expect(talk.outbox.isEmpty)
         #expect(await studio.log(of: session).count { $0.kind == .prompt } == 2)

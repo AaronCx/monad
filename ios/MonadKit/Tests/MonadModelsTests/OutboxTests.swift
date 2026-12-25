@@ -279,7 +279,8 @@ extension MachineStore {
         #expect(next.states == [.failed(Self.notThere)])
         // Sent again it is in doubt from the moment in which it goes out.
         await next.line.hang()
-        let sending = Task { await next.talk.sendAgain(next.talk.outbox[0].id) }
+        let first = try next.talk.firstBelow().id
+        let sending = Task { await next.talk.sendAgain(first) }
         try await eventually("on its way") { await next.line.isHanging }
         let last = try await endAndStart(next)
         #expect(last.states == [.unsure("Not sure whether it arrived.")])

@@ -131,12 +131,12 @@ import Testing
         let screen = try await open(refuses: ["opus"])
         await screen.send("go")
         try await screen.says(Self.refused + "it can go out.")
-        #expect(screen.waiting == ["go: queued"] && screen.talk.note(for: screen.talk.outbox[0]) == "Queued. The model was not accepted.")
+        #expect(try screen.waiting == ["go: queued"] && screen.talk.note(for: screen.talk.firstBelow()) == "Queued. The model was not accepted.")
         _ = try await screen.air.cancel(screen.session)
         try await screen.says(Self.refused + "send a message. That can start it first.")
         await screen.host.chooseAtTheComputer(model: "sonnet", in: screen.session)
         try await screen.says("1 message waits here. Sending can start it first.")
-        #expect(screen.talk.note(for: screen.talk.outbox[0]) == nil)
+        #expect(try screen.talk.note(for: screen.talk.firstBelow()) == nil)
         await screen.send("more")
         try await eventually("both went out") { screen.waiting.isEmpty && screen.talk.heldNotice == nil }
         await screen.app.end()
@@ -207,8 +207,8 @@ import Testing
         await screen.send("go")
         try await screen.says("1 message waits here. Its model did not get it. Choose a model, the same one or another, then it can go out.")
         // The news of the queue can come before the row that says why.
-        try await eventually("the refusal") { screen.talk.note(for: screen.talk.outbox[0]) != nil }
-        #expect(screen.talk.note(for: screen.talk.outbox[0]) == "Queued. Its model did not get it.")
+        try await eventually("the refusal") { try screen.talk.note(for: screen.talk.firstBelow()) != nil }
+        #expect(try screen.talk.note(for: screen.talk.firstBelow()) == "Queued. Its model did not get it.")
         let row = try #require(screen.talk.items.last?.row)
         let note = try #require(screen.talk.note(on: row))
         #expect(note.words == "The agent did not get a message. The computer said:" && note.said?.contains("The message waits: choose another model") == true)
@@ -234,7 +234,7 @@ import Testing
         if isFieldFull { screen.talk.draft = "Something else" }
         await screen.talk.takeBack(row: row.id)
         #expect(screen.talk.draft == (isFieldFull ? "Something else" : text) && screen.talk.problem == nil)
-        #expect(screen.talk.outbox.map(\.state) == (isFieldFull ? [.withdrawn] : []) && (!isFieldFull || screen.talk.outbox[0].prompt.text == text))
+        #expect(try screen.talk.outbox.map(\.state) == (isFieldFull ? [.withdrawn] : []) && (!isFieldFull || screen.talk.firstBelow().prompt.text == text))
         try await eventually("no button any more") { !screen.talk.canTakeBack(row.id) }
         #expect(!screen.talk.offersTakeBack(row.id))
         await screen.app.end()
