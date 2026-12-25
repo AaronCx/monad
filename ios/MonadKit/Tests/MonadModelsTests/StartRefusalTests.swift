@@ -58,13 +58,14 @@ import Testing
         await stage.app.end()
     }
 
-    /// What the person can change below what they wrote.
-    enum Part: CaseIterable { case folder, copy, model, mode }
+    /// What the person can change.
+    enum Part: CaseIterable { case text, folder, copy, model, mode }
+    nonisolated private static let notTheText: [Part] = [.folder, .copy, .model, .mode]
 
     /// What only one agent does not take says nothing of another one, and what a fix may not says nothing of a session that asks. Neither has to do
-    /// with the folder. Why nothing started can lie in all of them.
+    /// with the folder. Why nothing started can lie in all of them. A command that an agent does not take is in the text.
     @Test(arguments: [
-        (502, "start_failed", Part.allCases), (409, "project_rules_unreadable", Part.allCases), (400, "mode_refused", [.model, .mode]), (400, "command_refused", [.model, .mode]),
+        (502, "start_failed", notTheText), (409, "project_rules_unreadable", notTheText), (400, "mode_refused", [.model, .mode]), (400, "command_refused", [.text, .model, .mode]),
     ]) func aRefusalGoesWithWhatItIsAbout(status: Int, code: String, about: [Part]) async throws {
         let stage = try await Stage()
         let new = await stage.sheet()
@@ -73,10 +74,12 @@ import Testing
             #expect(await new.start() == nil)
             let said = try #require(new.problem)
             // The same one once more is no other one.
+            new.text = String(new.text)
             new.model = new.model
             new.choose(try #require(new.place))
             #expect(new.problem == said)
             switch part {
+            case .text: new.text += " now"
             case .folder: new.choose(.project(FolderStage.harbor))
             case .copy: new.inItsOwnCopy.toggle()
             case .model: new.model = new.models.last { $0.backend != new.model?.backend }
