@@ -158,6 +158,7 @@ import Testing
             ("POST", "\(session)/permissions/a%2Fb", 2_097_152), ("POST", "/app/v1/mixed/0b7a4f6e-2c1d-4e3f-8a9b-5c6d7e8f9a0b/preview", 300_000),
             ("POST", "/app/v1/mixed/0b7a4f6e-2c1d-4e3f-8a9b-5c6d7e8f9a0b/confirm", 65_536), ("PATCH", session, 65_536), ("POST", "\(session)/close", 65_536),
             ("POST", "\(session)/prompt/more", 65_536), ("PUT", "/app/v1/sessions", 65_536), ("DELETE", "/app/v1/device", 65_536),
+            ("POST", "/app/v1/sessions?permissions=auto", 2_097_152), ("POST", "\(session)/prompt?permissions=skip", 2_097_152),
         ]
         let key = SoftwareRequestKey()
         var door = FakeDoor(ProofComputer(), address: Self.address, machineId: Self.machine)
