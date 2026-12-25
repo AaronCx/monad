@@ -184,7 +184,9 @@ decides that.
 the check mark is where the session starts, and it is on screen above **Start** too, with what the agent can
 read or change there. A tap on that line goes to the folders.
 
-- **A registered folder** gets a copy of its own on a new branch, unless you switch that off. Only there is fix mode.
+- **A registered folder** gets a copy of its own on a new branch, unless you switch that off. Only there is fix mode,
+  and only with an agent and a model that take it. Where the computer says that one does not, as of Codex, of opencode
+  and of a model that only talks, **Fix by itself** is not on the sheet, and a session asks.
 - **Other folder** leads to what else there is, on a computer with `folders-v1` that names an area:
   `monad project add ~/Developer --area`. In an area a tap on a row only opens it. **Use this folder** takes the one
   whose whole path stands on the page, and only once all of it was on screen. **Read on** shows the rest of a long one.
