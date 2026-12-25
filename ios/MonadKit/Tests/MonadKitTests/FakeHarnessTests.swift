@@ -772,6 +772,43 @@ import Testing
         #expect(try await one.client.machine().backends?.first?.models == [Self.opus, Self.sonnet, own])
     }
 
+    /// The list of opencode has models that a plan can lack, and that is said only as a chat with this provider begins. From then on every list is without
+    /// them. It names five of the others, as a phone reads that too.
+    @Test func whatAPlanLacksIsSaidAsAChatBegins() async throws {
+        func model(_ id: String) -> JSONValue { ["id": .string(id), "name": .string(id), "efforts": []] }
+        let copilot = ["opus", "haiku", "a", "b", "c", "d", "e"].map { "github-copilot/\($0)" }
+        let studio = FakeMachine(name: "Studio") { _ in [.say("ok")] }
+        await studio.set(backends: [["id": "opencode-acp", "name": "opencode", "state": "ready", "models": .array((["openai/gpt"] + copilot).map(model))]])
+        await studio.set(refusedModels: ["github-copilot/opus", "github-copilot/e"])
+        let client = try await phone(studio)
+        func listed() async throws -> [String] { try await client.machine().backends?.first?.models?.map(\.id) ?? [] }
+        let other = try await client.start(new("opencode-acp", "openai/gpt", id: "other"))
+        try await eventually("answered") { await studio.log(of: other.id).last?.kind == .turnEnded }
+        #expect(try await listed() == ["openai/gpt"] + copilot)
+        #expect(try await client.options(of: other.id).models.map(\.id) == ["openai/gpt"])
+
+        let lacks = "GitHub Copilot does not offer your account the model \"github-copilot/opus\" (offered: "
+        let some = "github-copilot/haiku, github-copilot/a, github-copilot/b, github-copilot/c, github-copilot/d)"
+        for _ in 0..<2 { await #expect(throws: Self.refused(400, "model_unavailable", "\(lacks)\(some).")) { try await client.start(new("opencode-acp", "github-copilot/opus")) } }
+        let made = try #require(try await client.sessions().sessions.first { $0.state == .closed })
+        #expect(try await client.sessions().sessions.count == 2)
+        #expect(await studio.log(of: made.id).map(\.payload["message"]) == [nil, .string("\(lacks)\(some)."), nil])
+        let has = ["openai/gpt"] + copilot.filter { !$0.hasSuffix("/opus") && !$0.hasSuffix("/e") }
+        #expect(try await listed() == has)
+        await #expect(throws: Self.noModel) { try await client.start(new("opencode-acp", "github-copilot/opus", id: "q")) }
+
+        // In a chat the message waits, and the model that the list lacks stands first there, without efforts.
+        let session = await studio.tell("a", backend: "opencode-acp", model: "github-copilot/opus")
+        #expect(try await client.send(NewPrompt(id: "p1", text: "go"), to: session, reason: nil).state == .started)
+        try await eventually("refused") { await studio.log(of: session).last?.kind == .error }
+        let error = await studio.log(of: session).last?.payload
+        #expect(error?["message"] == .string("\(lacks)\(some). The message waits: choose another model, and it is sent.") && error?["waits"] == "choice")
+        let options = try await client.options(of: session)
+        #expect(options.models.map(\.id) == ["github-copilot/opus"] + has.dropFirst() && options.models[0].efforts == nil)
+        #expect(try await client.choose(model: "github-copilot/haiku", effort: nil, in: session).models.map(\.id) == Array(has.dropFirst()))
+        try await eventually("sent") { await studio.log(of: session).last?.payload["stopReason"] == "end_turn" }
+    }
+
     /// There may be no other model to name, so the same one again is what helps then.
     @Test(arguments: [nil, "monad"]) func theSameModelAgainSendsAMessageWhoseEffortIsGone(project: String?) async throws {
         let studio = FakeMachine(name: "Studio")
