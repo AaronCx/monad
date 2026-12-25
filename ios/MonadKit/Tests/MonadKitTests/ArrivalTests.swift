@@ -162,7 +162,10 @@ private struct Story {
                 if start > 0, head == story.events.count || Bool.random(using: &dice) {
                     let next = ([0] + story.cuts).filter { $0 < start }.randomElement(using: &dice)!
                     let older = try await store.prepend(story.page(next..<start), to: "s")
-                    for position in older.gone { screen[position] = nil }
+                    for (position, now) in older.gone {
+                        #expect(older.rows.contains { $0.position == now && $0.key == screen[position]?.key })
+                        screen[position] = nil
+                    }
                     for row in older.rows { screen[row.position] = row }
                     start = next
                 } else {
@@ -267,12 +270,12 @@ private struct Story {
         #expect(rows[1].content == .agent(text: "one two", messageId: "m1"))
         #expect(rows[2].call?.isContinued == true)
         let older = try await store.prepend(EventPage(events: first, isFirst: true), to: "s")
-        #expect((older.rows.map(\.position), older.gone) == ([1, 2], [6]))
+        #expect((older.rows.map(\.position), older.gone) == ([1, 2], [6: 2]))
         #expect(older.rows[1].call?.title == "bun run dev")
         #expect(older.rows[1].call?.status == .completed)
         #expect(try await store.rows(of: "s") == build(first + [asks(4, "more"), says(5, "one "), calls(6, "t", ["status": "completed"], isNew: false), says(7, "two")]))
         var window = TranscriptWindow(newest: rows)
-        window.extend(withOlder: older.rows, insteadOf: older.gone)
+        window.extend(withOlder: older.rows, insteadOf: Set(older.gone.keys))
         #expect(window.rows.map(\.position) == [1, 2, 4, 5])
     }
 }
