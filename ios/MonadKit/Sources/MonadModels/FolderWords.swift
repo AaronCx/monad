@@ -19,7 +19,7 @@ public enum FolderWords {
         return switch start.place {
         case .chat: "A chat on \(start.machine)"
         case .project: "\(place)\(start.isInCopy ? ", in a copy" : "")\(start.isFix ? ". It changes files by itself." : "")"
-        case .folder(let picked): "\(place)\(picked.repository == true ? "" : ". The agent can read all of it.")"
+        case .folder(let picked): "\(place)\(picked.repository == true || start.readsUnasked == false ? "" : ". The agent can read all of it.")"
         }
     }
 
@@ -82,10 +82,17 @@ public enum FolderWords {
     // MARK: What a session in a picked folder is
 
     static let asksFirst = "Every command, change and web page asks first. It works on your files, not on a copy."
-    static let readsAll = "Some agents read everything in here without asking, so each message needs your fingerprint."
+    // What the agent reads without a question, only where that is so. `reads`: what the computer says of it, nil from an older one. True means that it
+    // can still ask for some.
+    private static func whoReads(_ reads: Bool?) -> String { reads == true ? "The agent can read" : "Some agents read" }
+    /// The computer wants it with every agent.
+    static let signedAnyway = "This folder is no repository, so each message needs your fingerprint."
+    static func readsAll(_ reads: Bool?) -> String {
+        reads == false ? signedAnyway : "\(whoReads(reads)) everything in here without asking, so each message needs your fingerprint."
+    }
+    static func readsFiles(_ reads: Bool?) -> String? { reads == false ? nil : "\(whoReads(reads)) every file in here without asking, .env too." }
     /// Only of a repository, because the computer registers nothing else.
     static let register = "For a copy, and with some agents its CLAUDE.md and fix mode, register it on the computer: monad project add <folder>"
-    static let readsFiles = "Some agents read every file in here without asking, .env too."
     static let gitRunsPrograms = "A yes to a git command here can run programs that a repository in this folder names."
     static let whichRules = "Claude Code keeps to your own deny and ask rules and to those of this very folder, not to those of a folder above or below it."
     static let noInstructions = "This model is not given the project's instructions or its rules."
@@ -103,14 +110,17 @@ public enum FolderWords {
     // keeps in it.
 
     /// When it was no repository any more as the session began, and the sheet had not said so.
-    static let noRepository = "This folder is no repository. Some agents read everything in it without asking."
+    static func noRepository(_ reads: Bool?) -> String {
+        reads == false ? signedAnyway : "This folder is no repository. \(whoReads(reads)) everything in it without asking."
+    }
 
     /// What the phone asks to confirm for a message. Nil where none is signed. The folder has only its last name there.
-    static func reason(ofMessageTo session: SessionSummary?, on machine: String, onMac: Bool) -> String? {
+    static func reason(ofMessageTo session: SessionSummary?, reads: Bool?, on machine: String, onMac: Bool) -> String? {
         guard let session, session.needsSignature else { return nil }
         if session.mode == .fix { return "Send to a session that changes files by itself" }
-        let folder = session.project.map { Exact.quoted(Exact.name($0.name, onMac: onMac, atMost: Exact.roomInAQuestion)) } ?? "its folder"
-        return "Send to a session that can read everything in \(folder) on \(machine)"
+        let folder = session.project.map { Exact.quoted(Exact.name($0.name, onMac: onMac, atMost: Exact.roomInAQuestion)) }
+        if reads == false { return folder.map { "Send to a session in \($0) on \(machine)" } ?? "Send to a session in a folder on \(machine) that is no repository" }
+        return "Send to a session that can read everything in \(folder ?? "its folder") on \(machine)"
     }
 
     /// At a message whose turn came while its conversation was not on screen.
@@ -137,10 +147,10 @@ public enum FolderWords {
     }
 
     /// Nil also in fix mode, where the mode says it.
-    static func whySigned(_ session: SessionSummary?) -> String? {
+    static func whySigned(_ session: SessionSummary?, reads: Bool?) -> String? {
         if let why = cannotWrite(session?.permissions) { return why }
         guard let session, session.needsSignature, session.mode != .fix else { return nil }
-        return "Some agents read everything in a folder like this without asking, so each message needs your fingerprint."
+        return reads == false ? signedAnyway : "\(whoReads(reads)) everything in a folder like this without asking, so each message needs your fingerprint."
     }
 
     /// Where one writes, when something is written there already. Why it is so the computer does not say.

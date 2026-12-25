@@ -766,7 +766,7 @@ private actor Known: Transport {
         #expect(new.problem == "That folder changed while the session was starting. Nothing was sent. Choose it again." && !new.canStart)
         new.tap(try #require(new.rows.first { $0.isChosen }))
         try await eventually("somebody looked") { new.canStart }
-        #expect(new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll])
+        #expect(new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll(true)])
         #expect(await new.start() != nil)
         let starts = try await stage.starts
         #expect(starts.map(\.shown?.folder?.repository) == [true, false] && starts[0].prompt.id != starts[1].prompt.id)
@@ -805,7 +805,7 @@ private actor Known: Transport {
             #expect(try await stage.machine.client.sessions().sessions.isEmpty)
         } else {
             new.notNow()
-            #expect(new.place?.picked?.repository == false && new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll])
+            #expect(new.place?.picked?.repository == false && new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll(true)])
         }
         await stage.app.end()
     }

@@ -81,13 +81,13 @@ extension NewSessionModel {
     /// Under a picked folder, never cut.
     public var placeFacts: [String] {
         guard let picked = place?.picked else { return [] }
-        return [FolderWords.asksFirst] + (picked.repository == false ? [FolderWords.readsAll] : [])
+        return [FolderWords.asksFirst] + (picked.repository == false ? [FolderWords.readsAll(agent?.readsUnasked)] : [])
     }
 
     /// The same behind "More".
     public var placeDetails: [String] {
         guard let picked = place?.picked else { return [] }
-        return (picked.repository == true ? [FolderWords.register, FolderWords.readsFiles] : []) + [FolderWords.gitRunsPrograms]
+        return (picked.repository == true ? [FolderWords.register, FolderWords.readsFiles(agent?.readsUnasked)].compactMap(\.self) : []) + [FolderWords.gitRunsPrograms]
             + (model?.isNative == true ? [] : [FolderWords.whichRules])
     }
 
@@ -149,6 +149,7 @@ extension NewSessionModel {
     /// Nil while nothing can start there.
     var named: NamedPlace? {
         guard let place, standing(of: place) == .good, var named = name(place) else { return nil }
+        named.readsUnasked = agent?.readsUnasked
         if place.project != nil { (named.isFix, named.isInCopy) = (isFix, isFix || inItsOwnCopy) }
         return named
     }

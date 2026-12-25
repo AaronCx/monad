@@ -80,7 +80,7 @@ import Testing
         var summary = try #require(await host.summary(of: session))
         func reason(_ name: String?, onMac: Bool = true) -> String? {
             summary.project = name.map { .init(id: "p", name: $0) }
-            return FolderWords.reason(ofMessageTo: summary, on: "Studio", onMac: onMac)
+            return FolderWords.reason(ofMessageTo: summary, reads: true, on: "Studio", onMac: onMac)
         }
         #expect(reason(nil) == "Send to a session that can read everything in its folder on Studio")
         #expect(reason("a\u{202E}b\nc") == #"Send to a session that can read everything in \#u{201C}a\u{202E}b\u{A}c\#u{201D} on Studio"#)
@@ -89,11 +89,14 @@ import Testing
         // Finder stores an umlaut in two parts. Elsewhere that can be another folder.
         #expect(reason("U\u{308}bungen")?.utf8.elementsEqual("Send to a session that can read everything in \u{201C}\u{DC}bungen\u{201D} on Studio".utf8) == true)
         #expect(reason("U\u{308}bungen", onMac: false) == #"Send to a session that can read everything in \#u{201C}U\u{308}bungen\#u{201D} on Studio"#)
-        #expect(FolderWords.reason(ofMessageTo: nil, on: "Studio", onMac: true) == nil)
+        #expect(FolderWords.reason(ofMessageTo: nil, reads: true, on: "Studio", onMac: true) == nil)
+        // Of an agent that asks for each read nobody signs that it can read everything.
+        summary.project = nil
+        #expect(FolderWords.reason(ofMessageTo: summary, reads: false, on: "Studio", onMac: true) == "Send to a session in a folder on Studio that is no repository")
     }
 
     @Test(arguments: [
-        (SessionSummary.Mode.interactive, true, "Some agents read everything in a folder like this without asking, so each message needs your fingerprint."),
+        (SessionSummary.Mode.interactive, true, "The agent can read everything in a folder like this without asking, so each message needs your fingerprint."),
         (.interactive, false, nil), (.interactive, nil, nil), (.fix, true, nil), (.fix, nil, nil),
     ] as [(SessionSummary.Mode, Bool?, String?)])
     func theSheetOfTheSessionSaysWhatTheFingerIsFor(mode: SessionSummary.Mode, signs: Bool?, why: String?) async throws {
