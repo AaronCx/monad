@@ -277,6 +277,9 @@ own, so nothing is hidden by what came later. Only the last lines are on screen,
 ended, so nothing below moves when more comes. **Show the lines above** brings the others, and the copy button
 takes all that the phone has. A step that you opened stays open until you leave the conversation.
 
+The command, its changes and what it printed never take the conversation out of sight: where one of them is higher
+than about half of a folded screen, it scrolls in a box of its own. What was printed begins there at its end.
+
 Claude Code sends all of it at the end, as one block of code. That is shown whole, without **Show the lines
 above**, and with the steps of a progress bar on one line: the carriage return between them is written out, as
 `\u{D}`. A command that never got a yes printed nothing. What stands there then is what the agent or the

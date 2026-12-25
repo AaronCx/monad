@@ -45,6 +45,7 @@ struct PrintedBlock: View {
                 }
                 .font(.code).foregroundStyle(Look.ink).textSelection(.enabled).padding([.horizontal, .bottom], Look.Gap.medium)
             }
+            .scrolls(above: ToolStep.highest, isEndFirst: true, on: Look.sunken)
         }
         .background(Look.sunken, in: .rect(cornerRadius: Look.smallCorner, style: .continuous))
     }

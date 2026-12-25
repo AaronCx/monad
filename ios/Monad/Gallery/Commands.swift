@@ -30,6 +30,24 @@ struct PrintingCommand {
     /// The computer sends no more of it before the end.
     func pause() async { await update(["_meta": ["monad.sh/printed": "note"]]) }
 
+    /// A step of Claude Code: what a command printed comes as one block of code at its end, and a new file is one change.
+    static func claude(_ text: String, isChange: Bool, on studio: FakeMachine) async -> String {
+        let session = await studio.tell("Count the tiles", project: "atlas")
+        await studio.add(.prompt, ["prompt": [["type": "text", "text": "How many tiles are there?"]]], to: session)
+        let content: JSONValue =
+            isChange
+            ? ["type": "diff", "path": "tiles.txt", "oldText": .null, "newText": .string(text)]
+            : ["type": "content", "content": ["type": "text", "text": .string("```\n\(text)```")]]
+        let step: [String: JSONValue] = [
+            "sessionUpdate": "tool_call", "toolCallId": "count", "title": .string(isChange ? "Write tiles.txt" : command), "kind": isChange ? "edit" : "execute", "status": "completed",
+            "rawInput": isChange ? [:] : ["command": .string(command)], "content": [content], "_meta": ["claudeCode": ["toolName": isChange ? "Write" : "Bash"]],
+        ]
+        await studio.add(.update, ["update": .object(step)], to: session)
+        await studio.add(.update, ["update": ["sessionUpdate": "agent_message_chunk", "messageId": "counted", "content": ["type": "text", "text": .string(answer)]]], to: session)
+        await studio.add(.turnEnded, ["stopReason": "end_turn"], to: session)
+        return session
+    }
+
     /// `whole`: all that it printed. Nil where the answer ends before the command does.
     func end(_ whole: String?) async {
         if let whole {
@@ -55,6 +73,9 @@ enum PrintStep: String, CaseIterable {
     case ended = "84-command-ended-open"
     /// As many lines as the phone keeps. The last one has to be there.
     case long = "84-command-long"
+    /// The same from Claude Code, and a new file with as many lines.
+    case longBlock = "84-command-long-block"
+    case longChange = "84-change-long"
     case withoutAnEnd = "84-command-without-an-end"
 
     var shots: [Gallery.Shot] {
@@ -64,24 +85,31 @@ enum PrintStep: String, CaseIterable {
     }
 
     private func stage() async throws -> Gallery.Stage {
-        let demo = Demo(pace: .milliseconds(1))
-        let printing = await PrintingCommand(on: demo.studio), whole = self == .long ? (1...4600).map { "tile \($0)\n" }.joined() : PrintingCommand.tiles(1...16)
-        // Codex says only with the end what came first.
-        await printing.print(PrintingCommand.tiles(3...16))
-        switch self {
-        case .runs, .open: break
-        case .whole: await printing.pause()
-        case .ended, .long: await printing.end(whole)
-        case .withoutAnEnd: await printing.end(nil)
-        }
+        let demo = Demo(pace: .milliseconds(1)), many = (1...4600).map { "tile \($0)\n" }.joined(), isClaude = self == .longBlock || self == .longChange
+        let session = isClaude ? await PrintingCommand.claude(many, isChange: self == .longChange, on: demo.studio) : await codex(many, on: demo.studio)
         await demo.start(only: ["Studio"])
-        let talk = demo.app.machines[0].conversation(printing.session)
+        let talk = demo.app.machines[0].conversation(session)
         return Gallery.Stage(view: AnyView(Gallery.pushed { ChatScreen(talk: talk) }), act: {
-            guard await Demo.comes({ talk.link == .live && talk.items.contains { !$0.printed.isEmpty } }) else { throw Gallery.NotReached(name: rawValue) }
-            let steps = Set(talk.items.filter { !$0.printed.isEmpty }.map(\.id))
+            func isStep(_ item: ConversationItem) -> Bool { isClaude ? item.row.call != nil : !item.printed.isEmpty }
+            guard await Demo.comes({ talk.link == .live && talk.items.contains(where: isStep) }) else { throw Gallery.NotReached(name: rawValue) }
+            let steps = Set(talk.items.filter(isStep).map(\.id))
             if self != .runs { talk.opened = steps }
             if self == .whole || self == .long { talk.shownWhole = steps }
         })
+    }
+
+    private func codex(_ many: String, on studio: FakeMachine) async -> String {
+        let printing = await PrintingCommand(on: studio)
+        // Codex says only with the end what came first.
+        await printing.print(PrintingCommand.tiles(3...16))
+        switch self {
+        case .whole: await printing.pause()
+        case .ended: await printing.end(PrintingCommand.tiles(1...16))
+        case .long: await printing.end(many)
+        case .withoutAnEnd: await printing.end(nil)
+        case .runs, .open, .longBlock, .longChange: break
+        }
+        return printing.session
     }
 }
 #endif
