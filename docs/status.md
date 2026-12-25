@@ -65,7 +65,8 @@ optional on the wire: absent means "not known". Records 0014 (cards, events, the
 |---|---|
 | `bun run lint` | ok, 599 files |
 | `bun run typecheck -- --force` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip | 5,913 pass, 19 skip, 0 fail (282 files) |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip that others used too | 5,921 pass, 19 skip, 0 fail (282 files). The run before had one failure, the second of the two under "Limits that remain" |
+| 32 mutations: `notice` put at each of the 22 places that write a failure, and ten that take a rule out of what the two readers found | all caught. 14 of the first 22 were not before their tests were changed |
 | Linux and Windows | not run yet. CI does that with the pull request |
 | the app, a real account, a real phone | not tried |
 
@@ -86,6 +87,11 @@ optional on the wire: absent means "not known". Records 0014 (cards, events, the
 - An app that knows neither `noEndsAnswer` nor `part` can only say no to a card that has one. The app's side takes both in before its first build.
 - The edits of Claude Code and of monad's own `edit_file` have no `part`: their text is what the model chose, and monad has not compared it with the file. The app says of them that they can be a part.
 - monad's command line still writes `error:` before an event with `notice`.
+- Two tests of opencode fail now and then on a busy Mac, each by something that was so before this part and that a person can meet too. Neither lets anything run that nobody allowed.
+  - Where opencode's server ends in the middle of an answer, the log can say `opencode could not finish this answer` instead of that opencode ended: its other process can still answer in the 20 ms before it
+    ends too. The next message goes on all the same. 10 of 132 runs of that test, three at a time.
+  - A command to which opencode gives a second or less can lose its time before its gate asks monad for it. It does not run then, which is right, and the model is told that nobody was asked about it, which is wrong. Seen once, in
+    one of two runs of all tests.
 
 ## opencode as a harness
 
