@@ -34,6 +34,9 @@ const setup = (before: GatedLook | undefined = READY) =>
         const shown = { none: "Codex did not start. The reason is there", high: "Codex is not signed in. Run: monad harness login codex" }[effort ?? "none"];
         throw shown === undefined ? new Error(`something in ${cwd}`) : new BackendSetupError(`it died in ${cwd}`, shown);
       }
+      if (model === "qwen") {
+        throw new BackendSetupError(`the address is wrong in ${cwd}`, "monad cannot use pc as it is set up now. On the computer run: monad harness", "model");
+      }
     },
   });
 
@@ -165,6 +168,15 @@ test("a start whose Codex does not start says why, as the session's log does, ea
   expect(sessions.map(({ status }) => status)).toEqual(["closed", "closed", "closed"]);
   const logged = sessions.flatMap(({ id }) => s.store.replayKinds(id, ["error"]).map(({ payload }) => (payload as { message: string }).message));
   expect(logged).toContain("Codex did not start. The reason is there");
+});
+
+test("a start on a model of the owner's that is set up wrongly says so, and that another model would help", async () => {
+  const s = await setup();
+  const sentence = "monad cannot use pc as it is set up now. On the computer run: monad harness";
+  for (const _time of ["first", "again"]) {
+    expect(refusal(await s.start({ backend: LOCAL, model: "qwen" }, "one"))).toEqual([400, "model_unavailable", sentence]);
+  }
+  expect(s.store.list().map(({ status }) => status)).toEqual(["closed"]);
 });
 
 test("a start that names an effort and no model gets that effort", async () => {

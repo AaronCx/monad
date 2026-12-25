@@ -243,6 +243,7 @@ ARM. Anywhere else monad says `opencode is not available here: on this kind of c
   monad's own loop has no backend without a model.
 - **At the computer monad looks before it makes a session**, as with a start from a phone, and now for Codex too. A program that would not start left a
   session behind before, which every phone showed. Where the look saw nothing wrong and the start fails all the same, the session that was made for it is closed.
+  So is one with Claude Code whose start names a model (`monad run --model`), as a mistyped one does.
 - **A model that somebody names at the computer is judged there too**, by all that the look saw. For one without its provider, or that opencode does not have, the refusal says how it is
   named and what lists them, and for one of a provider without a sign-in how to sign in. Only of OpenRouter and GitHub Copilot can there be more than opencode brings along: with these the start says it.
 - The model goes in the `_meta` of ACP's `session/new` (`monad.sh/model`), and the answer names it again. A monadd that is older ignores it, and then the
@@ -333,7 +334,8 @@ sentence of the session's log, or as 400 `model_unavailable` where it is the mod
 
 - **No key goes through monad.** opencode runs at the person's terminal and reads it there. It is in no command line, no environment, no log and no app. A test looks for one in every file
   below monad's folder, and it is only in opencode's own. opencode's prompt comes most of a second after monad's sentence for it. So the terminal shows nothing of what is typed
-  from the start of the command until opencode hides it itself, and a key that is pasted too early does not stand on the screen.
+  from the start of the command until opencode hides it itself, and a key that is pasted too early does not stand on the screen. opencode takes such a key
+  only without the end of its line: with it, its prompt begins empty, and the key has to be pasted again.
 - **The allowance to connect** (`integration.connect`) is there while a person signs in, for that one provider. To say who is signed in and to sign out, opencode needs it too,
   for all six, and has no way out of the computer then. Sessions and looks have none, and no session can make a sign-in.
 - **Nobody has asked the provider whether a key is right**, and the command says so: opencode stores it as it is. The first message shows it.
