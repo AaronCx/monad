@@ -77,6 +77,48 @@ struct CodexExamples: Decodable {
         }
     }
 
+    /// The stand-in for the computer, with what the tests of the app are made of. It has the entry that was recorded, and says the same to each start
+    /// that this app can send. A review is none, and a start in which nothing asks is none.
+    @Test func theStandInSaysWhatMonaddSaid() async throws {
+        let studio = FakeMachine(name: "Studio"), key = SoftwareKey()
+        await studio.set(projects: [Project(id: "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12", name: "App")])
+        await studio.set(areas: [(Area(id: "8c2f4e6a-1b3d-4c5e-9f70-1a2b3c4d5e6f", name: "Area"), [.init("notes")])])
+        let phone = try #require(MachineClient(await studio.device(named: "Pocket", key: key), key: key, transport: studio))
+        let ready = "Codex is ready, with the models and the efforts that it names itself"
+        // In the order of the record, and how Codex stands by then. The computer looks before each start, so the last ones are of what it finds.
+        let finds = [
+            "nobody is signed in": "Codex is not signed in",
+            "monad does not start Codex the way the computer is set up": "Codex is there, and monad does not start it the way the computer is set up",
+        ]
+        await studio.set(backends: try MachineExamplesTests.backends(ready))
+        let starts = try CodexExamples.read().requests.filter { $0.target == "/app/v1/sessions" && $0.body["mode"] != "review" }
+        #expect(starts.count == 15)
+        for example in starts {
+            if let found = finds[example.name] { await studio.look(finds: try MachineExamplesTests.backends(found)) }
+            let message = example.answer["error"]?["message"]?.string ?? ""
+            if example.status == 502 { await studio.set(startFails: message) }
+            let made = try await phone.sessions().sessions.count
+            let start = try JSONDecoder().decode(NewSession.self, from: JSONEncoder().encode(example.body))
+            do throws(MachineFailure) {
+                let session = try await phone.start(start)
+                #expect(example.status == 200, "\(example.name)")
+                #expect([session.backend, session.model, session.effort] == ["backend", "model", "effort"].map { example.answer[$0]?.string }, "\(example.name)")
+            } catch {
+                if case .startedBefore = error {
+                    #expect(example.answer["error"]?["code"] == "prompt_id_reused", "\(example.name)")
+                    continue
+                }
+                #expect(error == .refused(status: example.status, code: example.answer["error"]?["code"]?.string ?? "", message: message), "\(example.name)")
+                // Only of the one that did not start something is left.
+                #expect(try await phone.sessions().sessions.count == made + (example.status == 502 ? 1 : 0), "\(example.name)")
+            }
+        }
+        // The other way around: the list is of before, and somebody has signed in since.
+        #expect(try await phone.machine().backends?.first { $0.id == "codex-acp" }?.state.rawValue == "not_installed")
+        await studio.look(finds: try MachineExamplesTests.backends(ready))
+        #expect(try await phone.start(NewSession(projectId: nil, backend: "codex-acp", prompt: NewPrompt(text: "Go"))).backend == "codex-acp")
+    }
+
     /// The no has another id where it also ends the answer.
     @Test func theCardsCanBeAnswered() throws {
         let cards = try CodexExamples.read().cards.map { try QuestionCard(reading: Self.text($0.card)) }
