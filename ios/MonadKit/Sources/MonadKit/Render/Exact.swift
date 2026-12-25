@@ -72,7 +72,7 @@ public enum Exact {
     public static let roomInAQuestion = 90
 
     /// Not within a character that is written out: the half of one reads as other letters.
-    static func cut(_ text: String, to count: Int) -> String {
+    public static func cut(_ text: String, to count: Int) -> String {
         guard text.count > count else { return text }
         let end = text.index(text.startIndex, offsetBy: count)
         // One can begin with the last two of them.
