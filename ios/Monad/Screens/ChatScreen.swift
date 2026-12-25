@@ -98,19 +98,29 @@ struct ChatScreen: View {
         // to the end as well counts that room twice, and a short conversation is then above the screen, with nothing in sight.
         // While someone reads further up, or in the box of a step, nothing moves under their eyes.
         .defaultScrollAnchor(isFollowing && boxBeingRead == nil ? .bottom : .top, for: .sizeChanges)
-        .onScrollPhaseChange { _, phase in
-            let now = phase == .interacting || phase == .decelerating || phase == .tracking
+        .onScrollPhaseChange { _, phase, context in
+            let now = phase == .interacting || phase == .decelerating || phase == .tracking, below = Self.below(context.geometry)
+            Try.say("phase \(phase) BELOW \(Int(below)) offset \(Int(context.geometry.contentOffset.y))")
+            func fresh() { position = ScrollPosition(idType: Int64.self) }
+            func toTheEnd(_ isAnimated: Bool) {
+                let y = context.geometry.contentOffset.y + below
+                if isAnimated { withAnimation { position.scrollTo(y: y) } } else { position.scrollTo(y: y) }
+            }
             // Where it came to rest counts, also when the last step of it was not measured.
-            Try.say("phase \(phase)")
             if isTouched, !now {
-                (isFollowing, boxBeingRead) = (isNearEnd, nil)
-                Try.say("rests, follows \(isFollowing), by user \(position.isPositionedByUser)")
+                (isFollowing, boxBeingRead) = (below < (Try.way == 9 ? 8 : 80), nil)
+                Try.say("rests, follows \(isFollowing)")
                 if isFollowing {
-                    if Try.way == 1 { position = ScrollPosition(idType: Int64.self) }
-                    if Try.way == 2 { position.isPositionedByUser = false }
-                    if Try.way == 3 { position.scrollTo(edge: .bottom) }
-                    if Try.way == 5 { position = ScrollPosition(idType: Int64.self, edge: .bottom) }
+                    switch Try.way {
+                    case 9: fresh()
+                    case 10: if below >= 1 { toTheEnd(false); Task { fresh() } } else { fresh() }
+                    case 11: if below >= 1 { toTheEnd(true) } else { fresh() }
+                    case 12: if below >= 1 { position.scrollTo(edge: .bottom); Task { fresh() } } else { fresh() }
+                    default: break
+                    }
                 }
+            } else if Try.way == 11, phase == .idle, !isTouched, isFollowing {
+                if below >= 1 { toTheEnd(true) } else { fresh() }
             }
             if isTouched != now { isTouched = now }
         }
