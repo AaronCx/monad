@@ -380,7 +380,8 @@ struct ChatScreen: View {
                 .accessibilityIdentifier("Message")
                 .lineLimit(1...6).foregroundStyle(Look.ink).focused($isWriting)
             if let why = talk.whyNotSend {
-                Text(why).font(.caption).foregroundStyle(Look.quiet)
+                Text(why).font(.caption).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
+                    .scrolls(above: max(60, room * 0.3), on: Look.raised)
             } else if talk.isWorking { Text("New messages join the queue").font(.caption).foregroundStyle(Look.quiet) }
             HStack(spacing: Look.Gap.small) {
                 if !talk.commands.isEmpty {

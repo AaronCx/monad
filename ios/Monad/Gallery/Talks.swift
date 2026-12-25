@@ -36,6 +36,8 @@ enum TalkStep: String, CaseIterable {
     case listed = "81-held-asking-list"
     /// Phones cannot write there any more, and something is written.
     case readOnly = "82-read-only"
+    /// The computer takes a message there only signed for that, which this app does not do.
+    case nothingAsks = "82-nothing-asks"
 
     private static let qwen = "native:studio/qwen3.8-27b", gpt = "native:pc/gpt-oss-120b", sonnet = "native:anthropic/claude-sonnet-5-5"
     private static let studio = FakeMachine.Provider("studio", ["qwen3.8-27b"], address: "here", isHere: true)
@@ -49,7 +51,7 @@ enum TalkStep: String, CaseIterable {
         let folded = shot("", Gallery.folded), large = shot("-large", Gallery.folded, .accessibility3)
         return switch self {
         case .groups: [folded, large, shot("-unfolded", Gallery.unfolded)]
-        case .off, .switched, .refused, .tooLong, .paid, .failed, .asking, .readOnly: [folded, large]
+        case .off, .switched, .refused, .tooLong, .paid, .failed, .asking, .readOnly, .nothingAsks: [folded, large]
         // All of it, with what stands further down.
         case .session: [shot("", Gallery.tall(960)), shot("-large", Gallery.tall(2000), .accessibility3)]
         case .signed: [shot("", Gallery.tall(960))]
@@ -144,6 +146,10 @@ enum TalkStep: String, CaseIterable {
         case .readOnly:
             talk.draft = "And on the large file?"
             await studio.set(isWritable: false, of: session)
+            try await wait { !talk.canSend }
+        case .nothingAsks:
+            talk.draft = "And on the large file?"
+            await studio.set(permissions: .skip, of: session)
             try await wait { !talk.canSend }
         }
     }
