@@ -31,6 +31,8 @@ public struct LineDiff: Hashable, Sendable {
     /// An agent chooses how much of a file it sends, and nothing says where that begins and ends: both can be within a line of
     /// the file, and the line after it can move up. Only on a card, and not where the computer sent whole lines.
     private let isPart: Bool
+    /// The computer says that it is one place of a longer file, with whole lines around it.
+    private let isOnePlace: Bool
     /// A part of a file that goes and has nothing in its place.
     private let isGone: Bool
     /// A part with no text before and after: the file is written with what it already has.
@@ -64,7 +66,7 @@ public struct LineDiff: Hashable, Sendable {
         countsAnew = (isOnePlace || old?.isEmpty == false) && skipped == 0
         let (olds, news) = (Self.lines(old ?? ""), Self.lines(new))
         let isPart = onCard && (isOnePlace || !isWhole && !olds.isEmpty)
-        self.isPart = isPart
+        (self.isPart, self.isOnePlace) = (isPart, isOnePlace)
         isSame = isPart && isOldKnown && olds.isEmpty && news.isEmpty
         isGone = isPart && isOldKnown && news.isEmpty && !isSame
         // A carriage return before a line feed is a character of its line like others: after a backslash it makes two commands
@@ -130,7 +132,8 @@ public struct LineDiff: Hashable, Sendable {
         if isSame { return "No line of this file changes." }
         // With `./old` and its line end for nothing, the line `rm -rf ./old` takes the next one, and that can be `~/work`. And
         // where the first line stays, it can be the end of a comment.
-        let part = isPart ? "This can be a part of longer lines. What is before and after it in the file is not shown." : nil
+        let longer = "This can be a part of longer lines. What is before and after it in the file is not shown."
+        let part = isPart ? isOnePlace ? "A part of the file. What is before and after it is not shown." : longer : nil
         let numbers = countsAnew && !hunks.isEmpty ? "The numbers count from the start of this part, not of the file." : nil
         // The rest of the file stays where only a part of it changes.
         let all = isPart ? "" : " If this file exists, all of it is replaced."
