@@ -133,7 +133,7 @@ struct NewSessionScreen: View {
             } else if let one = offer.harnesses.first(where: { $0.id == new.explained }) {
                 why(one.name, reasons(one))
             } else {
-                QuietLine(text: ModelWords.whatAHarnessIs)
+                QuietLine(text: new.harness == nil ? ModelWords.chooseAHarness : ModelWords.whatAHarnessIs)
             }
         }
     }

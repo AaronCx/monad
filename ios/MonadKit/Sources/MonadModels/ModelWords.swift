@@ -5,6 +5,8 @@ public enum ModelWords {
     public static let harness = "Harness"
     /// For those who do not know the word.
     public static let whatAHarnessIs = "The program that runs the session."
+    /// The app chose none.
+    public static let chooseAHarness = "\(whatAHarnessIs) Choose one."
     public static let model = "Model"
     public static let effort = "Effort"
     /// The vendor's own, for which none is sent at a start.
