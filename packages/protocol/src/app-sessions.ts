@@ -89,8 +89,8 @@ export const SessionSummarySchema = z.strictObject({
   context: ContextUseSchema.nullable(),
   createdAt: z.string(),
   /**
-   * The last activity: an event, or a change of status or mode. A title, a pin or an archive is none, nor is a piece of what a running
-   * command prints: `lastSeq` moves with it and this does not.
+   * The last activity: an event, or a change of status or mode. A title, a pin or an archive is none, nor is an event that says only
+   * that a command still runs, with a piece of what it prints or how long it has run: `lastSeq` moves with it and this does not.
    */
   lastActiveAt: z.string(),
   pinned: z.boolean(),

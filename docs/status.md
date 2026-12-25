@@ -75,7 +75,8 @@ optional on the wire: absent means "not known". Records 0014 (cards, events, the
 - **A card says that a no ends the answer** (`noEndsAnswer`, for Codex's changes and all of opencode's), **and that an entry of its changes is one place of a file** (`part`). Only what
   monad itself knows sets either.
 - **An `error` event that tells of no failure has `notice`**: a no that ended an answer, a command that still runs, a change that monad refused, and five more kinds.
-- **A piece of a command's output is no activity.** A command that prints for an hour does not keep its session on top of the list.
+- **That a command still runs is no activity**: neither a piece of its output, which Codex sends, nor how long it has run, which Claude Code says every 30 seconds. A command that runs for an hour does not keep its
+  session on top of the list.
 - **`Write a message to go on` is left out where a note goes out by itself.**
 - **`codex-examples.json`** has a second question about one command, two places in one file, and the end of an answer after a no, with a note and without. `machine-examples.json` has the two fields in
   each entry that a session can name.

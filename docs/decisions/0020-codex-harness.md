@@ -80,7 +80,7 @@ piece a second, fewer the longer it runs, and at most the first 15,000 character
 the end. It has `_meta["monad.sh/printed"]: "note"`, because the command did not print it.
 
 - **A piece is no activity.** It moves neither `updated_at` nor the place of the session in the list. A command that prints for an hour would
-  have kept its session on top for as long.
+  have kept its session on top for as long. The same holds for how long a call has run, which Claude Code's adapter says every 30 seconds.
 - **Nothing is in the log twice.** The update that ends the command has beside it only what the pieces do not have, and how many they are. The
   store puts the text together for whoever reads that update or hears of it, as its content, where every client looks. So one that knows
   nothing of pieces shows what it always did: all of it with the end, at most 30,000 characters.

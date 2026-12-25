@@ -67,14 +67,19 @@ test("an update is a piece or something else", () => {
   expect(pieceOf(store.append(id, "error", { message: "no" }))).toBeUndefined();
 });
 
-test("a piece is no activity of its session, and the update that ends the command is", () => {
+test("that a command still runs is no activity of its session, and the update that ends it is", () => {
   const { store, id, end } = setup();
   const [long, later] = ["2026-01-01T00:00:00.000Z", "2026-01-02T00:00:00.000Z"];
   const made = (updatedAt: string) => store.create({ ...(store.get(id) as SessionRecord), id: Bun.randomUUIDv7(), updatedAt }).id;
   const [still, last] = [made(long), made(later)];
   const order = () => store.listSessions({ archived: false, limit: 9 }).map((each) => each.id).filter((each) => each === still || each === last);
-  for (const isNote of [false, true]) {
-    const { seq } = store.append(still, "update", printedPiece("s", "one", "1\n", isNote));
+  // As Claude Code's adapter says it of any call, every 30 seconds.
+  const ran = (seconds: number, more: object = {}) => ({
+    sessionId: "s",
+    update: { toolCallId: "one", ...more, _meta: { claudeCode: { toolName: "Bash", toolResponse: { elapsedTimeSeconds: seconds } } }, sessionUpdate: "tool_call_update" },
+  });
+  for (const runs of [printedPiece("s", "one", "1\n"), printedPiece("s", "one", "1\n", true), ran(60)]) {
+    const { seq } = store.append(still, "update", runs);
     // It is in the log all the same, and a list that somebody reads page by page has the session where it was.
     expect(store.listing(still)).toMatchObject({ updatedAt: long, summary: { seq } });
     expect(order()).toEqual([last, still]);
@@ -83,6 +88,10 @@ test("a piece is no activity of its session, and the update that ends the comman
   store.append(still, "update", end("one", { pieces: 1, after: "" }));
   expect(store.listing(still)?.updatedAt).not.toBe(long);
   expect(order()).toEqual([still, last]);
+  // The first time that the adapter says it, it also says that the call runs now.
+  const begins = made(long);
+  store.append(begins, "update", ran(30, { status: "in_progress" }));
+  expect(store.listing(begins)?.updatedAt).not.toBe(long);
 });
 
 test("what no monad wrote stays as it is", () => {
