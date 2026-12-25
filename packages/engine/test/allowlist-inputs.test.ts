@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { normalizeFileName } from "../src/containment.ts";
@@ -10,6 +9,9 @@ import {
   isExecAllowlistInput,
 } from "../src/policy.ts";
 import { FakeFs } from "./fixtures/fake-fs.ts";
+import { temporaryFolders } from "../../backends/test/fixtures/temporary-folders.ts";
+
+const temporary = temporaryFolders();
 
 /**
  * The "allowlist inputs edited" rule (decision record 0009) compares file
@@ -39,7 +41,7 @@ function grantedEdit(path: string) {
 
 describe("allowlist input names are normalized", () => {
   test("reproduction 1(c): Package.json counts, as the same file on a case-insensitive filesystem", () => {
-    const dir = mkdtempSync(join(tmpdir(), "monad-input-case-"));
+    const dir = temporary("monad-input-case-");
     writeFileSync(join(dir, "package.json"), "{}");
     // At 085e590 both answered false, while on this Mac (and on Windows)
     // Package.json opens package.json.
@@ -75,7 +77,7 @@ describe("allowlist input names are normalized", () => {
   test("names that are not inputs stay out", () => {
     // Absolute, since verify pass V2-2 counts every relative location
     // whatever its name (its target is unknown); these were relative.
-    const dir = mkdtempSync(join(tmpdir(), "monad-input-names-"));
+    const dir = temporary("monad-input-names-");
     for (const name of [
       "src/package.json.ts",
       "README.md",

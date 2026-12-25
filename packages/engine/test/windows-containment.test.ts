@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   PermissionOption,
@@ -19,6 +18,9 @@ import {
 import { SessionManager } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
 import { FakeFs } from "./fixtures/fake-fs.ts";
+import { temporaryFolders } from "../../backends/test/fixtures/temporary-folders.ts";
+
+const temporary = temporaryFolders();
 
 /**
  * The windows scout's test list (section 12, "Containment" and "Exec
@@ -250,7 +252,7 @@ describe("scout section 12, exec allowlist, through the mode-aware policy", () =
 
 describe("default trust on win32 for a directory spelled another way", () => {
   function managerOn(fs: FakeFs, monadHome: string) {
-    const dir = mkdtempSync(join(tmpdir(), "monad-win-trust-"));
+    const dir = temporary("monad-win-trust-");
     const store = new SessionStore({ dbPath: join(dir, "monad.db") });
     const manager = new SessionManager({
       store,
@@ -396,7 +398,7 @@ function realLayout(): RealLayout | undefined {
   if (!WIN32) {
     return undefined;
   }
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-win-real-")));
+  const root = realpathSync.native(temporary("monad-win-real-"));
   const wt = join(root, "worktree with a long name");
   const outside = join(root, "outside with a long name");
   mkdirSync(join(wt, "src"), { recursive: true });

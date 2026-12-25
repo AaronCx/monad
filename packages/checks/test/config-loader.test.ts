@@ -1,7 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   describeDroppedConfigFields,
@@ -13,9 +12,12 @@ import {
   UNTRUSTED_CONFIG_FIELDS,
 } from "../src/index";
 import { isMissingPathError } from "../src/config/loader";
+import { temporaryFolders } from "../../backends/test/fixtures/temporary-folders.ts";
+
+const temporary = temporaryFolders();
 
 function tmpRepo(): string {
-  return mkdtempSync(join(tmpdir(), "monad-config-"));
+  return temporary("monad-config-");
 }
 
 describe("loadConfig", () => {
@@ -138,7 +140,7 @@ describe("loadConfig", () => {
 });
 
 function gitRepo(): { dir: string; git: (...args: string[]) => string } {
-  const dir = mkdtempSync(join(tmpdir(), "monad-config-ref-"));
+  const dir = temporary("monad-config-ref-");
   const run = (...args: string[]): string =>
     execFileSync("git", args, {
       cwd: dir,

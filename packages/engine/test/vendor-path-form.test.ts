@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { type ContainmentHost, vendorOpensAsWritten } from "../src/containment.ts";
 import { decideFixPermission } from "../src/policy.ts";
 import { FakeFs } from "./fixtures/fake-fs.ts";
+import { temporaryFolders } from "../../backends/test/fixtures/temporary-folders.ts";
+
+const temporary = temporaryFolders();
 
 /**
  * Verify pass V2-1: the fix policy judged an edit location as the operating
@@ -53,7 +55,7 @@ function verdictOf(worktree: string, host: ContainmentHost | undefined, ...paths
 }
 
 describe("reproduction V2-1 on this machine's filesystem", () => {
-  const worktree = realpathSync(mkdtempSync(join(tmpdir(), "monad-vendor-form-")));
+  const worktree = realpathSync(temporary("monad-vendor-form-"));
   mkdirSync(join(worktree, "src"));
   writeFileSync(join(worktree, "package.json"), "{}");
 
