@@ -119,8 +119,9 @@ public struct TranscriptBuilder: Sendable {
             }
         case .error:
             // monadd writes no other end of a turn that failed, and some errors are only said on the way. When a turn goes on
-            // after one, its calls say so themselves, and an answer that still comes counts.
-            if event.payload["reportedModeId"] == nil { endTurn() }
+            // after one, its calls say so themselves, and an answer that still comes counts. What only tells of something never is that end.
+            let isNotice = event.payload["notice"] == true
+            if event.payload["reportedModeId"] == nil, !isNotice { endTurn() }
             if let refused = OptionRefused(payload: event.payload) {
                 // Of a message that went out twice this is the newest one: a refusal comes in the turn that its message began.
                 mark(live.values.filter { $0.promptId == refused.promptId }.max { $0.position < $1.position } ?? findPrompt(refused.promptId), event)
@@ -128,7 +129,10 @@ public struct TranscriptBuilder: Sendable {
                 if let newest { live[newest]?.becomes = event.becomes }
             } else {
                 begin(.failure(message: event.payload["message"]?.string ?? ""), event)
-                if let newest { live[newest]?.held = MessageHeld(payload: event.payload) }
+                if let newest {
+                    live[newest]?.held = MessageHeld(payload: event.payload)
+                    live[newest]?.isNotice = isNotice ? true : nil
+                }
                 keepBack(event, promptAt)
             }
         case .optionsChanged:
