@@ -54,7 +54,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var state: State
         /// Nil from a computer without harness-v1, like the two below.
         public var harness: Harness?
-        /// Why it is not ready and what to do, in the computer's words. They are plain text for `Exact.shown`, with nothing to tap.
+        /// Why it is not ready and what to do, in the computer's words, or what else is to be known of the models of a ready one. They are plain text for
+        /// `Exact.shown`, with nothing to tap.
         public var hint: String?
         /// Of the harness. Nil where the computer does not know which one it would start.
         public var version: String?

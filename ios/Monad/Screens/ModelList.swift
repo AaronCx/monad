@@ -87,7 +87,7 @@ struct ModelList<Under: View>: View {
 
     private func row(_ item: ModelItem, under title: String?) -> some View {
         let part = ModelPart.model(item.id), isOn = item.id == marked, canBeChosen = canChoose && item.isReady
-        let name = Exact.shown(item.name), note = item.note.map(Exact.shown)
+        let name = Exact.shown(item.name), note = item.noteInRow.map(Exact.shown)
         return Button { if item.isReady { choose(item) } else { lookAgain() } } label: {
             HStack(alignment: .firstTextBaseline, spacing: Look.Gap.medium) {
                 VStack(alignment: .leading, spacing: 2) {

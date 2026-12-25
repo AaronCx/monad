@@ -184,6 +184,8 @@ struct NewSessionScreen: View {
             }
             if new.isUnchecked { QuietLine(text: ModelWords.unchecked(computer)) }
             if let notice = new.instructionsNotice { QuietLine(text: notice) }
+            // They can end with a command, to be typed at the computer.
+            ForEach(new.hintsOnSheet, id: \.self) { QuietLine(text: $0).textSelection(.enabled) }
             if let all = new.allModels { ChoiceRow(name: all, symbol: "list.bullet", opens: true) { new.trail = [.models] }.card() }
         }
     }
