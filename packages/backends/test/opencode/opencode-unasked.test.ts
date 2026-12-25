@@ -16,6 +16,15 @@ import { everyFile, NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, P
 
 const LIMIT = 60_000;
 
+const isRunning = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const NOT_RUN = "monad did not run this: nobody was asked about it.";
 const END = " So monad refused it, and that ended opencode's answer. Write a message to go on.";
 
@@ -283,12 +292,24 @@ describe.skipIf(NOT_HERE)("what a yes is for", () => {
 
   test("one that the gate cannot end when its time is up ends with opencode, whose next start has the conversation", async () => {
     // It stops the gate, which would end it before opencode's own limit comes.
-    const { output, told, ended } = await chat.turn([shell("trap '' TERM; kill -STOP $PPID; (sleep 6; echo x > stubborn) & wait; sleep 5", { timeout: 4_000 })], "yes", "the stubborn one");
+    const { output, told, ended } = await chat.turn(
+      [shell("trap '' TERM; echo $$ > stubborn; kill -STOP $PPID; while :; do sleep 1; done", { timeout: 4_000 })],
+      "yes",
+      "the stubborn one",
+    );
     expect(output).toContain("moved to the background");
     expect({ told, ended }).toEqual({ told: ["A command of opencode's took longer than its limit, and monad ended it and opencode. Your next message starts opencode again."], ended: "end_turn" });
     const before = bench.model.requests.length;
-    await Bun.sleep(5_000);
-    expect([bench.read("work/repo/stubborn"), bench.model.requests.length]).toEqual([undefined, before]);
+    // opencode waits three seconds for such a command as it ends, and then monad ends that too.
+    const pid = Number(bench.read("work/repo/stubborn"));
+    expect(pid).toBeGreaterThan(1);
+    await within("the end of the command", (async () => {
+      while (isRunning(pid)) {
+        await Bun.sleep(20);
+      }
+    })());
+    await Bun.sleep(500);
+    expect(bench.model.requests.length).toBe(before);
     expect((await chat.turn(["hello"])).requests[0]?.text).toContain("the stubborn one");
   }, LIMIT);
 
