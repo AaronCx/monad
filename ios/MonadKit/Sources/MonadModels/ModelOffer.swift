@@ -15,6 +15,8 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
     public var provider: MachineInfo.Provider?
     /// Only the chat that ran on it can go back to it.
     public var isOwn = false
+    /// Who gets the chat depends on the model alone, and `note` says it. The app marks no such model by itself.
+    public var saysWhoGetsIt = false
     /// A built-in provider can also send messages to a remote endpoint.
     public var isNative: Bool { Self.isNative(backend) }
     static func isNative(_ backend: String) -> Bool { backend.hasPrefix("native:") }
@@ -39,8 +41,16 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
                     backend: entry.id, choice: nil, name: entry.name, note: isReady ? ModelWords.ownModel : nil, isReady: isReady, isUnchecked: isUnchecked)
             ]
         }
-        return choices.map { ModelItem($0, on: entry.id, provider: entry.provider, isReady: isReady, isUnchecked: isUnchecked) }
+        let saysWhoGetsIt = MachineInfo.Backend.modelDecides(entry.id, choices)
+        return choices.map {
+            var item = ModelItem($0, on: entry.id, provider: entry.provider, isReady: isReady, isUnchecked: isUnchecked)
+            item.saysWhoGetsIt = saysWhoGetsIt
+            return item
+        }
     }
+
+    /// Whether the same stands below its name, by its bytes: Swift takes two spellings of an accent for the same.
+    func isSaid(as other: ModelItem) -> Bool { (note ?? "").utf8.elementsEqual((other.note ?? "").utf8) }
 }
 
 extension ModelItem {
@@ -192,10 +202,10 @@ public struct ModelOffer: Equatable, Sendable {
     /// A model that was chosen from an earlier answer, as this one has it. Nil where nothing can be started on it now.
     func find(_ model: ModelItem) -> ModelItem? {
         let items = harnesses.flatMap(\.items)
-        if let same = items.first(where: { $0.id == model.id }) { return same }
+        if let same = items.first(where: { $0.id.isSameId(model.id) }) { return same }
         // Its harness named no model then and names some now, as from the first session. It has its own all the same.
         guard model.choice == nil, var own = items.first(where: { $0.backend == model.backend }) else { return nil }
-        (own.choice, own.name, own.note) = (nil, model.name, ModelWords.ownModelOfSeveral)
+        (own.choice, own.name, own.note, own.saysWhoGetsIt) = (nil, model.name, ModelWords.ownModelOfSeveral, false)
         return own
     }
 

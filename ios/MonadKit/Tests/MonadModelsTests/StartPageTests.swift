@@ -11,6 +11,9 @@ extension NewSessionModel {
         saw(.whole, of: page.id)
         try await eventually("it was read") { self.page?.canSign == true }
     }
+
+    /// All of the sentence above the button was on screen.
+    fileprivate func seeLine() { if let modelLine { saw(.whole, ofLine: modelLine) } }
 }
 
 extension Reading {
@@ -406,6 +409,197 @@ private actor Known: Transport {
         }
         #expect(await new.start() == nil)
         #expect(new.page == nil && new.problem == nil && new.modelNotice != nil && !new.canStart && stage.read.reasons.count == 1)
+        await stage.app.end()
+    }
+
+    // MARK: Where the model says it
+
+    private static let sol = "GPT-6.2 Sol (ChatGPT)"
+    nonisolated private static func list(_ sentence: String? = Entry.plan) -> [JSONValue] { [Entry.claude(), Entry.opencode("ready", [Entry.opus, Entry.gpt(sentence)])] }
+
+    /// A sheet on which the person took a model of opencode under this sentence.
+    private func taken(_ sentence: String? = Entry.plan, isSeen: Bool = true) async throws -> (stage: FolderStage, new: NewSessionModel) {
+        let stage = try await Stage()
+        await stage.host.set(backends: Self.list(sentence))
+        await stage.machine.refresh()
+        let new = await stage.sheet()
+        new.choose(harness: "opencode")
+        new.model = new.models.first { $0.name == Self.sol }
+        #expect(new.model != nil && new.canStart)
+        if isSeen { new.seeLine() }
+        return (stage, new)
+    }
+
+    /// It is the one of the tap that counts. The new one is read on the page, or taken by a tap on the row that has it.
+    @Test(arguments: [(Entry.plan, Entry.byUse), ("Caf\u{E9} gets it.", "Cafe\u{301} gets it."), (nil, Entry.byUse), (Entry.plan, nil)] as [(String?, String?)])
+    func theSentenceChangesWhileTheSheetIsOpen(before: String?, after: String?) async throws {
+        func line(_ sentence: String?) -> String { sentence.map(Exact.shown) ?? "Studio does not say who gets this chat." }
+        let (stage, new) = try await taken(before)
+        #expect(!new.needsPage && new.changeNotice == nil && new.modelLine == line(before) && new.runsOn == nil && new.whoGetsIt == nil)
+        await stage.host.set(backends: Self.list(after))
+        await stage.machine.refresh()
+        #expect(new.changeNotice == Self.changed && new.modelLine == line(after) && new.problem == nil && new.modelNotice == nil && new.canStart)
+        // That it was on screen is not enough, or whoever looks away for a moment would not know of it.
+        new.seeLine()
+        #expect(new.needsPage)
+        #expect(await new.start() == nil)
+        #expect(new.page?.title == Self.sol && new.page?.sentence == line(after) && new.page?.canSign == false)
+        new.notNow()
+        #expect(new.needsPage)
+        await stage.host.set(backends: Self.list(before))
+        await stage.machine.refresh()
+        new.seeLine()
+        #expect(!new.needsPage && new.changeNotice == nil && new.modelLine == line(before))
+        await stage.host.set(backends: Self.list(after))
+        await stage.machine.refresh()
+        new.model = new.models.first { $0.name == Self.sol }
+        new.seeLine()
+        #expect(!new.needsPage && new.changeNotice == nil && new.modelLine == line(after))
+        #expect(await stage.asked("POST /challenge") == 0)
+        #expect(await new.start() != nil && new.page == nil)
+        #expect(stage.read.reasons.count == 1)
+        await stage.app.end()
+    }
+
+    /// The person read one, and right before the finger the computer says another one.
+    @Test(arguments: [false, true]) func theSentenceIsReadOnceMoreBeforeTheFinger(isOnPage: Bool) async throws {
+        let (stage, new) = try await taken(isSeen: !isOnPage)
+        if isOnPage {
+            new.next()
+            try await new.readPage()
+        }
+        let before = new.page?.id
+        await stage.host.set(backends: Self.list(Entry.byUse))
+        #expect(await new.start() == nil)
+        let page = try #require(new.page)
+        #expect(page.id != before && page.note == Self.changed && page.sentence == Entry.byUse && page.title == Self.sol && !page.canSign && !page.isBusy)
+        #expect(await stage.asked("POST /challenge") == 0 && !new.isBusy)
+        #expect(await new.start() == nil)
+        try await new.readPage()
+        await stage.host.refuse("POST /sessions", 502, "start_failed")
+        #expect(await new.start() == nil)
+        // That tap was one under the new sentence, so nothing is left to be read once more.
+        #expect(new.page == nil && new.changeNotice == nil && new.modelLine == Entry.byUse && stage.read.reasons.count == 1)
+        await stage.app.end()
+    }
+
+    /// Why nothing starts stands on the sheet then.
+    @Test(arguments: [false, true], [[Entry.claude(), Entry.opencode("ready", [Entry.opus])], [Entry.claude(), Entry.opencodeIsOff]])
+    func theModelOfOpencodeIsGoneByThen(isOnPage: Bool, backends: [JSONValue]) async throws {
+        let (stage, new) = try await taken(isSeen: !isOnPage)
+        if isOnPage {
+            new.next()
+            try await new.readPage()
+        }
+        await stage.host.set(backends: backends)
+        #expect(await new.start() == nil)
+        #expect(new.page == nil && !new.canStart && new.modelNotice != nil && new.model?.name == Self.sol && new.modelLine == nil && !new.isBusy)
+        #expect(await stage.asked("POST /challenge") == 0)
+        await stage.app.end()
+    }
+
+    @Test(arguments: [false, true]) func noAnswerSignsNothingThereEither(isOnPage: Bool) async throws {
+        let (stage, new) = try await taken(isSeen: !isOnPage)
+        if isOnPage {
+            new.next()
+            try await new.readPage()
+        }
+        await stage.line.before("GET machine", times: .max) { throw URLError(.cannotConnectToHost) }
+        #expect(await new.start() == nil)
+        #expect((isOnPage ? new.page?.note : new.problem)?.isEmpty == false && (new.page != nil) == isOnPage && !new.isBusy)
+        #expect(await stage.asked("POST /challenge") == 0)
+        await stage.line.forget()
+        if isOnPage { try await new.readPage() }
+        #expect(await new.start() != nil)
+        #expect(stage.read.reasons.count == 1)
+        await stage.app.end()
+    }
+
+    /// The company stands in the name of the model, as the computer wrote it.
+    @Test func theFingerHearsTheModel() async throws {
+        let (stage, new) = try await taken()
+        #expect(await new.start() != nil)
+        #expect(stage.read.reasons == ["Start a session in \u{201C}monad\u{201D} on Studio, with GPT-6.2 Sol (ChatGPT)"])
+        let start = try #require(try await stage.starts.first)
+        #expect(start.backend == "opencode-acp" && start.model == "openai/gpt-6.2-sol" && start.effort == nil && start.shown?.provider == nil)
+        await stage.app.end()
+    }
+
+    /// Folded, or with large letters, there is not always room for all of it above the button.
+    @Test func whatIsNotWholeOnScreenHasAPage() async throws {
+        let (stage, new) = try await taken(isSeen: false)
+        #expect(new.needsPage && new.changeNotice == nil && new.canStart)
+        var half = Reading()
+        half.saw(from: 50, to: 100, of: 100)
+        new.saw(half, ofLine: Entry.plan)
+        #expect(new.needsPage)
+        // Of the one that stood there before.
+        new.saw(.whole, ofLine: Entry.byUse)
+        #expect(new.needsPage)
+        #expect(await new.start() == nil)
+        let page = try #require(new.page)
+        #expect(page.note == nil && page.sentence == Entry.plan && !page.canSign)
+        new.saw(half, of: page.id)
+        #expect(await new.start() == nil)
+        #expect(await stage.asked("POST /challenge") == 0)
+        new.notNow()
+        new.seeLine()
+        #expect(!new.needsPage)
+        // The keyboard came up again.
+        new.saw(half, ofLine: Entry.plan)
+        #expect(new.needsPage)
+        new.next()
+        try await new.readPage()
+        #expect(await new.start() != nil)
+        #expect(stage.read.reasons.count == 1)
+        await stage.app.end()
+    }
+
+    /// Swift takes the two ids for the same, and the sentence of one says nothing of the other.
+    @Test(arguments: [("x/caf\u{E9}", Entry.plan), ("x/cafe\u{301}", Entry.byUse)]) func twoSpellingsOfOneModelHaveTheirOwnSentences(id: String, sentence: String) async throws {
+        let stage = try await Stage()
+        let models = [("x/caf\u{E9}", Entry.plan), ("x/cafe\u{301}", Entry.byUse)].map { Entry.model($0.0, "Coffee", description: .string($0.1)) }
+        await stage.host.set(backends: [Entry.claude(), Entry.opencode("ready", models)])
+        await stage.machine.refresh()
+        let new = await stage.sheet()
+        new.choose(harness: "opencode")
+        new.model = new.models.first { $0.choice?.id.utf8.elementsEqual(id.utf8) == true }
+        #expect(new.modelLine == sentence && new.changeNotice == nil)
+        await stage.app.end()
+    }
+
+    /// Something lay over the sentence, or another one came, before the question of Face ID or Touch ID.
+    @Test(arguments: [false, true], [false, true]) func itIsLookedAtOnceMoreBeforeTheFinger(isOnPage: Bool, isOther: Bool) async throws {
+        let (stage, new) = try await taken(isSeen: !isOnPage)
+        if isOnPage {
+            new.next()
+            try await new.readPage()
+        }
+        let page = new.page?.id
+        await stage.line.after("POST challenge") { [host = stage.host, machine = stage.machine] in
+            if isOther {
+                await host.set(backends: Self.list(Entry.byUse))
+                await machine.refresh()
+            } else if let page {
+                await new.saw(Reading(), of: page)
+            } else {
+                await new.saw(Reading(), ofLine: Entry.plan)
+            }
+        }
+        #expect(await new.start() == nil)
+        #expect(stage.read.reasons.isEmpty && (isOnPage ? new.page?.note : new.problem)?.hasPrefix("Not confirmed") == true && new.needsPage)
+        #expect(await stage.asked("POST /sessions") == 0)
+        await stage.app.end()
+    }
+
+    /// Never a second question without another tap there either.
+    @Test func theNumberWasTooOldForAModelOfOpencode() async throws {
+        let (stage, new) = try await taken()
+        await stage.host.refuse("POST /sessions", 401, "nonce_refused")
+        #expect(await new.start() == nil)
+        #expect(stage.read.reasons.count == 1 && new.problem == Self.tooLate && !new.needsPage)
+        #expect(await new.start() != nil)
+        #expect(stage.read.reasons.count == 2)
         await stage.app.end()
     }
 

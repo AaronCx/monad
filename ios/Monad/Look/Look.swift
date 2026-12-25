@@ -361,6 +361,11 @@ struct Fade: View {
     }
 }
 
+extension EnvironmentValues {
+    /// This scrolls, and is pale below the upper edge.
+    @Entry var fadesAbove = false
+}
+
 extension View {
     /// Scrolls where it is higher than this, as some sentences are with very large letters. `isEndFirst`: it begins at its end, for the most important
     /// words are there. `ground`: what it stands on.
@@ -368,7 +373,7 @@ extension View {
         Capped(height: height) {
             ViewThatFits(in: .vertical) {
                 self
-                ScrollView { self.padding(isEndFirst ? .top : .bottom, Look.fade) }
+                ScrollView { self.padding(isEndFirst ? .top : .bottom, Look.fade).environment(\.fadesAbove, isEndFirst) }
                     .defaultScrollAnchor(isEndFirst ? .bottom : nil).scrollIndicatorsFlash(onAppear: true)
                     .overlay(alignment: isEndFirst ? .top : .bottom) { Fade(color: ground).scaleEffect(y: isEndFirst ? -1 : 1) }
             }
