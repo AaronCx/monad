@@ -281,6 +281,22 @@ import Testing
         await app.end()
     }
 
+    /// With words the no ends the answer too, and they are the next message by themselves. So nobody is told to write one.
+    @Test @MainActor func theWordsOfANoGoOutByThemselvesInAChat() async throws {
+        let host = FakeMachine(name: "Studio") { $0 == "Go" ? [.ask(title: "x", kind: "execute", command: "touch never.txt"), .say("Never said")] : [.say("Moved")] }
+        let session = await host.tell("a", backend: "opencode-acp", model: "anthropic/claude-opus-5-6")
+        let app = try await app(with: host)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        await host.work(on: "Go", in: session)
+        try await eventually("the question") { talk.questions.first != nil }
+        await talk.deny(try #require(talk.questions.first), sending: "Use mv")
+        try await eventually("the answer to the words") { talk.items.contains { if case .agent("Moved", _) = $0.row.content { true } else { false } } }
+        #expect(talk.items.compactMap { talk.note(on: $0.row)?.said }.first == "A no ends opencode's answer.")
+        await talk.close()
+        await app.end()
+    }
+
     // MARK: An error in the words of a server
 
     private static func rows(_ contents: [TranscriptRow.Content]) -> [TranscriptRow] {
