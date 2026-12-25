@@ -77,6 +77,8 @@ public final class NewSessionModel: OffersModels {
                 picked = nil
                 if model.saysWhoGetsIt, let harness { taken[harness] = model }
             }
+            // Whoever comes back from an agent without it is asked again.
+            if !offersFix { wantsFix = false }
             guard model?.id != oldValue?.id else { return }
             // It says who gets a chat on the other one.
             page = nil
@@ -120,9 +122,17 @@ public final class NewSessionModel: OffersModels {
     /// The computer has answered twice since the sheet asked it first, so it has looked meanwhile.
     @ObservationIgnored private var isSeen = false
     /// It changes files by itself, always in a copy. Only for a registered folder, like the next one: elsewhere neither counts.
-    public var isFix = false {
-        didSet { if isFix != oldValue { forget(.agent, .command, .start) } }
+    public var isFix: Bool {
+        get { wantsFix && offersFix }
+        set {
+            guard newValue != wantsFix else { return }
+            wantsFix = newValue
+            forget(.agent, .command, .start)
+        }
     }
+    private var wantsFix = false
+    /// Not where the computer says that the agent, or the model, takes none. Where it does not say it, it refuses the start.
+    public var offersFix: Bool { agent?.modes?.contains("fix") != false }
     public var inItsOwnCopy = true {
         didSet { if inItsOwnCopy != oldValue { forget(.start) } }
     }
@@ -480,6 +490,11 @@ public final class NewSessionModel: OffersModels {
 
     /// As the computer has it now. By that the sheet says who gets the chat, and the same goes out with the start.
     private var entry: MachineInfo.Backend? { model.flatMap { model in machine?.info?.backends?.entry(model.backend) } }
+    /// The same, or that of the tapped harness while none of its models is chosen.
+    private var agent: MachineInfo.Backend? {
+        guard let picked, let info = machine?.info else { return entry }
+        return info.backends?.first { info.harness(of: $0.id)?.id == picked }
+    }
 
     /// Whether the button of the sheet leads to the page, and only the one there starts. Where the model says who gets the chat, the sheet says it
     /// itself: right above that button, if there is room for all of it, and if it is what stood at the tap on the model.
@@ -665,7 +680,7 @@ public final class NewSessionModel: OffersModels {
             default: nil
             }
         // What stands on the sheet was not so any more.
-        if about == .choice || code == "start_failed" { isDue = true }
+        if about == .choice || ["start_failed", "mode_refused"].contains(code) { isDue = true }
         if ["project_unavailable", "folder_changed"].contains(code), place?.id == named.place.id {
             about = .place
             // A chat gets a new folder at each start, so this one says nothing against the next.
