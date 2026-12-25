@@ -379,7 +379,9 @@ says how many lines are not shown, what can happen to the last line break, and w
 When it is not known for a part of a file, the change can only be denied.
 
 **After a no** the agent goes on, or its answer ends, as with Codex and opencode. The conversation then has what
-the computer says of that, as a quiet row: nothing failed.
+the computer says of that, as a quiet row: nothing failed. So stands whatever else the computer only tells, such as
+that a command still runs after the answer. An older one does not say which of its rows are no failure, so there only
+the one after a no is quiet.
 
 Until this has been tried on a real iPhone, answer permission questions at the computer.
 

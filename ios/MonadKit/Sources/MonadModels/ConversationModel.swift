@@ -457,11 +457,11 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     /// What the app says of a row that is no message and no step. Nil for any other.
     public func note(on row: TranscriptRow) -> RowNote? {
-        if let held = row.held { return RowNote(words: ModelWords.messageHeld, said: held.message) }
         var note = RowNote(row.content, info: machine.info, mine: deviceId, hasReason: canChangeProvider || modelDecides)
-        if RowNote.isNoFault(row, in: window.rows) {
-            note?.isNoFault = true
-            note?.words = ModelWords.computerSays
+        let isNoFault = RowNote.isNoFault(row, in: window.rows)
+        if row.held != nil || isNoFault {
+            note?.words = row.held == nil ? ModelWords.computerSays : ModelWords.messageHeld
+            note?.isNoFault = isNoFault
             return note
         }
         guard canChangeProvider, case .failure = row.content else { return note }
