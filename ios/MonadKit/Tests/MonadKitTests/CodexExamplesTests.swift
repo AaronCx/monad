@@ -122,9 +122,10 @@ struct CodexExamples: Decodable {
     /// The no has another id where it also ends the answer.
     @Test func theCardsCanBeAnswered() throws {
         let cards = try CodexExamples.read().cards.map { try QuestionCard(reading: Self.text($0.card)) }
-        #expect(cards.map(\.heading) == ["Run this command?", "Change these 2 files?", "Allow this?"])
-        #expect(cards.map(\.whyNotWhole) == [nil, nil, nil] && cards.map(\.allowOnce?.id) == ["allow_once", "allow_once", "allow_once"])
-        #expect(cards.map(\.reject?.id) == ["decline", "cancel", "cancel"])
+        // The third is of two places in one file.
+        #expect(cards.map(\.heading) == ["Run this command?", "Change these 2 files?", "Change this file?", "Allow this?"])
+        #expect(cards.map(\.whyNotWhole) == [nil, nil, nil, nil] && cards.map(\.allowOnce?.id) == ["allow_once", "allow_once", "allow_once", "allow_once"])
+        #expect(cards.map(\.reject?.id) == ["decline", "cancel", "cancel", "cancel"] && cards.map(\.endsWithNo) == [false, true, true, true])
     }
 
     private static func no(_ choices: String) throws -> String? {
@@ -135,9 +136,9 @@ struct CodexExamples: Decodable {
     /// The buttons say "Allow once" and "Deny" whatever the agent calls them. A no can be more than that, as where it ends the answer.
     @Test func theNamesOfTheAnswers() throws {
         let cards = try CodexExamples.read().cards.map { try QuestionCard(reading: Self.text($0.card)) }
-        #expect(cards.map(\.otherNameOfYes) == ["Yes, proceed", "Yes, proceed", "Yes, proceed"])
+        #expect(cards.map(\.otherNameOfYes) == ["Yes, proceed", "Yes, proceed", "Yes, proceed", "Yes, proceed"])
         let other = "No, and tell Codex what to do differently"
-        #expect(cards.map(\.otherNameOfNo) == ["No, continue without running it", other, other])
+        #expect(cards.map(\.otherNameOfNo) == ["No, continue without running it", other, other, other])
         // opencode says "Allow once" and "Reject" on each of its cards, and that is no more than the buttons say.
         let short = try CodexExamples.read("opencode").cards.map { try QuestionCard(reading: Self.text($0.card)) }
         #expect(short.count == 6 && short.allSatisfy { $0.reject?.id == "reject" && $0.otherNameOfNo == nil && $0.allowOnce?.id == "once" && $0.otherNameOfYes == nil })
