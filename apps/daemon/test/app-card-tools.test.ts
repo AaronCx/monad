@@ -207,6 +207,7 @@ describe("a call of monad's own loop", () => {
       run_checks: [{}],
       list_checks: [{}],
       check_config: [{}],
+      show_diff: [{}, { file: "a.txt", from: 1 }],
     };
     expect(Object.keys(calls).sort()).toEqual([...NATIVE_TOOLS.keys()].sort());
     for (const [name, tool] of NATIVE_TOOLS) {
@@ -214,7 +215,7 @@ describe("a call of monad's own loop", () => {
         await outlet.call(tool, args, ctx, NEVER);
       }
     }
-    expect(asked).toHaveLength(9);
+    expect(asked).toHaveLength(11);
     expect(asked.flatMap((params) => questionCard(params, cwd).card.missing ?? [])).toEqual([]);
   });
 });

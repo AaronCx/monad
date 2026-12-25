@@ -303,6 +303,11 @@ export async function getStagedDiff(cwd: string): Promise<ChangedFile[]> {
   });
 }
 
+/** What `git diff` prints for two commits. It reads git's objects only: no file of the working directory, and no link's target. */
+export function patchBetween(baseSha: string, headSha: string, cwd: string): Promise<string> {
+  return runGit([...DIFF, ...PATCH, baseSha, headSha, "--"], cwd);
+}
+
 /**
  * Changed files between two commits. The caller computes the merge base when
  * base-branch semantics are wanted; this function diffs exactly baseSha..headSha.
@@ -316,7 +321,7 @@ export async function diffBetween(
 ): Promise<ChangedFile[]> {
   const [rawOutput, diffOutput] = await Promise.all([
     runGit([...DIFF, ...RAW, baseSha, headSha, "--"], cwd),
-    runGit([...DIFF, ...PATCH, baseSha, headSha, "--"], cwd),
+    patchBetween(baseSha, headSha, cwd),
   ]);
 
   const entries = parseRaw(rawOutput);

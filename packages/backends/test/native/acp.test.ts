@@ -419,7 +419,7 @@ describe("streamed text", () => {
 
 describe("the tool table", () => {
   test("is complete, ordered, and small enough for a prompt", () => {
-    const names = ["shell", "read_file", "edit_file", "write_file", "run_checks", "list_checks", "check_config"];
+    const names = ["shell", "read_file", "edit_file", "write_file", "run_checks", "list_checks", "check_config", "show_diff"];
     expect([...NATIVE_TOOLS.keys()]).toEqual(names);
     expect(offeredTools(async () => ({ ok: true, text: "" })).map(({ modelName }) => modelName)).toEqual(names);
     expect(offeredTools(undefined).map(({ modelName }) => modelName)).toEqual(names.slice(0, 4));

@@ -1007,7 +1007,7 @@ describe("the backend around the loop", () => {
         { mode, options: { checks } },
       );
       await run.prompt("run the checks");
-      expect(run.model.doStreamCalls[0]?.tools).toHaveLength(7);
+      expect(run.model.doStreamCalls[0]?.tools).toHaveLength(8);
       expect(results(run.log())).toEqual(["| lint | pass |"]);
       expect(run.client.requests).toEqual([]);
     }

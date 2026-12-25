@@ -162,12 +162,12 @@ describe("auth and transport edges", () => {
 });
 
 describe("tools over the MCP client", () => {
-  test("tools/list exposes run_checks, list_checks, check_config", async () => {
+  test("tools/list exposes run_checks, list_checks, check_config, show_diff", async () => {
     const client = await connectClient(SESSION_ID);
     try {
       const { tools } = await client.listTools();
       const names = tools.map((tool) => tool.name).sort();
-      expect(names).toEqual(["check_config", "list_checks", "run_checks"]);
+      expect(names).toEqual(["check_config", "list_checks", "run_checks", "show_diff"]);
       for (const tool of tools) {
         expect(tool.description).toBeTruthy();
         expect(tool.inputSchema).toBeTruthy();
@@ -307,7 +307,7 @@ describe("on git older than 2.38", () => {
   test("an untrusted session's mount refuses every tool, naming both versions", async () => {
     const client = await connectClient(SESSION_ID);
     try {
-      for (const name of ["run_checks", "list_checks", "check_config"]) {
+      for (const name of ["run_checks", "list_checks", "check_config", "show_diff"]) {
         await expect(client.callTool({ name, arguments: {} })).rejects.toThrow(
           "untrusted code needs git 2.38 or later, and this is git 2.34.1",
         );

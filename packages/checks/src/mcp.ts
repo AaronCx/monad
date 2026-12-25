@@ -16,7 +16,7 @@ import {
   type TrustLevel,
 } from "./config/loader";
 import { deepMerge } from "./config/merge";
-import { detectDefaultBranch, diffBetween } from "./git/diff";
+import { detectDefaultBranch, diffBetween, patchBetween, splitPatchByFile } from "./git/diff";
 import { requireUntrustedGit, tryRunGit } from "./git/run";
 import type { CommandRunner } from "./exec";
 import { formatChecksMarkdown } from "./render";
@@ -24,7 +24,7 @@ import { onlyShown, recordCommands, type RefusalOf } from "./shown";
 import type { ChangedFile, CheckRunResults, CheckType, PipelineConfig } from "./types";
 
 /**
- * The per-session MCP surface of the checks engine: three tools bound to one
+ * The per-session MCP surface of the checks engine: four tools bound to one
  * session's worktree and diff, served over the MCP SDK's Streamable HTTP
  * transport in stateless mode.
  *
@@ -39,7 +39,7 @@ import type { ChangedFile, CheckRunResults, CheckType, PipelineConfig } from "./
  * literals, not McpServer.registerTool. That started as a necessity while this
  * package was on zod 3 (the zod-generic inference behind registerTool hit a
  * type-level v3/v4 compat explosion and tsc ran out of memory); the package is
- * on zod 4 now, and three hand-dispatched tools still do not need registerTool.
+ * on zod 4 now, and four hand-dispatched tools still do not need registerTool.
  *
  * Authentication is NOT handled here: the daemon mounts handleRequest behind
  * the same bearer check as /acp (decision record 0006, fact 9).
@@ -166,6 +166,20 @@ const TOOL_DEFINITIONS = [
       required: ["config", "source", "warnings"],
     },
   },
+  {
+    name: "show_diff",
+    description:
+      "Show what this session's diff changes, as git prints it: of a pull request all that it changes, " +
+      "otherwise the branch against the default branch. A long one comes in parts.",
+    inputSchema: {
+      type: "object" as const,
+      properties: {
+        file: { type: "string", description: "Only this file, by its path from the root of the repository." },
+        from: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Go on at this byte, as the part before says." },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 interface EffectiveConfig {
@@ -249,7 +263,56 @@ async function resolveDiff(
 interface ToolResult {
   [key: string]: unknown;
   content: Array<{ type: "text"; text: string }>;
-  structuredContent: Record<string, unknown>;
+  structuredContent?: Record<string, unknown>;
+}
+
+/**
+ * How many bytes of a diff one call shows. The native loop cuts the middle out of an answer of more than 16,000, and
+ * Claude Code puts one of more than 25,000 tokens in a file, which a review cannot open.
+ */
+const DIFF_PART = 15_000;
+
+/**
+ * What show_diff answers. A review has no shell to run `git diff` in (decision
+ * record 0007), and what it may see is fixed by the session: no call names a
+ * commit.
+ */
+async function showDiff(binding: ChecksMcpBinding, args: Record<string, unknown> = {}): Promise<string> {
+  const { file, from = 0 } = args;
+  if (file !== undefined && typeof file !== "string") {
+    throw new McpError(ErrorCode.InvalidParams, "file must be a path");
+  }
+  if (typeof from !== "number" || !Number.isInteger(from) || from < 0) {
+    throw new McpError(ErrorCode.InvalidParams, "from must be a whole number from 0 on");
+  }
+  const bounds = await resolveBounds(binding);
+  if (bounds === undefined) {
+    return "There is no diff: this repository has no default branch to compare with.";
+  }
+  const whole = await patchBetween(bounds.base, bounds.head, binding.cwd);
+  const patch = file === undefined ? whole : splitPatchByFile(whole).get(file);
+  if (patch === undefined) {
+    return `No single change of ${JSON.stringify(file)} is in this diff. Call show_diff without a file to see all of it.`;
+  }
+  const bytes = Buffer.from(patch);
+  if (from >= bytes.length) {
+    return patch === "" ? "The diff is empty." : `The diff ends at byte ${bytes.length}.`;
+  }
+  // At the end of a line, but for one that is longer than a part.
+  const lineEnd = from + DIFF_PART < bytes.length ? bytes.lastIndexOf("\n", from + DIFF_PART - 1) + 1 : bytes.length;
+  let until = lineEnd > from ? lineEnd : from + DIFF_PART;
+  while (((bytes[until] ?? 0) & 0xc0) === 0x80) {
+    until -= 1; // In the middle of a character.
+  }
+  const part = bytes.toString("utf8", from, until);
+  const notes: string[] = [];
+  if (until < bytes.length) {
+    notes.push(`This is up to byte ${until} of ${bytes.length}. Call show_diff again with from: ${until} for more.`);
+  }
+  if (part.includes("\nBinary files ")) {
+    notes.push("git calls a file here binary and does not show its change. A .gitattributes of the pull request can say that of any file, so open it.");
+  }
+  return [part, ...notes].join("\n");
 }
 
 function parseRunChecksArgs(args: Record<string, unknown> | undefined): {
@@ -400,6 +463,8 @@ async function callTool(
         structuredContent: structured as Record<string, unknown>,
       };
     }
+    case "show_diff":
+      return { content: [{ type: "text", text: await showDiff(binding, args) }] };
     default:
       throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${name}`);
   }

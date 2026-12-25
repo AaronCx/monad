@@ -392,7 +392,7 @@ test("what starts nothing runs with nobody asked, and so do a review's checks", 
     await turn("interactive", "reject", async (asks, id) => {
       expect(await asks(asking(none))).toBe("allow-once");
       secrets = await call(id, none);
-      for (const tool of ["list_checks", "check_config"]) {
+      for (const tool of ["list_checks", "check_config", "show_diff"]) {
         expect(await asks(mcpToolRequest({ tool }))).toBe("allow-once");
         expect(await call(id, {}, tool)).toContain('"result"');
       }
