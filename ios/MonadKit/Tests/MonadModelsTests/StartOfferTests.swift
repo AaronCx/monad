@@ -171,7 +171,7 @@ extension FakeMachine {
         try await sheet.rests(2)
         sheet.pauses.end(2)
         try await sheet.rests(5)
-        #expect(new.model == nil && new.harness == nil && new.modelGroups.isEmpty && !new.canStart && new.explained == nil && !new.shown.noneWorks)
+        #expect(new.model == nil && new.harness == nil && new.modelGroups.isEmpty && !new.canStart && new.explained.isEmpty && !new.shown.noneWorks)
         #expect(await new.start() == nil)
         #expect(try await studio.started.isEmpty)
         // Its first model, and no effort.
@@ -695,7 +695,7 @@ extension FakeMachine {
         #expect(await studio.looks == looks + 2)
         #expect(new.shown.harnesses.map(\.state) == [.off, .ready] && new.modelGroups.isEmpty)
         // That it does not work any more is said once, by the notice.
-        #expect(new.explained == nil)
+        #expect(new.explained.isEmpty)
         await sheet.close()
     }
 
@@ -751,16 +751,16 @@ extension FakeMachine {
         new.touched()
         await studio.look(finds: Self.ready)
         new.choose(harness: "monad")
-        #expect(new.explained == "monad" && new.harness == "claude-code" && new.model?.name == "Opus" && new.canStart)
+        #expect(new.explained.map(\.id) == ["monad"] && new.harness == "claude-code" && new.model?.name == "Opus" && new.canStart)
         try await sheet.rests(2)
         #expect(await studio.looks == looks + 1)
-        #expect(new.explained == "monad")
+        #expect(new.explained.map(\.id) == ["monad"])
         sheet.pauses.end(2)
         try await sheet.rests(5)
         // It works now, so there is nothing to say, and nothing was chosen by it.
-        #expect(new.shown.harnesses.map(\.state) == [.ready, .ready] && new.explained == nil && new.harness == "claude-code")
+        #expect(new.shown.harnesses.map(\.state) == [.ready, .ready] && new.explained.isEmpty && new.harness == "claude-code")
         new.choose(harness: "monad")
-        #expect(new.harness == "monad" && new.model?.name == "qwen" && new.explained == nil)
+        #expect(new.harness == "monad" && new.model?.name == "qwen" && new.explained.isEmpty)
         await sheet.close()
     }
 
@@ -774,7 +774,7 @@ extension FakeMachine {
         try await sheet.rests(2)
         sheet.pauses.end(2)
         try await sheet.rests(5)
-        #expect(new.explained == "codex")
+        #expect(new.explained.map(\.id) == ["codex"])
         let looks = await studio.looks
         sheet.pauses.end(5)
         try await sheet.rests(15)
@@ -783,7 +783,7 @@ extension FakeMachine {
         sheet.pauses.end(15)
         try await sheet.rests(30)
         #expect(await studio.looks == looks + 2)
-        #expect(new.explained == nil && new.harness == "claude-code" && new.model?.name == "Opus" && new.canStart)
+        #expect(new.explained.isEmpty && new.harness == "claude-code" && new.model?.name == "Opus" && new.canStart)
         // There is nothing more to wait for.
         sheet.pauses.end(30)
         try await sheet.rests(30)
@@ -805,7 +805,7 @@ extension FakeMachine {
         new.effort = "high"
         #expect(new.canStart && new.modelLine == nil && !new.isModelMissing)
         new.choose(harness: id)
-        #expect(new.harness == id && new.model == nil && new.isModelMissing && new.explained == nil && new.modelNotice == nil)
+        #expect(new.harness == id && new.model == nil && new.isModelMissing && new.explained.isEmpty && new.modelNotice == nil)
         #expect(new.groupsOnSheet.flatMap(\.items).count == 2 && !new.showsEfforts && new.effortNotice == nil)
         #expect(new.modelLine == "No model is chosen yet." && !new.canStart && !new.needsPage && new.runsOn == nil)
         new.next()
@@ -897,12 +897,63 @@ extension FakeMachine {
         await studio.set(backends: [Entry.claude(), Entry.opencodeIsOff])
         sheet.pauses.end(2)
         try await sheet.rests(5)
-        #expect(new.explained == "opencode" && new.harness == "opencode" && new.model == nil && !new.isModelMissing && new.modelLine == nil && !new.canStart)
+        #expect(new.explained.map(\.id) == ["opencode"] && new.harness == "opencode" && new.model == nil && !new.isModelMissing && new.modelLine == nil && !new.canStart)
         // It is being put right, perhaps, so that is read again.
         await studio.set(backends: [Entry.claude(), Entry.opencode()])
         sheet.pauses.end(5)
         try await sheet.rests(15)
-        #expect(new.explained == nil && new.harness == "opencode" && new.model == nil && new.isModelMissing)
+        #expect(new.explained.isEmpty && new.harness == "opencode" && new.model == nil && new.isModelMissing)
+        await sheet.close()
+    }
+
+    /// The page with all of them has no row then, and mostly nobody has taken one yet.
+    @Test(arguments: [
+        ([Entry.claude(), Entry.opencodeIsOff], "opencode has no provider. On the computer run: monad harness login opencode"),
+        // Its state is not known after a start of monadd, and then it still has the models of before.
+        ([Entry.claude(), Entry.opencode("unknown", hint: "monad looks at opencode.\u{200B}")], #"monad looks at opencode.\u{200B}"#),
+        ([Entry.claude(), Entry.opencode("unreachable", nil)], "Not available on Studio."),
+    ] as [([JSONValue], String)]) func thePageOfOneThatWentOffSaysWhy(backends: [JSONValue], why: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.opencode()])
+        let sheet = try await Sheet(studio), new = sheet.new
+        new.choose(harness: "opencode")
+        new.trail = [.models]
+        new.modelSearch = "sol"
+        #expect(new.groupsOnPage.flatMap(\.items).count == 1 && new.pickedNotice == nil)
+        await studio.set(backends: backends)
+        await sheet.app.machines[0].refresh()
+        #expect(new.groupsOnPage.isEmpty && new.noHit == nil && new.hitsNotice == nil && new.modelNotice == nil && new.pickedNotice == why)
+        await studio.set(backends: [Entry.claude(), Entry.opencode()])
+        await sheet.app.machines[0].refresh()
+        #expect(new.pickedNotice == nil && new.groupsOnPage.flatMap(\.items).count == 1)
+        // Of a chosen model that notice speaks which has always done it.
+        new.take(try model(new, Self.gpt))
+        await studio.set(backends: backends)
+        await sheet.app.machines[0].refresh()
+        #expect(new.pickedNotice == nil && new.modelNotice != nil)
+        await sheet.close()
+    }
+
+    /// The person taps a grey one to read why it is, and then the picked one goes off too. Nobody else would say why its models are gone.
+    @Test func theOneThatWentOffIsExplainedBesideTheOneThatWasTapped() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.codexIsOff, Entry.opencode()])
+        let sheet = try await Sheet(studio), new = sheet.new
+        new.choose(harness: "opencode")
+        new.choose(harness: "codex")
+        #expect(new.explained.map(\.id) == ["codex"] && new.harness == "opencode" && new.isModelMissing && new.pickedNotice == nil)
+        await studio.set(backends: [Entry.claude(), Entry.codexIsOff, Entry.opencodeIsOff])
+        await sheet.app.machines[0].refresh()
+        #expect(new.harness == "opencode" && !new.isModelMissing && new.modelLine == nil && !new.canStart)
+        #expect(new.explained.flatMap(new.reasons) == [Entry.codexIsOff, Entry.opencodeIsOff].map { $0["hint"]?.string } && new.pickedNotice == Entry.opencodeIsOff["hint"]?.string)
+        // Whichever was tapped last.
+        for (tap, said) in [("opencode", ["opencode"]), ("codex", ["codex", "opencode"])] {
+            new.choose(harness: tap)
+            #expect(new.explained.map(\.id) == said && new.harness == "opencode" && !new.isModelMissing)
+        }
+        await studio.set(backends: [Entry.claude(), Entry.codexIsOff, Entry.opencode()])
+        await sheet.app.machines[0].refresh()
+        #expect(new.explained.map(\.id) == ["codex"] && new.isModelMissing && new.modelLine == "No model is chosen yet.")
         await sheet.close()
     }
 
@@ -952,7 +1003,7 @@ extension FakeMachine {
         #expect(new.hints.isEmpty && new.hintsOnSheet.isEmpty)
         new.choose(harness: "opencode")
         // Nothing is put to the command at its end.
-        #expect(new.hints == ["\(Self.planCanLack) \(Self.hasMore)"] && new.hintsOnSheet == new.hints && new.explained == nil)
+        #expect(new.hints == ["\(Self.planCanLack) \(Self.hasMore)"] && new.hintsOnSheet == new.hints && new.explained.isEmpty)
         await studio.set(backends: [Entry.claude(), Entry.opencode("ready", many, hint: .string("\(Self.hasMore)\u{200B}")), Entry.noModel])
         await new.lookAgain()
         #expect(new.allModels != nil && new.hints == ["\(Self.hasMore)\\u{200B}"] && new.hintsOnSheet.isEmpty)
@@ -960,7 +1011,7 @@ extension FakeMachine {
         await new.lookAgain()
         #expect(new.hints.isEmpty)
         new.choose(harness: "monad")
-        #expect(new.explained == "monad" && new.hints.isEmpty)
+        #expect(new.explained.map(\.id) == ["monad"] && new.hints.isEmpty)
         // A server says it of each of its models.
         let loads: JSONValue = "pc still loads its model. Open the list again in a moment."
         await studio.set(backends: ["a", "b"].map { Entry.loop($0, "unknown", hint: loads) } + [Entry.loop("c", "unreachable", hint: "Start it there.")])
@@ -1583,15 +1634,15 @@ extension FakeMachine {
         new.choose(harness: "codex")
         #expect(new.model?.name == "Other" && new.harness == "codex")
         new.choose(harness: "gone")
-        #expect(new.model?.name == "Other" && new.harness == "codex" && new.explained == nil)
+        #expect(new.model?.name == "Other" && new.harness == "codex" && new.explained.isEmpty)
         // A model says to which harness it belongs.
         new.model = new.models[0]
         #expect(new.harness == "claude-code")
         // Whoever chooses one that works has read why another one does not.
         new.choose(harness: "monad")
-        #expect(new.explained == "monad")
+        #expect(new.explained.map(\.id) == ["monad"])
         new.choose(harness: "codex")
-        #expect(new.explained == nil)
+        #expect(new.explained.isEmpty)
         await sheet.close()
     }
 
@@ -1687,7 +1738,7 @@ extension FakeMachine {
         new.touched()
         let (before, others) = (await tower.looks, await studio.looks)
         new.machine = sheet.app.machine(tower.id)
-        #expect(new.model == nil && new.harness == nil && new.effort == nil && new.explained == nil && !new.canStart)
+        #expect(new.model == nil && new.harness == nil && new.effort == nil && new.explained.isEmpty && !new.canStart)
         #expect(new.shown.harnesses.map(\.state) == [.off, .ready, .ready])
         try await eventually("a choice") { new.canStart }
         #expect(new.model?.name == "qwen" && new.harness == "monad" && new.effort == nil)

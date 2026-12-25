@@ -252,11 +252,20 @@ public final class NewSessionModel {
     /// With one that its model has no more, there has to be a "Default" to tap, or nothing could be started for good.
     public var showsEfforts: Bool { !efforts.isEmpty || effort != nil }
 
-    /// The harness of which the sheet says why it cannot be chosen, by its id. One that was picked can go off later.
-    public var explained: String? {
-        let off = shown.harnesses.filter { $0.state == .off }.map(\.id)
-        return [tapped, picked].compactMap(\.self).first(where: off.contains)
+    /// The harnesses of which the sheet says why they cannot be chosen: the one of the last tap, and the picked one, which can go off later.
+    public var explained: [ModelOffer.Harness] { shown.harnesses.filter { $0.state == .off && [tapped, picked].contains($0.id) } }
+    /// Why nothing can be started on it, in the computer's words. Each with its name, where that does not stand above them already: an older computer
+    /// names no harness.
+    public func reasons(_ harness: ModelOffer.Harness) -> [String] {
+        harness.off.map { off in
+            let why = off.hint.map(Exact.shown) ?? ModelWords.notAvailable(Exact.shown(machine?.name ?? ""))
+            return harness.off.count > 1 || harness.name.isEmpty ? "\(Exact.shown(off.name)): \(why)" : why
+        }
     }
+    /// The picked harness, once it went off. Its models are gone then.
+    private var pickedOff: ModelOffer.Harness? { explained.first { $0.id == picked } }
+    /// The same for VoiceOver, and in the place of the models on the page with all of them.
+    public var pickedNotice: String? { pickedOff.map { reasons($0).joined(separator: "\n") } }
 
     /// The chosen one as the computer has it now. While the sheet is open it can learn the models of a backend that named none, or what else
     /// one of them offers, as from the first session. `model` stays as it was chosen, or the same start would be another request.
@@ -318,7 +327,7 @@ public final class NewSessionModel {
         }
     }
     /// The harness is chosen and its model is not.
-    public var isModelMissing: Bool { picked != nil && explained != picked }
+    public var isModelMissing: Bool { picked != nil && pickedOff == nil }
 
     /// The person is choosing: a finger or VoiceOver is on something that can be chosen. It is over 5 s after the last of these.
     /// `stays`: it goes on until the next call, as while VoiceOver is there.
@@ -396,7 +405,7 @@ public final class NewSessionModel {
             var isFirst = false
             // An older computer does not say how its harnesses stand, so there is nothing to wait for.
             let isOlder = machine?.info?.supportsHarnesses == false
-            if isOlder ? answers == 0 : answers < 2 || explained != nil || picked == nil && chosen?.isUnchecked != false {
+            if isOlder ? answers == 0 : answers < 2 || !explained.isEmpty || picked == nil && chosen?.isUnchecked != false {
                 if !canRead {
                     isDue = true
                 } else if await machine?.readOffer() == true {

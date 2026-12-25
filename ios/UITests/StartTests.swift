@@ -119,6 +119,22 @@ final class StartTests: XCTestCase {
         picture("the sentence stands above the place")
     }
 
+    /// It went off while its models were looked at, so all of them are gone at once. The page says why, and so does the sheet below it.
+    func testThePageSaysWhyItsModelsAreGone() {
+        app.launchArguments = ["-gallery", "97-opencode-off-models"]
+        app.launch()
+        let why = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'monad harness login opencode'")).firstMatch
+        XCTAssert(why.waitForExistence(timeout: 60) && why.isHittable && !place.exists, "the page is empty")
+        picture("the page")
+        // On a folded phone the button is in a strip beside the camera.
+        let back = ["BackButton", "Back"].map { app.buttons[$0].firstMatch }.first { $0.exists && $0.isHittable }
+        XCTAssertNotNil(back, "no way back")
+        back?.tap()
+        XCTAssert(place.waitForExistence(timeout: 10) && why.waitForExistence(timeout: 10), "the sheet does not say it")
+        XCTAssert(start.exists && !start.isEnabled && !app.staticTexts["No model is chosen yet."].exists, "it asks for a model that is not there")
+        picture("the sheet")
+    }
+
     private func isRightAbovePlace(_ sentence: String) -> Bool {
         app.staticTexts.matching(NSPredicate(format: "label == %@", sentence)).allElementsBoundByIndex.contains {
             $0.isHittable && (-1...20).contains(place.frame.minY - $0.frame.maxY)
