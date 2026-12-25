@@ -14,6 +14,8 @@ struct ConversationRow: View {
     /// What the app says of it, where it is no message and no step.
     var note: RowNote?
     @Binding var isOpen: Bool
+    /// All that a command printed, and not only its end.
+    @Binding var showsAll: Bool
 
     var body: some View {
         switch item.row.content {
@@ -21,7 +23,7 @@ struct ConversationRow: View {
         case .quoted: note("quote.opening", Look.quiet)
         case .agent: MarkdownView(blocks: item.blocks).foregroundStyle(Look.ink).textSelection(.enabled)
         case .thought: thought
-        case .tool(let call): ToolStep(item: item, call: call, continuesUp: continuesUp, continuesDown: continuesDown, isOpen: $isOpen)
+        case .tool(let call): ToolStep(item: item, call: call, continuesUp: continuesUp, continuesDown: continuesDown, isOpen: $isOpen, showsAll: $showsAll)
         case .plan(let entries): plan(entries)
         case .stopped: note("stop.circle", Look.quiet)
         case .failure, .refused: note("exclamationmark.triangle", Look.failed, at: .leading)
@@ -137,19 +139,22 @@ struct ToolStep: View {
     var continuesUp = false
     var continuesDown = false
     @Binding var isOpen: Bool
+    @Binding var showsAll: Bool
     @ScaledMetric(relativeTo: .subheadline) private var ring: CGFloat = 14
 
     var body: some View {
         HStack(alignment: .top, spacing: Look.Gap.medium) {
-            track
+            track.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Look.Gap.small) {
+                // One element without its details: hundreds of lines would be read in one go, and nothing in them could be tapped.
                 Button { isOpen.toggle() } label: { head }.buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(call.spokenState)
+                    .accessibilityHint(isOpen ? "Closes the details" : "Shows the details")
                 if isOpen { details.padding(.bottom, Look.Gap.small) }
             }
             .padding(.vertical, 6)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(isOpen ? "Closes the details" : "Shows the details")
     }
 
     private var track: some View {
@@ -174,8 +179,7 @@ struct ToolStep: View {
     private var head: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
-                Text(verbatim: Exact.shown(call.title)).font(call.command == nil ? .subheadline : .subheadline.monospaced())
-                    .lineLimit(isOpen ? nil : 1).foregroundStyle(Look.ink)
+                name.lineLimit(isOpen ? nil : 1).foregroundStyle(Look.ink)
                 Spacer(minLength: 0)
                 if !item.diffs.isEmpty { Counts(added: item.added, removed: item.removed) }
             }
@@ -185,6 +189,13 @@ struct ToolStep: View {
         .contentShape(.rect)
     }
 
+    /// A page can begin with something that a command printed, and that names none.
+    private var name: Text {
+        call.title.isEmpty
+            ? Text("A step without a name").font(.subheadline)
+            : Text(verbatim: Exact.shown(call.title)).font(call.command == nil ? .subheadline : .subheadline.monospaced())
+    }
+
     @ViewBuilder private var details: some View {
         // Nothing of a command is hidden when one looks at it.
         if let command = call.command, command != call.title {
@@ -192,9 +203,18 @@ struct ToolStep: View {
         }
         ForEach(Array(zip(call.changes, item.diffs).enumerated()), id: \.offset) { _, change in
             if call.changes.count > 1 || !call.title.contains(change.0.path.split(separator: "/").last ?? "") { Text(verbatim: Exact.shown(change.0.path)).font(.fact).foregroundStyle(Look.quiet) }
-            DiffView(diff: change.1)
+            // A line of it is three texts.
+            DiffView(diff: change.1).accessibilityElement(children: .combine)
         }
-        if !item.blocks.isEmpty { MarkdownView(blocks: item.blocks).font(.footnote).textSelection(.enabled) }
-        if call.isCut { Text("The middle is left out here. The computer has all of it.").font(.caption).foregroundStyle(Look.quiet) }
+        if !item.printed.isEmpty {
+            PrintedBlock(lines: item.printed, output: call.output ?? "", isRunning: !call.isOver, showsAll: $showsAll)
+        } else if !item.blocks.isEmpty {
+            MarkdownView(blocks: item.blocks).font(.footnote).textSelection(.enabled)
+        }
+        Group {
+            if let note = Printed.note(on: call) { Text(note) }
+            if call.isCut { Text(Printed.isCut) }
+        }
+        .font(.caption).foregroundStyle(Look.quiet)
     }
 }

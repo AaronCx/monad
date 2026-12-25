@@ -639,6 +639,23 @@ final class DemoTests: XCTestCase {
         XCTAssert(sees("Denied by you"))
     }
 
+    /// What a command prints is there while it runs, and a step that was opened stays so when the command ends.
+    func testARunningCommandIsRead() {
+        start(["-prints", "YES"])
+        open("Count the tiles")
+        let step = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'swift run count-tiles'")).firstMatch
+        let soFar = text("This is what came so far.")
+        XCTAssert(step.waitForExistence(timeout: 15) && step.waitForValue("Working"), "the step is not there, or it does not say that it runs")
+        step.tap()
+        XCTAssert(soFar.waitForExistence(timeout: 15) && app.staticTexts["Output"].exists, "nobody sees what came")
+        XCTAssert(soFar.waitForNonExistence(timeout: 90), "the end did not come")
+        XCTAssert(step.waitForValue("Done") && app.staticTexts["Output"].exists, "the end closed the step")
+        // 20 lines came, and only the end of them is on screen.
+        XCTAssert(text("tile 1280 of 4096").exists && !text("tile 64 of 4096").exists)
+        app.buttons["Show the lines above"].firstMatch.tap()
+        XCTAssert(text("tile 64 of 4096").waitForExistence(timeout: 10) && app.buttons["Show only the end"].firstMatch.exists)
+    }
+
     func testEachLineOfACommandIsReadAsOne() {
         start(["-asks", "odd"])
         open("Clean up old builds")
