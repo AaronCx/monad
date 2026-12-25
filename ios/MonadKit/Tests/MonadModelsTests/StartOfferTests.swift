@@ -1042,6 +1042,18 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// There is no "Default" on the sheet then, and no effort at all.
+    @Test func aModelWithoutEffortsSaysNothingOfThem() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude("ready", [Entry.model("opus", "Opus", ["low"]), Entry.model("haiku", "Haiku", [])])])
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        new.effort = "low"
+        new.model = new.models[1]
+        #expect(new.effort == nil && !new.showsEfforts && new.effortNotice == nil)
+        await sheet.close()
+    }
+
     /// The computer is there, so nothing else on the sheet says it.
     @Test func withoutItsKeyNothingCanBeStarted() async throws {
         let studio = FakeMachine(name: "Studio")

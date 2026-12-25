@@ -97,8 +97,8 @@ public final class NewSessionModel {
     }
     /// The last tap was on another model, and that does not have the effort of before.
     private var isEffortLost = false
-    /// The chips say it too, but they can be out of sight below a long list.
-    public var effortNotice: String? { isEffortLost ? ModelWords.effortLost : nil }
+    /// The chips say it too, but they can be out of sight below a long list. A model without efforts has no "Default" either.
+    public var effortNotice: String? { isEffortLost && showsEfforts ? ModelWords.effortLost : nil }
     /// The app chose from an answer that can be from long ago, and an earlier harness is off there. What comes after that one can be of another
     /// provider, and perhaps a paid one. So the choice is made again from each answer, until the person touches any of it, or the computer has
     /// said how things are now.
