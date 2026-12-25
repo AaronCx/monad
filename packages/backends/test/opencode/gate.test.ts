@@ -284,6 +284,16 @@ describe.skipIf(process.platform === "win32")("monad's gate for opencode", () =>
     await until(() => !isRunning(Number(pid)));
   }, LIMIT);
 
+  test("one that does not listen when its time is up is ended too, a second later", async () => {
+    const command = "trap '' TERM; echo $$; while :; do sleep 1; done";
+    allow(command, repo, 5_000);
+    const started = performance.now();
+    const { code, output } = await run(command);
+    expect([code, output.includes("monad ended this command, because it took longer than it may.")]).toEqual([124, true]);
+    expect(performance.now() - started).toBeLessThan(15_000);
+    await until(() => !isRunning(Number(output.split("\n")[0])));
+  }, LIMIT);
+
   test("what a command leaves behind ends with it", async () => {
     allow("sleep 300 & echo $!");
     const { code, output } = await run("sleep 300 & echo $!");

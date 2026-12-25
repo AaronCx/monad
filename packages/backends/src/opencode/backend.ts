@@ -55,10 +55,13 @@ const NO_START = "opencode did not start. The reason is in monadd's log on the c
 const TOO_LATE = "opencode did not answer in time, so monad ended it. For the reason run on the computer: monad harness";
 const ENDED = "opencode ended in the middle of its answer. What it did until then is done. Your next message starts it again.";
 const ENDED_BEFORE = "opencode ended before it had the message";
+const ENDED_AT_ONCE = "opencode ended before anything of its answer came. Your next message starts it again. If it does not know of this one then, send it again.";
 const FAILED = "opencode could not finish this answer. The reason is in monadd's log on the computer.";
 const NO_ENDS_IT = "A no ends opencode's answer.";
 const unseen = (title: string): string =>
   `opencode did something that you did not say yes to, or went past monad's gate: ${title.slice(0, 200)}\nThe opencode that monad was tested with does not do that, so monad ended it. Look at what it did before you go on.`;
+const notAtGate = (title: string): string =>
+  `A command of opencode's was not at monad's gate when its time was up: ${title.slice(0, 200)}\nMostly the computer was too busy to start it in that time, and then it did not run. monad ended opencode to be sure. Look at what it did before you go on.`;
 const LEFT_RUNNING = "A command of opencode's took longer than its limit, and monad ended it and opencode. Your next message starts opencode again.";
 const ONLY_THESE = "monad gives opencode only text and pictures. A file or a link in a message would be read without a question. Name the file in the text, and opencode reads it itself.";
 const TOO_LARGE =
@@ -78,6 +81,10 @@ const saying = (sentence: string): RequestError => new RequestError(INTERNAL, se
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const codeOf = (error: unknown): number | undefined => (error instanceof RequestError ? error.code : undefined);
+/** opencode's own error: one about the session's model has it as its cause. */
+const ownOf = (error: unknown): unknown => (error instanceof SessionOptionError ? (error.cause ?? error) : error);
+/** opencode's name for an error. */
+const nameIn = (error: unknown): unknown => ((ownOf(error) as RequestError | undefined)?.data as { errorName?: unknown } | undefined)?.errorName;
 
 /** A no to a question of opencode's. */
 function no({ options }: RequestPermissionRequest): RequestPermissionResponse {
@@ -153,7 +160,8 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
       }
       await backend.begin({ model: record.model, effort: record.effort });
       return backend;
-    } catch (error) {
+    } catch (thrown) {
+      const error = nameIn(thrown) === NO_SERVER ? ownOf(thrown) : thrown;
       await backend?.close().catch(() => {});
       start?.dispose();
       if (stop.aborted || error instanceof SessionOptionError || error instanceof BackendSetupError) {
@@ -198,9 +206,13 @@ class OpencodeBackend implements SessionBackend {
   private wanted: Wanted = {};
   /** A person stopped the answer that runs. */
   private stopped = false;
+  /** Ends opencode where a stop does not end its answer in time. It goes with the answer. */
+  private stopLimit?: ReturnType<typeof setTimeout>;
   private answering = false;
   /** The answer that runs got a no from a person. */
   private refused = false;
+  /** Something of the answer that runs has come, so opencode had the message. A model that thinks in silence had it too. */
+  private began = false;
   /** Why this opencode ends when its answer has, if it does. */
   private last: string | undefined;
   /** What the log says last of tries that opencode makes again. */
@@ -269,12 +281,24 @@ class OpencodeBackend implements SessionBackend {
     } else if (update.sessionUpdate === "tool_call_update" && update.title) {
       this.titles.set(update.toolCallId, { tool: this.titles.get(update.toolCallId)?.tool ?? "", title: update.title });
     }
+    this.began ||= /^(agent_|tool_call)/.test(update.sessionUpdate);
+    if (update.sessionUpdate === "tool_call_update" && update.status === "failed") {
+      const allowed = this.yes.get(update.toolCallId);
+      if (allowed !== undefined) {
+        // It never got to the gate. A later command of the same words has a yes and a time of its own.
+        this.start.commands.forget(allowed);
+      }
+      this.yes.delete(update.toolCallId);
+    }
     if (update.sessionUpdate === "tool_call_update" && update.status === "completed") {
       const { metadata } = (update.rawOutput ?? {}) as { metadata?: { status?: unknown } };
+      const isRunning = metadata?.status === "running";
       if (this.isUnseen(update.toolCallId)) {
-        this.last = unseen(this.titles.get(update.toolCallId)?.title ?? "");
+        const title = this.titles.get(update.toolCallId)?.title ?? "";
+        const isLate = isRunning && this.yes.has(update.toolCallId) && this.start.strange() === undefined;
+        this.last = isLate ? notAtGate(title) : unseen(title);
         this.end();
-      } else if (metadata?.status === "running") {
+      } else if (isRunning) {
         // Its end would wake the model, with no message of a person's.
         this.last ??= LEFT_RUNNING;
       }
@@ -362,7 +386,7 @@ class OpencodeBackend implements SessionBackend {
     this.titles.clear();
     this.unasked = 0;
     this.start.commands.turnedAway = 0;
-    [this.answering, this.stopped, this.refused, this.last, this.retry] = [true, false, false, undefined, undefined];
+    [this.answering, this.stopped, this.refused, this.began, this.last, this.retry] = [true, false, false, false, undefined, undefined];
     try {
       const response = await this.acp.prompt(params, () => {
         try {
@@ -389,6 +413,8 @@ class OpencodeBackend implements SessionBackend {
       throw error === kept ? error : this.failed(error, isSent);
     } finally {
       this.answering = false;
+      clearTimeout(this.stopLimit);
+      this.stopLimit = undefined;
       this.last ??= isSent && this.closing === undefined ? this.start.strange()?.message : undefined;
       if (this.last !== undefined) {
         if (isSent) {
@@ -408,12 +434,7 @@ class OpencodeBackend implements SessionBackend {
       return;
     }
     this.stopped = true;
-    const limit = setTimeout(() => {
-      if (this.answering && this.stopped) {
-        this.end();
-      }
-    }, STOP_LIMIT_MS);
-    limit.unref?.();
+    this.stopLimit ??= setTimeout(() => this.end(), STOP_LIMIT_MS);
     await this.acp.cancel();
   }
 
@@ -432,20 +453,21 @@ class OpencodeBackend implements SessionBackend {
   /** Why an answer failed, for the log and for whoever sent the message. One that opencode never had waits, and the engine keeps it for that. */
   private failed(error: unknown, isSent: boolean): unknown {
     const code = codeOf(error);
-    const data = ((error as RequestError | undefined)?.data ?? {}) as { errorName?: unknown };
-    const isGone = this.isOver || (code === undefined && !(error instanceof SessionOptionError)) || data.errorName === NO_SERVER;
+    const isGone = this.isOver || (code === undefined && !(error instanceof SessionOptionError)) || nameIn(error) === NO_SERVER;
     if (!isGone && !isSent) {
       return error;
     }
     if (isGone) {
+      // Before the end, which takes away what monad wrote.
+      this.last ??= isSent && this.closing === undefined ? this.start.strange()?.message : undefined;
       this.end();
       if (!isSent) {
         return new BackendSetupError(messageOf(error), ENDED_BEFORE);
       }
       console.error(`monadd: opencode ended in the middle of an answer: ${this.last ?? messageOf(error)}`);
-      return saying(error instanceof MessageTooLargeError ? TOO_LARGE : ENDED);
+      return saying(error instanceof MessageTooLargeError ? TOO_LARGE : this.began ? ENDED : ENDED_AT_ONCE);
     }
-    if (code === NOT_SIGNED_IN || data.errorName === NO_ROUTE) {
+    if (code === NOT_SIGNED_IN || nameIn(error) === NO_ROUTE) {
       // The next message gets an opencode with the sign-in of then.
       this.end();
       return saying((code === NOT_SIGNED_IN ? notTaken : signedOut)(this.provider));
@@ -453,7 +475,7 @@ class OpencodeBackend implements SessionBackend {
     if (code === LIMIT_REACHED) {
       return saying(messageOf(error));
     }
-    console.error(`monadd: opencode did not finish an answer: ${messageOf(error)} ${JSON.stringify(data)}`);
+    console.error(`monadd: opencode did not finish an answer: ${messageOf(error)} ${JSON.stringify((error as RequestError).data ?? {})}`);
     return saying(FAILED);
   }
 }

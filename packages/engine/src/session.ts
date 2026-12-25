@@ -136,8 +136,10 @@ export class SessionOptionError extends Error {
   constructor(
     readonly option: "model" | "effort",
     message: string,
+    /** The vendor's own error, as the cause. */
+    more?: ErrorOptions,
   ) {
-    super(message);
+    super(message, more);
     this.name = "SessionOptionError";
   }
 }

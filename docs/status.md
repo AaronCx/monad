@@ -88,14 +88,18 @@ optional on the wire: absent means "not known". Records 0014 (cards, events, the
 - The edits of Claude Code and of monad's own `edit_file` have no `part`: their text is what the model chose, and monad has not compared it with the file. The app says of them that they can be a part.
 - monad's command line still writes `error:` before an event with `notice`.
 
-### Two sentences about opencode that were wrong now and then
+### Sentences about opencode that were wrong now and then
 
-Two tests failed only on a busy Mac, and each showed something that a person could meet too. Neither let anything run that nobody had allowed. Both are mended, and a test shows each without waiting for bad luck.
+Two tests failed only on a busy Mac, and each showed something that a person could meet too. A reader who had not written the fixes then found more of the kind. None of it let anything run that nobody had
+allowed. All is mended, and a test shows each without waiting for bad luck.
 
 - Where opencode's server ended in the middle of an answer, the log could say `opencode could not finish this answer` instead of that opencode ended: its other process can still answer in the 20 ms before
-  it ends too. That answer (`ServerUnavailable`) now counts as the end that it is.
+  it ends too. That answer (`ServerUnavailable`) now counts as the end that it is, also as opencode is told of the model of a session: monad blamed the model for it.
+- Where opencode ended before anything of its answer came, the log said that what it did until then is done. The message may never have reached it. The log says now that nothing had come, and what to do if opencode does not know of the message.
 - A command to which opencode gives a second or less could lose its time before its gate asked monad for it. It did not run, which is right, and the model was told that nobody was asked, which was wrong. Now it
-  reads that the time was up before the command could begin.
+  reads that the time was up before the command could begin. Where the gate comes later than opencode's own limit, monad still ends opencode, and no longer says that opencode went past the gate.
+- A yes for a command that opencode could not start stayed until the end of the answer, and a later command of the same words in the same folder got it, with what was left of its time. It goes with its call now.
+- The time that a stop has, five seconds, went on after its answer had ended, and could cut the time of the next stop short. It ends with its answer now.
 
 ## opencode as a harness
 
