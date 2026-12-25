@@ -203,6 +203,21 @@ import Testing
         #expect(try await client.machine().backends?.first?.models?.map(\.id) == ["opus", "sonnet"])
     }
 
+    /// A fix has to read and to run. How monadd says it is in no recorded answer yet.
+    @Test func aModelThatOnlyTalksTakesNoFix() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let client = try await phone(studio)
+        await studio.set(providers: [.init("ollama", ["qwen3:8b", "gemma3:4b"], onlyTalk: ["gemma3:4b"])])
+        func fix(_ model: String, _ id: String) -> NewSession {
+            NewSession(projectId: "f", backend: "native:ollama/\(model)", mode: .fix, ownCopy: true, prompt: NewPrompt(id: id, text: "Go"))
+        }
+        let why = "This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools."
+        await #expect(throws: Self.refused(400, "mode_refused", why)) { try await client.start(fix("gemma3:4b", "1")) }
+        #expect(try await client.sessions().sessions.isEmpty)
+        #expect(try await client.start(fix("qwen3:8b", "2")).mode == .fix)
+        #expect(try await client.start(new("native:ollama/gemma3:4b", folder: "f", inCopy: true, id: "3")).mode == .interactive)
+    }
+
     /// Of a model that is on the list its efforts are learned there too. Not that it has none.
     @Test func aStartInACopyTeachesEfforts() async throws {
         let studio = FakeMachine(name: "Studio")

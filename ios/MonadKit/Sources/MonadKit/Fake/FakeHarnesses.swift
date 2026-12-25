@@ -35,6 +35,8 @@ struct FakeHarnesses: Sendable {
         static let invalid = Refusal(400, "invalid_request", "The request is not valid.")
         static let agreement = Refusal(409, "agreement_needed", "Nobody has agreed yet that this provider gets this chat as it is set up now.")
         static let tooOften = Refusal(429, "too_many_changes", "This device changed the model or effort too often. Wait a minute and try again.")
+        static let onlyTalks = Refusal(
+            400, "mode_refused", "This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools.")
         static let noModel = Refusal(400, "model_unavailable", "opencode takes no model by itself. Pick one for this chat.")
         static let otherAgent = Refusal(400, "model_unavailable", "A chat stays with the agent that it began with. For another agent start a new chat.")
         static let otherProvider = Refusal(
@@ -300,6 +302,7 @@ struct FakeHarnesses: Sendable {
         }
         // An id of the loop without a model is on the list only to say that none of them can run.
         guard let entry = entry(start.backend), !start.backend.hasPrefix("native") || entry["models"] != nil else { return .backend }
+        if isFix, entry["modes"]?.array?.contains("fix") == false { return .onlyTalks }
         if gated != nil, entry["state"] != "ready" { return entry["hint"]?.string.map { Refusal(400, "backend_unavailable", $0) } ?? .backend }
         if start.backend == Self.opencode, start.model == nil { return .noModel }
         let models = known(start.backend)
