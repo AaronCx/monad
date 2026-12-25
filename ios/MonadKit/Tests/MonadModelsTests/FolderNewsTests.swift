@@ -87,6 +87,41 @@ import Testing
         await stage.app.end()
     }
 
+    /// The page of a folder further down covers it, and nobody watches meanwhile. The news can also come right before that: then the read that
+    /// they began ends without a word.
+    @Test(arguments: [false, true]) func aCoveredPageReadsAnewOnceItIsBack(isReading: Bool) async throws {
+        let stage = try await Stage()
+        try await live(stage)
+        let page = try #require(await stage.sheet().page(FolderStep(folder: Stage.ref("github"))))
+        let before = Task { await page.watch() }
+        try await eventually("read") { page.state == .level && page.rows.count == 3 }
+        if isReading { await stage.host.hold("/folders") } else {
+            before.cancel()
+            await before.value
+        }
+        let heard = stage.machine.folderNews
+        await stage.host.set(areas: [(Stage.developer, [.init("github", [.init("loglens", isRepository: true)])])])
+        try await eventually("the news came") { stage.machine.folderNews == heard + 1 }
+        if isReading {
+            try await eventually("the read is out") { await stage.host.isHolding }
+            before.cancel()
+            await stage.host.letGo()
+            await before.value
+        }
+        #expect(page.rows.count == 3)
+        let watching = Task { await page.watch() }
+        try await eventually("read anew") { page.rows.map(\.name) == ["loglens"] }
+        watching.cancel()
+        await watching.value
+        // Without news nothing is read again.
+        let reads = await stage.asked("POST /folders"), back = Task { await page.watch() }
+        await stage.machine.refresh()
+        #expect(await stage.asked("POST /folders") == reads)
+        back.cancel()
+        await back.value
+        await stage.app.end()
+    }
+
     /// Whether a phone may write there goes with its folder, and no news of the session itself come for that.
     @Test func anOpenSessionIsReadAnew() async throws {
         let stage = try await Stage()

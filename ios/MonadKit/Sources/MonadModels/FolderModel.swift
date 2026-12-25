@@ -45,6 +45,8 @@ public final class FolderModel {
     @ObservationIgnored private var order = AnswerOrder()
     /// Those that are under way.
     private var reads = 0
+    /// `folderNews` as the last answer was asked for. It stays while another page covers this one, and nobody watches then.
+    @ObservationIgnored private var heard: Int?
 
     init(machine: MachineModel, step: FolderStep, area: String?) { (self.machine, self.step, self.area) = (machine, step, area) }
 
@@ -105,12 +107,8 @@ public final class FolderModel {
     /// The same for as long as the page is on screen, and once more whenever the folders of the computer changed. One read at a time, and one
     /// after it, however often that was said.
     public func watch() async {
-        var seen = machine.folderNews
         await load()
-        for await (news, isFree) in Observations({ (self.machine.folderNews, self.reads == 0) }) where isFree && news != seen {
-            seen = news
-            await read()
-        }
+        for await (news, isFree) in Observations({ (self.machine.folderNews, self.reads == 0) }) where isFree && news != heard { await read() }
     }
 
     /// The person wants it, by a pull or after a failure.
@@ -122,10 +120,12 @@ public final class FolderModel {
     private func read() async {
         reads += 1
         defer { reads -= 1 }
-        let question = order.ask()
+        let (question, news) = (order.ask(), machine.folderNews)
         let answer = await machine.folders(in: step.folder)
         // The page went away, or it was asked once more meanwhile.
         guard !Task.isCancelled, order.takes(question) else { return }
+        // Also without an answer: only other news, or the person, ask once more.
+        heard = news
         problem = nil
         switch answer {
         case .success(let level):
