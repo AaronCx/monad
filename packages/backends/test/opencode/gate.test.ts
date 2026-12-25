@@ -92,6 +92,16 @@ describe.skipIf(process.platform === "win32")("monad's gate for opencode", () =>
     expect(existsSync(join(repo, "made"))).toBe(false);
   }, LIMIT);
 
+  test("a command whose time was up before its gate asked does nothing, and the model reads that, not that nobody was asked", async () => {
+    allow("touch made", repo, 0);
+    const said =
+      "monad did not run this: its time was up before it could begin. Its limit is the timeout of the call: 120000 milliseconds unless you give another one, and at most 600000.\n";
+    expect(await run("touch made")).toEqual({ code: 126, output: said });
+    // That was the yes: nothing of it is left.
+    expect(await run("touch made")).toEqual({ code: 126, output: `${NOBODY_ASKED}\n` });
+    expect([existsSync(join(repo, "made")), allowed.turnedAway]).toEqual([false, 1]);
+  }, LIMIT);
+
   test("a yes is for one command in one folder, once", async () => {
     allow("echo x >> made");
     expect((await run("echo x >>  made")).code).toBe(126);

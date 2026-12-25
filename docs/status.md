@@ -87,11 +87,15 @@ optional on the wire: absent means "not known". Records 0014 (cards, events, the
 - An app that knows neither `noEndsAnswer` nor `part` can only say no to a card that has one. The app's side takes both in before its first build.
 - The edits of Claude Code and of monad's own `edit_file` have no `part`: their text is what the model chose, and monad has not compared it with the file. The app says of them that they can be a part.
 - monad's command line still writes `error:` before an event with `notice`.
-- Two tests of opencode fail now and then on a busy Mac, each by something that was so before this part and that a person can meet too. Neither lets anything run that nobody allowed.
-  - Where opencode's server ends in the middle of an answer, the log can say `opencode could not finish this answer` instead of that opencode ended: its other process can still answer in the 20 ms before it
-    ends too. The next message goes on all the same. 10 of 132 runs of that test, three at a time.
-  - A command to which opencode gives a second or less can lose its time before its gate asks monad for it. It does not run then, which is right, and the model is told that nobody was asked about it, which is wrong. Seen once, in
-    one of two runs of all tests.
+
+### Two sentences about opencode that were wrong now and then
+
+Two tests failed only on a busy Mac, and each showed something that a person could meet too. Neither let anything run that nobody had allowed. Both are mended, and a test shows each without waiting for bad luck.
+
+- Where opencode's server ended in the middle of an answer, the log could say `opencode could not finish this answer` instead of that opencode ended: its other process can still answer in the 20 ms before
+  it ends too. That answer (`ServerUnavailable`) now counts as the end that it is.
+- A command to which opencode gives a second or less could lose its time before its gate asked monad for it. It did not run, which is right, and the model was told that nobody was asked, which was wrong. Now it
+  reads that the time was up before the command could begin.
 
 ## opencode as a harness
 

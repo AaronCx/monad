@@ -278,7 +278,8 @@ describe.skipIf(NOT_HERE)("what a yes is for", () => {
   }, LIMIT);
 
   test("one that does not listen when its time is up ends with opencode, whose next start has the conversation", async () => {
-    const { output, told, ended } = await chat.turn([shell("trap '' TERM; (sleep 5; echo x > stubborn) & wait; sleep 5", { timeout: 1_000 })], "yes", "the stubborn one");
+    // It stops the gate, which would end it before opencode's own limit comes.
+    const { output, told, ended } = await chat.turn([shell("trap '' TERM; kill -STOP $PPID; (sleep 6; echo x > stubborn) & wait; sleep 5", { timeout: 4_000 })], "yes", "the stubborn one");
     expect(output).toContain("moved to the background");
     expect({ told, ended }).toEqual({ told: ["A command of opencode's took longer than its limit, and monad ended it and opencode. Your next message starts opencode again."], ended: "end_turn" });
     const before = bench.model.requests.length;

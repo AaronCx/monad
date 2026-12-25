@@ -92,7 +92,7 @@ monad's memory. It counts once, and only until the answer ends.
 - **It stays until the command has ended**, and is the head of the group of all that the command starts. Then the whole group is ended:
   after the command, when its time is up, at a stop, at the end of the answer, and when monad is gone.
 - **It ends a command two and a half seconds before opencode's own limit** (120 seconds, or what the model says, up to 600), so that opencode never lets
-  one go on alone.
+  one go on alone. One whose time is up before the gate has asked does not run, and the model reads that, and not that nobody was asked.
 - **It ends with the command's own code**, and for one that a signal ended with 128 and the number of that signal, as a shell does.
 - **An approved command gets the person's environment** as a vendor's program gets it, with the git of the session's trust (record 0009). It
   gets nothing of what monad gives opencode: not the secret, the second lock, `GIT_DIR` or `HGRCSKIPREPO`.
