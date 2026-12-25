@@ -15,6 +15,15 @@ struct FakePermissions: Sendable {
 
     mutating func allow(_ word: Word, on device: String) { allowed[word, default: []].insert(device) }
     mutating func forbid(_ word: Word) { allowed[word] = nil }
+    mutating func forbid(_ word: Word, on device: String) { allowed[word]?.remove(device) }
+
+    /// In the options of a session.
+    func offers(to device: String) -> JSONValue {
+        .array([Word.ask, .auto, .skip].map { word in
+            guard word != .ask, let why = refusal(of: word, on: device)?.1["error"]?.object else { return ["id": .string(word.rawValue), "offered": true] }
+            return .object(why.filter { $0.key != "code" }.merging(["id": .string(word.rawValue), "offered": false]) { $1 })
+        })
+    }
 
     func refusal(of word: Word, on device: String?) -> (Int, JSONValue)? {
         if let device, allowed[word]?.contains(device) == true { return nil }

@@ -414,9 +414,15 @@ import Testing
         await app.end()
     }
 
-    /// The computer's sentence for this one is about a question, and whoever started a session was asked none.
-    @Test func whatTookTooLongIsNotAlwaysAQuestion() async throws {
+    /// The computer's sentence for this one is about a question, and whoever started a session was asked none. Where a session can be had to ask, that takes
+    /// every number back, and nothing says which of the two it was.
+    @Test(arguments: [
+        (["harness-v1", "options-v1", "providers-v1", "details-v1"], "That took too long. Try it once more."),
+        (["harness-v1", "options-v1", "providers-v1", "details-v1", "modes-v1"], "That did not count: it took too long, or somebody had a session ask again. Try it once more."),
+    ])
+    func whatTookTooLongIsNotAlwaysAQuestion(capabilities: [String], words: String) async throws {
         let studio = FakeMachine(name: "Studio")
+        await studio.set(harnessCapabilities: capabilities)
         let app = try await app(with: studio)
         let new = NewSessionModel(app)
         await new.load()
@@ -424,7 +430,7 @@ import Testing
         // The app asks for the finger once more by itself.
         await studio.refuse("POST /sessions", 401, "nonce_refused", times: 2)
         #expect(await new.start() == nil)
-        #expect(new.problem == "That took too long. Try it once more.")
+        #expect(new.problem == words)
         await app.end()
     }
 }

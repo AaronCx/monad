@@ -349,8 +349,10 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// `reason`: what the phone asks to confirm where each message is signed. Nil: this one is not. `ifCurrent`: asked before the person confirms
     /// and before it goes out. With false it does not, and the failure is `notConfirmed`. `mayAsk`: asked right before each question, and not after
     /// it, because whoever confirmed can leave. With false nobody is asked, and the failure is `notAsked`. `onSending` as with a start.
+    /// `word`: who said yes in the session when the person sent it. Any other than `ask` is in the address, so the signature counts for it alone, and
+    /// there is one: a number that is not good any more can say that somebody had the session ask, and then the next one needs another tap.
     public func send(
-        _ prompt: NewPrompt, to session: String, reason: String?, ifCurrent: (@MainActor @Sendable () -> Bool)? = nil,
+        _ prompt: NewPrompt, to session: String, word: SessionSummary.Permissions = .ask, reason: String?, ifCurrent: (@MainActor @Sendable () -> Bool)? = nil,
         mayAsk: (@MainActor @Sendable () -> Bool)? = nil, onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
     ) async throws(MachineFailure) -> PromptReceipt {
         let path = ["sessions", session, "prompt"]
@@ -359,8 +361,13 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         scoped.stillReviewed = ifCurrent
         scoped.mayAsk = mayAsk
         scoped.onSending = onSending
-        guard let reason else { return try await scoped.plain("POST", path, prompt, ifItRan: .again) }
-        return try await scoped.signed("POST", path, prompt, ifItRan: .again, reason: reason)
+        let isFree = word != .ask
+        guard let reason else {
+            if isFree { throw .refused(status: 0, code: "invalid_request", message: "This message has to be signed.") }
+            return try await scoped.plain("POST", path, prompt, ifItRan: .again)
+        }
+        return try await scoped.signed(
+            "POST", path, prompt, query: ["permissions": isFree ? word.rawValue : nil], nonce: isFree ? try await number() : nil, ifItRan: .again, reason: reason)
     }
 
     /// `turn`: the number that its message has in the log. Only that turn ends then, and a stop that comes again finds no other one.
@@ -619,16 +626,18 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     }
 
     private func signed<T: Decodable>(
-        _ method: String, _ path: [String], _ body: some Encodable, nonce: String? = nil, ifItRan: Courier.IfItRan, reason: String
+        _ method: String, _ path: [String], _ body: some Encodable, query: KeyValuePairs<String, String?> = [:], nonce: String? = nil,
+        ifItRan: Courier.IfItRan, reason: String
     ) async throws(MachineFailure) -> T {
-        try read(try await signedData(method, path, body, nonce: nonce, ifItRan: ifItRan, reason: reason))
+        try read(try await signedData(method, path, body, query: query, nonce: nonce, ifItRan: ifItRan, reason: reason))
     }
 
-    /// `known`: the number that came with a question. All others are asked for here.
+    /// `known`: the number that came with a question, or of something that is signed once. All others are asked for here.
     private func signedData(
-        _ method: String, _ path: [String], _ body: some Encodable, nonce known: String? = nil, ifItRan: Courier.IfItRan, reason: String
+        _ method: String, _ path: [String], _ body: some Encodable, query: KeyValuePairs<String, String?> = [:], nonce known: String? = nil,
+        ifItRan: Courier.IfItRan, reason: String
     ) async throws(MachineFailure) -> Data {
-        let target = try target(path)
+        let target = try target(path, query)
         let body = try encode(body) ?? Data()
         // Nobody should confirm what cannot go out.
         try Courier.check(body: body, method, target)

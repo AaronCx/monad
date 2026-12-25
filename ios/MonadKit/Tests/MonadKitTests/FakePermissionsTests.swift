@@ -212,6 +212,23 @@ import Testing
         #expect(try await room.state["permissions"] == "ask")
     }
 
+    /// The options of a session say it to each phone, and the computer can take it from one of them alone.
+    @Test func theOptionsSayWhatAPhoneMayChoose() async throws {
+        let room = try await Room(), options = "sessions/\(room.session)/options", offers = try Self.examples(.auto)["offers"]
+        #expect(try await room.pocket.says("GET", options).1["permissions"] == offers?["notAllowed"])
+        await room.studio.allow(.auto, on: room.pocket.id)
+        #expect(try await room.pocket.says("GET", options).1["permissions"] == offers?["allowed"])
+        #expect(try await room.other.says("GET", options).1["permissions"] == offers?["notAllowed"])
+        await room.studio.choose(.auto, in: room.session, by: room.pocket.id)
+        await room.studio.allow(.auto, on: room.other.id)
+        await room.studio.forbid(.auto, on: room.other.id)
+        #expect(try await room.other.says("GET", options).1["permissions"] == offers?["notAllowed"])
+        #expect(try await room.pocket.says("GET", options).1["permissions"] == offers?["allowed"])
+        #expect(try await room.state["permissions"] == "auto")
+        await room.studio.set(harnessCapabilities: ["options-v1", "details-v1"])
+        #expect(try await room.pocket.says("GET", options).1["permissions"] == nil)
+    }
+
     /// The computer is more careful there than what was signed. An older one does not take the word at all.
     @Test func intoASessionThatAsksAnyWordGoes() async throws {
         var room = try await Room()

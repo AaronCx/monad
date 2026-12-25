@@ -589,7 +589,7 @@ public final class MachineModel: Identifiable {
     /// reason of its own but that. `shown`: its name, where a screen shows that in another way.
     func words(for failure: MachineFailure, as shown: String? = nil) -> String {
         // The computer speaks of a question there, and that is not what this was. An answer to one has its words in `answer`.
-        if case .refused(_, "nonce_refused", _) = failure { return "That took too long. Try it once more." }
+        if case .refused(_, "nonce_refused", _) = failure { return info?.supportsModes == true ? AskingWords.didNotCount : "That took too long. Try it once more." }
         return Words.of(failure == .unpaired && reach == .unpaired ? .removed : asKnown(failure), shown ?? name)
     }
 

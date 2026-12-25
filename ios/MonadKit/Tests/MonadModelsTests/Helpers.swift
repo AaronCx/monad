@@ -60,6 +60,8 @@ struct AskingKey: DeviceKey {
 @MainActor final class Read {
     fileprivate(set) var reasons: [String] = []
     var meanwhile: @MainActor @Sendable () async -> Void = {}
+    /// They put the question away.
+    var isRefused = false
 }
 
 struct ReadingKey: DeviceKey {
@@ -71,6 +73,7 @@ struct ReadingKey: DeviceKey {
     func signature(for data: Data, reason: String) async throws -> Data {
         await MainActor.run { read.reasons.append(reason) }
         await read.meanwhile()
+        if await read.isRefused { throw AskingKey.Cancelled() }
         return try await key.signature(for: data, reason: reason)
     }
 }

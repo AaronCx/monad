@@ -238,8 +238,10 @@ answer runs it is called **Stop and ask me**, because that answer is stopped. Th
 messages start by it. The app goes on with it, for as long as it is on screen, until the computer says that
 the session asks. After more than five minutes in the background it needs another tap. "As last heard" means
 that the computer has not said it since the app is connected to it.
-Until such a session asks, this app cannot write there. The computer takes a message only when it was signed
-for just that, and the app does not sign it yet: it asks for no fingerprint and sends nothing.
+A message to such a session is signed for the word that stood in the line when you sent it, and the question
+for your fingerprint names it. When somebody chose the other one meanwhile, the message stays on the phone, and
+**Again** sends it for what stands there then. When the session asks by then, it goes out and you are asked. The
+computer says which phones may write there at all. On any other one **Send** is grey until the session asks.
 
 When the model or the effort of a message was not accepted, the agent did not get that message. It waits on
 the computer again as the first one, and the queue is on hold. The conversation has a row that says so, on

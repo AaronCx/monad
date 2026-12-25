@@ -10,9 +10,12 @@ struct AskingExamples: Decodable {
         var name, method, target: String
         var signed: Bool
         var body: JSONValue?
+        var signedText: String?
         var status: Int
         var answer: JSONValue
     }
+    var machineId, deviceId, number: String
+    var offers: [String: JSONValue]
     var requests: [Request]
     var events: [JSONValue]
 
@@ -78,6 +81,68 @@ struct AskingExamples: Decodable {
             } catch { #expect(!error.isFinal, "\(error)") }
         }
         #expect(counter.requests.count == 3)
+    }
+
+    /// The word is in the address, which is signed, so what a person confirmed counts for no other one.
+    @Test(arguments: words, [0, 70 * 1024]) func aMessageIsSignedForItsWord(word: SessionSummary.Permissions, more: Int) async throws {
+        let examples = try AskingExamples.read(word)
+        let example = try #require(examples.requests.first { $0.name == "a message while the first one is answered" })
+        let answer = String(decoding: try JSONEncoder().encode(example.answer), as: UTF8.self)
+        let counter = Counter((200, #"{"nonce":"\#(examples.number)"}"#), (200, answer)), key = ReadingKey()
+        let phone = try #require(MachineClient(counter.credentials, key: key, transport: counter))
+        let session = try #require(example.target.split(separator: "/").dropFirst(3).first.map(String.init))
+        let text = try #require(example.body?["text"]?.string) + String(repeating: "x", count: more)
+        let receipt = try await phone.send(NewPrompt(id: #require(example.body?["id"]?.string), text: text), to: session, word: word, reason: "Send")
+        #expect(receipt.id == example.body?["id"]?.string && receipt.state == .queued && key.reasons == ["Send"])
+        let sent = try #require(counter.requests.last), body = try #require(sent.httpBody), url = try #require(sent.url)
+        #expect(counter.requests.count == 2 && sent.httpMethod == example.method && "\(url.path())?\(url.query() ?? "")" == example.target)
+        #expect(sent.value(forHTTPHeaderField: ProofHeader.approvalSignature.rawValue) != nil)
+        guard more == 0 else { return }
+        let fields = SignedRequestFields(
+            method: example.method, target: example.target, machineId: examples.machineId, subjectId: examples.deviceId, nonce: examples.number, body: body)
+        #expect(fields.text == example.signedText)
+    }
+
+    /// One tap is one finger: the number can be gone because somebody had the session ask again, and then the same words would be confirmed for nothing.
+    @Test(arguments: words) func noSecondFingerIsAskedForAWord(word: SessionSummary.Permissions) async throws {
+        let refusal = #"{"error":{"code":"nonce_refused","message":"Too late."}}"#, number = #"{"nonce":"\#(try AskingExamples.read(word).number)"}"#
+        let counter = Counter((200, number), (401, refusal), (200, number), (200, #"{"id":"p","state":"queued"}"#)), key = ReadingKey()
+        let phone = try #require(MachineClient(counter.credentials, key: key, transport: counter))
+        do {
+            _ = try await phone.send(NewPrompt(id: "p", text: "go"), to: "s", word: word, reason: "Send")
+            Issue.record("it did not fail")
+        } catch { #expect(error == .refused(status: 401, code: "nonce_refused", message: "Too late.")) }
+        #expect(key.reasons.count == 1 && counter.requests.count == 2)
+    }
+
+    /// The computer takes that word never without a signature, and neither does this phone send it.
+    @Test(arguments: words) func aWordNeverGoesOutUnsigned(word: SessionSummary.Permissions) async throws {
+        let counter = Counter(), key = ReadingKey()
+        let phone = try #require(MachineClient(counter.credentials, key: key, transport: counter))
+        do {
+            _ = try await phone.send(NewPrompt(id: "p", text: "go"), to: "s", word: word, reason: nil)
+            Issue.record("it did not fail")
+        } catch {
+            let isRefusedHere = if case .refused(0, "invalid_request", _) = error { true } else { false }
+            #expect(isRefusedHere, "\(error)")
+        }
+        #expect(counter.requests.isEmpty && key.reasons.isEmpty)
+    }
+
+    /// Whether this phone may choose a word, and the computer's sentence where it may not.
+    @Test(arguments: words) func theOptionsSayWhatThisPhoneMayChoose(word: SessionSummary.Permissions) throws {
+        let offers = try AskingExamples.read(word).offers
+        #expect(offers.count == 3)
+        for (name, list) in offers {
+            let options = try JSONDecoder().decode(SessionOptions.self, from: JSONEncoder().encode(["models": [], "permissions": list] as JSONValue))
+            let read = try #require(options.permissions)
+            #expect(read.map(\.id) == [.ask, .auto, .skip] && read.map(\.offered) == list.array?.map { $0["offered"] == true }, "\(name)")
+            #expect(read.map(\.message) == list.array?.map { $0["message"]?.string }, "\(name)")
+        }
+        let odd: JSONValue = ["models": [], "permissions": [["id": "ask"], 7, ["id": "auto", "offered": false, "message": "No."]]]
+        #expect(try JSONDecoder().decode(SessionOptions.self, from: JSONEncoder().encode(odd)).permissions?.map(\.id) == [.auto])
+        let later: JSONValue = ["models": [], "permissions": "all"]
+        #expect(try JSONDecoder().decode(SessionOptions.self, from: JSONEncoder().encode(later)).permissions == nil)
     }
 
     @Test(arguments: words) func everyChangeIsRead(word: SessionSummary.Permissions) throws {

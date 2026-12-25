@@ -144,14 +144,13 @@ import Testing
 
     private nonisolated static let how = "This phone can write here once the session asks. Tap Ask me."
 
-    /// The computer takes a message there only signed for that very word, and this version signs none. A finger would be asked for nothing, with
-    /// words that say less than is so.
+    /// The computer takes a message there only from a phone that it allows to choose that very word. From any other one a finger would be asked for nothing.
     @Test(arguments: [
         ("skip", how, "Nothing asks here, so each message needs your fingerprint."),
         ("auto", how, "Claude decides by itself here, so each message needs your fingerprint."),
         ("later", "This app does not know who says yes here, so it cannot send. Tap Ask me.", nil),
     ] as [(String, String, String?)])
-    func whereNotEverythingAsksNothingIsSigned(value: String, words: String, why: String?) async throws {
+    func whereThisPhoneMayNotChooseItNothingIsSigned(value: String, words: String, why: String?) async throws {
         let screen = try await open(signs: true)
         let talk = screen.talk
         await screen.host.set(permissions: .init(rawValue: value), of: screen.session)
@@ -287,7 +286,7 @@ import Testing
         await screen.end()
     }
 
-    /// What the session is now is read before anything is said of the others, and nothing goes out meanwhile. Where this app cannot write, no finger
+    /// What the session is now is read before anything is said of the others, and nothing goes out meanwhile. Where this phone may not write, no finger
     /// helps them. One of them is taken back while that is read, and is in the field then.
     @Test(arguments: [false, true]) func whatIsBehindItIsNotToldToTryAgainInVain(isCovered: Bool) async throws {
         let screen = try await open()
