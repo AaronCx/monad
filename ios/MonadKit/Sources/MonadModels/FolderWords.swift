@@ -124,8 +124,21 @@ public enum FolderWords {
             : "\(title): a message was not sent yet, because it needs your fingerprint. Open it and tap Again."
     }
 
+    /// Where not everything asks, the computer takes a message only signed for that very word, and this version signs none. Nil where everything asks.
+    static func cannotWrite(_ permissions: SessionSummary.Permissions?) -> String? {
+        let why: String
+        switch permissions {
+        case nil, .ask: return nil
+        case .skip: why = "Nothing asks here"
+        case .auto: why = "The agent decides by itself here"
+        default: why = "This session may not ask"
+        }
+        return "\(why), so this app cannot write. On the computer: monad permissions ask <session>"
+    }
+
     /// Nil also in fix mode, where the mode says it.
     static func whySigned(_ session: SessionSummary?) -> String? {
+        if let why = cannotWrite(session?.permissions) { return why }
         guard let session, session.needsSignature, session.mode != .fix else { return nil }
         return "The agent can read everything in its folder without asking, so each message needs your fingerprint."
     }

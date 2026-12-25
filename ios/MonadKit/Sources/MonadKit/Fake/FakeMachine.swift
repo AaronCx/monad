@@ -484,9 +484,12 @@ public actor FakeMachine: Transport {
         announce(session)
     }
 
-    /// Nil as from a computer where every session asks.
+    /// Nil as from a computer where every session asks. Where not everything asks, each message is signed.
     public func set(permissions: SessionSummary.Permissions?, of session: String) {
+        guard let summary = talks[session]?.summary else { return }
         talks[session]?.summary.permissions = permissions
+        let asks = permissions == nil || permissions == .ask
+        if !asks || summary.signsMessages != nil { talks[session]?.summary.signsMessages = !asks || summary.mode == .fix || unasked.contains(session) }
         announce(session)
     }
 
@@ -1368,6 +1371,10 @@ public actor FakeMachine: Transport {
         if let summary = talks[session]?.summary, !summary.writable {
             return summary.state == .closed ? (409, Self.refusal("session_closed", "This session is closed."))
                 : (403, Self.refusal("not_writable", "A phone can read this session but not write to it."))
+        }
+        // The app signs for none of these.
+        if let permissions = talks[session]?.summary.permissions, permissions != .ask {
+            return (409, Self.refusal("permissions_changed", "Who says yes in this session has changed. Look at it again, then send the message once more."))
         }
         if turns[session] != nil || queued[session]?.isEmpty == false {
             guard (queued[session]?.count ?? 0) < 20 else {

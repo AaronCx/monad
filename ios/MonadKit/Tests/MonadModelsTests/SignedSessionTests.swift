@@ -137,6 +137,61 @@ import Testing
         await app.end()
     }
 
+    // MARK: Where not everything asks
+
+    private nonisolated static let how = ", so this app cannot write. On the computer: monad permissions ask <session>"
+
+    /// The computer takes a message there only signed for that very word, and this version signs none. A finger would be asked for nothing, with
+    /// words that say less than is so.
+    @Test(arguments: [("skip", "Nothing asks here"), ("auto", "The agent decides by itself here"), ("later", "This session may not ask")])
+    func whereNotEverythingAsksNothingIsSigned(value: String, words: String) async throws {
+        let screen = try await open(signs: true)
+        let talk = screen.talk
+        await screen.host.set(permissions: .init(rawValue: value), of: screen.session)
+        try await eventually("the news") { talk.whyNotSend == words + Self.how }
+        #expect(!talk.canSend && talk.showsComposer && talk.whySigned == words + Self.how)
+        await screen.send("go")
+        #expect(talk.draft == "go" && screen.states.isEmpty && screen.asked.reasons.isEmpty)
+        // What waits there goes out by itself, and that is still said.
+        await screen.host.setQueueSample(in: screen.session, signatures: true, held: true, rows: [("p", "Go on", true)])
+        await screen.host.hold(queueOf: screen.session, for: .asking)
+        try await eventually("it waits") { talk.heldNotice == "1 message waits here until this session asks again." }
+        await screen.host.hold(queueOf: screen.session, for: .message)
+        try await eventually("no message can start it") { talk.heldNotice == nil }
+        await screen.host.set(permissions: .ask, of: screen.session)
+        try await eventually("it asks again") { talk.canSend && talk.whyNotSend == nil }
+        await screen.end()
+    }
+
+    /// Its turn comes after the change, and nobody is asked for what cannot go out.
+    @Test func whatWaitedForItsTurnIsNotSignedThere() async throws {
+        let screen = try await open(signs: true), request = Gate()
+        await screen.line.before("POST prompt") { await request.wait() }
+        async let first: Void = screen.send("a")
+        try await eventually("confirmed, and on its way") { await request.isWaitedFor }
+        async let second: Void = screen.send("b")
+        try await eventually("it waits for the other one") { screen.states == [.sending, .waiting(isUnsure: false)] }
+        await screen.host.set(permissions: .skip, of: screen.session)
+        try await eventually("the news") { screen.talk.summary?.permissions == .skip }
+        await request.open()
+        _ = await (first, second)
+        #expect(screen.states.count == 2 && screen.states.last == .failed("Nothing asks here" + Self.how))
+        #expect(screen.asked.reasons.count == 1)
+        #expect(await screen.prompts().isEmpty)
+        await screen.end()
+    }
+
+    /// The computer says no, and that what this phone knew is old.
+    @Test func whoDidNotKnowItIsToldAndKnowsItThen() async throws {
+        let screen = try await open(signs: true)
+        await screen.host.withhold("session")
+        await screen.host.set(permissions: .skip, of: screen.session)
+        await screen.send("go")
+        #expect(screen.states.count == 1 && !screen.talk.canSend && screen.talk.whyNotSend == "Nothing asks here" + Self.how)
+        #expect(await screen.prompts().isEmpty)
+        await screen.end()
+    }
+
     // MARK: What waits there
 
     /// As in fix mode: neither taking one back nor another model is signed, so neither lets the others go on.

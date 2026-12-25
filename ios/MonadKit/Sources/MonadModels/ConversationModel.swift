@@ -396,7 +396,10 @@ public final class ConversationModel: Identifiable {
 
     /// Messages wait for a person there, from this phone or another one, and the next one that is sent goes behind them. Where
     /// messages are signed only one that was starts, and taking one back starts none.
-    public var heldNotice: String? { canSend && openChoice == nil ? held?.notice : nil }
+    public var heldNotice: String? {
+        guard openChoice == nil, let held, canSend || cannotWrite != nil && held.goesOnByItself else { return nil }
+        return held.notice
+    }
     /// The same for the list of them, where they can also only be read. Nil where the computer did not say why they wait.
     public var holdReason: String? { openChoice == nil ? held?.reason : nil }
 
@@ -580,8 +583,9 @@ public final class ConversationModel: Identifiable {
     private static let anotherCame = "Another message came after this one, so it was not sent."
     /// A message cannot go out before it is known whether it has to be signed.
     public var canSend: Bool {
-        !isEnded && machine.reach != .unpaired && summary?.writable == true && !(isSigned && machine.isKeyGone)
+        !isEnded && machine.reach != .unpaired && summary?.writable == true && cannotWrite == nil && !(isSigned && machine.isKeyGone)
     }
+    private var cannotWrite: String? { FolderWords.cannotWrite(summary?.permissions) }
 
     /// Where a phone cannot write, the place to write goes, but not with something in it.
     public var showsComposer: Bool { summary?.writable != false || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -591,6 +595,7 @@ public final class ConversationModel: Identifiable {
         if canSend { return nil }
         // Before the others, because to pair again changes nothing of it.
         if let summary, !summary.writable { return FolderWords.readOnly(isClosed: summary.state == .closed) }
+        if let cannotWrite { return cannotWrite }
         if isSigned, machine.isKeyGone { return "This phone has no key any more. Pair it again to write here." }
         if machine.reach == .unpaired { return "\(machine.name) removed this phone. Pair it again to write here." }
         return "\(machine.name) has not said yet what this session is, so nothing can be sent."
@@ -1307,6 +1312,7 @@ public final class ConversationModel: Identifiable {
         }
         // Since the tap. Nobody should confirm what cannot go out. Of one that can have arrived the computer still says what became of it.
         if let summary, !summary.writable, !place.isUnsure { return set(.failed(FolderWords.readOnly(isClosed: summary.state == .closed)), of: one.id) }
+        if let cannotWrite { return set(place.isUnsure ? .unsure("\(Self.unsure) \(cannotWrite)") : .failed(cannotWrite), of: one.id) }
         do {
             let receipt = try await machine.client.send(
                 one.prompt, to: session, reason: FolderWords.reason(ofMessageTo: summary, on: machine.name, onMac: machine.isMac),
@@ -1368,7 +1374,7 @@ public final class ConversationModel: Identifiable {
 
     /// Such a refusal says that what this phone knew of the session was old. No news say it where a folder went off the list.
     private func readAnew(after failure: MachineFailure) async {
-        guard case .refused(_, let code, _) = failure, ["signature_required", "not_writable", "session_closed"].contains(code) else { return }
+        guard case .refused(_, let code, _) = failure, ["signature_required", "not_writable", "session_closed", "permissions_changed"].contains(code) else { return }
         await machine.find(session, again: true)
     }
 

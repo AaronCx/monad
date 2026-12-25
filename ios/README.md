@@ -196,8 +196,13 @@ An unavailable queue or a failed read does not mean the queue is empty.
 that. A stop, an error or a restart can also leave it on hold, and then this view does not say why.
 It only reads the queue while open and active.
 It never sends a message or releases a hold. Sending a new message can restart earlier work.
-Where messages are not signed, taking a message back can do that too. Where they are, as in fix mode
-or where nothing asks, that starts nothing: the phone needs a signed send to resume a held queue.
+Where messages are not signed, taking a message back can do that too. Where they are, as in fix mode,
+that starts nothing: the phone needs a signed send to resume a held queue.
+
+Where the sheet of a session says **Nothing asks**, **Decides by itself** or **May not ask**, this app cannot
+write yet. The computer takes a message there only when it was signed for just that, and the app does not
+sign it. It says so where you write, asks for no fingerprint and sends nothing. To write there, have the
+session ask again. On the computer: `monad permissions ask <session>`.
 
 When the model or the effort of a message was not accepted, the agent did not get that message. It
 waits on the computer again as the first one, and the queue is on hold. The conversation has a row

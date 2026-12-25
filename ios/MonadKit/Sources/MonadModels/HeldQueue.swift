@@ -36,8 +36,11 @@ struct HeldQueue: Equatable {
     var reason: String? {
         var open = self
         open.isWritable = true
-        return open.waitsFor != nil || heldFor == .asking || heldFor == .switching ? open.notice : nil
+        return open.waitsFor != nil || goesOnByItself ? open.notice : nil
     }
+
+    /// Nothing that is sent from here changes it.
+    var goesOnByItself: Bool { heldFor == .asking || heldFor == .switching }
 
     /// Where one writes.
     var notice: String {
