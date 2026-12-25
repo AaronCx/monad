@@ -84,8 +84,8 @@ git executes code too, and takes part of it from the directory it runs in: hooks
 checkout (git 2.54 on), a `core.fsmonitor` command, the config of a directory built like a bare
 repository. The git commands monad runs for itself (fetching, `worktree add`, the fix branch, the
 diffs the checks read) therefore run no hook and no fsmonitor, the user's own included, and refuse
-such a directory, in every session. The vendor of an untrusted session gets the same settings in its environment, because in a review it runs
-read-only git such as `git status` without asking monad; a commit a human approves in such a session runs no hook either.
+such a directory, in every session. The vendor of an untrusted session gets the same settings in its environment, for the git that it starts
+by itself; a commit a human approves in such a session runs no hook either.
 git has no switch for all config-defined hooks, so monad turns each off by the name it reads from
 the config at that moment: for the vendor, when it starts.
 

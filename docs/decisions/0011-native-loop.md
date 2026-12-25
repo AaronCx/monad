@@ -416,9 +416,9 @@ fake server (`packages/backends/test/fixtures/fake-ollama.ts`) does with a size,
   allowlist applies to the vendor's tool named `Bash` only (decision 0009). A later change may
   extend it to the native `shell`, which runs exactly the `rawInput.command` the policy judged; it
   must make the trusted name depend on the session's backend and pass the verify pass.
-- The native `run_checks`, `list_checks` and `check_config` are recognized by the policy only when
+- The native `run_checks`, `list_checks`, `check_config` and `show_diff` are recognized by the policy only when
   the record says the session is native, the request has no `_meta` and no legacy rule target, the
-  kind is `other`, and the name is one of the three. A model-supplied tool name never produces a
+  kind is `other`, and the name is one of the four. A model-supplied tool name never produces a
   request: an unknown name is an invalid call, answered without asking. Since 2026-12-22 a recognized
   `run_checks` that would start a command of the repository asks a person in an interactive session,
   as a vendor's does (decision 0007).

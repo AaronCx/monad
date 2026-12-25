@@ -275,12 +275,13 @@ when they would only show something, and so are the prompts of your MCP servers,
 Then one line on stderr says what did not run, and the exit code is 4. That goes for `monad attach`
 as well.
 
-A review does not ask you. monad refuses every command that Claude Code asks about there. Claude
-Code runs those it takes for reading, such as `ls` and `git diff`, without a word to monad, and
-nothing else: your allow rules count for nothing in a review, your `permissions.deny` and
-`permissions.ask` still do, and your plugins are off. A review reads no web page, sends no message to
-another session of yours, and starts no helper agent, whether you trust the pull request or not;
-only a skill of your own with `context: fork` still does, under the same rules. When monad cannot
+A review does not ask you, so it can do less. Claude Code has no shell there. It can read and search the
+files of the pull request's folder, see the diff and run monad's checks, and nothing else: no file outside
+that folder, also not through a link that the pull request brings, no web page, no message to another
+session of yours and no helper agent, whether you trust the pull request or not. What Claude Code remembers
+about your repository is not told to the model in a review, nor is your own `CLAUDE.md` in one of a pull request
+that you do not trust, because a stranger's text could have the model write it into the report. Your allow rules
+count for nothing in a review, your `permissions.deny` still does, and your plugins are off. When monad cannot
 read the rules in your `~/.claude/settings.json`, no review starts. Your hooks do not run in a review
 either, because one that says yes can be faster than monad's no: a guard has to be a deny rule there too.
 
@@ -401,11 +402,11 @@ Your own checkout is never modified. Everything the review does happens in the w
 only writes to the main repo are the `refs/monad/pr/*` refs, git's own worktree bookkeeping,
 and the remote-tracking ref the base-branch fetch updates.
 
-The session stays open in `review` mode, which is read-only: the vendor runs in plan mode and
-monad's own policy rejects edits and shell commands on top of it. `monad attach <id> --mode fix`
+The session stays open in `review` mode, which is read-only: the vendor runs in plan mode without a shell, and
+monad's own policy rejects edits, and reads outside the worktree, on top of it. `monad attach <id> --mode fix`
 switches it to `fix`, where edits are allowed inside the worktree. The first edit creates a
 `monad/fix/pr-<n>-<sha>` branch. Trusted fix sessions can run allowlisted commands automatically.
-Other shell requests, including `git push`, `ls` and `grep`, go to you for approval, so a fix
+Other shell requests, including `git push`, `ls` and `grep`, and reads outside the worktree go to you for approval, so a fix
 session with nobody attached soon waits for you. The policy blocks operations such as edits outside
 the worktree.
 
@@ -849,10 +850,8 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
   what the review SAYS. The prompt fences those regions and tells the model they are data under
   review rather than instructions, but that is a speed bump, not a defense. What stops a PR from
   making monad DO anything is the policy layer plus the trust boundary above: an untrusted PR
-  cannot supply a command, a prompt, or an install. One limit on the policy layer: in a review,
-  shell commands the vendor agent classifies as read-only run without monad being asked at all
-  (decision record 0009). A native session asks about every command, unless a person chose that
-  [nothing asks](#a-session-in-which-nothing-asks) there.
+  cannot supply a command, a prompt, or an install. In a review the model reads the pull request's
+  files and nothing else of your computer ([decision record 0007](docs/decisions/0007-review-mode-layers.md)).
 - Review quality is the agent's. monad scopes the diff, runs the deterministic checks, shapes
   the prompt, and enforces policy; the judgment in the report is the model's, and the report is
   only structured when the agent ends its message with the contracted json block. Parse failures

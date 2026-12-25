@@ -55,6 +55,23 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
+## A review reads only the pull request's folder
+
+Built 2026-12-25 on `fix/review-reads`, from `70458f01`. A review of a stranger's pull request asks nobody, and what the model writes there can be
+published with `--post`. monad's rule said yes to every read, and Claude Code ran many commands with no question, so a text in a
+pull request could have nearly any file of the computer read into that report. Measured with the real Claude Code and a made-up
+model. Record 0007, "What a review can read", has the rules, the measurements and what is left.
+
+- Claude Code has no shell in a review, and three tools of its own: to read, to search and to list files. monad judges every call, and refuses
+  what is not surely inside the review's folder, also behind a link.
+- `show_diff` is new in monad-checks. It shows what the pull request changes, for Claude Code and for monad's own loop, which could not see it before.
+- What Claude Code remembers about the repository is no longer told in a review, nor the user's own `CLAUDE.md` in one that is not trusted.
+- In fix mode a read outside the folder goes to a person. Until now it was allowed.
+
+A first version of this did not hold: an agent that had not written it went around it with one short command, and found that it could remove a link
+of the user's. It was thrown away. The tests that said "a review runs the commands that look" and "reads are allowed anywhere" say the new rules
+now, and each new one also shows what happened without the rule.
+
 ## A first evening with it, looked through before it happens
 
 Built 2026-12-25 on `fix/first-evening`, from `1e44ff86`. Seven agents that had not written any of it read and ran the whole as its owner would on the first evening: put a new build in place, publish the door, pair,

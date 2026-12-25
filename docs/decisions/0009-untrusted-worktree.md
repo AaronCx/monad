@@ -288,7 +288,7 @@ Re-verified below):
   is `execute` and can never pass, however it is titled;
 - the name comes from `permissionToolNameTrusted`, which reads only vendor-set fields;
 - the suffix after `mcp__monad-checks__` is a tool monad actually serves: `run_checks`,
-  `list_checks`, `check_config`.
+  `list_checks`, `check_config` (and since 2026-12-25 `show_diff`).
 
 Measuring what the vendor actually sends changed the answer here. On a `session/request_permission`
 the adapter attaches `toolCall._meta.claudeCode.toolName` only for sub-agent calls, so a top-level
@@ -566,7 +566,7 @@ reads back untrusted, does not make the user's own repository untrusted.
   the classification is the vendor's. (R1 Unit 2: still so. In an untrusted session the git among
   them now runs no code from the worktree, see What git may run below. Since 2026-12-22 closed for
   fix and interactive sessions, where these commands ask as well, and as it was for a review;
-  decision 0007.)
+  decision 0007. Since 2026-12-25 a review has no shell; "What a review can read" in the same record.)
 - Requests of unknown kind in fix mode go to a human, who may approve them. RULE policy.ts,
   decideFixPermission: a request with no kind, or one whose vendor name claims leave its kind
   unknown, is forwarded, never answered above what its own kind gets; with nobody attached it is
