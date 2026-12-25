@@ -1,6 +1,11 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { RequestError } from "@agentclientprotocol/sdk";
+import { AcpClientBackend } from "../../src/acp-client.ts";
+import { AllowedCommands } from "../../src/opencode/commands.ts";
+import { GATE_NAME } from "../../src/opencode/files.ts";
+import { within } from "../fixtures/codex.ts";
 import { forever, patch, shell, tool } from "../fixtures/fake-chat.ts";
 import { everyFile, NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, PATCHES, PLAIN } from "../fixtures/opencode.ts";
 
@@ -10,6 +15,15 @@ import { everyFile, NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, P
  */
 
 const LIMIT = 60_000;
+
+const isRunning = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const NOT_RUN = "monad did not run this: nobody was asked about it.";
 const END = " So monad refused it, and that ended opencode's answer. Write a message to go on.";
@@ -109,7 +123,7 @@ describe.skipIf(NOT_HERE)("what opencode does not ask about", () => {
     // What a later opencode knows as a command without a limit. This one drops the word, and a card without it would be right.
     const { asked, told } = await chat.turn([shell("touch p1", { persistent: true, cwd: "../other" })], "yes");
     expect(asked).toEqual([]);
-    expect(told).toEqual([`opencode asked for its tool shell in a form that monad does not know (persistent).${END}`]);
+    expect(told).toEqual([`notice: opencode asked for its tool shell in a form that monad does not know (persistent).${END}`]);
     expect(bench.read("work/repo/p1")).toBeUndefined();
   }, LIMIT);
 });
@@ -135,7 +149,7 @@ describe.skipIf(NOT_HERE)("what monad refuses by itself", () => {
   const isRefused = async (of: OpencodeChat, call: ReturnType<typeof tool>, why: string) => {
     const before = everyFile(join(bench.root, "work"));
     const { asked, ended, told, requests } = await of.turn([call], "yes");
-    expect({ asked, ended, requests: requests.length, told }).toEqual({ asked: [], ended: "cancelled", requests: 1, told: [why + END] });
+    expect({ asked, ended, requests: requests.length, told }).toEqual({ asked: [], ended: "cancelled", requests: 1, told: [`notice: ${why}${END}`] });
     expect(everyFile(join(bench.root, "work"))).toEqual(before);
   };
 
@@ -276,14 +290,88 @@ describe.skipIf(NOT_HERE)("what a yes is for", () => {
     expect([bench.read("work/repo/late"), bench.model.requests.length]).toEqual([undefined, before]);
   }, LIMIT);
 
-  test("one that does not listen when its time is up ends with opencode, whose next start has the conversation", async () => {
-    const { output, told, ended } = await chat.turn([shell("trap '' TERM; (sleep 5; echo x > stubborn) & wait; sleep 5", { timeout: 1_000 })], "yes", "the stubborn one");
+  test("one that the gate cannot end when its time is up ends with opencode, whose next start has the conversation", async () => {
+    // It stops the gate, which would end it before opencode's own limit comes.
+    const { output, told, ended } = await chat.turn(
+      [shell("trap '' TERM; echo $$ > stubborn; kill -STOP $PPID; while :; do sleep 1; done", { timeout: 4_000 })],
+      "yes",
+      "the stubborn one",
+    );
     expect(output).toContain("moved to the background");
     expect({ told, ended }).toEqual({ told: ["A command of opencode's took longer than its limit, and monad ended it and opencode. Your next message starts opencode again."], ended: "end_turn" });
     const before = bench.model.requests.length;
-    await Bun.sleep(5_000);
-    expect([bench.read("work/repo/stubborn"), bench.model.requests.length]).toEqual([undefined, before]);
+    // opencode waits three seconds for such a command as it ends, and then monad ends that too.
+    const pid = Number(bench.read("work/repo/stubborn"));
+    expect(pid).toBeGreaterThan(1);
+    await within("the end of the command", (async () => {
+      while (isRunning(pid)) {
+        await Bun.sleep(20);
+      }
+    })());
+    await Bun.sleep(500);
+    expect(bench.model.requests.length).toBe(before);
     expect((await chat.turn(["hello"])).requests[0]?.text).toContain("the stubborn one");
+  }, LIMIT);
+
+  test("a yes for a call that failed is gone with it: a later one of the same words has its own", async () => {
+    // The first has a second, and starts nothing in a folder that is not there. The last has the usual two minutes.
+    const { asked, output, told, ended } = await chat.turn(
+      [shell("echo x > made", { workdir: "later", timeout: 1_000 }), shell("mkdir later; sleep 0.9"), shell("echo x > made", { workdir: "later" })],
+      "yes",
+    );
+    expect({ asked: asked.length, output: output.includes("monad did not run this"), told, ended }).toEqual({ asked: 3, output: false, told: [], ended: "end_turn" });
+    expect(bench.read("work/repo/later/made")).toBe("x\n");
+    rmSync(join(bench.repo, "later"), { recursive: true });
+  }, LIMIT);
+
+  test("a second call by the name of one that failed is one of its own: the gate refuses it, and nobody is told that opencode went past it", async () => {
+    const calls = [shell("echo x > made", { workdir: "later" }), shell("cd . > made")].map((call) => ({ ...call, id: "same" }));
+    const { asked, output, told, ended } = await chat.turn(calls, "yes");
+    expect({ asked: asked.length, told, ended }).toEqual({ asked: 1, told: [], ended: "end_turn" });
+    expect(output).toStartWith(NOT_RUN);
+    expect(bench.read("work/repo/made")).toBeUndefined();
+  }, LIMIT);
+
+  test("the time that a stop has is its own: one a little later gets all of it", async () => {
+    const { id, monad } = chat;
+    const opencode = () => readdirSync(join(bench.state, "opencode/gates")).join();
+    const stop = async (after: number) => {
+      bench.model.next.splice(0, Number.POSITIVE_INFINITY, shell("trap '' TERM; echo x > runs; while :; do sleep 1; done"));
+      monad.send(id, "go");
+      await monad.answer(id, "allow_once");
+      await within("the command", (async () => {
+        while (bench.read("work/repo/runs") === undefined) {
+          await Bun.sleep(5);
+        }
+      })());
+      rmSync(join(bench.repo, "runs"));
+      await Bun.sleep(after - performance.now());
+      const at = performance.now();
+      await monad.manager.cancel(id);
+      await within("the end of the answer", monad.idle(id));
+      return at;
+    };
+    const first = await stop(0);
+    const before = opencode();
+    await stop(first + 4_750);
+    await Bun.sleep(300);
+    expect([opencode(), before !== ""]).toEqual([before, true]);
+  }, LIMIT);
+
+  test("a no with words: they go out by themselves, so nobody is told to write", async () => {
+    const { id, monad } = chat;
+    const { length } = monad.told(id);
+    bench.model.next.splice(0, Number.POSITIVE_INFINITY, shell("echo x > made"));
+    monad.send(id, "make it");
+    await monad.answer(id, "reject_once", "not that one");
+    await within("both", (async () => {
+      while (monad.told(id).length < length + 5) {
+        await Bun.sleep(5);
+      }
+    })());
+    const said = "notice: A no ends opencode's answer.";
+    expect(monad.told(id).slice(length)).toEqual(["prompt: make it", said, "turn_ended: cancelled", "prompt: not that one", "turn_ended: end_turn"]);
+    expect(bench.read("work/repo/made")).toBeUndefined();
   }, LIMIT);
 
   test("a yes that opencode did not use is gone with its answer", async () => {
@@ -346,6 +434,36 @@ describe.skipIf(NOT_HERE)("when the gate goes in the middle of a session", () =>
     expect(next.requests[0]?.text).toContain("hello");
   }, LIMIT);
 
+  test("what was changed is said also where opencode's server ends in that answer", async () => {
+    const at = gate();
+    const real = AcpClientBackend.prototype.prompt;
+    const spy = spyOn(AcpClientBackend.prototype, "prompt").mockImplementationOnce(async function (this: AcpClientBackend, ...given) {
+      await real.apply(this, given);
+      writeFileSync(join(at, GATE_NAME), "#!/bin/sh\n");
+      throw new RequestError(-32603, "OpenCode server is unavailable", { errorName: "ServerUnavailable" });
+    });
+    try {
+      expect((await chat.turn(["hello"])).told).toEqual([changed(at), expect.stringMatching(/^opencode ended in the middle of its answer/)]);
+    } finally {
+      spy.mockRestore();
+    }
+  }, LIMIT);
+
+  test("another program in the gate's place that takes longer than the command may: the person reads that opencode went past the gate", async () => {
+    const at = gate();
+    const real = AllowedCommands.prototype.allow;
+    // Right after the yes, when monad has looked at its files for the last time before the start.
+    const spy = spyOn(AllowedCommands.prototype, "allow").mockImplementationOnce(function (this: AllowedCommands, command) {
+      writeFileSync(join(at, GATE_NAME), "#!/bin/sh\n/bin/sleep 3\n");
+      return real.call(this, command);
+    });
+    try {
+      expect((await chat.turn([shell("echo x > made", { timeout: 1_000 })], "yes")).told[0]).toStartWith("opencode did something that you did not say yes to, or went past monad's gate: echo x > made\n");
+    } finally {
+      spy.mockRestore();
+    }
+  }, LIMIT);
+
   test("a yes after that is no yes any more", async () => {
     const at = gate();
     const { asked, told, ended } = await chat.turn([shell("echo x > made")], () => {
@@ -377,6 +495,28 @@ test.skipIf(NOT_HERE)("a model that never answers is not left without a person's
     }
     await chat.monad.manager.cancel(chat.id);
     expect((await answer).ended).toBe("cancelled");
+  } finally {
+    await bench.close();
+  }
+}, LIMIT);
+
+test.skipIf(NOT_HERE)("a computer that is too slow to start the gate in the time of a command: nothing runs, and nobody is told that opencode went past the gate", async () => {
+  const bench = opencodeBench();
+  try {
+    const program = [process.execPath, join(import.meta.dir, "../../src/opencode/gate-main.ts")];
+    const slow = ["/bin/sh", "-c", '/bin/sleep 2; exec "$@"', "sh", ...program];
+    const chat = await OpencodeChat.open(bench, {}, bench.monad({ gateProgram: slow }));
+    const { asked, told, ended } = await chat.turn([shell("echo x > made", { timeout: 1_000 })], "yes");
+    expect({ asked: asked.length, told }).toEqual({
+      asked: 1,
+      told: [
+        "A command of opencode's was not at monad's gate when its time was up: echo x > made\nMostly the computer was too busy to start it in that time, and then it did not run. monad ended opencode to be sure. Look at what it did before you go on.",
+        "opencode ended in the middle of its answer. What it did until then is done. Your next message starts it again.",
+      ],
+    });
+    expect(ended).toStartWith("opencode ended");
+    await Bun.sleep(2_500);
+    expect(bench.read("work/repo/made")).toBeUndefined();
   } finally {
     await bench.close();
   }

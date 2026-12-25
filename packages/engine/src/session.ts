@@ -136,8 +136,10 @@ export class SessionOptionError extends Error {
   constructor(
     readonly option: "model" | "effort",
     message: string,
+    /** The vendor's own error, as the cause. */
+    more?: ErrorOptions,
   ) {
-    super(message);
+    super(message, more);
     this.name = "SessionOptionError";
   }
 }
@@ -460,6 +462,11 @@ export interface BackendHooks {
    * session/load after a daemon restart (context not restored).
    */
   onError(payload: ErrorPayload): void;
+  /**
+   * Whether a message goes out by itself as soon as this answer is over, although it ends with a no: what the person wrote along
+   * with it. For a backend that says in the log what to do after a no. Optional, and "no" where it is absent.
+   */
+  wordsFollow?(): boolean;
   /**
    * The vendor switched the session, on its own, to a mode the session's
    * monad mode does not allow (`reportedModeId` is the vendor's id), for
@@ -1614,7 +1621,7 @@ export class SessionManager {
       writing.enqueue(id, prompt);
       if (stopped) {
         this.holdQueue(id);
-        const payload: ErrorPayload = { message: STOPPED_FIRST, heldFor: "message", promptId: prompt.promptId };
+        const payload: ErrorPayload = { message: STOPPED_FIRST, heldFor: "message", promptId: prompt.promptId, notice: true };
         this.appendAndPublish(id, "error", payload);
       } else {
         if (decides) {
@@ -1957,7 +1964,7 @@ export class SessionManager {
       const row = this.store.permissionsRow(id);
       if (row && this.store.ownsRun(row, this.pid)) {
         // The session stays as another phone chose it. Where it is over for the session, that has its own event.
-        this.appendAndPublish(id, "error", { message: SENDER_MAY_NOT });
+        this.appendAndPublish(id, "error", { message: SENDER_MAY_NOT, notice: true } satisfies ErrorPayload);
       }
     } catch (error) {
       console.error(`monadd: judging the answer that runs in session ${id} failed: ${errorMessage(error)}`);
@@ -2572,7 +2579,7 @@ export class SessionManager {
       const writing = this.store.writing;
       if (writing.queueLength(id) > 0) {
         const decided = session.cancelled === true && session.actedAfterCancel === true;
-        const words = session.wordsWithDenials?.find((promptId) => writing.promptRow(id, promptId)?.state === "queued");
+        const words = this.wordsThatWait(session);
         const holds = ended === "failed" || (session.cancelled ? !decided : ended !== "ok" && words === undefined);
         if (holds || writing.held(id)) {
           this.holdQueue(id);
@@ -2586,6 +2593,21 @@ export class SessionManager {
     } catch (error) {
       console.error(`monadd: what follows the turn of session ${id} failed: ${errorMessage(error)}`);
     }
+  }
+
+  /** What a person wrote with a no in the turn that runs, and that still waits. */
+  private wordsThatWait({ id, wordsWithDenials }: LiveSession): string | undefined {
+    return wordsWithDenials?.find((promptId) => this.store.writing.promptRow(id, promptId)?.state === "queued");
+  }
+
+  /** Whether finishTurn will go on with them (BackendHooks.wordsFollow), as things stand. */
+  private wordsFollow(session: LiveSession): boolean {
+    if (this.wordsThatWait(session) === undefined || this.store.writing.held(session.id)) {
+      return false; // A cancel holds them too.
+    }
+    // startNext takes back what is over, and goes on behind it.
+    const next = this.store.writing.queue(session.id).find((message) => this.keepsBack(session, message)?.why !== "over");
+    return next !== undefined && this.keepsBack(session, next) === undefined;
   }
 
   /**
@@ -2665,7 +2687,7 @@ export class SessionManager {
     this.holdQueue(session.id);
     if (session.told !== promptId) {
       session.told = promptId;
-      const payload: ErrorPayload = { message: waitsUntilAsked(now), heldFor: "asking", promptId };
+      const payload: ErrorPayload = { message: waitsUntilAsked(now), heldFor: "asking", promptId, notice: true };
       this.appendAndPublish(session.id, "error", payload);
     }
   }
@@ -3124,7 +3146,8 @@ export class SessionManager {
       this.appendAndPublish(id, "error", {
         message: `${left}; monad set the session's mode again`,
         reportedModeId,
-      });
+        notice: true,
+      } satisfies ErrorPayload);
     } catch (error) {
       // The set_mode took, but the log cannot say so. The backend is
       // stopped rather than run on with a transcript that does not show
@@ -3462,6 +3485,7 @@ export class SessionManager {
         onError: whileOpen((payload) => {
           this.appendAndPublish(id, "error", payload);
         }),
+        wordsFollow: () => !isOver(session) && this.wordsFollow(session),
         onNoJudgement: whileOpen(() => {
           if (deciding) {
             this.endPermissions(id, "harness");

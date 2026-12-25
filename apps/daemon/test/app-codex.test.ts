@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { GatedLook } from "@aaroncx/backends";
 import { BackendSetupError, onlyTalks, SessionOptionError } from "@aaroncx/engine";
 import { MachineResponseSchema, SessionOptionsSchema } from "@aaroncx/protocol";
-import { gatedDoor, LOCAL, refusal } from "./fixtures/gated-door.ts";
+import { gatedDoor, LOCAL, refusal, TALKS } from "./fixtures/gated-door.ts";
 import { waitFor } from "./helpers.ts";
 
 /**
@@ -43,7 +43,7 @@ const setup = (before: GatedLook | undefined = READY) =>
 test("the machine's list has it right after Claude, with its models, and only that everything asks", async () => {
   const { phone, seen } = await setup();
   const list = async () => MachineResponseSchema.parse((await phone.machine()).json).backends?.map(({ permissions: _permissions, ...entry }) => entry);
-  const entry = { id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" } };
+  const entry = { id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, modes: ["interactive" as const], readsUnasked: false };
   expect((await list())?.map(({ id }) => id)).toEqual(["claude-acp", "codex-acp", LOCAL]);
   expect((await list())?.[1]).toEqual({ ...entry, state: "ready", version: "1", models: MODELS });
   const { permissions } = MachineResponseSchema.parse((await phone.machine()).json).backends?.[1] ?? {};
@@ -115,6 +115,35 @@ test("a start goes where one with Claude goes, and is trusted as far: a project,
   await waitFor(() => s.got.some((turn) => turn.model === "gpt-b"), "the first message");
   expect(s.got.at(-1)).toEqual({ backend: "codex-acp", model: "gpt-b", effort: "low", text: "Look at the build" });
   expect(s.store.get(id)?.backend).toBe("codex-acp");
+});
+
+test("a start goes in exactly the modes that the list names, for every agent", async () => {
+  const s = await setup();
+  const { backends = [] } = MachineResponseSchema.parse((await s.phone.machine()).json);
+  expect(backends.map(({ id, modes }) => [id, modes])).toEqual([["claude-acp", ["interactive", "fix"]], ["codex-acp", ["interactive"]], [LOCAL, ["interactive", "fix"]]]);
+  for (const { id: backend, modes } of backends) {
+    const answers: Array<[mode: string, answer: unknown]> = [];
+    for (const mode of ["interactive", "fix", "review", "plan"]) {
+      const { status, json } = await s.start({ backend, mode, projectId: s.project.id, ownCopy: true });
+      answers.push([mode, status === 200 ? json.mode : json.error.code]);
+    }
+    expect([backend, answers]).toEqual([backend, answers.map(([mode]) => [mode, modes?.some((each) => each === mode) ? mode : "mode_refused"])]);
+  }
+});
+
+test("a model that only talks takes no fix, also where only the start's own look finds it, and nothing is made", async () => {
+  const s = await setup();
+  const before = s.made();
+  s.seen.found = [{ id: TALKS, model: "gemma", onlyTalks: true }];
+  const fix = { backend: TALKS, mode: "fix", projectId: s.project.id, ownCopy: true };
+  const why = "This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools.";
+  for (const more of [fix, fix, { ...fix, model: "gemma" }]) {
+    expect(refusal(await s.start(more))).toEqual([400, "mode_refused", why]);
+  }
+  expect(s.made()).toEqual(before);
+  const { backends = [] } = MachineResponseSchema.parse((await s.phone.machine()).json);
+  expect(backends.at(-1)).toMatchObject({ id: TALKS, modes: ["interactive"], readsUnasked: false });
+  expect((await s.started200({ ...fix, mode: "interactive" })).backend).toBe(TALKS);
 });
 
 test("the same start sent twice makes one session, and another one under its id is refused", async () => {

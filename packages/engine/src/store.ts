@@ -31,7 +31,7 @@ import {
   toFtsQuery,
 } from "./indexer.ts";
 import { monadStateDir } from "./paths.ts";
-import { PIECE_KEY, pieceOf, PRINTED_META_KEY, withPrinted } from "./printed.ts";
+import { PIECE_KEY, pieceOf, PRINTED_META_KEY, stillRuns, withPrinted } from "./printed.ts";
 import { eventPaths, RepoResolver } from "./repos.ts";
 import { type LockState, RunnerLock } from "./runner-lock.ts";
 import { type LogSummary, SUMMARY_VERSION, SummaryTracker, type TurnOutcome } from "./summary.ts";
@@ -983,11 +983,14 @@ export class SessionStore {
           if (!row) {
             throw new Error(`append failed for session ${sessionId}`);
           }
-          this.touch(sessionId);
+          const event: EventRecord = { seq: row.seq, sessionId, ts, kind, payload: payload ?? null };
+          // A server that somebody left running would stay on top of every list.
+          if (!stillRuns(event)) {
+            this.touch(sessionId);
+          }
           if (kind === "prompt") {
             this.writing.notePromptEvent(sessionId, payload, ts);
           }
-          const event: EventRecord = { seq: row.seq, sessionId, ts, kind, payload: payload ?? null };
           if (index) {
             const cache = this.indexCache.get(sessionId);
             if (cache) {

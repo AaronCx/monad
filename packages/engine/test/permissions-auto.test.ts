@@ -621,7 +621,7 @@ describe("the end of it", () => {
       }
       await s.idle();
       expect([when, backend.closed, s.log("turn_ended"), s.log("error"), s.log("permissions_changed").length]).toEqual([
-        when, true, [{ stopReason: "cancelled" }], [{ message: SENDER_MAY_NOT }], 1,
+        when, true, [{ stopReason: "cancelled" }], [{ message: SENDER_MAY_NOT, notice: true }], 1,
       ]);
       // What the other one chose holds for its own messages.
       s.manager.recheckPermissions();

@@ -28,6 +28,9 @@ type BufferedItem =
   | { type: "error"; params: MonadErrorNotification }
   | { type: "permissions"; params: PermissionsNotification };
 
+/** An event of the log's kind "error" with `notice` tells of something, and nothing failed (decision record 0014). */
+const errorLine = ({ message, notice }: MonadErrorNotification): string => (notice === true ? message : `error: ${message}`);
+
 const codeOf = (char: string): string => `\\u{${char.codePointAt(0)?.toString(16)}}`;
 
 /**
@@ -143,7 +146,7 @@ export class Renderer {
       this.buffer.push({ type: "error", params });
       return;
     }
-    this.renderNotice(`error: ${params.message}`);
+    this.renderNotice(errorLine(params));
   }
 
   /** Handles one incoming _monad.sh/permissions_changed extension notification. */
@@ -182,7 +185,7 @@ export class Renderer {
       if (item.type === "update") {
         this.renderUpdate(item.params);
       } else {
-        this.renderNotice(`${item.type === "error" ? "error: " : ""}${item.params.message}`);
+        this.renderNotice(item.type === "error" ? errorLine(item.params) : item.params.message);
       }
     }
   }

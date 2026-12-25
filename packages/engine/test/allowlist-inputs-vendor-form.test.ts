@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import type { ContainmentHost } from "../src/containment.ts";
 import { decideFixPermission, editedExecAllowlistInputs, isExecAllowlistInput } from "../src/policy.ts";
 import { FakeFs } from "./fixtures/fake-fs.ts";
+import { temporaryFolders } from "../../backends/test/fixtures/temporary-folders.ts";
+
+const temporary = temporaryFolders();
 
 /**
  * Verify pass V2-2: a granted edit of package.json through a spelling the
@@ -63,7 +65,7 @@ function nextTestRun(worktree: string, edited: boolean, host?: ContainmentHost):
 }
 
 describe("reproduction V2-2 on this machine's filesystem", () => {
-  const worktree = realpathSync(mkdtempSync(join(tmpdir(), "monad-inputs-form-")));
+  const worktree = realpathSync(temporary("monad-inputs-form-"));
   writeFileSync(join(worktree, "package.json"), '{"scripts":{"test":"echo ok"}}');
 
   test("a granted relative or white-space-padded edit counts, so the next bun run test asks", () => {

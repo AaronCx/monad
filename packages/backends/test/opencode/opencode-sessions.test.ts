@@ -3,6 +3,9 @@ import { Database } from "bun:sqlite";
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RequestError } from "@agentclientprotocol/sdk";
+import { SessionOptionError } from "@aaroncx/engine";
+import { AcpClientBackend } from "../../src/acp-client.ts";
 import { signOutOpencode } from "../../src/index.ts";
 import { THIS_KIND, within } from "../fixtures/codex.ts";
 import { forever, shell, tool } from "../fixtures/fake-chat.ts";
@@ -288,7 +291,7 @@ describe.skipIf(NOT_HERE)("a conversation goes on", () => {
     const again = chat.over(bench.monad({ db: "monad-0.db" }));
     again.monad.manager.recoverStates();
     const { ended } = await again.turn(["hello", "hello"], "yes", "three");
-    expect([ended, again.monad.told(chat.id).filter((each) => each.startsWith("error: "))]).toEqual(["end_turn", []]);
+    expect([ended, again.monad.told(chat.id).filter((each) => /^(error|notice): /.test(each))]).toEqual(["end_turn", []]);
     const last = bench.model.requests.at(-1);
     expect([last?.effort, bench.read("work/repo/made")]).toEqual(["low", undefined]);
     for (const text of ["one", "two", "waits", "three"]) {
@@ -393,6 +396,74 @@ describe.skipIf(NOT_HERE)("opencode ends by itself", () => {
     const next = await chat.turn(["hello"], "no", "three");
     expect([next.ended, next.asked, bench.model.requests.length]).toEqual(["end_turn", [], requests + 1]);
     expect([bench.read("work/repo/made"), next.requests[0]?.text.includes('"one"')]).toEqual([undefined, true]);
+  }, LIMIT);
+
+  // The real opencode says it in the 20 milliseconds before its other process ends too, and that is seen in one of thirteen tries.
+  const serverIsGone = () => new RequestError(-32603, "OpenCode server is unavailable", { errorName: "ServerUnavailable" });
+  type Prompt = AcpClientBackend["prompt"];
+  const { prompt: real } = AcpClientBackend.prototype;
+
+  test.each<[string, Prompt, string]>([
+    [
+      "after a part of its answer",
+      async function (this: AcpClientBackend, ...given) {
+        await real.apply(this, given);
+        throw serverIsGone();
+      },
+      ENDED,
+    ],
+    [
+      "before anything came",
+      async (_params, beforeSend) => {
+        beforeSend();
+        throw serverIsGone();
+      },
+      "opencode ended before anything of its answer came. Your next message starts it again. If it does not know of this one then, send it again.",
+    ],
+  ])("its server first, %s, and the other process still says so: it has ended, and the next message goes on", async (_when, prompt, sentence) => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    await chat.turn(["hello"], "no", "one");
+    const spy = spyOn(AcpClientBackend.prototype, "prompt").mockImplementationOnce(prompt);
+    closers.push(() => spy.mockRestore());
+    expect((await chat.turn(["hello"], "no", "two")).ended).toBe(sentence);
+    const next = await chat.turn(["hello"], "no", "three");
+    expect([next.ended, next.requests[0]?.text.includes('"one"')]).toEqual(["end_turn", true]);
+  }, LIMIT);
+
+  test("its server first, as it is told of another model: the model is not to blame, and the message goes out with the next one", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    await chat.turn(["hello"], "no", "one");
+    chat.monad.manager.setOptions(chat.id, { backend: "opencode-acp", model: PATCHES });
+    const apply = AcpClientBackend.prototype.applyOptions;
+    const spy = spyOn(AcpClientBackend.prototype, "applyOptions").mockImplementationOnce(async function (this: AcpClientBackend, wanted) {
+      // Only the answer to this one request is made up.
+      const { agent } = (this as unknown as { connection: { agent: { request: unknown } } }).connection;
+      const request = spyOn(agent as { request: () => Promise<unknown> }, "request").mockImplementationOnce(async () => {
+        throw serverIsGone();
+      });
+      try {
+        await apply.call(this, wanted);
+      } finally {
+        request.mockRestore();
+      }
+    });
+    closers.push(() => spy.mockRestore());
+    const { ended, requests } = await chat.turn(["hello"], "no", "two");
+    expect([ended, requests]).toEqual(["opencode ended before it had the message. The message was not sent. It waits: send a message, and both are sent.", []]);
+    const next = await chat.turn(["hello", "hello"], "no", "three");
+    expect([next.ended, next.requests.map(({ text }) => ["two", "three"].filter((word) => text.includes(`"${word}"`)))]).toEqual(["end_turn", [["two"], ["two", "three"]]]);
+  }, LIMIT);
+
+  test("its server first, as a session starts with its model: the model is not to blame", async () => {
+    const { bench } = setUp();
+    const spy = spyOn(AcpClientBackend.prototype, "applyOptions").mockImplementationOnce(async () => {
+      throw new SessionOptionError("model", 'the vendor refused model "fake/m1": OpenCode server is unavailable', { cause: serverIsGone() });
+    });
+    closers.push(() => spy.mockRestore());
+    const error = await OpencodeChat.open(bench).then(() => undefined, (error: unknown) => error);
+    expect([error instanceof SessionOptionError, String((error as Error).message)]).toEqual([false, "OpenCode server is unavailable"]);
   }, LIMIT);
 
   test("in a command that got a yes: the command ends with it", async () => {

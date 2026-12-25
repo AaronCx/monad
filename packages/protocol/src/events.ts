@@ -208,6 +208,12 @@ export const ErrorPayloadSchema = z.looseObject({
   heldFor: HeldForSchema.optional(),
   /** The id of a phone's message that the event is about, where it says so (also OptionRefusedPayloadSchema). */
   promptId: z.string().optional(),
+  /**
+   * The event only tells of something, and nothing failed: what a person or monad itself decided and what follows from that (a no
+   * that ended the answer, a change that monad refused, a message that waits), or what still goes on (a command that runs). Absent
+   * is "not known". It is never on an event that ends a turn in place of turn_ended, nor on one with `notSent`.
+   */
+  notice: z.literal(true).optional(),
 });
 export type ErrorPayload = z.infer<typeof ErrorPayloadSchema>;
 

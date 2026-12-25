@@ -112,6 +112,8 @@ test("a phone learns what is wrong, and only the computer learns where", async (
       state: "not_signed_in",
       harness: { id: "claude-code", name: "Claude Code" },
       hint: "Claude Code is not signed in. On the computer run: monad harness",
+      modes: ["interactive", "fix"],
+      readsUnasked: true,
       permissions,
     },
     {
@@ -130,6 +132,8 @@ test("a phone learns what is wrong, and only the computer learns where", async (
         mark: expect.stringMatching(/^[0-9a-f]{16}$/),
       },
       models: [{ id: "qwen", name: "qwen" }],
+      modes: ["interactive", "fix"],
+      readsUnasked: true,
       permissions,
     },
   ]);

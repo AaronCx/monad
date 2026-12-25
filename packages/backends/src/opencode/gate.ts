@@ -26,11 +26,16 @@ export interface GateYes {
   /** The person's shell with its words, what it does before the command, its environment, and how long the command may take. */
   run: { shell: string[]; first: string; env: Record<string, string | undefined>; limitMs: number };
 }
+/** There was a yes, and the time of the command was up before the gate asked. */
+export interface GateLate {
+  late: true;
+}
 
 export const NOBODY_ASKED =
   "monad did not run this: nobody was asked about it. opencode does not ask about a command that only changes the folder, sets a variable or tests something. To run a command in another folder, give that folder as workdir.";
-const TOOK_TOO_LONG =
-  "monad ended this command, because it took longer than it may. Its limit is the timeout of the call: 120000 milliseconds unless you give another one, and at most 600000.";
+const ITS_LIMIT = "Its limit is the timeout of the call: 120000 milliseconds unless you give another one, and at most 600000.";
+const TOOK_TOO_LONG = `monad ended this command, because it took longer than it may. ${ITS_LIMIT}`;
+const TOO_LATE = `monad did not run this: its time was up before it could begin. ${ITS_LIMIT}`;
 
 /** The codes that shells give for a program that may not be started, and that `timeout` gives. */
 export const NOT_STARTED = 126;
@@ -58,13 +63,13 @@ function firstLine(socket: Socket): Promise<string | undefined> {
   });
 }
 
-/** Asks monad. Whatever is not a yes in the form that it has is a no. */
-async function ask(socket: Socket, question: GateQuestion): Promise<GateYes["run"] | undefined> {
+/** Asks monad. No answer, and one that is no JSON or has no `run`, is a no. */
+async function ask(socket: Socket, question: GateQuestion): Promise<Partial<GateYes & GateLate>> {
   socket.write(`${JSON.stringify(question)}\n`);
   try {
-    return (JSON.parse((await firstLine(socket)) ?? "null") as GateYes | null)?.run;
+    return (JSON.parse((await firstLine(socket)) ?? "null") as GateYes | GateLate | null) ?? {};
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -83,9 +88,9 @@ export async function runOpencodeGate(address: string, [folder = "", ...words]: 
   const socket = connect(Number(port), "127.0.0.1");
   const gone = new Promise<void>((resolve) => socket.on("close", () => resolve()));
   socket.on("error", () => {});
-  const run = await ask(socket, { secret, pid: process.pid, folder, command: fingerprintOf(command) });
+  const { run, late } = await ask(socket, { secret, pid: process.pid, folder, command: fingerprintOf(command) });
   if (run === undefined) {
-    console.log(NOBODY_ASKED);
+    console.log(late === true ? TOO_LATE : NOBODY_ASKED);
     process.exit(NOT_STARTED);
   }
   // A stop of opencode's goes to the whole group. The command gets it too, and the gate stays until it has ended.
@@ -93,12 +98,12 @@ export async function runOpencodeGate(address: string, [folder = "", ...words]: 
   void gone.then(() => killGroup(process.pid, "SIGKILL"));
   const child = Bun.spawn([...run.shell, run.first + command], { cwd: folder, env: run.env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
   let isLate = false;
-  const late = Bun.sleep(run.limitMs).then(() => {
+  const over = Bun.sleep(run.limitMs).then(() => {
     isLate = true;
     killGroup(process.pid, "SIGTERM");
     return Bun.sleep(LAST_WORDS_MS);
   });
-  await Promise.race([child.exited, late]);
+  await Promise.race([child.exited, over]);
   if (isLate) {
     console.log(TOOK_TOO_LONG);
   }

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProjectRulesError, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
-import type { SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
+import type { ErrorPayload, SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import {
   createClaudeBackend,
   defaultChildEnv,
@@ -377,7 +377,7 @@ describe.skipIf(process.platform === "win32")("instructions that a link leads ou
     symlinkSync(to.replace("<cwd>", cwd), join(cwd, at));
     const store = memoryStore();
     const { id } = await managerOver(store).create({ cwd, mode, trust: "trusted" });
-    const errors = store.replayKinds(id, ["error"]).map(({ payload }) => (payload as { message: string }).message.replace(cwd, "<cwd>"));
+    const errors = store.replayKinds(id, ["error"]).map(({ payload }) => ({ ...(payload as ErrorPayload), message: (payload as ErrorPayload).message.replace(cwd, "<cwd>") }));
     return { meta: recordedOpens(cwd)[0]?._meta, errors };
   };
 
@@ -391,11 +391,15 @@ describe.skipIf(process.platform === "win32")("instructions that a link leads ou
       [".claude/CLAUDE.md", "../../elsewhere/CLAUDE.md"],
       [".claude", "../elsewhere"],
     ] as const;
-    const message = (at: string) => `the model does not get this project's instructions (CLAUDE.md, .claude/CLAUDE.md, .claude/rules): <cwd>/${at} is a link that leads out of the folder, or nowhere`;
+    // Nothing failed: monad decided so.
+    const told = (at: string): ErrorPayload => ({
+      message: `the model does not get this project's instructions (CLAUDE.md, .claude/CLAUDE.md, .claude/rules): <cwd>/${at} is a link that leads out of the folder, or nowhere`,
+      notice: true,
+    });
     for (const [at, to] of links) {
-      expect({ at, to, ...(await open(at, to)) }).toEqual({ at, to, meta, errors: [message(at)] });
+      expect({ at, to, ...(await open(at, to)) }).toEqual({ at, to, meta, errors: [told(at)] });
     }
-    expect(await open("CLAUDE.md", "nowhere", "fix")).toEqual({ meta: USER_TIER_ONLY_META, errors: [message("CLAUDE.md")] });
+    expect(await open("CLAUDE.md", "nowhere", "fix")).toEqual({ meta: USER_TIER_ONLY_META, errors: [told("CLAUDE.md")] });
   });
 
   test("are given to the model where the link stays in the folder, and a session without them says nothing", async () => {

@@ -538,10 +538,10 @@ describe("what was seen is kept", () => {
   });
 
   describe.each([
-    { kind: "codex-acp", name: "Codex", harness: "codex", other: "opencode-acp" },
-    { kind: "opencode-acp", name: "opencode", harness: "opencode", other: "codex-acp" },
-  ] as const)("$name", ({ kind, name, harness, other }) => {
-    const entry = { id: kind, name, harness: { id: harness, name } };
+    { kind: "codex-acp", name: "Codex", harness: "codex", other: "opencode-acp", readsUnasked: false },
+    { kind: "opencode-acp", name: "opencode", harness: "opencode", other: "codex-acp", readsUnasked: true },
+  ] as const)("$name", ({ kind, name, harness, other, readsUnasked }) => {
+    const entry = { id: kind, name, harness: { id: harness, name }, modes: ["interactive" as const], readsUnasked };
     const detail = "something is in /a/folder";
     const models = [{ id: "gpt-9", name: "9", efforts: ["low"] }];
     const set = (look: GatedOptions["look"], isHere = true) =>

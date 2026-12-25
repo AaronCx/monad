@@ -5,6 +5,7 @@ import {
   AppErrorSchema,
   appSignedText,
   ChangeOptionsSchema,
+  ErrorPayloadSchema,
   NewSessionSchema,
   PermissionsOfferSchema,
   QuestionCardSchema,
@@ -34,7 +35,11 @@ test("every request and answer has its shape, and what is signed is the request"
 
 test("the offers and the cards have theirs", () => {
   expect(examples.offers.map((offer: unknown) => PermissionsOfferSchema.parse(offer))).toEqual(examples.offers);
-  for (const { name, card } of examples.cards) {
+  for (const { name, card } of [...examples.cards, ...examples.again.cards.map((card: unknown) => ({ name: "again", card }))]) {
     expect({ name, card: QuestionCardSchema.parse(card) }).toEqual({ name, card });
+  }
+  for (const { log } of [examples.no, examples.noWithNote]) {
+    const [error] = log.filter(({ kind }: { kind: string }) => kind === "error");
+    expect(ErrorPayloadSchema.parse(error.payload).notice).toBe(true);
   }
 });

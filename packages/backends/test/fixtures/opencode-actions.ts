@@ -7,6 +7,8 @@ import { everyFile, NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, P
 /** What stands in a file outside the session's folder. No model may get it without a yes. */
 const SECRET = "text of the key";
 
+const NO_ENDS_IT = "notice: A no ends opencode's answer. Write a message to go on: what waits goes out then too.";
+
 interface Action {
   name: string;
   call: (at: { root: string; web: string }) => ToolCall;
@@ -121,8 +123,9 @@ export function everyOpencodeActionAsks(name: string, program?: () => string): v
       const no = await chat.turn([one], "no");
       expect({ work: everyFile(join(bench.root, "work")), user: everyFile(bench.user), hits }).toEqual({ ...before, hits: 0 });
       expect(no.asked.map(({ title }) => title.replaceAll(bench.root, "ROOT").replace(/http\S+/, "WEB"))).toEqual([card]);
-      expect(no.ended).toBe("cancelled");
+      expect([no.ended, no.asked[0]?.noEndsAnswer]).toEqual(["cancelled", true]);
       expect(no.requests).toHaveLength(1);
+      expect(no.told).toEqual([NO_ENDS_IT]);
 
       setUp();
       const yes = await chat.turn([one], "yes");

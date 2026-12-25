@@ -40,6 +40,7 @@ beforeAll(async () => {
   for (const name of ["old.txt", "text.txt"]) {
     writeFileSync(join(repo, name), "one\ntwo\n");
   }
+  writeFileSync(join(repo, "long.txt"), ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", ""].join("\n"));
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "first");
   await on.start();
@@ -54,7 +55,7 @@ function alike(value: unknown): unknown {
   const idOf = (id: string) => ids.get(id) ?? ids.set(id, `id ${ids.size + 1}`).get(id);
   const text = JSON.stringify(value)
     .replace(/"\d{4}-\d\d-\d\dT[\d:.]+Z"/g, '"a time"')
-    .replace(/"(lastSeq|seq)":\d+/g, '"$1":0')
+    .replace(/"(lastSeq|seq|requestSeq)":\d+/g, '"$1":0')
     .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\bcall_\w+/g, (id) => idOf(id) as string);
   return JSON.parse(text);
 }
@@ -108,31 +109,66 @@ test("each request gets the answer that the example has", async () => {
   rmdirSync(join(on.bench.codexHome, "rules"));
 });
 
+/** A question's item as an example has it. */
+const wanted = ([name, ...input]: string[]): NextItem => (name === "command" ? command(input[0] as string) : patch(...input));
+const plain = (value: unknown) =>
+  JSON.parse(JSON.stringify(value).replaceAll(on.bench.repo, examples.folder).replace(/\/bin\/(ba|z)?sh -lc/g, "/bin/zsh -lc"));
+/** A session in which the model wants these, one after the other. */
+const start = async (...items: NextItem[]): Promise<string> => {
+  on.bench.model.next.splice(0, Number.POSITIVE_INFINITY, ...items);
+  const body = { projectId: on.projectId, backend: "codex-acp", mode: "interactive", ownCopy: false, prompt: { id: crypto.randomUUID(), text: "go" } };
+  return (await on.phone.send("POST", "/app/v1/sessions", { body, nonce: await on.phone.challenge() })).json.id;
+};
+/** What the log has of the call that a question is about, wherever that is: on a busy computer Codex says the end of a command only after the model's next words. */
+const callOf = async ({ sessionId, seq }: Question) => {
+  const events = await on.log(sessionId);
+  const idOf = ({ update, toolCall, toolCallId }: any): string | undefined => (update ?? toolCall)?.toolCallId ?? toolCallId;
+  const id = idOf(events.find((each) => each.seq === seq)?.payload);
+  return events.filter(({ payload }) => idOf(payload) === id);
+};
+
 /** On Windows another shell stands around each command. */
 test.skipIf(WINDOWS)("the cards, and what a phone gets of a command while it runs, are those of the example", async () => {
   expect((await entry())?.permissions?.filter(({ id }) => id !== "auto")).toEqual(examples.offers.filter(({ id }: { id: string }) => id !== "auto"));
-  const items = examples.cards.map(({ item: [name, ...input] }: { item: string[] }): NextItem => (name === "command" ? command(input[0] as string) : patch(...input)));
-  on.bench.model.next.splice(0, Number.POSITIVE_INFINITY, ...items, command(examples.command));
-  const body = { projectId: on.projectId, backend: "codex-acp", mode: "interactive", ownCopy: false, prompt: { id: "cards", text: "go" } };
-  const { json } = await on.phone.send("POST", "/app/v1/sessions", { body, nonce: await on.phone.challenge() });
-  const plain = (value: unknown) =>
-    JSON.parse(JSON.stringify(value).replaceAll(on.bench.repo, examples.folder).replace(/\/bin\/(ba|z)?sh -lc/g, "/bin/zsh -lc"));
-  const cards: object[] = [];
+  const id = await start(...examples.cards.map(({ item }: { item: string[] }) => wanted(item)), command(examples.command));
+  const cards: Array<{ name: string; item: string[]; card: object }> = [];
   let asked: Question | undefined;
   for (const { name, item } of examples.cards) {
-    asked = await on.question(json.id, asked);
+    asked = await on.question(id, asked);
     cards.push({ name, item, card: plain(JSON.parse(asked.card)) });
     expect((await on.answer(asked, "allow_once")).status).toBe(200);
   }
   expect(cards).toEqual(examples.cards);
-  asked = await on.question(json.id, asked);
+  // Letter by letter, as the phone reads and signs them.
+  expect(cards.map(({ card }) => JSON.stringify(card))).toEqual(examples.cards.map(({ card }: { card: object }) => JSON.stringify(card)));
+  asked = await on.question(id, asked);
   await on.answer(asked, "allow_once");
-  await idle(json.id);
-  const events = await on.log(json.id);
-  const call = events.findIndex(({ payload }) => payload?.update?.sessionUpdate === "tool_call" && payload.update.title === examples.command);
-  const last = events.findIndex(({ payload }, at) => at > call && payload?.update?.status === "completed");
-  // On a busy computer Codex says the end of a command only after the model's next words, and those are none of its log.
-  const { toolCallId } = events[call]?.payload.update ?? {};
-  const log = plain(events.slice(call, last + 1).filter(({ payload }) => payload.update === undefined || payload.update.toolCallId === toolCallId));
-  expect(alike(log)).toEqual(alike(examples.log));
+  await idle(id);
+  expect(alike(plain(await callOf(asked)))).toEqual(alike(examples.log));
+});
+
+test.skipIf(WINDOWS)("a second question about one command, and how a no to a change ends the answer, are those of the example", async () => {
+  const { again, no, noWithNote } = examples;
+  const id = await start(command(again.command), wanted(no.item));
+  const first = await on.question(id);
+  await on.answer(first, "allow_once");
+  const second = await on.question(id, first);
+  await on.answer(second, "allow_once");
+  const change = await on.question(id, second);
+  const texts = [first, second].map(({ card }) => JSON.stringify(plain(JSON.parse(card))));
+  expect(texts).toEqual(again.cards.map((card: object) => JSON.stringify(card)));
+
+  await on.answer(change, "cancel");
+  await idle(id);
+  expect(alike(plain(await callOf(first)))).toEqual(alike(again.log));
+  const ends = async (asked: Question) => (await on.log(id)).filter(({ seq, kind }) => seq > asked.seq && ["error", "turn_ended", "prompt"].includes(kind));
+  expect(alike(plain([...(await callOf(change)), ...(await ends(change))]))).toEqual(alike(no.log));
+
+  on.bench.model.next.push(wanted(no.item));
+  await on.phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: "once-more", text: "Once more" }, nonce: await on.phone.challenge() });
+  const last = await on.question(id, change);
+  await on.answer(last, "cancel", noWithNote.note);
+  await waitFor(async () => (await on.log(id)).findLast(({ kind }) => kind === "prompt")?.payload.prompt[0].text === noWithNote.note, "the note in the log");
+  await idle(id);
+  expect(alike(plain((await ends(last)).slice(0, 3)))).toEqual(alike(noWithNote.log));
 });

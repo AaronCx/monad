@@ -16,6 +16,7 @@ import {
   type TurnStats,
 } from "../../src/native/index.ts";
 import { addressMark, providerPlace } from "../../src/native/provider.ts";
+import { toldBy } from "../../../engine/test/fixtures/log-events.ts";
 import { forgetServers } from "../fixtures/forget-servers.ts";
 import { removeDir } from "../fixtures/remove-dir.ts";
 
@@ -244,4 +245,4 @@ export function results(events: EventRecord[]): string[] {
 }
 
 export const errors = (events: EventRecord[]): string[] =>
-  events.filter(({ kind }) => kind === "error").map(({ payload }) => (payload as { message: string }).message);
+  events.filter(({ kind }) => kind === "error").map(({ payload }) => toldBy(payload));

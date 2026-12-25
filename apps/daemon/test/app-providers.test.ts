@@ -8,6 +8,7 @@ import type { PromptResponse } from "@agentclientprotocol/sdk";
 import { nativeSetup } from "@aaroncx/backends/native";
 import { type Receiver, type RunOptions, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import {
+  type MachineBackend,
   MachineResponseSchema,
   type ModelProvider,
   OPTION_CHANGES_PER_MINUTE,
@@ -430,14 +431,16 @@ test("a chat can go back to a model that it ran on, also where the settings neve
   const id = await s.session({ backend: UNNAMED });
   const seen = async () => runs((await phone.send("GET", options(id))).json);
   const pc = await whoGets(phone, PC);
-  const own = {
+  const own: MachineBackend = {
     id: UNNAMED,
     name: "unnamed",
     state: "ready",
     harness: { id: "monad", name: "monad" },
     provider: { id: "pc", name: "pc", here: false, paid: false, ...pc },
     models: models("unnamed"),
-  } as const;
+    modes: ["interactive", "fix"],
+    readsUnasked: true,
+  };
   expect(await seen()).toEqual({ models: models("unnamed", "qwen", "llama"), model: "unnamed", own: [own] });
   expect((await phone.machine()).json.backends.map(({ id }: { id: string }) => id)).not.toContain(UNNAMED);
 

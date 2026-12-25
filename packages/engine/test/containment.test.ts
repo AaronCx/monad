@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import {
@@ -13,6 +12,9 @@ import { decideFixPermission } from "../src/policy.ts";
 import { SessionManager } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
 import { FakeFs } from "./fixtures/fake-fs.ts";
+import { temporaryFolders } from "../../backends/test/fixtures/temporary-folders.ts";
+
+const temporary = temporaryFolders();
 
 /**
  * Path containment (containment.ts): every rule for both platforms, through
@@ -337,7 +339,7 @@ describe("the fix policy's edit rule uses containment", () => {
   test.if(process.platform !== "win32")(
     "reproduction 1(e), real filesystem: the kernel writes <worktree>/link/../x outside, and the policy rejects it",
     () => {
-      const root = realpathSync(mkdtempSync(join(tmpdir(), "monad-dotdot-")));
+      const root = realpathSync(temporary("monad-dotdot-"));
       const wt = join(root, "wt");
       const outside = join(root, "elsewhere", "deep");
       mkdirSync(wt, { recursive: true });
@@ -357,7 +359,7 @@ describe("the fix policy's edit rule uses containment", () => {
 
 describe("default trust compares through containment", () => {
   function managerOn(fs: FakeFs, home: string) {
-    const dir = mkdtempSync(join(tmpdir(), "monad-containment-trust-"));
+    const dir = temporary("monad-containment-trust-");
     const store = new SessionStore({ dbPath: join(dir, "monad.db") });
     const manager = new SessionManager({
       store,

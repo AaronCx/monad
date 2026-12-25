@@ -132,6 +132,7 @@ describe("the cards", () => {
       changes: [{ path: inRepo("a.txt")[0] as string, old: "one\ntwo\n", new: "uno\ntwo\n" }, { path: inRepo("new.txt")[0] as string, new: "new\n" }],
       paths: inRepo("a.txt", "new.txt"),
       choices,
+      noEndsAnswer: true,
     });
     await monad.idle(id);
     expect([read("a.txt"), read("new.txt")]).toEqual(["uno\ntwo\n", "new\n"]);
@@ -148,6 +149,25 @@ describe("the cards", () => {
     expect([said, isDone]).toEqual(process.platform === "win32" && said === "failed" ? ["failed", false] : ["completed", true]);
     // And then no text is gone.
     expect(there("c.txt", "d.txt")).toContain(true);
+  }, LIMIT);
+
+  test("a patch of a longer file: each place that changes with the line before and after it, and that it is a part, of a file outside too", async () => {
+    const lines = Array.from({ length: 20 }, (_, index) => `line ${index}\n`);
+    const outside = join(bench.root, "long.txt");
+    for (const path of [...inRepo("long.txt"), outside]) {
+      writeFileSync(path, lines.join(""));
+    }
+    writeFileSync(join(bench.repo, "short.txt"), "end\n");
+    const hunks = ["@@", " line 4", "+new", " line 5", "@@", "-line 15", "+changed"];
+    says(patch("*** Update File: long.txt", ...hunks, `*** Update File: ${outside}`, ...hunks.slice(0, 4), "*** Update File: short.txt", "@@", "-end", "+END"));
+    const { changes, missing } = await monad.answer(id, "reject_once");
+    await monad.idle(id);
+    const added = { old: "line 4\nline 5\n", new: "line 4\nnew\nline 5\n", part: true };
+    const changed = { old: "line 14\nline 15\nline 16\n", new: "line 14\nchanged\nline 16\n", part: true };
+    const [long, short] = inRepo("long.txt", "short.txt");
+    const all = [{ path: long, ...added }, { path: long, ...changed }, { path: outside, ...added }, { path: short, old: "end\n", new: "END\n" }];
+    const sorted = (list: typeof changes) => list?.toSorted((a, b) => a.path.localeCompare(b.path));
+    expect([missing, sorted(changes)]).toEqual([undefined, sorted(all as typeof changes)]);
   }, LIMIT);
 
   test("a new file where one is: the card shows the text that goes away, also of one that comes while the question waits", async () => {
@@ -169,7 +189,7 @@ describe("the cards", () => {
   }, LIMIT);
 
   test("a patch with one place for two things does nothing and asks nobody, the log says so, and the answer goes on", async () => {
-    const NOT_ASKED = "error: monad refused a change of Codex's by itself, without asking you: it names one file twice, or could, and then a text can get lost. Codex was told that you refused.";
+    const NOT_ASKED = "notice: monad refused a change of Codex's by itself, without asking you: it names one file twice, or could, and then a text can get lost. Codex was told that you refused.";
     const files = ["m1.txt", "m2.txt"];
     for (const name of files) {
       writeFileSync(join(bench.repo, name), `${name}\n`);
@@ -269,7 +289,7 @@ describe("a stop", () => {
 
   test("also ends one that Codex left running, and so does the end of the session: the log says that one runs, once", async () => {
     const said =
-      "error: A command that Codex started still runs. It ends when you stop Codex's next answer or close this session in the app. Leaving the terminal does not end it.";
+      "notice: A command that Codex started still runs. It ends when you stop Codex's next answer or close this session in the app. Leaving the terminal does not end it.";
     const ways: Array<[marks: string, told: string[], end: (id: string) => Promise<unknown>]> = [
       ["left-1", [], (id) => monad.manager.cancel(id)],
       ["left-2", [], (id) => monad.manager.close(id)],
@@ -323,7 +343,7 @@ test("a no to a change ends the answer: the log says so, and what waits stays un
   await monad.answer(id, "reject_once");
   await monad.idle(id);
   const said = "A no to a change ends Codex's answer. Write a message to go on: what waits goes out then too.";
-  expect([monad.told(id), there("refused.txt")]).toEqual([["prompt: change it", `error: ${said}`, "turn_ended: cancelled"], [false]]);
+  expect([monad.told(id), there("refused.txt")]).toEqual([["prompt: change it", `notice: ${said}`, "turn_ended: cancelled"], [false]]);
   expect(monad.manager.queue(id)).toMatchObject({ held: true, prompts: [{ text: "waits" }] });
   // A no to a command does not end it.
   bench.model.next.push(command(touch("refused.txt")));
@@ -335,6 +355,22 @@ test("a no to a change ends the answer: the log says so, and what waits stays un
     }
   })());
   expect(monad.told(id).slice(3)).toEqual(["prompt: waits", "turn_ended: end_turn", "prompt: and on", "turn_ended: end_turn"]);
+}, LIMIT);
+
+test("a no to a change with words: they go out by themselves, with what waited before them, so nobody is told to write", async () => {
+  const id = await monad.open();
+  bench.model.next.push(patch("*** Add File: refused.txt", "+x"));
+  monad.send(id, "change it");
+  await monad.question(id);
+  monad.send(id, "waits");
+  await monad.answer(id, "reject_once", "not that one");
+  await within("all", (async () => {
+    while (monad.told(id).length < 7) {
+      await Bun.sleep(5);
+    }
+  })());
+  const said = "notice: A no to a change ends Codex's answer.";
+  expect(monad.told(id)).toEqual(["prompt: change it", said, "turn_ended: cancelled", "prompt: waits", "turn_ended: end_turn", "prompt: not that one", "turn_ended: end_turn"]);
 }, LIMIT);
 
 describe("the commands of Codex's own", () => {
@@ -350,7 +386,7 @@ describe("the commands of Codex's own", () => {
       monad.send(id, name.startsWith("$") ? name : `/${name}`);
       await monad.idle(id);
     }
-    expect(monad.told(id).filter((line) => line.startsWith("error"))).toEqual([]);
+    expect(monad.told(id).filter((line) => /^(error|notice)/.test(line))).toEqual([]);
   }, LIMIT);
 });
 
@@ -420,7 +456,7 @@ describe("the model and the effort", () => {
       expect(await say("four")).toEqual(["gpt-6-sol", "medium"]);
       own.manager.setOptions(id, { backend: "codex-acp", model: "gpt-6.2-sol" });
       expect(await say("five")).toEqual(["gpt-6.2-sol", "low"]);
-      expect(own.told(id).filter((line) => line.startsWith("error"))).toEqual([]);
+      expect(own.told(id).filter((line) => /^(error|notice)/.test(line))).toEqual([]);
       expect(JSON.stringify(bench.model.requests.at(-1)?.input)).toContain('"one"');
     } finally {
       await own.stop();

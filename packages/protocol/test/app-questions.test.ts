@@ -41,8 +41,6 @@ function zodFields(schema: { shape: Record<string, { safeParse(value: unknown): 
 describe("the shapes of milestone 4, as the phone reads and sends them", () => {
   test("have the phone's names, and all that it needs", () => {
     // What monadd always sends may be optional on the phone, never the other way round.
-    // The phone knows these before monadd sends them. With them in the schema they go from here.
-    const ahead: Record<string, string[]> = { QuestionCard: ["noEndsAnswer"] };
     for (const [name, schema] of [
       ["Question", QuestionSchema],
       ["QuestionCard", QuestionCardSchema],
@@ -51,20 +49,31 @@ describe("the shapes of milestone 4, as the phone reads and sends them", () => {
     ] as const) {
       const swift = swiftFields(name);
       const ours = zodFields(schema as never);
-      expect({ name, fields: [...Object.keys(ours), ...(ahead[name] ?? [])].sort() }).toEqual({ name, fields: Object.keys(swift).sort() });
+      expect({ name, fields: Object.keys(ours).sort() }).toEqual({ name, fields: Object.keys(swift).sort() });
       for (const [key, needed] of Object.entries(swift)) {
         expect({ name, key, ok: !needed || ours[key] }).toEqual({ name, key, ok: true });
       }
     }
     expect(Object.keys(swiftFields("Answer")).sort()).toEqual(Object.keys(AnswerSchema.shape).sort());
     // The fields of a change that a card may have (QuestionCard.isKnown).
-    // "whole" and "part" are ahead too.
-    expect(SHAPES).toContain(`only: [${[...Object.keys(QuestionChangeSchema.shape), "whole", "part"].map((key) => `"${key}"`).join(", ")}]`);
+    // "whole" the phone knows before monadd sends it. With it in the schema it goes from here.
+    const known = /only: \[("path"[^\]]*)\]/.exec(SHAPES)?.[1]?.match(/\w+/g) ?? [];
+    expect(known.toSorted()).toEqual([...Object.keys(QuestionChangeSchema.shape), "whole"].sort());
     expect(SHAPES).toContain(`case "${MACHINE_STREAM_QUESTION}": self = .question(`);
     expect(SHAPES).toContain(`case "${MACHINE_STREAM_QUESTION_SETTLED}":`);
     expect(SHAPES).toContain("struct Settled: Decodable { var key: String; var by: String? }");
     expect(Object.keys(QuestionSettledNewsSchema.shape)).toEqual(["key", "by"]);
     expect(Object.keys(QuestionListSchema.shape)).toEqual(["questions"]);
+  });
+
+  test("what a card says with a field that is only ever true is true or not there", () => {
+    const change = { path: "/a", old: "", new: "x\n" };
+    const card = { title: "t", folder: "/", choices: [], changes: [{ ...change, part: true }], noEndsAnswer: true };
+    expect(QuestionCardSchema.parse(card)).toEqual(card as never);
+    for (const wrong of [false, null, 1]) {
+      expect(QuestionCardSchema.safeParse({ ...card, noEndsAnswer: wrong }).success).toBe(false);
+      expect(QuestionCardSchema.safeParse({ ...card, changes: [{ ...change, part: wrong }] }).success).toBe(false);
+    }
   });
 
   test("an answer: a choice, the card's hash, and words of a message's size", () => {

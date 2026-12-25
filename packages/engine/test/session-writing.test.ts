@@ -19,6 +19,7 @@ import {
   type SubmitResult,
 } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
+import { toldBy } from "./fixtures/log-events.ts";
 
 /**
  * A phone's writing in the engine (decision record 0014, milestone 3b): messages with an id of the phone's making
@@ -902,8 +903,7 @@ describe("a waiting message, judged again as it starts", () => {
 describe("a switch to fix mode", () => {
   const SWITCHING =
     "Somebody at the computer is switching this session to fix mode. There a message needs a signature, and this one has none. So it was not sent. It waits: take it back and send it again. If the switch fails, monad sends it.";
-  const errorsOf = (store: SessionStore, id: string) =>
-    store.replayKinds(id, ["error"]).map(({ payload }) => (payload as { message: string }).message);
+  const errorsOf = (store: SessionStore, id: string) => store.replayKinds(id, ["error"]).map(({ payload }) => toldBy(payload));
   const gate = () => {
     const { promise, resolve, reject } = Promise.withResolvers<undefined>();
     promise.catch(() => {});
@@ -1264,7 +1264,9 @@ describe("the end of monadd", () => {
 
     const second = open(dbPath);
     expect(second.manager.recoverStates()).toBe(1);
-    expect(second.store.replay(id).at(-1)).toMatchObject({ kind: "error", payload: { interrupted: "running" } });
+    // All that the event says: a turn that was cut off is no notice.
+    const { kind, payload } = second.store.replay(id).at(-1) ?? {};
+    expect({ kind, payload }).toEqual({ kind: "error", payload: { message: "monad stopped while this session was working, so its turn did not finish", interrupted: "running" } });
     expect(second.store.get(id)?.status).toBe("idle");
     expect(second.manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "p2" }] });
   });

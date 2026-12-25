@@ -47,7 +47,9 @@ const LIMIT_REACHED = -32003;
 const FAILED = "Codex could not finish this answer. The reason is in monadd's log on the computer.";
 const RUNS_ON = "A command that Codex started still runs. It ends when you stop Codex's next answer or close this session in the app. Leaving the terminal does not end it.";
 const NOT_ASKED = "monad refused a change of Codex's by itself, without asking you: it names one file twice, or could, and then a text can get lost. Codex was told that you refused.";
-const NO_TO_A_CHANGE = "A no to a change ends Codex's answer. Write a message to go on: what waits goes out then too.";
+const NO_TO_A_CHANGE = "A no to a change ends Codex's answer.";
+/** Beside that, where nothing goes out by itself. */
+export const WRITE_TO_GO_ON = " Write a message to go on: what waits goes out then too.";
 
 /** How long a stop waits for Codex to end its answer. It takes a moment, and one that hangs is ended. */
 const STOP_LIMIT_MS = 5_000;
@@ -230,7 +232,7 @@ class CodexBackend implements SessionBackend {
         isSent = true;
       });
       if (response.stopReason === "cancelled" && !this.stopped && this.calls.refusedChange) {
-        this.hooks.onError({ message: NO_TO_A_CHANGE });
+        this.hooks.onError({ message: NO_TO_A_CHANGE + (this.hooks.wordsFollow?.() ? "" : WRITE_TO_GO_ON), notice: true });
       }
       return response;
     } catch (error) {
@@ -241,11 +243,11 @@ class CodexBackend implements SessionBackend {
     } finally {
       this.answering = false;
       if (this.start.refused() > refused) {
-        this.hooks.onError({ message: NOT_ASKED });
+        this.hooks.onError({ message: NOT_ASKED, notice: true });
       }
       this.endWhatRuns();
       if (!this.ended && this.calls.leftBehind()) {
-        this.hooks.onError({ message: RUNS_ON });
+        this.hooks.onError({ message: RUNS_ON, notice: true });
       }
     }
   }

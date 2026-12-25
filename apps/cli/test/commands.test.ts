@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReviewReport } from "@aaroncx/protocol";
@@ -19,6 +19,32 @@ afterAll(() => {
   for (const dir of ghDirs) {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("--help behind a command", () => {
+  const home = mkdtempSync(join(tmpdir(), "monad-help-"));
+  ghDirs.push(home);
+  const monad = async (...args: string[]) => {
+    const run = Bun.spawn([process.execPath, join(import.meta.dir, "../src/main.ts"), ...args], { cwd: home, env: { ...process.env, HOME: home, MONAD_HOME: join(home, "state") }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+    return { out, err, code };
+  };
+
+  test.each(["run --help", "run -h", "attach --help", "review --help", "checks --help", "gc -h", "ls --help", "daemon --help", "daemon start --help", "device pair --help", "project add --help", "exec --help", "acp-stdio --help"])(
+    "monad %s shows what there is and does nothing",
+    async (line) => {
+      const { out, err, code } = await monad(...line.split(" "));
+      expect([out.startsWith("monad: sessions that outlive"), out.includes("Usage: monad <command>"), err, code]).toEqual([true, true, "", 0]);
+      expect(existsSync(join(home, "state"))).toBe(false);
+    },
+    30_000,
+  );
+
+  test("where it is the value of a flag, it is that", async () => {
+    // The instruction of an exec that is refused for its policy, before anything runs.
+    const { err, code } = await monad("exec", "--policy", "sandbox", "--backend", "native:ollama/x", "--", "--help");
+    expect([err.includes("--policy sandbox"), code]).toEqual([true, 2]);
+  }, 30_000);
 });
 
 describe("parseReviewFlags", () => {

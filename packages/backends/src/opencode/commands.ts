@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { basename, isAbsolute } from "node:path";
 import { killGroup } from "../process-tree.ts";
 import { quoted } from "./files.ts";
-import { FOLDER_MOVED, fingerprintOf, type GateQuestion, type GateYes, NOT_STARTED } from "./gate.ts";
+import { FOLDER_MOVED, fingerprintOf, type GateLate, type GateQuestion, type GateYes, NOT_STARTED } from "./gate.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -109,6 +109,11 @@ export class AllowedCommands {
     return allowed;
   }
 
+  /** Takes a yes back that the gate has not come for. */
+  forget(allowed: Allowed): void {
+    this.waiting = this.waiting.filter((each) => each !== allowed);
+  }
+
   /** Forgets every yes and ends what runs. */
   end(): void {
     this.waiting = [];
@@ -153,7 +158,8 @@ export class AllowedCommands {
     allowed.isUsed = true;
     const limitMs = Math.round(allowed.end - performance.now());
     if (limitMs <= 0) {
-      socket.destroy();
+      const late: GateLate = { late: true };
+      socket.end(`${JSON.stringify(late)}\n`);
       return;
     }
     this.running.set(socket, question.pid);

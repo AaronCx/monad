@@ -111,7 +111,7 @@ describe.skipIf(NOT_HERE)("opencode from a phone", () => {
   test("the list names who gets a chat on each model and how it is paid, and neither it nor any request of a phone's asks a provider anything", async () => {
     await waitFor(async () => (await entry())?.state === "ready", "the first look");
     const { models = [], permissions: _, ...rest } = (await entry()) ?? {};
-    expect(rest).toEqual({ id: "opencode-acp", name: "opencode", harness: { id: "opencode", name: "opencode" }, state: "ready", version: "2.6.7" });
+    expect(rest).toEqual({ id: "opencode-acp", name: "opencode", harness: { id: "opencode", name: "opencode" }, state: "ready", version: "2.6.7", modes: ["interactive"], readsUnasked: true });
     const words = {
       anthropic: [/ \(Anthropic\)$/, "Anthropic gets this whole chat. You pay by use, with the key on the computer."],
       openai: [/ \(ChatGPT\)$/, "OpenAI gets this whole chat. It counts toward your ChatGPT plan."],

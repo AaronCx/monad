@@ -72,8 +72,8 @@ test("a held queue says in one of four words what it waits for, and an older mon
 /** Each field of a Swift type: true when it is not optional there, so it must be there and not null. */
 const SWIFT: Record<string, Record<string, boolean>> = {
   Project: { id: true, name: true, branch: false, hasChanges: false, lastSessionAt: false, folder: false },
-  // The app skips harness, hint, version and provider until its build that shows them.
-  Backend: { id: true, name: true, state: true, models: false, harness: false, hint: false, version: false, provider: false },
+  // The app skips harness, hint, version, provider, modes and readsUnasked until its build that shows them.
+  Backend: { id: true, name: true, state: true, models: false, harness: false, hint: false, version: false, provider: false, modes: false, readsUnasked: false },
   ModelChoice: { id: true, name: true, description: false, efforts: false },
   PromptReceipt: { id: true, state: true },
   SessionOptions: { models: true, model: false, effort: false },

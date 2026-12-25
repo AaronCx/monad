@@ -51,8 +51,57 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled: see below |
 | Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8, the next row |
 | A phone starts a session with Codex | `app/codex-phone` | built on the computer's side (step 8), its own pull request: see below. The app offers it where the computer's list has it. What a command prints is there when it ends, not while it runs |
+| What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app knows `noEndsAnswer` and `part`, and uses neither `modes`, `readsUnasked` nor `notice` yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## What the app asked for after Codex and opencode
+
+Built 2026-12-24 on `app/phone-extras`, from `963eb930`. The session that builds the app read the texts on Codex and opencode and named what a phone could not tell. All of it is
+optional on the wire: absent means "not known". Records 0014 (cards, events, the list of sessions) and 0016 (the machine's list) have the fields.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 600 files |
+| `bun run typecheck -- --force` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip that others used too | 5,949 pass, 19 skip, 0 fail (282 files). Earlier runs had failures of two tests now and then: see "Sentences about opencode" below |
+| 32 mutations: `notice` put at each of the 22 places that write a failure, and ten that take a rule out of what the two readers found | all caught. 14 of the first 22 were not before their tests were changed |
+| Linux | all tests of opencode in a container, 285 pass. CI does the rest, and Windows, with the pull request |
+| the app's own tests with the new examples | 684 and 919 pass |
+| a real account, a real phone | not tried |
+
+### What landed
+
+- **The list says what an agent can**: `modes`, from the function that also refuses a start, and `readsUnasked`. A model that only talks takes no fix from a phone any more: each one ended at its first message.
+- **A card says that a no ends the answer** (`noEndsAnswer`, for Codex's changes and all of opencode's), **and that an entry of its changes is one place of a file** (`part`). Only what
+  monad itself knows sets either.
+- **An `error` event that tells of no failure has `notice`**: a no that ended an answer, a command that still runs, a change that monad refused, and five more kinds.
+- **That a command still runs is no activity**: neither a piece of its output, which Codex sends, nor how long it has run, which Claude Code says every 30 seconds. A command that runs for an hour does not keep its
+  session on top of the list.
+- **`Write a message to go on` is left out where a note goes out by itself.**
+- **`codex-examples.json`** has a second question about one command, two places in one file, and the end of an answer after a no, with a note and without. `machine-examples.json` has the two fields in
+  each entry that a session can name.
+
+### Limits that remain
+
+- An app that knows neither `noEndsAnswer` nor `part` can only say no to a card that has one. The app knows both since `feat/phone-models`, before its first build.
+- The edits of Claude Code and of monad's own `edit_file` have no `part`: their text is what the model chose, and monad has not compared it with the file. The app says of them that they can be a part.
+- Where monad has to end opencode to end a command that does not listen, that takes opencode about three seconds, on a Mac and on Linux. The command can go on for so long after the log says that monad ended it.
+
+### Sentences about opencode that were wrong now and then
+
+Two tests failed only on a busy Mac, and each showed something that a person could meet too. A reader who had not written the fixes then found more of the kind. None of it let anything run that nobody had
+allowed. All is mended, and a test shows each without waiting for bad luck.
+
+- Where opencode's server ended in the middle of an answer, the log could say `opencode could not finish this answer` instead of that opencode ended: its other process can still answer in the 20 ms before
+  it ends too. That answer (`ServerUnavailable`) now counts as the end that it is, also as opencode is told of the model of a session: monad blamed the model for it.
+- Where opencode ended before anything of its answer came, the log said that what it did until then is done. The message may never have reached it. The log says now that nothing had come, and what to do if opencode does not know of the message.
+- A command to which opencode gives a second or less could lose its time before its gate asked monad for it. It did not run, which is right, and the model was told that nobody was asked, which was wrong. Now it
+  reads that the time was up before the command could begin. Where the gate comes later than opencode's own limit, monad still ends opencode, and no longer says that opencode went past the gate.
+- A yes for a command that opencode could not start stayed until the end of the answer, and a later command of the same words in the same folder got it, with what was left of its time. It goes with its call now.
+- The time that a stop has, five seconds, went on after its answer had ended, and could cut the time of the next stop short. It ends with its answer now.
 
 ## opencode as a harness
 

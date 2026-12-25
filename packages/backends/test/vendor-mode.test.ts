@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { EventRecord, SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import { CLAUDE_HARNESS, createClaudeBackend, defaultChildEnv, vendorModeAllowed } from "../src/index.ts";
+import { toldBy } from "../../engine/test/fixtures/log-events.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
@@ -131,7 +132,7 @@ function textPrompt(id: string, text: string) {
 function errorMessages(events: EventRecord[]): string[] {
   return events
     .filter((event) => event.kind === "error")
-    .map((event) => (event.payload as { message: string }).message);
+    .map((event) => toldBy(event.payload));
 }
 
 describe("vendor mode layering (decision 0007)", () => {
@@ -315,7 +316,7 @@ describe("a mode the vendor switches to on its own", () => {
     const events = store.replay(record.id);
     expect(reportedModes(events)).toEqual(["plan", "auto"]);
     expect(errorMessages(events)).toEqual([
-      `the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow; monad set the session's mode again`,
+      `notice: the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow; monad set the session's mode again`,
     ]);
     // The report comes first in the log, then monad's answer to it.
     const reportSeq = events.find(
@@ -374,7 +375,7 @@ describe("a mode the vendor switches to on its own", () => {
     const events = store.replay(record.id);
     expect(reportedModes(events)).toEqual(["plan"]);
     expect(errorMessages(events)).toEqual([
-      `the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow; monad set the session's mode again`,
+      `notice: the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow; monad set the session's mode again`,
     ]);
     expect(manager.activeBackends()).toHaveLength(1);
   });
@@ -402,7 +403,7 @@ describe("a mode the vendor switches to on its own", () => {
     expect(recordedModes(cwd)).toEqual(["default", "default", "default"]);
     const events = store.replay(record.id);
     expect(reportedModes(events)).toEqual(["plan", "auto", "auto"]);
-    const setAgain = `the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow; monad set the session's mode again`;
+    const setAgain = `notice: the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow; monad set the session's mode again`;
     expect(errorMessages(events)).toEqual([setAgain, setAgain]);
     expect(manager.activeBackends()).toHaveLength(1);
     expect(recordedOpens(cwd)).toEqual(["session/new"]);
@@ -487,8 +488,8 @@ describe("a mode the vendor switches to on its own", () => {
       {
         flags: ["--report-mode-after-set=auto", "--turn-continues-ms=400"],
         expected: [
-          `${left}; monad set the session's mode again`,
-          `${left}; monad set the session's mode again`,
+          `notice: ${left}; monad set the session's mode again`,
+          `notice: ${left}; monad set the session's mode again`,
           `${left}, after monad had already set the session's mode again 2 times in this turn, so the session's vendor process was stopped`,
           "ACP connection closed",
         ],
@@ -507,8 +508,8 @@ describe("a mode the vendor switches to on its own", () => {
         // event saying the set_mode it came from had set the mode again.
         flags: ["--stale-mode-reports=5", "--turn-continues-ms=400"],
         expected: [
-          `${left}; monad set the session's mode again`,
-          `${left}; monad set the session's mode again`,
+          `notice: ${left}; monad set the session's mode again`,
+          `notice: ${left}; monad set the session's mode again`,
           `${left}, after monad had already set the session's mode again 2 times in this turn, so the session's vendor process was stopped`,
           "ACP connection closed",
         ],
@@ -575,7 +576,8 @@ describe("a session whose vendor mode cannot be set does not run", () => {
       const [record] = manager.list();
       expect(record).toBeDefined();
       const events = store.replay(record?.id as string);
-      expect(errorMessages(events).some((text) => text.includes(message))).toBe(true);
+      expect(errorMessages(events)).toEqual([expect.stringContaining(message)]);
+      expect(errorMessages(events)[0]).not.toStartWith("notice: ");
       expect(manager.activeBackends()).toEqual([]);
 
       // A prompt starts the backend again, which fails the same way, so the

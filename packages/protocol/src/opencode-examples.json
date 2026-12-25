@@ -1,5 +1,5 @@
 {
-  "note": "How a phone starts a session with opencode (decision record 0021, \"On a phone\"), from a monadd that has it in the list of GET /app/v1/machine; machine-examples.json has that entry in each of its states. It is as with Codex (codex-examples.json), but for this: a start names its model, the model says who gets the chat, and a chat stays with that provider. Nothing here needs a capability of its own: whether a computer offers opencode says the entry. monadd's test sends the requests in this order to a real monadd with the pinned opencode behind it, and compares each answer; the app's are to read them. The last two are of an opencode that is not ready: no session was made, and the same request can be sent again as it is, once that is mended. `offers` are the permissions of the entry. `cards` are the questions about what the model wanted (`item`, on `model`), as the text in `card` of a question. `log` is the part of a session's log about `command`, which got a yes: what it prints comes with its end, and no piece before. `no` is the end of an answer in which a person said no to a command: opencode ends its answer then, and the log says so.",
+  "note": "How a phone starts a session with opencode (decision record 0021, \"On a phone\"), from a monadd that has it in the list of GET /app/v1/machine; machine-examples.json has that entry in each of its states. It is as with Codex (codex-examples.json), but for this: a start names its model, the model says who gets the chat, and a chat stays with that provider. Nothing here needs a capability of its own: whether a computer offers opencode says the entry. monadd's test sends the requests in this order to a real monadd with the pinned opencode behind it, and compares each answer; the app's are to read them. The last two are of an opencode that is not ready: no session was made, and the same request can be sent again as it is, once that is mended. `offers` are the permissions of the entry. `cards` are the questions about what the model wanted (`item`, on `model`), as the text in `card` of a question. `log` is the part of a session's log about `command`, which got a yes: what it prints comes with its end, and no piece before. `no` is the end of an answer in which a person said no to a command: opencode ends its answer then, as `noEndsAnswer` on every card of its says, and the log tells it with an error event that has `notice`, because nothing failed.",
   "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
   "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
   "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
@@ -928,7 +928,8 @@
             "name": "Reject",
             "kind": "reject_once"
           }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     },
     {
@@ -966,7 +967,8 @@
             "name": "Reject",
             "kind": "reject_once"
           }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     },
     {
@@ -1006,7 +1008,8 @@
             "name": "Reject",
             "kind": "reject_once"
           }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     },
     {
@@ -1038,7 +1041,8 @@
             "name": "Reject",
             "kind": "reject_once"
           }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     },
     {
@@ -1084,7 +1088,8 @@
             "name": "Reject",
             "kind": "reject_once"
           }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     },
     {
@@ -1133,7 +1138,8 @@
             "name": "Reject",
             "kind": "reject_once"
           }
-        ]
+        ],
+        "noEndsAnswer": true
       }
     }
   ],
@@ -1222,6 +1228,7 @@
           }
         ],
         "_meta": {
+          "monad.sh/noEndsAnswer": true,
           "monad.sh/questionKey": "737c38e4-5373-4a2c-94bf-93852704a40d"
         }
       }
@@ -1388,6 +1395,7 @@
           }
         ],
         "_meta": {
+          "monad.sh/noEndsAnswer": true,
           "monad.sh/questionKey": "7a686404-33d4-4265-a711-4740ad09135b"
         }
       }
@@ -1471,7 +1479,8 @@
       "ts": "2026-12-24T19:36:27.672Z",
       "kind": "error",
       "payload": {
-        "message": "A no ends opencode's answer. Write a message to go on: what waits goes out then too."
+        "message": "A no ends opencode's answer. Write a message to go on: what waits goes out then too.",
+        "notice": true
       }
     },
     {

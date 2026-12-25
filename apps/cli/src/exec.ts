@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
@@ -197,9 +197,10 @@ export async function cmdExec(argv: string[]): Promise<void> {
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
 
+  const scratchRoot = mkdtempSync(join(tmpdir(), "monad-exec-"));
   try {
     const native = createNativeBackend({
-      scratchRoot: mkdtempSync(join(tmpdir(), "monad-exec-")),
+      scratchRoot,
       shellEnv: sandbox ? "inherit" : "minimal",
       // In a container, a service the task asked for may be checked after the agent has gone.
       backgroundOnClose: sandbox ? "keep" : "kill",
@@ -258,5 +259,12 @@ export async function cmdExec(argv: string[]): Promise<void> {
     await manager?.close(id).catch(() => {});
   }
   store.close();
+  for (const dir of [...(id === undefined ? [] : [join(scratchRoot, id)]), scratchRoot]) {
+    try {
+      rmdirSync(dir);
+    } catch {
+      // It is not there, or it holds what a program in the background wrote. That stays for whoever wants to read it.
+    }
+  }
   finish(status);
 }

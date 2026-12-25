@@ -412,6 +412,13 @@ if (command === "--version" || command === "-v") {
   process.exit(0);
 }
 
+/** These have a help of their own. */
+const OWN_HELP = ["harness", "model", "permissions", "mixed"];
+if (command !== undefined && !OWN_HELP.includes(command) && ["--help", "-h"].includes(rest.find((arg) => arg.startsWith("-")) ?? "")) {
+  console.log(usage());
+  process.exit(0);
+}
+
 try {
   switch (command) {
     case "run":

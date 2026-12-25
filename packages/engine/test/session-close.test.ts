@@ -576,6 +576,7 @@ describe("a session that is opened again after its close gave up on a start", ()
     onNoJudgement: (hooks) => hooks.onNoJudgement?.(),
     replayLog: "only reads",
     lastVendorMode: "only reads",
+    wordsFollow: "only reads",
     noteOffer: (hooks) => hooks.noteOffer?.({ models: [{ id: "late", name: "Late" }] }),
   };
   test("hears nothing from the vendor of the closed one, whatever it calls", async () => {

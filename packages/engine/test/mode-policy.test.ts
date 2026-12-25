@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -39,6 +39,9 @@ import {
   writeRequest,
 } from "./fixtures/claude-agent-acp-0.117.1.ts";
 import { nativePath } from "./fixtures/native-path.ts";
+import { temporaryFolders } from "../../backends/test/fixtures/temporary-folders.ts";
+
+const temporary = temporaryFolders();
 
 const SESSION_ID = Bun.randomUUIDv7();
 
@@ -153,7 +156,7 @@ describe("decideReviewPermission", () => {
 
 describe("decideFixPermission", () => {
   function makeWorktree(): { worktree: string; outside: string } {
-    const root = mkdtempSync(join(tmpdir(), "monad-fix-policy-"));
+    const root = temporary("monad-fix-policy-");
     const worktree = join(root, "wt");
     const outside = join(root, "outside");
     mkdirSync(worktree, { recursive: true });
@@ -382,7 +385,7 @@ describe("the frozen exec allowlist (finding 3)", () => {
   });
 
   test("every execute forwards once the allowlist inputs were edited", () => {
-    const worktree = mkdtempSync(join(tmpdir(), "monad-fix-edited-"));
+    const worktree = temporary("monad-fix-edited-");
     writeFileSync(
       join(worktree, "package.json"),
       JSON.stringify({ scripts: { lint: "biome check .", test: "bun test" } }),
@@ -530,7 +533,7 @@ describe("selectPolicyOption", () => {
 
 describe("realpathDeep", () => {
   test("resolves .. and missing leaf components", () => {
-    const root = mkdtempSync(join(tmpdir(), "monad-realpath-"));
+    const root = temporary("monad-realpath-");
     const resolved = realpathDeep(join(root, "a", "..", "b", "missing.txt"));
     expect(resolved.endsWith(join("b", "missing.txt"))).toBe(true);
     expect(resolved.includes("..")).toBe(false);
@@ -671,7 +674,7 @@ describe("ModeAwarePermissionPolicy", () => {
 
   // Whoever switches the mode while monad waits for something has said what counts for the call from then on.
   test("a switch away from fix while its branch is prepared: the edit is judged as in the new mode", async () => {
-    const cwd = mkdtempSync(join(tmpdir(), "monad-fix-switched-"));
+    const cwd = temporary("monad-fix-switched-");
     for (const [mode, optionId, by] of [["review", "reject", "policy:review"], ["interactive", "reject", "human"]] as const) {
       const context: PolicySessionContext = { mode: "fix", cwd };
       const branch = Promise.withResolvers<void>();
@@ -821,7 +824,7 @@ describe("ModeAwarePermissionPolicy", () => {
   });
 
   test("fix: grants an in-worktree edit and runs beforeEditGrant first", async () => {
-    const worktree = mkdtempSync(join(tmpdir(), "monad-fix-grant-"));
+    const worktree = temporary("monad-fix-grant-");
     let granted = 0;
     const { policy, resolved } = makeModePolicy({ mode: "fix", cwd: worktree }, async () => {
       granted += 1;
@@ -837,7 +840,7 @@ describe("ModeAwarePermissionPolicy", () => {
   });
 
   test.each(["made", "failed"])("fix: a session that was closed while its branch was %s has neither the edit nor an answer in its log", async (how) => {
-    const worktree = mkdtempSync(join(tmpdir(), "monad-fix-over-"));
+    const worktree = temporary("monad-fix-over-");
     const branch = Promise.withResolvers<void>();
     const { policy, requested, resolved } = makeModePolicy({ mode: "fix", cwd: worktree }, () => branch.promise);
     const over = new AbortController();
@@ -854,7 +857,7 @@ describe("ModeAwarePermissionPolicy", () => {
     // and a context that cannot say whether package.json was edited answers
     // as if it was. Neither may end in an unattended execute, even though the
     // worktree's own package.json would have allowed this command in M2.
-    const worktree = mkdtempSync(join(tmpdir(), "monad-fix-nolist-"));
+    const worktree = temporary("monad-fix-nolist-");
     writeFileSync(join(worktree, "package.json"), JSON.stringify({ scripts: { test: "bun test" } }));
     const { policy, statuses } = makeModePolicy({ mode: "fix", cwd: worktree, trust: "trusted" });
     const held = policy.request(
@@ -882,7 +885,7 @@ describe("ModeAwarePermissionPolicy", () => {
   });
 
   test("fix: forwards git push to the attached human (answered by: human)", async () => {
-    const worktree = mkdtempSync(join(tmpdir(), "monad-fix-push-"));
+    const worktree = temporary("monad-fix-push-");
     const { policy, resolved } = makeModePolicy({ mode: "fix", cwd: worktree });
     const asked: RequestPermissionRequest[] = [];
     const human: PermissionClient = {
@@ -902,7 +905,7 @@ describe("ModeAwarePermissionPolicy", () => {
   });
 
   test("fix: holds git push with nobody attached", async () => {
-    const worktree = mkdtempSync(join(tmpdir(), "monad-fix-hold-"));
+    const worktree = temporary("monad-fix-hold-");
     const { policy, statuses, requested } = makeModePolicy({ mode: "fix", cwd: worktree });
     let settled = false;
     const held = policy
@@ -934,7 +937,7 @@ describe("ModeAwarePermissionPolicy", () => {
    * non-allowlisted execute, and the agent issues them in parallel.
    */
   test("fix: two forwarded executes are both held, then both answered", async () => {
-    const worktree = mkdtempSync(join(tmpdir(), "monad-fix-parallel-"));
+    const worktree = temporary("monad-fix-parallel-");
     const { policy, statuses, requested, resolved } = makeModePolicy({
       mode: "fix",
       cwd: worktree,
@@ -1379,7 +1382,7 @@ describe("a missing tool kind is the least trusted kind", () => {
   });
 
   test("fix forwards every request with no kind but a named plan approval, even an in-worktree write or an allowlisted command", () => {
-    const worktree = mkdtempSync(join(tmpdir(), "monad-fix-kindless-"));
+    const worktree = temporary("monad-fix-kindless-");
     const context = { worktree, trust: "trusted" as const, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
     // With their kinds, these two would be allowed without a human.
     expect(decideFixPermission(writeRequest(worktree), context)).toEqual({ kind: "allow" });
@@ -1401,7 +1404,7 @@ describe("a missing tool kind is the least trusted kind", () => {
   });
 
   test("the mode-aware policy never allows a request with no kind", async () => {
-    const worktree = mkdtempSync(join(tmpdir(), "monad-mode-kindless-"));
+    const worktree = temporary("monad-mode-kindless-");
     for (const params of kindlessFixtures(worktree)) {
       const review = makeModePolicy({ mode: "review", cwd: worktree });
       const reviewed = await review.policy.request(SESSION_ID, params, NEVER_ASKED);
@@ -1459,7 +1462,7 @@ describe("a missing tool kind is the least trusted kind", () => {
  * and where the two disagree the name decides, in the denying direction.
  */
 describe("the trusted tool name outranks a contradicting kind", () => {
-  const worktree = mkdtempSync(join(tmpdir(), "monad-name-over-kind-"));
+  const worktree = temporary("monad-name-over-kind-");
   const fixContext = { worktree, trust: "trusted" as const, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
 
   /** The s6a ExitPlanMode request, real options in their real order, relabeled. */
@@ -1603,7 +1606,7 @@ describe("the trusted tool name outranks a contradicting kind", () => {
  * schema (zRequestPermissionRequest) and they arrive exactly like this.
  */
 describe("a contradicted or unreadable vendor name never makes a request more trusted", () => {
-  const worktree = mkdtempSync(join(tmpdir(), "monad-name-claims-"));
+  const worktree = temporary("monad-name-claims-");
   const fixContext = { worktree, trust: "trusted" as const, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
 
   /** The legacy permission rule a 0.70.0 option carried, naming `toolName`. */
@@ -1841,7 +1844,7 @@ describe("a contradicted or unreadable vendor name never makes a request more tr
  * request is decided like any other whose name claims disagree.
  */
 describe("a legacy rule that is present but not in its shape is a malformed claim", () => {
-  const worktree = mkdtempSync(join(tmpdir(), "monad-malformed-rule-"));
+  const worktree = temporary("monad-malformed-rule-");
   const bash = { type: "tool", toolName: "Bash" };
   const WELL_FORMED = { permission: { changes: [{ targets: [bash] }] } };
   /** Option `_meta` values no rule can be read from, naming Bash wherever they name a tool. */
@@ -2011,7 +2014,7 @@ describe("a legacy rule that is present but not in its shape is a malformed clai
  * tools are the one deliberate exception, and they need every claim to agree.
  */
 describe("the request's own kind is a floor under every name claim", () => {
-  const worktree = mkdtempSync(join(tmpdir(), "monad-kind-floor-"));
+  const worktree = temporary("monad-kind-floor-");
   const fixContext = { worktree, trust: "trusted" as const, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
   const RANK = { reject: 0, forward: 1, allow: 2 } as const;
   const CHECKS = "mcp__monad-checks__run_checks";
@@ -2247,7 +2250,7 @@ describe("the request's own kind is a floor under every name claim", () => {
 
 describe("a policy verdict only ever selects allow_once or reject_once", () => {
   test("for every captured request shape in review and fix", async () => {
-    const worktree = mkdtempSync(join(tmpdir(), "monad-mode-options-"));
+    const worktree = temporary("monad-mode-options-");
     const shapes = [
       writeRequest(worktree),
       bashRequest("git status", worktree),
