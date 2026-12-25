@@ -4,14 +4,14 @@ import Testing
 
 @testable import MonadModels
 
-/// What the list of a computer says of an agent besides its models: how a session with it can start.
+/// What the list of a computer says of an agent besides its models: how a session with it can start, and whether it reads files without a question.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct AgentWaysTests {
     private typealias Stage = FolderStage
 
-    /// `modes`: nil from an older computer.
-    nonisolated private static func entry(_ one: JSONValue, _ modes: [JSONValue]?) -> JSONValue {
+    /// Both are nil from an older computer.
+    nonisolated private static func entry(_ one: JSONValue, _ modes: [JSONValue]? = nil, reads: Bool? = nil) -> JSONValue {
         var fields = one.object ?? [:]
-        fields["modes"] = modes.map(JSONValue.array)
+        (fields["modes"], fields["readsUnasked"]) = (modes.map(JSONValue.array), reads.map(JSONValue.bool))
         return .object(fields)
     }
 
@@ -76,6 +76,82 @@ import Testing
         await watching.value
         await stage.app.end()
     }
+
+    // MARK: What it reads
+
+    private static let notes = Place.folder(PickedFolder(ref: Stage.ref("notes"), repository: false))
+    private static let loglens = Place.folder(PickedFolder(ref: Stage.ref("github", "loglens"), repository: true))
+    private nonisolated static let signedAnyway = "This folder is no repository, so each message needs your fingerprint."
+
+    /// Each sentence stands only where it is true. In a folder that is no repository each message is signed with every agent.
+    /// `reads`: what the computer says of the agent.
+    @Test(arguments: [
+        (nil, "Some agents read everything in here without asking, so each message needs your fingerprint.", "Some agents read every file in here without asking, .env too."),
+        (true, "The agent can read everything in here without asking, so each message needs your fingerprint.", "The agent can read every file in here without asking, .env too."),
+        (false, signedAnyway, nil),
+    ] as [(Bool?, String, String?)])
+    func whatIsSaidOfTheFolder(reads: Bool?, all: String, files: String?) async throws {
+        let stage = try await Stage()
+        await stage.host.set(backends: [Self.entry(Entry.claude(), reads: reads)])
+        await stage.machine.refresh()
+        let new = await stage.sheet()
+        new.choose(Self.notes)
+        #expect(new.placeLine == "In notes of Developer on Studio\(reads == false ? "" : ". The agent can read all of it.")")
+        #expect(new.placeFacts == [FolderWords.asksFirst, all] && new.placeDetails == [FolderWords.gitRunsPrograms, FolderWords.whichRules])
+        new.choose(Self.loglens)
+        #expect(new.placeLine == "In github/loglens on Studio" && new.placeFacts == [FolderWords.asksFirst])
+        #expect(new.placeDetails == [FolderWords.register, files, FolderWords.gitRunsPrograms, FolderWords.whichRules].compactMap(\.self))
+        await stage.app.end()
+    }
+
+    /// It is said of the one that is chosen, also while none of its models is.
+    @Test func theChosenAgentCounts() async throws {
+        let stage = try await Stage()
+        await stage.host.set(backends: [Entry.claude(), Self.entry(Entry.codex(), reads: false), Self.entry(Entry.opencode(), reads: true)])
+        await stage.machine.refresh()
+        let new = await stage.sheet()
+        new.choose(Self.notes)
+        #expect(new.placeFacts.last?.hasPrefix("Some agents read") == true)
+        new.choose(harness: "codex")
+        #expect(new.placeFacts.last == Self.signedAnyway)
+        new.choose(harness: "opencode")
+        #expect(new.isModelMissing && new.placeFacts.last?.hasPrefix("The agent can read") == true)
+        await stage.app.end()
+    }
+
+    /// The same in its conversation: below what it asks, above the composer, and to the finger.
+    @Test(arguments: [
+        (nil, "Some agents read everything in a folder like this without asking, so each message needs your fingerprint.", "Send to a session that can read everything in \u{201C}notes\u{201D} on Studio"),
+        (true, "The agent can read everything in a folder like this without asking, so each message needs your fingerprint.", "Send to a session that can read everything in \u{201C}notes\u{201D} on Studio"),
+        (false, signedAnyway, "Send to a session in \u{201C}notes\u{201D} on Studio"),
+    ] as [(Bool?, String, String)])
+    func whatTheFingerIsFor(reads: Bool?, why: String, reason: String) async throws {
+        let stage = try await Stage()
+        await stage.host.set(backends: [Self.entry(Entry.claude(), reads: reads)])
+        await stage.machine.refresh()
+        await stage.app.becomeActive()
+        try await eventually("online") { stage.machine.reach == .online }
+        let new = await stage.sheet()
+        new.choose(Self.notes)
+        let talk = stage.machine.conversation(try #require(await new.start()).summary.id)
+        #expect(talk.isSigned && talk.whySigned == why)
+        await talk.open()
+        try await eventually("the first answer") { talk.link == .live && talk.canSend && !talk.isWorking }
+        talk.draft = "And the tests"
+        await talk.send()
+        #expect(stage.read.reasons.last == reason && stage.read.reasons.count == 2)
+        await talk.close()
+        await stage.app.end()
+    }
+
+    /// The sheet had said that it is a repository.
+    @Test func whatTheConversationAdds() {
+        #expect(FolderWords.noRepository(nil) == "This folder is no repository. Some agents read everything in it without asking.")
+        #expect(FolderWords.noRepository(true) == "This folder is no repository. The agent can read everything in it without asking.")
+        #expect(FolderWords.noRepository(false) == Self.signedAnyway)
+    }
+
+    // MARK: Helpers
 
     private static func studio(onlyTalks: Bool = false) -> FakeMachine.Provider {
         FakeMachine.Provider("studio", ["qwen"], address: "one", isHere: true, onlyTalk: onlyTalks ? ["qwen"] : [])

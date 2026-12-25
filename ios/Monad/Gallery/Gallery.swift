@@ -170,7 +170,7 @@ enum Gallery {
         func shot(_ end: String, _ size: CGSize, _ type: DynamicTypeSize = .large) -> Shot { Shot(picture.rawValue + end, size: size, type: type) { try await picture.stage() } }
         return switch picture {
         // As much as the phone shows at once, and the whole page.
-        case .star, .picked, .marked: [shot("", tall(1300)), shot("-folded", folded)]
+        case .star, .picked, .marked, .codex: [shot("", tall(1300)), shot("-folded", folded)]
         // The longest that can stand under a folder.
         case .more: [shot("", tall(1300)), shot("-large", folded, .accessibility3), shot("-large-whole", tall(2600), .accessibility3)]
         case .looking, .noLists, .nothing: [shot("", tall(1300))]
