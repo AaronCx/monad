@@ -501,6 +501,22 @@ private actor Known: Transport {
         await stage.app.end()
     }
 
+    /// The computer would refuse it after the finger. Only the effort is wrong, so the sheet says that.
+    @Test(arguments: [false, true]) func itsEffortIsGoneByThen(isOnPage: Bool) async throws {
+        let (stage, new) = try await taken(isSeen: !isOnPage)
+        new.effort = "high"
+        if isOnPage {
+            new.next()
+            try await new.readPage()
+        }
+        let without = Entry.model("openai/gpt-6.2-sol", Self.sol, ["low"], description: .string(Entry.plan))
+        await stage.host.set(backends: [Entry.claude(), Entry.opencode("ready", [Entry.opus, without])])
+        #expect(await new.start() == nil)
+        #expect(new.page == nil && !new.canStart && new.modelNotice == "\(Self.sol) does not have this effort now. Choose another one or Default." && !new.isBusy)
+        #expect(await stage.asked("POST /challenge") == 0)
+        await stage.app.end()
+    }
+
     @Test(arguments: [false, true]) func noAnswerSignsNothingThereEither(isOnPage: Bool) async throws {
         let (stage, new) = try await taken(isSeen: !isOnPage)
         if isOnPage {
@@ -555,6 +571,15 @@ private actor Known: Transport {
         try await new.readPage()
         #expect(await new.start() != nil)
         #expect(stage.read.reasons.count == 1)
+        await stage.app.end()
+    }
+
+    /// Who gets the chat and who pays: whatever would be invisible in it is written out, above the button and on the page.
+    @Test func nothingIsInvisibleInTheSentence() async throws {
+        let (stage, new) = try await taken("Nobody\u{200B} gets this chat.", isSeen: false)
+        #expect(new.modelLine == #"Nobody\u{200B} gets this chat."#)
+        new.next()
+        #expect(new.page?.sentence == #"Nobody\u{200B} gets this chat."#)
         await stage.app.end()
     }
 
