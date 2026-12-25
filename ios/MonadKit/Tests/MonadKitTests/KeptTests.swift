@@ -1,0 +1,91 @@
+import Foundation
+import Testing
+
+@testable import MonadKit
+
+/// What stays on the phone between two versions of the app: nothing of the one before is lost, and it can read what this one leaves.
+@Suite struct KeptTests {
+    private let file = FileManager.default.temporaryDirectory.appending(path: "monad-kept-\(UUID().uuidString)/machine.db")
+    private static let star = Data(#"{"projectId":"p","name":"pineapple"}"#.utf8)
+
+    private func change(_ sql: String) throws {
+        let db = try SQLite(path: file.path(percentEncoded: false))
+        defer { db.close() }
+        try db.script(sql)
+    }
+
+    private func ask(_ sql: String) throws -> [String] {
+        let db = try SQLite(path: file.path(percentEncoded: false))
+        defer { db.close() }
+        return try db.query(sql) { $0.text(0) }
+    }
+
+    private func isOnDisk(_ word: String) throws -> Bool {
+        let folder = file.deletingLastPathComponent()
+        return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).contains { try Data(contentsOf: $0).range(of: Data(word.utf8)) != nil }
+    }
+
+    private static let tables = ["drafts", "outbox", "owner", "rows", "sessions"]
+    private static let names = "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+
+    @Test func aStarStaysWithItsComputer() async throws {
+        let store = try MachineStore(file: file, owner: "one")
+        #expect(try await store.star() == nil)
+        try await store.save(star: Self.star)
+        #expect(try await store.star() == Self.star)
+        await store.close()
+        let again = try MachineStore(file: file, owner: "one")
+        #expect(try await again.star() == Self.star)
+        try await again.save(star: nil)
+        #expect(try await again.star() == nil)
+        try await again.save(star: Self.star)
+        await again.close()
+        // The phone was paired with another one, whose folders these are not.
+        let other = try MachineStore(file: file, owner: "two")
+        #expect(try await other.star() == nil)
+        #expect(try !isOnDisk("pineapple"))
+    }
+
+    /// The version before deletes a copy that it does not know, with the drafts. So the file stays of the version that it reads, and it has a
+    /// table more only once somebody sets the star.
+    @Test func theVersionBeforeReadsWhatThisOneLeaves() async throws {
+        let store = try MachineStore(file: file, owner: "one")
+        try await store.save(draft: "Not sent yet", outbox: Data("[]".utf8), for: "s")
+        await store.close()
+        #expect(try ask(Self.names) == Self.tables && ask("PRAGMA user_version") == ["3"])
+        let starred = try MachineStore(file: file, owner: "one")
+        try await starred.save(star: Self.star)
+        await starred.close()
+        #expect(try ask(Self.names) == (Self.tables + ["star"]).sorted() && ask("PRAGMA user_version") == ["3"] && ask("SELECT keys FROM owner") == ["one"])
+        #expect(try ask("SELECT text FROM drafts") == ["Not sent yet"])
+    }
+
+    /// What it does to a copy of another computer. It knows five tables, and leaves the star of the old one there.
+    @Test func aStarThatTheVersionBeforeLeftIsNotUsed() async throws {
+        let store = try MachineStore(file: file, owner: "one")
+        try await store.save(star: Self.star)
+        await store.close()
+        try change("DELETE FROM owner; INSERT INTO owner (keys) VALUES ('two')")
+        let other = try MachineStore(file: file, owner: "two")
+        #expect(try await other.star() == nil)
+        #expect(try !isOnDisk("pineapple"))
+        try await other.save(star: Data("mine".utf8))
+        #expect(try await other.star() == Data("mine".utf8))
+        await other.close()
+    }
+
+    /// Nobody loses the sessions because there is no room for a star.
+    @Test func aFullDiskOpensAndKeepsTheOldStar() async throws {
+        let store = try MachineStore(file: file, owner: "one")
+        try await store.save(draft: "Not sent yet", outbox: nil, for: "s")
+        try await store.refuse()
+        await #expect(throws: (any Error).self) { try await store.save(star: Self.star) }
+        #expect(try await store.star() == nil)
+        #expect(try await store.draft(for: "s") == "Not sent yet")
+        try await store.refuse(false)
+        try await store.save(star: Self.star)
+        try await store.refuse()
+        await #expect(throws: (any Error).self) { try await store.save(star: nil) }
+        #expect(try await store.star() == Self.star)
+    }
+}

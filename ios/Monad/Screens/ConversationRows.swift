@@ -9,18 +9,23 @@ struct ConversationRow: View {
     /// Whether the rows around it are steps too, so that the track goes on.
     var continuesUp = false
     var continuesDown = false
+    /// What to say at a message that the agent never got.
+    var lost: String?
+    /// What the app says of it, where it is no message and no step.
+    var note: RowNote?
     @Binding var isOpen: Bool
 
     var body: some View {
         switch item.row.content {
-        case .prompt(let text, _): PromptBubble(text: text)
+        case .prompt(let text, _): PromptBubble(text: text, lost: lost)
         case .quoted: note("quote.opening", Look.quiet)
         case .agent: MarkdownView(blocks: item.blocks).foregroundStyle(Look.ink).textSelection(.enabled)
         case .thought: thought
         case .tool(let call): ToolStep(item: item, call: call, continuesUp: continuesUp, continuesDown: continuesDown, isOpen: $isOpen)
         case .plan(let entries): plan(entries)
         case .stopped: note("stop.circle", Look.quiet)
-        case .failure: note("exclamationmark.triangle", Look.failed)
+        case .failure, .refused: note("exclamationmark.triangle", Look.failed, at: .leading)
+        case .options: note("slider.horizontal.3", Look.quiet)
         case .other: note("ellipsis.circle", Look.quiet)
         }
     }
@@ -53,10 +58,11 @@ struct ConversationRow: View {
         .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
     }
 
-    /// The words of the app, and what the agent says under them, in quotes and beside a line, so that all of it is seen as such.
-    @ViewBuilder private func note(_ symbol: String, _ tint: Color) -> some View {
-        if let note = RowNote(item.row.content) {
-            let label = Label(note.words, systemImage: symbol).font(.footnote).foregroundStyle(tint)
+    /// The words of the app, and what the agent or the computer says under them, in quotes and beside a line, so that all of it is seen as such.
+    /// `place`: where the words stand without any of those. What went wrong can take several lines, and begins where they do.
+    @ViewBuilder private func note(_ symbol: String, _ tint: Color, at place: Alignment = .center) -> some View {
+        if let note {
+            let label = label(note, symbol, tint)
             if let said = note.said {
                 VStack(alignment: .leading, spacing: Look.Gap.small) {
                     label
@@ -65,26 +71,42 @@ struct ConversationRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
             } else {
-                label.frame(maxWidth: .infinity)
+                label.frame(maxWidth: .infinity, alignment: place)
             }
+        }
+    }
+
+    /// Who had the chat then is not who says what stands below. So the name is at the other end, or above the words, and says what it is.
+    @ViewBuilder private func label(_ note: RowNote, _ symbol: String, _ tint: Color) -> some View {
+        let words = Label(note.words, systemImage: symbol).font(.footnote).foregroundStyle(tint)
+        if let name = note.provider {
+            let provider = Text(verbatim: "Provider: \(name)").font(.caption).foregroundStyle(Look.quiet)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: Look.Gap.medium) { words; Spacer(minLength: 0); provider }
+                VStack(alignment: .leading, spacing: Look.Gap.hair) { provider; words }
+            }
+        } else {
+            words
         }
     }
 }
 
-/// What the person said.
+/// What the person said. Pale when the agent never got it. Whoever shows it says so under it, with what can be done.
 struct PromptBubble: View {
     var text: String
+    var lost: String?
 
     var body: some View {
+        let isLost = lost != nil
+        let shape = UnevenRoundedRectangle(cornerRadii: .init(topLeading: 18, bottomLeading: 18, bottomTrailing: 4, topTrailing: 18), style: .continuous)
         HStack {
             Spacer(minLength: Look.Gap.wide * 2)
-            Text(text).foregroundStyle(Look.ink).textSelection(.enabled)
+            Text(text).foregroundStyle(isLost ? Look.quiet : Look.ink).textSelection(.enabled)
                 .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.medium)
-                .background(
-                    Look.actWash,
-                    in: .rect(cornerRadii: .init(topLeading: 18, bottomLeading: 18, bottomTrailing: 4, topTrailing: 18), style: .continuous))
+                .background(isLost ? Look.sunken : Look.actWash, in: shape)
+                .overlay { if isLost { shape.strokeBorder(Look.line) } }
         }
-        .accessibilityElement(children: .combine).accessibilityLabel("You: \(text)")
+        .accessibilityElement(children: .combine).accessibilityLabel("You: \(text)").accessibilityValue(lost ?? "")
     }
 }
 

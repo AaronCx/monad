@@ -33,7 +33,7 @@ struct RootView: View {
         } detail: {
             NavigationStack {
                 if let talk = conversation {
-                    ChatScreen(talk: talk).id(ObjectIdentifier(talk))
+                    ChatScreen(talk: talk).id(ObjectIdentifier(talk)).environment(\.isUnderSomething, isChatCovered)
                 } else {
                     nothing
                 }
@@ -55,7 +55,6 @@ struct RootView: View {
             guard let machine = app.machine(of: item) else { return }
             Task { problem = await machine.rename(item.summary.id, to: name) }
         }
-        .environment(\.isUnderSomething, isUnder || sheet != nil || renaming != nil)
         .tint(Look.act)
         .onChange(of: selection, initial: true) {
             chosenAt = .now
@@ -77,11 +76,15 @@ struct RootView: View {
         }
         // One that began before the app was ended goes on by itself, and the person has to see it.
         .onChange(of: app.pairing.goesOn, initial: true) { if app.pairing.goesOn, sheet == nil { sheet = .pair } }
+        // It stands in the list, in the conversation or on the sheet of the questions.
+        .onChange(of: app.noticesSoFar) { announce(app.takeNotices()) }
+        // It says there what a yes did not do. What comes while the sheet goes away nobody has read.
+        .onChange(of: sheet) { before, _ in if before == .questions { app.forgetNotice() } }
         .sheet(item: $sheet) { sheet in
             Group {
                 switch sheet {
                 case .mixed: MixedBrowser(app: app) { self.sheet = .pair }
-                case .new: NavigationStack { NewSessionScreen(new: NewSessionModel(app)) { open($0) } }
+                case .new: NewSessionSheet(new: NewSessionModel(app)) { open($0) }
                 case .pair: NavigationStack { PairScreen(pairing: app.pairing) }
                 case .questions: NavigationStack { NeedsYouScreen(app: app) { open($0) } }
                 case .usage: NavigationStack { UsageScreen(usage: UsageModel(app)) }
@@ -99,6 +102,9 @@ struct RootView: View {
     }
 
     private func arrange() { columns = shape == .upright && selection != nil ? .detailOnly : .all }
+
+    /// Also by the list, while somebody has it open over the conversation.
+    private var isChatCovered: Bool { isUnder || sheet != nil || renaming != nil || shape == .upright && columns != .detailOnly }
 
     private var conversation: ConversationModel? {
         guard let selection, let machine = app.machines.first(where: { selection.hasPrefix($0.id + " ") }) else { return nil }
@@ -138,5 +144,24 @@ struct ProblemLine: View {
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Look.failed)
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+@MainActor let voice = Voice { words, isUrgent in
+    var said = AttributedString(words)
+    // Without it VoiceOver can say only once more what it is on.
+    if isUrgent { said.accessibilitySpeechAnnouncementPriority = .high }
+    AccessibilityNotification.Announcement(said).post()
+}
+
+/// VoiceOver says it by itself, and under the lock what it is by the time that this is gone.
+@MainActor func announce(_ words: @autoclosure @escaping () -> String?, isUrgent: Bool = true) { voice.say(isUrgent: isUrgent, words) }
+
+/// A line that only explains, under what it is about.
+struct QuietLine: View {
+    var text: String
+
+    var body: some View {
+        Text(text).font(.footnote).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair).frame(maxWidth: .infinity, alignment: .leading)
     }
 }

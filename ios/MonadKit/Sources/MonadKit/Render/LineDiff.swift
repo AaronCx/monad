@@ -47,20 +47,23 @@ public struct LineDiff: Hashable, Sendable {
     static let limit = 1500
 
     public init(_ change: FileChange, onCard: Bool = true) {
-        self.init(from: change.old, to: change.new, skipped: change.skipped ?? 0, onCard: onCard, isWhole: change.whole == .bool(true))
+        self.init(from: change.old, to: change.new, skipped: change.skipped ?? 0, onCard: onCard, isWhole: change.whole == .bool(true), isOnePlace: change.part == .bool(true))
     }
 
     /// `skipped`: how many lines of the file are before both texts.
     /// `onCard`: a line that only gets or loses its carriage return is a changed one, also where all do. An agent chooses how
     /// much of a file it sends, so all can be two. In a conversation nothing is allowed, and there a sentence says it.
     /// `isWhole`: the computer says that both texts are whole lines of the file.
-    public init(from old: String?, to new: String, context: Int = 3, skipped: Int = 0, onCard: Bool = true, isWhole: Bool = false) {
+    /// `isOnePlace`: it says that there is more of the file, so also lines that only come in are a part of it.
+    public init(
+        from old: String?, to new: String, context: Int = 3, skipped: Int = 0, onCard: Bool = true, isWhole: Bool = false, isOnePlace: Bool = false
+    ) {
         isOldKnown = old != nil
-        countsAnew = old?.isEmpty == false && skipped == 0
+        countsAnew = (isOnePlace || old?.isEmpty == false) && skipped == 0
         let (olds, news) = (Self.lines(old ?? ""), Self.lines(new))
-        let isPart = onCard && !isWhole && !olds.isEmpty
+        let isPart = onCard && (isOnePlace || !isWhole && !olds.isEmpty)
         self.isPart = isPart
-        isGone = isPart && news.isEmpty
+        isGone = isPart && isOldKnown && news.isEmpty
         // A carriage return before a line feed is a character of its line like others: after a backslash it makes two commands
         // of one. Only in a conversation is it left out, where every line has it and keeps it.
         let (was, will) = (Set(olds.map(\.end)), Set(news.map(\.end)))
@@ -125,7 +128,9 @@ public struct LineDiff: Hashable, Sendable {
         // where the first line stays, it can be the end of a comment.
         let part = isPart ? "This can be a part of longer lines. What is before and after it in the file is not shown." : nil
         let numbers = countsAnew && !hunks.isEmpty ? "The numbers count from the start of this part, not of the file." : nil
-        let unknown = isOldKnown ? nil : "The old text is not known. If this file exists, all of it is replaced." + (hunks.isEmpty ? " The new text is empty." : "")
+        // The rest of the file stays where only a part of it changes.
+        let all = isPart ? "" : " If this file exists, all of it is replaced."
+        let unknown = isOldKnown ? nil : "The old text is not known.\(all)\(hunks.isEmpty ? " The new text is empty." : "")"
         let words = [part, numbers, unknown].compactMap(\.self)
         return words.isEmpty ? nil : words.joined(separator: " ")
     }

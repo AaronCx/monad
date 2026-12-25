@@ -3,11 +3,11 @@
 Updated 2026-12-24: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
 every open question and answer it. Phone and computer now prove themselves to each other. No real iPhone has been
-paired yet. monadd says which programs can do the work and how each stands, which the app does not show yet, and lets
+paired yet. monadd says which programs can do the work and how each stands, and lets
 a phone change the model or effort of a session. A phone may start a session in any folder of an area that the computer
-named; the app has no picker for it yet. A chat on monad's own loop can go on at any model of the list, a local or a paid
+named. The app has the screens for all of that, and they were used on simulators with demo data. A chat on monad's own loop can go on at any model of the list, a local or a paid
 one, once a person agreed that this provider gets it; what an Ollama, LM Studio, llama.cpp or vLLM has is in that list by itself, and
-`monad model` sets up the rest. The app has no screen for that yet, and no real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
+`monad model` sets up the rest. The app asks for that agreement before a start and in a chat. No real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
 of a file and foreign tool, and asking stays the default. A phone that the computer allows it can choose that one session asks
 nothing, or that Claude decides there by itself; the app has no screen for that yet. A person can pick Codex for a session, at the computer or on a phone, with a
 sign-in of its own (`monad harness login codex`); everything asks there, and no real account was tried. The same holds for opencode, with a key of one of five
@@ -33,24 +33,25 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a real phone and a computer have not answered a question together yet |
 | Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so are the computer's side (PR #71) and the phone's (PR #78). A request that came too early never counts later, and what the phone's side settled is in record 0014 (PR #80). Both: see below. No real phone has been paired yet |
-| The phone on a bad line, and folded | `feat/phone-day` | in review: see below |
+| The phone on a bad line, and folded | `feat/phone-day` | merged (PR #83): see below |
+| Models, harnesses and folders in the app | `feat/phone-models` | in review: see below. Used on simulators with demo data, not on a phone and not with a real paid model |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
-| The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
-| Any model in a chat | `app/any-model`, `app/any-model-switch` | merged on the computer's side: what the loop sends (steps 1 to 3 of the plan, PR #82), providers with names (4), the agreement and the switch (5, PR #84). See below. The app's side is not there |
-| Models that are found by themselves | `app/find-models` | merged on the computer's side (PR #87): Ollama through its own interface (step 8 of the same plan), what a server has in the list by itself (9), and `monad model` (7). See below. The app's side is not there |
-| Other model servers, and models that only talk | `app/more-local-models` | on the computer's side (steps 10 and 11 of the same plan), attacked by two readers, settled and looked at twice more: see below. Tried on the real LM Studio, llama.cpp and vLLM. The app's side is not there |
+| The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is the row "Models, harnesses and folders in the app" |
+| Any model in a chat | `app/any-model`, `app/any-model-switch` | merged on the computer's side: what the loop sends (steps 1 to 3 of the plan, PR #82), providers with names (4), the agreement and the switch (5, PR #84). See below. The app's side is the same row |
+| Models that are found by themselves | `app/find-models` | merged on the computer's side (PR #87): Ollama through its own interface (step 8 of the same plan), what a server has in the list by itself (9), and `monad model` (7). See below. The app lists them |
+| Other model servers, and models that only talk | `app/more-local-models` | on the computer's side (steps 10 and 11 of the same plan), attacked by two readers, settled and looked at twice more: see below. Tried on the real LM Studio, llama.cpp and vLLM. The app lists them |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
-| Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
+| Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is in the row "Models, harnesses and folders in the app" |
 | Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side is not there: see below |
 | Sessions in which Claude decides by itself | #90 | merged 2026-12-24 on the computer's side (`auto-v1`), attacked and settled: see below. Never tried with Anthropic's real judge. The app's side is not there |
-| What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
+| What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses it |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
 | opencode behind a gate | `app/opencode` | the program, its gate, its cards and its conversation are built, attacked by two readers and settled; its own pull request: see below. The next row offers it |
-| opencode as a harness, at the computer and on a phone | `app/opencode-offered` | built on the computer's side, on top of the row above, attacked by two readers and settled; its own pull request: see below. The app has no screen for the harness |
+| opencode as a harness, at the computer and on a phone | `app/opencode-offered` | built on the computer's side, on top of the row above, attacked by two readers and settled; its own pull request: see below. The app lists it, and has no screen of its own for it yet |
 | Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled: see below |
 | Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8, the next row |
-| A phone starts a session with Codex | `app/codex-phone` | built on the computer's side (step 8), its own pull request: see below. The app has no screen for the harness yet |
-| What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app's side is not in the source tree yet |
+| A phone starts a session with Codex | `app/codex-phone` | built on the computer's side (step 8), its own pull request: see below. The app offers it where the computer's list has it. What a command prints is there when it ends, not while it runs |
+| What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app knows `noEndsAnswer` and `part`, and uses neither `modes`, `readsUnasked` nor `notice` yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
@@ -84,7 +85,7 @@ optional on the wire: absent means "not known". Records 0014 (cards, events, the
 
 ### Limits that remain
 
-- An app that knows neither `noEndsAnswer` nor `part` can only say no to a card that has one. The app's side takes both in before its first build.
+- An app that knows neither `noEndsAnswer` nor `part` can only say no to a card that has one. The app knows both since `feat/phone-models`, before its first build.
 - The edits of Claude Code and of monad's own `edit_file` have no `part`: their text is what the model chose, and monad has not compared it with the file. The app says of them that they can be a part.
 - monad's command line still writes `error:` before an event with `notice`.
 
@@ -272,7 +273,7 @@ no request.
 - Chats of two processes, such as monadd and `monad exec`, do not wait for each other at one LM Studio. The one whose model is taken away ends with a sentence.
 - LM Studio with windows, with its token and with models on another computer (LM Link), a vLLM with a graphics card, and all three on Windows or on another computer were not tried.
 - Any other server is one with a name and an address, as before.
-- The app has no screen for the change of the model yet.
+- The app had no screen for the change of the model then. It has now: "Models, harnesses and folders in the app".
 
 ## Codex as a harness
 
@@ -882,7 +883,7 @@ for the provider that the chat is on already is kept, and two sentences of the r
 
 - **No real paid model was tried, and nothing was sent to OpenRouter.** The fake servers refuse what the companies' pages say
   is refused.
-- **The app has no screen for this,** and at the computer no command changes the model of a chat.
+- At the computer no command changes the model of a chat. The app had no screen for it then, and has now.
 - **A new address for the provider that a chat is on asks nothing:** the file is the owner's word (record 0011). That holds from
   the agreement on, also before the first message there.
 - An agreement cannot be taken back. A provider that is taken out of the file gets no message more, but for a chat that is on a
@@ -1175,7 +1176,7 @@ things.
 
 ### Limits that remain
 
-- The app has no picker, and no phone has used any of this. The tests' own phone signs and seals as the app is to.
+- The app had no picker then, and has now. No phone has used any of this. The tests' own phone signs and seals as the app is to.
 - An agent reads every file of a picked folder without a question, `.env` too, unless a rule denies it. Only the rules in
   the settings of that very folder and the user's own count, not those of a folder above or below it, and only in Claude
   Code: monad's own loop knows none. The app is to say both.
@@ -1826,9 +1827,58 @@ After the few more points, in the same way: lint and typecheck pass, all 118 tes
 command line, with three of the daemon's that run checks, pass on bun 1.3.10, and the 6 that these points changed on
 1.3.14. Neither the live acceptance nor anything on Windows was run.
 
+## Models, harnesses and folders in the app (2026-12-24)
+
+On `feat/phone-models`; in review. Until now the app started a session with a model out of one list, in a registered project, and
+could change nothing of it later. This is the app's half of what the computer's side got since PR #75.
+[The iPhone guide](../ios/README.md#the-model-of-a-session) says what a person sees.
+
+| Command | Result |
+|---|---|
+| `make test` | 1,602 pass, 0 fail: 683 of the engine (`MonadKit`), 919 of what the screens know and do (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok |
+| the UI tests, all files but those that need a real monadd, a simulated iPhone Duo | the result is in the pull request |
+| folded and unfolded by a helper in the simulator, with a question open and with the page of an agreement open, that page also at very large letters | the page stays, and what no longer fits has to be read again before a yes |
+
+- **A new session** names the programs that the computer has, each with its own models and efforts, and says of one that cannot be
+  used why, in the computer's words. Any other one is offered, also a program that the app has never heard of.
+- **Another model in a chat** is chosen below the message field, also while a turn runs, and counts from the next message on. Each
+  change is a row in the conversation. A chat on monad's own loop can go to any provider that the computer has.
+- **Who gets the chat** stands on a page of its own, in the computer's words, before a start on a paid or distant provider and
+  before a chat goes to a new one. The button comes when all of it was on screen, and what is signed are the words that were
+  there.
+- **The folder** is a registered one or any other in an area that the computer named. The second is taken by its whole path, once
+  all of that was on screen.
+- **A message that no model got** says so where it stands, and what has to be done first. The phone sends none a second time by
+  itself.
+- **A card** knows two things that a computer will send soon: that a no also ends the agent's answer, and that a change is one
+  place of a file. On a card a field that the app does not know leaves the yes to the computer, so the app has to be first.
+
+What the work brought up in the app of before, and is mended:
+
+- A card that was read could stay without its yes, or lose it, when the bar above it went away: iOS leaves out the last of two
+  movements in one frame. A test scrolls and answers eight times in a row, and fails without the fix.
+- While the phone is folded there are two screens of a conversation for a moment. The one that goes no longer says of the other
+  that nothing lies over it, after which a message could ask for Face ID under another page.
+- On an unfolded phone held upright the list lies over the conversation. A question under it could be allowed, and Face ID could
+  ask for a message there. Now neither can be, until the list is closed.
+- The notice that a message was not sent could go with the screen that was left, before anybody had it in sight. It stays now
+  until somebody could read it.
+
+Limits that remain:
+
+- No real iPhone, no real paid model, and no switch of a model with a real monadd: the screens ran on demo data, and the engine
+  is tested with the recorded answers of monadd (`machine-examples.json`, the same bytes on both sides).
+- The app cannot choose that nothing asks in a session, or that Claude decides there. Asking is what a new session does.
+- What a command of Codex prints is there when it ends, not while it runs.
+- opencode has the same screen as the others, and that is not enough for it: a tap on it marks its first model, which somebody may
+  have to pay for, its list can be long, and what the computer says of a list that is ready is not shown. This is to change before
+  a phone gets the app.
+- On an unfolded phone held upright the list closes by its button or by a choice in it, not by a tap beside it.
+
 ## The phone on a bad line, and folded (2026-12-23)
 
-On `feat/phone-day`; in review. What was wrong in the app before the proof on both sides, and what folding a simulated
+On `feat/phone-day`; merged as PR #83. What was wrong in the app before the proof on both sides, and what folding a simulated
 iPhone Duo with a question open brought up.
 
 | Command | Result |

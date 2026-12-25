@@ -139,6 +139,7 @@ struct Courier: Sendable, KeptFromLogs {
                 // The first one ran with this approval, and its answer is lost. Whoever hears this code asks the person for another approval,
                 // and nobody pressed anything again.
                 if isRepeated, refusal.code == "nonce_refused" { throw .lineBroke }
+                if refusal.code == "prompt_id_reused", let session = refusal.sessionId { throw .startedBefore(session: session) }
                 throw refusal.message.map { .refused(status: proven.status, code: refusal.code, message: $0) }
                     ?? .wordless(proven.status, code: refusal.code)
             }
@@ -152,7 +153,7 @@ struct Courier: Sendable, KeptFromLogs {
     /// These say why a second try did not run. The first one may have. `nonce_refused` even says that it did: the computer takes an
     /// approval once.
     private static let isAboutTheTry: Set<String> = [
-        "clock_differs", "too_many_requests", "login_refused", "seal_refused", "nonce_refused", "too_many_cancels",
+        "clock_differs", "too_many_requests", "login_refused", "seal_refused", "nonce_refused", "too_many_cancels", "too_many_changes",
     ]
 
     /// The words are not the computer's, who only knows that it had this number before.

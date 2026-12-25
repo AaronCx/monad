@@ -8,4 +8,15 @@ extension XCTestCase {
         app.launch()
         XCTAssert(app.descendants(matching: .any)["demo.ready"].firstMatch.waitForExistence(timeout: 60), "the demo did not get ready")
     }
+
+    /// Whether the app turned with it. A folded phone keeps it upright, and then nothing here shows what turning does.
+    @MainActor func turn(_ app: XCUIApplication, to orientation: UIDeviceOrientation) -> Bool {
+        let before = app.frame.size
+        XCUIDevice.shared.orientation = orientation
+        for _ in 0..<10 where app.frame.size == before { Thread.sleep(forTimeInterval: 0.2) }
+        return app.frame.size != before
+    }
+
+    /// At the end of a test that is about turning, so that nobody takes it for a proof.
+    func skipUnless(hasTurned: Bool) throws { try XCTSkipUnless(hasTurned, "The app stays upright on this phone. All else held.") }
 }

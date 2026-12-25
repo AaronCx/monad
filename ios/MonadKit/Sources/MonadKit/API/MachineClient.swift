@@ -162,6 +162,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     private var onRefusal: (@MainActor @Sendable (MachineFailure) -> Void)?
     private var stillPending: (@MainActor @Sendable () -> Bool)?
     private var stillReviewed: (@MainActor @Sendable () -> Bool)?
+    /// Whether the person has before them what the question of Face ID or Touch ID is about.
+    private var mayAsk: (@MainActor @Sendable () -> Bool)?
     /// Set for a message, a start and a removal, which can go on without the phone. What the computer says of it counts also
     /// when the pairing was refused meanwhile, because it answers this very one.
     private var readsReceipt = false
@@ -239,6 +241,17 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         return list.projects
     }
 
+    /// With where a phone may look, and where it was last.
+    public func projectList() async throws(MachineFailure) -> ProjectList {
+        try await get(["projects"])
+    }
+
+    /// The folders right in this one. `refused` with "project_unavailable" when a phone cannot use it, or something on the way to it, now.
+    public func folders(in folder: FolderRef) async throws(MachineFailure) -> FolderLevel {
+        // The names are in the body, because a target is not sealed.
+        try await plain("POST", ["folders"], folder, ifItRan: .nothing)
+    }
+
     public func sessions(after cursor: String? = nil, limit: Int = 50) async throws(MachineFailure) -> SessionPage {
         try await get(["sessions"], ["cursor": cursor, "limit": String(limit)])
     }
@@ -250,10 +263,19 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     /// The messages waiting to run in this session, in the machine's queue order.
     public func queue(in session: String, signatures: Bool) async throws(MachineFailure) -> WaitingQueue {
+        try await readQueue(of: session, signatures: signatures).queue
+    }
+
+    /// One waiting message, whole, for whoever takes it back: a queue has only the beginning of each. Nil when it does not wait there.
+    public func text(ofWaiting prompt: String, in session: String) async throws(MachineFailure) -> String? {
+        try await readQueue(of: session, signatures: false).wire["prompts"]?.array?.first { $0["id"]?.string == prompt }?["text"]?.string
+    }
+
+    private func readQueue(of session: String, signatures: Bool) async throws(MachineFailure) -> (queue: WaitingQueue, wire: JSONValue) {
         guard UUID(uuidString: session) != nil else { throw .unreadable("Invalid waiting queue session.") }
         do {
             let wire: JSONValue = try await get(["sessions", session, "queue"], ["signatures": signatures ? "true" : nil])
-            return try WaitingQueue.read(wire, session: session, signatures: signatures)
+            return (try WaitingQueue.read(wire, session: session, signatures: signatures), wire)
         } catch .refused(let status, let code, _) {
             // The code says who answered and why. The words can have a message in them, and so can what has not the form of a code.
             let isCode = !code.isEmpty && code.utf8.allSatisfy { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) || $0 == UInt8(ascii: "_") }
@@ -276,6 +298,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         try await get(["permissions"])
     }
 
+    /// The efforts of a model can come only after its first message there, so this is worth asking again when a turn is over.
     public func options(of session: String) async throws(MachineFailure) -> SessionOptions {
         try await get(["sessions", session, "options"])
     }
@@ -309,30 +332,35 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     // MARK: Writing
 
-    /// Unless the last call of `onSending` was with true, nothing can have started, whatever went wrong.
+    /// `reason`: what the person confirms, with the folder and the computer. Unless the last call of `onSending` was with true, nothing can have
+    /// started, whatever went wrong. `isOneTry`: the person is asked once. A number that is not good any more is then a refusal like any other,
+    /// because what the person read counts for one signature. `mayAsk` as with a message.
     public func start(
-        _ session: NewSession, onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
+        _ session: NewSession, reason: String = "Start a session", isOneTry: Bool = false, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
+        onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
     ) async throws(MachineFailure) -> SessionSummary {
         var scoped = self
         scoped.readsReceipt = true
+        scoped.mayAsk = mayAsk
         scoped.onSending = onSending
-        return try await scoped.signed("POST", ["sessions"], session, ifItRan: .again, reason: "Start a session")
+        return try await scoped.signed("POST", ["sessions"], session, nonce: isOneTry ? try await number() : nil, ifItRan: .again, reason: reason)
     }
 
-    /// `isSigned` for a session in fix mode, where a message alone can change files. `ifCurrent`: asked before the person confirms and before
-    /// it goes out. With false it does not, and the failure is `notConfirmed`. `onSending` as with a start.
+    /// `reason`: what the phone asks to confirm where each message is signed. Nil: this one is not. `ifCurrent`: asked before the person confirms
+    /// and before it goes out. With false it does not, and the failure is `notConfirmed`. `mayAsk`: asked right before each question, and not after
+    /// it, because whoever confirmed can leave. With false nobody is asked, and the failure is `notAsked`. `onSending` as with a start.
     public func send(
-        _ prompt: NewPrompt, to session: String, isSigned: Bool, ifCurrent: (@MainActor @Sendable () -> Bool)? = nil,
-        onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
+        _ prompt: NewPrompt, to session: String, reason: String?, ifCurrent: (@MainActor @Sendable () -> Bool)? = nil,
+        mayAsk: (@MainActor @Sendable () -> Bool)? = nil, onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
     ) async throws(MachineFailure) -> PromptReceipt {
         let path = ["sessions", session, "prompt"]
         var scoped = self
         scoped.readsReceipt = true
         scoped.stillReviewed = ifCurrent
+        scoped.mayAsk = mayAsk
         scoped.onSending = onSending
-        return isSigned
-            ? try await scoped.signed("POST", path, prompt, ifItRan: .again, reason: "Send to a session that changes files by itself")
-            : try await scoped.plain("POST", path, prompt, ifItRan: .again)
+        guard let reason else { return try await scoped.plain("POST", path, prompt, ifItRan: .again) }
+        return try await scoped.signed("POST", path, prompt, ifItRan: .again, reason: reason)
     }
 
     /// `turn`: the number that its message has in the log. Only that turn ends then, and a stop that comes again finds no other one.
@@ -348,8 +376,13 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let _: Empty = try await plain("POST", ["sessions", session, "close"], Empty(), ifItRan: .again)
     }
 
-    public func withdraw(prompt id: String, from session: String) async throws(MachineFailure) {
-        let _: Empty = try await plain("DELETE", ["sessions", session, "queue", id], nil as Empty?, ifItRan: .again)
+    /// Gives the queue as it is after it, when the others may have gone on already. Nil where the answer does not say it.
+    @discardableResult
+    public func withdraw(prompt id: String, from session: String) async throws(MachineFailure) -> WaitingQueue? {
+        let answer = try await ask("DELETE", target(["sessions", session, "queue", id]), nil, ifItRan: .again)
+        // The message is taken back, whatever can be read of it.
+        guard let wire = try? JSONText.read(JSONValue.self, from: answer) else { return nil }
+        return try? WaitingQueue.read(wire, session: session, signatures: false)
     }
 
     public func rename(_ session: String, to title: String?) async throws(MachineFailure) -> SessionSummary {
@@ -363,9 +396,36 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         return try await plain("PATCH", ["sessions", session], change, ifItRan: .again)
     }
 
+    /// From the next message on. Show what the answer says and not what was asked for: an effort that the new model is not known to have is
+    /// gone. Not signed, because it gives no new right.
     public func choose(model: String?, effort: String?, in session: String) async throws(MachineFailure) -> SessionOptions {
-        struct Choice: Encodable { var model: String?; var effort: String? }
-        return try await plain("PUT", ["sessions", session, "options"], Choice(model: model, effort: effort), ifItRan: .again)
+        // The same choice twice ends in the same, and the second one is no change there.
+        try await plain("PUT", ["sessions", session, "options"], ChangeOptions(model: model, effort: effort), ifItRan: .again)
+    }
+
+    /// The same with a model of monad's own loop, by its whole id: of any provider that this chat is on or agreed to. For any other one, and where
+    /// the name of one leads to the company itself by now, the failure `needsAgreement` and nothing is changed. The model that the chat has can be
+    /// chosen too: that sends what waits for a choice.
+    public func choose(backend: String, in session: String) async throws(MachineFailure) -> SessionOptions {
+        try await plain("PUT", ["sessions", session, "options"], ChangeOptions.backend(backend), ifItRan: .again)
+    }
+
+    /// The chat goes on at this model, and its provider gets all of it. Only after a tap under `Provider.ask`, whole on screen, of this very entry.
+    /// There is one signature: whatever comes back, the next one needs another tap. `machine` is the name of the computer, for the person who
+    /// confirms. `mayAsk` as with a message, and `onSending` as with a start.
+    public func agree(
+        _ entry: MachineInfo.Backend, in session: String, machine: String, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
+        onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
+    ) async throws(MachineFailure) -> SessionOptions {
+        guard let provider = entry.provider, let agreement = Agreement(entry) else {
+            throw .refused(status: 0, code: "agreement_needed", message: "The computer did not say who would get this chat.")
+        }
+        var scoped = self
+        scoped.mayAsk = mayAsk
+        scoped.onSending = onSending
+        return try await scoped.signed(
+            "POST", ["sessions", session, "provider"], agreement, nonce: try await number(), ifItRan: .again,
+            reason: "Give this whole chat to \(Self.reasonLabel(provider.inWords(on: machine)))")
     }
 
     /// Answers a question with one of the choices of its card. "Always" is for the computer, so it is refused here already.
@@ -418,17 +478,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         }.joined(separator: #"\u{A}"#)
         let others = card.changedFiles - (card.command == nil ? 1 : 0)
         let more = others > 0 ? " and \(others) \(card.command == nil ? "more" : "changed") \(others == 1 ? "file" : "files")" : ""
-        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(Exact.quoted(cut(subject)))\(more)"
-    }
-
-    /// Not within a character that is written out: the half of one reads as other letters.
-    private static func cut(_ subject: String) -> String {
-        guard subject.count > 90 else { return subject }
-        let end = subject.index(subject.startIndex, offsetBy: 90)
-        // One can begin with the last two of them.
-        if let open = subject.prefix(92).range(of: #"\u{"#, options: [.backwards, .literal])?.lowerBound,
-            open < end, !subject.unicodeScalars[open..<end].contains("}") { return subject[..<open] + "..." }
-        return subject[..<end] + "..."
+        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(Exact.quoted(Exact.cut(subject, to: Exact.roomInAQuestion)))\(more)"
     }
 
     /// Forgets this phone on the machine. Not signed: a phone whose key is void must still be able to leave.
@@ -472,7 +522,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             let id: String
             let projectId: String?
         }
-        let reason = projectId.map { "Start a mixed session for project \(Self.mixedReasonLabel($0))" } ?? "Start a mixed session"
+        let reason = projectId.map { "Start a mixed session for project \(Self.reasonLabel($0))" } ?? "Start a mixed session"
         var scoped = self
         scoped.readsReceipt = true
         let created: Created = try await scoped.signed("POST", ["mixed"], Start(projectId: projectId), ifItRan: .again, reason: reason)
@@ -505,10 +555,10 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             throw .notConfirmed("This mixed preview has already been used.")
         }
         let route = preview.destination
-        let name = Self.mixedReasonLabel(route.name)
-        let backend = Self.mixedReasonLabel(route.backend)
-        let model = Self.mixedReasonLabel(route.model)
-        let scope = route.configuredScope.map { ", configured \($0.kind.rawValue) \(Self.mixedReasonLabel($0.label))" } ?? ""
+        let name = Self.reasonLabel(route.name)
+        let backend = Self.reasonLabel(route.backend)
+        let model = Self.reasonLabel(route.model)
+        let scope = route.configuredScope.map { ", configured \($0.kind.rawValue) \(Self.reasonLabel($0.label))" } ?? ""
         var scoped = self
         scoped.readsReceipt = true
         scoped.stillReviewed = ifCurrent
@@ -517,7 +567,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             ifItRan: .again, reason: "Send mixed turn to \(name) (\(route.transport.rawValue), \(backend) / \(model)\(scope))")
     }
 
-    private static func mixedReasonLabel(_ label: String) -> String {
+    private static func reasonLabel(_ label: String) -> String {
         Exact.shown(label.replacingOccurrences(of: "\n", with: "\\u{A}").replacingOccurrences(of: "\t", with: "\\u{9}"))
     }
 
@@ -579,6 +629,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         func confirmed(_ nonce: String) async throws(MachineFailure) -> Data {
             let fields = SignedRequestFields(method: method, target: target, machineId: machineId, subjectId: deviceId, nonce: nonce, body: body)
             try await checkPairing(sending: true)
+            if await mayAsk?() == false { throw .notAsked }
             let signature: String
             do { signature = try await key.sign(fields, reason: reason) } catch { throw .notConfirmed(error.localizedDescription) }
             return try await ask(method, target, body, approval: Approval(nonce: nonce, signature: signature), ifItRan: ifItRan)

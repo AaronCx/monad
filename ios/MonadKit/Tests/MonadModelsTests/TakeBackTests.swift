@@ -720,7 +720,7 @@ private actor BadLine: Transport {
         let talk = screen.talk
         let key = SoftwareKey()
         let other = try #require(MachineClient(await screen.host.device(named: "Other", key: key), key: key, transport: screen.host))
-        try await loseTheOneThatIsAskedFor(screen, behind: { _ = try await other.send(NewPrompt(text: "of the other phone"), to: screen.session, isSigned: false) })
+        try await loseTheOneThatIsAskedFor(screen, behind: { _ = try await other.send(NewPrompt(text: "of the other phone"), to: screen.session, reason: nil) })
         // The line drops and comes back while the first request still hangs, so the app looks at the queue once more.
         let looks = await screen.count("GET /sessions/\(screen.session)/queue")
         await screen.host.hangUp()
@@ -778,7 +778,7 @@ private actor BadLine: Transport {
         await send("first", in: talk)
         let key = SoftwareKey()
         let other = try #require(MachineClient(await screen.host.device(named: "Other", key: key), key: key, transport: screen.host))
-        _ = try await other.send(NewPrompt(text: "of the other phone"), to: screen.session, isSigned: false)
+        _ = try await other.send(NewPrompt(text: "of the other phone"), to: screen.session, reason: nil)
         await screen.line.lose(.reply)
         await send("mine", in: talk)
         let sent = try #require(talk.outbox.last)
@@ -807,7 +807,7 @@ private actor BadLine: Transport {
         await send("first", in: talk)
         let key = SoftwareKey()
         let other = try #require(MachineClient(await screen.host.device(named: "Other", key: key), key: key, transport: screen.host))
-        _ = try await other.send(NewPrompt(text: "of the other phone"), to: screen.session, isSigned: talk.isSigned)
+        _ = try await other.send(NewPrompt(text: "of the other phone"), to: screen.session, reason: talk.isSigned ? "Send" : nil)
         await screen.line.lose(.reply)
         await send("mine", in: talk)
         let sent = try #require(talk.outbox.last).id

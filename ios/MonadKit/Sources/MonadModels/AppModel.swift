@@ -296,6 +296,13 @@ public final class AppModel {
         return notices.isEmpty ? nil : notices.joined(separator: "\n")
     }
     public func forgetNotice() { machines.forEach { $0.forgetNotice() } }
+    /// Another value with each that comes, also when its words are those of before. For VoiceOver, which then says what `takeNotices` gives.
+    public var noticesSoFar: [Int] { machines.map(\.noticesSoFar) }
+    /// Those that were not said yet, each once.
+    public func takeNotices() -> String? {
+        let news = machines.compactMap { $0.takeNotices() }
+        return news.isEmpty ? nil : news.joined(separator: "\n")
+    }
 
     public func machine(_ id: String) -> MachineModel? { machines.first { $0.id == id } }
     /// The computer of a session that was on the list. Nil when one with other keys has its id by now.

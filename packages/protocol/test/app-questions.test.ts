@@ -40,9 +40,7 @@ function zodFields(schema: { shape: Record<string, { safeParse(value: unknown): 
 
 describe("the shapes of milestone 4, as the phone reads and sends them", () => {
   test("have the phone's names, and all that it needs", () => {
-    // What monadd always sends may be optional on the phone, never the other way round. Its next version reads one field more, and
-    // until its code is here only monadd has it.
-    const next = new Set(["noEndsAnswer"]);
+    // What monadd always sends may be optional on the phone, never the other way round.
     for (const [name, schema] of [
       ["Question", QuestionSchema],
       ["QuestionCard", QuestionCardSchema],
@@ -51,17 +49,16 @@ describe("the shapes of milestone 4, as the phone reads and sends them", () => {
     ] as const) {
       const swift = swiftFields(name);
       const ours = zodFields(schema as never);
-      const here = (fields: object) => Object.keys(fields).filter((key) => !next.has(key));
-      expect({ name, fields: here(ours).sort() }).toEqual({ name, fields: here(swift).sort() });
+      expect({ name, fields: Object.keys(ours).sort() }).toEqual({ name, fields: Object.keys(swift).sort() });
       for (const [key, needed] of Object.entries(swift)) {
         expect({ name, key, ok: !needed || ours[key] }).toEqual({ name, key, ok: true });
       }
     }
     expect(Object.keys(swiftFields("Answer")).sort()).toEqual(Object.keys(AnswerSchema.shape).sort());
     // The fields of a change that a card may have (QuestionCard.isKnown).
-    // The phone knows "whole", which monadd does not send. "part" its next version reads, like the field above.
-    const read = /only: \[("path"[^\]]*)\]/.exec(SHAPES)?.[1]?.match(/\w+/g) ?? [];
-    expect(read.filter((key) => key !== "part").sort()).toEqual([...Object.keys(QuestionChangeSchema.shape).filter((key) => key !== "part"), "whole"].sort());
+    // "whole" the phone knows before monadd sends it. With it in the schema it goes from here.
+    const known = /only: \[("path"[^\]]*)\]/.exec(SHAPES)?.[1]?.match(/\w+/g) ?? [];
+    expect(known.toSorted()).toEqual([...Object.keys(QuestionChangeSchema.shape), "whole"].sort());
     expect(SHAPES).toContain(`case "${MACHINE_STREAM_QUESTION}": self = .question(`);
     expect(SHAPES).toContain(`case "${MACHINE_STREAM_QUESTION_SETTLED}":`);
     expect(SHAPES).toContain("struct Settled: Decodable { var key: String; var by: String? }");

@@ -61,6 +61,21 @@ import Testing
     }
 
     /// Computers of two tailnets, where the first part of the address is the same as well.
+    /// It stands in what a finger confirms, and there nothing can turn the text around or begin a line of its own. A usual name stays as it is.
+    @Test(arguments: [
+        ("Studio\u{202E}\nDeny", "Studio Deny"), ("Kim\u{2019}s Mac mini", "Kim\u{2019}s Mac mini"), ("\u{200B}", "Studio"),
+        (String(repeating: "a", count: 90), String(repeating: "a", count: 64)),
+    ]) func theNameOfAComputerHidesNothing(name: String, shown: String) async throws {
+        let studio = FakeMachine(name: name, address: "studio"), key = SoftwareKey()
+        let app = AppModel(environment([studio]))
+        await app.load()
+        try await app.add(studio.device(named: "Duo", key: key), name: "Studio", key: key)
+        await app.becomeActive()
+        try await eventually("online") { app.machines[0].reach == .online }
+        #expect(app.machines[0].name.utf8.elementsEqual(shown.utf8))
+        await app.end()
+    }
+
     @Test func namesakesWithTheSameFirstLabelAreToldApart() async throws {
         let one = FakeMachine(name: "Studio", address: "studio.tail-a", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01")
         let two = FakeMachine(name: "Studio", address: "studio.tail-b", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a02")
@@ -1422,7 +1437,7 @@ private struct SlowKey: DeviceKey {
         #expect(await machine.mark(sessions[3], pinned: true) == nil)
         #expect(machine.summary(of: sessions[3])?.pinned == true)
         await studio.letGo()
-        await find.value
+        _ = await find.value
         #expect(machine.summary(of: sessions[3])?.pinned == true)
         await app.end()
     }
@@ -1445,7 +1460,7 @@ private struct SlowKey: DeviceKey {
         #expect(await machine.rename(session, to: "b") == nil)
         #expect(machine.summary(of: session)?.state == .running)
         await studio.letGo()
-        await find.value
+        _ = await find.value
         #expect(machine.summary(of: session)?.state == .idle)
         await app.end()
     }
@@ -2000,12 +2015,14 @@ private struct SlowKey: DeviceKey {
         let app = try await app(with: studio)
         let new = NewSessionModel(app)
         await new.load()
-        #expect(new.projects.map(\.name) == ["harbor", "atlas"])
-        #expect(new.project?.name == "harbor")
+        #expect(new.rows.map(\.name) == ["harbor", "atlas"])
+        #expect(new.place?.project?.name == "harbor")
         #expect(new.models.map(\.name) == ["Opus 5.5", "Sonnet 5.5", "Qwen3.8 27B"])
         #expect(new.models.map(\.isNative) == [false, false, true])
-        #expect(new.models.map(\.backend) == ["claude-acp", "claude-acp", "native:qwen"])
-        #expect(new.effort == "high")
+        #expect(new.models.map(\.backend) == ["claude-acp", "claude-acp", "native:openai-compatible/qwen"])
+        // The vendor's own, until the person takes another.
+        #expect(new.effort == nil)
+        new.effort = "high"
         new.model = new.models[2]
         #expect(new.effort == nil)
         new.model = new.models[0]
@@ -2013,10 +2030,12 @@ private struct SlowKey: DeviceKey {
         new.text = "Make it faster"
         new.isFix = true
         #expect(new.canStart)
-        new.project = nil
-        // By itself it changes files, so it needs some.
-        #expect(!new.canStart)
-        new.project = new.projects[1]
+        new.choose(.chat)
+        // It was to change the files of that folder by itself. A chat has none, and another folder does not inherit it.
+        #expect(!new.isFix && new.canStart)
+        new.choose(new.rows[1].place)
+        #expect(!new.isFix)
+        new.isFix = true
         let item = try #require(await new.start())
         #expect(new.problem == nil)
         #expect(item.summary.mode == .fix && item.summary.project?.name == "atlas" && item.summary.title == "Make it faster")
@@ -2035,6 +2054,17 @@ private struct SlowKey: DeviceKey {
 }
 
 @MainActor @Suite struct UsageTests {
+    /// The computer names the registered folders. One that was picked on a phone is there all the same, so nobody says that it is gone.
+    @Test func aFolderWithoutANameIsNotCalledGone() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(projects: [], usage: ["timeZone": "Europe/Lisbon", "projects": [:], "sessions": [:], "entries": [entry("2026-12-16", "opus", "q", 100, nil)]])
+        let app = try await app(with: studio)
+        let usage = UsageModel(app)
+        await usage.load()
+        #expect(usage.projects.map(\.name) == ["A folder that is not registered"])
+        await app.end()
+    }
+
     private func entry(_ day: String, _ model: String, _ project: String?, _ input: Int64, _ cost: Double?) -> JSONValue {
         var fields: [String: JSONValue] = ["day": .string(day), "backend": "x", "model": .string(model), "sessionId": "s"]
         fields["projectId"] = project.map(JSONValue.string)

@@ -107,11 +107,9 @@ struct PairScreen: View {
 
     /// It can come while one reads, or taps, at the other end of the page.
     private func showProblem(_ reader: ScrollViewProxy) {
-        guard let text = pairing.problem else { return }
-        var said = AttributedString(text)
+        guard pairing.problem != nil else { return }
         // Else it is lost when the alert with the link closes in the same moment, and VoiceOver says what is behind that.
-        if pairing.isLooking { said.accessibilitySpeechAnnouncementPriority = .high }
-        AccessibilityNotification.Announcement(said).post()
+        announce(pairing.problem, isUrgent: pairing.isLooking)
         // On a bad line it comes and goes by itself every few seconds, and nobody who reads further down is taken away from there.
         guard hasField || pairing.isLooking || pairing.tap != nil else { return }
         withAnimation { if hasField { reader.scrollTo(Place.field, anchor: .bottom) } else { reader.scrollTo(Place.top, anchor: .top) } }

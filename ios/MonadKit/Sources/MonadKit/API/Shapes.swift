@@ -3,21 +3,75 @@ import Foundation
 // The bodies of the app API (`/app/v1`). Names that the app does not know yet stay readable: see OpenEnum.
 
 public struct MachineInfo: Codable, Hashable, Sendable {
+    /// The program that does the work: "claude-code", or "monad" for monad's own loop. Several backends can share one.
+    public struct Harness: Codable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var name: String
+    }
+
+    /// Who gets a chat on a model of monad's own loop: all of it, with every message. A company stands behind its name only where the requests go
+    /// to its own address.
+    public struct Provider: Codable, Hashable, Sendable, Identifiable {
+        /// The name in the id of the backend.
+        public var id: String
+        /// To show: the company's, or the same as `id`.
+        public var name: String
+        /// On the computer itself.
+        public var here: Bool
+        /// Paid by use, as far as the computer knows. When not, no price is known, which is not the same as free.
+        public var paid: Bool
+        /// The whole sentence that a person agrees to, in the computer's words. They are for `Exact.shown`, with nothing beside them.
+        public var ask: String
+        /// Stands for the address that the name leads to now. It goes back as it is and is never shown. Several companies have the same one.
+        public var mark: String
+
+        public var isCompany: Bool { name != id }
+
+        /// Behind whatever is said to have a price.
+        public static let paidByUse = ", paid by use"
+        /// In a few words, for a title and for what a person confirms: "Anthropic, paid by use", "pc, on another computer", "studio, on Mac mini".
+        public func inWords(on machine: String) -> String {
+            name + (isCompany ? "" : here ? ", on \(machine)" : ", on another computer") + (paid ? Self.paidByUse : "")
+        }
+    }
+
     public struct Backend: Codable, Hashable, Sendable, Identifiable {
         public struct State: OpenEnum {
             public let rawValue: String
             public init(rawValue: String) { self.rawValue = rawValue }
             public static let ready = State(rawValue: "ready")
             public static let notSignedIn = State(rawValue: "not_signed_in")
+            public static let notInstalled = State(rawValue: "not_installed")
             public static let unreachable = State(rawValue: "unreachable")
+            /// The computer has not looked yet, or got no clear answer.
             public static let unknown = State(rawValue: "unknown")
         }
 
-        /// As a session names it: "claude-acp", "native:openai-compatible/qwen".
+        /// As a session names it: "claude-acp", "native:openai-compatible/qwen". Two kinds that no session can name say how monad's own loop is
+        /// set up: "native:ollama" for a server or the models of one provider, and "native".
         public var id: String
         public var name: String
         public var state: State
+        /// Nil from a computer without harness-v1, like the two below.
+        public var harness: Harness?
+        /// Why it is not ready and what to do, in the computer's words. They are plain text for `Exact.shown`, with nothing to tap.
+        public var hint: String?
+        /// Of the harness. Nil where the computer does not know which one it would start.
+        public var version: String?
+        /// Nil where they are not known before it runs, and where none can run.
         public var models: [ModelChoice]?
+        /// Nil from a computer without providers-v1, for Claude Code, and where the settings give its name no address.
+        public var provider: Provider?
+
+        /// Whether a session can run on it now. A state that this version does not know speaks against it. Claude Code has a model of its own where none
+        /// is named, and opencode takes none by itself. An entry of monad's own loop is a server then. Both have nothing to choose, also while nobody
+        /// knows how they stand. With a hint, an agent that is not known yet is not offered at all: its models can be those of before.
+        public var canBeChosen: Bool {
+            let kind = id.prefix { $0 != ":" }
+            let needsModel = provider != nil || ["native", "opencode-acp"].contains(kind)
+            let canRun = state == .ready || state == .unknown && (hint == nil || kind == "native")
+            return canRun && (models?.isEmpty == false || !needsModel)
+        }
     }
 
     public var id: String
@@ -28,20 +82,73 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public var capabilities: [String]
     public var backends: [Backend]?
 
+    /// Its backends say to which harness they belong, and why one is not ready.
+    public var supportsHarnesses: Bool { capabilities.contains("harness-v1") }
+    /// It says what a session can run on, and takes another model or effort for it.
+    public var supportsSessionOptions: Bool { capabilities.contains("options-v1") }
+    /// It says who gets a chat on monad's own loop, and such a chat can change to a model of any provider.
+    public var supportsProviders: Bool { capabilities.contains("providers-v1") }
+    /// It takes what was shown with a start, and says what becomes of a message that nobody got, what a held queue waits for, where the folder
+    /// of a session is, and that the folders changed. An older one refuses a start with `shown`.
+    public var supportsDetails: Bool { capabilities.contains("details-v1") }
+    /// It can name areas, whose folders a phone looks into and starts sessions in.
+    public var supportsFolders: Bool { capabilities.contains("folders-v1") }
+
     /// What a model is called. A session has only its id, and the same id can be another model at another backend.
     public func model(_ id: String?, of backend: String) -> String? {
         backends?.first { $0.id == backend }?.models?.first { $0.id == id }?.name ?? id
     }
 
     public func backend(_ id: String) -> String { backends?.first { $0.id == id }?.name ?? id }
+
+    /// What a session with this backend runs on. The list can lack its entry by now, and then another one of the same kind says it: that is
+    /// what stands before the colon. Nil from a computer without harness-v1.
+    public func harness(of backend: String) -> Harness? {
+        func kind(_ id: String) -> Substring { id.prefix { $0 != ":" } }
+        return backends?.first { $0.id == backend }?.harness ?? backends?.first { kind($0.id) == kind(backend) && $0.harness != nil }?.harness
+    }
+}
+
+extension MachineInfo {
+    /// An entry that this version cannot read takes no other away, and not the whole computer.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try fields.decode(String.self, forKey: .id), name: try fields.decode(String.self, forKey: .name),
+            platform: try fields.decode(String.self, forKey: .platform), version: try fields.decode(String.self, forKey: .version),
+            capabilities: try fields.decode([String].self, forKey: .capabilities),
+            backends: try fields.decodeIfPresent(Lenient<Backend>.self, forKey: .backends)?.items)
+    }
+}
+
+extension MachineInfo.Backend {
+    /// What harness-v1 and providers-v1 brought says more of an entry that is good without it, so in a form that this version does not know it is
+    /// missing.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try fields.decode(String.self, forKey: .id), name: try fields.decode(String.self, forKey: .name),
+            state: try fields.decode(State.self, forKey: .state), harness: try? fields.decodeIfPresent(MachineInfo.Harness.self, forKey: .harness),
+            hint: try? fields.decodeIfPresent(String.self, forKey: .hint), version: try? fields.decodeIfPresent(String.self, forKey: .version),
+            models: try fields.decodeIfPresent([ModelChoice].self, forKey: .models),
+            provider: try? fields.decodeIfPresent(MachineInfo.Provider.self, forKey: .provider))
+    }
 }
 
 public struct ModelChoice: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var name: String
     public var description: String?
-    /// The efforts this model has; empty or missing when there is nothing to choose.
+    /// Nil when nobody knows them yet: Claude tells those of a model only once it ran. Nil too for a model of monad's own loop, and there none
+    /// ever come: monadd takes no effort for it. Empty when the model has none.
     public var efforts: [String]?
+
+    public init(id: String, name: String, description: String? = nil, efforts: [String]? = nil) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.efforts = efforts
+    }
 }
 
 public struct Project: Codable, Hashable, Sendable, Identifiable {
@@ -50,13 +157,27 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var branch: String?
     public var hasChanges: Bool?
     public var lastSessionAt: String?
+    /// Nil when it is in no area, or is one itself, and from a computer without folders-v1.
+    public var folder: FolderRef?
 
-    public init(id: String, name: String, branch: String? = nil, hasChanges: Bool? = nil, lastSessionAt: String? = nil) {
+    public init(id: String, name: String, branch: String? = nil, hasChanges: Bool? = nil, lastSessionAt: String? = nil, folder: FolderRef? = nil) {
         self.id = id
         self.name = name
         self.branch = branch
         self.hasChanges = hasChanges
         self.lastSessionAt = lastSessionAt
+        self.folder = folder
+    }
+}
+
+extension Project {
+    /// Where it is says more of a project that is good without it, so in a form that this version does not know it is missing.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try fields.decode(String.self, forKey: .id), name: try fields.decode(String.self, forKey: .name),
+            branch: try fields.decodeIfPresent(String.self, forKey: .branch), hasChanges: try fields.decodeIfPresent(Bool.self, forKey: .hasChanges),
+            lastSessionAt: try fields.decodeIfPresent(String.self, forKey: .lastSessionAt), folder: try? fields.decodeIfPresent(FolderRef.self, forKey: .folder))
     }
 }
 
@@ -97,8 +218,13 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
 
     public var id: String
     public var title: String?
-    /// Nil for a plain chat, and for a session in a folder that is not registered.
+    /// Nil for a plain chat, and for one that a phone cannot write to. Of a folder that is not registered it has the last name.
     public var project: ProjectName?
+    /// Where the folder of `project` is in an area now, and of a session in its own copy the one that it was made from. Nil where it is in none,
+    /// and from a computer without details-v1.
+    public var folder: FolderRef?
+    /// True for good when a phone picked its folder while nobody had registered it. Never false: nil where that is not so, or not known.
+    public var picked: Bool?
     public var backend: String
     public var model: String?
     public var effort: String?
@@ -115,8 +241,32 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
     public var archived: Bool
     /// Whether this phone may write to it.
     public var writable: Bool
+    /// Whether a message to it has to be signed. Nil from an older computer, where the mode alone says it.
+    public var signsMessages: Bool?
     /// The number of its newest event.
     public var lastSeq: Int64
+
+    /// Where that is so, only a signed message is a decision about what waits.
+    public var needsSignature: Bool { signsMessages ?? (mode == .fix) }
+}
+
+extension SessionSummary {
+    /// Where its folder is says more of a session that is good without it, so in a form that this version does not know it is missing.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try fields.decode(String.self, forKey: .id), title: try fields.decodeIfPresent(String.self, forKey: .title),
+            project: try fields.decodeIfPresent(ProjectName.self, forKey: .project), folder: try? fields.decodeIfPresent(FolderRef.self, forKey: .folder),
+            picked: try? fields.decodeIfPresent(Bool.self, forKey: .picked), backend: try fields.decode(String.self, forKey: .backend),
+            model: try fields.decodeIfPresent(String.self, forKey: .model), effort: try fields.decodeIfPresent(String.self, forKey: .effort),
+            mode: try fields.decode(Mode.self, forKey: .mode), permissions: try fields.decodeIfPresent(Permissions.self, forKey: .permissions),
+            state: try fields.decode(State.self, forKey: .state), openQuestions: try fields.decode(Int.self, forKey: .openQuestions),
+            lastLine: try fields.decodeIfPresent(String.self, forKey: .lastLine), context: try fields.decodeIfPresent(ContextUse.self, forKey: .context),
+            createdAt: try fields.decode(String.self, forKey: .createdAt), lastActiveAt: try fields.decode(String.self, forKey: .lastActiveAt),
+            pinned: try fields.decode(Bool.self, forKey: .pinned), archived: try fields.decode(Bool.self, forKey: .archived),
+            writable: try fields.decode(Bool.self, forKey: .writable), signsMessages: try fields.decodeIfPresent(Bool.self, forKey: .signsMessages),
+            lastSeq: try fields.decode(Int64.self, forKey: .lastSeq))
+    }
 }
 
 public struct SessionPage: Decodable, Hashable, Sendable {
@@ -146,7 +296,7 @@ public struct EventPage: Decodable, Hashable, Sendable {
     public var startsInTurn: Bool?
 
     /// The number that it begins with. The page before it ends there.
-    var start: Int64? { events.first.map { $0.firstSeq ?? $0.seq } }
+    public var start: Int64? { events.first.map { $0.firstSeq ?? $0.seq } }
 
     public init(events: [LogEvent], isFirst: Bool, startsInTurn: Bool? = nil) {
         self.events = events
@@ -165,8 +315,10 @@ public struct EventPage: Decodable, Hashable, Sendable {
 }
 
 public struct NewSession: Codable, Hashable, Sendable {
-    /// Nil for a plain chat in a folder of its own.
+    /// A registered folder. Without it and without `folder` it is a plain chat in a folder of its own.
     public var projectId: String?
+    /// Another one, in an area. Only for a computer with folders-v1, and never together with `projectId`.
+    public var folder: FolderRef?
     public var backend: String
     public var model: String?
     public var effort: String?
@@ -174,18 +326,51 @@ public struct NewSession: Codable, Hashable, Sendable {
     /// In a new git worktree.
     public var ownCopy: Bool
     public var prompt: NewPrompt
+    /// Only for a computer with details-v1. When the answer to a start is lost, the very same request goes out again, with this as it was: filled
+    /// anew it would be another one, and the computer would refuse it.
+    public var shown: Shown?
+
+    /// What the person saw of it before they confirmed. Where that is not so any more the computer starts nothing and says so. What is nil here it
+    /// does not look at.
+    public struct Shown: Codable, Hashable, Sendable {
+        /// Of the entry with the start's backend, both from one answer. Claude Code has none, and a start with it that names one is refused.
+        public struct Provider: Codable, Hashable, Sendable {
+            public let ask: String
+            public let mark: String
+
+            public init(_ provider: MachineInfo.Provider) { (ask, mark) = (provider.ask, provider.mark) }
+
+            /// By their bytes, as the computer compares them.
+            public static func == (a: Self, b: Self) -> Bool { a.ask.utf8.elementsEqual(b.ask.utf8) && a.mark.utf8.elementsEqual(b.mark.utf8) }
+        }
+
+        /// Of a project both are true: the computer registers nothing but repositories. A plain chat has no folder to say anything of.
+        public struct Folder: Codable, Hashable, Sendable {
+            public var registered: Bool
+            public var repository: Bool
+
+            public init(registered: Bool, repository: Bool) { (self.registered, self.repository) = (registered, repository) }
+        }
+
+        public var provider: Provider?
+        public var folder: Folder?
+
+        public init(provider: Provider? = nil, folder: Folder? = nil) { (self.provider, self.folder) = (provider, folder) }
+    }
 
     public init(
-        projectId: String?, backend: String, model: String? = nil, effort: String? = nil, mode: SessionSummary.Mode = .interactive,
-        ownCopy: Bool = false, prompt: NewPrompt
+        projectId: String?, folder: FolderRef? = nil, backend: String, model: String? = nil, effort: String? = nil,
+        mode: SessionSummary.Mode = .interactive, ownCopy: Bool = false, prompt: NewPrompt, shown: Shown? = nil
     ) {
         self.projectId = projectId
+        self.folder = folder
         self.backend = backend
         self.model = model
         self.effort = effort
         self.mode = mode
         self.ownCopy = ownCopy
         self.prompt = prompt
+        self.shown = shown
     }
 }
 
@@ -287,12 +472,17 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     public var cut: Bool?
     /// What is left out of it, in words.
     public var missing: String?
+    /// True where a no also ends the answer of the agent. Any other value is read all the same, so that such a card can be denied.
+    public var noEndsAnswer: JSONValue?
     /// The card says something that this version of the app has no place for.
     public private(set) var hasMore = false
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case title, tool, kind, command, folder, reason, changes, paths, choices, cut, missing
+        case title, tool, kind, command, folder, reason, changes, paths, choices, cut, missing, noEndsAnswer
     }
+
+    /// The computer says that a no ends the answer. Where it says nothing, nobody knows.
+    public var endsWithNo: Bool { noEndsAnswer == .bool(true) }
 
     /// What the app asks, in its own words: by what is on the card, because the kind is only what the agent calls it. A search
     /// of the web is a fetch too, and has no address. A delete or a move can come with a diff, and is more than a change.
@@ -345,6 +535,7 @@ public struct QuestionCard: Codable, Hashable, Sendable {
         if missing != nil { return "Something is not on this card." }
         if !isKindKnown { return "This version of the app does not know this kind of action." }
         if changes?.contains(where: \.changesNothing) == true { return "The old and the new text of a change are the same." }
+        if changes?.contains(where: \.hidesWhatGoes) == true { return "The old text of a change is not known." }
         return "It does not say what it is about."
     }
 
@@ -358,7 +549,7 @@ public struct QuestionCard: Codable, Hashable, Sendable {
         func isBlank(_ text: String) -> Bool { Exact.shown(text).allSatisfy(\.isWhitespace) }
         guard !isBlank(title), !isBlank(folder) else { return false }
         if let command, isBlank(command) { return false }
-        if let changes, changes.isEmpty || changes.contains(where: { isBlank($0.path) || $0.changesNothing }) { return false }
+        if let changes, changes.isEmpty || changes.contains(where: { isBlank($0.path) || $0.changesNothing || $0.hidesWhatGoes }) { return false }
         if let paths, paths.contains(where: isBlank) { return false }
 
         switch kind {
@@ -408,9 +599,11 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     private func isKnown(_ card: JSONValue) -> Bool {
         func has(_ value: JSONValue, only known: Set<String>) -> Bool { known.isSuperset(of: (value.object ?? [:]).keys) }
         let choiceKinds: Set<Choice.Kind> = [.allowOnce, .allowAlways, .rejectOnce, .rejectAlways]
-        return has(card, only: Set(CodingKeys.allCases.map(\.rawValue)))
+        // What is said with true is said so, or not at all.
+        func isTrue(_ value: JSONValue?) -> Bool { [nil, .bool(true)].contains(value) }
+        return has(card, only: Set(CodingKeys.allCases.map(\.rawValue))) && isTrue(card["noEndsAnswer"])
             && ["kind", "command", "changes", "paths"].allSatisfy { card[$0] != .null }
-            && (card["changes"]?.array ?? []).allSatisfy { has($0, only: ["path", "old", "new", "whole"]) && [nil, .bool(true)].contains($0["whole"]) }
+            && (card["changes"]?.array ?? []).allSatisfy { has($0, only: ["path", "old", "new", "whole", "part"]) && isTrue($0["whole"]) && isTrue($0["part"]) }
             && (card["choices"]?.array ?? []).allSatisfy { has($0, only: ["id", "name", "kind"]) }
             && choices.allSatisfy { choiceKinds.contains($0.kind) }
     }
@@ -419,6 +612,9 @@ public struct QuestionCard: Codable, Hashable, Sendable {
 extension FileChange {
     /// Both texts are the same bytes. There is nothing to see in it, so nobody can say what a yes would do.
     public var changesNothing: Bool { old.map { $0.utf8.elementsEqual(new.utf8) } ?? false }
+
+    /// One place of the file, and nobody said what stands there now. Without the old text of a whole file all of it goes, and that is said.
+    var hidesWhatGoes: Bool { part == .bool(true) && old == nil }
 }
 
 extension Question {
@@ -440,10 +636,69 @@ public struct AnswerReceipt: Codable, Hashable, Sendable {
     public var by: String?
 }
 
+/// What a session can run on, and what its next message runs with. Its list is its own: the settings of its folder decide too.
 public struct SessionOptions: Codable, Hashable, Sendable {
+    /// Of the harness and the provider that it is on.
     public var models: [ModelChoice]
+    /// Nil for the vendor's own, which nobody names. It can be missing in `models`, when it is not offered any more.
+    public var model: String?
+    /// Nil for the vendor's own.
+    public var effort: String?
+    /// What the session is on from its next message on, as in its summary. Nil from a computer without details-v1.
+    public var backend: String?
+    /// Models of monad's own loop that this session runs or ran on and that the list of the computer does not have. They are chosen like those of
+    /// the list, in this session only. Nil where there is none.
+    public var own: [MachineInfo.Backend]?
+}
+
+extension SessionOptions {
+    /// What providers-v1 and details-v1 brought says more of an answer that is good without it, so in a form that this version does not know it
+    /// is missing.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            models: try fields.decode([ModelChoice].self, forKey: .models), model: try fields.decodeIfPresent(String.self, forKey: .model),
+            effort: try fields.decodeIfPresent(String.self, forKey: .effort), backend: try? fields.decodeIfPresent(String.self, forKey: .backend),
+            own: (try? fields.decodeIfPresent(Lenient<MachineInfo.Backend>.self, forKey: .own))?.items)
+    }
+}
+
+/// Another model or effort from the next message on, or both. What is nil stays as it is, so the vendor's own cannot be asked for.
+public struct ChangeOptions: Codable, Hashable, Sendable {
     public var model: String?
     public var effort: String?
+    /// A model of monad's own loop by its whole id, of any provider. Only for a computer with providers-v1, and alone.
+    public private(set) var backend: String?
+
+    public init(model: String? = nil, effort: String? = nil) {
+        self.model = model
+        self.effort = effort
+    }
+
+    public static func backend(_ id: String) -> Self {
+        var change = Self()
+        change.backend = id
+        return change
+    }
+}
+
+/// That the provider of a model gets a whole chat: the sentence that the person read, and the address that was behind it then. The computer
+/// compares both with what holds now.
+public struct Agreement: Encodable, Hashable, Sendable {
+    public let backend: String
+    public let ask: String
+    public let mark: String
+
+    /// All of it is of one entry of one answer. Nil where that does not say who gets the chat.
+    public init?(_ entry: MachineInfo.Backend) {
+        guard let provider = entry.provider else { return nil }
+        (backend, ask, mark) = (entry.id, provider.ask, provider.mark)
+    }
+
+    /// By their bytes, as the computer compares them. Two spellings of one accent are equal for Swift.
+    public static func == (a: Self, b: Self) -> Bool {
+        a.backend.utf8.elementsEqual(b.backend.utf8) && a.ask.utf8.elementsEqual(b.ask.utf8) && a.mark.utf8.elementsEqual(b.mark.utf8)
+    }
 }
 
 public struct SearchHit: Codable, Hashable, Sendable {
@@ -464,19 +719,23 @@ public enum MachineEvent: Equatable, Sendable {
     /// New, or changed.
     case session(SessionSummary)
     case sessionGone(id: String)
-    /// The queue of a session changed. `held`: it waits for a person. `count`: how many messages are in it. Nil when the
-    /// computer does not say. What the messages say comes only from the session GET.
-    case queue(sessionId: String, held: Bool?, count: Int?)
+    /// The queue of a session changed. `held`: it waits for a person. `count`: how many messages are in it. `ids`: theirs, without one that
+    /// this version cannot read. Nil when the computer does not say. `heldFor`: what it waits for then, and nil where that is not known. All of
+    /// it is the state of now, so what is nil here was not said and does not stay as it was. What the messages say comes only from the session GET.
+    case queue(sessionId: String, held: Bool?, count: Int?, ids: [String]?, heldFor: HeldFor? = nil)
     case question(Question)
     /// One that this version of the app cannot read.
     case unreadableQuestion(key: String)
     case questionSettled(key: String, by: String?)
+    /// A folder or an area was added, renamed or taken off the list there. Which one it does not say, and no session tells that its own changed
+    /// by it. What came to pass while nobody listened is not told.
+    case foldersChanged
     case other(name: String)
 
     public init(_ event: ServerSentEvent) throws {
         struct Hello: Decodable { var machineId: String }
         struct Gone: Decodable { var id: String }
-        struct QueueChange: Decodable { var sessionId: String; var held: Bool?; var prompts: [JSONValue]? }
+        struct QueueChange: Decodable { var sessionId: String; var held: Bool?; var prompts: [JSONValue]?; var heldFor: JSONValue? }
         struct Settled: Decodable { var key: String; var by: String? }
         func read<T: Decodable>(_: T.Type) throws -> T { try JSONText.read(T.self, from: Data(event.data.utf8)) }
         switch event.name {
@@ -485,12 +744,15 @@ public enum MachineEvent: Equatable, Sendable {
         case "session-gone": self = .sessionGone(id: try read(Gone.self).id)
         case "queue":
             let queue = try read(QueueChange.self)
-            self = .queue(sessionId: queue.sessionId, held: queue.held, count: queue.prompts?.count)
+            self = .queue(
+                sessionId: queue.sessionId, held: queue.held, count: queue.prompts?.count, ids: queue.prompts?.compactMap { $0["id"]?.string },
+                heldFor: queue.held == true ? HeldFor(queue.heldFor) : nil)
         case "question" where (try? read(Question.self)) == nil: self = .unreadableQuestion(key: try read(QuestionList.Named.self).key)
         case "question": self = .question(try read(Question.self))
         case "question-settled":
             let settled = try read(Settled.self)
             self = .questionSettled(key: settled.key, by: settled.by)
+        case "folders-changed": self = .foldersChanged
         default: self = .other(name: event.name)
         }
     }

@@ -138,6 +138,32 @@ public actor MachineStore {
         }
     }
 
+    /// Where a new session starts first on this phone, as whoever asks writes it. Names of folders are private, so it is not in the
+    /// preferences, which a backup has.
+    public func star() throws -> Data? {
+        try onAnyDisk { db in
+            try Self.hasStar(db) ? db.query("SELECT body FROM star WHERE keys = ?", .text(owner)) { $0.blob(0) }.first : nil
+        }
+    }
+
+    /// Its table is made for the first one and not at opening: a disk that is full still opens.
+    public func save(star: Data?) throws {
+        try onAnyDisk { db in
+            try db.transaction {
+                if let star {
+                    try db.script("CREATE TABLE IF NOT EXISTS star (keys TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID")
+                    try db.run("INSERT OR REPLACE INTO star (keys, body) VALUES (?, ?)", .text(owner), .blob(star))
+                } else if try Self.hasStar(db) {
+                    try db.run("DELETE FROM star")
+                }
+            }
+        }
+    }
+
+    private static func hasStar(_ db: SQLite) throws -> Bool {
+        try !db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'star'") { $0.integer(0) }.isEmpty
+    }
+
     // MARK: Conversations
 
     /// Nil when nothing of the conversation is here.
@@ -186,6 +212,10 @@ public actor MachineStore {
         for event in events {
             now.builder.apply(event) { id in
                 Self.newest(id, in: known) ?? (isAnew ? nil : try? self.storedRow(id, of: session, except: gone, isFirst: false))
+            } findPrompt: { id in
+                try? self.prompt(of: session, unsaved: known, gone: gone, isAnew: isAnew) { $0.promptId == id }
+            } promptAt: { position in
+                try? self.prompt(of: session, unsaved: known, gone: gone, isAnew: isAnew) { $0.isPrompt && $0.position == position }
             }
         }
         guard restarts == before else { throw Missing() }
@@ -261,13 +291,23 @@ public actor MachineStore {
             (found.rows[index].content, found.rows[index].lastSeq) = (rest.content, rest.lastSeq)
             found.gone.insert(rest.position)
         }
-        // The same note again is one note, also when a plan or the end of an older call is between the two.
+        // The same note again is one note, also when a plan, another model or the end of an older call is between the two.
         if isSameTurn, let last = found.rows.lastIndex(where: { $0.position == builder.newest }), case .other(let kind) = found.rows[last].content,
-            let rest = border.first(where: { !found.gone.contains($0.position) && !$0.isPlan && $0.call?.isContinued != true }), case .other(kind) = rest.content
+            let rest = border.first(where: { !found.gone.contains($0.position) && !$0.isBeside && $0.call?.isContinued != true }), case .other(kind) = rest.content
         {
             found.rows[last].lastSeq = rest.lastSeq
             found.gone.insert(rest.position)
             whole.insert(found.rows[last].position)
+        }
+        // What became of a message can be on the page after it.
+        for row in border {
+            let index =
+                if case .refused(let refused) = row.content {
+                    found.rows.lastIndex { $0.promptId == refused.promptId }
+                } else {
+                    found.rows.lastIndex { $0.isPrompt && $0.position == row.notSent }
+                }
+            if let index { (found.rows[index].wentBack, found.rows[index].becomes, found.rows[index].lastSeq) = (true, row.becomes, row.position) }
         }
         if now.builder.newest == nil, let newest = builder.newest { whole.insert(newest) }
         let turn = found.rows.last(where: \.isPrompt)?.position ?? 0
@@ -373,7 +413,7 @@ public actor MachineStore {
                 try db.script(
                     """
                     DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS rows; DROP TABLE IF EXISTS drafts;
-                    DROP TABLE IF EXISTS outbox; DROP TABLE IF EXISTS owner;
+                    DROP TABLE IF EXISTS outbox; DROP TABLE IF EXISTS owner; DROP TABLE IF EXISTS star;
                     CREATE TABLE sessions (
                         id TEXT PRIMARY KEY, active_at TEXT NOT NULL DEFAULT '', summary BLOB,
                         cursor INTEGER, has_start INTEGER NOT NULL DEFAULT 0, opened_at REAL, state BLOB
@@ -392,6 +432,10 @@ public actor MachineStore {
             }
             // The texts are still in the file until then, and iOS ends an app without closing it.
             try wipe(db)
+        } else if (try? hasStar(db)) == true, (try? db.query("SELECT 1 FROM star WHERE keys <> ?", .text(owner)) { $0.integer(0) })?.isEmpty == false {
+            // The version before does not know this table, and leaves it there when the file becomes that of another computer.
+            try? db.run("DELETE FROM star WHERE keys <> ?", .text(owner))
+            try? wipe(db)
         }
         return db
     }
@@ -519,6 +563,24 @@ public actor MachineStore {
             for row in stored where found[row.position] == nil && !gone.contains(row.position) { found[row.position] = row }
         }
         return found.values.sorted { $0.position < $1.position }
+    }
+
+    /// The newest message with this id. It is looked for among the messages, because a call of the agent can have any id.
+    public func prompt(_ id: String, of session: String) throws -> TranscriptRow? {
+        let now = open[session]
+        return try prompt(of: session, unsaved: now?.unsaved ?? [:], gone: now?.gone ?? [], isAnew: now?.isAnew ?? false) { $0.promptId == id }
+    }
+
+    private func prompt(
+        of session: String, unsaved: [Int64: TranscriptRow], gone: Set<Int64>, isAnew: Bool, where isIt: (TranscriptRow) -> Bool
+    ) throws -> TranscriptRow? {
+        let known = unsaved.values.filter(isIt).max { $0.position < $1.position }
+        if isAnew || dropped.contains(session) { return known }
+        let stored = try read(session, "SELECT body FROM rows WHERE session = ? AND is_prompt = 1 ORDER BY position DESC")
+            .first { isIt($0) && !gone.contains($0.position) }
+        // The same row can be on disk in an older version.
+        if let known, known.position >= stored?.position ?? 0 { return known }
+        return stored
     }
 
     private static func newest(_ id: String, in rows: [Int64: TranscriptRow]) -> TranscriptRow? {

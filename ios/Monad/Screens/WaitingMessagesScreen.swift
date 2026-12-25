@@ -3,13 +3,17 @@ import MonadModels
 import SwiftUI
 
 struct WaitingMessagesScreen: View {
+    private let talk: ConversationModel
+    /// Opens where another model or effort is chosen.
+    private let choose: () -> Void
     @State private var model: WaitingMessagesModel
     @State private var onScreen = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.phoneCovered) private var covered
     @Environment(\.isUnderSomething) private var under
 
-    init(talk: ConversationModel) {
+    init(talk: ConversationModel, choose: @escaping () -> Void) {
+        (self.talk, self.choose) = (talk, choose)
         _model = State(initialValue: WaitingMessagesModel(talk))
     }
 
@@ -52,8 +56,12 @@ struct WaitingMessagesScreen: View {
     @ViewBuilder private func messages(_ queue: WaitingQueue) -> some View {
         if queue.held {
             Text("On hold").font(.headline).foregroundStyle(Look.waitsText)
-            Text("A stop, an error or a restart can put the queue on hold. The computer does not report the reason.")
-                .font(.subheadline).foregroundStyle(Look.quiet)
+            Text(talk.whyOnHold)
+                .font(.subheadline).foregroundStyle(Look.quiet).accessibilityIdentifier("waiting.why")
+            if talk.waitsFor != nil, talk.canChoose {
+                Button(action: choose) { Chip(text: "Choose").frame(minHeight: 44).contentShape(.rect) }.buttonStyle(.plain)
+                    .accessibilityHint("Shows the models and efforts").accessibilityIdentifier("waiting.choose")
+            }
         }
         if queue.prompts.isEmpty {
             Text("No messages are waiting.")
@@ -73,7 +81,7 @@ struct WaitingMessagesScreen: View {
                 }
                 .padding(Look.Gap.large).card()
             }
-            Text("In fix mode, a message with no signature on record cannot start. Messages behind it wait too. A recorded signature applies only to that send. It does not mean the queue can run.")
+            Text(FolderWords.waiting(isSigned: talk.isSigned))
                 .font(.footnote).foregroundStyle(Look.quiet)
         }
     }

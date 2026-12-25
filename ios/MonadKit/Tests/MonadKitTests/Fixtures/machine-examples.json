@@ -1,0 +1,1567 @@
+{
+  "note": "Answers of GET /app/v1/machine from a monadd with harness-v1 and providers-v1 (decision records 0016 and 0017), for the tests of both sides: monadd's test builds each list of backends from the states it is named after, and the app's are to read the whole answer. Model lists are short on purpose, and so is the list of capabilities. Codex and opencode (decision records 0020 and 0021) are right after Claude Code where a computer can have them, in this order: an answer without one is from a computer that cannot, or from an older monadd, and most of these examples leave out what they are not about. `options` are answers of GET /app/v1/sessions/:id/options, `backend` since details-v1.",
+  "examples": [
+    {
+      "name": "Claude is ready, and monad's own loop has no model",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "models": [
+              { "id": "opus", "name": "Opus", "efforts": ["low", "high"] },
+              { "id": "sonnet", "name": "Sonnet" }
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native",
+            "name": "monad",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Claude is not signed in, and one of two models has a server that does not answer",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "linux",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "not_signed_in",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "hint": "Claude Code is not signed in. On the computer run: monad harness",
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "unreachable",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "The model server on the computer does not answer. Start it there.",
+            "provider": {
+              "id": "openai-compatible",
+              "name": "openai-compatible",
+              "here": true,
+              "paid": false,
+              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "8694a83d33a05ae4"
+            },
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai/gpt-x",
+            "name": "gpt-x",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openai",
+              "name": "OpenAI",
+              "here": false,
+              "paid": true,
+              "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
+              "mark": "company"
+            },
+            "models": [{ "id": "gpt-x", "name": "gpt-x" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "Claude is not installed, and providers.json cannot be used",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "win32",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "not_installed",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "hint": "Claude Code is not set up for monad. On the computer run: monad harness",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native",
+            "name": "monad",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "monad cannot read its providers.json. On the computer run: monad harness"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a model without its key and a name that is none, beside a model that works",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "linux",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openai-compatible",
+              "name": "openai-compatible",
+              "here": true,
+              "paid": false,
+              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "8694a83d33a05ae4"
+            },
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai",
+            "name": "openai",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openai",
+              "name": "OpenAI",
+              "here": false,
+              "paid": true,
+              "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use. The whole chat is sent again with every message, often several times for one.",
+              "mark": "company"
+            },
+            "hint": "A model of openai is not set up for monad. On the computer run: monad harness"
+          },
+          {
+            "id": "native",
+            "name": "monad",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "providers.json names a model in a way that monad does not know. On the computer run: monad harness"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Claude Code does not start",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "unreachable",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "hint": "Claude Code does not start. On the computer run: monad harness",
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openai-compatible",
+              "name": "openai-compatible",
+              "here": true,
+              "paid": false,
+              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "8694a83d33a05ae4"
+            },
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing is known yet, as in the first answer after monadd started",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "unknown",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "unknown",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openai-compatible",
+              "name": "openai-compatible",
+              "here": true,
+              "paid": false,
+              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "8694a83d33a05ae4"
+            },
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "models of a company, of a gateway and of the owner's own servers, and a name without an address",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:anthropic/claude-x",
+            "name": "claude-x",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "anthropic",
+              "name": "Anthropic",
+              "here": false,
+              "paid": true,
+              "ask": "Anthropic gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
+              "mark": "company"
+            },
+            "models": [{ "id": "claude-x", "name": "claude-x" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openrouter/anthropic/claude-x",
+            "name": "anthropic/claude-x",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openrouter",
+              "name": "OpenRouter",
+              "here": false,
+              "paid": true,
+              "ask": "OpenRouter gets this whole chat and passes it on to whoever runs the model: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
+              "mark": "company"
+            },
+            "models": [{ "id": "anthropic/claude-x", "name": "anthropic/claude-x" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai/gpt-x",
+            "name": "gpt-x",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openai",
+              "name": "openai",
+              "here": false,
+              "paid": true,
+              "ask": "The server that is set up on Build box under the name openai gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
+              "mark": "51b6c9eacedd41f6"
+            },
+            "models": [{ "id": "gpt-x", "name": "gpt-x" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:pc/qwen3:8b",
+            "name": "qwen3:8b",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "pc",
+              "name": "pc",
+              "here": false,
+              "paid": false,
+              "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "7c353269a6fdfb25"
+            },
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:studio/llama",
+            "name": "llama",
+            "state": "unreachable",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "studio",
+              "name": "studio",
+              "here": true,
+              "paid": false,
+              "ask": "The server studio, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "3e9bce436e03c381"
+            },
+            "hint": "The server studio on the computer does not answer. Start it there.",
+            "models": [{ "id": "llama", "name": "llama" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:opanai",
+            "name": "opanai",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "A model of opanai is not set up for monad. On the computer run: monad harness"
+          }
+        ]
+      }
+    },
+    {
+      "name": "models of an Ollama that the file gives no address, and one of them holds little text",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:ollama/qwen3:8b",
+            "name": "qwen3:8b",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "ollama",
+              "name": "ollama",
+              "here": true,
+              "paid": false,
+              "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6f6c6c616d610000"
+            },
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:ollama/llama3.2:3b",
+            "name": "llama3.2:3b",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "ollama",
+              "name": "ollama",
+              "here": true,
+              "paid": false,
+              "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6f6c6c616d610000"
+            },
+            "models": [{ "id": "llama3.2:3b", "name": "llama3.2:3b", "description": "Holds little text. Good for short tasks." }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "models that Ollama on the computer and on another one have, found without a file that names them",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:ollama/qwen3:8b",
+            "name": "qwen3:8b",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "ollama",
+              "name": "ollama",
+              "here": true,
+              "paid": false,
+              "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6f6c6c616d610000"
+            },
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:ollama/llama3.2:1b",
+            "name": "llama3.2:1b",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "ollama",
+              "name": "ollama",
+              "here": true,
+              "paid": false,
+              "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6f6c6c616d610000"
+            },
+            "models": [{ "id": "llama3.2:1b", "name": "llama3.2:1b", "description": "Holds little text. Good for short tasks." }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:ollama/gemma3:4b",
+            "name": "gemma3:4b",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "ollama",
+              "name": "ollama",
+              "here": true,
+              "paid": false,
+              "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6f6c6c616d610000"
+            },
+            "models": [{ "id": "gemma3:4b", "name": "gemma3:4b", "description": "Only talks. It cannot read files or run commands." }],
+            "modes": ["interactive"],
+            "readsUnasked": false
+          },
+          {
+            "id": "native:pc/qwen3:8b",
+            "name": "qwen3:8b",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "pc",
+              "name": "pc",
+              "here": false,
+              "paid": false,
+              "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "73850ed506fed47f"
+            },
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:ollama",
+            "name": "ollama",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "monad leaves out 1 model of ollama: 1 runs at another company.",
+            "provider": {
+              "id": "ollama",
+              "name": "ollama",
+              "here": true,
+              "paid": false,
+              "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6f6c6c616d610000"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "models of LM Studio, of llama.cpp on both of its ports and of vLLM on the computer, found without a file",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:lm-studio/qwen3-0.6b",
+            "name": "qwen3-0.6b",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "lm-studio",
+              "name": "lm-studio",
+              "here": true,
+              "paid": false,
+              "ask": "The server lm-studio, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6c6d73747564696f"
+            },
+            "models": [{ "id": "qwen3-0.6b", "name": "qwen3-0.6b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:lm-studio/smollm2-135m-instruct",
+            "name": "smollm2-135m-instruct",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "lm-studio",
+              "name": "lm-studio",
+              "here": true,
+              "paid": false,
+              "ask": "The server lm-studio, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6c6d73747564696f"
+            },
+            "models": [{ "id": "smollm2-135m-instruct", "name": "smollm2-135m-instruct", "description": "Only talks. It cannot read files or run commands. Holds little text. Good for short tasks." }],
+            "modes": ["interactive"],
+            "readsUnasked": false
+          },
+          {
+            "id": "native:llama-cpp/Qwen3-0.6B-Q4_K_M.gguf",
+            "name": "Qwen3-0.6B-Q4_K_M.gguf",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "llama-cpp",
+              "name": "llama-cpp",
+              "here": true,
+              "paid": false,
+              "ask": "The server llama-cpp, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6c6c616d61637070"
+            },
+            "models": [{ "id": "Qwen3-0.6B-Q4_K_M.gguf", "name": "Qwen3-0.6B-Q4_K_M.gguf", "description": "Holds little text. Good for short tasks." }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:vllm/ibm-granite/granite-4.0-350m",
+            "name": "ibm-granite/granite-4.0-350m",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "vllm",
+              "name": "vllm",
+              "here": true,
+              "paid": false,
+              "ask": "The server vllm, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "766c6c6d00000000"
+            },
+            "models": [{ "id": "ibm-granite/granite-4.0-350m", "name": "ibm-granite/granite-4.0-350m" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:llama-cpp-2",
+            "name": "llama-cpp-2",
+            "state": "unknown",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "llama-cpp-2 still loads its model. Open the list again in a moment.",
+            "provider": {
+              "id": "llama-cpp-2",
+              "name": "llama-cpp-2",
+              "here": true,
+              "paid": false,
+              "ask": "The server llama-cpp-2, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6c6c616d63707032"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "servers that are off: one with a model of a chat that is not closed, one that chats agreed to, and one of two models that the server does not have",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:mini/qwen3:8b",
+            "name": "qwen3:8b",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "mini",
+              "name": "mini",
+              "here": false,
+              "paid": false,
+              "ask": "The server mini, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "98690b9cc664b2d0"
+            },
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:mini/gone",
+            "name": "gone",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "mini does not have this model. On the computer run: monad harness",
+            "provider": {
+              "id": "mini",
+              "name": "mini",
+              "here": false,
+              "paid": false,
+              "ask": "The server mini, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "98690b9cc664b2d0"
+            },
+            "models": [{ "id": "gone", "name": "gone" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:ollama/qwen3:8b",
+            "name": "qwen3:8b",
+            "state": "unreachable",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "The server ollama on the computer does not answer. Start it there.",
+            "provider": {
+              "id": "ollama",
+              "name": "ollama",
+              "here": true,
+              "paid": false,
+              "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6f6c6c616d610000"
+            },
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:pc",
+            "name": "pc",
+            "state": "unreachable",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "pc does not answer. It may be off or asleep.",
+            "provider": {
+              "id": "pc",
+              "name": "pc",
+              "here": false,
+              "paid": false,
+              "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "73850ed506fed47f"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an Ollama that has no model yet",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:ollama",
+            "name": "ollama",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "ollama has no model that monad can work with. On the computer run: ollama pull qwen3:8b",
+            "provider": {
+              "id": "ollama",
+              "name": "ollama",
+              "here": true,
+              "paid": false,
+              "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6f6c6c616d610000"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an Ollama that was asked a moment ago, and has not said yet what two of its models can do",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:ollama",
+            "name": "ollama",
+            "state": "unknown",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "ollama has not said yet what 2 of its models can do. Open the list again in a moment.",
+            "provider": {
+              "id": "ollama",
+              "name": "ollama",
+              "here": true,
+              "paid": false,
+              "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6f6c6c616d610000"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Codex is ready, with the models and the efforts that it names itself",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "codex-acp",
+            "name": "Codex",
+            "state": "ready",
+            "harness": { "id": "codex", "name": "Codex" },
+            "version": "0.179.0",
+            "models": [
+              {
+                "id": "gpt-6.2-sol",
+                "name": "6.2 Sol",
+                "description": "Fast, go-to model for coding and everyday work.",
+                "efforts": ["low", "medium", "high", "xhigh", "max"]
+              },
+              { "id": "gpt-5.5", "name": "5.5", "description": "Legacy coding model.", "efforts": ["low", "medium", "high", "xhigh"] }
+            ],
+            "modes": ["interactive"],
+            "readsUnasked": false
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "Codex is not signed in",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "codex-acp",
+            "name": "Codex",
+            "state": "not_signed_in",
+            "harness": { "id": "codex", "name": "Codex" },
+            "hint": "Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)",
+            "version": "0.179.0",
+            "modes": ["interactive"],
+            "readsUnasked": false
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "Codex is not set up for monad",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "codex-acp",
+            "name": "Codex",
+            "state": "not_installed",
+            "harness": { "id": "codex", "name": "Codex" },
+            "hint": "Codex is not set up for monad. On the computer run: monad harness (it shows what is missing)",
+            "modes": ["interactive"],
+            "readsUnasked": false
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "Codex is there, and monad does not start it the way the computer is set up",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "codex-acp",
+            "name": "Codex",
+            "state": "not_installed",
+            "harness": { "id": "codex", "name": "Codex" },
+            "hint": "monad does not start Codex the way this computer is set up. For the reason run there: monad harness",
+            "modes": ["interactive"],
+            "readsUnasked": false
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "Codex does not start",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "codex-acp",
+            "name": "Codex",
+            "state": "unreachable",
+            "harness": { "id": "codex", "name": "Codex" },
+            "hint": "Codex does not start. For the reason run on the computer: monad harness",
+            "version": "0.179.0",
+            "modes": ["interactive"],
+            "readsUnasked": false
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing is known of Codex yet",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "codex-acp",
+            "name": "Codex",
+            "state": "unknown",
+            "harness": { "id": "codex", "name": "Codex" },
+            "hint": "monad does not know yet how Codex stands. Open the list again in a moment.",
+            "modes": ["interactive"],
+            "readsUnasked": false
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode is ready beside Codex, with models of those that somebody is signed in with, and one of them has more",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "harness-v1",
+          "options-v1",
+          "providers-v1",
+          "details-v1"
+        ],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "codex-acp",
+            "name": "Codex",
+            "state": "ready",
+            "harness": {
+              "id": "codex",
+              "name": "Codex"
+            },
+            "version": "0.179.0",
+            "models": [
+              {
+                "id": "gpt-6.2-sol",
+                "name": "6.2 Sol",
+                "description": "Fast, go-to model for coding and everyday work.",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              },
+              {
+                "id": "gpt-5.5",
+                "name": "5.5",
+                "description": "Legacy coding model.",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ]
+              }
+            ],
+            "modes": ["interactive"],
+            "readsUnasked": false
+          },
+          {
+            "id": "opencode-acp",
+            "name": "opencode",
+            "state": "ready",
+            "harness": {
+              "id": "opencode",
+              "name": "opencode"
+            },
+            "hint": "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins. OpenRouter has more models than this list, and you start a session with any of those on the computer: monad harness models opencode",
+            "version": "2.6.7",
+            "models": [
+              {
+                "id": "anthropic/claude-sonnet-5-6",
+                "name": "Claude Sonnet 5.6 (Anthropic)",
+                "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                  "default"
+                ]
+              },
+              {
+                "id": "openai/gpt-6.2-sol",
+                "name": "GPT-6.2 Sol (ChatGPT)",
+                "description": "OpenAI gets this whole chat. It counts toward your ChatGPT plan.",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                  "default"
+                ]
+              },
+              {
+                "id": "openrouter/qwen/qwen4-max",
+                "name": "Qwen4 Max (OpenRouter)",
+                "description": "OpenRouter gets this whole chat and passes it on to whoever runs the model. You pay by use, with the key on the computer.",
+                "efforts": []
+              },
+              {
+                "id": "github-copilot/claude-haiku-4.5",
+                "name": "Claude Haiku 4.5 (GitHub Copilot)",
+                "description": "GitHub gets this whole chat and passes it on to whoever runs the model. It counts toward your Copilot plan.",
+                "efforts": []
+              }
+            ],
+            "modes": ["interactive"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": {
+              "id": "monad",
+              "name": "monad"
+            },
+            "models": [
+              {
+                "id": "qwen",
+                "name": "qwen"
+              }
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode is not signed in with anybody",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "harness-v1",
+          "options-v1",
+          "providers-v1",
+          "details-v1"
+        ],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "opencode-acp",
+            "name": "opencode",
+            "state": "not_signed_in",
+            "harness": {
+              "id": "opencode",
+              "name": "opencode"
+            },
+            "hint": "opencode is not signed in. On the computer run: monad harness login opencode (it shows with whom you can)",
+            "version": "2.6.7",
+            "modes": ["interactive"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": {
+              "id": "monad",
+              "name": "monad"
+            },
+            "models": [
+              {
+                "id": "qwen",
+                "name": "qwen"
+              }
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode is not set up for monad",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "harness-v1",
+          "options-v1",
+          "providers-v1",
+          "details-v1"
+        ],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "opencode-acp",
+            "name": "opencode",
+            "state": "not_installed",
+            "harness": {
+              "id": "opencode",
+              "name": "opencode"
+            },
+            "hint": "opencode is not set up for monad. On the computer run: monad harness (it shows what is missing)",
+            "modes": ["interactive"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": {
+              "id": "monad",
+              "name": "monad"
+            },
+            "models": [
+              {
+                "id": "qwen",
+                "name": "qwen"
+              }
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode is there, and monad does not start it the way the computer is set up",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "harness-v1",
+          "options-v1",
+          "providers-v1",
+          "details-v1"
+        ],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "opencode-acp",
+            "name": "opencode",
+            "state": "not_installed",
+            "harness": {
+              "id": "opencode",
+              "name": "opencode"
+            },
+            "hint": "monad does not start opencode the way this computer is set up. For the reason run there: monad harness",
+            "modes": ["interactive"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": {
+              "id": "monad",
+              "name": "monad"
+            },
+            "models": [
+              {
+                "id": "qwen",
+                "name": "qwen"
+              }
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode does not start",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "harness-v1",
+          "options-v1",
+          "providers-v1",
+          "details-v1"
+        ],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "opencode-acp",
+            "name": "opencode",
+            "state": "unreachable",
+            "harness": {
+              "id": "opencode",
+              "name": "opencode"
+            },
+            "hint": "opencode does not start. For the reason run on the computer: monad harness",
+            "version": "2.6.7",
+            "modes": ["interactive"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": {
+              "id": "monad",
+              "name": "monad"
+            },
+            "models": [
+              {
+                "id": "qwen",
+                "name": "qwen"
+              }
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing is known of opencode yet",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "harness-v1",
+          "options-v1",
+          "providers-v1",
+          "details-v1"
+        ],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          },
+          {
+            "id": "opencode-acp",
+            "name": "opencode",
+            "state": "unknown",
+            "harness": {
+              "id": "opencode",
+              "name": "opencode"
+            },
+            "hint": "monad does not know yet how opencode stands. Open the list again in a moment.",
+            "modes": ["interactive"],
+            "readsUnasked": true
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": {
+              "id": "monad",
+              "name": "monad"
+            },
+            "models": [
+              {
+                "id": "qwen",
+                "name": "qwen"
+              }
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ]
+      }
+    }
+  ],
+  "options": [
+    {
+      "name": "a session that was begun at the computer, on a model that providers.json does not name",
+      "answer": {
+        "backend": "native:pc/unnamed",
+        "models": [{ "id": "unnamed", "name": "unnamed" }, { "id": "qwen3:8b", "name": "qwen3:8b" }],
+        "model": "unnamed",
+        "own": [
+          {
+            "id": "native:pc/unnamed",
+            "name": "unnamed",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "pc",
+              "name": "pc",
+              "here": false,
+              "paid": false,
+              "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "7c353269a6fdfb25"
+            },
+            "models": [{ "id": "unnamed", "name": "unnamed" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ],
+        "permissions": [
+          { "id": "ask", "offered": true },
+          {
+            "id": "auto",
+            "offered": false,
+            "reason": "not_available",
+            "message": "The mode in which the agent decides by itself is not available yet."
+          },
+          {
+            "id": "skip",
+            "offered": false,
+            "reason": "allow_on_computer",
+            "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the same session once it went to another provider, with the way back to that model",
+      "answer": {
+        "backend": "native:anthropic/claude-x",
+        "models": [{ "id": "claude-x", "name": "claude-x" }],
+        "model": "claude-x",
+        "own": [
+          {
+            "id": "native:pc/unnamed",
+            "name": "unnamed",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "pc",
+              "name": "pc",
+              "here": false,
+              "paid": false,
+              "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "7c353269a6fdfb25"
+            },
+            "models": [{ "id": "unnamed", "name": "unnamed" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
+          }
+        ],
+        "permissions": [
+          { "id": "ask", "offered": true },
+          {
+            "id": "auto",
+            "offered": false,
+            "reason": "not_available",
+            "message": "The mode in which the agent decides by itself is not available yet."
+          },
+          {
+            "id": "skip",
+            "offered": false,
+            "reason": "allow_on_computer",
+            "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -4,7 +4,8 @@ import Testing
 @testable import MonadKit
 
 /// A made-up session, with everything that can make two ways of reading it differ: work that ends turns later, plans and
-/// turns that a page cuts, turns that just stop.
+/// turns that a page cuts, turns that just stop, another model in the middle of a reply, a message that goes out twice
+/// because the first time its model was refused or nobody sent it.
 private struct Story {
     var events: [LogEvent] = []
     /// Where a page can begin: at a prompt, or within a turn between two messages.
@@ -16,9 +17,14 @@ private struct Story {
         dice = Dice(state: seed)
         add(.sessionCreated, .null)
         var calls: [String] = []
+        // The message that waits again.
+        var back: String?
         for turn in 0..<Int.random(in: 2...7, using: &dice) {
             cuts.append(events.count)
-            add(.prompt, ["prompt": [["type": "text", "text": .string("ask \(turn)")]]])
+            let message = back ?? "p\(turn)"
+            back = nil
+            add(.prompt, ["prompt": [["type": "text", "text": .string("ask \(message)")]], "_meta": ["monad.sh/promptId": .string(message)]])
+            let number = seq
             for step in 0..<Int.random(in: 0...9, using: &dice) {
                 if chance(3) { cuts.append(events.count) }
                 // Some vendors count their calls from the start in each turn.
@@ -30,6 +36,8 @@ private struct Story {
                         // Something from before ends while the agent speaks.
                         if chance(4), let old = calls.randomElement(using: &dice) { end(old) }
                         if chance(9) { update(["sessionUpdate": "plan", "entries": [["content": .string("\(name) \(word)"), "status": "completed"]]]) }
+                        // Somebody chooses another model.
+                        if chance(9) { add(.optionsChanged, ["backend": "claude-acp", "model": .string(name)]) }
                     }
                 case 3...5:
                     calls.append(name)
@@ -38,7 +46,9 @@ private struct Story {
                     if !chance(3) { end(name) }
                 case 6:
                     update(["sessionUpdate": "plan", "entries": [["content": .string(name), "status": "pending"]]])
-                case 7: add(.checks, .null)
+                case 7:
+                    if chance(3) { add(.optionsChanged, ["backend": "claude-acp", "effort": .string(name)]) }
+                    add(.checks, .null)
                 case 8:
                     if let old = calls.randomElement(using: &dice) {
                         end(old)
@@ -53,7 +63,16 @@ private struct Story {
                 }
             }
             switch Int.random(in: 0...4, using: &dice) {
+            case 0 where chance(2):
+                add(.error, ["message": "failed", "refused": "model", "promptId": .string(message), "notSent": .integer(number), "becomes": becomes])
+                // It goes out next, or somebody takes it back.
+                if !chance(3) { back = message }
             case 0: add(.error, ["message": "failed"])
+            case 1 where chance(2):
+                // Why it failed can stand before the end that names the message.
+                if chance(2) { add(.error, ["message": "on the way"]) }
+                if chance(2) { add(.turnEnded, ["stopReason": "cancelled", "notSent": .integer(number)]) } else { add(.error, ["message": "failed", "notSent": .integer(number), "becomes": becomes]) }
+                if !chance(3) { back = message }
             case 1: break
             case 2: add(.turnEnded, ["stopReason": "cancelled"])
             default: add(.turnEnded, ["stopReason": "end_turn"])
@@ -61,6 +80,9 @@ private struct Story {
             if chance(3), let old = calls.randomElement(using: &dice) { end(old) }
         }
     }
+
+    /// One of the words, or none, as from an older computer.
+    private var becomes: JSONValue { mutating get { [.string("waits"), "goes_on", "dropped", .null].randomElement(using: &dice) ?? .null } }
 
     private mutating func chance(_ of: Int) -> Bool { Int.random(in: 1...of, using: &dice) == 1 }
 
@@ -203,8 +225,12 @@ private struct Story {
             }
         }
         let first = try #require(try await store.rows(of: "s", limit: 10_000).first?.position)
-        // It has less when the copy had to come again: then it begins with its newest page.
-        #expect(try await store.rows(of: "s", limit: 10_000).map(\.position) == expected.map(\.position).filter { $0 >= first })
+        // It has less when the copy had to come again: then it begins with its newest page. The end of a call that began before
+        // that page is a row of its own until its beginning comes.
+        let here = try await store.rows(of: "s", limit: 10_000).filter { row in
+            row.call?.isContinued != true || !expected.contains { $0.key == row.key && $0.position < first }
+        }
+        #expect(here.map(\.position) == expected.map(\.position).filter { $0 >= first })
         if try await store.place(of: "s")?.hasStart == true {
             #expect(try await store.rows(of: "s", limit: 10_000) == expected)
             #expect(screen.values.sorted { $0.position < $1.position } == expected)

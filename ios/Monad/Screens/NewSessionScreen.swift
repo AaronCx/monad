@@ -1,0 +1,275 @@
+import MonadKit
+import MonadModels
+import SwiftUI
+
+struct NewSessionScreen: View {
+    @State var new: NewSessionModel
+    var open: (String) -> Void
+    /// All that is so of a session in a picked folder.
+    @State var showsMore = false
+    /// There is room for two columns.
+    @State private var isWide = false
+    @State private var height: CGFloat = 0
+    @State private var isScrolling = false
+    @State private var position = ScrollPosition(idType: String.self)
+    private static let folders = "folders"
+    /// VoiceOver is on this harness, or somewhere in the models and efforts.
+    @AccessibilityFocusState private var heardHarness: String?
+    @State private var isHeardInList = false
+    @FocusState private var isWriting: Bool
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var type
+
+    /// The computer's name, for the sentences about it.
+    private var computer: String { Exact.shown(new.machine?.name ?? "") }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Look.Gap.wide) {
+                TextField("What should it do?", text: $new.text, prompt: Text("What should it do?").foregroundStyle(Look.quiet), axis: .vertical).lineLimit(3...8)
+                    .foregroundStyle(Look.ink).focused($isWriting).padding(Look.Gap.large).card()
+                if new.machines.count > 1 {
+                    Titled("Computer") {
+                        Flow {
+                            ForEach(new.machines) { machine in
+                                Button { new.machine = machine } label: { Chip(text: Exact.shown(machine.name), symbol: machine.symbol, isOn: new.machine?.id == machine.id) }
+                            }
+                        }
+                    }
+                }
+                FolderSection(new: new, showsMore: $showsMore).id(Self.folders)
+                whatItRunsOn
+                // What a picked folder permits stands under it.
+                if let place = new.place, place.picked == nil {
+                    Titled("Permissions") {
+                        VStack(spacing: 0) {
+                            mode("Ask me", "The computer’s permission rules apply. Its questions come to this phone and to the computer.", isOn: !new.isFix) { new.isFix = false }
+                            if place.project != nil {
+                                Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large)
+                                mode("Fix by itself", "It can change files in its own copy without asking. Other questions come to this phone and to the computer.", isOn: new.isFix) { new.isFix = true }
+                            }
+                        }
+                        .card()
+                        if !new.isFix, place.project != nil {
+                            Toggle(isOn: $new.inItsOwnCopy) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("In its own copy").foregroundStyle(Look.ink)
+                                    Text("On a new branch. Your files stay as they are.").font(.footnote).foregroundStyle(Look.quiet)
+                                }
+                            }
+                            .tint(Look.act).padding(Look.Gap.large).card()
+                        }
+                    }
+                }
+            }
+            .scrollTargetLayout()
+            .buttonStyle(ChoiceButton())
+            .frame(maxWidth: Look.readingWidth)
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 480 } action: { isWide = $0 }
+            .padding(Look.Gap.large).frame(maxWidth: .infinity)
+        }
+        .scrollPosition($position)
+        // On a folded phone it leaves room for little more than the text.
+        .scrollDismissesKeyboard(.immediately)
+        .choosesOnlyByTaps()
+        .refreshable { await new.lookAgain() }
+        // Only by a finger. The page also moves by itself, for the keyboard.
+        .onScrollPhaseChange { _, phase in isScrolling = phase == .interacting || phase == .decelerating }
+        .onChange(of: isScrolling) { new.scrolled(stays: stays) }
+        .onChange(of: heardHarness) { touched() }
+        .onChange(of: isWriting) { if isWriting { new.choosingEnded() } }
+        .disabled(new.isBusy)
+        .background { Look.page.ignoresSafeArea() }
+        .bottomBar { foot }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .onChange(of: new.placeNotice, initial: true) { announce(new.placeNotice) }
+        // What is left of a refusal once another model is chosen was heard with it.
+        .onChange(of: new.problem) { before, now in if let now, before?.hasSuffix(now) != true { announce(new.problem) } }
+        .onChange(of: new.modelNotice) { announce(new.isNoticeKnown ? nil : new.modelNotice) }
+        .onChange(of: new.effortNotice) { announce(new.effortNotice) }
+        .onChange(of: new.keyNotice) { announce(new.keyNotice) }
+        .onChange(of: new.machine?.absence) { announce(new.machine?.absence) }
+        .navigationTitle("New session")
+        .navigationBarTitleDisplayMode(.inline)
+        // Without the sheet the session would still begin, and open over what the person went to.
+        .closeButton(isOff: new.isBusy)
+        // Only the model ends it.
+        .navigationDestination(isPresented: .constant(new.page != nil)) { page }
+        .task { await new.load() }
+        // Whoever comes back to the app can have repaired something at the computer meanwhile.
+        .onChange(of: phase == .active) { if phase == .active { Task { await new.load() } } }
+    }
+
+    // MARK: What it runs on
+
+    /// The person is choosing, and no row may move under their finger or under VoiceOver.
+    private func touched() { new.touched(stays: stays) }
+    private var stays: Bool { isScrolling || heardHarness != nil || isHeardInList }
+
+    @ViewBuilder private var whatItRunsOn: some View {
+        let offer = new.shown, hasList = !new.modelGroups.isEmpty
+        if new.isAsking {
+            AskingForModels(computer: computer)
+        } else if offer.showsHarnesses || offer.noneWorks || hasList {
+            let isBeside = isWide && hasList && !type.isAccessibilitySize
+            // Another layout of the same views: when the phone is folded, nothing of them begins anew.
+            let layout = isBeside
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: Look.Gap.wide)) : AnyLayout(VStackLayout(alignment: .leading, spacing: Look.Gap.wide))
+            layout {
+                if offer.showsHarnesses || offer.noneWorks { harnesses(offer).frame(width: isBeside ? 160 : nil, alignment: .leading) }
+                if hasList { models }
+            }
+            .gesture(FingerDown(act: touched))
+        }
+    }
+
+    private func harnesses(_ offer: ModelOffer) -> some View {
+        // An older computer does not name them.
+        Titled(offer.showsHarnesses ? ModelWords.harness : ModelWords.model) {
+            if offer.showsHarnesses { Flow { ForEach(offer.harnesses) { chip($0) } } }
+            if offer.noneWorks {
+                ProblemLine(text: ModelWords.noneWorks(computer)).padding(.horizontal, Look.Gap.hair)
+                ForEach(offer.harnesses) { why($0.name, reasons($0)) }
+            } else if let one = offer.harnesses.first(where: { $0.id == new.explained }) {
+                why(one.name, reasons(one))
+            } else {
+                QuietLine(text: ModelWords.whatAHarnessIs)
+            }
+        }
+    }
+
+    private func chip(_ harness: ModelOffer.Harness) -> some View {
+        Button {
+            touched()
+            new.choose(harness: harness.id)
+            if harness.state == .off { announce(reasons(harness).joined(separator: " ")) }
+        } label: {
+            Chip(text: Exact.shown(harness.name), isOn: harness.id == new.harness, isOff: harness.state == .off)
+        }
+        .buttonStyle(ChoiceButton())
+        .accessibilityValue(harness.state == .off ? "Not available" : harness.state == .unchecked ? "Not certain" : "")
+        .accessibilityHint(harness.state == .off ? "Says why" : "")
+        .accessibilityFocused($heardHarness, equals: harness.id)
+    }
+
+    private var models: some View {
+        ModelList(
+            computer: computer, groups: new.groupsOnSheet, marked: new.model?.id,
+            efforts: new.showsEfforts ? EffortChoice(values: new.efforts, marked: new.effort) { effort in
+                touched()
+                new.effort = effort
+            } : nil,
+            choose: { model in
+                touched()
+                new.model = model
+            },
+            lookAgain: { Task { await new.lookAgain() } },
+            heard: { isInside in
+                isHeardInList = isInside
+                touched()
+            }
+        ) {
+            if let words = new.whoGetsIt {
+                QuietLine(text: words)
+            } else if let name = new.runsOn {
+                Text(verbatim: "\(computer) · \(name)").font(.fact).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
+                QuietLine(text: "The computer chooses the endpoint. It may send messages and session context to a remote provider.")
+            }
+            if new.isUnchecked { QuietLine(text: ModelWords.unchecked(computer)) }
+            if let notice = new.instructionsNotice { QuietLine(text: notice) }
+            if let all = new.allModels { ChoiceRow(name: all, symbol: "list.bullet", opens: true) { new.trail = [.models] }.card() }
+        }
+    }
+
+    /// Why nothing can be started on it, in the computer's words. They can be copied, and there is nothing to tap in them.
+    private func why(_ name: String, _ reasons: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if !name.isEmpty { Text(verbatim: Exact.shown(name)).fontWeight(.semibold) }
+            Text(verbatim: reasons.joined(separator: "\n"))
+        }
+        .font(.footnote).foregroundStyle(Look.quiet).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.horizontal, Look.Gap.hair)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func reason(_ off: ModelOffer.Off) -> String { off.hint.map(Exact.shown) ?? ModelWords.notAvailable(computer) }
+
+    /// Each with its name, where that does not stand above them already: an older computer names no harness.
+    private func reasons(_ harness: ModelOffer.Harness) -> [String] {
+        harness.off.map { harness.off.count > 1 || harness.name.isEmpty ? "\(Exact.shown($0.name)): \(reason($0))" : reason($0) }
+    }
+
+    // MARK: Below
+
+    private var foot: some View {
+        VStack(spacing: Look.Gap.small) {
+            // The place comes last: what is new above it moves neither that nor "Start", and both have to be on screen at the tap.
+            VStack(spacing: Look.Gap.small) {
+                notices
+                PlaceLine(new: new) { withAnimation { position.scrollTo(id: Self.folders, anchor: .top) } }
+            }
+            .scrolls(above: max(60, height * 0.5), isEndFirst: true)
+            Button {
+                // The keyboard would cover the page.
+                isWriting = false
+                // Whatever the computer says a moment later, "Next" starts nothing.
+                if new.needsPage { new.next() } else { start() }
+            } label: {
+                if new.isBusy {
+                    // The button is pale meanwhile.
+                    ProgressView().tint(Look.ink)
+                } else if new.needsPage {
+                    Text(ModelWords.next)
+                } else {
+                    Label(ModelWords.start, systemImage: "touchid")
+                }
+            }
+            .buttonStyle(MainButton()).disabled(!new.canStart)
+            .accessibilityLabel(Text(verbatim: new.needsPage ? ModelWords.next : ModelWords.start)).accessibilityValue(new.isBusy ? "In progress" : "")
+        }
+    }
+
+    private func start() { Task { if let item = await new.start() { open(item.id) } } }
+
+    @ViewBuilder private var notices: some View {
+        if let problem = new.problem { ProblemLine(text: problem) }
+        whyNot
+        if let notice = new.effortNotice { QuietLine(text: notice) }
+    }
+
+    /// Why nothing can be started now.
+    @ViewBuilder private var whyNot: some View {
+        if let notice = new.modelNotice { ProblemLine(text: notice) }
+        if let notice = new.keyNotice { ProblemLine(text: notice) }
+        if let absence = new.machine?.absence { QuietLine(text: absence) }
+    }
+
+    // MARK: Who gets it
+
+    /// Whatever goes wrong stands on the sheet once this is gone, or on the page where that stays.
+    private var page: some View {
+        AgreementScreen(
+            page: new.page, machine: new.machine?.name ?? "", yes: ModelWords.start, canSayYes: new.canStart, saw: { new.saw($0, of: $1) }, notNow: { new.notNow() },
+            agree: start
+        ) {
+            whyNot
+            if let place = new.placeLine ?? new.placeNotice { QuietLine(text: place) }
+        }
+    }
+
+    // MARK: Rows
+
+    private func mode(_ name: LocalizedStringKey, _ detail: LocalizedStringKey, isOn: Bool, choose: @escaping () -> Void) -> some View {
+        Button(action: choose) {
+            HStack(spacing: Look.Gap.medium) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).foregroundStyle(Look.ink)
+                    Text(detail).font(.footnote).foregroundStyle(Look.quiet).multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(isOn ? Look.act : Look.quiet)
+            }
+            .padding(Look.Gap.large).contentShape(.rect)
+        }
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
