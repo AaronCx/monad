@@ -254,14 +254,14 @@ import Testing
         // The log would know better.
         await room.host.withhold("event")
         await room.host.hold("/sessions")
-        async let reading: Void = room.machine.refresh()
+        let reading = Task { await room.machine.refresh() }
         try await eventually("the list is on its way") { await room.host.isHolding }
         try await room.choose(.auto)
         await room.host.refuse(Self.route, 500, "oops")
         room.talk.askAgain()
         try await room.says("not yet") { $0.notYet == Self.notYet }
         await room.host.letGo()
-        await reading
+        await reading.value
         try await eventually("it asks") { await room.host.summary(of: room.session)?.permissions == .ask }
         #expect(await room.tries == 2)
         try await room.asks()
@@ -303,10 +303,10 @@ import Testing
         let talk = room.talk, notSent = "Not sent: it was not known who says yes in this session."
         await room.line.before("POST prompt") { await request.wait() }
         talk.draft = "a"
-        async let first: Void = talk.send()
+        let first = Task { await talk.send() }
         try await eventually("on its way") { await request.isWaitedFor }
         talk.draft = "b"
-        async let second: Void = talk.send()
+        let second = Task { await talk.send() }
         try await eventually("behind it") { talk.outbox.count == 2 }
         try await room.choose(.skip)
         await room.host.refuse(Self.route, 500, "oops")
@@ -314,7 +314,7 @@ import Testing
         try await room.says("not yet") { $0.isBusy && $0.notYet != nil }
         #expect(!talk.canSend && talk.whyNotSend == "Waits until this session asks.")
         await request.open()
-        _ = await (first, second)
+        _ = await (first.value, second.value)
         #expect(talk.outbox.last?.state == .failed(notSent))
         #expect(await room.prompts().isEmpty)
         #expect(await room.count("POST /sessions/\(room.session)/prompt") == 1)

@@ -238,12 +238,12 @@ import Testing
         await room.host.withhold("event")
         await room.line.after("POST prompt") { await answer.wait() }
         talk.draft = "go"
-        async let sending: Void = talk.send()
+        let sending = Task { await talk.send() }
         try await eventually("on its way") { await answer.isWaitedFor }
         let id = try #require(talk.outbox.first).id
         #expect(talk.outbox.map(\.state) == [.sending] && !talk.canTakeBack(waiting: id))
         await answer.open()
-        await sending
+        await sending.value
         #expect(talk.outbox.map(\.state) == [.sent] && !talk.canTakeBack(waiting: id))
         await room.end()
     }
