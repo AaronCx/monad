@@ -103,8 +103,9 @@ the end. It has `_meta["monad.sh/printed"]: "note"`, because the command did not
   ends the adapter, and with it Codex and all its commands. The next message starts Codex again, in the same conversation.
   monad does the same where Codex has not followed a stop after five seconds.
 - **Between two answers nobody has a stop:** the app shows none, and Ctrl-C in a terminal leaves the session. So at the end of an answer that
-  leaves a command running the log says, once for each, `A command that Codex started still runs. It ends when you stop Codex's next answer or
-  close this session in the app. Leaving the terminal does not end it.` The idle end and `monad daemon stop` do it too.
+  leaves a command running the log says, once for each, `A command that Codex started still runs. It ends when you stop Codex's next answer,
+  after 30 minutes without a message, or with monad daemon stop on the computer. Leaving the terminal does not end it.` The app
+  has no button that closes a session.
 - **A change that the gate refuses by itself** (record 0019) gets no card. The log says at the end of the answer that monad refused one and
   why, because Codex tells its model that the person did.
 - **The idle end** (record 0014) counts for Codex as for Claude Code, and also ends what Codex left running.
