@@ -229,12 +229,11 @@ describe("native monad-checks calls", () => {
 });
 
 describe("native tools in review and fix", () => {
-  test("review: reads are allowed anywhere, shell and edits are rejected", async () => {
+  test("review: a read inside is allowed, one outside, the shell and edits are rejected", async () => {
     const { cwd, outside } = makeDirs();
     const review = context("review", cwd, "native");
-    for (const path of [join(cwd, "src", "a.ts"), join(outside, "secret.txt")]) {
-      expect(await decide(nativeRead(path), review)).toMatchObject({ decision: "allow", by: "policy:review" });
-    }
+    expect(await decide(nativeRead(join(cwd, "src", "a.ts")), review)).toMatchObject({ decision: "allow", by: "policy:review" });
+    expect(await decide(nativeRead(join(outside, "secret.txt")), review)).toMatchObject({ decision: "reject", by: "policy:review" });
     const shell = await decide(nativeShell("git status"), review);
     expect(shell.decision).toBe("reject");
     expect(shell.message).toContain("run_checks");
@@ -256,10 +255,11 @@ describe("native tools in review and fix", () => {
     }
   });
 
-  test("fix: reads anywhere and edits inside are allowed, edits outside or of .git are not", async () => {
+  test("fix: reads and edits inside are allowed, a read outside is a person's, edits outside or of .git are rejected", async () => {
     const { cwd, outside } = makeDirs();
     const fix = context("fix", cwd, "native");
-    expect((await decide(nativeRead(join(outside, "secret.txt")), fix)).decision).toBe("allow");
+    expect((await decide(nativeRead(join(cwd, "src", "a.ts")), fix)).decision).toBe("allow");
+    expect((await decide(nativeRead(join(outside, "secret.txt")), fix)).decision).toBe("forward");
     expect((await decide(nativeWrite(join(cwd, "src", "new.ts")), fix)).decision).toBe("allow");
     expect((await decide(nativeWrite(join(outside, "new.ts")), fix)).decision).toBe("reject");
     expect((await decide(nativeWrite(join(cwd, ".git", "config")), fix)).decision).toBe("reject");

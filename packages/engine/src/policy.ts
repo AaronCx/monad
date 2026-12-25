@@ -960,7 +960,7 @@ const MCP_TOOL_CALL_KINDS = new Set(["other", "fetch"]);
 /** What the policy of a session in review or fix mode says of a request. */
 function verdictOf(params: RequestPermissionRequest, context: PolicySessionContext) {
   return context.mode === "review"
-    ? decideReviewPermission(params)
+    ? decideReviewPermission(params, { worktree: context.cwd })
     : decideFixPermission(params, {
         worktree: context.cwd,
         // Frozen on the record at fix-mode entry, never recomputed from
@@ -1184,7 +1184,11 @@ function lessTrusted(first: PolicyVerdict, second: PolicyVerdict): PolicyVerdict
 
 /**
  * The review policy verdict for one request. Total: review never forwards.
- * Allowed: read, search, think, and any monad-checks tool. Everything else
+ * Allowed: think, any monad-checks tool, and a read or search inside the
+ * review's folder (staysInside), which without `context` is none. The vendor
+ * asks about a read only where it leads out of that folder, so an answer that
+ * did not look there let a stranger's pull request have any file of the
+ * computer read into a report that --post publishes. Everything else
  * is rejected, with a message naming what was blocked so the transcript
  * shows it. A missing kind (absent, or one the SDK's schema did not
  * recognize and replaced with undefined) takes the default branch, the
@@ -1193,20 +1197,53 @@ function lessTrusted(first: PolicyVerdict, second: PolicyVerdict): PolicyVerdict
  * The request's own kind is a floor: the answer is never more trusting than
  * the one that kind gets.
  */
-export function decideReviewPermission(params: RequestPermissionRequest): PolicyVerdict {
+export function decideReviewPermission(
+  params: RequestPermissionRequest,
+  context?: Pick<FixPolicyContext, "worktree" | "containment">,
+): PolicyVerdict {
   if (isMonadChecksTool(params)) {
     return { kind: "allow" };
   }
   return lessTrusted(
-    reviewVerdictFor(decisionKind(params) ?? "other", params),
-    reviewVerdictFor(params.toolCall?.kind ?? "other", params),
+    reviewVerdictFor(decisionKind(params) ?? "other", params, context),
+    reviewVerdictFor(params.toolCall?.kind ?? "other", params, context),
   );
 }
 
-function reviewVerdictFor(kind: string, params: RequestPermissionRequest): PolicyVerdict {
+/**
+ * Whether all that a read or search names is surely inside `worktree`, as the
+ * OS will resolve it, and spelled as the vendor opens it: what an edit in fix
+ * mode has to be. One that names no place is not.
+ */
+function staysInside(
+  params: RequestPermissionRequest,
+  { worktree, containment }: Pick<FixPolicyContext, "worktree" | "containment">,
+): boolean {
+  const locations = params.toolCall?.locations ?? [];
+  return (
+    locations.length > 0 &&
+    locations.every(
+      ({ path }) =>
+        componentsInside(worktree, path, { ...containment, base: worktree }) !== undefined &&
+        vendorOpensAsWritten(path, containment),
+    )
+  );
+}
+
+function reviewVerdictFor(
+  kind: string,
+  params: RequestPermissionRequest,
+  context: Pick<FixPolicyContext, "worktree" | "containment"> | undefined,
+): PolicyVerdict {
   switch (kind) {
     case "read":
     case "search":
+      return context !== undefined && staysInside(params, context)
+        ? { kind: "allow" }
+        : {
+            kind: "reject",
+            message: `a review reads only inside its own folder; ${kind} outside it was blocked by policy:review`,
+          };
     case "think":
       return { kind: "allow" };
     case "edit":
@@ -1817,8 +1854,9 @@ function matchesAllowlist(command: string, allowlist: string[]): boolean {
 }
 
 /**
- * The fix policy verdict for one request. Allowed: read, search, think,
- * monad-checks tools, and edit/delete/move whose every location surely
+ * The fix policy verdict for one request. Allowed: think, monad-checks
+ * tools, a read or search inside the worktree (staysInside; any other
+ * forwards), and edit/delete/move whose every location surely
  * resolves inside the worktree as the OS will resolve it (containment.ts;
  * one it cannot place is rejected) and is spelled in the one form the
  * vendor's file tool opens as written (vendorOpensAsWritten: absolute,
@@ -1862,6 +1900,7 @@ function fixVerdictFor(
   switch (kind) {
     case "read":
     case "search":
+      return staysInside(params, context) ? { kind: "allow" } : { kind: "forward" };
     case "think":
       return { kind: "allow" };
     case "edit":

@@ -108,11 +108,45 @@ function humanAnswering(optionId: string): { client: PermissionClient; asked: nu
   return state;
 }
 
+const fixIn = (worktree: string) => ({ worktree, trust: "trusted" as const, execAllowlist: [] });
+
 describe("decideReviewPermission", () => {
-  test("allows read, search, think", () => {
-    for (const kind of ["read", "search", "think"] as const) {
-      expect(decideReviewPermission(request({ kind }))).toEqual({ kind: "allow" });
+  test("allows think, and a read or search that surely stays in the review's folder", () => {
+    const root = temporary("monad-review-reads-");
+    const [worktree, outside] = [join(root, "wt"), join(root, "outside")] as [string, string];
+    for (const folder of [worktree, outside]) {
+      mkdirSync(folder);
+      writeFileSync(join(folder, "a.txt"), "a");
     }
+    // As the vendor names a link: where it is, and where it leads.
+    symlinkSync(outside, join(worktree, "out"), "junction");
+    const at = (...paths: string[]) => paths.map((path) => ({ path }));
+    const verdicts = (kind: "read" | "search", locations?: Array<{ path: string }>, context: { worktree: string } | undefined = { worktree }) => [
+      decideReviewPermission(request({ kind, locations }), context).kind,
+      decideFixPermission(request({ kind, locations }), fixIn(worktree)).kind,
+    ];
+    for (const kind of ["read", "search"] as const) {
+      for (const inside of [at(join(worktree, "a.txt")), at(worktree), at(join(worktree, "not-there.txt"), join(worktree, "a.txt"))]) {
+        expect(verdicts(kind, inside)).toEqual(["allow", "allow"]);
+      }
+      const others = [
+        at(join(outside, "a.txt")),
+        at(join(worktree, "a.txt"), join(outside, "a.txt")),
+        at(join(worktree, "..", "outside", "a.txt")),
+        at(join(worktree, "out", "a.txt")),
+        at(`${worktree}-2`),
+        at("~/a.txt"),
+        at("a.txt"), // From where the vendor stands, which monad does not know.
+        at(`${join(worktree, "a.txt")} `),
+        [],
+        undefined,
+      ];
+      for (const locations of others) {
+        expect([locations, ...verdicts(kind, locations)]).toEqual([locations, "reject", "forward"]);
+      }
+      expect(decideReviewPermission(request({ kind, locations: at(join(worktree, "a.txt")) })).kind).toBe("reject"); // Of no folder.
+    }
+    expect(decideReviewPermission(request({ kind: "think" }))).toEqual({ kind: "allow" });
   });
 
   test("allows any monad-checks tool regardless of kind", () => {
@@ -401,8 +435,10 @@ describe("the frozen exec allowlist (finding 3)", () => {
         decideFixPermission(request({ name: "Bash", kind: "execute", rawInput: { command } }), context),
       ).toEqual({ kind: "forward" });
     }
-    // Reads and in-worktree edits are untouched by the rule.
-    expect(decideFixPermission(request({ kind: "read" }), context)).toEqual({ kind: "allow" });
+    // In-worktree reads and edits are untouched by the rule.
+    for (const kind of ["read", "edit"] as const) {
+      expect(decideFixPermission(request({ kind, locations: [{ path: join(worktree, "package.json") }] }), context)).toEqual({ kind: "allow" });
+    }
   });
 
   test("isExecAllowlistInput matches the manifest and every lockfile by basename", () => {
@@ -584,15 +620,17 @@ describe("ModeAwarePermissionPolicy", () => {
   });
 
   test("review: allows a read and a monad-checks call without asking anyone", async () => {
-    const { policy, resolved } = makeModePolicy({ mode: "review", cwd: "/tmp" });
+    const cwd = temporary("monad-review-");
+    const { policy, resolved } = makeModePolicy({ mode: "review", cwd });
     const askedClient: PermissionClient = {
       requestPermission: () => Promise.reject(new Error("must not be asked")),
     };
-    const read = await policy.request(SESSION_ID, request({ kind: "read" }), askedClient);
-    expect(read.outcome).toEqual({ outcome: "selected", optionId: "allow" });
+    const readOf = (path: string) => policy.request(SESSION_ID, request({ kind: "read", locations: [{ path }] }), askedClient);
+    expect((await readOf(join(cwd, "a.ts"))).outcome).toEqual({ outcome: "selected", optionId: "allow" });
+    expect((await readOf(join(cwd, "..", "a.ts"))).outcome).toEqual({ outcome: "selected", optionId: "reject" });
     const checks = await policy.request(SESSION_ID, checksToolRequest(), askedClient);
     expect(checks.outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
-    expect(resolved.map((entry) => entry.meta.by)).toEqual(["policy:review", "policy:review"]);
+    expect(resolved.map((entry) => entry.meta.by)).toEqual(["policy:review", "policy:review", "policy:review"]);
   });
 
   /** What a run of the checks would start, and the commands that a person has allowed. */
@@ -1570,18 +1608,19 @@ describe("the trusted tool name outranks a contradicting kind", () => {
     });
     expect(decideFixPermission(writeRequest(worktree), fixContext)).toEqual({ kind: "allow" });
     const read = withToolCall(writeRequest(worktree), { name: "Read", kind: "read" });
-    expect(decideReviewPermission(read)).toEqual({ kind: "allow" });
+    expect(decideReviewPermission(read, fixContext)).toEqual({ kind: "allow" });
     expect(decideFixPermission(read, fixContext)).toEqual({ kind: "allow" });
   });
 
   test("a request with no trusted name keeps today's kind-only answer", () => {
     // No name claim at all: no toolCall.name, no _meta, no rule target (a
     // real 0.70.0 request carries a rule target, so it is not this shape).
-    // Unchanged: a read label is allowed in review and fix, exactly as
-    // before the name was read.
+    // Unchanged: a read label is allowed in review and fix where it stays in
+    // the folder, exactly as before the name was read.
     for (const kind of ["read", "search", "think"] as const) {
-      expect(decideReviewPermission(request({ kind }))).toEqual({ kind: "allow" });
-      expect(decideFixPermission(request({ kind }), fixContext)).toEqual({ kind: "allow" });
+      const inside = request({ kind, locations: [{ path: join(worktree, "a.ts") }] });
+      expect(decideReviewPermission(inside, fixContext)).toEqual({ kind: "allow" });
+      expect(decideFixPermission(inside, fixContext)).toEqual({ kind: "allow" });
     }
     expect(decideReviewPermission(request({ kind: "switch_mode" })).kind).toBe("reject");
   });
