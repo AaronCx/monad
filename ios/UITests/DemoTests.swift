@@ -49,17 +49,12 @@ extension XCUIApplication {
         field.typeText(text)
     }
 
-    /// Typing makes iOS take its keyboard away for a second or two, and an alert goes down and up again with it. A tap goes to where the button was at
-    /// the look before it.
+    /// Typing makes iOS take its keyboard away, mostly for a second or two and at times for good, and an alert goes down and up again with it. A tap goes to
+    /// where the button was at the look before it.
     func tapInTheAlert(_ name: String) {
         _ = keyboards.firstMatch.waitForExistence(timeout: 5)
         let button = alerts.firstMatch.buttons[name]
-        var place = button.frame
-        for _ in 0..<20 {
-            Thread.sleep(forTimeInterval: 0.3)
-            if button.frame == place { break }
-            place = button.frame
-        }
+        button.standsStill()
         button.tap()
     }
 }
@@ -68,6 +63,18 @@ extension XCUIApplication {
 extension XCUIElement {
     /// A simulator can stand still for more than three seconds when a menu opens. A finger that is up again by then has only tapped.
     func holdForTheMenu() { press(forDuration: 6) }
+
+    /// Waits until it is at the same place at four looks in a row, and says where.
+    @discardableResult func standsStill() -> CGRect {
+        var place = frame, looks = 0
+        for _ in 0..<60 where looks < 3 {
+            Thread.sleep(forTimeInterval: 0.4)
+            let now = frame
+            (looks, place) = (now == place ? looks + 1 : 0, now)
+        }
+        XCTAssertEqual(looks, 3, "\(self) never stands still")
+        return place
+    }
 
     /// What was typed can stand in the field a moment after the last key.
     func waitForValue(_ text: String) -> Bool { waits(NSPredicate(format: "value == %@", text)) }
@@ -675,10 +682,31 @@ final class DemoTests: XCTestCase {
         XCTAssert(text("tile 64 of 4096").waitForExistence(timeout: 10) && app.buttons["Show only the end"].firstMatch.exists)
     }
 
-    /// 4,600 lines, as many as the phone keeps, in a step that is opened: from Codex, from Claude Code, and of a new file. The page grew by 100 screens
-    /// then, and was empty until somebody scrolled.
+    /// An app that was busy hears of a whole drag in one go, and then the page stays where it is. Whoever reads there drags once more.
+    private func drag(_ once: () -> Void, until hasMoved: () -> Bool) {
+        for _ in 0..<3 {
+            once()
+            // The first time it can take the app a second or two.
+            for _ in 0..<15 {
+                if hasMoved() { return }
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+        }
+    }
+
+    /// Where the box of the open step is on all these pages. A swipe of the whole app begins below some of them.
+    private func dragInTheStep(up: Bool) {
+        let (upper, lower) = (app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.25)), app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)))
+        (up ? lower : upper).press(forDuration: 0.05, thenDragTo: up ? upper : lower)
+    }
+
+    /// 4,600 lines, as many as the phone keeps, in a step that is opened: from Codex, from Claude Code, of a new file, and of the command itself. The page
+    /// grew by 100 screens then, and was empty until somebody scrolled.
     func testAStepWithMuchInItLeavesTheConversationInSight() {
-        for (page, line, isChange) in [("84-command-long", "tile 4600", false), ("84-command-long-block", "tile 4600", false), ("84-change-long", "tile 1", true)] {
+        let pages = [
+            ("84-command-long", "tile 4600", false), ("84-command-long-block", "tile 4600", false), ("84-change-long", "tile 1", true), ("84-command-long-itself", "tile 4600", true),
+        ]
+        for (page, line, beginsAtItsTop) in pages {
             app.terminate()
             app.launchArguments = ["-gallery", page]
             app.launch()
@@ -687,10 +715,109 @@ final class DemoTests: XCTestCase {
             let part = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", line)).firstMatch
             XCTAssert(part.waitForExistence(timeout: 60), "\(page): the step is not open")
             XCTAssert(answer.waitForExistence(timeout: 10) && answer.isHittable, "\(page): the answer is not on screen")
-            // A drag in the step moves what is in it, and the conversation stays where it is. What was printed begins at its end, a change at its top.
-            let place = answer.frame.minY
-            if isChange { app.swipeUp() } else { app.swipeDown() }
+            // A drag in the step moves what is in it, and the conversation stays where it is. What was printed begins at its end, all else at its top.
+            let place = answer.frame.minY, inside = part.frame.minY
+            drag({ dragInTheStep(up: beginsAtItsTop) }, until: { abs(part.frame.minY - inside) > 40 })
+            XCTAssertGreaterThan((part.standsStill().minY - inside) * (beginsAtItsTop ? -1 : 1), 40, "\(page): the step does not scroll")
             XCTAssertEqual(answer.frame.minY, place, accuracy: 2, "\(page): the conversation went away with the step")
+        }
+    }
+
+    /// Whoever reads further up in the box of a step keeps their line, whatever comes meanwhile: more of the output, or more of the answer below the step. For
+    /// iOS a conversation that a finger has moved is another one than one that stands where it began.
+    func testNothingMovesUnderSomebodyWhoReadsInAStep() {
+        for (page, line, below, last, isMovedBefore) in [
+            ("83-command-prints-more", "tile 192 of 4096", "This is what came so far.", "more 4 4", false),
+            ("84-command-says-more", "tile 4600", "There are 4,096 tiles", "number 4", false), ("84-command-says-more", "tile 4600", "There are 4,096 tiles", "number 4", true),
+        ] {
+            app.terminate()
+            app.launchArguments = ["-gallery", page]
+            app.launch()
+            let part = text(line), answer = text(below), more = app.buttons["More"].firstMatch
+            XCTAssert(part.waitForExistence(timeout: 60) && more.isHittable, "\(page): the step is not open")
+            if isMovedBefore {
+                let there = answer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                for way in [60, -90] as [CGFloat] { there.press(forDuration: 0.05, thenDragTo: there.withOffset(CGVector(dx: 0, dy: way)), withVelocity: .slow, thenHoldForDuration: 0.3) }
+                part.standsStill()
+            }
+            // As long as nobody reads in it, what comes is followed.
+            let before = part.frame
+            more.tap()
+            for _ in 0..<50 where part.frame.minY > before.minY - 10 { Thread.sleep(forTimeInterval: 0.2) }
+            let followed = part.standsStill().minY
+            XCTAssertLessThanOrEqual(followed, before.minY - 10, "\(page): nobody sees what comes")
+            let around = answer.frame.minY
+            drag({ dragInTheStep(up: false) }, until: { part.frame.minY > followed + 40 })
+            let place = part.standsStill().minY
+            XCTAssertGreaterThan(place, followed + 40, "\(page): the drag did not go up in the step")
+            XCTAssertEqual(answer.frame.minY, around, accuracy: 2, "\(page): the conversation went away with the step")
+            more.tap()
+            // One line below the edge is little, and still nobody sees it.
+            if page == "84-command-says-more" { XCTAssert(app.buttons["To the newest"].waitForExistence(timeout: 10), "\(page): nothing says that more is below") }
+            for _ in 0..<2 { more.tap() }
+            XCTAssert(text(last).waitForExistence(timeout: 30), "\(page): not all of it came")
+            XCTAssertEqual(part.standsStill().minY, place, accuracy: 2, "\(page): the lines moved under the reader")
+            guard page == "84-command-says-more" else { continue }
+            app.buttons["To the newest"].firstMatch.tap()
+            XCTAssert(text(last).wait(for: \.isHittable, toEqual: true, timeout: 10), "\(page): that is not the newest")
+        }
+    }
+
+    /// Reading in the box of a step leaves the conversation at its end. Whoever writes there, or closes the step, sees what comes.
+    func testWhoeverIsDoneWithTheStepSeesWhatComes() {
+        for closesIt in [false, true] {
+            app.terminate()
+            app.launchArguments = ["-gallery", "84-command-says-more"]
+            app.launch()
+            let part = text("tile 4600"), more = app.buttons["More"].firstMatch
+            XCTAssert(part.waitForExistence(timeout: 60) && more.waitForExistence(timeout: 10), "the step is not open")
+            let before = part.standsStill().minY
+            drag({ dragInTheStep(up: false) }, until: { part.frame.minY > before + 40 })
+            XCTAssertGreaterThan(part.standsStill().minY, before + 40, "the drag did not go up in the step")
+            if closesIt {
+                app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'swift run count-tiles'")).firstMatch.tap()
+                XCTAssert(part.waitForNonExistence(timeout: 10), "the step is still open")
+            } else {
+                app.write("Go on", in: composer)
+            }
+            // More than has room without the step.
+            for _ in 0..<14 { more.tap() }
+            XCTAssert(text("number 14").waitForExistence(timeout: 30))
+            XCTAssert(text("number 14").wait(for: \.isHittable, toEqual: true, timeout: 10), closesIt ? "the step is closed, and what came is out of sight" : "what came is out of sight")
+        }
+    }
+
+    /// On a line that comes and goes, whoever reads in the middle keeps their place.
+    func testTheNoticeOfALostConnectionMovesNoLine() {
+        app.launchArguments = ["-gallery", "72-chat-loses-the-line"]
+        app.launch()
+        // The forty lines are one text.
+        let cut = app.buttons["Cut the line"].firstMatch, notice = text("Not connected. This phone keeps trying."), lines = text("40.")
+        XCTAssert(cut.waitForExistence(timeout: 60) && lines.waitForExistence(timeout: 10))
+        drag({ app.swipeDown(velocity: .slow) }, until: { app.buttons["To the newest"].exists })
+        XCTAssert(app.buttons["To the newest"].exists, "nobody went up")
+        let place = lines.standsStill().minY
+        for isThere in [false, true] {
+            cut.tap()
+            XCTAssert(isThere ? notice.waitForNonExistence(timeout: 30) : notice.waitForExistence(timeout: 30))
+            XCTAssertEqual(lines.standsStill().minY, place, accuracy: 2, isThere ? "it moved when the notice went" : "it moved when the notice came")
+        }
+    }
+
+    /// Near its beginning a conversation asks for what is older. Where nothing is, the page stays with the finger that brought it there.
+    func testNothingPullsThePageNearItsBeginning() {
+        app.launchArguments = ["-gallery", "84-command-says-more"]
+        app.launch()
+        let answer = text("There are 4,096 tiles"), more = app.buttons["More"].firstMatch
+        XCTAssert(answer.waitForExistence(timeout: 60) && more.waitForExistence(timeout: 10))
+        for _ in 0..<12 { more.tap() }
+        XCTAssert(text("number 12").waitForExistence(timeout: 30))
+        // On the answer, which does not scroll in itself.
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        for way in [150, 60] as [CGFloat] {
+            let before = answer.standsStill().minY, end = from.withOffset(CGVector(dx: 0, dy: way))
+            drag({ from.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3) }, until: { abs(answer.frame.minY - before) > 5 })
+            XCTAssertEqual(answer.standsStill().minY - before, way, accuracy: 25, "a drag of \(way) points did not end where the finger did")
         }
     }
 

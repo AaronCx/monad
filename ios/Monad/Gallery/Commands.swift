@@ -30,8 +30,13 @@ struct PrintingCommand {
     /// The computer sends no more of it before the end.
     func pause() async { await update(["_meta": ["monad.sh/printed": "note"]]) }
 
+    /// Another paragraph of the agent's.
+    static func say(_ words: String, in session: String, on studio: FakeMachine) async {
+        await studio.add(.update, ["update": ["sessionUpdate": "agent_message_chunk", "messageId": .string(words), "content": ["type": "text", "text": .string(words)]]], to: session)
+    }
+
     /// A step of Claude Code: what a command printed comes as one block of code at its end, and a new file is one change.
-    static func claude(_ text: String, isChange: Bool, on studio: FakeMachine) async -> String {
+    static func claude(_ text: String, isChange: Bool, command: String = command, on studio: FakeMachine) async -> String {
         let session = await studio.tell("Count the tiles", project: "atlas")
         await studio.add(.prompt, ["prompt": [["type": "text", "text": "How many tiles are there?"]]], to: session)
         let content: JSONValue =
@@ -76,6 +81,11 @@ enum PrintStep: String, CaseIterable {
     /// The same from Claude Code, and a new file with as many lines.
     case longBlock = "84-command-long-block"
     case longChange = "84-change-long"
+    /// The command itself is that long. Claude Code calls the step by it.
+    case longCommand = "84-command-long-itself"
+    /// More comes at each tap on "More": of the output while the command runs, and of the answer below the step.
+    case printsMore = "83-command-prints-more"
+    case saysMore = "84-command-says-more"
     case withoutAnEnd = "84-command-without-an-end"
 
     var shots: [Gallery.Shot] {
@@ -85,20 +95,35 @@ enum PrintStep: String, CaseIterable {
     }
 
     private func stage() async throws -> Gallery.Stage {
-        let demo = Demo(pace: .milliseconds(1)), many = (1...4600).map { "tile \($0)\n" }.joined(), isClaude = self == .longBlock || self == .longChange
-        let session = isClaude ? await PrintingCommand.claude(many, isChange: self == .longChange, on: demo.studio) : await codex(many, on: demo.studio)
+        let demo = Demo(pace: .milliseconds(1)), many = (1...4600).map { "tile \($0)\n" }.joined(), isClaude = [.longBlock, .longChange, .longCommand, .saysMore].contains(self)
+        let session: String
+        var printing: PrintingCommand?
+        switch self {
+        case .longCommand: session = await PrintingCommand.claude("done\n", isChange: false, command: "cat > tiles.txt <<'END'\n\(many)END", on: demo.studio)
+        case .longBlock, .longChange, .saysMore: session = await PrintingCommand.claude(many, isChange: self == .longChange, on: demo.studio)
+        default:
+            let codex = await codex(many, on: demo.studio)
+            (session, printing) = (codex.session, codex)
+        }
         await demo.start(only: ["Studio"])
         let talk = demo.app.machines[0].conversation(session)
-        return Gallery.Stage(view: AnyView(Gallery.pushed { ChatScreen(talk: talk) }), act: {
+        var times = 0
+        func more() async {
+            times += 1
+            if let printing { await printing.print((0..<5).map { "more \(times) \($0)\n" }.joined()) } else { await PrintingCommand.say("And one more, number \(times).", in: session, on: demo.studio) }
+        }
+        let isTapped = self == .printsMore || self == .saysMore
+        let view = Gallery.pushed { ChatScreen(talk: talk) }.overlay(alignment: .bottom) { if isTapped { ForTests(name: "More", tapped: more) } }
+        return Gallery.Stage(view: AnyView(view), act: {
             func isStep(_ item: ConversationItem) -> Bool { isClaude ? item.row.call != nil : !item.printed.isEmpty }
             guard await Demo.comes({ talk.link == .live && talk.items.contains(where: isStep) }) else { throw Gallery.NotReached(name: rawValue) }
             let steps = Set(talk.items.filter(isStep).map(\.id))
             if self != .runs { talk.opened = steps }
-            if self == .whole || self == .long { talk.shownWhole = steps }
+            if [.whole, .long, .printsMore].contains(self) { talk.shownWhole = steps }
         })
     }
 
-    private func codex(_ many: String, on studio: FakeMachine) async -> String {
+    private func codex(_ many: String, on studio: FakeMachine) async -> PrintingCommand {
         let printing = await PrintingCommand(on: studio)
         // Codex says only with the end what came first.
         await printing.print(PrintingCommand.tiles(3...16))
@@ -107,9 +132,10 @@ enum PrintStep: String, CaseIterable {
         case .ended: await printing.end(PrintingCommand.tiles(1...16))
         case .long: await printing.end(many)
         case .withoutAnEnd: await printing.end(nil)
-        case .runs, .open, .longBlock, .longChange: break
+        case .printsMore: await printing.print(PrintingCommand.tiles(17...90))
+        case .runs, .open, .longBlock, .longChange, .longCommand, .saysMore: break
         }
-        return printing.session
+        return printing
     }
 }
 #endif

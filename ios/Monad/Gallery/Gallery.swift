@@ -91,7 +91,8 @@ enum Gallery {
         ]
         let notices = [
             notice("10-unreachable", isAway: true) { await $0.studio.set(isReachable: false) },
-            Shot("72-chat-not-connected", stage: notConnected),
+            Shot("72-chat-not-connected") { try await notConnected() },
+            Shot("72-chat-loses-the-line") { try await notConnected(isTapped: true) },
             notice("31-notice-login") { await $0.studio.set(login: "somebody@example.com") },
             notice("32-notice-somebody-else") { await $0.studio.set(standIn: .somebodyElse) },
             notice("33-notice-no-monadd") { await $0.studio.set(standIn: .tailscale) },
@@ -212,15 +213,24 @@ enum Gallery {
     }
 
     /// A conversation with a way up to its first line, and no computer.
-    private static func notConnected() async throws -> Stage {
+    /// `isTapped`: the line is there until a tap on "Cut the line", and again after the next one.
+    private static func notConnected(isTapped: Bool = false) async throws -> Stage {
         let demo = Demo(pace: .milliseconds(1), patience: .milliseconds(50))
         await demo.start(only: ["Studio"])
         let session = await demo.studio.tell("Count to forty", turns: [("Count to forty.", [.say((1...40).map { "\($0)." }.joined(separator: "\n\n"))])])
         guard let talk = demo.app.machines.first?.conversation(session) else { throw NotReached(name: "72") }
         await talk.open()
         _ = await Demo.comes { talk.items.count == 2 && talk.link == .live }
-        await demo.studio.set(isReachable: false)
-        await demo.studio.hangUp()
+        var isThere = true
+        func cut() async {
+            isThere.toggle()
+            await demo.studio.set(isReachable: isThere)
+            if !isThere { await demo.studio.hangUp() }
+        }
+        if isTapped {
+            return Stage(view: AnyView(pushed { ChatScreen(talk: talk) }.overlay(alignment: .bottom) { ForTests(name: "Cut the line", tapped: cut) }))
+        }
+        await cut()
         guard await Demo.comes({ if case .lost = talk.link { !talk.isWorthSaying } else { false } }) else { throw NotReached(name: "72") }
         return Stage(view: AnyView(pushed { ChatScreen(talk: talk) }))
     }

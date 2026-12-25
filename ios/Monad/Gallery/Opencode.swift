@@ -121,6 +121,17 @@ private struct Writing<Content: View>: View {
     }
 }
 
+/// Something that happens when a test wants it. The app has no such button, so no picture has it.
+struct ForTests: View {
+    var name: String
+    var tapped: () async -> Void
+    @Environment(\.isPicture) private var isPicture
+
+    var body: some View {
+        if !isPicture { Button(name) { Task { await tapped() } }.padding(Look.Gap.hair) }
+    }
+}
+
 extension EnvironmentValues {
     /// It is drawn by `-gallery export`.
     @Entry var isPicture = false
