@@ -157,6 +157,25 @@ extension ModelGroup {
     }
 }
 
+extension [ModelGroup] {
+    /// What has each of these words in its name or in its id, in any order. A title does not count: each of them says "this whole chat". One that is
+    /// off is found by its name, and says why.
+    func found(by search: String) -> [ModelGroup] {
+        let words = search.plain.split(whereSeparator: \.isWhitespace)
+        if words.isEmpty { return self }
+        func isFound(_ names: String?...) -> Bool {
+            let names = names.compactMap { $0?.plain }
+            return words.allSatisfy { word in names.contains { $0.contains(word) } }
+        }
+        return compactMap { group in
+            var group = group
+            group.items.removeAll { !isFound($0.name, $0.choice?.id) }
+            group.off.removeAll { !isFound($0.name) }
+            return group.items.isEmpty && group.off.isEmpty ? nil : group
+        }
+    }
+}
+
 /// What a computer offers for a session, as its last answer had it, in the computer's order.
 public struct ModelOffer: Equatable, Sendable {
     public enum State: Sendable { case ready, unchecked, off }
