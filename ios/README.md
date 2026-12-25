@@ -167,7 +167,7 @@ read or change there. A tap on that line goes to the folders.
   whose whole path stands on the page, and only once all of it was on screen. **Read on** shows the rest of a long one.
   The search looks at the names on the page and not into the folders.
 - In a folder that is not registered every command, change and web page asks first, and the agent works on your
-  files and not on a copy. **More** says what else is so there. When it is no repository, the agent can read all of
+  files and not on a copy. **More** says what else is so there. When it is no repository, some agents read all of
   it without asking, so each message to such a session [is signed](#waiting-messages).
 
 **Start here first** chooses the marked place in each new session with this computer, also a chat. Only this phone
@@ -188,7 +188,7 @@ On a computer advertising `queue-signatures-v1`, **No signature recorded** means
 has none on file for this send. This includes older entries without a record. Where messages are
 signed, such a message cannot start when it reaches the front. Later messages wait behind it.
 Messages are signed in fix mode, in a session in which nothing asks a person, and where a session was
-started from a phone in a folder that is neither registered nor a repository, because the agent reads
+started from a phone in a folder that is neither registered nor a repository, because some agents read
 all that is in it without asking. The computer says of each session whether it is one.
 **Signature recorded** applies only to that send and grants no other permission. With only
 `prompt-v1`, the phone reads the older queue and shows **Signature status unavailable**.

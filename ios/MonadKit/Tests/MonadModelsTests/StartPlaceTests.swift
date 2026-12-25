@@ -673,5 +673,10 @@ import Testing
         new.choose(.chat)
         #expect(new.instructionsNotice == nil)
         await stage.app.end()
+        // True of every agent, whether it reads without a question or not.
+        #expect(FolderWords.readsAll == "Some agents read everything in here without asking, so each message needs your fingerprint.")
+        #expect(FolderWords.readsFiles == "Some agents read every file in here without asking, .env too.")
+        #expect(FolderWords.register == "For a copy, and with some agents its CLAUDE.md and fix mode, register it on the computer: monad project add <folder>")
+        #expect(FolderWords.whichRules == "Claude Code keeps to your own deny and ask rules and to those of this very folder, not to those of a folder above or below it.")
     }
 }
