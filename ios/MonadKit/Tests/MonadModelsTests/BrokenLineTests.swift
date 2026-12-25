@@ -77,7 +77,8 @@ import Testing
             if !isFirst { try await screen.loseTheLine() }
             try await screen.findTheLine()
             // Why no answer came is not true any more. It is said once.
-            #expect(talk.problem == Self.failed && talk.takeNews() == (isFirst ? Self.failed : nil))
+            try await eventually("what is so now") { talk.problem == Self.failed }
+            #expect(talk.takeNews() == (isFirst ? Self.failed : nil))
         }
         try await eventually("all of it is read") { talk.machine.reach == .online }
         #expect(talk.isWorking && talk.problem == Self.failed)
@@ -117,12 +118,27 @@ import Testing
         #expect(talk.problem != nil && talk.problem != Self.failed)
         try await screen.loseTheLine()
         try await screen.findTheLine()
-        #expect(talk.problem == Self.failed)
+        try await eventually("what is so now") { talk.problem == Self.failed }
         #expect(await screen.stops() == 1)
         await screen.end()
     }
 
-    /// The agent was done while nothing could be heard of it, so there is nothing left to stop.
+    /// Whoever does something else there has read it. What is said after that is of something else, and is over with the next connection.
+    @Test func ofAStopNothingIsSaidOnceSomethingElseWasDone() async throws {
+        let screen = try await open(), talk = screen.talk
+        for _ in 0..<2 { await screen.send("first") }
+        try await eventually("one waits") { talk.questions.count == 1 && talk.outbox.map(\.state) == [.queued] }
+        try await screen.loseTheLine()
+        await talk.stop()
+        #expect(talk.problem == Self.away)
+        await talk.takeBack(try #require(talk.outbox.first).id)
+        try await screen.findTheLine()
+        try await eventually("all of it is read") { talk.machine.reach == .online && talk.isWorking }
+        #expect(talk.problem == nil)
+        await screen.end()
+    }
+
+    /// The agent was done while nothing could be heard of it, so there is nothing left to stop. VoiceOver would read out at once what is said.
     @Test func nothingIsSaidOfAStopWhoseTurnEndedMeanwhile() async throws {
         let screen = try await open(), talk = screen.talk
         await screen.send("first")
@@ -131,10 +147,17 @@ import Testing
         try await screen.loseTheLine()
         await talk.stop()
         #expect(talk.problem == Self.away)
+        #expect(talk.takeNews() == Self.away)
         await screen.host.answerAtTheComputer(question, yes: true)
+        // The line is back long before the computer says how it is there.
+        let gate = Gate()
+        for request in ["GET \(talk.session)", "GET sessions"] { await screen.line.after(request, times: 9) { await gate.wait() } }
         try await screen.findTheLine()
-        try await eventually("it rests") { !talk.isWorking }
-        #expect(talk.problem == nil)
+        try await eventually("it is asked for") { await gate.count > 0 }
+        #expect(talk.takeNews() == nil && talk.problem != Self.failed)
+        await gate.open()
+        try await eventually("it rests") { !talk.isWorking && talk.problem == nil }
+        #expect(talk.takeNews() == nil)
         #expect(await screen.stops() == 0)
         await screen.end()
     }
@@ -203,7 +226,7 @@ import Testing
         let talk = machine.conversation(session)
         await talk.open()
         try await eventually("live") { talk.link == .live }
-        #expect(talk.problem == (isOver ? nil : Self.failed))
+        try await eventually("what is so now") { talk.problem == (isOver ? nil : Self.failed) }
         await talk.close()
         await screen.end()
     }
@@ -233,7 +256,7 @@ import Testing
                 let read = try await talk.machine.store.place(of: talk.session)?.cursor
                 return last?.kind == .turnEnded && read == last?.seq
             }
-            #expect(talk.problem == Self.failed)
+            try await eventually("what is so now") { talk.problem == Self.failed }
             await gate.open()
         } else {
             try await eventually("all of it is read") { talk.machine.reach == .online }

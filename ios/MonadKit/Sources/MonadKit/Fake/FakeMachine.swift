@@ -1699,7 +1699,8 @@ public actor FakeMachine: Transport {
         var answer: [String: JSONValue] = ["outcome": outcome, "toolCallId": .string(key), "by": .string(name), "requestSeq": .integer(question.seq)]
         if namesDevices, let device { answer["deviceId"] = .string(device) }
         append(.permissionResolved, .object(answer), to: question.sessionId)
-        talks[question.sessionId]?.summary.state = .running
+        // An answer does not open a closed session again either.
+        if talks[question.sessionId]?.summary.state != .closed { talks[question.sessionId]?.summary.state = .running }
         talks[question.sessionId]?.summary.openQuestions = 0
         tell(frame("question-settled", ["key": .string(key), "by": by.map(JSONValue.string) ?? .null]))
         announce(question.sessionId)

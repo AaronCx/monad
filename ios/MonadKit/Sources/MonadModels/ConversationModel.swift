@@ -790,13 +790,16 @@ public final class ConversationModel: Identifiable {
             link = .live
             connections += 1
             askForOlderAgain()
-            // The agent goes on after a Stop that did not get through, and nothing sends that again. Only why it did not is over by now.
-            if let stop = unstopped, !isOver(stop), let words = stop.hasFailed ? Self.stopFailed : problem {
-                (problem, unstopped) = (words, stop)
+            if let stop = unstopped, stop.hasFailed || problem != nil {
+                // Nothing sends a Stop again that did not get through. What it was to end can be over, and only the computer knows that.
+                Task {
+                    await machine.find(session, again: true)
+                    sayStopFailed()
+                }
             } else {
                 problem = nil
+                Task { await machine.find(session) }
             }
-            Task { await machine.find(session) }
             Task {
                 await askForTaken()
                 await checkSent()
@@ -1689,6 +1692,11 @@ public final class ConversationModel: Identifiable {
     /// That a Stop came to nothing is said for as long as what it was to end goes on. That can be over before the answer is here.
     private func say(_ words: String, of stop: Unstopped) {
         if !isOver(stop) { (problem, unstopped) = (words, stop) }
+    }
+
+    /// The agent goes on. Only why the Stop did not get through is over by now.
+    private func sayStopFailed() {
+        if let stop = unstopped, stop.hasFailed { say(Self.stopFailed, of: stop) }
     }
 
     /// Nothing works there any more, or another turn has begun.
