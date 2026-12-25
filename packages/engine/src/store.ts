@@ -433,11 +433,12 @@ export class SessionStore {
       mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
     }
     this.db = new Database(dbPath, { create: true, strict: true });
+    // First, so that the next line waits as well when another program has the file.
+    this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA journal_mode = WAL;");
     // Every commit waits for the disk, but those of streamed updates (append).
     // Set, because macOS's SQLite has another default than Bun's own.
     this.db.exec("PRAGMA synchronous = FULL;");
-    this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     try {
       const check = this.db.transaction(() => this.createSessionTables());
