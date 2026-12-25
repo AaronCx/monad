@@ -47,7 +47,7 @@ struct NewSessionScreen: View {
                     Titled("Permissions") {
                         VStack(spacing: 0) {
                             mode("Ask me", "The computer decides when it has to ask. Its questions come to this phone and to the computer.", isOn: !new.isFix) { new.isFix = false }
-                            if place.project != nil {
+                            if place.project != nil, new.offersFix {
                                 Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large)
                                 mode("Fix by itself", "It can change files in its own copy without asking. Other questions come to this phone and to the computer.", isOn: new.isFix) { new.isFix = true }
                             }
