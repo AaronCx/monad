@@ -193,7 +193,8 @@ all that is in it without asking. The computer says of each session whether it i
 An unavailable queue or a failed read does not mean the queue is empty.
 
 **On hold** describes the whole queue. It says what the messages wait for where the computer said
-that. A stop, an error or a restart can also leave it on hold, and then this view does not say why.
+that. A stop, an error or a restart can also leave it on hold, and then this view does not say why. With
+a computer that has `details-v1` the conversation can say more.
 It only reads the queue while open and active.
 It never sends a message or releases a hold. Sending a new message can restart earlier work.
 Where messages are not signed, taking a message back can do that too. Where they are, as in fix mode,

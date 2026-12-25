@@ -402,6 +402,11 @@ public final class ConversationModel: Identifiable {
     }
     /// The same for the list of them, where they can also only be read. Nil where the computer did not say why they wait.
     public var holdReason: String? { openChoice == nil ? held?.reason : nil }
+    /// There too, whatever is known of it.
+    public var whyOnHold: String {
+        let more = machine.info?.supportsDetails == true ? "The conversation can say more." : "The computer does not report the reason."
+        return holdReason ?? "A stop, an error or a restart can put the queue on hold. \(more)"
+    }
 
     /// What the app says of a row that is no message and no step. Nil for any other.
     public func note(on row: TranscriptRow) -> RowNote? {

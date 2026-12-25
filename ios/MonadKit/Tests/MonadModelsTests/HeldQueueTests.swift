@@ -168,6 +168,25 @@ import Testing
         await screen.app.end()
     }
 
+    /// A computer with details-v1 does say why, and where the list has no more words for it the conversation can. Only of an older one it is true that
+    /// it says nothing.
+    @Test func whatTheListSaysOfAHoldWithoutAReason() async throws {
+        let screen = try await open()
+        let can = "A stop, an error or a restart can put the queue on hold."
+        await screen.host.setQueueSample(in: screen.session, signatures: true, held: true, rows: [("p", "Go on", true)])
+        await screen.host.hold(queueOf: screen.session, for: .message)
+        try await screen.says("1 message waits here. Sending can start it first.")
+        #expect(screen.talk.holdReason == nil && screen.talk.whyOnHold == "\(can) The conversation can say more.")
+        await screen.host.hold(queueOf: screen.session, for: .asking)
+        try await screen.says("1 message waits here until this session asks again.")
+        #expect(screen.talk.whyOnHold == screen.talk.heldNotice)
+        await screen.host.set(harnessCapabilities: ["harness-v1", "options-v1", "providers-v1"])
+        await screen.host.hold(queueOf: screen.session, for: .message)
+        await screen.talk.machine.refresh()
+        try await eventually("an older one") { screen.talk.whyOnHold == "\(can) The computer does not report the reason." }
+        await screen.app.end()
+    }
+
     /// No choice counts where a phone may not write, and nothing can be sent either.
     @Test func whereAPhoneMayNotWriteNothingIsOffered() async throws {
         let screen = try await open(refuses: ["opus"])

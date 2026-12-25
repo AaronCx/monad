@@ -56,7 +56,7 @@ struct WaitingMessagesScreen: View {
     @ViewBuilder private func messages(_ queue: WaitingQueue) -> some View {
         if queue.held {
             Text("On hold").font(.headline).foregroundStyle(Look.waitsText)
-            Text(talk.holdReason ?? "A stop, an error or a restart can put the queue on hold. The computer does not report the reason.")
+            Text(talk.whyOnHold)
                 .font(.subheadline).foregroundStyle(Look.quiet).accessibilityIdentifier("waiting.why")
             if talk.waitsFor != nil, talk.canChoose {
                 Button(action: choose) { Chip(text: "Choose").frame(minHeight: 44).contentShape(.rect) }.buttonStyle(.plain)
