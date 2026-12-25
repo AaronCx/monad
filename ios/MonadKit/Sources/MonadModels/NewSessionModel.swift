@@ -76,7 +76,8 @@ public final class NewSessionModel {
             lastHarness = model.flatMap { shown.harness(of: $0.backend)?.id }
             // It stays only where the new one has it too, and never for another harness.
             guard lastHarness != before || !efforts.contains(effort ?? "") else { return }
-            let isLost = model != nil && effort != nil
+            // Nothing was said of it at one without efforts.
+            let isLost = model != nil && (effort != nil || isEffortLost && efforts(of: oldValue).isEmpty)
             effort = nil
             isEffortLost = isLost
         }
@@ -95,7 +96,7 @@ public final class NewSessionModel {
             if effort != ModelItem.unlessOwn(oldValue) { forget(.choice) }
         }
     }
-    /// The last tap was on another model, and that does not have the effort of before.
+    /// The last tap was on another model, and that does not have the effort of before, or it was lost on the way there.
     private var isEffortLost = false
     /// The chips say it too, but they can be out of sight below a long list. A model without efforts has no "Default" either.
     public var effortNotice: String? { isEffortLost && showsEfforts ? ModelWords.effortLost : nil }
@@ -209,7 +210,8 @@ public final class NewSessionModel {
     public var isUnchecked: Bool { model.flatMap(shown.find)?.isUnchecked == true }
 
     /// Those of the chosen model beside "Default".
-    public var efforts: [String] { model.map { shown.find($0) ?? $0 }?.efforts ?? [] }
+    public var efforts: [String] { efforts(of: model) }
+    private func efforts(of model: ModelItem?) -> [String] { model.map { shown.find($0) ?? $0 }?.efforts ?? [] }
     /// With one that its model has no more, there has to be a "Default" to tap, or nothing could be started for good.
     public var showsEfforts: Bool { !efforts.isEmpty || effort != nil }
 

@@ -1054,6 +1054,36 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// Nothing was said on the way, so the next one with efforts says it: the chat would begin with less effort than was tapped.
+    @Test func anEffortThatIsLostOnTheWayIsSaidAtTheNextModel() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let models = [("opus", ["low", "max"]), ("haiku", []), ("sonnet", ["low", "max"]), ("mini", [])] as [(String, [JSONValue])]
+        await studio.set(backends: [Entry.claude("ready", models.map { Entry.model($0.0, $0.0, $0.1) })])
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        for next in [0, 2] {
+            new.model = new.models[0]
+            new.effort = "max"
+            for index in [1, 3] {
+                new.model = new.models[index]
+                #expect(new.effortNotice == nil)
+            }
+            new.model = new.models[next]
+            #expect(new.effort == nil && new.effortNotice == "Effort is Default again.")
+        }
+        // Once it was said it is no news at the one after that.
+        new.model = new.models[1]
+        new.model = new.models[0]
+        #expect(new.effortNotice == nil)
+        // "Default" that was tapped is not lost, by whichever way.
+        new.effort = "max"
+        new.effort = nil
+        new.model = new.models[1]
+        new.model = new.models[0]
+        #expect(new.effort == nil && new.effortNotice == nil)
+        await sheet.close()
+    }
+
     /// The computer is there, so nothing else on the sheet says it.
     @Test func withoutItsKeyNothingCanBeStarted() async throws {
         let studio = FakeMachine(name: "Studio")
