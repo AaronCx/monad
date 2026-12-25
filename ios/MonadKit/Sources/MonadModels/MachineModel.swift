@@ -1133,6 +1133,7 @@ public final class MachineModel: Identifiable {
                         continue
                     }
                     wishes[session]?.failure = error
+                    conversations[session]?.model?.isNotConfirmed()
                     // Whoever unlocked the phone meanwhile does not say so again.
                     if error == .locked, unlocks != before { continue }
                     let pause = Task { [time = environment.backoff.pause(after: error, failures: failures)] in _ = try? await Task.sleep(for: time) }

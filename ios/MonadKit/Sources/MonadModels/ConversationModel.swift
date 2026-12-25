@@ -507,9 +507,17 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     /// Has the session ask. It needs no finger, and goes on when the conversation is closed.
     public func askAgain() {
-        problem = nil
+        (problem, saidNotYet) = (nil, nil)
         machine.askAgain(session)
     }
+    /// A try did not do it. The next ones follow by themselves, and mostly end in the same way.
+    func isNotConfirmed() {
+        guard let words = askingLine?.notYet, words != saidNotYet else { return }
+        saidNotYet = words
+        isNew(.notYet)
+    }
+    /// What was said of that since the last tap.
+    @ObservationIgnored private var saidNotYet: String?
     /// The computer does not know the session any more.
     func cannotAsk(_ why: String) { problem = why }
 
@@ -556,7 +564,7 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     /// What VoiceOver has to say by itself, once each time that it comes. It is kept here, because the screen is another one after folding.
     private enum Unsaid: Hashable {
-        case problem, taken, folder
+        case problem, taken, folder, notYet
         case message(String)
     }
     @ObservationIgnored private var unsaid: Set<Unsaid> = []
@@ -575,6 +583,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         guard screens > leaving else { return nil }
         var said: [String?] = []
         if unsaid.remove(.problem) != nil { said.append(problem) }
+        if unsaid.remove(.notYet) != nil { said.append(askingLine?.notYet) }
         // Where a notice of the computer stands for one, that says it. When it goes without having been said, because the message is on screen by
         // then, it is said here.
         for one in outbox where !machine.hasNotice(of: one.id) && unsaid.remove(.message(one.id)) != nil { said.append(one.why.map { "Your message: \($0)" }) }
