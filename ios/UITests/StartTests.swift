@@ -51,7 +51,7 @@ final class StartTests: XCTestCase {
         press("All 30 models")
         let other = app.buttons["gpt-oss-20b"].firstMatch
         XCTAssert(other.waitForExistence(timeout: 10) && app.buttons["qwen3.8-27b"].firstMatch.isSelected, "the page did not come")
-        XCUIDevice.shared.orientation = .landscapeLeft
+        if !turn(app, to: .landscapeLeft) { XCTContext.runActivity(named: "The app stays upright on this phone, so nothing was turned") { _ in } }
         XCTAssert(other.waitForExistence(timeout: 10) && !next.exists, "the page is gone after the phone was turned")
         XCUIDevice.shared.orientation = .portrait
         press("falcon-4-34b")

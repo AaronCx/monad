@@ -511,17 +511,19 @@ final class DemoTests: XCTestCase {
         XCTAssert(sees("All 14 tests pass"))
     }
 
-    func testTurnedOver() {
+    func testTurnedOver() throws {
         start()
         open("Retry uploads that time out")
         XCTAssert(app.buttons["Allow once"].waitForExistence(timeout: 10))
+        var hasTurned = false
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
-            XCUIDevice.shared.orientation = orientation
+            hasTurned = turn(app, to: orientation) || hasTurned
             XCTAssert(app.buttons["Deny"].waitForExistence(timeout: 10))
         }
         waitUntilItCanBeAllowed()
         allow.tap()
         XCTAssert(sees("All 14 tests pass"))
+        try skipUnless(hasTurned: hasTurned)
     }
 
     /// A screen that draws itself without end looks right and answers nobody.

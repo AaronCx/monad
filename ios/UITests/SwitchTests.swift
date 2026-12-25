@@ -117,11 +117,12 @@ final class SwitchTests: XCTestCase {
     }
 
     /// The screen can be a new one after that, and iOS can have closed the sheet.
-    func testThePageIsThereAfterTurning() {
+    func testThePageIsThereAfterTurning() throws {
         open("58-agreement-unfolded")
         XCTAssert(sentence.waitForExistence(timeout: 60), "a new screen does not show the page")
+        var hasTurned = false
         for way in [UIDeviceOrientation.landscapeLeft, .portrait] {
-            XCUIDevice.shared.orientation = way
+            hasTurned = turn(app, to: way) || hasTurned
             Thread.sleep(forTimeInterval: 2)
             XCTAssert(sentence.waitForExistence(timeout: 10) && notNow.wait(for: \.isHittable, toEqual: true, timeout: 10), "the page is gone after turning")
             XCTAssert(yes.wait(for: \.isEnabled, toEqual: true, timeout: 10), "it cannot be agreed to any more")
@@ -131,6 +132,7 @@ final class SwitchTests: XCTestCase {
         XCTAssert(row(qwen).wait(for: \.isSelected, toEqual: true, timeout: 10) && !row(sonnet).isSelected, "a no changed something")
         XCTAssertFalse(sentence.waitForExistence(timeout: 2), "the page came back after a no")
         close()
+        try skipUnless(hasTurned: hasTurned)
     }
 }
 

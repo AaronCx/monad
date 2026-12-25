@@ -141,7 +141,7 @@ final class FolderTests: XCTestCase {
     }
 
     /// The way and the search are where they were, on a page that is drawn in another width.
-    func testThePageStaysWhenThePhoneIsTurned() {
+    func testThePageStaysWhenThePhoneIsTurned() throws {
         openTheSheet()
         press("Other folder", above: place)
         press("code")
@@ -151,12 +151,14 @@ final class FolderTests: XCTestCase {
         app.write("ember", in: search)
         XCTAssert(app.buttons["amber-api"].firstMatch.waitForNonExistence(timeout: 10))
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        var hasTurned = false
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
-            XCUIDevice.shared.orientation = orientation
+            hasTurned = turn(app, to: orientation) || hasTurned
             checkThePath("tools in code")
             XCTAssert(app.buttons["ember-api"].firstMatch.waitForExistence(timeout: 10) && !app.buttons["amber-api"].firstMatch.exists, "the search is gone")
             XCTAssert(search.waitForValue("ember"), "rows are left out, and nothing says why")
         }
         XCTAssert(app.buttons["Use tools"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        try skipUnless(hasTurned: hasTurned)
     }
 }
