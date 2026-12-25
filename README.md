@@ -593,8 +593,8 @@ next message on, and the next model gets the whole chat: your messages, the answ
   offers. No Claude or ChatGPT subscription is ever used in monad's own loop.
 - **It can cost more than it looks.** A paid model reads the whole chat again with every message, and often several times for one.
 
-The change is made on a paired iPhone. The computer's side of it is in this source tree. The app has no screen for it yet, and
-there is no command for it at the computer. [Decision record 0017](docs/decisions/0017-model-providers.md) has the rules.
+The change is made on a paired iPhone, [below the message field](ios/README.md#the-model-of-a-session) of a conversation. There is
+no command for it at the computer. [Decision record 0017](docs/decisions/0017-model-providers.md) has the rules.
 
 ### What the providers get
 
@@ -620,7 +620,7 @@ It connects to paired computers over HTTPS inside your Tailscale network.
 
 | Where to start | What this source tree supports |
 |---|---|
-| **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer and a project or **No project**. Check the model, backend and permissions before **Start**. Send or queue messages and stop the current turn. |
+| **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer, the program that does the work, its model and [the folder](ios/README.md#the-folder-of-a-session), or **No folder**. Check the permissions before **Start**. Change the model later, in the conversation. Send or queue messages and stop the current turn. |
 | **Questions** | Read every permission question that waits on a paired computer, and allow it once or deny it, with a reason if you like. Every answer is signed on the phone for the exact text it showed. The first answer counts, at the computer or on a phone, and the others are told whose it was. In a test the app's code answered questions of a real `monadd` with a stand-in for the agent; no iPhone has yet. |
 | **Mixed sessions** | Choose a paired computer and tap **Start mixed session**. Check the destination and role, then enter an instruction for each turn. Review the outgoing text, approve a handoff, follow replies and reported token counts, or stop a specific turn. |
 
@@ -630,8 +630,8 @@ behind it in queue order. In fix mode, a message with no signature on record can
 Older computers may lack that information. This read-only view does not release a hold.
 
 The computer also tells the phone which programs can do the work, and whether each is ready, not signed
-in, not installed or not answering, with a sentence about what to do. The app does not show that yet;
-`monad harness` does, at the computer. [Decision record 0016](docs/decisions/0016-harnesses.md) says what
+in, not installed or not answering, with a sentence about what to do. The app shows them for a new session, and
+`monad harness` does at the computer. [Decision record 0016](docs/decisions/0016-harnesses.md) says what
 monad needs to know of a program before it offers it.
 
 The computer also lets a paired phone change the model or effort of a session that is there, from its next
@@ -639,7 +639,7 @@ message on. The program stays as it was, and Claude asks before it acts on every
 [go to another provider](#changing-the-model-in-the-middle-of-a-chat), once you agreed to it. A message
 whose model Claude Code no longer offers waits until you choose another one. Where messages need your fingerprint,
 send one more after that. When the model's server refuses it instead, the turn fails: choose
-another model and send a new message, and that model sees the first one too. The app's screen for this has run
+another model and send a new message, and that model sees the first one too. The app's screens for this have run
 on demo data only.
 
 Select a computer before searching if the words should go only there. **All** searches every
