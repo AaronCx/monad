@@ -363,6 +363,8 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
     }
 
     static let part = "This can be a part of longer lines. What is before and after it in the file is not shown."
+    /// Where the computer says that it is one place of a longer file.
+    static let place = "A part of the file. What is before and after it is not shown."
 
     /// With `cleanup` for `rm -rf` the line `cleanup ~/work` becomes another command than the one that is read. So does
     /// `sudo cleanup` with a line end on both sides, and `cleanup` with `~/work` on the line below where that end goes.
@@ -478,10 +480,10 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         }
         // Lines that only come in have a place in the file too, which is not shown, and their first one is not its line 1.
         #expect(try diff(#""old":"","new":"a\n""#).aboutOldText == nil)
-        #expect(try diff(#""old":"","new":"a\n","part":true"#).aboutOldText == "\(Self.part) \(Self.numbers)")
-        #expect(try diff(#""old":"a\n","new":"b\n","part":true"#).aboutOldText?.hasPrefix(Self.part) == true)
+        #expect(try diff(#""old":"","new":"a\n","part":true"#).aboutOldText == "\(Self.place) \(Self.numbers)")
+        #expect(try diff(#""old":"a\n","new":"b\n","part":true"#).aboutOldText == "\(Self.place) \(Self.numbers)")
         // One that is said to be both is taken for a part.
-        #expect(try diff(#""old":"a\n","new":"b\n","whole":true,"part":true"#).aboutOldText?.hasPrefix(Self.part) == true)
+        #expect(try diff(#""old":"a\n","new":"b\n","whole":true,"part":true"#).aboutOldText == "\(Self.place) \(Self.numbers)")
         // Of a last line that gets its end or loses it only the text stays.
         for (old, new, end) in [("a\nb", "a\nb\n", "The last line now ends with a line break."), ("a\nb\n", "a\nb", "The last line no longer ends with a line break.")] {
             let diff = LineDiff(from: old, to: new, isWhole: true)
@@ -492,9 +494,23 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(try diff(#""new":"a","whole":true"#).aboutOldText == diff(#""new":"a""#).aboutOldText)
     }
 
+    /// monadd sends whole lines around each place, and one file can have several. In the conversation nothing is allowed, so nothing is said there.
+    @Test func aPlaceInALongerFileIsSaidAsThat() throws {
+        let card = try QuestionCard(
+            reading: #"""
+                {"title":"Change long.txt","tool":"apply_patch","kind":"edit","folder":"/w","changes":[
+                {"path":"/w/long.txt","old":"two\nthree\n","new":"two\ntwo and a half\nthree\n","part":true},
+                {"path":"/w/long.txt","old":"seven\neight\nnine\n","new":"seven\n8\nnine\n","part":true}],"paths":["/w/long.txt"],"choices":[]}
+                """#)
+        let changes = try #require(card.changes)
+        #expect(changes.map { LineDiff($0).aboutOldText } == Array(repeating: "\(Self.place) \(Self.numbers)", count: 2))
+        #expect(changes.map { shown(LineDiff($0)) } == [[[" two", "+two and a half", " three"]], [[" seven", "-eight", "+8", " nine"]]])
+        #expect(changes.allSatisfy { LineDiff($0, onCard: false).aboutOldText?.contains(Self.place) != true })
+    }
+
     /// The rest of the file stays, and what goes at that place nobody said.
     @Test func aPartWithoutItsOldTextDoesNotReplaceTheFile() {
-        for (new, words) in [("a\n", "\(Self.part) \(Self.numbers) The old text is not known."), ("", "\(Self.part) The old text is not known. The new text is empty.")] {
+        for (new, words) in [("a\n", "\(Self.place) \(Self.numbers) The old text is not known."), ("", "\(Self.place) The old text is not known. The new text is empty.")] {
             let diff = LineDiff(from: nil, to: new, isOnePlace: true)
             #expect(diff.aboutOldText == words && diff.aboutLineEnds == nil)
         }

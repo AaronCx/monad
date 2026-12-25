@@ -374,9 +374,11 @@ below, Chinese characters and Korean syllables with one more short stroke, and s
 **A change.** An agent sends a part of a file, and nothing says where that begins and ends. So the card says
 that it can be a part of longer lines, unless the computer sent whole lines of the file. The first line of the
 part can go on before it, and a last line without a line break can go on behind it. A line that comes to such
-a place, or leaves it, is drawn as another one. The numbers count from the start of the part. The card also
-says how many lines are not shown, what can happen to the last line break, and when the old text is not known.
-When it is not known for a part of a file, the change can only be denied.
+a place, or leaves it, is drawn as another one. With Codex and opencode the computer says which change is one place in
+a longer file, with whole lines around it, and the card says only that. One file can have several such places. The
+numbers count from the start of the part. The card also says how many lines are not shown, what can happen to the
+last line break, and when the old text is not known. When it is not known for a part of a file, the change can only
+be denied.
 
 **After a no** the agent goes on, or its answer ends, as with Codex and opencode. The conversation then has what
 the computer says of that, as a quiet row: nothing failed. So stands whatever else the computer only tells, such as
