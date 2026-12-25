@@ -246,15 +246,17 @@ struct ChatScreen: View {
     @ViewBuilder private var down: some View {
         // With a question and very large letters there is no room for it.
         if !isFollowing || !talk.isAtEnd, talk.questions.isEmpty || !type.isAccessibilitySize {
-            Button("To the newest", systemImage: "arrow.down") {
+            Button {
                 Task {
                     await talk.jumpToEnd()
                     beginAtTheEnd()
                 }
+            } label: {
+                Label("To the newest", systemImage: "arrow.down").labelStyle(.iconOnly).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
+                    .frame(width: 40, height: 40).background(Look.raised, in: .circle).overlay { Circle().strokeBorder(Look.line) }
+                    .frame(width: 44, height: 44).contentShape(.rect)
             }
-            .labelStyle(.iconOnly).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
-            .frame(width: 40, height: 40).background(Look.raised, in: .circle).overlay { Circle().strokeBorder(Look.line) }
-            .padding(Look.Gap.large)
+            .padding(Look.Gap.large - 2)
         }
     }
 
@@ -382,8 +384,8 @@ struct ChatScreen: View {
             } else if talk.isWorking { Text("New messages join the queue").font(.caption).foregroundStyle(Look.quiet) }
             HStack(spacing: Look.Gap.small) {
                 if !talk.commands.isEmpty {
-                    Button { sheet = .commands } label: { Text(verbatim: "/").font(.title3.monospaced().weight(.medium)).frame(minWidth: 32, minHeight: 32) }
-                        .foregroundStyle(Look.quiet).accessibilityLabel("Commands")
+                    Button { sheet = .commands } label: { Text(verbatim: "/").font(.title3.monospaced().weight(.medium)).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
+                        .foregroundStyle(Look.quiet).accessibilityLabel("Commands").padding(-6)
                 }
                 model
                 Spacer(minLength: 0)
@@ -409,9 +411,10 @@ struct ChatScreen: View {
     private func round(_ symbol: String, _ label: LocalizedStringKey, on ground: Color, _ ink: Color, _ act: @escaping () async -> Void) -> some View {
         Button { Task { await act() } } label: {
             Image(systemName: symbol).resizable().scaledToFit().fontWeight(.bold).foregroundStyle(ink).frame(width: 15, height: 15)
-                .frame(width: 38, height: 38).background(ground, in: .circle)
+                .frame(width: 38, height: 38).background(ground, in: .circle).frame(width: 44, height: 44).contentShape(.rect)
         }
-        .accessibilityLabel(label)
+        // It takes the room of its circle.
+        .accessibilityLabel(label).padding(-3)
     }
 
     /// What the next message runs on. A tap opens where another one is chosen, and where none can be it is only text.

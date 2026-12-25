@@ -248,6 +248,7 @@ final class DemoTests: XCTestCase {
         XCTAssert(last.wait(for: \.isHittable, toEqual: true, timeout: 5), "the keyboard left the conversation empty")
         XCTAssert(visible.contains(last.frame))
         field.typeText("Make it shorter")
+        checkItsSize(app.buttons["Send"])
         app.buttons["Send"].tap()
         let question = app.buttons.matching(NSPredicate(format: "identifier == 'strip' OR label IN %@", ["Allow once", "Read on"])).firstMatch
         XCTAssert(question.waitForExistence(timeout: 15), "the agent did not get to its question")
@@ -277,6 +278,12 @@ final class DemoTests: XCTestCase {
         XCTAssert(message.isHittable)
         XCTAssert(visible.intersects(message.frame), "\(view)")
         XCTAssert(view.showsMessage && view.viewport.contains(message.frame), "sent message is covered: \(view)")
+    }
+
+    /// Its place on the screen is calculated, and 44 can come out as 43.99999999999994.
+    private func checkItsSize(_ button: XCUIElement) {
+        let size = button.frame.size
+        XCTAssertGreaterThanOrEqual(min(size.width, size.height), 44 - 0.001, "\(button.label) is hard to tap: \(size)")
     }
 
     private var sent: XCUIElementQuery {
@@ -480,6 +487,7 @@ final class DemoTests: XCTestCase {
         for _ in 0..<12 { app.swipeUp(velocity: .fast); app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast) }
         XCTAssert(app.buttons["To the newest"].waitForExistence(timeout: 5))
         XCTAssertFalse(text("Answer 400.").isHittable)
+        checkItsSize(app.buttons["To the newest"])
         app.buttons["To the newest"].tap()
         checkTheEnd("Answer 400.", isAbove: composer, "after the button")
         XCTAssertFalse(app.buttons["To the newest"].exists)

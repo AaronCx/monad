@@ -80,6 +80,10 @@ final class PhoneIntegrationTests: XCTestCase {
         field.tap()
         field.typeText("Keep this draft")
         XCTAssert(app.buttons["Send"].isEnabled)
+        for name in ["Send", "Stop"] {
+            let size = app.buttons[name].frame.size
+            XCTAssertGreaterThanOrEqual(min(size.width, size.height), 44 - 0.001, "\(name) is hard to tap")
+        }
         press(app.buttons["Stop"])
         XCTAssert(text("Stopped.").waitForExistence(timeout: 15))
         XCTAssert(field.waitForExistence(timeout: 10))
