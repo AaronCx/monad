@@ -1,19 +1,15 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
-import { type ChecksMcpBinding, createChecksMcpServer } from "../src/mcp";
+import type { ChecksMcpBinding } from "../src/mcp";
+import { callChecks } from "./fixtures/call-checks";
 
 /** show_diff, by which a review sees what a pull request changes: it has no shell for `git diff` (decision record 0007). */
 
 const dirs: string[] = [];
-const servers: Server[] = [];
 let dir: string;
 
 beforeEach(() => {
@@ -24,13 +20,6 @@ beforeEach(() => {
   put("src/a.txt", "one\ntwo\n");
   put("moves.txt", "a line that stays\n".repeat(20));
   commit();
-});
-
-afterEach(() => {
-  for (const server of servers.splice(0)) {
-    server.closeAllConnections();
-    server.close();
-  }
 });
 
 afterAll(async () => {
@@ -55,18 +44,7 @@ function commit(): string {
 /** Calls show_diff of a session, whose binding is that of a review unless `binding` says something else. */
 async function showDiff(args: Record<string, unknown>, binding?: Partial<ChecksMcpBinding>): Promise<string> {
   const bounds = () => ({ base: git("rev-parse", "HEAD~1"), head: git("rev-parse", "HEAD") });
-  const checks = createChecksMcpServer({ cwd: dir, sessionId: "s", trust: "untrusted", ...(binding ?? bounds()) });
-  const server = createServer((req, res) => void checks.handleRequest(req, res));
-  servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const client = new Client({ name: "test", version: "0.0.0" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)));
-  try {
-    const { content } = await client.callTool({ name: "show_diff", arguments: args });
-    return (content as Array<{ text: string }>).map(({ text }) => text).join("\n");
-  } finally {
-    await client.close();
-  }
+  return (await callChecks({ cwd: dir, sessionId: "s", trust: "untrusted", ...(binding ?? bounds()) }, "show_diff", args)).text;
 }
 
 /** Every part of an answer, as the notes say to ask for them. */

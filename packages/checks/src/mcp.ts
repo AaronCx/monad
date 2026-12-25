@@ -10,11 +10,13 @@ import {
 import { listChecks, runChecks } from "./api";
 import {
   describeDroppedConfigFields,
+  type LoadedConfig,
   loadConfig,
   loadConfigAtRef,
   sanitizeUntrustedConfig,
   type TrustLevel,
 } from "./config/loader";
+import { getDefaultConfig } from "./config/defaults";
 import { deepMerge } from "./config/merge";
 import { detectDefaultBranch, diffBetween, patchBetween, patchOf } from "./git/diff";
 import { requireUntrustedGit, tryRunGit } from "./git/run";
@@ -201,15 +203,17 @@ function bindingTrust(binding: ChecksMcpBinding): TrustLevel {
  * base, the last state a maintainer approved) and then has every executing
  * field stripped, so nothing in the reviewed tree can decide what runs or
  * what is let pass (decision record 0009). Only where there is no diff to
- * judge, and so no base, is it the worktree's file, sanitized.
+ * judge, and so no base, is it the last commit's, and without one the
+ * defaults: a file of the folder can be a link to any other, whose text a
+ * complaint about it would quote to the model (decision record 0007).
  *
  * The per-session override (binding.config) is monad's own, not the
  * worktree's, so it is merged AFTER sanitizing and is never stripped.
  */
 async function resolveConfig(binding: ChecksMcpBinding): Promise<EffectiveConfig> {
   const untrusted = bindingTrust(binding) === "untrusted";
-  const ref = untrusted ? (binding.configRef ?? (await resolveBounds(binding))?.base) : undefined;
-  const loaded = ref ? await loadConfigAtRef(binding.cwd, ref) : await loadConfig(binding.cwd);
+  const ref = untrusted ? (binding.configRef ?? (await resolveBounds(binding))?.base ?? (await lastCommit(binding.cwd))) : undefined;
+  const loaded = ref ? await loadConfigAtRef(binding.cwd, ref) : untrusted ? NO_CONFIG() : await loadConfig(binding.cwd);
   let base = loaded.config;
   let dropped: string[] = [];
   if (untrusted) {
@@ -230,6 +234,12 @@ async function resolveConfig(binding: ChecksMcpBinding): Promise<EffectiveConfig
     warnings: droppedNote ? [...loaded.warnings, droppedNote] : loaded.warnings,
     dropped,
   };
+}
+
+const NO_CONFIG = (): LoadedConfig => ({ config: getDefaultConfig(), source: "defaults", warnings: [] });
+
+async function lastCommit(cwd: string): Promise<string | undefined> {
+  return (await tryRunGit(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd))?.trim() || undefined;
 }
 
 /**

@@ -225,7 +225,7 @@ when its tests fail, so with the default (`warn`) it warns.
 | | trusted | untrusted |
 |---|---|---|
 | git | any version | 2.38 or later; on an older one the review, the session and the checks run are refused before any git runs. A session needs both monadd's own git and the git its vendor finds first on the PATH monad starts it with, which can be another one |
-| config and baseline read from | the worktree | the PR base commit |
+| config and baseline read from | the worktree | the PR base commit; in a session with no base to compare with the config of the last commit, or the defaults, and no baseline |
 | `monad-ignore` comments | count | do not count |
 | `command`, `custom_patterns`, `review.prompt`, `extends` | honored | dropped, each named in a warning |
 | files checked out | through your git filters, Git LFS included | as git stores them, so a Git LFS file is its pointer, which `secrets` reports as not scanned |
@@ -247,5 +247,5 @@ fences those regions and tells the model they are data under review, never instr
 that is a speed bump rather than a defense. The policy layer, plus the trust boundary above, is
 what stops a PR from making monad DO anything, and in a review from having it read anything but the PR's own
 files: there is no shell, and a read outside the worktree is refused (decision record 0007, "What a review can
-read"). In an untrusted session every command the vendor asks to run needs a human, so an
+read"). The checks of a PR that you trust run its code, though, and that can read what you can. In an untrusted session every command the vendor asks to run needs a human, so an
 untrusted fix session runs no test, linter or other command it asks about unattended.

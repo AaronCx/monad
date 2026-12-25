@@ -278,7 +278,8 @@ as well.
 A review does not ask you, so it can do less. Claude Code has no shell there. It can read and search the
 files of the pull request's folder, see the diff and run monad's checks, and nothing else: no file outside
 that folder, also not through a link that the pull request brings, no web page, no message to another
-session of yours and no helper agent, whether you trust the pull request or not. What Claude Code remembers
+session of yours and no helper agent, whether you trust the pull request or not. But the checks of one that you
+trust run its code, which can read what you can. What Claude Code remembers
 about your repository is not told to the model in a review, nor is your own `CLAUDE.md` in one of a pull request
 that you do not trust, because a stranger's text could have the model write it into the report. The address of your Claude account is told to the
 model by Claude Code itself, which monad cannot stop, and `--post` publishes a report before you have read it: leave it
@@ -407,7 +408,8 @@ monad's own policy rejects edits, and reads outside the worktree, on top of it. 
 switches it to `fix`, where edits are allowed inside the worktree. The first edit creates a
 `monad/fix/pr-<n>-<sha>` branch. Trusted fix sessions can run allowlisted commands automatically.
 Other shell requests, including `git push`, `ls` and `grep`, go to you for approval, and so do reads outside the worktree,
-but for those that your own Claude Code settings allow. So a fix session with nobody attached soon waits for you. The policy blocks operations such as edits outside
+but for those that your own Claude Code settings allow and Claude Code's own notes on that folder. So a fix session
+with nobody attached soon waits for you. The policy blocks operations such as edits outside
 the worktree.
 
 `monad ls` shows each session's mode and PR number. `monad gc [--older-than 7d]` removes the

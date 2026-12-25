@@ -297,6 +297,9 @@ export const VENDOR_ASKS: readonly string[] = [
  */
 export const REVIEW_TOOLS = ["Read", "Grep", "Glob"] as const;
 
+/** An output style that nobody has. The vendor then takes its own, where "default" could be a file of the user's. */
+const NO_STYLE = "monad: none of the user's";
+
 /**
  * What the vendor refuses in every session: its skill `loop`, by both names. It
  * gives the model the project's `.claude/loop.md`, which a link can lead to any
@@ -560,6 +563,8 @@ function changesIn(folder: string, home: string, cwd: string): string {
  *   CLAUDE_CODE_DISABLE_CLAUDE_MDS keeps the user's own CLAUDE.md out too, and
  *   `outputStyle` and `language` what their settings say to every session: what
  *   the model knows, that pull request can have it write into the report.
+ *   `agent` is off in every review: the agent that the user's settings name for
+ *   each session brings its own prompt, and its `tools` take the review's away.
  * - In a review, `managedSettings.allowManagedPermissionRulesOnly`: no allow
  *   rule of the user's counts there, nor the allowed-tools of a command of
  *   theirs, which would run the code of a stranger's pull request. It takes
@@ -626,9 +631,10 @@ export function vendorSessionMeta(
   if (session.mode === "review") {
     options.tools = [...REVIEW_TOOLS];
     settings.autoMemoryEnabled = false;
+    settings.agent = "";
     if (session.trust !== "trusted") {
       env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1";
-      settings.outputStyle = "default";
+      settings.outputStyle = NO_STYLE;
       settings.language = "";
     }
     managedSettings.allowManagedPermissionRulesOnly = true;

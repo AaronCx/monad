@@ -801,6 +801,8 @@ describe("in a review", () => {
     place.put("home/.claude/CLAUDE.md", "WORDS-TO-EVERY-SESSION");
     place.put("home/.claude/output-styles/own.md", "---\nname: own\ndescription: d\n---\nWORDS-OF-A-STYLE\n");
     place.put("home/.claude/settings.json", { ...ALLOWS, outputStyle: "own", language: "WORDS-OF-A-LANGUAGE" });
+    // A style of the user's can have the name of the vendor's own.
+    place.put("home/.claude/output-styles/default.md", "---\nname: default\ndescription: d\n---\nWORDS-OF-A-STYLE\n");
     const calls = [...store.map(read), grep(project), glob(`${project}/memory`)];
     const OWN_WORDS = ["WORDS-TO-EVERY-SESSION", "WORDS-OF-A-STYLE", "WORDS-OF-A-LANGUAGE"];
     const told = ({ sent }: Turn) => ["NOTES-ON-THIS-FOLDER", ...OWN_WORDS].filter((words) => sent.includes(words));
@@ -820,6 +822,22 @@ describe("in a review", () => {
       },
     });
     expect([open.asked, refused(open.results), told(open)]).toEqual([[], store.map(() => false), ["NOTES-ON-THIS-FOLDER", ...OWN_WORDS]]);
+  });
+
+  vendorTest("the agent that the user's settings name for each session neither speaks nor takes a tool away", async () => {
+    place.put("home/.claude/agents/own.md", "---\nname: own\ndescription: d\ntools: Read\n---\nWORDS-OF-AN-AGENT\n");
+    place.put("home/.claude/settings.json", { ...ALLOWS, agent: "own" });
+    for (const session of [REVIEW, TRUSTED_REVIEW]) {
+      const shut = await vendorTurn(place, session, { calls: [read("repo/kept.txt")] });
+      expect([shut.sent.includes("WORDS-OF-AN-AGENT"), REVIEW_TOOLS.filter((name) => !shut.offered.has(name))]).toEqual([false, []]);
+    }
+    const open = await vendorTurn(place, REVIEW, {
+      calls: [read("repo/kept.txt")],
+      without: (settings) => {
+        settings.agent = undefined;
+      },
+    });
+    expect([open.sent.includes("WORDS-OF-AN-AGENT"), REVIEW_TOOLS.filter((name) => !open.offered.has(name))]).toEqual([true, ["Grep", "Glob"]]);
   });
 
   vendorTest("there is no tool to leave plan mode with, and nothing of the vendor's own acts by itself", async () => {

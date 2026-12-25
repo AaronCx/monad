@@ -129,7 +129,7 @@ const REVIEW_ASKS = ["Bash", ...ASKS, ...REVIEW_TOOLS];
 const REVIEW_META = {
   claudeCode: {
     options: {
-      settings: { ...SETTINGS, autoMemoryEnabled: false, env: ENV },
+      settings: { ...SETTINGS, autoMemoryEnabled: false, agent: "", env: ENV },
       ...EVERY,
       managedSettings: { strictKnownMarketplaces: [], allowManagedPermissionRulesOnly: true, permissions: { deny: DENIES, ask: REVIEW_ASKS } },
       strictMcpConfig: true,
@@ -162,7 +162,7 @@ const COPY_META = untrusted(INSTRUCTED_META);
 /** And of a review none of the user's own instructions, which a stranger's pull request could have it write down. */
 const UNTRUSTED_REVIEW_META = (() => {
   const { options } = untrusted(REVIEW_META).claudeCode;
-  const settings = { ...options.settings, outputStyle: "default", language: "", env: { ...ENV, CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" } };
+  const settings = { ...options.settings, outputStyle: "monad: none of the user's", language: "", env: { ...ENV, CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" } };
   return { claudeCode: { options: { ...options, settings } } };
 })();
 

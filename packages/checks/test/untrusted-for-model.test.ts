@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
+import { callChecks } from "./fixtures/call-checks";
 import { type ChangedFile, plannedCommands, READS_ANY_FILE_REASON, runChecks } from "../src/index";
 
 /**
@@ -46,6 +48,38 @@ const files: ChangedFile[] = [{ path: "a.ts", status: "added", content: "export 
 const only: Array<"lint" | "typecheck"> = ["lint", "typecheck"];
 
 // A file with no extension is no program on Windows, and which check runs has nothing of a system's.
+describe.skipIf(process.platform === "win32")("the configuration of an untrusted session that has no base", () => {
+  const ask = async (tool: string, trust: "trusted" | "untrusted" = "untrusted") =>
+    JSON.stringify(await callChecks({ cwd, sessionId: "s", trust }, tool, tool === "run_checks" ? { only: ["secrets"] } : {}).catch(String));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd, env: { ...process.env, PATH: path } });
+
+  test("is not read through a link, whose file a complaint would quote", async () => {
+    writeFileSync(join(root, "credentials"), "[default]\nkey = SECRET-VALUE\n");
+    symlinkSync(join("..", "credentials"), join(cwd, ".monad.yml"));
+    // As it was, and is where the code is trusted.
+    expect(await ask("check_config", "trusted")).toContain("SECRET-VALUE");
+    for (const commit of [false, true]) {
+      if (commit) {
+        git("init", "-q", "-b", "work");
+        git("add", "-A");
+        git("commit", "-q", "-m", "x");
+      }
+      for (const tool of ["check_config", "list_checks", "run_checks", "show_diff"]) {
+        expect([tool, (await ask(tool)).includes("SECRET-VALUE")]).toEqual([tool, false]);
+      }
+    }
+  });
+
+  test("is that of the last commit, or the defaults", async () => {
+    writeFileSync(join(cwd, ".monad.yml"), "checks:\n  secrets:\n    enabled: false\n");
+    expect(await ask("check_config")).toContain("defaults");
+    git("init", "-q", "-b", "work");
+    git("add", "-A");
+    git("commit", "-q", "-m", "x");
+    expect(await ask("check_config")).toMatch(/\.monad\.yml@[0-9a-f]{40}/);
+  });
+});
+
 describe.skipIf(process.platform === "win32")("the linter and the type checker of an untrusted run", () => {
   test("do not run where a model reads what they say, and did quote another file there", async () => {
     const open = await runChecks({ cwd, files, only, trust: "untrusted" });
