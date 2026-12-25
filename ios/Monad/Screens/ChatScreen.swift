@@ -108,7 +108,8 @@ struct ChatScreen: View {
         .scrollDismissesKeyboard(.interactively)
         .background { Look.page.ignoresSafeArea() }
         .overlay { if talk.isEmpty, talk.items.isEmpty { empty } }
-        .overlay(alignment: .top) { connection }
+        // It has a place of its own: over the conversation it would cover the first line of one that does not fill the screen.
+        .safeAreaInset(edge: .top, spacing: 0) { connection }
         .overlay(alignment: .bottomTrailing) { down }
         .bottomBar { foot }
         .measuresVisibleArea(isCovered: sheet != nil || noting != nil) { if abs(room - $0.height) >= 1 { room = $0.height } }
