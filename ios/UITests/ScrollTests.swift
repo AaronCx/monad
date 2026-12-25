@@ -26,8 +26,8 @@ final class ScrollTests: XCTestCase {
         finger.press(forDuration: 0.05, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: -way)), withVelocity: .slow, thenHoldForDuration: rest)
     }
 
-    private func openTheQuestions() {
-        launchDemo(app, ["-traces", "YES", "-asks", "row"])
+    private func openTheQuestions(_ more: [String] = []) {
+        launchDemo(app, ["-traces", "YES", "-asks", "row"] + more)
         XCTAssert(questions.waitForExistence(timeout: 20))
         XCTAssert(questions.label.contains("5 questions"), questions.label)
         questions.tap()
@@ -72,13 +72,45 @@ final class ScrollTests: XCTestCase {
         XCTAssert(questions.label.contains("4 questions"), "the tap did nothing: \(questions.label)")
     }
 
+    /// An app that is busy as the finger comes hears of the whole drag in one go, when the finger is gone. The page has not moved then.
+    func testADragThatTheAppHearsOfLateAnswersNothing() {
+        openTheQuestions(["-stalls", "1.5"])
+        for name in ["Deny", "Allow once"] {
+            var late = 0
+            for way in [60, -60, 80, -80] as [CGFloat] {
+                checkTheMiddleCanBeAllowed("a drag that was heard late")
+                guard let button = middle(name) else { return XCTFail("no \(name)") }
+                let before = button.frame
+                scroll(on: button, by: way, thenRest: 0)
+                Thread.sleep(forTimeInterval: 2)
+                if abs((middle(name)?.frame ?? .null).minY - before.minY) < 2 { late += 1 }
+            }
+            XCTAssertGreaterThan(late, 0, "every drag on \(name) was heard in time, so this shows nothing")
+        }
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(questions.waitForExistence(timeout: 10))
+        XCTAssert(questions.label.contains("5 questions"), "a drag answered one: \(questions.label)")
+        // A tap is still one, however late it is heard.
+        questions.tap()
+        checkTheMiddleCanBeAllowed("opening it again")
+        middle("Deny")?.tap()
+        Thread.sleep(forTimeInterval: 3)
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(questions.waitForExistence(timeout: 10))
+        XCTAssert(questions.label.contains("4 questions"), "the tap did nothing: \(questions.label)")
+    }
+
     func testAScrollDeniesNothing() { checkNothingIsAnswered(byAScrollOn: "Deny") }
 
     func testAScrollAllowsNothing() { checkNothingIsAnswered(byAScrollOn: "Allow once") }
 
-    /// The buttons of a session, on the sheet about it.
-    func testAScrollChangesNoSession() {
-        launchDemo(app, ["-traces", "YES"])
+    func testAScrollChangesNoSession() { checkNoSessionIsChanged() }
+
+    func testADragThatTheAppHearsOfLateChangesNoSession() { checkNoSessionIsChanged(["-stalls", "1.5"]) }
+
+    /// By a drag on the buttons of a session, on the sheet about it.
+    private func checkNoSessionIsChanged(_ more: [String] = []) {
+        launchDemo(app, ["-traces", "YES"] + more)
         let row = app.buttons.containing(.staticText, identifier: "Names for a sourdough starter").firstMatch
         XCTAssert(row.waitForExistence(timeout: 20))
         row.tap()

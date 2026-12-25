@@ -577,12 +577,14 @@ struct SessionScreen: View {
                 .card()
                 if let problem { ProblemLine(text: problem) }
                 VStack(spacing: Look.Gap.small) {
-                    Button(talk.summary?.pinned == true ? "Unpin" : "Pin") { act { await talk.machine.mark(talk.session, pinned: talk.summary?.pinned != true) } }.buttonStyle(QuietButton())
-                    Button("Archive") { act(thenLeave: true) { await talk.machine.mark(talk.session, archived: true) } }.buttonStyle(QuietButton())
+                    Button(talk.summary?.pinned == true ? "Unpin" : "Pin") { act { await talk.machine.mark(talk.session, pinned: talk.summary?.pinned != true) } }
+                    Button("Archive") { act(thenLeave: true) { await talk.machine.mark(talk.session, archived: true) } }
                 }
+                .buttonStyle(OnlyByTap(style: QuietButton()))
             }
             .padding(Look.Gap.large)
         }
+        .choosesOnlyByTaps()
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Session").navigationBarTitleDisplayMode(.inline).closeButton()
     }

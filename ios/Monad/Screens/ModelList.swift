@@ -202,6 +202,8 @@ private struct BeginsAtARow: ViewModifier {
 extension EnvironmentValues {
     /// A finger moves the page.
     @Entry fileprivate var isDragged = false
+    /// The one on the page around this, where only a tap chooses.
+    @Entry var finger: Finger?
 }
 
 extension View {
@@ -212,9 +214,83 @@ extension View {
 
 private struct ChoosesOnlyByTaps: ViewModifier {
     @State private var isDragged = false
+    @State private var finger = Finger()
 
     func body(content: Content) -> some View {
-        content.environment(\.isDragged, isDragged).onScrollPhaseChange { _, phase in isDragged = phase == .interacting }
+        content.environment(\.isDragged, isDragged).environment(\.finger, finger).gesture(FingerPath(finger: finger))
+            .onScrollPhaseChange { _, phase in isDragged = phase == .interacting }
+    }
+}
+
+/// What a button asks at the tap itself. That it is disabled while the page moves comes with the next picture, and an app that was busy hears of a
+/// whole drag in one go, when the finger is gone.
+@MainActor final class Finger {
+    /// Of each finger on the page: another one can rest there while one taps.
+    private var starts: [ObjectIdentifier: CGFloat] = [:]
+    private var dragging: Set<ObjectIdentifier> = []
+    private var left = -TimeInterval.infinity
+
+    /// One moves the page, or did a moment ago. What is chosen without a finger, by a voice or a keyboard, is no drag.
+    var isDragging: Bool { !dragging.isEmpty || ProcessInfo.processInfo.systemUptime - left < 1 }
+
+    fileprivate func comes(_ touch: UITouch) { (starts[ObjectIdentifier(touch)], left) = (touch.location(in: nil).y, -.infinity) }
+
+    /// As far as iOS lets one move before the page does. `event` has the places between, where it says several in one go.
+    fileprivate func moves(_ touch: UITouch, _ event: UIEvent) {
+        guard let start = starts[ObjectIdentifier(touch)] else { return }
+        if ((event.coalescedTouches(for: touch) ?? []) + [touch]).contains(where: { abs($0.location(in: nil).y - start) > 10 }) { dragging.insert(ObjectIdentifier(touch)) }
+    }
+
+    fileprivate func goes(_ touch: UITouch) {
+        starts[ObjectIdentifier(touch)] = nil
+        if dragging.remove(ObjectIdentifier(touch)) != nil { left = ProcessInfo.processInfo.systemUptime }
+    }
+
+    fileprivate func areAllGone() {
+        if !dragging.isEmpty { left = ProcessInfo.processInfo.systemUptime }
+        (starts, dragging) = ([:], [])
+    }
+}
+
+/// Tells a `Finger` where each is, and takes nothing from the buttons and the scrolling.
+private struct FingerPath: UIGestureRecognizerRepresentable {
+    var finger: Finger
+
+    final class Recognizer: UIGestureRecognizer {
+        var finger: Finger?
+
+        override func canBePrevented(by _: UIGestureRecognizer) -> Bool { false }
+        override func canPrevent(_: UIGestureRecognizer) -> Bool { false }
+        override func touchesBegan(_ touches: Set<UITouch>, with _: UIEvent) { for touch in touches { finger?.comes(touch) } }
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { for touch in touches { finger?.moves(touch, event) } }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { end(touches, event) }
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { end(touches, event) }
+
+        override func reset() {
+            super.reset()
+            finger?.areAllGone()
+        }
+
+        private func end(_ touches: Set<UITouch>, _ event: UIEvent) {
+            for touch in touches {
+                finger?.moves(touch, event)
+                finger?.goes(touch)
+            }
+            if event.touches(for: self)?.contains(where: { $0.phase != .ended && $0.phase != .cancelled }) != true { state = .failed }
+        }
+    }
+
+    func makeUIGestureRecognizer(context _: Context) -> Recognizer { Recognizer() }
+    func updateUIGestureRecognizer(_ recognizer: Recognizer, context _: Context) { recognizer.finger = finger }
+}
+
+/// For a button on a page that `choosesOnlyByTaps`. It looks as `style` says.
+struct OnlyByTap<Style: ButtonStyle>: PrimitiveButtonStyle {
+    var style: Style
+    @Environment(\.finger) private var finger
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role) { if finger?.isDragging != true { configuration.trigger() } } label: { configuration.label }.buttonStyle(style)
     }
 }
 
@@ -222,7 +298,7 @@ private struct ChoosesOnlyByTaps: ViewModifier {
 struct ChoiceButton: PrimitiveButtonStyle {
     @Environment(\.isDragged) private var isDragged
 
-    func makeBody(configuration: Configuration) -> some View { Button(configuration).buttonStyle(Pressed()).disabled(isDragged) }
+    func makeBody(configuration: Configuration) -> some View { Button(configuration).buttonStyle(OnlyByTap(style: Pressed())).disabled(isDragged) }
 
     private struct Pressed: ButtonStyle {
         func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.6 : 1) }

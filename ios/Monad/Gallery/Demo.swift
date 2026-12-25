@@ -374,6 +374,9 @@ struct DemoScreen: View {
                     if UserDefaults.standard.string(forKey: "asks") == "open" { Task { await demo.askInTheOpen(talk, after: .seconds(10)) } }
                 }
                 if UserDefaults.standard.bool(forKey: "prints") { await demo.prints() }
+                // The app is busy most of the time, for so many seconds, and hears late of what a finger did.
+                let busy = UserDefaults.standard.double(forKey: "stalls")
+                if busy > 0 { Timer.scheduledTimer(withTimeInterval: busy + 0.3, repeats: true) { _ in Thread.sleep(forTimeInterval: busy) } }
                 isReady = true
             }
             .onChange(of: phase) { _, now in
