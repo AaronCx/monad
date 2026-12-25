@@ -100,11 +100,12 @@ changes, usage and plan limits are still pending.
 
 ## The model of a session
 
-**Harness** is the program that runs the session, such as Claude Code or monad's own loop. The sheet of a new
-session names them where the computer has more than one, or one on which nothing can be started. That one is
-grey, and a tap on it says why in the computer's words. The first that is not grey is chosen, with its first
-model that is not paid by use, else its first, and the effort **Default**, which is the vendor's own. What you
-chose stays. When the computer does not offer it any more, the sheet says so, and you choose another one before
+**Harness** is the program that runs the session, such as Claude Code, Codex or monad's own loop. The sheet of a
+new session names them where the computer has more than one, or one on which nothing can be started. That one is
+grey, and a tap on it says why in the computer's words. The first of the computer is chosen, or monad's own loop
+where that is grey, with its first model that is not paid by use, else its first, and the effort **Default**,
+which is the vendor's own. Any other agent you choose yourself: it can be another company, on another bill. What
+you chose stays. When the computer does not offer it any more, the sheet says so, and you choose another one before
 you can start. An effort that another model does not have is **Default** again, and the app says so where that
 model has efforts at all. An older
 `monadd` names no harness, and all of its models are in one list.
@@ -131,8 +132,8 @@ stand under the chosen model. When the provider is paid by use or runs elsewhere
 is there, once all of them were on screen. **Not now** goes back to the sheet, where nothing has changed. Before
 it asks for your finger, the phone reads the words once more. When they are others by then, nothing is signed,
 and the page shows the new ones. What went wrong stands on the sheet once the page is gone, or on the page when
-you can try again there. Claude Code and a `monadd` without `providers-v1` name nobody. There is no page then,
-and the sheet says only that the computer chooses the endpoint and that a remote provider can get the messages.
+you can try again there. For Claude Code, for Codex and on a `monadd` without `providers-v1` nobody is named.
+There is no page then, and the sheet says only that the computer chooses the endpoint and that a remote provider can get the messages.
 The name of a model alone, also one with `native:`, says nothing about where it runs.
 
 **In a conversation** the model stands below the message field, with the effort if it is not **Default**. It is

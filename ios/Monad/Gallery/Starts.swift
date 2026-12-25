@@ -13,6 +13,15 @@ enum Offered {
         entry("claude-acp", "Claude", ["id": "claude-code", "name": "Claude Code"], state, models, hint)
     }
 
+    static let sol: JSONValue = [
+        "id": "gpt-6.2-sol", "name": "6.2 Sol", "description": "Fast, go-to model for coding and everyday work.", "efforts": ["low", "medium", "high", "xhigh", "max"],
+    ]
+    static let gpt: JSONValue = ["id": "gpt-5.5", "name": "5.5", "description": "Legacy coding model.", "efforts": ["low", "medium", "high", "xhigh"]]
+
+    static func codex(_ state: String = "ready", models: [JSONValue]? = [sol, gpt], hint: String? = nil) -> JSONValue {
+        entry("codex-acp", "Codex", ["id": "codex", "name": "Codex"], state, models, hint)
+    }
+
     static func qwen(_ state: String = "ready", hint: String? = nil) -> JSONValue {
         entry("native:openai-compatible/qwen", "Qwen3.8 27B", monad, state, [["id": "qwen", "name": "Qwen3.8 27B"]], hint)
     }
@@ -49,6 +58,12 @@ enum StartStep: String, CaseIterable {
     case otherHarness = "39-new-session-other-harness"
     /// As on most computers, after a tap on the one that is not set up.
     case whyNot = "39-new-session-why-not"
+    /// After a tap on it: another company, on another bill.
+    case codex = "39-new-session-codex"
+    /// After a tap on it, and nobody is signed in there.
+    case codexOff = "39-new-session-codex-off"
+    /// The first of the computer is off, and what is left is for the person to choose.
+    case choose = "40-new-session-choose"
     case noneWorks = "40-new-session-none-works"
     /// It names no harness and gives no reason.
     case noneWorksOlder = "40-new-session-none-works-older"
@@ -67,6 +82,15 @@ enum StartStep: String, CaseIterable {
         switch self {
         case .otherHarness: [Offered.claude(), Offered.qwen("unknown"), Offered.noKey]
         case .whyNot, .modelGone, .effortLost, .cannotConfirm, .large: [Offered.claude(), Offered.noModel]
+        case .codex: [Offered.claude(), Offered.codex(), Offered.noModel]
+        case .codexOff:
+            [
+                Offered.claude(),
+                Offered.codex("not_signed_in", models: nil, hint: "Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)"),
+                Offered.noModel,
+            ]
+        case .choose:
+            [Offered.claude("not_signed_in", models: nil, hint: "Claude Code is not signed in. On the computer run: monad harness"), Offered.codex(), Offered.noModel]
         case .noneWorks: [Offered.claude("not_installed", models: nil, hint: "Claude Code is not set up for monad. On the computer run: monad harness"), Offered.unreadable]
         case .noneWorksOlder: [Offered.claude("not_signed_in", models: nil)]
         case .unfolded: [Offered.claude(), Offered.qwen()]
@@ -97,7 +121,8 @@ enum StartStep: String, CaseIterable {
         case .effortLost:
             new.effort = "max"
             new.model = new.models.first { $0.name == "Sonnet 5.5" }
-        case .noneWorks, .noneWorksOlder, .cannotConfirm, .unfolded, .providers: break
+        case .codex, .codexOff: new.choose(harness: "codex")
+        case .choose, .noneWorks, .noneWorksOlder, .cannotConfirm, .unfolded, .providers: break
         }
         guard isReached(new) else { throw Gallery.NotReached(name: rawValue) }
         return Gallery.Stage(view: AnyView(NavigationStack { NewSessionScreen(new: new) { _ in } }))
@@ -107,6 +132,9 @@ enum StartStep: String, CaseIterable {
         switch self {
         case .otherHarness: new.harness == "monad" && new.canStart
         case .whyNot, .large: new.harness == "claude-code" && new.explained == "monad" && new.canStart
+        case .codex: new.harness == "codex" && new.canStart
+        case .codexOff: new.harness == "claude-code" && new.explained == "codex" && new.canStart
+        case .choose: new.harness == nil && !new.shown.noneWorks && !new.canStart
         case .noneWorks: new.shown.noneWorks && new.model == nil
         case .noneWorksOlder: new.shown.noneWorks && !new.shown.showsHarnesses
         case .modelGone: new.modelNotice != nil && !new.canStart
