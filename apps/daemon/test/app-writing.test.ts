@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
@@ -315,6 +315,31 @@ describe("starting a session", () => {
     // A chat has a folder of monad's own, without settings.
     const chat = await start(phone, newSession({ id: "chat", text: "no" }, choice));
     expect([chat.status, chat.json.error.code]).toEqual([400, "model_unavailable"]);
+  });
+
+  test("a copy that git cannot make: the phone hears whether a commit is missing, and without the copy it starts", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const empty = join(s.root, "work", "empty");
+    mkdirSync(empty, { recursive: true });
+    git(empty, "init", "-q");
+    const project = s.door.projects.add(empty);
+    const copy = (id: string, projectId: string) => start(phone, newSession({ id, text: "Fix the login" }, { projectId, ownCopy: true }));
+    const first = await copy("no-commit", project.id);
+    expect([first.status, first.json.error]).toEqual([
+      502,
+      { code: "start_failed", message: 'The branch of this folder has no commit yet, so there is nothing to make a copy of. Make one on the computer, or switch off "In its own copy".' },
+    ]);
+    expect((await start(phone, newSession({ id: "itself", text: "Fix the login" }, { projectId: project.id }))).status).toBe(200);
+    // Something else in the way: monad's folder for copies is a file.
+    const other = s.door.projects.add(repo(join(s.root, "work", "app")));
+    rmSync(join(s.home, "worktrees"), { recursive: true, force: true });
+    writeFileSync(join(s.home, "worktrees"), "");
+    const second = await copy("in-the-way", other.id);
+    expect([second.status, second.json.error]).toEqual([
+      502,
+      { code: "start_failed", message: 'monad could not make a copy of this folder, so nothing was started. Try again, or switch off "In its own copy".' },
+    ]);
   });
 
   test("the same start ten times at once makes one session, and once more after a restart gives it back", async () => {

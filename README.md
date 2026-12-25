@@ -35,7 +35,8 @@ bun run build
 
 Put `apps/cli/dist/monad` and `apps/daemon/dist/monadd` together in a directory on your
 `PATH` (use the `.exe` files on Windows). Both binaries report version `0.1.0`. Build them
-from the same revision. Use `monad --help` for commands and `monad mixed --help` for text turns.
+from the same revision. Before you put a new build in the place of an old one, run `monad daemon stop`: the old
+`monadd` would go on otherwise. The next command starts the new one. Use `monad --help` for commands and `monad mixed --help` for text turns.
 
 Many tests start a real `monadd`, so `bun test` needs that Bun too. To keep another one for everything else, put
 1.3.14 in front for one command: `PATH="/path/to/bun-1.3.14:$PATH" bun test`.
@@ -149,8 +150,8 @@ line.
 - A no to a command goes back to Codex, which goes on. A no to a change ends its answer: write what you want instead.
 - Codex can write a new file over one that is there. The question then says "Replace" and shows the text that goes away. When a file changes while
   the question waits, monad asks you again after your yes.
-- A command can go on after Codex's answer, and the session's log says so. To end it, stop Codex's next answer (Ctrl-C at the computer), close the
-  session in the app, or run `monad daemon stop`, which ends every session. Leaving the terminal does not end it.
+- A command can go on after Codex's answer, and the session's log says so. To end it, stop Codex's next answer (Ctrl-C at the computer)
+  or run `monad daemon stop`, which ends every session. After 30 minutes without a message it ends by itself. Leaving the terminal does not end it.
 - monad refuses a change by itself when it names one file twice, or could, because then a text can get lost. The log says so.
 - When monad cannot tell all that a change does, for example because it is too large, the question names what is missing, and a phone
   cannot say yes to it.
@@ -639,8 +640,7 @@ message on. The program stays as it was, and Claude asks before it acts on every
 [go to another provider](#changing-the-model-in-the-middle-of-a-chat), once you agreed to it. A message
 whose model Claude Code no longer offers waits until you choose another one. Where messages need your fingerprint,
 send one more after that. When the model's server refuses it instead, the turn fails: choose
-another model and send a new message, and that model sees the first one too. The app's screens for this have run
-on demo data only.
+another model and send a new message, and that model sees the first one too.
 
 Select a computer before searching if the words should go only there. **All** searches every
 online paired computer. Changing the filter clears the search. When a computer removed the phone, you
@@ -684,6 +684,7 @@ certificate puts this machine's name in the public certificate logs for good, as
 `tailscale serve --bg --https=7443 http://127.0.0.1:7332`. Only devices of your own tailnet can reach
 that address, and of those only paired phones get in. The computer keeps the public keys of a phone and
 nothing secret of it. The daemon's own token never leaves the computer.
+After a restart of the computer run `monad daemon start` there, also over SSH. The pairing stays.
 For a lost phone, run `monad device revoke <name or id>` on each computer and remove the phone from
 your tailnet. To withdraw the app listener from the tailnet, run `monad device unexpose`.
 [Decision record 0014](docs/decisions/0014-app-door.md) describes the boundaries.
@@ -704,8 +705,12 @@ session works in the folder itself and asks before every command, change and web
 fix mode, no `CLAUDE.md` and no checks. Claude reads every file in its folder without asking, so in one
 that is not a git repository each message needs the fingerprint too. Codex asks before each command, also
 before one that only reads, and so does opencode. Hidden folders, links,
-`node_modules`, other disks and other users' folders are left out. Windows has no areas yet, and
-the app has no screen for them yet.
+`node_modules`, other disks and other users' folders are left out. Windows has no areas yet.
+
+A session in a registered folder starts **in its own copy**, unless you switch that off: a git worktree of the last
+commit, on a branch of its own. Your folder stays as it is, and what you have not committed is not in the copy. A
+folder without a commit cannot have one. `monad ls` shows where each copy is. To take the work over, commit it
+there, and in your folder run `git merge` with the branch, whose name begins with `monad/` (`git branch` lists it).
 
 Before you say yes to a git command in such a folder, know where the folder came from. An unpacked archive
 can bring a `.git/config` that names programs of its own. monad turns off those that run with no word about

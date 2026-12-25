@@ -9,7 +9,7 @@ import {
 } from "@aaroncx/backends";
 import { RequestError, type RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { COMMANDS_META_KEY, NOBODY_TO_ASK_META_KEY, QUESTION_KEY_META_KEY } from "@aaroncx/protocol";
-import { claudeAgentBinHint, commandForEntry, describePromptError, InteractiveSession } from "../src/client.ts";
+import { type AcpSession, claudeAgentBinHint, commandForEntry, describePromptError, InteractiveSession } from "../src/client.ts";
 import { Renderer } from "../src/render.ts";
 
 describe("describePromptError", () => {
@@ -66,6 +66,40 @@ function onTerminal(renderer?: Renderer) {
     },
   };
 }
+
+test("a turn that failed says why, and once: not again where the log told it already", async () => {
+  const failing = async (error: RequestError, ...told: string[]) => {
+    const written = spyOn(process.stdout, "write").mockImplementation(() => true);
+    const renderer = new Renderer();
+    const tell = (message: string) => renderer.onError({ sessionId: "s", message });
+    renderer.beginLive(0);
+    tell("does not have this model."); // Before this message went out, so it does not count.
+    const session = new InteractiveSession(renderer, folder);
+    const request = async () => {
+      written.mockClear();
+      told.forEach(tell);
+      throw error;
+    };
+    session.bind({ connection: { agent: { request } } } as unknown as AcpSession, "s");
+    try {
+      expect(await session.sendPrompt("hello")).toBeUndefined();
+      return written.mock.calls.map(([text]) => text).join("").trimEnd().split("\n");
+    } finally {
+      written.mockRestore();
+    }
+  };
+  const thrown = new RequestError(-32603, "Internal error", { details: "does not have this model." });
+  expect(await failing(thrown, "previous context was not restored", "does not have this model")).toEqual([
+    "error: previous context was not restored",
+    "error: does not have this model",
+  ]);
+  expect(await failing(thrown)).toEqual(["error: does not have this model."]);
+  expect(await failing(thrown, "previous context was not restored")).toEqual(["error: previous context was not restored", "error: does not have this model."]);
+  expect(await failing(new RequestError(-32603, "Internal error"), "something")).toEqual(["error: something", "error: Internal error"]);
+  // The log has the vendor's words for it, and only the terminal says what to do.
+  const signedOut = await failing(RequestError.authRequired(), "Authentication required");
+  expect(signedOut.slice(0, 2)).toEqual(["error: Authentication required", "Claude login is required. Run this in your terminal, then retry:"]);
+});
 
 test("a permission question shows what the phone's card shows of it, and no control character of what it asks about", async () => {
   const lines: string[] = [];

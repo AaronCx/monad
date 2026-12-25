@@ -55,6 +55,29 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
+## A first evening with it, looked through before it happens
+
+Built 2026-12-25 on `fix/first-evening`, from `1e44ff86`. Seven agents that had not written any of it read and ran the whole as its owner would on the first evening: put a new build in place, publish the door, pair,
+sign in to an agent, start sessions, lose the connection, restart the computer, remove the phone. An eighth checked again what they said. Nothing they found stops a first build for a phone. What stood in the way
+of a person is mended on the computer's side here, and on the app's side in its own pull requests.
+
+- **After two broken connections a phone was refused its next stream** and showed no questions until the old ones timed out. Now the oldest stream of the same phone gives way (record 0014). No other phone's does.
+- **A session in its own copy failed without a reason where the folder had no commit.** It has a sentence, and `monad project add` says it before.
+- **Every change by Codex was called "Editing files" once it was over,** also a delete. It keeps the title of its question, and one that Codex did not finish after a yes says so. The sentence about a command that still
+  runs named a button that the app does not have.
+- **The top of the pairing code was out of sight** in a new Terminal window of 24 rows. The command says how many it needs.
+- **A model that Ollama does not have** is named with the command that fetches it, and `monad run` says once and not twice that a turn failed.
+- The README says what a session's own copy holds and how its work comes back, what to run after a restart, and why monadd is stopped before a new build takes its place.
+
+An agent that had not written these mends read them and found nine things, two of them serious and new with them: to find out whether a folder has a commit, monad asked git in a way that could start a program named
+by that folder's own config, and without a limit where git waits for a file. The whole test suite was red by the second one too. All nine are mended, each with a test but for a sentence in a record.
+
+A test of these mends waited for good, and that was no fault of the test: in Bun 1.3.14 a signal of `AbortSignal.timeout` never fires once its last listener has gone, as between two programs that get the same one.
+monad had one limit like that, the thirty seconds after a sign-in to opencode, which never ended anything. Every other limit was looked at: they go through `AbortSignal.any` or only to requests, and both work.
+
+Not looked at by anyone, because it needs the real phone: the keys in the Secure Enclave, the camera, Face ID on the pages of a pairing, a connection that breaks on the way through a real `tailscale serve`, the
+signed build and its update over itself, folding a real iPhone Duo, the battery, and real accounts with the agents.
+
 ## The app with a real monadd and every agent
 
 Built 2026-12-25 on `app/computer-in-the-loop`, from `cb3d8245`. Until then the app had only met computers of its own demo, and monadd only the phone of its tests. Now the app in an iPhone Duo simulator

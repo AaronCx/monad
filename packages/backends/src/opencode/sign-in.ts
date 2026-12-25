@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { timeLimit } from "@aaroncx/checks";
 import { z } from "zod";
 import { type AskOptions, askOpencode, modelsOf } from "./ask.ts";
 import { OPENCODE_PROVIDERS, opencodeHome } from "./home.ts";
@@ -87,7 +88,7 @@ const withSignal = ({ wayOut: _, ...options }: OpencodeSignInOptions): AskOption
 /** Runs one of opencode's own commands about sign-ins, and gives its answer. What a terminal tells its programs, as at Ctrl-C, is not for it. */
 async function auth({ command: [program = ""], startIn, env }: OpencodeStart, words: string[], signal: AbortSignal): Promise<string> {
   // `--standalone`: without it opencode leaves a service of its own running.
-  const run = Bun.spawn([program, "--standalone", "auth", ...words], { cwd: startIn, env, stdin: "ignore", stdout: "pipe", stderr: "ignore", signal, detached: true });
+  const run = Bun.spawn([program, "--standalone", "auth", ...words], { cwd: startIn, env, stdin: "ignore", stdout: "pipe", stderr: "ignore", signal, killSignal: "SIGKILL", detached: true });
   const said = await new Response(run.stdout).text();
   if ((await run.exited) !== 0) {
     throw new Error(`opencode did not do this: auth ${words[0]}`);
@@ -179,7 +180,7 @@ export async function settleSignIn(name: string, { ids }: OpencodeSignedIn, opti
   const isNew = (each: Kept) => each.provider === provider && !ids.includes(each.id);
   const older = (kept: Kept[]) => (kept.some(isNew) ? kept.filter((each) => each.provider === provider && !isNew(each)) : []);
   // In a time of its own: also where somebody stopped the sign-in.
-  return (await takeAway(older, { ...withSignal(options), signal: AbortSignal.timeout(AFTER_MS) })).kept.some(isNew);
+  return (await takeAway(older, { ...withSignal(options), signal: timeLimit(AFTER_MS) })).kept.some(isNew);
 }
 
 /**

@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { NONCE_HEADER, PROOF_ERRORS, type ProofErrorCode, QUESTION_NONCE_TTL_MS, QUESTION_NONCES_PER_DEVICE, SIGNATURE_HEADER } from "@aaroncx/protocol";
-import { DeviceConnections } from "../src/app/connections.ts";
+import { DeviceConnections, type EndReason } from "../src/app/connections.ts";
 import { screenAppRequest } from "../src/app/guard.ts";
-import { endWhenTaken, errorBody, PIECE_BYTES } from "../src/app/http.ts";
+import { endWhenTaken, errorBody, LAST_READ_MS, PIECE_BYTES } from "../src/app/http.ts";
 import { DeviceLimiter, FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { Reply } from "../src/app/reply.ts";
@@ -17,6 +17,7 @@ import { type AppRoute, matchRoute, readQuery } from "../src/app/routes.ts";
 import { signedRequestRefusal } from "../src/app/signature.ts";
 import { openLogStream } from "../src/app/log-stream.ts";
 import { EventStream } from "../src/app/stream.ts";
+import { waitFor } from "./helpers.ts";
 import { appTestMode, isDefaultStateDir } from "../src/app/test-mode.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
 
@@ -516,6 +517,7 @@ function eventStream(
   const req = { socket } as unknown as IncomingMessage;
   let tracked = 0;
   let signs = 0;
+  let endAs: (why: EndReason) => void = () => {};
   const stream = new EventStream(req, res as unknown as ServerResponse, {
     keepaliveMs: options.keepaliveMs ?? 60_000,
     stillPaired: options.stillPaired ?? (() => true),
@@ -523,8 +525,9 @@ function eventStream(
       signs += 1;
       options.onSign?.(signs, res);
     },
-    track: () => {
+    track: (end) => {
       tracked += 1;
+      endAs = end;
       return () => {
         tracked -= 1;
       };
@@ -532,10 +535,34 @@ function eventStream(
     waitingLimit: options.limit ?? 1000,
     highWater: options.highWater ?? 100,
   });
-  return { res, stream, tracked: () => tracked, signs: () => signs };
+  return { res, stream, tracked: () => tracked, signs: () => signs, endAs: (why: EndReason) => endAs(why) };
 }
 
 describe("an event stream's back-pressure", () => {
+  test("one whose place a newer stream has: a phone that takes nothing of the rest is cut off after five seconds, and one that reads is not", async () => {
+    const replaced = eventStream();
+    const reading = eventStream();
+    const revoked = eventStream();
+    for (const [each, why] of [[replaced, "replaced"], [reading, "replaced"], [revoked, "revoked"]] as const) {
+      each.stream.send("x".repeat(90));
+      each.endAs(why);
+      expect([each.tracked(), each.res.destroyed]).toEqual([0, false]);
+    }
+    const from = performance.now();
+    const slowly = setInterval(() => reading.res.take(1), 1_000);
+    try {
+      await waitFor(() => replaced.res.destroyed, "the end of the connection", 20_000);
+    } finally {
+      clearInterval(slowly);
+    }
+    expect(performance.now() - from).toBeGreaterThan(LAST_READ_MS - 100);
+    // Of a revoked one DeviceConnections closes the connection.
+    expect([reading.res.destroyed, revoked.res.destroyed]).toEqual([false, false]);
+    reading.res.take(90);
+    revoked.res.take(90);
+    expect([reading.res.writableEnded, revoked.res.writableEnded]).toEqual([true, true]);
+  }, 30_000);
+
   test("hands a frame to the connection while it has room, and the rest when the phone takes it", () => {
     const { res, stream } = eventStream();
     for (let index = 0; index < 5; index += 1) {

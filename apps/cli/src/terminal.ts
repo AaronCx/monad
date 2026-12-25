@@ -15,6 +15,8 @@ export interface Terminal {
   readonly interactive: boolean;
   /** Columns of the window, when known. */
   columns(): number | undefined;
+  /** Its rows, when known. */
+  rows(): number | undefined;
   write(text: string): void;
   /** One line the person typed; undefined after Ctrl-C, at the end of input, or once `signal` aborts. */
   ask(question: string, signal?: AbortSignal): Promise<string | undefined>;
@@ -41,6 +43,7 @@ export function processTerminal(): Terminal {
   return {
     interactive,
     columns: () => (process.stdout.isTTY ? process.stdout.columns : undefined),
+    rows: () => (process.stdout.isTTY ? process.stdout.rows : undefined),
     write: (text) => {
       process.stdout.write(text);
     },

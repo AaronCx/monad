@@ -26,6 +26,8 @@ interface Call {
   diffs: Diff[];
   /** The line that got a yes. */
   allowed?: string;
+  /** What the question said of a change that got one. Codex calls every change "Editing files", also when it is over. */
+  change?: string;
   sessionId: string;
   printed: Printed;
 }
@@ -296,9 +298,10 @@ export class CodexCalls {
     this.calls.delete(update.toolCallId);
     const { end } = printed;
     const text = (end.before ?? "") + end.after;
-    const content: ToolCallContent[] = [...(update.content ?? []), ...(end.pieces > 0 || text === "" ? [] : [{ type: "content" as const, content: { type: "text" as const, text } }])];
+    const said = text === "" && call.change !== undefined && update.status === "failed" ? "Codex did not finish this change." : text;
+    const content: ToolCallContent[] = [...(update.content ?? []), ...(end.pieces > 0 || said === "" ? [] : [{ type: "content" as const, content: { type: "text" as const, text: said } }])];
     const meta = end.pieces > 0 ? { ..._meta, [PRINTED_META_KEY]: end } : _meta;
-    return { ...params, update: { title: call.title, ...update, ...(update._meta || end.pieces > 0 ? { _meta: meta } : {}), ...(content.length === 0 ? {} : { content }) } };
+    return { ...params, update: { title: call.change ?? call.title, ...update, ...(update._meta || end.pieces > 0 ? { _meta: meta } : {}), ...(content.length === 0 ? {} : { content }) } };
   }
 
   /** The question with what its call said, and what a no does. */
@@ -322,8 +325,15 @@ export class CodexCalls {
     if (isChange(params)) {
       this.refusedChange ||= chosen !== undefined && !isYes;
       // Of a call that is over nothing is left to say, and Codex does nothing with the answer.
-      const now = isYes && this.calls.has(toolCall.toolCallId) ? this.question(params) : asked;
-      return isDeepStrictEqual(now, asked) ? undefined : now;
+      const call = this.calls.get(toolCall.toolCallId);
+      const now = isYes && call ? this.question(params) : asked;
+      if (!isDeepStrictEqual(now, asked)) {
+        return now;
+      }
+      if (call) {
+        call.change = isYes ? (asked.toolCall.title ?? call.title) : undefined;
+      }
+      return undefined;
     }
     if (isYes) {
       this.started.add(toolCall.toolCallId);

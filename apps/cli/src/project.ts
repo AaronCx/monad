@@ -1,5 +1,5 @@
 import { isAbsolute, sep } from "node:path";
-import { isClosedName } from "@aaroncx/engine";
+import { isClosedName, lacksCommit } from "@aaroncx/engine";
 import {
   AddProjectRequestSchema,
   AddProjectResponseSchema,
@@ -196,6 +196,9 @@ export async function runProject(argv: string[], control: ProjectControl, termin
           ? `Named ${named}. Paired phones see the names of the folders in it, and can start a session in any of them with a fingerprint. ${AREA_LIMITS}\n`
           : `Registered ${named}. Paired phones can start sessions there now, also in a copy and in fix mode. monad takes it for your own code.\n`,
       );
+      if (!options.area && (await lacksCommit(added.path))) {
+        terminal.write("Its branch has no commit yet, and a copy begins with the last one. So make one first, or switch off the copy when you start a session.\n");
+      }
       return 0;
     }
     case "list": {

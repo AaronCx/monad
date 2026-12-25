@@ -289,7 +289,7 @@ describe("a stop", () => {
 
   test("also ends one that Codex left running, and so does the end of the session: the log says that one runs, once", async () => {
     const said =
-      "notice: A command that Codex started still runs. It ends when you stop Codex's next answer or close this session in the app. Leaving the terminal does not end it.";
+      "notice: A command that Codex started still runs. It ends when you stop Codex's next answer, after 30 minutes without a message, or with monad daemon stop on the computer. Leaving the terminal does not end it.";
     const ways: Array<[marks: string, told: string[], end: (id: string) => Promise<unknown>]> = [
       ["left-1", [], (id) => monad.manager.cancel(id)],
       ["left-2", [], (id) => monad.manager.close(id)],

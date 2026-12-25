@@ -45,7 +45,7 @@ const ANSWER_FAILED = "Codex could not finish this answer. What it says about it
 /** The adapter's code for a limit of the account. Its message is Codex's, for a person. */
 const LIMIT_REACHED = -32003;
 const FAILED = "Codex could not finish this answer. The reason is in monadd's log on the computer.";
-const RUNS_ON = "A command that Codex started still runs. It ends when you stop Codex's next answer or close this session in the app. Leaving the terminal does not end it.";
+const RUNS_ON = "A command that Codex started still runs. It ends when you stop Codex's next answer, after 30 minutes without a message, or with monad daemon stop on the computer. Leaving the terminal does not end it.";
 const NOT_ASKED = "monad refused a change of Codex's by itself, without asking you: it names one file twice, or could, and then a text can get lost. Codex was told that you refused.";
 const NO_TO_A_CHANGE = "A no to a change ends Codex's answer.";
 /** Beside that, where nothing goes out by itself. */
@@ -86,13 +86,15 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
     const signal = AbortSignal.any([stop, late.signal]);
     let start: CodexStart | undefined;
     let acp: AcpClientBackend | undefined;
+    /** What a start that takes too long still waits for. For monadd's log. */
+    let waitsFor = "git and the start files of the shells";
     /** Why this start ends, as the engine keeps the message for it. The log says the sentence without a stop at its end. */
     const failed = (error: unknown): unknown => {
       if (stop.aborted || error instanceof SessionOptionError || error instanceof BackendSetupError) {
         return error;
       }
       if (late.signal.aborted) {
-        return new BackendSetupError(`Codex did not start within ${startLimitMs / 1000} seconds`, TOO_LATE);
+        return new BackendSetupError(`Codex did not start within ${startLimitMs / 1000} seconds. It still waited for ${waitsFor}`, TOO_LATE);
       }
       const ended = start?.ended() ?? (error instanceof GateError ? error.message : undefined);
       if (ended !== undefined) {
@@ -107,6 +109,7 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
     };
     try {
       start = await prepareCodexStart({ ...rest, cwd: record.cwd, env, trust: record.trust, signal });
+      waitsFor = "the adapter";
       // The gate takes no other name for the folder.
       const folder = realpathSync.native(record.cwd);
       const calls = new CodexCalls(folder, hooks.onUpdate);
@@ -142,12 +145,14 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
         sessionMeta: {},
         signal,
       });
+      waitsFor = record.agentSessionId === undefined ? "a new conversation" : "the conversation that it had";
       const session = await converse(acp, record.agentSessionId, start, hooks);
       start.confirm(session);
       acp.noteOffer();
       for (const [model, its] of effortsHere(env)) {
         efforts.set(model, its);
       }
+      waitsFor = "the model";
       await acp.applyOptions({ model: record.model, effort: record.effort });
       return new CodexBackend(acp, start, calls, hooks, forAnyone);
     } catch (error) {

@@ -79,7 +79,7 @@ export const APP_ERROR_CODES = [
   "pairing_used",
   "software_key_refused",
   "signature_invalid",
-  "too_many_streams",
+  "too_many_streams", // Not said any more since 2026-12-25: a new stream ends the oldest. Older monadds do.
   // Milestone 3b, writing.
   "signature_required",
   "not_writable",

@@ -443,12 +443,35 @@ export function chatFolder(sessionId: string, env: Record<string, string | undef
   return join(worktreesRoot(env), "chat", sessionId);
 }
 
+/** Why a session has no copy of its own: its folder's branch has no commit with which one could begin. */
+export class NoCommitError extends Error {}
+
+/** How a git ended by itself. Undefined where it was killed, or did not start. */
+const exitCode = (error: unknown): number | undefined => {
+  const { code } = ((error as Error).cause ?? {}) as { code?: unknown };
+  return typeof code === "number" ? code : undefined;
+};
+
+/**
+ * Whether the branch that a registered folder is on has no commit yet. False where git does not say. The commit itself is
+ * not looked at: a repository can say that it has its objects elsewhere, and name the program that gets them.
+ */
+export async function lacksCommit(repoRoot: string, signal?: AbortSignal): Promise<boolean> {
+  try {
+    await git(["rev-parse", "--verify", "--quiet", "HEAD"], repoRoot, false, { timeout: BOOKKEEPING_LIMIT_MS, signal });
+    return false;
+  } catch (error) {
+    return exitCode(error) === 1; // 128 for what is no repository, or one that git cannot read.
+  }
+}
+
 /**
  * A session's own copy of a registered folder (decision record 0014): a new git worktree on a new branch
  * `monad/<short name>-<id>` at the folder's current HEAD, at $MONAD_HOME/worktrees/<repoKey>/<sessionId>, made
  * with monad's own git (no hook, no fsmonitor, no filter or driver of the repository or the user runs: the files
  * are checked out as git stores them) and with no install. Nothing is fetched for it, so it fails where the
  * repository misses a file of that commit. Each git has a limit (LocalGit), and `signal` ends the one that runs.
+ * Rejects with NoCommitError where there is none yet.
  *
  * The files are written by a git of their own, not by `git worktree add`: that one starts another git for them, which
  * a kill would leave behind, and with none to write it has no reason to take long.
@@ -475,6 +498,8 @@ export async function createOwnCopy(input: {
     // Where the first git was ended before it made anything, the next one would only wait for the same file.
     if (existsSync(path)) {
       await discardOwnCopy({ repoRoot, path, branch });
+    } else if (exitCode(error) !== undefined && (await lacksCommit(repoRoot, signal))) {
+      throw new NoCommitError("the folder's branch has no commit yet", { cause: error });
     }
     throw error;
   }

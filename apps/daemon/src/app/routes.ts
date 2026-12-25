@@ -89,8 +89,6 @@ export interface AppServices {
   recheckPermissions(): number;
   /** Has a session ask a person again, and takes back every open number first (AppDoor.askAgain). */
   askAgain(device: DeviceRecord, sessionId: string): void;
-  /** How many streams of a kind a device holds now. */
-  streamCount(deviceId: string, kind: StreamKind): number;
   openMachineStream(reply: Reply, device: DeviceRecord, machineId: string): void;
   openLogStream(reply: Reply, device: DeviceRecord, sessionId: string, after: number): void;
   removeSelf(device: DeviceRecord, reply: Reply): void;
@@ -357,10 +355,6 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: "/app/v1/stream",
     auth: "device",
     handle(ctx) {
-      if (ctx.services.streamCount(device(ctx).id, "machine") >= STREAM_CAPS.machine) {
-        ctx.reply.refuse("too_many_streams");
-        return;
-      }
       ctx.services.openMachineStream(ctx.reply, device(ctx), ctx.machineId);
     },
   },
@@ -441,10 +435,6 @@ export const APP_ROUTES: readonly AppRoute[] = [
       }
       if (ctx.services.sessions.summary(id) === undefined) {
         ctx.reply.refuse("not_found");
-        return;
-      }
-      if (ctx.services.streamCount(device(ctx).id, "log") >= STREAM_CAPS.log) {
-        ctx.reply.refuse("too_many_streams");
         return;
       }
       ctx.services.openLogStream(ctx.reply, device(ctx), id, query.after ?? 0);
