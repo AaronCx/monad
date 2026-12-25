@@ -6,6 +6,8 @@ import SwiftUI
 /// A new session with opencode, whose models say who gets the chat: the sheet, the page with all of them, and the one that is read before a start.
 @MainActor
 enum OpencodePicture: String, CaseIterable {
+    /// The plan of the person lacks the chosen one, which only the start found out. The list is without it since.
+    case refused = "86-opencode-refused"
     /// After a tap on it. None of its models is marked.
     case picked = "90-opencode-picked"
     /// The person took one, and its sentence stands above the place.
@@ -65,11 +67,16 @@ enum OpencodePicture: String, CaseIterable {
             new.trail = [.models]
             new.modelSearch = self == .search ? "opus copilot" : self == .noHit ? "opus sol" : ""
         case .chosen, .chosenNext, .page, .changed, .changedPage: new.model = new.models.first { $0.name == "Qwen4 Max (OpenRouter)" }
+        case .refused: new.model = new.models.first { $0.name == "Claude Opus 5.6 (GitHub Copilot)" }
+        }
+        if self == .refused, let line = new.modelLine {
+            read(line, on: new)
+            await studio.set(refusedModels: ["github-copilot/claude-opus-5.6"])
+            _ = await new.start()
+            await demo.app.machines.first?.refresh()
         }
         if self == .chosenNext, let line = new.modelLine {
-            var whole = Reading()
-            whole.saw(from: 0, to: 1, of: 1)
-            new.saw(whole, ofLine: line)
+            read(line, on: new)
             await studio.set(startFails: Self.refusal)
             _ = await new.start()
         }
@@ -92,8 +99,16 @@ enum OpencodePicture: String, CaseIterable {
         }
     }
 
+    /// No screen is there yet, so nothing else says that all of it was seen.
+    private func read(_ line: String, on new: NewSessionModel) {
+        var whole = Reading()
+        whole.saw(from: 0, to: 1, of: 1)
+        new.saw(whole, ofLine: line)
+    }
+
     private func isReached(_ new: NewSessionModel) -> Bool {
         switch self {
+        case .refused: new.problem?.hasPrefix("GitHub Copilot does not offer your account") == true && new.modelNotice == nil && !new.canStart
         case .picked, .models: new.isModelMissing && new.allModels != nil && new.hints.count == 1 && !new.canStart
         case .search: new.groupsOnPage.count == 1 && new.isModelMissing
         case .noHit: new.noHit != nil
