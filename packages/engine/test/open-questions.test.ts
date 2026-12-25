@@ -502,6 +502,28 @@ describe("the words that go with a denial", () => {
     expect([prompts, manager.queue(id).held]).toEqual([["clean up"], true]);
   });
 
+  // What may go out is judged again as it goes: a message before them can hold them up, or be taken back and hold up nothing.
+  test.each([
+    { older: "start", theirs: "start", sent: ["older"] },
+    { older: "hold", theirs: "start", sent: [] },
+    { older: "withdraw", theirs: "start", sent: ["do not"] },
+    { older: "withdraw", theirs: "hold", sent: [] },
+    { older: "withdraw", theirs: "withdraw", sent: [] },
+  ] as const)("are said to follow where something goes out by itself, and only there: %j", async ({ older, theirs, sent }) => {
+    const { manager, id, question, turns, prompts, follows } = await setup();
+    manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-1" });
+    await Bun.sleep(1);
+    manager.submit(id, { promptId: "older", text: "older", deviceId: "device-2" });
+    void question(ask("rm"));
+    manager.answerQuestion(manager.questions()[0]?.key as string, "no", PHONE);
+    manager.submit(id, { ...words, text: "do not", withDenial: true });
+    manager.gateQueue((_record, { promptId }) => (promptId === "older" ? older : theirs));
+    expect(follows()).toBe(sent.length > 0);
+    turns[0]?.("cancelled");
+    await Bun.sleep(1);
+    expect(prompts).toEqual(["clean up", ...sent]);
+  });
+
   test("go on after another denial in the same turn, without words: they are still what the person wants instead", async () => {
     const { manager, id, question, turns, prompts } = await setup();
     manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-1" });

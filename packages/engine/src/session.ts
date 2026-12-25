@@ -2600,8 +2600,12 @@ export class SessionManager {
 
   /** Whether finishTurn will go on with them (BackendHooks.wordsFollow), as things stand. */
   private wordsFollow(session: LiveSession): boolean {
-    const [head] = this.store.writing.queue(session.id);
-    return this.wordsThatWait(session) !== undefined && !session.cancelled && !this.store.writing.held(session.id) && head !== undefined && this.keepsBack(session, head) === undefined;
+    if (this.wordsThatWait(session) === undefined || this.store.writing.held(session.id)) {
+      return false; // A cancel holds them too.
+    }
+    // startNext takes back what is over, and goes on behind it.
+    const next = this.store.writing.queue(session.id).find((message) => this.keepsBack(session, message)?.why !== "over");
+    return next !== undefined && this.keepsBack(session, next) === undefined;
   }
 
   /**
