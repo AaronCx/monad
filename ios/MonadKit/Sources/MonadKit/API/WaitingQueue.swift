@@ -27,6 +27,8 @@ public struct WaitingQueue: Equatable, Sendable {
         public let deviceId: String?
         /// A person wrote it as the note of a denial, and that is what they signed. Never true from a computer without details-v1.
         public let withDenial: Bool
+        /// What it was signed for. Nil where the computer does not say it, which is not that a person is asked.
+        public let permissions: SessionSummary.Permissions?
     }
 
     public let held: Bool
@@ -63,7 +65,10 @@ public struct WaitingQueue: Equatable, Sendable {
             // The person's own words, as an iPhone types them: with curly quotes and long dashes.
             let escaped = Exact.shown(String(scalars.prefix(200)))
             let preview = scalars.count > 200 ? "\(escaped) [truncated]" : escaped
-            prompts.append(Message(id: id, preview: preview, signatureRecorded: signatureRecorded, deviceId: device.string, withDenial: row["withDenial"] == true))
+            prompts.append(
+                Message(
+                    id: id, preview: preview, signatureRecorded: signatureRecorded, deviceId: device.string, withDenial: row["withDenial"] == true,
+                    permissions: row["permissions"]?.string.map(SessionSummary.Permissions.init)))
         }
         return Self(held: held, heldFor: held ? HeldFor(wire["heldFor"]) : nil, prompts: prompts)
     }

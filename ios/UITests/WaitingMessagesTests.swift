@@ -1,6 +1,6 @@
 import XCTest
 
-/// Reads the prepared queues of the demo, and one with a message that is sent here. None is signed or taken back.
+/// Reads the prepared queues of the demo, and one with a message that is sent here. None is signed.
 @MainActor
 final class WaitingMessagesTests: XCTestCase {
     private let app = XCUIApplication()
@@ -47,7 +47,7 @@ final class WaitingMessagesTests: XCTestCase {
         start(title)
         openTheList(editingName: editingName)
         XCTAssert(list.staticTexts["On hold"].waitForExistence(timeout: 10))
-        XCTAssertFalse(list.buttons["Take back"].exists)
+        XCTAssert(list.buttons["Take back"].exists)
         XCTAssertFalse(list.buttons["Send"].exists)
     }
 
@@ -91,6 +91,27 @@ final class WaitingMessagesTests: XCTestCase {
         app.buttons["Close"].firstMatch.tap()
         XCTAssert(app.navigationBars["Waiting messages"].waitForNonExistence(timeout: 10))
         XCTAssert(notice.exists)
+    }
+
+    /// It never was among the messages of this phone, and its text is in the field afterwards.
+    func testOneIsTakenBackInTheList() {
+        start("Waiting in fix mode")
+        let notice = app.buttons["chat.waiting"].firstMatch
+        XCTAssert(notice.waitForExistence(timeout: 10))
+        XCTAssert(notice.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        notice.tap()
+        check(0, "Draft the outline", "No signature recorded")
+        let button = app.buttons["waiting.takeback.0"].firstMatch
+        for _ in 0..<4 where !button.isHittable { list.swipeUp(velocity: .slow) }
+        XCTAssert(button.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        button.tap()
+        let second = list.staticTexts["waiting.preview.1"].firstMatch
+        XCTAssert(second.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(list.staticTexts["waiting.preview.0"].firstMatch.label, "Review the draft")
+        app.buttons["Close"].firstMatch.tap()
+        let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+        XCTAssert(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "Draft the outline")
     }
 
     func testFirstInFixModeAndRefreshAfterBackground() {
