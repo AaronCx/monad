@@ -352,6 +352,8 @@ struct DemoScreen: View {
                 if isReady { Color.clear.frame(width: 1, height: 1).accessibilityElement().accessibilityIdentifier("demo.ready").allowsHitTesting(false) }
             }
             .task {
+                // Behind Claude Code, as monadd names them.
+                await demo.studio.add(backend: Offered.codex(), at: 1)
                 await demo.start()
                 switch UserDefaults.standard.string(forKey: "asks") {
                 case "long": await demo.askLong()
