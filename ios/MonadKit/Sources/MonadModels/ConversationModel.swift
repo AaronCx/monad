@@ -218,7 +218,11 @@ public final class ConversationModel: Identifiable {
     /// What the news had said when the computer was asked for these.
     @ObservationIgnored private var newsBeforeOptions: SessionSummary?
     public private(set) var problem: String? {
-        didSet { if problem != nil, problem != oldValue { isNew(.problem) } }
+        didSet {
+            // Whatever is said there now is of something else, or nothing is. Whoever says it of a Stop notes that after it.
+            unstopped = nil
+            if problem != nil, problem != oldValue { isNew(.problem) }
+        }
     }
     /// What is written and not sent. It survives the end of the app.
     public var draft = "" {
@@ -305,12 +309,26 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var turn: Int64?
     /// The taps on Stop that have not failed, each with the last message in the log then, or the newest row when nobody could say which one it is.
     @ObservationIgnored private var stops: [UUID: Int64] = [:]
+    /// A Stop that came to nothing, as far as this phone knows. `problem` says so until what it was to end is over.
+    private struct Unstopped {
+        /// As in `stops`.
+        let turn: Int64
+        /// What this phone had sent by then was on the screen too, and gets its number only with its row.
+        let sent: [String]
+        /// No answer came, or a no. Why is over with the next connection.
+        let hasFailed: Bool
+    }
+    @ObservationIgnored private var unstopped: Unstopped?
     /// Messages that the computer is asked to give back.
     public private(set) var withdrawing: Set<String> = []
     /// The computer is asked about a message that the agent did not get, before that goes out once more.
     public private(set) var isSendingAnew = false
     @ObservationIgnored private var isEnded = false
     @ObservationIgnored private var isLoadingOlder = false
+    /// Older rows were asked for and did not come, and nobody has asked again since.
+    @ObservationIgnored private var missesOlder = false
+    /// Goes up when those can be there by now. The screen asks again then, if they are still wanted: at the top nothing is left to scroll that would.
+    public private(set) var olderRetries = 0
     /// How many screens show it. When the phone is folded or unfolded, the new one is there before the old one goes.
     private var screens = 0
     /// How many of these have gone already. `close` counts them out a moment later.
@@ -709,6 +727,7 @@ public final class ConversationModel: Identifiable {
     private static let started = "This message has started already, so it cannot be taken back."
     private static let startedAlready = "This message has started already, so it was not sent again."
     private static let anotherCame = "Another message came after this one, so it was not sent."
+    private static let stopFailed = "Stop may not have worked. Tap it again if the agent goes on."
     /// A message cannot go out before it is known whether it has to be signed.
     public var canSend: Bool {
         !isEnded && machine.reach != .unpaired && summary?.writable == true && cannotWrite == nil && !(isSigned && machine.isKeyGone)
@@ -766,7 +785,14 @@ public final class ConversationModel: Identifiable {
             isCatchingUp = false
             link = .live
             connections += 1
-            problem = nil
+            askForOlderAgain()
+            // The agent goes on after a Stop that did not get through, and nothing sends that again. Only why it did not is over by now.
+            if let stop = unstopped {
+                if stop.hasFailed { problem = Self.stopFailed }
+                unstopped = stop
+            } else {
+                problem = nil
+            }
             Task { await machine.find(session) }
             Task {
                 await askForTaken()
@@ -831,7 +857,8 @@ public final class ConversationModel: Identifiable {
     /// for someone who is at the end only as many come as a screen may need to be full.
     public func loadOlder(isAtTheEnd: Bool = false) async {
         guard let first = window.rows.first?.position, !isAtStart, !isLoadingOlder, !isAtTheEnd || window.rows.count < 40 else { return }
-        isLoadingOlder = true
+        (isLoadingOlder, missesOlder) = (true, false)
+        let connection = connections
         defer { isLoadingOlder = false }
         do {
             // Leave room for the visible rows and the scroll anchor when prepending a full page.
@@ -869,9 +896,19 @@ public final class ConversationModel: Identifiable {
             if Task.isCancelled, wasAtEnd { await jumpToEnd() }
             show()
         } catch let failure as MachineFailure {
+            missesOlder = true
             // A request that this phone ended says nothing about the computer.
-            if !Task.isCancelled { problem = machine.words(for: failure) }
+            if Task.isCancelled { return }
+            // It was asked for on the line of before, and there is a new one by now.
+            if connections != connection { return askForOlderAgain() }
+            // These are asked for again by themselves, and a Stop is not, so what is said of that stays.
+            if unstopped == nil { problem = machine.words(for: failure) }
         } catch {}
+    }
+
+    private func askForOlderAgain() {
+        guard missesOlder else { return }
+        (missesOlder, olderRetries) = (false, olderRetries + 1)
     }
 
     /// Back to the newest rows, after a look at old ones.
@@ -1544,6 +1581,7 @@ public final class ConversationModel: Identifiable {
         // The last word on a message counts: that it started, or that it is back.
         let said = Set(rows.filter { $0.wentBack != true && isNewest($0) }.compactMap(\.promptId))
         if problem == Self.started, outbox.contains(where: { said.contains($0.id) }) { problem = nil }
+        forgetStop()
         // The row of one that the computer gave back is late, and its text is here alone.
         drop(said.subtracting(outbox.filter(\.isOnlyHere).map(\.id)))
         // Its answer can be lost, and it takes most of a minute until the phone gives that up.
@@ -1632,13 +1670,23 @@ public final class ConversationModel: Identifiable {
             // What this phone sent is on the screen too, and only its number was not here yet.
             if let id = MessageLog.id(of: other), sent.contains(id) { return await stopTurn() }
             problem = "\(machine.name) works on another message by now. If you want to stop that too, look at it and stop it again."
+            unstopped = Unstopped(turn: other.seq, sent: [], hasFailed: false)
         } catch {
             problem = machine.words(for: error)
+            if isWorking { unstopped = Unstopped(turn: stops[stop] ?? newest, sent: sent, hasFailed: true) }
             Task { await readAnew(after: error) }
         }
         // It stopped nothing, or nobody knows whether it did. So a queue that is on hold later can be news to the person, also for what they
         // sent meanwhile.
         stops[stop] = nil
+    }
+
+    /// That a Stop came to nothing is said for as long as what it was to end goes on: until nothing works there, or another turn has begun. Called
+    /// with everything that is heard of the session.
+    func forgetStop() {
+        guard let unstopped else { return }
+        let last = unstopped.sent.compactMap { messages[$0] }.max() ?? 0
+        if !isWorking || turn ?? 0 > max(unstopped.turn, last) { problem = nil }
     }
 
     // MARK: What it runs on

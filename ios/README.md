@@ -101,6 +101,7 @@ Archiving only takes a session off the list. Its agent goes on, an open question
 answer, and what you typed and did not send stays on the phone. The search finds the session again.
 
 Check the conversation before retrying an uncertain send.
+Older messages that did not load while the computer was away are asked for again when it is back.
 The demo includes permission cards, changes, usage, plan limits and in-session model controls.
 The host has the routes for permission questions and for the model of a session. In a test the app's code
 answered some questions of a real `monadd`, with a stand-in for the agent; no iPhone has yet. The routes for
@@ -266,6 +267,9 @@ it can be on the computer already. One that still needs your confirmation, or wa
 taken back, is not out. When the turn was stopped elsewhere, or failed, the phone keeps back a message
 whose turn comes, if it knows by then that the messages on the computer are on hold. After a stop it also
 asks for nothing more that was taken back, because that can let them go on too.
+
+When a **Stop** did not get through, the conversation says so until that turn is over, or until you tap **Stop**
+again or send something, also when the connection is back. The phone does not send the stop again by itself.
 
 The words that go with a no do not wait in this line. They go out with the no, ahead of messages that still
 wait on the phone, because a no must never wait behind a message.

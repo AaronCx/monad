@@ -674,6 +674,7 @@ public final class MachineModel: Identifiable {
         var all = sessions.filter { $0.id != summary.id }
         if !summary.archived { all.append(summary) }
         sessions = sorted(all)
+        conversations[summary.id]?.model?.forgetStop()
     }
 
     /// News can have come after a reply was written. So only what was asked for is taken from it, unless it is newer. It is saved
@@ -936,7 +937,10 @@ public final class MachineModel: Identifiable {
             // Two can be under way, and the earlier answer can come last.
             guard found.lastSeq >= summary(of: session)?.lastSeq ?? 0 else { return found }
             others[session] = found
-            guard isListed else { return found }
+            guard isListed else {
+                conversations[session]?.model?.forgetStop()
+                return found
+            }
             put(found, asked: asked)
             try? await store.save([found])
             return found

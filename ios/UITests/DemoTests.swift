@@ -866,6 +866,23 @@ final class DemoTests: XCTestCase {
         }
     }
 
+    /// The phone has the newer half, and the rest does not come while the line is away. At the top nothing is left to scroll, so only the app can ask again.
+    func testWhatIsOlderComesOnceTheLineIsBack() {
+        app.launchArguments = ["-gallery", "72-long-chat-loses-the-line"]
+        app.launch()
+        let cut = app.buttons["Cut the line"].firstMatch, why = text("Studio cannot be reached."), first = text("Question 31"), older = text("Question 30")
+        XCTAssert(cut.waitForExistence(timeout: 60) && text("Answer 60.").waitForExistence(timeout: 10))
+        cut.tap()
+        XCTAssert(text("Not connected. This phone keeps trying.").waitForExistence(timeout: 30))
+        for _ in 0..<20 where !(first.exists && first.isHittable) { app.swipeDown(velocity: .fast) }
+        XCTAssert(why.waitForExistence(timeout: 10), "nobody asked for what is older")
+        XCTAssertFalse(older.exists)
+        cut.tap()
+        XCTAssert(why.waitForNonExistence(timeout: 30))
+        for _ in 0..<5 where !older.exists { app.swipeDown(velocity: .slow) }
+        XCTAssert(older.waitForExistence(timeout: 5), "what is older did not come")
+    }
+
     /// Near its beginning a conversation asks for what is older. Where nothing is, the page stays with the finger that brought it there.
     func testNothingPullsThePageNearItsBeginning() {
         app.launchArguments = ["-gallery", "84-command-says-more"]
