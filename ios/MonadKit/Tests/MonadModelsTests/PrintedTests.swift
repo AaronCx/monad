@@ -121,4 +121,64 @@ import Testing
         #expect(talk.opened.isEmpty && talk.shownWhole.isEmpty)
         await app.end()
     }
+
+    /// A command goes on when its answer has ended. What it prints so many turns later is a row of its own, and the person opens that.
+    private func anOpenedEnd(turns: Int) async throws -> (host: FakeMachine, app: AppModel, talk: ConversationModel, end: Int64) {
+        let host = FakeMachine(name: "Studio")
+        let session = await host.tell("a")
+        func update(_ fields: [String: JSONValue]) async {
+            await host.add(.update, ["update": .object(fields.merging(["toolCallId": "t"]) { $1 })], to: session)
+        }
+        func ask(_ text: String) async { await host.add(.prompt, ["prompt": [["type": "text", "text": .string(text)]]], to: session) }
+        await ask("go")
+        await update(["sessionUpdate": "tool_call", "title": "make", "kind": "execute", "status": "in_progress"])
+        await host.add(.turnEnded, ["stopReason": "end_turn"], to: session)
+        for turn in 1...turns {
+            await ask("ask \(turn)")
+            await host.add(.update, ["update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "answer"]]], to: session)
+            await host.add(.turnEnded, ["stopReason": "end_turn"], to: session)
+        }
+        await ask("now")
+        await update(["sessionUpdate": "tool_call_update", "_meta": ["terminal_output_delta": ["data": "1\n"]]])
+        let app = try await app(with: host)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("the step") { talk.link == .live && talk.items.contains { $0.row.call != nil } }
+        let end = try #require(talk.items.first { $0.row.call != nil })
+        #expect(end.row.call?.title == "" && !talk.isAtStart)
+        (talk.opened, talk.shownWhole) = ([end.id], [end.id])
+        return (host, app, talk, end.id)
+    }
+
+    /// The page with its beginning makes one row of both, with the number of the beginning. With many turns between the end is not on screen by then.
+    @Test(arguments: [120, 400]) func anOpenedStepStaysOpenWhenItsBeginningComes(turns: Int) async throws {
+        let (_, app, talk, end) = try await anOpenedEnd(turns: turns)
+        for _ in 0..<20 where !talk.isAtStart { await talk.loadOlder() }
+        let step = try #require(talk.items.first { $0.row.call != nil })
+        #expect(step.row.call?.title == "make" && step.id != end)
+        #expect(talk.opened == [step.id] && talk.shownWhole == [step.id])
+        await talk.close()
+        await app.end()
+    }
+
+    /// The person goes back to the end while that page is on its way. The row there would never change again.
+    @Test func theEndOfAStepIsNotLeftBehind() async throws {
+        let (host, app, talk, end) = try await anOpenedEnd(turns: 180)
+        while talk.isAtEnd { await talk.loadOlder() }
+        await host.hold("/events")
+        let load = Task { await talk.loadOlder() }
+        try await eventually("the page is on its way") { await host.isHolding }
+        await talk.jumpToEnd()
+        #expect(talk.items.contains { $0.id == end })
+        await host.letGo()
+        await load.value
+        // That page has the beginning.
+        #expect(talk.opened.count == 1 && !talk.opened.contains(end))
+        #expect(talk.isAtEnd && !talk.items.isEmpty && !talk.items.contains { $0.row.call != nil })
+        for _ in 0..<20 where !talk.isAtStart { await talk.loadOlder() }
+        let steps = talk.items.filter { $0.row.call != nil }
+        #expect(steps.map { $0.row.call?.title } == ["make"] && talk.opened == Set(steps.map(\.id)) && talk.shownWhole == talk.opened)
+        await talk.close()
+        await app.end()
+    }
 }
