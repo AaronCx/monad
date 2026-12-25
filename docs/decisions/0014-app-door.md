@@ -313,9 +313,9 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   of it for five seconds, its connection is dropped. From milestone 3a until
   2026-12-25 one more was refused with 429 `too_many_streams`, so that a flood of new streams could not push out the
   ones a phone reads. But only the phone's own key opens a stream, and no request counts twice, so nobody else can make
-  such a flood. One case is left: a GET that monadd refused because its time was ahead can be sent once more, within the
-  minute in which that time fits, by whoever kept its bytes. That ends one stream, which the phone opens again. The refusal
-  did harm instead. Through `tailscale serve` the connection is tailscaled's, and tailscaled takes the
+  such a flood. Two cases are left: a GET that monadd refused with `clock_differs` or `too_many_requests` can be sent once
+  more, while its time fits, by whoever kept its bytes. That ends one stream, which the phone opens again. The refusal did
+  harm instead. Through `tailscale serve` the connection is tailscaled's, and tailscaled takes the
   signs of life of a phone that is gone as it takes those of one that is there, into its own buffers. So a phone whose
   line broke twice without a goodbye had both places taken by streams that nobody read, got no third machine stream until
   tailscaled gave up on the old ones, and showed no question meanwhile, because it counted the computer as away. The app

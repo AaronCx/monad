@@ -140,12 +140,22 @@ export class Renderer {
     this.renderUpdate(params);
   }
 
-  /** What the log told of what went wrong since the last message went out. */
-  readonly told = new Set<string>();
+  /** What the log told of what went wrong since `newTurn`. */
+  private readonly told = new Set<string>();
+
+  /** A message goes out. What went wrong before it says nothing about it. */
+  newTurn(): void {
+    this.told.clear();
+  }
+
+  /** Whether the log told exactly this since then, with a full stop or without one. */
+  hasTold(message: string): boolean {
+    return this.told.has(message.replace(/\.$/, ""));
+  }
 
   /** Handles one incoming _monad.sh/error extension notification. */
   onError(params: MonadErrorNotification): void {
-    this.told.add(params.message);
+    this.told.add(params.message.replace(/\.$/, ""));
     if (this.buffer) {
       this.buffer.push({ type: "error", params });
       return;

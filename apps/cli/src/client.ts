@@ -327,7 +327,7 @@ export class InteractiveSession implements PermissionPrompter {
     if (!this.session || !this.sessionId) {
       throw new Error("sendPrompt before bind");
     }
-    this.renderer.told.clear();
+    this.renderer.newTurn();
     try {
       const response = await this.session.connection.agent.request(methods.agent.session.prompt, {
         sessionId: this.sessionId,
@@ -336,8 +336,8 @@ export class InteractiveSession implements PermissionPrompter {
       this.renderer.turnEnded(response.stopReason);
       return response.stopReason;
     } catch (error) {
-      // Mostly the log has told it already.
-      if (!(isRequestError(error) && this.renderer.told.has(reasonOf(error)))) {
+      // Mostly the log has told it already, but never how to sign in.
+      if (!isRequestError(error) || error.code === AUTH_REQUIRED_CODE || !this.renderer.hasTold(reasonOf(error))) {
         this.renderer.line(describePromptError(error));
       }
       return undefined;
