@@ -785,17 +785,18 @@ final class DemoTests: XCTestCase {
         }
     }
 
-    /// By a finger on the upper edge of a line, because the field to write in can lie over the lower one.
-    private func move(_ line: XCUIElement, by way: CGFloat) {
-        let there = line.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+    /// By a finger beside what is in the conversation. A line at its end goes behind the field to write in, where a finger moves nothing, and a
+    /// step has a page of its own.
+    private func move(by way: CGFloat) {
+        let there = app.scrollViews["conversation"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.4)).withOffset(CGVector(dx: 6, dy: 0))
         there.press(forDuration: 0.05, thenDragTo: there.withOffset(CGVector(dx: 0, dy: way)), withVelocity: .slow, thenHoldForDuration: 0.3)
     }
 
     private func goUpAndComeBack(on line: XCUIElement) {
         let newest = app.buttons["To the newest"].firstMatch
-        drag({ move(line, by: 60) }, until: { newest.exists })
+        drag({ move(by: 60) }, until: { newest.exists })
         XCTAssert(newest.exists, "the drag did not go up")
-        drag({ move(line, by: -90) }, until: { !newest.exists })
+        drag({ move(by: -90) }, until: { !newest.exists })
         XCTAssertFalse(newest.exists, "the drag did not come back to the end")
         line.standsStill()
     }
@@ -807,12 +808,13 @@ final class DemoTests: XCTestCase {
         let answer = text("There are 4,096 tiles"), more = app.buttons["More"].firstMatch, newest = app.buttons["To the newest"].firstMatch
         XCTAssert(answer.waitForExistence(timeout: 60) && more.waitForExistence(timeout: 10))
         let start = answer.standsStill().minY
-        move(answer, by: 60)
+        // How much of a drag arrives is another each time.
+        drag({ move(by: 50) }, until: { answer.frame.minY > start + 30 })
         let higher = answer.standsStill().minY
-        XCTAssert(higher > start + 20 && higher < start + 80, "it is \(higher - start) points higher")
+        XCTAssert(higher > start + 30 && higher < start + 80, "it is \(higher - start) points higher")
         XCTAssert(newest.waitForExistence(timeout: 5), "nothing says how to come back")
         // A little down again, to have the line where it can be read best.
-        move(answer, by: -25)
+        drag({ move(by: -20) }, until: { answer.frame.minY < higher - 4 })
         let place = answer.standsStill().minY
         XCTAssert(place > start + 8 && place < higher, "from \(higher - start) to \(place - start) points higher")
         more.tap()

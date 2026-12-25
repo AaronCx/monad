@@ -76,8 +76,11 @@ final class ScrollTests: XCTestCase {
     func testADragThatTheAppHearsOfLateAnswersNothing() {
         openTheQuestions(["-stalls", "1.5"])
         for name in ["Deny", "Allow once"] {
-            var late = 0
-            for way in [60, -60, 80, -80] as [CGFloat] {
+            var late = 0, drags = 0
+            // On a slow Mac one after the other can fall between two stalls.
+            while drags < 4 || late == 0 && drags < 16 {
+                let way: CGFloat = [60, -60, 80, -80][drags % 4]
+                drags += 1
                 checkTheMiddleCanBeAllowed("a drag that was heard late")
                 guard let button = middle(name) else { return XCTFail("no \(name)") }
                 let before = button.frame
