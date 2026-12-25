@@ -64,8 +64,14 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var provider: Provider?
 
         /// Whether a session can run on it now. A state that this version does not know speaks against it. Claude Code has a model of its own where none
-        /// is named. An entry of monad's own loop is a server then, and has nothing to choose, also while nobody knows how it stands.
-        public var canBeChosen: Bool { [.ready, .unknown].contains(state) && (models?.isEmpty == false || provider == nil && id.prefix { $0 != ":" } != "native") }
+        /// is named, and opencode takes none by itself. An entry of monad's own loop is a server then. Both have nothing to choose, also while nobody
+        /// knows how they stand. With a hint, an agent that is not known yet is not offered at all: its models can be those of before.
+        public var canBeChosen: Bool {
+            let kind = id.prefix { $0 != ":" }
+            let needsModel = provider != nil || ["native", "opencode-acp"].contains(kind)
+            let canRun = state == .ready || state == .unknown && (hint == nil || kind == "native")
+            return canRun && (models?.isEmpty == false || !needsModel)
+        }
     }
 
     public var id: String

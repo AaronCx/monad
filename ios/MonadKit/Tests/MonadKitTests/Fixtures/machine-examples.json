@@ -1,5 +1,5 @@
 {
-  "note": "Answers of GET /app/v1/machine from a monadd with harness-v1 and providers-v1 (decision records 0016 and 0017), for the tests of both sides: monadd's test builds each list of backends from the states it is named after, and the app's are to read the whole answer. Model lists are short on purpose, and so is the list of capabilities. Codex (decision record 0020) is right after Claude Code where a computer can have it: an answer without it is from one that cannot, or from an older monadd. `options` are answers of GET /app/v1/sessions/:id/options, `backend` since details-v1.",
+  "note": "Answers of GET /app/v1/machine from a monadd with harness-v1 and providers-v1 (decision records 0016 and 0017), for the tests of both sides: monadd's test builds each list of backends from the states it is named after, and the app's are to read the whole answer. Model lists are short on purpose, and so is the list of capabilities. Codex and opencode (decision records 0020 and 0021) are right after Claude Code where a computer can have them, in this order: an answer without one is from a computer that cannot, or from an older monadd, and most of these examples leave out what they are not about. `options` are answers of GET /app/v1/sessions/:id/options, `backend` since details-v1.",
   "examples": [
     {
       "name": "Claude is ready, and monad's own loop has no model",
@@ -925,6 +925,408 @@
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
             "models": [{ "id": "qwen", "name": "qwen" }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode is ready beside Codex, with models of those that somebody is signed in with, and one of them has more",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "harness-v1",
+          "options-v1",
+          "providers-v1",
+          "details-v1"
+        ],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "version": "2.1.341"
+          },
+          {
+            "id": "codex-acp",
+            "name": "Codex",
+            "state": "ready",
+            "harness": {
+              "id": "codex",
+              "name": "Codex"
+            },
+            "version": "0.179.0",
+            "models": [
+              {
+                "id": "gpt-6.2-sol",
+                "name": "6.2 Sol",
+                "description": "Fast, go-to model for coding and everyday work.",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              },
+              {
+                "id": "gpt-5.5",
+                "name": "5.5",
+                "description": "Legacy coding model.",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "opencode-acp",
+            "name": "opencode",
+            "state": "ready",
+            "harness": {
+              "id": "opencode",
+              "name": "opencode"
+            },
+            "hint": "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins. OpenRouter has more models than this list, and you start a session with any of those on the computer: monad harness models opencode",
+            "version": "2.6.7",
+            "models": [
+              {
+                "id": "anthropic/claude-sonnet-5-6",
+                "name": "Claude Sonnet 5.6 (Anthropic)",
+                "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                  "default"
+                ]
+              },
+              {
+                "id": "openai/gpt-6.2-sol",
+                "name": "GPT-6.2 Sol (ChatGPT)",
+                "description": "OpenAI gets this whole chat. It counts toward your ChatGPT plan.",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                  "default"
+                ]
+              },
+              {
+                "id": "openrouter/qwen/qwen4-max",
+                "name": "Qwen4 Max (OpenRouter)",
+                "description": "OpenRouter gets this whole chat and passes it on to whoever runs the model. You pay by use, with the key on the computer.",
+                "efforts": []
+              },
+              {
+                "id": "github-copilot/claude-haiku-4.5",
+                "name": "Claude Haiku 4.5 (GitHub Copilot)",
+                "description": "GitHub gets this whole chat and passes it on to whoever runs the model. It counts toward your Copilot plan.",
+                "efforts": []
+              }
+            ]
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": {
+              "id": "monad",
+              "name": "monad"
+            },
+            "models": [
+              {
+                "id": "qwen",
+                "name": "qwen"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode is not signed in with anybody",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "harness-v1",
+          "options-v1",
+          "providers-v1",
+          "details-v1"
+        ],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "version": "2.1.341"
+          },
+          {
+            "id": "opencode-acp",
+            "name": "opencode",
+            "state": "not_signed_in",
+            "harness": {
+              "id": "opencode",
+              "name": "opencode"
+            },
+            "hint": "opencode is not signed in. On the computer run: monad harness login opencode (it shows with whom you can)",
+            "version": "2.6.7"
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": {
+              "id": "monad",
+              "name": "monad"
+            },
+            "models": [
+              {
+                "id": "qwen",
+                "name": "qwen"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode is not set up for monad",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "harness-v1",
+          "options-v1",
+          "providers-v1",
+          "details-v1"
+        ],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "version": "2.1.341"
+          },
+          {
+            "id": "opencode-acp",
+            "name": "opencode",
+            "state": "not_installed",
+            "harness": {
+              "id": "opencode",
+              "name": "opencode"
+            },
+            "hint": "opencode is not set up for monad. On the computer run: monad harness (it shows what is missing)"
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": {
+              "id": "monad",
+              "name": "monad"
+            },
+            "models": [
+              {
+                "id": "qwen",
+                "name": "qwen"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode is there, and monad does not start it the way the computer is set up",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "harness-v1",
+          "options-v1",
+          "providers-v1",
+          "details-v1"
+        ],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "version": "2.1.341"
+          },
+          {
+            "id": "opencode-acp",
+            "name": "opencode",
+            "state": "not_installed",
+            "harness": {
+              "id": "opencode",
+              "name": "opencode"
+            },
+            "hint": "monad does not start opencode the way this computer is set up. For the reason run there: monad harness"
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": {
+              "id": "monad",
+              "name": "monad"
+            },
+            "models": [
+              {
+                "id": "qwen",
+                "name": "qwen"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode does not start",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "harness-v1",
+          "options-v1",
+          "providers-v1",
+          "details-v1"
+        ],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "version": "2.1.341"
+          },
+          {
+            "id": "opencode-acp",
+            "name": "opencode",
+            "state": "unreachable",
+            "harness": {
+              "id": "opencode",
+              "name": "opencode"
+            },
+            "hint": "opencode does not start. For the reason run on the computer: monad harness",
+            "version": "2.6.7"
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": {
+              "id": "monad",
+              "name": "monad"
+            },
+            "models": [
+              {
+                "id": "qwen",
+                "name": "qwen"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing is known of opencode yet",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "harness-v1",
+          "options-v1",
+          "providers-v1",
+          "details-v1"
+        ],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "version": "2.1.341"
+          },
+          {
+            "id": "opencode-acp",
+            "name": "opencode",
+            "state": "unknown",
+            "harness": {
+              "id": "opencode",
+              "name": "opencode"
+            },
+            "hint": "monad does not know yet how opencode stands. Open the list again in a moment."
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": {
+              "id": "monad",
+              "name": "monad"
+            },
+            "models": [
+              {
+                "id": "qwen",
+                "name": "qwen"
+              }
+            ]
           }
         ]
       }

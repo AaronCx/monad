@@ -122,14 +122,50 @@ import Testing
             "monad (monad): qwen and its efforts are not known",
         ],
         "nothing is known of Codex yet": [
-            "Claude Code (claude-code): Claude, of which no model is known", "Codex (codex): Codex, of which no model is known",
+            "Claude Code (claude-code): Claude, of which no model is known",
+            "Codex (codex): not Codex, unknown. monad does not know yet how Codex stands. Open the list again in a moment.",
+            "monad (monad): qwen and its efforts are not known",
+        ],
+        "opencode is ready beside Codex, with models of those that somebody is signed in with, and one of them has more": [
+            "Claude Code (claude-code): Claude, of which no model is known", "Codex (codex): 6.2 Sol with low, medium, high, xhigh, max",
+            "Codex (codex): 5.5 with low, medium, high, xhigh",
+            "opencode (opencode): Claude Sonnet 5.6 (Anthropic) with low, medium, high, xhigh, max, default",
+            "opencode (opencode): GPT-6.2 Sol (ChatGPT) with low, medium, high, xhigh, max, default",
+            "opencode (opencode): Qwen4 Max (OpenRouter) without efforts",
+            "opencode (opencode): Claude Haiku 4.5 (GitHub Copilot) without efforts",
+            "monad (monad): qwen and its efforts are not known",
+        ],
+        "opencode is not signed in with anybody": [
+            "Claude Code (claude-code): Claude, of which no model is known",
+            "opencode (opencode): not opencode, not_signed_in. opencode is not signed in. On the computer run: monad harness login opencode (it shows with whom you can)",
+            "monad (monad): qwen and its efforts are not known",
+        ],
+        "opencode is not set up for monad": [
+            "Claude Code (claude-code): Claude, of which no model is known",
+            "opencode (opencode): not opencode, not_installed. opencode is not set up for monad. On the computer run: monad harness (it shows what is missing)",
+            "monad (monad): qwen and its efforts are not known",
+        ],
+        "opencode is there, and monad does not start it the way the computer is set up": [
+            "Claude Code (claude-code): Claude, of which no model is known",
+            "opencode (opencode): not opencode, not_installed. monad does not start opencode the way this computer is set up. For the reason run there: monad harness",
+            "monad (monad): qwen and its efforts are not known",
+        ],
+        "opencode does not start": [
+            "Claude Code (claude-code): Claude, of which no model is known",
+            "opencode (opencode): not opencode, unreachable. opencode does not start. For the reason run on the computer: monad harness",
+            "monad (monad): qwen and its efforts are not known",
+        ],
+        // It has no model of its own, so there is nothing to choose before the computer names some.
+        "nothing is known of opencode yet": [
+            "Claude Code (claude-code): Claude, of which no model is known",
+            "opencode (opencode): not opencode, unknown. monad does not know yet how opencode stands. Open the list again in a moment.",
             "monad (monad): qwen and its efforts are not known",
         ],
     ]
 
     @Test func whatCanBeChosenOfEachAnswer() throws {
         let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
-        #expect(examples.count == 19 && Set(examples.map(\.name)) == Set(Self.choices.keys))
+        #expect(examples.count == 25 && Set(examples.map(\.name)) == Set(Self.choices.keys))
         for example in examples {
             let info = try Self.read(example.answer)
             #expect(Self.lines(info) == Self.choices[example.name], "\(example.name)")
@@ -137,12 +173,13 @@ import Testing
             // Nothing of it is lost: what was read says the same again.
             #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(info)) == example.answer, "\(example.name)")
         }
-        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == Array(repeating: "2.1.341", count: 17))
+        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == Array(repeating: "2.1.341", count: 23))
     }
 
     /// What nobody can be asked for is never something to choose, whatever its state. Claude Code runs its own model until it names some.
     @Test(arguments: [
         ("claude-acp", "ready", true, true), ("claude-acp", "unknown", true, true), ("claude-acp", "unreachable", false, false),
+        ("opencode-acp", "ready", false, true), ("opencode-acp", "unknown", false, true),
         ("native:pc/qwen", "ready", false, true), ("native:pc/qwen", "unknown", false, true), ("native:pc/qwen", "not_installed", false, false),
         ("native:pc", "ready", false, true), ("native:pc", "unknown", false, true), ("native", "unknown", false, true),
     ]) func whatHasNoModelCannotBeChosen(id: String, state: String, without: Bool, with: Bool) throws {
@@ -153,6 +190,18 @@ import Testing
             entry["models"] = models
             #expect(try Self.read(backends: [.object(entry)]).backends?.first?.canBeChosen == isOne, "\(String(describing: models))")
         }
+    }
+
+    /// Of an agent that it does not know yet the computer can still name the models of before, with a hint. They are not to be offered. The hint of
+    /// a server for its own loop says something else: that some of its models are left out.
+    @Test(arguments: [
+        ("opencode-acp", "unknown", false), ("opencode-acp", "ready", true), ("next-acp", "unknown", false), ("next-acp", "ready", true),
+        ("native:pc/qwen", "unknown", true), ("native:pc/qwen", "ready", true), ("native:pc/qwen", "unreachable", false),
+    ]) func theModelsOfBeforeAreNotOffered(id: String, state: String, isOne: Bool) throws {
+        let entry: JSONValue = [
+            "id": .string(id), "name": "x", "state": .string(state), "hint": "Open the list again in a moment.", "models": [["id": "a/b", "name": "b"]],
+        ]
+        #expect(try Self.read(backends: [entry]).backends?.first?.canBeChosen == isOne)
     }
 
     /// The name of a company does not say that it is the company: its requests can go to another server.
