@@ -33,7 +33,7 @@ import Testing
         new.choose(place)
         await stage.host.refuse("POST /sessions", refusal.status, refusal.code)
         #expect(await new.start() == nil)
-        #expect(new.problem == Words.of(.refused(status: refusal.status, code: refusal.code, message: "The computer says \(refusal.code)."), "Studio"))
+        #expect(new.problem == Words.of(.refused(status: refusal.status, code: refusal.code, message: FakeMachine.sentence(of: refusal.code)), "Studio"))
         // Whatever it was, the app takes no other folder.
         #expect(new.place?.id == place.id && new.canStart == !isOfPlace)
         let name = place.project == nil ? "github/loglens" : "monad"
@@ -116,6 +116,72 @@ import Testing
         await stage.host.set(backends: [Entry.claude("unreachable", nil, hint: "Claude Code does not start.")])
         await stage.machine.refresh()
         #expect(new.modelNotice == "Claude Code does not start." && new.problem == said)
+        await stage.app.end()
+    }
+
+    /// What the plan of the person lacks, only the computer says, and the list says no more than that the model is gone. It goes with another model.
+    @Test func theReasonStaysWhenTheListWasReadAgain() async throws {
+        func model(_ name: String) -> JSONValue { Entry.model("github-copilot/\(name)", name, description: "GitHub gets this whole chat and passes it on to whoever runs the model.") }
+        let stage = try await Stage()
+        await stage.host.set(backends: [Entry.claude(), Entry.opencode("ready", [model("opus"), model("haiku")])])
+        await stage.host.set(refusedModels: ["github-copilot/opus"])
+        await stage.machine.refresh()
+        let new = await stage.sheet(), watching = Task { await new.watch() }
+        func take(_ name: String) throws {
+            new.model = new.models.first { $0.name == name }
+            var whole = Reading()
+            whole.saw(from: 0, to: 100, of: 100)
+            new.saw(whole, ofLine: try #require(new.modelLine))
+        }
+        new.choose(harness: "opencode")
+        try take("opus")
+        #expect(await new.start() == nil)
+        let said = "GitHub Copilot does not offer your account the model \"github-copilot/opus\" (offered: github-copilot/haiku)."
+        #expect(new.problem == said)
+        await stage.machine.refresh()
+        #expect(new.models.map(\.name) == ["Opus", "Sonnet", "haiku"] && !new.canStart)
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+        // Once, and not beside a sentence that says less.
+        #expect(new.problem == said && new.modelNotice == nil && !new.isNoticeKnown)
+        // That nobody is signed in any more is news.
+        await stage.host.set(backends: [Entry.claude(), Entry.opencodeIsOff])
+        await stage.machine.refresh()
+        #expect(new.problem == said && new.modelNotice == Entry.opencodeIsOff["hint"]?.string && !new.isNoticeKnown)
+        await stage.host.set(backends: [Entry.claude(), Entry.opencode("ready", [model("haiku")])])
+        await stage.machine.refresh()
+        try take("haiku")
+        #expect(new.problem == nil && new.modelNotice == nil && new.canStart)
+        #expect(await new.start() != nil)
+        let starts = try await stage.starts
+        try #require(starts.count == 2)
+        #expect(starts.map(\.model) == ["github-copilot/opus", "github-copilot/haiku"] && starts[0].prompt.id != starts[1].prompt.id)
+        watching.cancel()
+        await watching.value
+        await stage.app.end()
+    }
+
+    /// Another sign-in can be another plan, and then the list has the model again. The refusal is over with that.
+    @Test func theReasonGoesOnceTheListHasTheModelAgain() async throws {
+        let stage = try await Stage()
+        let new = await stage.sheet(), watching = Task { await new.watch() }, ready = [Entry.claude(), Entry.opencode("ready", [Entry.opus, Entry.gpt()])]
+        await stage.host.set(backends: ready)
+        await stage.host.set(refusedModels: ["openai/gpt-6.2-sol"])
+        await stage.machine.refresh()
+        new.choose(harness: "opencode")
+        new.model = new.models.last
+        var whole = Reading()
+        whole.saw(from: 0, to: 100, of: 100)
+        new.saw(whole, ofLine: try #require(new.modelLine))
+        #expect(await new.start() == nil && new.problem != nil)
+        await stage.machine.refresh()
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(new.problem != nil && !new.canStart)
+        await stage.host.set(backends: ready)
+        await stage.machine.refresh()
+        try await eventually("nothing is said") { new.problem == nil }
+        #expect(new.modelNotice == nil && new.canStart)
+        watching.cancel()
+        await watching.value
         await stage.app.end()
     }
 

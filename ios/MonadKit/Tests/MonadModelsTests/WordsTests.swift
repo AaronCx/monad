@@ -153,6 +153,17 @@ import Testing
         #expect(Words.of(.refused(status: 418, code: "new_code", message: ""), Self.name) == "Studio said no.")
     }
 
+    /// The app knows more only than the two sentences that say no more than their code. Any other one has the reason, whatever agent it is of.
+    @Test func theComputersReasonIsShown() {
+        func words(_ code: String, _ message: String) -> String { Words.of(.refused(status: 400, code: code, message: message), Self.name) }
+        let reason = "GitHub Copilot does not offer your account the model \"github-copilot/claude-opus-5.6\" (offered: github-copilot/gpt-6.2-luna and 26 more)."
+        let stock = ["model_unavailable": "That model is not offered here.", "effort_unavailable": "That effort is not offered for this model."]
+        for (code, sentence) in stock {
+            #expect(words(code, reason) == reason && words(code, "\(sentence)\u{200B}") == "\(sentence)\\u{200B}")
+            #expect(words(code, sentence) == words(code, "") && words(code, "").hasPrefix("Studio does not offer that "))
+        }
+    }
+
     /// A sentence of the computer can have words of others in it, as the name of a folder or what an agent said.
     @Test func whatTheComputerSaysShowsWhatItHides() {
         for message in ["Not \u{202E}that\u{202C} one.", "No \u{5D0}\u{5D1} here.", "One\u{200B}line.\nAnother one."] {

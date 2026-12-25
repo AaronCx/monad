@@ -26,6 +26,7 @@ struct ConversationRow: View {
         case .tool(let call): ToolStep(item: item, call: call, continuesUp: continuesUp, continuesDown: continuesDown, isOpen: $isOpen, showsAll: $showsAll)
         case .plan(let entries): plan(entries)
         case .stopped: note("stop.circle", Look.quiet)
+        case .failure where note?.isNoFault == true: note("info.circle", Look.quiet, at: .leading)
         case .failure, .refused: note("exclamationmark.triangle", Look.failed, at: .leading)
         case .options: note("slider.horizontal.3", Look.quiet)
         case .other: note("ellipsis.circle", Look.quiet)

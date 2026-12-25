@@ -432,7 +432,12 @@ public final class ConversationModel: Identifiable {
     /// What the app says of a row that is no message and no step. Nil for any other.
     public func note(on row: TranscriptRow) -> RowNote? {
         if let held = row.held { return RowNote(words: ModelWords.messageHeld, said: held.message) }
-        var note = RowNote(row.content, info: machine.info, mine: deviceId, isMonad: canChangeProvider)
+        var note = RowNote(row.content, info: machine.info, mine: deviceId, hasReason: canChangeProvider || modelDecides)
+        if RowNote.isNoFault(row, in: window.rows) {
+            note?.isNoFault = true
+            note?.words = ModelWords.computerSays
+            return note
+        }
         guard canChangeProvider, case .failure = row.content else { return note }
         let last = sure ?? wasSure.flatMap { lastChoice <= $0.seq ? $0 : nil }
         note?.provider = RowNote.provider(of: row, in: window.rows, isFromStart: isAtStart, now: lastChoice < row.position ? last?.backend : nil)
@@ -1658,6 +1663,9 @@ public final class ConversationModel: Identifiable {
     /// What the chat is on by the last answer. An older computer says it only of the session.
     private var present: String? { options?.backend ?? summary?.backend }
     /// Whether it is on the computer's own loop, where it can go to a model of any provider. Else it has only those of its own.
+    private var modelDecides: Bool {
+        summary.map { MachineInfo.Backend.modelDecides($0.backend, options?.models ?? machine.info?.backends?.entry($0.backend)?.models ?? []) } ?? false
+    }
     private var canChangeProvider: Bool { summary.map { machine.info?.canChangeProvider(on: $0.backend) == true } ?? false }
     /// What of the sheet stays as it is while the person chooses: everything that makes something else move when it changes. What is marked does not.
     private struct OnSheet {
@@ -2031,7 +2039,7 @@ public final class ConversationModel: Identifiable {
 
     /// The computer said no, and nothing changed. The list that it was chosen from can be old.
     private func refused(_ failure: MachineFailure) async {
-        let isGone = if case .refused(_, "model_unavailable", _) = failure { true } else { false }
+        let isGone = if case .refused(_, "model_unavailable", _) = failure { Words.saysNoReason(failure) } else { false }
         outcome = .refused(isGone ? ModelWords.notOfferedNow(machine.name) : machine.words(for: failure))
         await readAnew(after: failure)
         async let list = machine.readOffer()

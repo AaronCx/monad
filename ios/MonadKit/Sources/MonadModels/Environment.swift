@@ -101,9 +101,9 @@ public enum Words {
         case .refused(_, "signature_invalid", _):
             "\(machine) could not check your confirmation. Try it once more, and pair this phone again if that does not help."
         // The computer says that they are not offered. The list that the person chose from had them, so these say how that can be.
-        case .refused(_, "model_unavailable", _):
+        case .refused(_, "model_unavailable", _) where saysNoReason(failure):
             "\(machine) does not offer that model here. The list can be old, and the settings of a folder can leave models out. Choose another one."
-        case .refused(_, "effort_unavailable", _):
+        case .refused(_, "effort_unavailable", _) where saysNoReason(failure):
             "\(machine) does not offer that effort for this model. Sometimes it knows the efforts of a model only after the first message to it."
         case .refused(_, "too_many_changes", _):
             "This phone changed the model or effort on \(machine) too often, so this change was not made. Wait a minute and try again."
@@ -111,6 +111,16 @@ public enum Words {
         case .startedBefore: "\(machine) got this message before and made a session for it. Nothing new was started."
         case .unreadable: "\(machine) answered in a way that this app does not understand. One of the two may need an update."
         case .notConfirmed: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."
+        }
+    }
+
+    /// monadd's own sentences for a model and an effort that its list does not have. Any other one with these codes has a reason that only it knows, as
+    /// what the plan of a person lacks.
+    static func saysNoReason(_ failure: MachineFailure) -> Bool {
+        switch failure {
+        case .refused(_, "model_unavailable", let message): message.isEmpty || message == "That model is not offered here."
+        case .refused(_, "effort_unavailable", let message): message.isEmpty || message == "That effort is not offered for this model."
+        default: false
         }
     }
 
