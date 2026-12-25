@@ -439,7 +439,7 @@ final class DemoTests: XCTestCase {
         XCTAssert(sees("Look around"))
     }
 
-    /// On the first computer two harnesses work. On the second one does not, and says why.
+    /// On the first computer each harness works. On the second one does not, and says why.
     func testANewSessionOnAnotherModel() {
         start()
         write("Look around")
@@ -453,6 +453,7 @@ final class DemoTests: XCTestCase {
             wanted.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
             return wanted
         }
+        XCTAssert(app.buttons["Claude Code"].firstMatch.isSelected && app.buttons["Codex"].firstMatch.exists, "the app chose another one than the first")
         XCTAssert(choose("monad").wait(for: \.isSelected, toEqual: true, timeout: 5))
         let qwen = app.buttons["Qwen3.8 27B"].firstMatch
         XCTAssert(qwen.waitForExistence(timeout: 5) && qwen.isSelected, "the first model of the other harness is not chosen")
