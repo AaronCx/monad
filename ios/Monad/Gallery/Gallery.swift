@@ -66,6 +66,7 @@ enum Gallery {
     static var shots: [Shot] {
         let screens = [
             Shot("01-home") { RootView(app: $0.app) },
+            Shot("01-home-not-sent") { try await notSent() },
             upload("02-chat-asks", isOpen: true) { busy in pushed { ChatScreen(talk: busy.upload) } },
             Shot("03-chat-answer") { busy in pushed { ChatScreen(talk: busy.demo.talk("map")) } },
             Shot("04-needs-you", size: tall(1100)) { busy in NavigationStack { NeedsYouScreen(app: busy.app) { _ in } } },
@@ -233,6 +234,20 @@ enum Gallery {
         await cut()
         guard await Demo.comes({ if case .lost = talk.link { !talk.isWorthSaying } else { false } }) else { throw NotReached(name: "72") }
         return Stage(view: AnyView(pushed { ChatScreen(talk: talk) }))
+    }
+
+    /// The list, after a message did not get through and somebody went back to it.
+    private static func notSent() async throws -> Stage {
+        let demo = Demo(pace: .milliseconds(1))
+        await demo.start(only: ["Studio"])
+        let talk = demo.talk("map")
+        await talk.open()
+        guard await Demo.comes({ talk.canSend }) else { throw NotReached(name: "01") }
+        await demo.studio.refuse("POST /sessions/*/prompt", 409, "queue_full")
+        talk.draft = "And how large is it on disk?"
+        await talk.send()
+        await talk.close()
+        return Stage(view: AnyView(RootView(app: demo.app)))
     }
 
     private static func notTaken(_ demo: Demo, _ talk: ConversationModel) async -> Bool {

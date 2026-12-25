@@ -206,6 +206,7 @@ public final class ConversationModel: Identifiable {
         didSet {
             guard outbox != oldValue else { return }
             keep()
+            machine.say(undelivered: Self.undelivered(outbox), in: session)
             sayWhatFailed(since: oldValue)
             machine.forgetNotAsked(oldValue.filter { !outbox.contains($0) }.map(\.id), in: session)
             // One that went back is shown here or in the conversation.
@@ -538,20 +539,11 @@ public final class ConversationModel: Identifiable {
             let sent = (try? await machine.store.outbox(for: session)).map(Kept.init)
             if !isDraftLoaded {
                 if draft.isEmpty { draft = kept }
-                // What was on its way when the app ended may have arrived or not. Of the others the computer has said it.
-                outbox = (sent?.outbox ?? []).map { message in
-                    let state: Outgoing.State = switch message.state {
-                    case .sent, .queued, .withdrawn: message.state
-                    // It is not there, and no more is said. The reason was true at its moment, and "Again" gives the one of now.
-                    case .failed where sent?.isExact == true: .failed(notThere)
-                    // It can be old by now, so it goes out only when the person says so. The app ended, or the computer was paired anew.
-                    case .waiting(isUnsure: false): .failed(notSent)
-                    case .waiting, .sending, .failed, .unsure: .unsure(Self.unsure)
-                    }
-                    return Outgoing(prompt: message.prompt, state: state, after: message.after)
-                } + outbox
+                outbox = (sent.map { Self.found($0, on: machine.name) } ?? []) + outbox
                 taken = (sent?.taken ?? []) + taken
                 isDraftLoaded = true
+                // What the phone could not keep is not here any more, and the list would go on about it.
+                machine.say(undelivered: Self.undelivered(outbox), in: session)
             }
         }
         await resumeFeed()
@@ -678,9 +670,39 @@ public final class ConversationModel: Identifiable {
     }
 
     private static let unsure = "Not sure whether it arrived."
-    private var notThere: String { "This message is not on \(machine.name)." }
+    private static func notThere(on machine: String) -> String { "This message is not on \(machine)." }
+    private var notThere: String { Self.notThere(on: machine.name) }
     /// Of one that waited here and does not go out by itself any more.
-    private var notSent: String { "\(notThere) It was not sent." }
+    private static func notSent(on machine: String) -> String { "\(notThere(on: machine)) It was not sent." }
+    private var notSent: String { Self.notSent(on: machine.name) }
+
+    /// How the messages that the phone has kept stand there after a new start of the app.
+    private static func found(_ kept: Kept, on machine: String) -> [Outgoing] {
+        kept.outbox.map { message in
+            // What was on its way when the app ended may have arrived or not. Of the others the computer has said it.
+            let state: Outgoing.State = switch message.state {
+            case .sent, .queued, .withdrawn: message.state
+            // It is not there, and no more is said. The reason was true at its moment, and "Again" gives the one of now.
+            case .failed where kept.isExact == true: .failed(notThere(on: machine))
+            // It can be old by now, so it goes out only when the person says so. The app ended, or the computer was paired anew.
+            case .waiting(isUnsure: false): .failed(notSent(on: machine))
+            case .waiting, .sending, .failed, .unsure: .unsure(unsure)
+            }
+            return Outgoing(prompt: message.prompt, state: state, after: message.after)
+        }
+    }
+
+    /// What the list says at a session with these messages. Nil while each is on the computer, on its way or taken back. What is surely not there
+    /// goes before what is in doubt.
+    private static func undelivered(_ messages: [Outgoing]) -> String? {
+        let states = messages.map(\.state)
+        if states.contains(where: { if case .failed = $0 { true } else { false } }) { return "A message was not sent." }
+        return states.contains(where: { if case .unsure = $0 { true } else { false } }) ? "Not sure whether a message arrived." : nil
+    }
+
+    /// The same of what the phone has kept, for a list whose conversations nobody has opened since the app started.
+    static func undelivered(in kept: Data, on machine: String) -> String? { undelivered(found(Kept(kept), on: machine)) }
+
     private var waitsNoMore: String { "This message does not wait on \(machine.name) any more." }
     /// A message that could not go out for so long may not be what the person wants any more. iOS can stop the app for hours meanwhile.
     private static let longestWait = 300.0

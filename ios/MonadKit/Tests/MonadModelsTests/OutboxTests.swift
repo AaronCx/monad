@@ -1359,4 +1359,73 @@ extension MachineStore {
         #expect(await screen.prompts() == ["one"])
         await screen.end()
     }
+
+    // MARK: What the list says
+
+    private nonisolated static let isNotThere = "A message was not sent."
+    private nonisolated static let mayBeThere = "Not sure whether a message arrived."
+
+    /// Whoever went back to the list would believe that the agent works. To look at the message is not enough: it stays until somebody did something
+    /// about it.
+    @Test(arguments: [false, true], [false, true]) func theListSaysThatAMessageDidNotGetThrough(isUnsure: Bool, isTakenBack: Bool) async throws {
+        let screen = try await open()
+        let words = isUnsure ? Self.mayBeThere : Self.isNotThere
+        func said() -> [String?] { screen.app.sessions.map(\.undelivered) }
+        let sending = try await send("run it", in: screen)
+        await screen.talk.close()
+        // That it is on its way is no news.
+        #expect(said() == [nil])
+        if !isUnsure { await screen.host.refuse("POST /sessions/*/prompt", 409, "queue_full") }
+        await screen.line.letGo(arrives: !isUnsure)
+        for one in sending { await one.value }
+        #expect(said() == [words])
+        await screen.talk.open()
+        try await eventually("live") { screen.talk.link == .live && screen.talk.canSend }
+        #expect(said() == [words])
+        let sent = try screen.talk.firstBelow()
+        if isTakenBack { await screen.talk.takeBack(sent.id) } else { await screen.talk.sendAgain(sent.id) }
+        try await eventually("nothing is left of it") { screen.talk.outbox.isEmpty }
+        #expect(said() == [nil])
+        #expect(await screen.prompts() == (isTakenBack ? [] : ["run it"]))
+        await screen.end()
+    }
+
+    /// iOS can end the app while a message is on its way. Nobody has opened the conversation since, and the list says what they would find there.
+    @Test(arguments: [
+        (#"{"failed":{"_0":"queue_full"}}"#, isNotThere), (#"{"waiting":{"isUnsure":false}}"#, isNotThere),
+        (#"{"waiting":{"isUnsure":true}}"#, mayBeThere), (#"{"sending":{}}"#, mayBeThere), (#"{"unsure":{"_0":"Not sure"}}"#, mayBeThere),
+        (#"{"sent":{}}"#, nil), (#"{"queued":{}}"#, nil), (#"{"withdrawn":{}}"#, nil),
+    ] as [(String, String?)])
+    func theListSaysItAfterANewStartToo(state: String, words: String?) async throws {
+        let host = FakeMachine(name: "Studio"), session = await host.tell("a")
+        let app = AppModel(environment([host])), key = SoftwareKey()
+        try await app.add(host.device(named: "Duo", key: key), name: host.name, key: key)
+        let kept = #"{"outbox":[{"prompt":{"id":"m1","text":"run it"},"state":\#(state),"after":1}],"taken":[],"isExact":true}"#
+        try await app.machines[0].store.save(draft: "", outbox: Data(kept.utf8), for: session)
+        await app.becomeActive()
+        try await eventually("the list") { app.sessions.count == 1 }
+        #expect(app.sessions.map(\.undelivered) == [words])
+        // Of one that is on the computer the open conversation asks what became of it, so there it can change.
+        if words != nil {
+            let talk = app.machines[0].conversation(session)
+            await talk.open()
+            #expect(app.sessions.map(\.undelivered) == [words])
+            await talk.close()
+        }
+        await app.end()
+    }
+
+    /// A phone without any room keeps nothing, and the text went with its conversation. Nobody can do anything about it there.
+    @Test func theListForgetsWhatTheConversationDoesNotHave() async throws {
+        let host = FakeMachine(name: "Studio"), session = await host.tell("b")
+        let screen = try await screen(host, HangingLine(host), host.tell("a")), app = screen.app
+        try await eventually("both are on the list") { app.sessions.count == 2 }
+        app.machines[0].say(undelivered: Self.isNotThere, in: session)
+        #expect(app.sessions.compactMap(\.undelivered) == [Self.isNotThere])
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        #expect(app.sessions.compactMap(\.undelivered).isEmpty)
+        await talk.close()
+        await screen.end()
+    }
 }

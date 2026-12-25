@@ -255,6 +255,10 @@ Messages of one conversation go out one after the other. One that still waits on
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
 it stays there and goes out only when you tap **Again**.
 
+A message that did not get through is also said in the list, at its session: **A message was not sent.** or **Not
+sure whether a message arrived.** That stays, also after a new start of the app, until you send the message again or
+take it back, or until the open conversation shows that it arrived.
+
 **Stop** also keeps back what waits on the phone, because sent later it would start again what you stopped.
 Each of these messages stays in the conversation and goes out only when you tap **Again**. It says that it
 was not sent, or that an earlier try may have arrived. Only a message whose request is out goes on, because

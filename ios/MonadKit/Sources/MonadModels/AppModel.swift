@@ -12,6 +12,8 @@ public struct SessionItem: Identifiable, Equatable, Sendable {
     let computerKeys: String
     public var machine: String
     public var isReachable: Bool
+    /// That a message there did not get through, in words. Which one and why stands in the conversation.
+    public var undelivered: String?
 
     public var id: String { "\(machineId) \(summary.id)" }
     /// What was said last, without the marks of Markdown.

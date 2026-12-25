@@ -116,6 +116,11 @@ public final class MachineModel: Identifiable {
     var openedUnasked: Set<String> = []
     /// Those of them where VoiceOver has said so.
     @ObservationIgnored var saidUnasked: Set<String> = []
+    /// What the list says of each session with a message that did not get through. It goes with the last of them: sent again, taken back, or found in
+    /// the conversation after all.
+    private var undelivered: [String: String] = [:]
+    /// Only a change counts, or the list would be drawn anew with every message.
+    func say(undelivered words: String?, in session: String) { if undelivered[session] != words { undelivered[session] = words } }
 
     private let pairedClient: MachineClient
     /// Requests, including stream reconnects, belong to one uninterrupted pairing.
@@ -262,6 +267,13 @@ public final class MachineModel: Identifiable {
     }
 
     private func run() async {
+        // Nobody has opened a conversation yet that would say it. The app can have ended while a message was on its way. Whoever has one open knows it
+        // better than the disk.
+        if sessions.isEmpty, let kept = try? await store.outboxes() {
+            for (session, data) in kept where conversations[session]?.model == nil {
+                say(undelivered: ConversationModel.undelivered(in: data, on: name), in: session)
+            }
+        }
         if sessions.isEmpty, let known = try? await store.sessions() { sessions = known.filter { !$0.archived } }
         guard !Task.isCancelled, reach != .unpaired, !ended else { return }
         let stream = ReconnectingStream(after: nil, clock: ContinuousClock(), backoff: environment.backoff) { [weak self, client] _ in
@@ -901,7 +913,9 @@ public final class MachineModel: Identifiable {
     func model(of session: SessionSummary) -> String? { info?.model(session.model, of: session.backend) ?? session.model }
 
     func item(_ session: SessionSummary) -> SessionItem {
-        SessionItem(summary: session, model: model(of: session), machineId: id, computerKeys: computerKeys, machine: name, isReachable: reach.isHopeful)
+        SessionItem(
+            summary: session, model: model(of: session), machineId: id, computerKeys: computerKeys, machine: name, isReachable: reach.isHopeful,
+            undelivered: undelivered[session.id])
     }
 
     /// What a session is has to be known before anything is sent to it. The news say it of one that is on the list, and nothing

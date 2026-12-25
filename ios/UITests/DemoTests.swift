@@ -895,6 +895,14 @@ final class DemoTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(first.frame.minY, notice.frame.maxY, "the notice covers the first line")
     }
 
+    /// Whoever went back to the list would believe that the agent works.
+    func testTheListSaysThatAMessageWasNotSent() {
+        app.launchArguments = ["-gallery", "01-home-not-sent"]
+        app.launch()
+        XCTAssert(app.staticTexts["Why is the map slow on first load?"].waitForExistence(timeout: 60), "no sessions")
+        XCTAssert(text("A message was not sent.").waitForExistence(timeout: 10), "the list says nothing of it")
+    }
+
     func testEachLineOfACommandIsReadAsOne() {
         start(["-asks", "odd"])
         open("Clean up old builds")
