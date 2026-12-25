@@ -62,6 +62,10 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var models: [ModelChoice]?
         /// Nil from a computer without providers-v1, for Claude Code, and where the settings give its name no address.
         public var provider: Provider?
+        /// How a session with it can start: "interactive", "fix". Nil from an older computer, and where no session can name it.
+        public var modes: [String]?
+        /// Whether its model reads files in the folder without a question where everything asks. Nil like the modes.
+        public var readsUnasked: Bool?
 
         /// Whether a session can run on it now. A state that this version does not know speaks against it. Claude Code has a model of its own where none
         /// is named, and opencode takes none by itself. An entry of monad's own loop is a server then. Both have nothing to choose, also while nobody
@@ -131,7 +135,8 @@ extension MachineInfo.Backend {
             state: try fields.decode(State.self, forKey: .state), harness: try? fields.decodeIfPresent(MachineInfo.Harness.self, forKey: .harness),
             hint: try? fields.decodeIfPresent(String.self, forKey: .hint), version: try? fields.decodeIfPresent(String.self, forKey: .version),
             models: try fields.decodeIfPresent([ModelChoice].self, forKey: .models),
-            provider: try? fields.decodeIfPresent(MachineInfo.Provider.self, forKey: .provider))
+            provider: try? fields.decodeIfPresent(MachineInfo.Provider.self, forKey: .provider),
+            modes: try? fields.decodeIfPresent([String].self, forKey: .modes), readsUnasked: try? fields.decodeIfPresent(Bool.self, forKey: .readsUnasked))
     }
 }
 

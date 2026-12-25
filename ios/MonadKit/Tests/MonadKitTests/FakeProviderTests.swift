@@ -98,14 +98,14 @@ struct FakeChat {
         (
             "models that Ollama on the computer and on another one have",
             [
-                Provider("ollama", ["qwen3:8b", "llama3.2:1b", "gemma3:4b"], leavesOut: "1 model of ollama: 1 runs at another company"),
+                Provider("ollama", ["qwen3:8b", "llama3.2:1b", "gemma3:4b"], leavesOut: "1 model of ollama: 1 runs at another company", onlyTalk: ["gemma3:4b"]),
                 Provider("pc", ["qwen3:8b"], address: "one"),
             ]
         ),
         (
             "models of LM Studio, of llama.cpp",
             [
-                Provider("lm-studio", ["qwen3-0.6b", "smollm2-135m-instruct"]), Provider("llama-cpp", ["Qwen3-0.6B-Q4_K_M.gguf"]),
+                Provider("lm-studio", ["qwen3-0.6b", "smollm2-135m-instruct"], onlyTalk: ["smollm2-135m-instruct"]), Provider("llama-cpp", ["Qwen3-0.6B-Q4_K_M.gguf"]),
                 Provider("vllm", ["ibm-granite/granite-4.0-350m"]), Provider("llama-cpp-2", [], isLoading: true),
             ]
         ),

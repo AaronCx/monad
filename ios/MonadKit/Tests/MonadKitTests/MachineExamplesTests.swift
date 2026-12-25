@@ -231,6 +231,20 @@ import Testing
         #expect(one?.provider == MachineInfo.Provider(id: "pc", name: "pc", here: false, paid: false, ask: "The server pc gets it.", mark: "7c353269a6fdfb25"))
     }
 
+    /// They only say more of an entry, so one that cannot be read is as if it was not there.
+    @Test func howASessionCanStartIsOnlyKnownWhereItIsSaid() throws {
+        let entry: [String: JSONValue] = ["id": "codex-acp", "name": "Codex", "state": "ready"]
+        for (modes, reads, known) in [
+            (["interactive"], false, true), (["interactive", "later"], true, true), (nil, nil, false), (nil, .null, false), ("fix", "yes", false), ([1], 1, false),
+        ] as [(JSONValue?, JSONValue?, Bool)] {
+            var fields = entry
+            (fields["modes"], fields["readsUnasked"]) = (modes, reads)
+            let one = try #require(Self.read(backends: [.object(fields)]).backends?.first)
+            #expect(one.id == "codex-acp" && (one.modes != nil) == known && (one.readsUnasked != nil) == known)
+            if known { #expect(one.modes?.first == "interactive" && one.readsUnasked == (reads == true)) }
+        }
+    }
+
     // MARK: What one session has
 
     private static func options(_ answer: JSONValue) throws -> SessionOptions { try JSONText.read(SessionOptions.self, from: JSONEncoder().encode(answer)) }
