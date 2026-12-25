@@ -203,6 +203,8 @@ import Testing
         await screen.host.revokeAll()
         try await eventually("removed") { talk.machine.reach == .unpaired }
         #expect(talk.whyNotSend == (isClosed ? Self.closed : "Studio removed this phone. Pair it again to write here."))
+        // The sheet of the session has the command too.
+        #expect(talk.whySigned == nil)
         await screen.end()
     }
 

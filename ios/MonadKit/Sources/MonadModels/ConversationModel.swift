@@ -343,8 +343,9 @@ public final class ConversationModel: Identifiable {
     public var isWorking: Bool { [.running, .waiting].contains(summary?.state) }
     /// The computer takes each message only signed, as far as this phone knows.
     public var isSigned: Bool { summary?.needsSignature == true }
-    /// For the sheet of the session, below `permissions`. Nil where there is nothing to add to that.
-    public var whySigned: String? { FolderWords.whySigned(summary) }
+    /// For the sheet of the session, below `permissions`. Nil where there is nothing to add to that, and on a phone that was removed: it hears no
+    /// news, and nothing that is done at the computer lets it write again.
+    public var whySigned: String? { machine.reach == .unpaired ? nil : FolderWords.whySigned(summary) }
     /// By its name, or whose it is where nobody chose one.
     public var model: String? {
         guard let summary else { return nil }
