@@ -113,8 +113,8 @@ The models of an Ollama that runs on the computer, and of each server without a 
 among them by themselves, and they come and go with that server. A server that has no model for monad is
 nothing to choose, however it stands: the computer says what to do there. No event says that the list changed,
 so the phone reads it when a screen with it opens and when you pull that down, and once more 2 s later, because
-the computer looks meanwhile. A new session looks again also when you tap a grey harness and when you come back
-to the app, so what you put right at the computer shows there.
+the computer looks meanwhile. A new session looks again also when you tap a grey harness, when you come back from
+one of its pages and when you come back to the app, so what you put right at the computer shows there.
 
 Where the computer says who gets a chat on a model, that stands above the models as a title, such as
 "pc, on another computer" or "Anthropic, paid by use", and it stays there while they scroll under it. With very

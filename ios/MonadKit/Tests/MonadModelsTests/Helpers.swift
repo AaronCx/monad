@@ -171,8 +171,10 @@ final class Pauses: Sendable {
         await withTaskCancellationHandler {
             await withCheckedContinuation { go in
                 let isOver = all.withLock { all in
-                    if !Task.isCancelled { all.append(One(id: id, time: time, go: go)) }
-                    return Task.isCancelled
+                    // Asked once: it can be cancelled right after that, and then the handler below ends it.
+                    let isOver = Task.isCancelled
+                    if !isOver { all.append(One(id: id, time: time, go: go)) }
+                    return isOver
                 }
                 if isOver { go.resume() }
             }

@@ -57,7 +57,9 @@ public final class NewSessionModel {
     /// `folderNews` of the computer as they were last asked for.
     @ObservationIgnored var heard: Int?
     /// The way through the pages, for the stack of the sheet. A choice ends it.
-    public var trail: [NewSessionPage] = []
+    public var trail: [NewSessionPage] = [] {
+        didSet { if trail.isEmpty, !oldValue.isEmpty { newRound() } }
+    }
     /// What the computer had said when the picker was opened.
     var pickerLists: KnownFolders?
 
@@ -347,7 +349,8 @@ public final class NewSessionModel {
         }
     }
 
-    /// Where nobody watches there is no round, and nothing is read.
+    /// Where nobody watches there is no round, and nothing is read. It begins too when a page that lay over the sheet is gone: the computer can have
+    /// changed meanwhile, and once all is well nothing more is read.
     private func newRound() { round?.cancel() }
     private func lookIfDue() { if isDue { newRound() } }
 
@@ -409,8 +412,10 @@ public final class NewSessionModel {
     public private(set) var page: AgreementPage? {
         get { asking.page }
         set {
+            let isEnd = asking.page != nil && newValue == nil
             asking.page = newValue
             if newValue == nil { takeHeld() }
+            if isEnd { newRound() }
         }
     }
 
@@ -439,7 +444,6 @@ public final class NewSessionModel {
 
     private func backToTheSheet(_ words: String? = nil) {
         (page, outcome) = (nil, words.map { Outcome(words: $0) } ?? whatStays)
-        lookIfDue()
     }
 
     /// What of the sentence on the page is on screen, each time that this changes: also when something covers it, and then it is nothing. `page` is

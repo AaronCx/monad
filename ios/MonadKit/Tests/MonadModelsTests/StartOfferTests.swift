@@ -880,6 +880,39 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// The computer can have changed while a page lay over the sheet. Whoever is back from it gets the pair of reads with which the sheet began, and
+    /// not one for each page on the way.
+    @Test(arguments: [false, true]) func backOnTheSheetItBeginsWithAPair(isAgreement: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(providers: [.init("pc", ["llama"], address: "one")])
+        let sheet = try await Sheet(studio), new = sheet.new
+        new.model = new.models.first { $0.backend == "native:pc/llama" }
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        let looks = await studio.looks
+        if isAgreement { new.next() } else { new.trail = [.first] }
+        #expect((new.page != nil) == isAgreement)
+        if !isAgreement {
+            new.trail.append(.level(FolderStep(folder: FolderStage.ref("github"))))
+            new.trail.removeLast()
+        }
+        #expect(await studio.looks == looks && sheet.pauses.waiting == [5])
+        await studio.look(finds: [FakeMachine.Provider]())
+        if isAgreement { new.notNow() } else { new.trail = [] }
+        try await sheet.rests(2)
+        #expect(await studio.looks == looks + 1)
+        #expect(new.canStart)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(await studio.looks == looks + 2)
+        #expect(!new.canStart && new.modelNotice != nil)
+        // A tap on another model closes none.
+        new.model = new.models.first { $0.backend != "native:pc/llama" }
+        #expect(new.model != nil && sheet.pauses.waiting == [5])
+        await sheet.close()
+    }
+
     // MARK: What becomes of the choice
 
     /// monadd was updated while the sheet is open, and names its harnesses now. What was chosen stays, and is marked where it stands by then.
