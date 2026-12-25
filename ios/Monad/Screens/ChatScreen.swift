@@ -169,7 +169,7 @@ struct ChatScreen: View {
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
                 }
             }
-            .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions || sheet == .model && hasPage ? [.large] : [.medium, .large])
+            .tint(Look.act).presentationDetents(detents)
         }
         // Only the model ends a page. iOS closes its sheet while the phone is folded, and this screen can be a new one that finds it. When the
         // question comes late, and the person has opened something else by then, it waits until that is closed.
@@ -192,6 +192,15 @@ struct ChatScreen: View {
     private var isCovered: Bool { isUnder || sheet != nil || noting != nil }
     /// On the sheet of the model: who gets the chat, or all models.
     private var hasPage: Bool { talk.agreement != nil || talk.showsAllModels }
+    private var detents: Set<PresentationDetent> {
+        switch sheet {
+        case .changes, .questions: [.large]
+        case .model where hasPage: [.large]
+        // Half of a folded phone would end above the efforts.
+        case .model where talk.allModels != nil: [.fraction(0.65), .large]
+        default: [.medium, .large]
+        }
+    }
 
     private struct Top: Equatable {
         var isNear: Bool
