@@ -366,6 +366,10 @@ import Testing
         }
         let second = try await ask(command, because: "It failed in the sandbox.")
         #expect(second.isAgain && second.id != first.id)
+        // The yes to it did not count, and it still waits. It is the second one all the same.
+        await studio.refuse("POST /sessions/*/permissions/*", 401, "nonce_refused")
+        #expect(await app.machines[0].answer(second, yes: true) != nil)
+        #expect(app.questions.first { $0.id == second.id }?.isAgain == true)
         // A yes to something else, and nobody takes this one for the first any more.
         await answer(try #require(app.questions.first { $0.card?.command == "touch ../b" }), yes: true)
         #expect(app.questions.allSatisfy { !$0.isAgain })

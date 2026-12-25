@@ -689,7 +689,7 @@ public final class MachineModel: Identifiable {
     @ObservationIgnored private var outstandingAnswers = 0
     /// What was answered from here, unless it is known that the answer did not arrive. The computer can have taken it.
     @ObservationIgnored private var tried: Set<QuestionItem.ID> = []
-    /// The last yes from here in each session: to which question, and to what.
+    /// The last yes from here in each session: to what, and to which question about it first.
     private var allowed: [String: (key: String, what: Data)] = [:]
 
     private func identity(_ question: Question) -> QuestionItem.ID {
@@ -855,8 +855,11 @@ public final class MachineModel: Identifiable {
                 item.question, with: choice, note: note, machine: name, ifPending: { [weak self] in self?.pending(item) == true },
                 onSending: { [weak self] in
                     isSent = $0
-                    // Not when the receipt is here: the next question can come before it.
-                    if $0, yes, let what = Self.what(item.card) { self?.allowed[item.question.sessionId] = (item.question.key, what) }
+                    // Not when the receipt is here: the next question can come before it. A second yes to the same can be refused, and its card is
+                    // still the one that was asked again.
+                    if $0, yes, let what = Self.what(item.card), self?.allowed[item.question.sessionId]?.what != what {
+                        self?.allowed[item.question.sessionId] = (item.question.key, what)
+                    }
                 })
             guard item.id.pairing == accessGeneration else { return nil }
             settle(item, by: receipt.by)
