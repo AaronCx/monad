@@ -1703,6 +1703,9 @@ public actor FakeMachine: Transport {
         announce(session)
     }
 
+    /// Those of a no are the next message by themselves.
+    private func wordsFollow(in session: String) -> Bool { queued[session]?.contains { $0.prompt.id.hasPrefix("note-") } == true }
+
     private func holdRest(of session: String) { if queued[session]?.isEmpty == false, heldQueues.insert(session).inserted { queueChanged(session) } }
 
     /// `isTakenBack`: its phone was taken off the list before the agent had the message, and that is no end that a person waits for.
@@ -1854,8 +1857,9 @@ public actor FakeMachine: Transport {
                 let said: JSONValue = [["type": "content", "content": ["type": "text", "text": "The user declined this tool call"]]]
                 update(["sessionUpdate": "tool_call_update", "toolCallId": .string(call), "status": "failed", "content": said], session)
                 update(["sessionUpdate": "usage_update", "used": 12, "size": 432_000, "cost": ["amount": .number(0.000576), "currency": "USD"]], session)
-                append(.error, ["message": "A no ends opencode's answer. Write a message to go on: what waits goes out then too.", "notice": true], to: session)
-                holdRest(of: session)
+                let isFollowed = wordsFollow(in: session), more = isFollowed ? "" : " Write a message to go on: what waits goes out then too."
+                append(.error, ["message": .string("A no ends opencode's answer.\(more)"), "notice": true], to: session)
+                if !isFollowed { holdRest(of: session) }
                 return false
             }
             finish(isAllowed ? "completed" : "failed", isAllowed ? output : nil, isAsked: true)
@@ -1891,7 +1895,7 @@ public actor FakeMachine: Transport {
                 return true
             }
             // The agent ends it, and then only the words of the no go on by themselves.
-            if queued[session]?.contains(where: { $0.prompt.id.hasPrefix("note-") }) != true { holdRest(of: session) }
+            if !wordsFollow(in: session) { holdRest(of: session) }
             turns[session]?.cancel()
         }
         return true
