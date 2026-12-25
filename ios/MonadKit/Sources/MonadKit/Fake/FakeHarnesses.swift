@@ -226,7 +226,7 @@ struct FakeHarnesses: Sendable {
             let everywhere = known(backend) ?? []
             if backend == Self.opencode, let model = now.model {
                 let models = (ownList(of: session) ?? everywhere).filter { Self.provider(of: $0.id) == Self.provider(of: model) }
-                return models.contains { $0.id == model } ? models : [ModelChoice(id: model, name: model)] + models
+                return models.contains { $0.id == model } ? models : [Self.unlisted(model)] + models
             }
             return (catalog[session] ?? ownList(of: session)).map { Self.fill($0, from: everywhere) } ?? everywhere
         }
@@ -281,6 +281,14 @@ struct FakeHarnesses: Sendable {
     static func isGated(_ backend: String) -> Bool { gated[backend] != nil }
     /// Who has a model of opencode's.
     private static func provider(of model: String) -> Substring { model.prefix { $0 != "/" } }
+    private static let providers: [Substring: String] = [
+        "anthropic": "Anthropic", "openai": "OpenAI", "github-copilot": "GitHub Copilot", "openrouter": "OpenRouter", "xai": "xAI",
+    ]
+    /// One that a chat runs on and no list has any more.
+    private static func unlisted(_ model: String) -> ModelChoice {
+        let provider = provider(of: model)
+        return ModelChoice(id: model, name: "\(model.dropFirst(provider.count + 1)) (\(providers[provider] ?? String(provider)))")
+    }
     /// These do in Codex what a person would have to be asked about.
     private static let codexCommands: Set<Substring> = ["plan", "rename", "compact", "mcp", "review", "review-branch", "review-commit", "goal", "logout"]
 
@@ -375,7 +383,7 @@ struct FakeHarnesses: Sendable {
         catalog[choice.backend] = models
         guard refusedModels.contains(model) else { return nil }
         let offered = models.map(\.id).filter { Self.provider(of: $0) == provider }
-        let who = ["github-copilot": "GitHub Copilot", "openrouter": "OpenRouter"][provider].map { "\($0) does not offer your account" } ?? "opencode does not offer"
+        let who = ["github-copilot", "openrouter"].contains(provider) ? "\(Self.providers[provider]!) does not offer your account" : "opencode does not offer"
         let more = offered.count > 5 ? " and \(offered.count - 5) more" : ""
         return Complaint(option: .model, message: "\(who) the model \"\(model)\" (offered: \(offered.prefix(5).joined(separator: ", "))\(more))")
     }
