@@ -134,7 +134,10 @@ private typealias Turns = Studio.Turns
 
     /// The first one may have run, so what is said of the second one alone is not the whole truth.
     @Test func aRefusedRepeatDoesNotSayThatNothingRan() async {
-        let codes = ["nonce_refused": 401, "too_many_requests": 429, "login_refused": 403, "clock_differs": 401, "seal_refused": 400, "too_many_cancels": 429]
+        let codes = [
+            "nonce_refused": 401, "too_many_requests": 429, "login_refused": 403, "clock_differs": 401, "seal_refused": 400, "too_many_cancels": 429,
+            "too_many_changes": 429,
+        ]
         for (code, status) in codes {
             #expect(await send(courier(Studio(Turns.passedOnTwice, Turns.refuses(status, code)))) == .failure(Self.notSure), "\(code)")
             #expect(await send(courier(Studio(Self.held, Turns.refuses(status, code)))) == .failure(Self.notSure), "\(code)")

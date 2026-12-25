@@ -8,6 +8,15 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     /// When it began, as monadd wrote it.
     public var ts: String
     public var content: Content
+    /// Of a message that the agent did not get, because the model or the effort was refused or its turn ended before. When it goes out after
+    /// all, the log has it again.
+    public var wentBack: Bool?
+    /// Of that message and of the end of its turn: what the log says that becomes of it. Nil where only the queue knows it.
+    public var becomes: LogEvent.Becomes?
+    /// Of the end of such a turn: where the message is.
+    public var notSent: Int64?
+    /// Of an error that is none: which message in the queue waits, and for what it did then.
+    public var held: MessageHeld?
 
     public var id: Int64 { position }
 
@@ -23,6 +32,10 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
         /// A turn that did not just end: "cancelled", "max_tokens", "refusal".
         case stopped(reason: String)
         case failure(message: String)
+        /// Another model or effort, from the next message on.
+        case options(OptionsChanged)
+        /// A message did not reach the agent, and `wentBack` is on its row.
+        case refused(OptionRefused)
         /// Something in the log that this version has no picture for, or that it could not read.
         case other(kind: String)
     }
@@ -38,8 +51,18 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
         if case .prompt = content { true } else { false }
     }
 
+    /// What the phone called it. One that was written at the computer can have none.
+    public var promptId: String? {
+        if case .prompt(_, let id) = content { id } else { nil }
+    }
+
     var isPlan: Bool {
         if case .plan = content { true } else { false }
+    }
+
+    /// It can come at any moment of a turn and ends nothing there: a message goes on after it.
+    var isBeside: Bool {
+        if case .options = content { true } else { isPlan }
     }
 }
 

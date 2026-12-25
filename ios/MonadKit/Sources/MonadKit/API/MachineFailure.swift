@@ -20,6 +20,9 @@ public enum MachineFailure: Error, Hashable, Sendable {
     case keyGone
     /// monadd said no, with its code and its words.
     case refused(status: Int, code: String, message: String)
+    /// A start with the id of its first message made this session before, and this request was another one. So an earlier try arrived, and the
+    /// message is not to be sent with another id where the session has it. From a computer with details-v1.
+    case startedBefore(session: String)
     /// An answer that this version cannot read.
     case unreadable(String)
     /// The person did not confirm, or the key is gone because the enrolled fingerprints changed.
@@ -28,6 +31,9 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// Tailscale answers on the computer, and nothing behind it does: monadd is not running, or does not listen now. It can
     /// be there again at any moment, as with a computer that is off, but the person has something else to look at.
     public static let noMonadd = MachineFailure.unreachable("monadd does not answer behind Tailscale.")
+
+    /// Nobody was asked to confirm: the person had something else before them.
+    public static let notAsked = MachineFailure.notConfirmed("What it is about was not on screen.")
 
     // The line broke, was closed or was too slow, and the computer was there a moment before. Nobody has to look whether it is awake.
     /// Also of a computer that is there and whose answers get lost on the way.
@@ -63,14 +69,14 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// Refusals that are about one request or one moment: another try gets another number, or comes when it is over.
     private static let passing: Set<String> = [
         "clock_differs", "request_repeated", "nonce_refused", "signature_invalid", "login_refused", "too_many_requests", "too_many_streams",
-        "too_many_cancels", "mixed_preview_limit",
+        "too_many_cancels", "too_many_changes", "mixed_preview_limit",
     ]
 
     /// Trying again gives the same answer. The code says so and not the status, which several codes share. From 500 on it is a
     /// fault on the computer, whatever its code, and the next try can be a good one.
     public var isFinal: Bool {
         switch self {
-        case .unpaired, .removed, .keyGone: true
+        case .unpaired, .removed, .keyGone, .startedBefore: true
         case .refused(let status, let code, _): status < 500 && !Self.passing.contains(code)
         case .unreachable, .notThrough, .stranger, .unreadable, .locked, .notConfirmed: false
         }
@@ -83,6 +89,8 @@ public enum MachineFailure: Error, Hashable, Sendable {
         case .unreachable, .notThrough, .stranger, .unreadable: true
         // It can have been removed while the request was under way, and what it asked for was done by then.
         case .removed: true
+        // This one did not. An earlier one with the same message did.
+        case .startedBefore: true
         // Repeated: one with the same bytes came before. And from 500 on something broke there, nobody knows how late.
         case .refused(let status, let code, _): status >= 500 || code == "request_repeated"
         case .unpaired, .locked, .keyGone, .notConfirmed: false
@@ -91,6 +99,10 @@ public enum MachineFailure: Error, Hashable, Sendable {
 
     /// The computer had the same request before, and does not say what became of it. So there is nothing more to say than that.
     public var isDoubt: Bool { if case .refused(_, "request_repeated", _) = self { true } else { false } }
+
+    /// Nobody agreed yet that this provider gets this chat, or it is another one by now behind the same name. Nothing was changed or started.
+    /// The person reads the sentence of now before anything is signed.
+    public var needsAgreement: Bool { if case .refused(_, "agreement_needed", _) = self { true } else { false } }
 
     /// The computer itself ended this pairing, so what belongs to it here ends too.
     public var isRemoval: Bool { self == .removed }

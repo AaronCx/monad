@@ -113,7 +113,8 @@ private struct ConfirmedKey: DeviceKey {
         try await eventually("online") { machine.reach == .online }
         let talk = machine.conversation(session)
         await talk.open()
-        try await eventually("live") { talk.link == .live && talk.canSend }
+        // All that a connection asks for is there, so nothing more signs by itself.
+        try await eventually("live") { talk.link == .live && talk.canSend && talk.options != nil }
         return Screen(studio: studio, app: app, machine: machine, talk: talk, session: session)
     }
 
@@ -725,7 +726,9 @@ private struct ConfirmedKey: DeviceKey {
             case .rename: return await machine.rename(screen.session, to: "b")
             case .pin: return await machine.mark(screen.session, pinned: true)
             case .stop: await talk.stop()
-            case .choose: await talk.choose(model: "sonnet")
+            case .choose:
+                await talk.choose(model: "sonnet")
+                return talk.optionsProblem
             case .takeBack: await talk.takeBack(waits.id)
             case .older: await talk.loadOlder()
             case .changes, .file:

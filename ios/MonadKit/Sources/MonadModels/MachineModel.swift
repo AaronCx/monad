@@ -70,10 +70,21 @@ public final class MachineModel: Identifiable {
     @ObservationIgnored private var isStreamOpen = false
     private var queueVerification: UUID?
     var queueConnection: UUID? { machineFeedOpen ? queueVerification : nil }
-    /// How many messages are in each queue that waits for a person.
-    private var heldQueues: [String: Int] = [:]
+    /// The messages in each queue that waits for a person, and how many they are: one that this version cannot read waits too.
+    private var heldQueues: [String: (count: Int, ids: [String], heldFor: HeldFor?)] = [:]
     /// Zero also when it is not known.
-    func heldMessages(in session: String) -> Int { machineFeedOpen ? heldQueues[session] ?? 0 : 0 }
+    func heldMessages(in session: String) -> Int { machineFeedOpen ? heldQueues[session]?.count ?? 0 : 0 }
+    /// Nil when it does not wait for a person, and when that is not known.
+    func heldIds(in session: String) -> [String]? { machineFeedOpen ? heldQueues[session]?.ids : nil }
+    /// Nil also where the computer does not say it.
+    func heldFor(in session: String) -> HeldFor? { machineFeedOpen ? heldQueues[session]?.heldFor : nil }
+    /// What the computer answered of a queue, for somebody who knows that no news of it came since the question.
+    func heard(_ queue: WaitingQueue, of session: String) {
+        heldQueues[session] = queue.held ? (queue.prompts.count, queue.prompts.map(\.id), queue.heldFor) : nil
+    }
+    /// Goes up when the folders of the computer changed, and when that can have been missed. Whoever shows some of them reads them anew.
+    private(set) var folderNews = 0
+    @ObservationIgnored private var readingOpen: Task<Void, Never>?
     private(set) var mixedGeneration = UUID()
     private var ended = false
     /// Newest first.
@@ -85,8 +96,15 @@ public final class MachineModel: Identifiable {
     /// The keys of those that this version of the app cannot read.
     private(set) var unreadableQuestions: Set<String> = []
     public private(set) var info: MachineInfo?
-    public private(set) var projects: [Project] = []
+    /// For `Exact.name`: an accent apart from its letter is the same name there.
+    public var isMac: Bool { info?.platform == "darwin" }
+    @ObservationIgnored private var infoOrder = AnswerOrder()
     public private(set) var hasMore = false
+    /// Sessions that began in a folder that was no repository any more, though the person had read that it was one, and in which they wrote
+    /// nothing since. Only while the app runs.
+    var openedUnasked: Set<String> = []
+    /// Those of them where VoiceOver has said so.
+    @ObservationIgnored var saidUnasked: Set<String> = []
 
     private let pairedClient: MachineClient
     /// Requests, including stream reconnects, belong to one uninterrupted pairing.
@@ -108,7 +126,7 @@ public final class MachineModel: Identifiable {
     private let environment: AppEnvironment
     private let transport: any Transport
     /// The app wants news of it. The loop can have ended by itself all the same, after a refusal for good.
-    @ObservationIgnored private var isOn = false
+    @ObservationIgnored private(set) var isOn = false
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var losing: Task<Void, Never>?
     /// It began when an open line broke, and the pause before the next try is part of it.
@@ -156,6 +174,7 @@ public final class MachineModel: Identifiable {
     }
 
     public var now: Date { environment.now() }
+    func pause(_ time: Duration) async { await environment.pause(time) }
 
     // MARK: Staying in touch
 
@@ -163,6 +182,7 @@ public final class MachineModel: Identifiable {
     public func start() {
         isOn = true
         connect()
+        for conversation in conversations.values { conversation.model?.cameOnScreen() }
     }
 
     /// Only what waits for the key goes on. The streams and the conversations know that of themselves: each of them signs on its own, and the
@@ -261,6 +281,8 @@ public final class MachineModel: Identifiable {
                 if !Task.isCancelled, !ended, reach != .unpaired {
                     if queueVerification != nil { queueVerification = UUID() }
                     machineFeedOpen = true
+                    // Nobody tells what was changed while there was no line.
+                    if info?.supportsDetails == true { folderNews += 1 }
                 }
             case .event(let event):
                 guard let event = try? MachineEvent(event) else { continue }
@@ -306,7 +328,8 @@ public final class MachineModel: Identifiable {
             reach = .unpaired
             (questions, unreadableQuestions) = ([], [])
             lastSettlement = nil
-            notice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(failure, name))" : nil
+            answerNotice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(failure, name))" : nil
+            notAsked = []
             outstandingAnswers = 0
             onRefusal()
             for entry in conversations.values { entry.model?.pairingRefused() }
@@ -387,16 +410,12 @@ public final class MachineModel: Identifiable {
         var isReading = true
         defer { if isReading { refreshing = nil } }
         do {
+            let asked = infoOrder.ask()
             let info = try await client.machine()
             guard !Task.isCancelled, !ended, reach != .unpaired else { return false }
-            if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
-            self.info = info
+            keep(info, asked: asked)
             // The feed and the verified machine info suffice. The list of questions may fail separately.
             if queueVerification == nil { queueVerification = UUID() }
-            if !info.name.isEmpty, info.name != ownName {
-                ownName = info.name
-                renamed()
-            }
             let page = try await client.sessions()
             // A host that has session reading and writing may not have the questions route yet.
             let list: QuestionList?
@@ -435,12 +454,38 @@ public final class MachineModel: Identifiable {
             missed = error == .locked && unlocks != before ? nil : error
             // While its stream is open, a computer that answers with a refusal is there all the same.
             switch error {
-            case .refused, .unreadable, .notConfirmed, .notThrough, .stranger: if !isStreamOpen { lose(error) }
+            case .refused, .startedBefore, .unreadable, .notConfirmed, .notThrough, .stranger: if !isStreamOpen { lose(error) }
             case .unreachable, .unpaired, .removed, .keyGone: lose(asKnown(error))
             // That is of this phone and says nothing of the computer.
             case .locked: break
             }
             return false
+        }
+    }
+
+    /// Only what it says of itself, and so what it offers for a session: that changes while nothing else does. Whether an answer came.
+    func readOffer() async -> Bool { await askForOffer() == nil }
+
+    /// The same for whoever has to say why nothing came. Nil: it is there.
+    func askForOffer() async -> MachineFailure? {
+        let asked = infoOrder.ask()
+        do {
+            let info = try await client.machine()
+            guard !Task.isCancelled, !ended, reach != .unpaired else { return .unpaired }
+            keep(info, asked: asked)
+            return nil
+        } catch { return error }
+    }
+
+    private func keep(_ info: MachineInfo, asked: Int) {
+        guard infoOrder.takes(asked) else { return }
+        if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
+        self.info = info
+        // It stands in what a finger confirms. monadd checks the name in its settings, and sends that of a host as it is.
+        let name = DeviceName.clean(info.name, fallback: ownName, atMost: 64)
+        if name != ownName {
+            ownName = name
+            renamed()
         }
     }
 
@@ -513,8 +558,9 @@ public final class MachineModel: Identifiable {
 
     private func take(_ event: MachineEvent) async {
         found()
-        if case .queue(let session, let held, let count) = event {
-            heldQueues[session] = held == true ? count : nil
+        if case .queue(let session, let held, let count, let ids, let heldFor) = event {
+            // All of it anew, and so without a word where this one has none.
+            heldQueues[session] = held == true ? count.map { ($0, ids ?? [], heldFor) } : nil
             conversations[session]?.model?.queueChanged()
             return
         }
@@ -567,9 +613,26 @@ public final class MachineModel: Identifiable {
                 lastSettlement = (identity(question), by)
             }
             questions.removeAll { $0.key == key }
+        case .foldersChanged:
+            folderNews += 1
+            readOpenSessions()
         // The proof of its stream says which machine it is.
         case .hello, .queue, .other:
             break
+        }
+    }
+
+    /// Whether a phone may write to a session goes with its folder, and no news of the session itself come for that alone. One read at a time, and
+    /// all of them once more when there were news meanwhile, however many.
+    private func readOpenSessions() {
+        guard readingOpen == nil else { return }
+        readingOpen = Task {
+            var seen: Int?
+            while seen != folderNews, !ended {
+                seen = folderNews
+                for session in conversations.filter({ $0.value.model != nil }).keys { await find(session, again: true) }
+            }
+            readingOpen = nil
         }
     }
 
@@ -628,8 +691,58 @@ public final class MachineModel: Identifiable {
     }
 
     /// What an answer did not do. The card that it was for can be gone by then, so it is said elsewhere too.
-    public private(set) var notice: String?
-    public func forgetNotice() { notice = nil }
+    private var answerNotice: String? {
+        didSet {
+            isAnswerSaid = false
+            if answerNotice != nil { noticesSoFar += 1 }
+        }
+    }
+    @ObservationIgnored private var isAnswerSaid = false
+    private struct NotAsked {
+        let message: String
+        let session: String
+        let isUnsure: Bool
+        var isSaid = false
+    }
+    /// Messages that need a finger, and whose conversation was not on screen when their turn came.
+    private var notAsked: [NotAsked] = []
+    /// Two of them can have the same words, as for two sessions of one name, or when a second tap ends as the first one did. So whoever wants to know
+    /// whether there is a new one compares this.
+    private(set) var noticesSoFar = 0
+
+    /// What did not go out, and is not said where the person is. Neither hides the other.
+    public var notice: String? { together(answerNotice, notAsked) }
+    public func forgetNotice() { (answerNotice, notAsked) = (nil, []) }
+
+    /// What of it nobody has said aloud yet. Each is given once.
+    func takeNotices() -> String? {
+        let news = together(isAnswerSaid ? nil : answerNotice, notAsked.filter { !$0.isSaid })
+        isAnswerSaid = true
+        for index in notAsked.indices {
+            notAsked[index].isSaid = true
+            conversations[notAsked[index].session]?.model?.wasSaid(notAsked[index].message)
+        }
+        return news
+    }
+
+    private func together(_ answer: String?, _ notAsked: [NotAsked]) -> String? {
+        var notices = [answer].compactMap(\.self)
+        for one in notAsked {
+            let words = FolderWords.notAsked(in: summary(of: one.session)?.title ?? "A session", isUnsure: one.isUnsure)
+            if !notices.contains(words) { notices.append(words) }
+        }
+        return notices.isEmpty ? nil : notices.joined(separator: "\n")
+    }
+
+    func sayNotAsked(_ message: String, in session: String, isUnsure: Bool) {
+        notAsked.append(NotAsked(message: message, session: session, isUnsure: isUnsure))
+        noticesSoFar += 1
+    }
+    func hasNotice(of message: String) -> Bool { notAsked.contains { $0.message == message } }
+    /// Nil for all of the session: its conversation is open, and says it at each of them.
+    func forgetNotAsked(_ messages: [String]? = nil, in session: String) {
+        notAsked.removeAll { $0.session == session && messages?.contains($0.message) != false }
+    }
 
     /// The question is as it was on screen, as far as this phone knows, also when its computer is out of reach.
     private func isOpen(_ item: QuestionItem) -> Bool {
@@ -654,14 +767,14 @@ public final class MachineModel: Identifiable {
         let notThisTry = "This try\(note == nil ? " was" : " and its note were") not sent, but an earlier one may have arrived. Check the conversation."
         guard item.id.pairing == accessGeneration else {
             if isRetry {
-                notice = "\(item.session): The pairing with \(name) changed. \(notThisTry)"
-            } else if note != nil { notice = "\(item.session): The pairing with \(name) changed, so your note was not sent." }
+                answerNotice = "\(item.session): The pairing with \(name) changed. \(notThisTry)"
+            } else if note != nil { answerNotice = "\(item.session): The pairing with \(name) changed, so your note was not sent." }
             return nil
         }
         func unsent(_ why: String) -> String { note == nil ? why : "\(Self.sentence(why)) Your note was not sent." }
         let noteInDoubt = note == nil ? "" : " Your note may not have arrived."
         /// That the pairing was refused meanwhile has been said, and not what became of the note.
-        func addNote() { if let said = notice { notice = said + noteInDoubt } }
+        func addNote() { if let said = answerNotice { answerNotice = said + noteInDoubt } }
         /// `by` as the computer said it.
         func settled(by: String?) -> String {
             let didNotCount = "so your \(yes ? "yes" : note == nil ? "no" : "no and your note") did not count."
@@ -690,22 +803,22 @@ public final class MachineModel: Identifiable {
             let what = isRetry ? notThisTry : "Nothing was sent.\(note == nil ? "" : " Your note was not sent either.")"
             return "\(item.session): \(Self.sentence(Words.of(why, name))) \(what)"
         }
-        notice = nil
+        answerNotice = nil
         if isKeyGone {
-            notice = unsent("This phone has no key for \(name) any more. Pair it again.")
-            return notice
+            answerNotice = unsent("This phone has no key for \(name) any more. Pair it again.")
+            return answerNotice
         }
         guard isOpen(item) else {
-            notice = end ?? unsent("\(item.session): this question changed or does not wait any more on \(name). Check the current question.")
+            answerNotice = end ?? unsent("\(item.session): this question changed or does not wait any more on \(name). Check the current question.")
             return nil
         }
         guard reach.isHopeful else {
-            notice = notSent()
+            answerNotice = notSent()
             return nil
         }
         guard let choice = yes ? item.card?.allowOnce : item.card?.reject else {
-            notice = unsent("This question has to be answered on \(name).")
-            return notice
+            answerNotice = unsent("This question has to be answered on \(name).")
+            return answerNotice
         }
         tried.insert(item.id)
         outstandingAnswers += 1
@@ -719,7 +832,7 @@ public final class MachineModel: Identifiable {
             guard item.id.pairing == accessGeneration else { return nil }
             settle(item, by: receipt.by)
             if receipt.accepted { return nil }
-            notice = settled(by: receipt.by)
+            answerNotice = settled(by: receipt.by)
             return nil
         } catch {
             let isUnsure = error.mayHaveRun && isSent
@@ -730,13 +843,13 @@ public final class MachineModel: Identifiable {
             }
             // Someone may have answered meanwhile, and then the question is another one or gone.
             if case .refused(_, "card_changed", _) = error, let end {
-                notice = end
+                answerNotice = end
                 return nil
             }
             // Refused by this phone while the question is as it was: the connection went while the person confirmed.
             if case .refused(0, "card_changed", _) = error, isOpen(item) {
-                notice = notSent()
-                return pending(item) ? notice : nil
+                answerNotice = notSent()
+                return pending(item) ? answerNotice : nil
             }
             let isRead = if case .refused = error { await readAll() } else { false }
             guard item.id.pairing == accessGeneration else {
@@ -751,14 +864,14 @@ public final class MachineModel: Identifiable {
                 words = "Not confirmed. \(notThisTry)"
             } else if case .refused = error, let end {
                 // This one did not count, and the question is over all the same.
-                notice = end
+                answerNotice = end
                 return nil
             } else if isRetry, !isRead {
                 // Only a new list says that the question still waits, and so that no earlier try counted. Why this one was turned
                 // away is left out: "answer once more" is wrong then, and with very large letters the card needs the room.
                 words = notThisTry
             } else { words = unsent(words) }
-            notice = "\(item.session): \(words)"
+            answerNotice = "\(item.session): \(words)"
             if pending(item) { return words }
             return nil
         }
@@ -781,26 +894,29 @@ public final class MachineModel: Identifiable {
     }
 
     /// What a session is has to be known before anything is sent to it. The news say it of one that is on the list, and nothing
-    /// of an archived one, so that is asked for again. `again`: also of one that is on the list, where that can be old.
-    func find(_ session: String, again: Bool = false) async {
+    /// of an archived one, so that is asked for again. `again`: also of one that is on the list, where that can be old. Gives what the computer
+    /// answered, also where the news know better.
+    @discardableResult
+    func find(_ session: String, again: Bool = false) async -> SessionSummary? {
         var isListed: Bool { sessions.contains { $0.id == session } }
-        guard again || !isListed else { return }
+        guard again || !isListed else { return nil }
         while !Task.isCancelled {
             let asked = hearings
-            guard let found = try? await client.session(session) else { return }
+            guard let found = try? await client.session(session) else { return nil }
             guard isOlder(found, asked: asked) else {
                 // Something was heard of it meanwhile. It can be an earlier state, and nothing would correct that where no news come.
-                if isListed { return }
+                if isListed { return found }
                 continue
             }
             // Two can be under way, and the earlier answer can come last.
-            guard found.lastSeq >= summary(of: session)?.lastSeq ?? 0 else { return }
+            guard found.lastSeq >= summary(of: session)?.lastSeq ?? 0 else { return found }
             others[session] = found
-            guard isListed else { return }
+            guard isListed else { return found }
             put(found, asked: asked)
             try? await store.save([found])
-            return
+            return found
         }
+        return nil
     }
 
     /// The same one for as long as someone has it, so that two screens of it are never two connections.
@@ -812,16 +928,38 @@ public final class MachineModel: Identifiable {
         return model
     }
 
-    public func loadProjects() async {
-        if let found = try? await client.projects() { projects = found }
+    /// Where a session can start, as far as the computer says it without a look into its areas.
+    @discardableResult
+    public func loadProjects() async -> Result<ProjectList, MachineFailure> {
+        do { return .success(try await client.projectList()) } catch { return .failure(error) }
     }
 
-    /// The session, or why not. `onSending` is called when the start itself goes out.
+    func folders(in folder: FolderRef) async -> Result<FolderLevel, MachineFailure> {
+        do { return .success(try await client.folders(in: folder)) } catch { return .failure(error) }
+    }
+
+    /// Where the person starts first here. What an app cannot read is no star.
+    func star() async -> Star? {
+        guard let kept = try? await store.star() else { return nil }
+        return try? JSONDecoder().decode(Star.self, from: kept)
+    }
+
+    /// False when the phone does not keep it.
+    func keep(_ star: Star?) async -> Bool {
+        do {
+            try await store.save(star: star.map { try JSONEncoder().encode($0) })
+            return true
+        } catch { return false }
+    }
+
+    /// The session, or why not. `reason` is what the person confirms. `onSending` is called when the start itself goes out. `isOneTry` and `mayAsk`
+    /// as with the client.
     public func start(
-        _ new: NewSession, onSending: @escaping @MainActor @Sendable (_ isOut: Bool) -> Void
+        _ new: NewSession, reason: String, isOneTry: Bool = false, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
+        onSending: @escaping @MainActor @Sendable (_ isOut: Bool) -> Void
     ) async -> Result<SessionSummary, MachineFailure> {
         do {
-            let summary = try await client.start(new, onSending: onSending)
+            let summary = try await client.start(new, reason: reason, isOneTry: isOneTry, mayAsk: mayAsk, onSending: onSending)
             put(summary)
             return .success(summary)
         } catch {

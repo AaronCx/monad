@@ -74,7 +74,7 @@ final class Counter: Transport, @unchecked Sendable {
     @Test func readsOrderedQueueWithSignatureStatusAndBoundedPreviews() async throws {
         let prefix = String(repeating: "e\u{0301}", count: 99)
         let response = queueResponse(#"""
-            {"id":"Second_2","text":"\#(prefix)\u202E!omitted text","queuedAt":"","deviceId":"omitted device","signatureRecorded":true},
+            {"id":"Second_2","text":"\#(prefix)\u202E!omitted text","queuedAt":"","deviceId":"air","signatureRecorded":true},
             {"id":"first-1","text":"Don\#("\u{2019}")t stop \#("\u{2014}") caf\#("e\u{301}")","queuedAt":"","deviceId":null,"signatureRecorded":false}
             """#, held: true)
         let counter = Counter((200, response))
@@ -83,6 +83,7 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(queue.prompts.map(\.id) == ["Second_2", "first-1"])
         #expect(queue.prompts.map(\.signatureRecorded) == [true, false])
         #expect(queue.prompts.map(\.preview) == [prefix + #"\u{202E}! [truncated]"#, "Don\u{2019}t stop \u{2014} cafe\u{301}"])
+        #expect(queue.prompts.map(\.deviceId) == ["air", nil])
         #expect(!String(reflecting: queue).contains("omitted"))
 
         #expect(counter.requests.count == 1)
@@ -93,6 +94,27 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(request.httpBody == nil)
         #expect(request.value(forHTTPHeaderField: "Monad-Nonce") == nil)
         #expect(request.value(forHTTPHeaderField: "Monad-Signature") == nil)
+    }
+
+    /// Whoever takes one back needs all of it. The others are not said, and of a queue that cannot be read none is.
+    @Test func oneWaitingMessageCanBeReadWhole() async throws {
+        let long = String(repeating: "a", count: 300) + "\u{202E}!"
+        let rows = #"{"id":"one","text":"\#(long)","queuedAt":"","deviceId":null},{"id":"two","text":"b","queuedAt":"","deviceId":null}"#
+        let counter = Counter((200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows, session: "other")), (409, #"{"error":{"code":"x y"}}"#))
+        let client = try client(counter)
+        #expect(try await client.text(ofWaiting: "one", in: Self.queueSession) == long)
+        #expect(try await client.text(ofWaiting: "three", in: Self.queueSession) == nil)
+        for _ in 0..<2 { await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) { try await client.text(ofWaiting: "one", in: Self.queueSession) } }
+        #expect(counter.requests.allSatisfy { $0.httpMethod == "GET" && $0.url?.query() == nil })
+    }
+
+    /// A message without an id that can be read waits like the others, so it counts.
+    @Test func theNewsOfAQueueNameItsMessages() throws {
+        func queue(_ prompts: String) throws -> MachineEvent {
+            try MachineEvent(ServerSentEvent(id: nil, name: "queue", data: #"{"sessionId":"s","held":true\#(prompts)}"#))
+        }
+        #expect(try queue(#","prompts":[{"id":"a","queuedAt":""},{"id":7},{"id":"b"}]"#) == .queue(sessionId: "s", held: true, count: 3, ids: ["a", "b"]))
+        #expect(try queue("") == .queue(sessionId: "s", held: true, count: nil, ids: nil))
     }
 
     @Test func legacyQueueKeepsSignatureStatusUnknown() async throws {
@@ -115,14 +137,15 @@ final class Counter: Transport, @unchecked Sendable {
     @Test func acceptsQueueAtTheDisplayAndRowLimits() async throws {
         let text = String(repeating: "💬", count: 200)
         let idPrefix = String(repeating: "a", count: 62)
-        let ids = (10..<30).map { "\(idPrefix)\($0)" }
+        // Twenty, and one that came back.
+        let ids = (10...30).map { "\(idPrefix)\($0)" }
         let rows = ids.map { id in
             #"{"id":"\#(id)","text":"\#(text)","queuedAt":"","deviceId":null,"signatureRecorded":false}"#
         }
         let counter = Counter((200, queueResponse(rows.joined(separator: ","))))
         let queue = try await client(counter).queue(in: Self.queueSession, signatures: true)
         #expect(queue.prompts.map(\.id) == ids)
-        #expect(queue.prompts.map(\.preview) == Array(repeating: text, count: 20))
+        #expect(queue.prompts.map(\.preview) == Array(repeating: text, count: 21))
     }
 
     @Test func rejectsMalformedQueueAndDoesNotFallBack() async throws {
@@ -148,7 +171,7 @@ final class Counter: Transport, @unchecked Sendable {
             queueResponse(row).replacing(#""valid""#, with: #""\u212A""#),
             queueResponse(row).replacing("valid", with: String(repeating: "a", count: 65)),
             queueResponse("\(row),\(row)"),
-            queueResponse((0...20).map { row.replacing("valid", with: "prompt-\($0)") }.joined(separator: ",")),
+            queueResponse((0...21).map { row.replacing("valid", with: "prompt-\($0)") }.joined(separator: ",")),
         ]
         for response in invalid {
             let counter = Counter((200, response), (200, queueResponse()))
@@ -652,6 +675,13 @@ final class Counter: Transport, @unchecked Sendable {
         #""changes":[{"path":"a","old":"b","new":"c","whole":false}],"#, #""changes":[{"path":"a","old":"b","new":"c","whole":null}],"#,
         #""changes":[{"path":"a","old":"b","new":"c","whole":"true"}],"#, #""changes":[{"path":"a","old":"b","new":"c","whole":1}],"#,
         #""changes":[{"path":"a","new":"c"},{"path":"b","new":"c","whole":{"yes":true}}],"#, #""whole":true,"#,
+        // The same for a part, and for a no that ends the answer.
+        #""changes":[{"path":"a","old":"b","new":"c","part":false}],"#, #""changes":[{"path":"a","old":"b","new":"c","part":null}],"#,
+        #""changes":[{"path":"a","new":"c"},{"path":"a","old":"b","new":"c","part":"yes"}],"#, #""part":true,"#,
+        #""noEndsAnswer":false,"#, #""noEndsAnswer":null,"#, #""noEndsAnswer":1,"#, #""noEndsAnswer":{"yes":true},"#,
+        // What goes at that place of the file is not on the card.
+        #""changes":[{"path":"a","new":"c","part":true}],"#, #""changes":[{"path":"a","old":null,"new":"c","part":true}],"#,
+        #""changes":[{"path":"a","old":"b","new":"c","part":true},{"path":"a","new":"","part":true,"whole":true}],"#,
     ]) func aCardThatIsNotWholeCannotBeAllowed(more: String) async throws {
         let choices = #""choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#
         let whole = try QuestionCard(reading: #"{"title":"x","folder":"/w","# + choices)
@@ -674,11 +704,28 @@ final class Counter: Transport, @unchecked Sendable {
         #""kind":"edit","changes":[{"path":"a","old":null,"new":""},{"path":"b","old":"before","new":"after"}],"#,
         #""command":"echo example","changes":[{"path":"a","new":"b"}],"#,
         #""changes":[{"path":"a","old":"b","new":"c","whole":true},{"path":"b","new":"c","whole":true}],"#,
+        #""changes":[{"path":"a","old":"b","new":"c","part":true},{"path":"a","old":"","new":"e","part":true}],"noEndsAnswer":true,"#,
     ]) func aCompleteActionCanBeAllowed(more: String) throws {
         let card = try QuestionCard(
             reading: #"{"title":"Example","folder":"/w",\#(more)"choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#)
         #expect(card.allowOnce?.id == "y")
         #expect(card.reject?.id == "n")
+    }
+
+    /// Several places of one file come as several changes. They are one file.
+    @Test func aCardSaysThatANoEndsTheAnswer() throws {
+        let change = #""changes":[{"path":"a","old":"b","new":"c","part":true},{"path":"a","old":"d","new":"e","part":true}],"#
+        let choices = #""choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"cancel","name":"No, and tell it what to do","kind":"reject_once"}]}"#
+        for (field, isSaid) in [(#""noEndsAnswer":true,"#, true), (#""noEndsAnswer":1,"#, false), ("", false)] {
+            let card = try QuestionCard(reading: #"{"title":"Change a","kind":"edit","folder":"/w",\#(change)\#(field)\#(choices)"#)
+            #expect(card.endsWithNo == isSaid)
+            #expect(card.heading == "Change this file?" && card.changes?.count == 2)
+        }
+    }
+
+    @Test func aCardSaysThatTheOldTextOfAPartIsMissing() throws {
+        let card = try QuestionCard(reading: #"{"title":"Change a","kind":"edit","folder":"/w","changes":[{"path":"a","new":"c","part":true}],"choices":[]}"#)
+        #expect(card.whyNotWhole == "The old text of a change is not known.")
     }
 
     @Test func aCardWithAnUnfamiliarChoiceCanOnlyBeDenied() async throws {
@@ -815,8 +862,8 @@ final class Counter: Transport, @unchecked Sendable {
         let receipt = #"{"id":"n","state":"queued"}"#
         let counter = Counter((200, receipt), (200, #"{"nonce":"\#(Self.nonce)"}"#), (200, receipt))
         let client = try client(counter)
-        #expect(try await client.send(NewPrompt(id: "n", text: "hi"), to: "s1", isSigned: false).state == .queued)
-        _ = try await client.send(NewPrompt(id: "n", text: "hi"), to: "s1", isSigned: true)
+        #expect(try await client.send(NewPrompt(id: "n", text: "hi"), to: "s1", reason: nil).state == .queued)
+        _ = try await client.send(NewPrompt(id: "n", text: "hi"), to: "s1", reason: "Send")
         #expect(counter.requests.map { $0.value(forHTTPHeaderField: "Monad-Signature") != nil } == [false, false, true])
     }
 

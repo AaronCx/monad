@@ -1,0 +1,102 @@
+{
+  "note": "What a monadd with folders-v1 and details-v1 answers and takes (decision record 0014, \"Folders of an area\"), for the tests of both sides: monadd's tests read and check all of it, and the app's are to.",
+  "projects": {
+    "projects": [
+      {
+        "id": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f",
+        "name": "monad",
+        "branch": "main",
+        "hasChanges": false,
+        "lastSessionAt": "2026-12-22T10:01:00.000Z",
+        "folder": { "areaId": "a1b2c3d4-0000-4000-8000-000000000001", "path": ["github", "monad"] }
+      },
+      {
+        "id": "5d6b7c8a-1f2e-4d3c-8b9a-7c6d5e4f3a2b",
+        "name": "elsewhere",
+        "branch": null,
+        "hasChanges": null,
+        "lastSessionAt": null,
+        "folder": null
+      }
+    ],
+    "areas": [{ "id": "a1b2c3d4-0000-4000-8000-000000000001", "name": "Developer" }],
+    "recent": [
+      {
+        "areaId": "a1b2c3d4-0000-4000-8000-000000000001",
+        "path": ["github", "loglens"],
+        "repository": true,
+        "lastSessionAt": "2026-12-22T09:12:00.000Z"
+      }
+    ]
+  },
+  "projectsWithoutAnArea": { "projects": [], "areas": [], "recent": [] },
+  "level": {
+    "body": { "areaId": "a1b2c3d4-0000-4000-8000-000000000001", "path": ["github"] },
+    "answer": {
+      "folders": [
+        { "name": "loglens", "repository": true, "projectId": null },
+        { "name": "monad", "repository": true, "projectId": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f" },
+        { "name": "notes", "repository": false, "projectId": null },
+        { "name": "notes ", "repository": false, "projectId": null },
+        { "name": "photos \u202egnp", "repository": false, "projectId": null }
+      ],
+      "more": false
+    }
+  },
+  "start": {
+    "body": {
+      "backend": "claude-acp",
+      "folder": { "areaId": "a1b2c3d4-0000-4000-8000-000000000001", "path": ["github", "loglens"] },
+      "mode": "interactive",
+      "ownCopy": false,
+      "prompt": { "id": "5b0c0b0e-8f0c-4f59-9a0f-0a4f5d9d1c11", "text": "Look at the build" }
+    },
+    "answer": {
+      "id": "01a2828f-ee81-7000-82f0-a9a7b63225da",
+      "title": "Look at the build",
+      "project": { "id": "77aa1c1e-5d0e-4c55-8a51-2f6f0a9b8c7d", "name": "loglens" },
+      "folder": { "areaId": "a1b2c3d4-0000-4000-8000-000000000001", "path": ["github", "loglens"] },
+      "picked": true,
+      "backend": "claude-acp",
+      "model": null,
+      "effort": null,
+      "mode": "interactive",
+      "permissions": "ask",
+      "state": "running",
+      "openQuestions": 0,
+      "lastLine": "Look at the build",
+      "context": null,
+      "createdAt": "2026-12-22T09:12:00.000Z",
+      "lastActiveAt": "2026-12-22T09:12:00.000Z",
+      "pinned": false,
+      "archived": false,
+      "writable": true,
+      "signsMessages": false,
+      "lastSeq": 1
+    }
+  },
+  "refusals": [
+    { "status": 400, "code": "invalid_request", "message": "The request is not valid." },
+    { "status": 404, "code": "project_unavailable", "message": "A phone cannot use that folder now." },
+    {
+      "status": 400,
+      "code": "not_registered",
+      "message": "Its own copy and fix mode need a folder that is registered on the computer: monad project add <folder>."
+    },
+    {
+      "status": 409,
+      "code": "folder_changed",
+      "message": "That folder changed while the session was starting. Nothing was sent. Choose it again."
+    },
+    {
+      "status": 409,
+      "code": "project_rules_unreadable",
+      "message": "monad cannot read the permission rules in this project's .claude folder. Fix the file on the computer, then start again."
+    },
+    {
+      "status": 401,
+      "code": "signature_required",
+      "message": "This message must be signed: not everything asks a person in this session, or its folder is not a repository. If nothing asks there and this app cannot sign it, have the session ask again. On the computer: monad permissions ask <session>"
+    }
+  ]
+}

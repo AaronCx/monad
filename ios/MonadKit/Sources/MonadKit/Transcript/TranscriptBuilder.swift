@@ -83,8 +83,12 @@ public struct TranscriptBuilder: Sendable {
         commands = commands ?? older.commands
     }
 
-    /// `find` looks for the row of an older tool call: a command left in the background can end turns later.
-    public mutating func apply(_ event: LogEvent, find: (String) -> TranscriptRow? = { _ in nil }) {
+    /// `find` looks for the row of an older tool call: a command left in the background can end turns later. `findPrompt` looks for the
+    /// newest message with an id, and `promptAt` for the one with a number.
+    public mutating func apply(
+        _ event: LogEvent, find: (String) -> TranscriptRow? = { _ in nil }, findPrompt: (String) -> TranscriptRow? = { _ in nil },
+        promptAt: (Int64) -> TranscriptRow? = { _ in nil }
+    ) {
         guard event.seq > cursor else { return }
         let last = cursor
         cursor = event.seq
@@ -109,12 +113,28 @@ public struct TranscriptBuilder: Sendable {
         case .turnEnded:
             endTurn()
             let reason = event.payload["stopReason"]?.string ?? "end_turn"
-            if reason != "end_turn" { begin(.stopped(reason: reason), event) }
+            if reason != "end_turn" {
+                begin(.stopped(reason: reason), event)
+                keepBack(event, promptAt)
+            }
         case .error:
             // monadd writes no other end of a turn that failed, and some errors are only said on the way. When a turn goes on
             // after one, its calls say so themselves, and an answer that still comes counts.
             if event.payload["reportedModeId"] == nil { endTurn() }
-            begin(.failure(message: event.payload["message"]?.string ?? ""), event)
+            if let refused = OptionRefused(payload: event.payload) {
+                // Of a message that went out twice this is the newest one: a refusal comes in the turn that its message began.
+                mark(live.values.filter { $0.promptId == refused.promptId }.max { $0.position < $1.position } ?? findPrompt(refused.promptId), event)
+                begin(.refused(refused), event)
+                if let newest { live[newest]?.becomes = event.becomes }
+            } else {
+                begin(.failure(message: event.payload["message"]?.string ?? ""), event)
+                if let newest { live[newest]?.held = MessageHeld(payload: event.payload) }
+                keepBack(event, promptAt)
+            }
+        case .optionsChanged:
+            guard let change = OptionsChanged(payload: event.payload) else { return other(event.kind.rawValue, event) }
+            // Beside the conversation, like a plan: the turn that runs goes on with what it has.
+            put(.options(change), event)
         case .closed:
             endTurn()
         default:
@@ -223,6 +243,23 @@ public struct TranscriptBuilder: Sendable {
                 break
             }
         }
+    }
+
+    /// The message is the one of the turn that ends. An error before this one can have closed that turn here, and then the message is not held
+    /// any more. Or it is on an older page.
+    private mutating func keepBack(_ event: LogEvent, _ promptAt: (Int64) -> TranscriptRow?) {
+        guard let newest, let position = event.notSent else { return }
+        live[newest]?.notSent = position
+        live[newest]?.becomes = event.becomes
+        if let row = live[position] ?? promptAt(position), row.isPrompt { mark(row, event) }
+    }
+
+    /// The agent did not get this message, as the event says.
+    private mutating func mark(_ row: TranscriptRow?, _ event: LogEvent) {
+        guard var row else { return }
+        (row.wentBack, row.becomes, row.lastSeq) = (true, event.becomes, event.seq)
+        live[row.position] = row
+        changed.insert(row.position)
     }
 
     private mutating func other(_ kind: String, _ event: LogEvent) {

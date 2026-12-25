@@ -2,10 +2,10 @@ name: iOS
 
 on:
   pull_request:
-    paths: ["ios/**", "packages/protocol/src/app-vectors.json", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "packages/protocol/src/app-vectors.json", "packages/protocol/src/machine-examples.json", "packages/protocol/src/folder-examples.json", "packages/protocol/src/modes-examples.json", ".github/workflows/ios.yml"]
   push:
     branches: [main]
-    paths: ["ios/**", "packages/protocol/src/app-vectors.json", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "packages/protocol/src/app-vectors.json", "packages/protocol/src/machine-examples.json", "packages/protocol/src/folder-examples.json", "packages/protocol/src/modes-examples.json", ".github/workflows/ios.yml"]
 
 permissions:
   contents: read
@@ -34,6 +34,8 @@ jobs:
       # Both are tested with the same bytes, so the copy has to be one.
       - name: The signature vectors are monadd's
         run: cmp ../packages/protocol/src/app-vectors.json MonadKit/Tests/MonadKitTests/Fixtures/app-vectors.json
+      - name: The examples of what a computer answers are monadd's
+        run: for of in machine folder modes; do cmp ../packages/protocol/src/$of-examples.json MonadKit/Tests/MonadKitTests/Fixtures/$of-examples.json || exit 1; done
       - name: Test MonadKit
         run: make test
       - name: Install XcodeGen 2.45.4

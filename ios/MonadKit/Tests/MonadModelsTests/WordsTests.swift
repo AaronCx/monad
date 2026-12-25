@@ -55,19 +55,33 @@ import Testing
         Signed(413, "body_too_large", "The request is too large."),
         Signed(408, "request_timeout", "The request took too long to arrive."),
         Signed(400, "invalid_request", "The request is not valid."),
-        Signed(401, "signature_required", "This request must be signed: the session changes files by itself."),
+        Signed(401, "signature_required", "This message must be signed: the session changes files by itself, or works in a folder that is not a repository."),
         Signed(403, "not_writable", "A phone can read this session but not write to it."),
         Signed(409, "session_closed", "This session is closed."),
         Signed(409, "queue_full", "Too many messages wait for this session already."),
-        Signed(409, "prompt_id_reused", "This message id was already used for another text."),
+        Signed(409, "prompt_id_reused", "This message id was already used for something else."),
+        Signed(409, "agreement_needed", "Nobody has agreed yet that this provider gets this chat as it is set up now."),
         Signed(409, "not_queued", "This message does not wait any more."),
         Signed(400, "command_refused", "This command works only in Claude's own terminal."),
-        Signed(404, "project_unavailable", "That folder is not registered on this computer, or not usable now."),
+        Signed(404, "project_unavailable", "A phone cannot use that folder now."),
+        Signed(409, "folder_changed", "That folder changed while the session was starting. Nothing was sent. Choose it again."),
+        Signed(400, "not_registered", "Its own copy and fix mode need a folder that is registered on the computer: monad project add <folder>."),
         Signed(400, "backend_unavailable", "This computer does not offer that agent."),
-        Signed(400, "model_unavailable", "That model is not offered here."),
-        Signed(400, "effort_unavailable", "That effort is not offered for this model."),
+        // Of these the app knows why they can be right although the list had it, and what became of the change.
+        Signed(
+            400, "model_unavailable", "That model is not offered here.",
+            words: "Studio does not offer that model here. The list can be old, and the settings of a folder can leave models out. Choose another one."),
+        Signed(
+            400, "effort_unavailable", "That effort is not offered for this model.",
+            words: "Studio does not offer that effort for this model. Sometimes it knows the efforts of a model only after the first message to it."),
+        Signed(
+            429, "too_many_changes", "This device changed the model or effort too often. Wait a minute and try again.",
+            words: "This phone changed the model or effort on Studio too often, so this change was not made. Wait a minute and try again."),
         Signed(400, "mode_refused", "A phone starts interactive sessions, or fix sessions in their own copy."),
         Signed(502, "start_failed", "The session's agent could not start."),
+        Signed(
+            409, "project_rules_unreadable",
+            "monad cannot read the permission rules in this project's .claude folder. Fix the file on the computer, then start again."),
         Signed(410, "question_gone", "This question does not wait for an answer any more."),
         Signed(401, "nonce_refused", "That took too long, or was sent before. Look at the question again and answer once more."),
         Signed(409, "card_changed", "The question is not the one that was shown. Look at it again."),
@@ -85,6 +99,7 @@ import Testing
     private nonisolated static let unsigned: [MachineFailure] = [
         .unreachable("Could not connect to the server."), .timedOut, .busy, .noMonadd, .lineBroke, .lineClosed, .lineTooSlow, .unpaired, .notThrough,
         .stranger(status: 0), .stranger(status: 404), .removed, .locked, .keyGone, .unreadable("not JSON"), .notConfirmed("cancelled"),
+        .startedBefore(session: "s1"),
         // This phone refused it itself, and nothing went out.
         .refused(status: 0, code: "clock_differs", message: "x"),
         .refused(status: 0, code: "invalid_request", message: "This app made a request that cannot be sent."),
@@ -126,14 +141,15 @@ import Testing
         case .refused(_, let code, let message): Self.signed.first { $0.code == code }?.words ?? message
         case .unreadable: "Studio answered in a way that this app does not understand. One of the two may need an update."
         case .notConfirmed: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with Studio again."
+        case .startedBefore: "Studio got this message before and made a session for it. Nothing new was started."
         }
     }
 
-    /// What the computer signed is shown as it is, unless it is about the way and not about what was asked for.
+    /// What the computer signed is shown as it is, unless it is about the way and not about what was asked for, or the app knows more of it.
     @Test func everyFailureHasItsSentence() {
         for failure in Self.all { #expect(Words.of(failure, Self.name) == sentence(failure), "\(failure)") }
         let own = Self.signed.compactMap(\.words)
-        #expect(own.count == 8 && Set(own + Self.unsigned.map(sentence)).count == own.count + 13)
+        #expect(own.count == 11 && Set(own + Self.unsigned.map(sentence)).count == own.count + 14)
         #expect(Words.of(.refused(status: 418, code: "new_code", message: ""), Self.name) == "Studio said no.")
     }
 

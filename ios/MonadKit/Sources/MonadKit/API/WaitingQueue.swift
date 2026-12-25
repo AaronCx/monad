@@ -1,19 +1,45 @@
+/// What a held queue waits for, in the words of a computer with details-v1. A person's message lets it try again in each case, and where messages
+/// are not signed so does taking one back. A word of a later computer is none of these: it is not known then, as from an older one, and all that
+/// can be said is that the messages wait.
+public enum HeldFor: String, Codable, Hashable, Sendable {
+    /// Only for that.
+    case message
+    /// Another model or effort sends it too. On monad's own loop so does the same model named once more, and the agreement to its provider.
+    case choice
+    /// It goes out by itself once the session asks again.
+    case asking
+    /// The mode of the session is being switched at the computer. Which one it goes to is not said.
+    case switching = "switch"
+
+    init?(_ wire: JSONValue?) {
+        guard let known = wire?.string.flatMap(Self.init(rawValue:)) else { return nil }
+        self = known
+    }
+}
+
 /// A session's waiting messages and whether the machine is holding them.
 public struct WaitingQueue: Equatable, Sendable {
     public struct Message: Equatable, Identifiable, Sendable {
         public let id: String
         public let preview: String
         public let signatureRecorded: Bool?
+        /// The phone that sent it. Nil when the computer names none.
+        public let deviceId: String?
+        /// A person wrote it as the note of a denial, and that is what they signed. Never true from a computer without details-v1.
+        public let withDenial: Bool
     }
 
     public let held: Bool
+    /// Nil where it is not held, and where that is not known.
+    public let heldFor: HeldFor?
     public let prompts: [Message]
 
     static func read(_ wire: JSONValue, session: String, signatures: Bool) throws(MachineFailure) -> Self {
         let failure = MachineFailure.unreadable("Invalid waiting queue response.")
         guard let echoedSession = wire["sessionId"]?.string, echoedSession.utf8.elementsEqual(session.utf8),
             case .bool(let held)? = wire["held"],
-            let rows = wire["prompts"]?.array, rows.count <= 20
+            // Twenty can wait, and the one that ran can come back before them.
+            let rows = wire["prompts"]?.array, rows.count <= 21
         else { throw failure }
 
         var ids: Set<String> = []
@@ -37,8 +63,8 @@ public struct WaitingQueue: Equatable, Sendable {
             // The person's own words, as an iPhone types them: with curly quotes and long dashes.
             let escaped = Exact.shown(String(scalars.prefix(200)))
             let preview = scalars.count > 200 ? "\(escaped) [truncated]" : escaped
-            prompts.append(Message(id: id, preview: preview, signatureRecorded: signatureRecorded))
+            prompts.append(Message(id: id, preview: preview, signatureRecorded: signatureRecorded, deviceId: device.string, withDenial: row["withDenial"] == true))
         }
-        return Self(held: held, prompts: prompts)
+        return Self(held: held, heldFor: held ? HeldFor(wire["heldFor"]) : nil, prompts: prompts)
     }
 }

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 
 @testable import MonadKit
@@ -11,6 +12,20 @@ func fixture(_ name: String) throws -> Data {
 
 func recorded(_ name: String) throws -> [LogEvent] {
     try JSONDecoder().decode([LogEvent].self, from: fixture(name))
+}
+
+/// Keeps what a person reads before the finger.
+final class ReadingKey: DeviceKey {
+    private let key = SoftwareKey()
+    private let all = Mutex<[String]>([])
+    var reasons: [String] { all.withLock { $0 } }
+    var kind: String { key.kind }
+    var publicKey: Data { key.publicKey }
+
+    func signature(for data: Data, reason: String) async throws -> Data {
+        all.withLock { $0.append(reason) }
+        return try await key.signature(for: data, reason: reason)
+    }
 }
 
 /// Time that moves only when a test says so.

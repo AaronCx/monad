@@ -193,23 +193,23 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
 
     @Test(arguments: hostile.keys.sorted()) func hostileTextsAreReadInTime(name: String) throws {
         let text = try #require(Self.hostile[name])
-        let started = ContinuousClock.now
+        let started = ThreadTime.now
         let blocks = MarkdownDocument(text).blocks
         #expect(!blocks.isEmpty)
-        #expect(ContinuousClock.now - started < .seconds(5), "\(name)")
+        #expect(ThreadTime.now - started < .seconds(5), "\(name)")
     }
 
     @Test(arguments: [("a paragraph", "word **bold** "), ("a list", "- an item\n"), ("rows", "| a | b |\n")])
     func whatHasNoEndStaysFast(name: String, piece: String) {
         var document = MarkdownDocument()
         var text = ""
-        let started = ContinuousClock.now
+        let started = ThreadTime.now
         for _ in 0..<1000 {
             text += String(repeating: piece, count: 4)
             document.update(to: text)
         }
         #expect(document.blocks == MarkdownDocument(text).blocks)
-        #expect(ContinuousClock.now - started < .seconds(60), "\(name)")
+        #expect(ThreadTime.now - started < .seconds(60), "\(name)")
     }
 
     /// What is too long for one table is several, each with its head.
@@ -233,27 +233,27 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
     @Test(arguments: ["```\n", "- ```\n"]) func codeThatHasNoEndStaysFast(fence: String) {
         var document = MarkdownDocument()
         var text = fence
-        let started = ContinuousClock.now
+        let started = ThreadTime.now
         for line in 0..<3000 {
             text += "  let value\(line) = compute(\(line))\n"
             document.update(to: text)
         }
         #expect(document.blocks == MarkdownDocument(text).blocks)
         #expect(document.blocks.count == 1)
-        #expect(ContinuousClock.now - started < .seconds(60))
+        #expect(ThreadTime.now - started < .seconds(60))
     }
 
     @Test func aLongMessageStaysFast() {
         var document = MarkdownDocument()
         var text = ""
-        let started = ContinuousClock.now
+        let started = ThreadTime.now
         for index in 0..<2000 {
             text += index % 40 == 39 ? "end.\n\n```js\nconst a = \(index)\n```\n\n" : "word **bold** "
             document.update(to: text)
         }
         #expect(document.blocks.count == 100)
         // With every word parsing all of it, this took minutes.
-        #expect(ContinuousClock.now - started < .seconds(20))
+        #expect(ThreadTime.now - started < .seconds(20))
     }
 }
 
@@ -476,6 +476,12 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
             #expect(try diff(change).aboutOldText?.hasPrefix(Self.part) == true)
             #expect(try diff(change + #","whole":true"#).aboutOldText?.contains(Self.part) != true)
         }
+        // Lines that only come in have a place in the file too, which is not shown, and their first one is not its line 1.
+        #expect(try diff(#""old":"","new":"a\n""#).aboutOldText == nil)
+        #expect(try diff(#""old":"","new":"a\n","part":true"#).aboutOldText == "\(Self.part) \(Self.numbers)")
+        #expect(try diff(#""old":"a\n","new":"b\n","part":true"#).aboutOldText?.hasPrefix(Self.part) == true)
+        // One that is said to be both is taken for a part.
+        #expect(try diff(#""old":"a\n","new":"b\n","whole":true,"part":true"#).aboutOldText?.hasPrefix(Self.part) == true)
         // Of a last line that gets its end or loses it only the text stays.
         for (old, new, end) in [("a\nb", "a\nb\n", "The last line now ends with a line break."), ("a\nb\n", "a\nb", "The last line no longer ends with a line break.")] {
             let diff = LineDiff(from: old, to: new, isWhole: true)
@@ -484,6 +490,15 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         }
         // Of a new file, or one that is replaced, it says nothing new.
         #expect(try diff(#""new":"a","whole":true"#).aboutOldText == diff(#""new":"a""#).aboutOldText)
+    }
+
+    /// The rest of the file stays, and what goes at that place nobody said.
+    @Test func aPartWithoutItsOldTextDoesNotReplaceTheFile() {
+        for (new, words) in [("a\n", "\(Self.part) \(Self.numbers) The old text is not known."), ("", "\(Self.part) The old text is not known. The new text is empty.")] {
+            let diff = LineDiff(from: nil, to: new, isOnePlace: true)
+            #expect(diff.aboutOldText == words && diff.aboutLineEnds == nil)
+        }
+        #expect(LineDiff(from: nil, to: "a\n").aboutOldText == "The old text is not known. If this file exists, all of it is replaced.")
     }
 
     private func rows(_ old: String?, _ new: String) -> [String] { shown(LineDiff(from: old, to: new)).joined().map(Exact.shown) }
@@ -641,20 +656,20 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         let same = String(repeating: "a", count: 2000)
         let old = (0..<1500).map { "\(same)\($0)" }.joined(separator: "\n")
         let new = (0..<1500).map { "\(same)\($0 + 750)" }.joined(separator: "\n")
-        let started = ContinuousClock.now
+        let started = ThreadTime.now
         let diff = LineDiff(from: old, to: new)
         // The first of the new ones and the last of the old ones have the same text elsewhere, but not at that edge.
         #expect((diff.added, diff.removed) == (752, 752))
-        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(ThreadTime.now - started < .seconds(5))
     }
 
     @Test func twoHugeFilesThatDifferAreNotCompared() {
         let old = (0..<30_000).map { "a\($0)" }.joined(separator: "\n")
         let new = (0..<30_000).map { "b\($0)" }.joined(separator: "\n")
-        let started = ContinuousClock.now
+        let started = ThreadTime.now
         let diff = LineDiff(from: old, to: new)
         #expect((diff.added, diff.removed) == (30_000, 30_000))
-        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(ThreadTime.now - started < .seconds(5))
     }
 }
 
@@ -693,9 +708,9 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
 
     @Test(arguments: ["\"", "/*", "a", "#", "'''", "\\\"", "1", "@"]) func anyTextTakesOnePass(piece: String) {
         let code = String(repeating: piece, count: 40_000)
-        let started = ContinuousClock.now
+        let started = ThreadTime.now
         for language in ["swift", "python", "bash", "js"] { _ = CodeColor.spans(in: code, language: language) }
-        #expect(ContinuousClock.now - started < .seconds(10))
+        #expect(ThreadTime.now - started < .seconds(10))
     }
 }
 
@@ -1023,9 +1038,9 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
     @Test func aLongTextOfManyLettersTakesOnePass() {
         for piece in ["a\u{435}", "\u{435}", "a", "a\u{435} ", "\u{301}", "\u{E9}", "\u{E9} ", "\u{4E00}", "\u{6771}\u{30FC}", "\u{915}\u{93F}", "\u{436}", "\u{1F600}"] {
             let text = String(repeating: piece, count: 40_000)
-            let started = ContinuousClock.now
+            let started = ThreadTime.now
             #expect(Exact.forApproval(text).unicodeScalars.count >= 40_000)
-            #expect(ContinuousClock.now - started < .seconds(5))
+            #expect(ThreadTime.now - started < .seconds(5))
         }
     }
 

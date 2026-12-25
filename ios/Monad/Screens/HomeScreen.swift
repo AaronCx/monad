@@ -121,7 +121,7 @@ struct HomeScreen: View {
             Text("No sessions yet").font(.subheadline).foregroundStyle(Look.quiet).frame(maxWidth: .infinity).padding(.vertical, 60)
         }
         ForEach(all) { item in
-            Button { selection = item.id } label: { SessionRow(item: item, now: app.environment.now(), isSelected: selection == item.id) }
+            Button { selection = item.id } label: { SessionRow(item: item, now: app.environment.now(), isSelected: selection == item.id, isOnMac: app.machine(of: item)?.isMac == true) }
                 .buttonStyle(.plain)
                 .contextMenu {
                     Button(item.summary.pinned ? "Unpin" : "Pin", systemImage: item.summary.pinned ? "pin.slash" : "pin") { act(on: item) { await $0.mark(item.summary.id, pinned: !item.summary.pinned) } }
@@ -259,6 +259,7 @@ struct SessionRow: View {
     var item: SessionItem
     var now: Date
     var isSelected = false
+    var isOnMac: Bool
 
     private var activity: StateRing.Activity { item.isReachable ? item.summary.state.activity : .off }
 
@@ -288,6 +289,6 @@ struct SessionRow: View {
     }
 
     private var facts: String {
-        [item.summary.project?.name, item.machine, item.model].compactMap(\.self).joined(separator: " \u{00B7} ")
+        [item.summary.project.map { Exact.name($0.name, onMac: isOnMac) }, item.machine, item.model.map(Exact.shown)].compactMap(\.self).joined(separator: " \u{00B7} ")
     }
 }

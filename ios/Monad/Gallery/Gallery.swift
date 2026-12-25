@@ -71,7 +71,7 @@ enum Gallery {
             Shot("04-needs-you", size: tall(1100)) { busy in NavigationStack { NeedsYouScreen(app: busy.app) { _ in } } },
             Shot("05-long-command") { busy in pushed { ChatScreen(talk: busy.demo.talk("clean")) } },
             Shot("06-cut-card") { busy in pushed { ChatScreen(talk: busy.demo.talk("notes")) } },
-            Shot("07-new-session", size: tall(1180)) { busy in NavigationStack { NewSessionScreen(new: busy.idea) { _ in } } },
+            Shot("07-new-session", size: tall(1260)) { busy in NavigationStack { NewSessionScreen(new: busy.idea) { _ in } } },
             Shot("08-usage", size: tall(1400)) { busy in NavigationStack { UsageScreen(usage: UsageModel(busy.app)) } },
             Shot("09-no-computer", stage: {
                 let demo = Demo()
@@ -83,8 +83,11 @@ enum Gallery {
             Shot("15-large-text", type: .accessibility2) { busy in pushed { ChatScreen(talk: busy.upload) } },
             Shot("16-large-text-home", type: .accessibility1) { RootView(app: $0.app) },
             Shot("17-settings") { busy in NavigationStack { SettingsScreen(app: busy.app) {} } },
-            Shot("18-session") { busy in NavigationStack { SessionScreen(talk: busy.upload) } },
+            Shot("18-session") { busy in NavigationStack { SessionScreen(talk: busy.upload) {} } },
             Shot("19-changes") { busy in NavigationStack { ChangesScreen(changes: ChangesModel(busy.upload)) } },
+            parts("83-card-of-parts"),
+            // The whole card, however large the letters are.
+            parts("83-card-of-parts-large", size: tall(2000), type: .accessibility3),
         ]
         let notices = [
             notice("10-unreachable", isAway: true) { await $0.studio.set(isReachable: false) },
@@ -96,7 +99,70 @@ enum Gallery {
             notice("36-notice-key-void", before: { $0.phone.loseApprovalKeys() }),
             notice("37-notice-key-gone") { $0.phone.loseRequestKeys() },
         ]
-        return (screens + notices + PairingStep.allCases.flatMap { pictures(of: $0) }).sorted { $0.name < $1.name }
+        let models = [
+            model("44-model-sheet"),
+            model("44-model-sheet-unfolded", size: unfolded),
+            // As much as the phone shows at once, and the whole page.
+            model("44-model-sheet-large", type: .accessibility3),
+            model("44-model-sheet-large-whole", size: tall(1500), type: .accessibility3, on: .itself),
+            providers("44-model-sheet-providers"),
+            providers("44-model-sheet-providers-unfolded", size: unfolded),
+            providers("44-model-sheet-providers-large", type: .accessibility3),
+            providers("44-model-sheet-providers-whole", size: tall(1700), on: .itself),
+            providers("44-model-sheet-providers-large-whole", size: tall(2600), type: .accessibility3, on: .itself),
+            model("45-model-not-offered") { demo, talk in
+                await demo.studio.set(models: [Offered.haiku], of: talk.session)
+                // Its row was still there.
+                return await !talk.choose(model: "sonnet") && talk.optionsProblem != nil
+            },
+            // The sheet was closed right after the tap.
+            model("45-model-not-taken", on: .conversation, then: notTaken),
+            model("45-model-not-taken-large", type: .accessibility3, on: .conversation, then: notTaken),
+            model("45-model-under-way", on: .conversation, then: underWay),
+            // And opened again.
+            model("45-model-under-way-sheet", then: underWay),
+        ]
+        let messages = [
+            refused("46-refused"),
+            refused("46-refused-large", type: .accessibility3),
+            refused("46-refused-waiting", sheet: .waiting),
+            refused("46-refused-waiting-large", type: .accessibility3, sheet: .waiting),
+            refused("47-refused-in-fix-mode", mode: .fix),
+            changed("48-change-in-a-reply"),
+            refused("49-did-not-arrive") { talk in
+                await talk.takeBack(talk.outbox.first?.id ?? "")
+                return talk.outbox.isEmpty
+            },
+        ]
+        let steps = PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) } + FolderPicture.allCases.flatMap { pictures(of: $0) }
+        let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots)
+        return (screens + notices + models + messages + steps + pages).sorted { $0.name < $1.name }
+    }
+
+    private static func pictures(of step: StartStep) -> [Shot] {
+        func shot(_ end: String, _ size: CGSize, _ type: DynamicTypeSize = .large) -> Shot { Shot(step.rawValue + end, size: size, type: type) { try await step.stage() } }
+        return switch step {
+        case .unfolded: [shot("", unfolded)]
+        // As much as the phone shows at once, and the whole page.
+        case .large: [shot("", folded, .accessibility3), shot("-whole", tall(2600), .accessibility3)]
+        case .providers: [shot("", tall(1700))]
+        default: [shot("", tall(1180))]
+        }
+    }
+
+    private static func pictures(of picture: FolderPicture) -> [Shot] {
+        func shot(_ end: String, _ size: CGSize, _ type: DynamicTypeSize = .large) -> Shot { Shot(picture.rawValue + end, size: size, type: type) { try await picture.stage() } }
+        return switch picture {
+        // As much as the phone shows at once, and the whole page.
+        case .star, .picked, .marked: [shot("", tall(1300)), shot("-folded", folded)]
+        // The longest that can stand under a folder.
+        case .more: [shot("", tall(1300)), shot("-large", folded, .accessibility3), shot("-large-whole", tall(2600), .accessibility3)]
+        case .looking, .noLists, .nothing: [shot("", tall(1300))]
+        case .unfolded: [shot("", unfolded)]
+        case .large: [shot("", folded, .accessibility3)]
+        case .first, .strange, .deepest: [shot("", folded), shot("-large", folded, .accessibility3)]
+        case .wasNone, .level, .noAnswer, .notAgain, .noHit, .gone, .noArea: [shot("", folded)]
+        }
     }
 
     private static func pictures(of step: PairingStep) -> [Shot] {
@@ -132,10 +198,120 @@ enum Gallery {
         })
     }
 
-    /// With a way back, as it is when one comes from the list.
-    private static func pushed(@ViewBuilder _ view: @escaping () -> some View) -> some View {
-        NavigationStack(path: .constant([1])) { Color.clear.navigationTitle("Sessions").navigationDestination(for: Int.self) { _ in view() } }
+    private static func notTaken(_ demo: Demo, _ talk: ConversationModel) async -> Bool {
+        await demo.studio.refuse("PUT /sessions/*/options", 400, "model_unavailable")
+        return await !talk.choose(model: "sonnet") && talk.choiceProblem != nil
     }
+
+    private static func underWay(_ demo: Demo, _ talk: ConversationModel) async -> Bool {
+        await demo.studio.hold("/options")
+        Task { await talk.choose(model: "sonnet") }
+        return await Demo.comes { talk.isChoosing }
+    }
+
+    private enum Place { case sheet, itself, conversation }
+
+    /// Where the model of a conversation is chosen, while the agent answers. `on`: a sheet over the conversation, the screen without that, or the
+    /// conversation alone. `then`: what is done there when the model of now is not offered any more, and whether it came to that.
+    private static func model(
+        _ name: String, size: CGSize = folded, type: DynamicTypeSize = .large, on place: Place = .sheet,
+        then: (@MainActor (Demo, ConversationModel) async -> Bool)? = nil
+    ) -> Shot {
+        Shot(name, size: size, type: type, stage: {
+            let demo = Demo(pace: .milliseconds(1))
+            await demo.studio.set(backends: [Offered.claude(), Offered.noModel])
+            let session = await demo.studio.tell(
+                "Compare the two parsers", project: "atlas", context: 0.22, turns: [("Which parser is faster?", [.say("The second one, on each of the small files.")])])
+            await demo.start(only: ["Studio"])
+            if then == nil { await demo.studio.set(state: .running, of: session) } else { await demo.studio.set(models: [Offered.sonnet, Offered.haiku], of: session) }
+            let talk = demo.app.machines[0].conversation(session)
+            let view = place == .itself ? AnyView(NavigationStack { ModelScreen(talk: talk) }) : AnyView(pushed { ChatScreen(talk: talk, sheet: place == .sheet ? .model : nil) })
+            return Stage(view: view, act: {
+                try await reach(name) { !talk.modelGroups.isEmpty && talk.isWorking == (then == nil) }
+                if let then { try await reach(name) { await then(demo, talk) } }
+            })
+        })
+    }
+
+    /// The same for a chat on monad's own loop, on a computer with several providers. The marked model is far down in the list, and one server is off.
+    private static func providers(_ name: String, size: CGSize = folded, type: DynamicTypeSize = .large, on place: Place = .sheet) -> Shot {
+        Shot(name, size: size, type: type, stage: {
+            let demo = Demo(pace: .milliseconds(1))
+            await demo.studio.set(providers: Offered.providers)
+            let session = await demo.studio.tell(
+                "Compare the two parsers", project: "atlas", backend: "native:pc/qwen3.8-coder-30b", model: nil, context: 0.22,
+                turns: [("Which parser is faster?", [.say("The second one, on each of the small files.")])])
+            await demo.start(only: ["Studio"])
+            let talk = demo.app.machines[0].conversation(session)
+            let view = place == .itself ? AnyView(NavigationStack { ModelScreen(talk: talk) }) : AnyView(pushed { ChatScreen(talk: talk, sheet: .model) })
+            return Stage(view: view, act: { try await reach(name) { talk.modelGroups.count == Offered.providers.count && talk.markedModel != nil } })
+        })
+    }
+
+    /// A message that is sent here and does not reach the agent, because its vendor does not have the model any more. `then`: what comes of
+    /// it, and whether it did.
+    private static func refused(
+        _ name: String, type: DynamicTypeSize = .large, mode: SessionSummary.Mode = .interactive, sheet: ChatScreen.Sheet? = nil,
+        then: @escaping @MainActor (ConversationModel) async -> Bool = { _ in true }
+    ) -> Shot {
+        Shot(name, type: type, stage: {
+            let demo = Demo(pace: .milliseconds(1))
+            let session = await demo.studio.tell(
+                "Import a year of readings", project: "harbor-api", mode: mode, context: 0.31,
+                turns: [("Which rows does the import skip?", [.say("Those without a date, 14 of them. The log of the import names each one.")])])
+            await demo.start(only: ["Studio"])
+            let talk = demo.app.machines[0].conversation(session)
+            return Stage(view: AnyView(pushed { ChatScreen(talk: talk, sheet: sheet) }), act: {
+                try await reach(name) { talk.link == .live && talk.canSend }
+                await demo.studio.set(refusedModels: ["opus"])
+                talk.draft = "Give them the date of the file."
+                await talk.send()
+                try await reach(name) { talk.waitsFor != nil && talk.outbox.first?.state == .queued }
+                try await reach(name) { await then(talk) }
+            })
+        })
+    }
+
+    /// Another model is chosen here while the agent answers.
+    private static func changed(_ name: String) -> Shot {
+        Shot(name, stage: {
+            let demo = Demo(pace: .milliseconds(1))
+            let session = await demo.studio.tell("Compare the two parsers", project: "atlas", context: 0.22, turns: [("Which parser is faster?", [.say("The second one, on each of the small files.")])])
+            await demo.start(only: ["Studio"])
+            await demo.studio.add(.prompt, ["prompt": [["type": "text", "text": "And on the large file?"]]], to: session)
+            await demo.studio.set(state: .running, of: session)
+            func say(_ words: String) async {
+                await demo.studio.add(.update, ["update": ["sessionUpdate": "agent_message_chunk", "messageId": "reply", "content": ["type": "text", "text": .string(words)]]], to: session)
+            }
+            await say("The first one needs 2.1 seconds for it")
+            let talk = demo.app.machines[0].conversation(session)
+            return Stage(view: AnyView(pushed { ChatScreen(talk: talk) }), act: {
+                try await reach(name) { talk.link == .live && talk.canChoose }
+                try await reach(name) { await talk.choose(model: "sonnet") }
+                try await reach(name) { talk.items.contains { if case .options = $0.row.content { true } else { false } } }
+                await say(" and the second one 0.8, because it reads a page at a time. The numbers of rows are the same. What they do with an empty line")
+            })
+        })
+    }
+
+    private static func reach(_ name: String, _ isSo: () async -> Bool) async throws {
+        guard await Demo.comes(isSo) else { throw NotReached(name: name) }
+    }
+
+    /// A question about two places of one file, alone in the list of what waits.
+    private static func parts(_ name: String, size: CGSize = folded, type: DynamicTypeSize = .large) -> Shot {
+        Shot(name, size: size, type: type, stage: {
+            let demo = Demo(pace: .milliseconds(1))
+            await demo.start()
+            await demo.askInParts()
+            @MainActor func items() -> [QuestionItem] { demo.app.questions.filter { $0.card?.endsWithNo == true } }
+            guard await Demo.comes({ !items().isEmpty }) else { throw NotReached(name: name) }
+            return Stage(view: AnyView(QuestionList(items: items(), now: demo.app.environment.now()) { _, _, _ in }))
+        })
+    }
+
+    /// With a way back, as it is when one comes from the list.
+    static func pushed(@ViewBuilder _ view: @escaping () -> some View) -> some View { Pushed(view: view) }
 
     /// Draws each shot in a window of its own, light and dark, and writes PNG files to the app's documents.
     static func export(only start: String) async throws -> Int {
@@ -149,18 +325,20 @@ enum Gallery {
                 let isWide = shot.size.width > 600
                 let stage = try await shot.stage()
                 // A window beside the app's own is not told that the app is in front.
-                let host = UIHostingController(rootView: stage.view.dynamicTypeSize(shot.type).environment(\.scenePhase, .active))
+                let host = UIHostingController(rootView: stage.view.environment(\.scenePhase, .active))
                 let window = UIWindow(windowScene: scene)
                 window.frame = CGRect(origin: .zero, size: shot.size)
                 window.overrideUserInterfaceStyle = style
                 window.traitOverrides.horizontalSizeClass = isWide ? .regular : .compact
                 window.traitOverrides.verticalSizeClass = .regular
+                // Of the window, or a sheet in it has letters of the usual size.
+                window.traitOverrides.preferredContentSizeCategory = UIContentSizeCategory(shot.type)
                 window.rootViewController = host
                 window.isHidden = false
                 window.layoutIfNeeded()
                 try await stage.act()
-                // What it asks for arrives, and bars, scroll positions and fonts settle.
-                try await Task.sleep(for: .milliseconds(1500))
+                // What it asks for arrives, what is pushed stands still, and bars, scroll positions and fonts settle.
+                try await Task.sleep(for: .milliseconds(2500))
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 2
                 let image = UIGraphicsImageRenderer(size: shot.size, format: format).image { _ in
@@ -175,6 +353,24 @@ enum Gallery {
             }
         }
         return count
+    }
+}
+
+/// It is pushed onto a list that is on screen, as in the app. What is in the stack from the start is laid out without its bar at first, and a
+/// conversation that is loaded then opens above its end.
+private struct Pushed<Content: View>: View {
+    @ViewBuilder var view: () -> Content
+    @State private var path: [Int] = []
+
+    var body: some View {
+        NavigationStack(path: .constant(path)) {
+            Color.clear.navigationTitle("Sessions").navigationDestination(for: Int.self) { _ in view() }
+        }
+        .task {
+            // Until then nothing is pushed with a movement, and it would be there at once again.
+            try? await Task.sleep(for: .milliseconds(300))
+            path = [1]
+        }
     }
 }
 

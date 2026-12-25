@@ -61,8 +61,8 @@ final class PhoneIntegrationTests: XCTestCase {
         button.tap()
     }
 
-    /// A simulator can stand still for more than a second when a menu opens. A finger that is up again by then has only tapped.
-    private func holdForTheMenu(_ button: XCUIElement) { button.press(forDuration: 2.5) }
+    /// A simulator can stand still for more than three seconds when a menu opens. A finger that is up again by then has only tapped.
+    private func holdForTheMenu(_ button: XCUIElement) { button.press(forDuration: 6) }
 
     private func open(_ title: String) {
         let row = app.buttons.containing(.staticText, identifier: title).firstMatch
@@ -80,6 +80,10 @@ final class PhoneIntegrationTests: XCTestCase {
         field.tap()
         field.typeText("Keep this draft")
         XCTAssert(app.buttons["Send"].isEnabled)
+        for name in ["Send", "Stop"] {
+            let size = app.buttons[name].frame.size
+            XCTAssertGreaterThanOrEqual(min(size.width, size.height), 44 - 0.001, "\(name) is hard to tap")
+        }
         press(app.buttons["Stop"])
         XCTAssert(text("Stopped.").waitForExistence(timeout: 15))
         XCTAssert(field.waitForExistence(timeout: 10))

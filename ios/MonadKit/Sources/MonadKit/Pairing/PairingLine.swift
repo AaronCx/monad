@@ -81,8 +81,8 @@ extension PairingAnswer {
         case .failure(.removed): self = .refused(code: "device_revoked")
         case .failure(.locked): self = .locked
         case .failure(.keyGone): self = .keyGone
-        // The last two are of calls to a computer that is paired.
-        case .failure(.unreadable), .failure(.unpaired), .failure(.notConfirmed): self = .unreadable
+        // The last three are of calls to a computer that is paired.
+        case .failure(.unreadable), .failure(.unpaired), .failure(.notConfirmed), .failure(.startedBefore): self = .unreadable
         }
     }
 
