@@ -176,11 +176,11 @@ struct ChatScreen: View {
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
                 }
             }
-            .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions || sheet == .model && talk.agreement != nil ? [.large] : [.medium, .large])
+            .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions || sheet == .model && hasPage ? [.large] : [.medium, .large])
         }
-        // Only the model ends the page. iOS closes its sheet while the phone is folded, and this screen can be a new one that finds it. When the
+        // Only the model ends a page. iOS closes its sheet while the phone is folded, and this screen can be a new one that finds it. When the
         // question comes late, and the person has opened something else by then, it waits until that is closed.
-        .comesBack(Binding(get: { isCovered }, set: { if $0, !isCovered { sheet = .model } }), while: talk.agreement != nil)
+        .comesBack(Binding(get: { isCovered }, set: { if $0, !isCovered { sheet = .model } }), while: hasPage)
         .onChange(of: isWriting) { if isWriting { followAgain() } }
         .onChange(of: talk.choiceProblem) { if sheet != .model { announce(talk.choiceProblem) } }
         // As soon as it begins to go, or what was read there would come here for a moment.
@@ -197,6 +197,8 @@ struct ChatScreen: View {
     }
 
     private var isCovered: Bool { isUnder || sheet != nil || noting != nil }
+    /// On the sheet of the model: who gets the chat, or all models.
+    private var hasPage: Bool { talk.agreement != nil || talk.showsAllModels }
 
     private struct Top: Equatable {
         var isNear: Bool
@@ -611,7 +613,7 @@ struct SessionScreen: View {
                         fact("Provider", provider)
                         line
                     }
-                    fact(ModelWords.model, Exact.shown(talk.model ?? ""))
+                    fact(ModelWords.model, Exact.shown(talk.model ?? ""), more: talk.whoGetsIt)
                     line
                     fact("Permissions", talk.permissions, more: talk.whySigned)
                 }
