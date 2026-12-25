@@ -3,7 +3,7 @@ export DEVELOPER_DIR
 JOBS ?= 4
 WIDTH ?= 16
 
-.PHONY: generate build release test uitest
+.PHONY: generate build release test uitest realtest
 
 # The engine, on this Mac, without a simulator. Left alone, Swift Testing begins all tests of a target at once. Those of MonadModels, more than
 # 900, share the main thread, and the clock of each runs while it waits for the others: on a slow Mac that is longer than a test may take. So
@@ -20,14 +20,19 @@ build: generate
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) CODE_SIGNING_ALLOWED=NO build
 
 # The app as a person uses it, on the computers of the demo. Needs a simulator: SIM is its name. iOS 27.1, the oldest that
-# the app runs on, exists for the iPhone Duo only. UI can name some of the tests, as xcodebuild wants it.
+# the app runs on, exists for the iPhone Duo only. UI can name some of the tests, as xcodebuild wants it. Those with a real monadd
+# need the computer that `realtest` starts.
 SIM ?= iPhone Duo
-UI ?=
+UI ?= -skip-testing:MonadUITests/RealComputerTests
 uitest: generate
 	rm -rf build/UITests.xcresult
 	udid=$$(scripts/sim.sh "$(SIM)") && xcodebuild test -project Monad.xcodeproj -scheme Monad -destination "id=$$udid" \
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- \
 	  -resultBundlePath build/UITests.xcresult $(UI)
+
+# The same app with a real monadd on this Mac and every agent, on made-up models. Needs Bun and what `bun install` brings.
+realtest:
+	scripts/real-computer.sh $(MAKE) uitest UI="-only-testing:MonadUITests/RealComputerTests"
 
 # As it goes to the store, where nothing of `#if DEBUG` may exist: the keys that tests use, the computer's side of the proof, the
 # computers of the demo, and the way to a monadd of a test on this device. The other name shows that the look is at the right place.

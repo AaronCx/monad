@@ -253,9 +253,14 @@ describe("monad device expose", () => {
     serve({ ...OURS, Web: { [`${DNS}:7443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:7999" } } } } });
     const elsewhere = new FakeTerminal({ answers: ["y"] });
     expect((await expose(elsewhere, { yes: true })).code).toBe(1);
-    expect(elsewhere.output).toContain("forwards port 7443 to http://127.0.0.1:7999");
+    expect(elsewhere.output).toContain("forwards port 7443 to http://127.0.0.1:7999. monad leaves it alone, because it may be another program's.");
     expect(changes()).toEqual([]);
     expect(existsSync(configPath)).toBe(false);
+    writeAppConfig({ machineId: MACHINE, address: ADDRESS }, configPath);
+    const moved = new FakeTerminal({ answers: ["y"] });
+    expect((await expose(moved, { yes: true })).code).toBe(1);
+    expect(moved.output).toContain("Run monad device unexpose first, or pass --app-port.");
+    expect(changes()).toEqual([]);
   });
 
   test("already published to the app port: saves the address and runs nothing", async () => {
@@ -351,6 +356,19 @@ describe("monad device unexpose", () => {
     const nothing = new FakeTerminal();
     expect(await unexposeDoor({ tailscale, terminal: nothing, configPath })).toBe(0);
     expect(nothing.output).toContain("monad's door was not published.");
+  });
+
+  test("without a saved address a forward to this machine may be another program's: names it, and changes nothing", async () => {
+    serve(OURS);
+    for (const config of [undefined, { machineId: MACHINE }]) {
+      if (config !== undefined) writeAppConfig(config, configPath);
+      const terminal = new FakeTerminal();
+      expect(await unexposeDoor({ tailscale, terminal, configPath })).toBe(1);
+      expect(changes()).toEqual([]);
+      expect(terminal.output).toBe(
+        `No address for phones is saved here, and tailscale serve forwards port 7443 to http://127.0.0.1:7332. monad leaves it alone, because it may be another program's. If it is monad's, this ends it: ${shown(tailscale, ["serve", "--https=7443", "off"])}\n`,
+      );
+    }
   });
 
   test("removes an address outside ts.net like any other", async () => {

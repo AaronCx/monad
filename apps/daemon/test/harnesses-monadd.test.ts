@@ -128,7 +128,7 @@ test("a phone learns what is wrong, and only the computer learns where", async (
         name: "openai-compatible",
         here: true,
         paid: false,
-        ask: expect.stringMatching(/^The model server that is set up in monad's settings on \S+ gets this whole chat: .* No price is known for it\.$/),
+        ask: expect.stringMatching(/^The model server that is set up in monad's settings on .+ gets this whole chat: .* No price is known for it\.$/),
         mark: expect.stringMatching(/^[0-9a-f]{16}$/),
       },
       models: [{ id: "qwen", name: "qwen" }],
