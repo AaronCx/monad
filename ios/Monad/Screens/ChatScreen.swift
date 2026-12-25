@@ -103,9 +103,10 @@ struct ChatScreen: View {
         .onScrollPhaseChange { _, phase, context in
             let now = phase == .interacting || phase == .decelerating || phase == .tracking, below = Self.below(context.geometry)
             if phase == .interacting { belowBefore = below }
-            // Where it came to rest counts, also when the last step of it was not measured. Whoever went up by a few lines reads them.
+            // Where it came to rest counts, also when the last step of it was not measured. Whoever comes from further up can stop a little short of the
+            // end, and whoever stands there already reads.
             if isTouched, !now {
-                (isFollowing, boxBeingRead) = (below < 8 || below < 80 && below < belowBefore, nil)
+                (isFollowing, boxBeingRead) = (below < 8 || below < 80 && belowBefore >= 80, nil)
                 if isFollowing { settle(below) }
             }
             if isTouched != now { isTouched = now }

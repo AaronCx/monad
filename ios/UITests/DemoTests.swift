@@ -736,9 +736,7 @@ final class DemoTests: XCTestCase {
             let part = text(line), answer = text(below), more = app.buttons["More"].firstMatch
             XCTAssert(part.waitForExistence(timeout: 60) && more.isHittable, "\(page): the step is not open")
             if isMovedBefore {
-                let there = answer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                for way in [60, -90] as [CGFloat] { there.press(forDuration: 0.05, thenDragTo: there.withOffset(CGVector(dx: 0, dy: way)), withVelocity: .slow, thenHoldForDuration: 0.3) }
-                part.standsStill()
+                goUpAndComeBack(on: answer)
             }
             // As long as nobody reads in it, what comes is followed.
             let before = part.frame
@@ -787,6 +785,21 @@ final class DemoTests: XCTestCase {
         }
     }
 
+    /// By a finger on the upper edge of a line, because the field to write in can lie over the lower one.
+    private func move(_ line: XCUIElement, by way: CGFloat) {
+        let there = line.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+        there.press(forDuration: 0.05, thenDragTo: there.withOffset(CGVector(dx: 0, dy: way)), withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+
+    private func goUpAndComeBack(on line: XCUIElement) {
+        let newest = app.buttons["To the newest"].firstMatch
+        drag({ move(line, by: 60) }, until: { newest.exists })
+        XCTAssert(newest.exists, "the drag did not go up")
+        drag({ move(line, by: -90) }, until: { !newest.exists })
+        XCTAssertFalse(newest.exists, "the drag did not come back to the end")
+        line.standsStill()
+    }
+
     /// Whoever goes up by a few lines reads them. The page went back to its end by itself when the finger was gone.
     func testAPageThatStandsALittleHigherStaysThere() {
         app.launchArguments = ["-gallery", "84-command-says-more"]
@@ -794,11 +807,14 @@ final class DemoTests: XCTestCase {
         let answer = text("There are 4,096 tiles"), more = app.buttons["More"].firstMatch, newest = app.buttons["To the newest"].firstMatch
         XCTAssert(answer.waitForExistence(timeout: 60) && more.waitForExistence(timeout: 10))
         let start = answer.standsStill().minY
-        let there = answer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        there.press(forDuration: 0.05, thenDragTo: there.withOffset(CGVector(dx: 0, dy: 60)), withVelocity: .slow, thenHoldForDuration: 0.3)
-        let place = answer.standsStill().minY
-        XCTAssert(place > start + 20 && place < start + 80, "it is \(place - start) points higher")
+        move(answer, by: 60)
+        let higher = answer.standsStill().minY
+        XCTAssert(higher > start + 20 && higher < start + 80, "it is \(higher - start) points higher")
         XCTAssert(newest.waitForExistence(timeout: 5), "nothing says how to come back")
+        // A little down again, to have the line where it can be read best.
+        move(answer, by: -25)
+        let place = answer.standsStill().minY
+        XCTAssert(place > start + 8 && place < higher, "from \(higher - start) to \(place - start) points higher")
         more.tap()
         XCTAssert(text("number 1").waitForExistence(timeout: 10))
         XCTAssertEqual(answer.standsStill().minY, place, accuracy: 2, "what came moved the lines under the reader")
@@ -812,8 +828,7 @@ final class DemoTests: XCTestCase {
         app.launch()
         let answer = text("There are 4,096 tiles"), more = app.buttons["More"].firstMatch
         XCTAssert(answer.waitForExistence(timeout: 60) && more.waitForExistence(timeout: 10))
-        let there = answer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        for way in [60, -90] as [CGFloat] { there.press(forDuration: 0.05, thenDragTo: there.withOffset(CGVector(dx: 0, dy: way)), withVelocity: .slow, thenHoldForDuration: 0.3) }
+        goUpAndComeBack(on: answer)
         for number in 1...6 {
             more.tap()
             XCTAssert(text("number \(number)").waitForExistence(timeout: 10) && isInSight(text("number \(number)")), "number \(number) is out of sight")
