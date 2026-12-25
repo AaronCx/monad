@@ -61,9 +61,6 @@ final class PhoneIntegrationTests: XCTestCase {
         button.tap()
     }
 
-    /// A simulator can stand still for more than three seconds when a menu opens. A finger that is up again by then has only tapped.
-    private func holdForTheMenu(_ button: XCUIElement) { button.press(forDuration: 6) }
-
     private func open(_ title: String) {
         let row = app.buttons.containing(.staticText, identifier: title).firstMatch
         for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
@@ -106,7 +103,7 @@ final class PhoneIntegrationTests: XCTestCase {
         let deny = app.buttons["Deny"].firstMatch
         for cancel in [true, false] {
             XCTAssert(deny.wait(for: \.isEnabled, toEqual: true, timeout: 10))
-            holdForTheMenu(deny)
+            deny.holdForTheMenu()
             press(app.buttons["Deny with a note"].firstMatch)
             let alert = app.alerts.firstMatch
             let field = alert.textFields.firstMatch
@@ -114,7 +111,7 @@ final class PhoneIntegrationTests: XCTestCase {
             XCTAssertNotEqual(field.value as? String, "Discard this")
             field.tap()
             field.typeText(cancel ? "Discard this" : "Run a smaller test")
-            press(alert.buttons[cancel ? "Cancel" : "Deny"])
+            app.tapInTheAlert(cancel ? "Cancel" : "Deny")
             XCTAssert(alert.waitForNonExistence(timeout: 10))
             if cancel { XCTAssert(deny.waitForExistence(timeout: 10)) }
         }
@@ -129,7 +126,7 @@ final class PhoneIntegrationTests: XCTestCase {
         press(app.buttons["strip"].firstMatch)
         let deny = app.buttons["Deny"].firstMatch
         XCTAssert(deny.wait(for: \.isEnabled, toEqual: true, timeout: 10))
-        holdForTheMenu(deny)
+        deny.holdForTheMenu()
         press(app.buttons["Deny with a note"].firstMatch)
         let alert = app.alerts.firstMatch
         let field = alert.textFields.firstMatch

@@ -48,10 +48,27 @@ extension XCUIApplication {
         }
         field.typeText(text)
     }
+
+    /// Typing makes iOS take its keyboard away for a second or two, and an alert goes down and up again with it. A tap goes to where the button was at
+    /// the look before it.
+    func tapInTheAlert(_ name: String) {
+        _ = keyboards.firstMatch.waitForExistence(timeout: 5)
+        let button = alerts.firstMatch.buttons[name]
+        var place = button.frame
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.3)
+            if button.frame == place { break }
+            place = button.frame
+        }
+        button.tap()
+    }
 }
 
 @MainActor
 extension XCUIElement {
+    /// A simulator can stand still for more than three seconds when a menu opens. A finger that is up again by then has only tapped.
+    func holdForTheMenu() { press(forDuration: 6) }
+
     /// What was typed can stand in the field a moment after the last key.
     func waitForValue(_ text: String) -> Bool { waits(NSPredicate(format: "value == %@", text)) }
     func waitForValue(containing text: String) -> Bool { waits(NSPredicate(format: "value CONTAINS %@", text)) }
@@ -888,7 +905,7 @@ final class DemoTests: XCTestCase {
             XCTAssert(field.waitForExistence(timeout: 10))
             field.tap()
             field.typeText(text)
-            app.alerts.firstMatch.buttons["Continue"].tap()
+            app.tapInTheAlert("Continue")
             if text != link {
                 XCTAssert(sees("This is not a code of monad."), "any text is a code")
                 // The title folds away when a page is scrolled, and the page then begins in its place.
@@ -972,7 +989,7 @@ final class DemoTests: XCTestCase {
             XCTAssert(field.waitForExistence(timeout: 10))
             field.tap()
             field.typeText("https://example.com")
-            app.alerts.firstMatch.buttons["Continue"].tap()
+            app.tapInTheAlert("Continue")
             XCTAssert(sees("This is not a code of monad."))
             let end = Date(timeIntervalSinceNow: 5)
             while why.frame.minY < top, Date() < end { Thread.sleep(forTimeInterval: 0.3) }
@@ -1019,7 +1036,7 @@ final class DemoTests: XCTestCase {
         for button in ["Cancel", "Save"] {
             let row = app.buttons.containing(.staticText, identifier: "Warm the tile cache").firstMatch
             XCTAssert(row.waitForExistence(timeout: 10))
-            row.press(forDuration: 1.5)
+            row.holdForTheMenu()
             let rename = app.buttons["Rename"].firstMatch
             XCTAssert(rename.waitForExistence(timeout: 10))
             rename.tap()
@@ -1027,7 +1044,7 @@ final class DemoTests: XCTestCase {
             XCTAssert(field.waitForExistence(timeout: 10))
             XCTAssertEqual(field.value as? String, "Warm the tile cache")
             field.typeText(" twice")
-            app.alerts.firstMatch.buttons[button].tap()
+            app.tapInTheAlert(button)
             checkThatTheAlertStaysAway()
             XCTAssertEqual(app.staticTexts["Warm the tile cache twice"].exists, button == "Save")
         }
