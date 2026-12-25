@@ -365,6 +365,7 @@ function fakeTerminal(answer: string | undefined | (string | undefined | Error)[
   const terminal: NonNullable<Parameters<typeof cmdMixed>[3]> = {
     interactive,
     columns: () => undefined,
+    rows: () => undefined,
     write: (text) => output.push(text),
     ask: async (question) => {
       output.push(question);

@@ -12,17 +12,21 @@ export class FakeTerminal implements Terminal {
   readonly hidden: string[] = [];
   readonly typed: (string | undefined)[] = [];
   private readonly answers: Answer[];
-  private readonly width: number | undefined;
+  private readonly size: { columns?: number; rows?: number };
   private interrupt: (() => void) | undefined;
 
-  constructor(options: { interactive?: boolean; answers?: Answer[]; columns?: number } = {}) {
+  constructor(options: { interactive?: boolean; answers?: Answer[]; columns?: number; rows?: number } = {}) {
     this.interactive = options.interactive ?? true;
     this.answers = [...(options.answers ?? [])];
-    this.width = options.columns;
+    this.size = options;
   }
 
   columns(): number | undefined {
-    return this.width;
+    return this.size.columns;
+  }
+
+  rows(): number | undefined {
+    return this.size.rows;
   }
 
   write(text: string): void {

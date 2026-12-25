@@ -247,7 +247,16 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
       terminal.write(`${drawQr(code, quietZone).join("\n")}\n`);
     }
     say(`\n${opened.link}\n`);
-    say("Scan the code with the monad app, or copy the link into it. The phone then shows six digits.");
+    const scan = "Scan the code with the monad app, or copy the link into it. The phone then shows six digits.";
+    say(scan);
+    const [columns, rows] = [terminal.columns() ?? 80, terminal.rows()];
+    if (quietZone !== undefined && rows !== undefined) {
+      // The code, a blank line on both sides of the link, and the line that counts the minutes. A long line takes more rows than one.
+      const needed = drawQr(code, quietZone).length + 3 + [opened.link, scan].reduce((sum, { length }) => sum + Math.ceil(length / columns), 0);
+      if (rows < needed) {
+        say(`The code does not fit into this window: it needs ${needed} rows, and there are ${rows}. Make the window taller, or copy the link.`);
+      }
+    }
 
     // ---------------------------------------------------------------- wait for a phone
     let shownMinutes = -1;

@@ -313,6 +313,26 @@ describe("monad device pair against monadd", () => {
     expect(await running).toBe(PAIR_CANCELLED);
   });
 
+  test("a window too low for the code says how many rows it needs, below the code where it is seen", async () => {
+    const shown = async (rows: number) => {
+      const terminal = new FakeTerminal({ columns: 80, rows });
+      const running = pairDevice({ control, terminal, pollMs: 25 });
+      await waitFor(() => terminal.output.includes("Waiting for the phone"), "the code");
+      terminal.pressCtrlC();
+      await running;
+      // Without the line for the minutes, which stays one line, and what comes after it.
+      return terminal.output.slice(0, terminal.output.indexOf("Waiting for the phone"));
+    };
+    const low = await shown(24);
+    const needed = Number(/it needs (\d+) rows, and there are 24\. Make the window taller, or copy the link\.\n/.exec(low)?.[1]);
+    const printed = (text: string) => Bun.stripANSI(text).replaceAll("\r", "").split("\n").slice(0, -1);
+    const fits = printed(await shown(needed));
+    expect(fits.join("\n")).not.toContain("does not fit");
+    // Each line as often as 80 columns break it, and the one that counts the minutes.
+    expect(fits.reduce((rows, line) => rows + Math.max(1, Math.ceil(Array.from(line).length / 80)), 1)).toBe(needed);
+    expect(await shown(needed - 1)).toContain(`it needs ${needed} rows, and there are ${needed - 1}.`);
+  });
+
   test("a window too narrow for the code gets the link alone", async () => {
     const terminal = new FakeTerminal({ columns: 40 });
     const running = pairDevice({ control, terminal, pollMs: 25 });
