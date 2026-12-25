@@ -161,7 +161,7 @@ agreement first, the same page as before a start says who gets the whole chat. *
 when all of it was on screen, and asks for a face or a finger. **Not now** leaves everything as it was. The page
 cannot be pulled away, and it is there again after you folded the phone. The conversation keeps the sentence that
 was agreed to. Where the model is paid by use, **, paid** stands behind its name below the message field. A chat
-on any other harness has only models of that.
+on any other agent has only the models of that, and the sheet says so where another one can be chosen.
 
 On an older computer and while the computer is away, the model is only text. Each change is a row in the
 conversation with who made it, also when that was on another device. The harness and the provider are also in the
@@ -294,9 +294,12 @@ In a session that a phone may only read, it has no buttons.
 **Whose words.** Only what runs a command is asked as **Run this command?** Other calls show their arguments
 in that place, and the card says what the agent calls them, like reading. It also says so of a delete or a
 move that comes with a change. A bar stands beside the title and the reason, because the agent can have
-written them: whatever looks like a line of the app there is not one. The computer adds to the title what
+written them: whatever looks like a line of the app there is not one. The reason can also be the computer's,
+as with Codex: there it says that a yes counts outside the sandbox too. The computer adds to the title what
 stands nowhere else, like where a link leads, so it is as exact as a path. Several lines or paths have
-numbers, and a row without one goes on from above.
+numbers, and a row without one goes on from above. **Allow once** and **Deny** are called so whatever the agent
+calls them. Where its own name says more, like "No, and tell Codex what to do differently", the card has that
+too. The name of the no is right above the buttons, because a no needs nothing read.
 
 **Signs.** Only the reason is prose, with its hidden characters written out and signs like the closing quote
 made plain. In all the rest of what a yes is about every blank is a small dot and every tab an arrow: `~/

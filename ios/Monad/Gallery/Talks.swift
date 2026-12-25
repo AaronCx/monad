@@ -15,6 +15,7 @@ enum TalkStep: String, CaseIterable {
     /// A server that does not answer, and a company without a key.
     case off = "53-model-sheet-off"
     case claude = "54-model-sheet-claude"
+    case codex = "54-model-sheet-codex"
     /// It was started with an address of its own.
     case fixed = "54-model-sheet-fixed"
     /// To another model of the same computer, and then to a company that somebody agreed to.
@@ -61,8 +62,17 @@ enum TalkStep: String, CaseIterable {
 
     private var sheet: ChatScreen.Sheet? {
         switch self {
-        case .groups, .beforeAPull, .off, .claude, .fixed: .model
+        case .groups, .beforeAPull, .off, .claude, .codex, .fixed: .model
         case .listed: .waiting
+        default: nil
+        }
+    }
+
+    /// Nil where the id of the backend names it.
+    private var model: String? {
+        switch self {
+        case .claude, .choiceAndMessage: "opus"
+        case .codex: "gpt-6.2-sol"
         default: nil
         }
     }
@@ -70,6 +80,7 @@ enum TalkStep: String, CaseIterable {
     private var backend: String {
         switch self {
         case .claude, .choiceAndMessage: "claude-acp"
+        case .codex: "codex-acp"
         case .fixed: "native:studio/qwen3.8-27b@http://127.0.0.1:8080/v1"
         case .refused, .failed: Self.gpt
         case .paid, .session: Self.sonnet
@@ -79,10 +90,10 @@ enum TalkStep: String, CaseIterable {
 
     private func stage() async throws -> Gallery.Stage {
         let demo = Demo(pace: .milliseconds(1)), isOff = self == .off
-        await demo.studio.set(backends: [Offered.claude()])
+        await demo.studio.set(backends: self == .codex ? [Offered.claude(), Offered.codex()] : [Offered.claude()])
         await demo.studio.set(providers: [Self.studio, Self.pc(isRunning: !isOff), Self.anthropic(hasKey: !isOff)])
         let session = await demo.studio.tell(
-            "Compare the two parsers", project: "atlas", backend: backend, model: self == .claude || self == .choiceAndMessage ? "opus" : nil, context: 0.22,
+            "Compare the two parsers", project: "atlas", backend: backend, model: model, context: 0.22,
             turns: [("Which parser is faster?", [.say("The second one, on each of the small files.")])])
         if self == .signed { await demo.studio.set(signsMessages: true, of: session) }
         await demo.start(only: ["Studio"])
@@ -105,7 +116,7 @@ enum TalkStep: String, CaseIterable {
         try await wait { talk.link == .live && talk.canChoose && talk.canSend && !talk.modelGroups.isEmpty }
         let session = talk.session
         switch self {
-        case .chat, .groups, .off, .claude, .fixed, .paid, .session, .signed: break
+        case .chat, .groups, .off, .claude, .codex, .fixed, .paid, .session, .signed: break
         case .beforeAPull:
             // The sheet reads the list twice as it opens, and what a look finds comes with the answer after the next one.
             try await Task.sleep(for: .seconds(4))

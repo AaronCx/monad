@@ -127,6 +127,31 @@ struct CodexExamples: Decodable {
         #expect(cards.map(\.reject?.id) == ["decline", "cancel", "cancel"])
     }
 
+    private static func no(_ choices: String) throws -> String? {
+        let card = try QuestionCard(reading: #"{"title":"t","folder":"/w","choices":[\#(choices)]}"#)
+        return card.otherNameOfNo
+    }
+
+    /// The buttons say "Allow once" and "Deny" whatever the agent calls them. A no can be more than that, as where it ends the answer.
+    @Test func theNamesOfTheAnswers() throws {
+        let cards = try CodexExamples.read().cards.map { try QuestionCard(reading: Self.text($0.card)) }
+        #expect(cards.map(\.otherNameOfYes) == ["Yes, proceed", "Yes, proceed", "Yes, proceed"])
+        let other = "No, and tell Codex what to do differently"
+        #expect(cards.map(\.otherNameOfNo) == ["No, continue without running it", other, other])
+
+        struct Made: Decodable { var name, card: String }
+        let made = try JSONDecoder().decode([Made].self, from: fixture("question-cards")).compactMap { made in
+            try QuestionCard(reading: made.card).otherNameOfNo.map { "\(made.name): \($0)" }
+        }
+        #expect(made.sorted() == ["EnterPlanMode: No, start implementing now", "ExitPlanMode 2: No, keep planning", "ExitPlanMode: No, keep planning"])
+
+        for usual in ["No", "Deny", "Deny once", "no", "DENY ONCE"] { #expect(try Self.no(#"{"id":"n","name":"\#(usual)","kind":"reject_once"}"#) == nil, "\(usual)") }
+        for other in ["", "No ", #"No\u200b"#, "Never"] { #expect(try Self.no(#"{"id":"n","name":"\#(other)","kind":"reject_once"}"#) != nil, "\(other)") }
+        // Where nobody can say no, there is no name for it.
+        #expect(try Self.no(#"{"id":"n","name":"No, never","kind":"reject_always"}"#) == nil)
+        #expect(try Self.no(#"{"id":"n","name":"Yes","kind":"allow_once"},{"id":"n","name":"No, wait","kind":"reject_once"}"#) == nil)
+    }
+
     // MARK: What a command prints
 
     @Test func aCommandWhileItRunsAndAfterIt() throws {

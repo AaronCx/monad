@@ -157,16 +157,31 @@ import Testing
 
     // MARK: Chats that have no such list
 
-    /// The line leads somewhere only where monad has a model that can be chosen.
+    /// The line leads somewhere only where another agent can be chosen.
     @Test func aChatOnClaudeCode() throws {
         func note(_ providers: [Provider]?, _ capabilities: [String] = Self.capabilities) throws -> String? {
             let offer = try Self.offer("claude-acp", Self.info(providers, capabilities: capabilities))
             #expect(offer.groups.map(\.title) == [nil] && offer.groups[0].items.map(\.backend) == ["claude-acp"])
             return offer.modelsNote
         }
-        #expect(try note([Self.pc]) == "Claude Code runs only these. For another model start a session on monad.")
+        #expect(try note([Self.pc]) == "Claude Code runs only these. For another agent start a new session.")
         #expect(try note([Provider("studio", ["gemma"], address: "here", isHere: true, isRunning: false)]) == nil && note([]) == nil && note(nil) == nil)
         #expect(try note([Self.pc], ["harness-v1", "options-v1"]) == nil)
+    }
+
+    /// Any other one, and not only monad's own loop.
+    @Test func whereAnotherAgentIs() throws {
+        func codex(_ state: String = "ready") -> JSONValue {
+            ["id": "codex-acp", "name": "Codex", "state": .string(state), "harness": ["id": "codex", "name": "Codex"], "models": [Entry.model("gpt-6.2-sol", "6.2 Sol")]]
+        }
+        func note(on backend: String, _ entries: JSONValue...) throws -> String? { try Self.offer(backend, machineInfo(entries, capabilities: Self.capabilities)).modelsNote }
+        let words = "Codex runs only these. For another agent start a new session."
+        #expect(try note(on: "codex-acp", codex(), Entry.claude()) == words && note(on: "codex-acp", Entry.loop("qwen"), codex()) == words)
+        #expect(try note(on: "codex-acp", codex(), Entry.noModel, Entry.claude("not_signed_in", nil), Entry.loop("qwen")) == words)
+        #expect(try note(on: "claude-acp", Entry.claude(), codex()) == "Claude Code runs only these. For another agent start a new session.")
+        // It is the only one, or no other can be chosen.
+        #expect(try note(on: "codex-acp", codex()) == nil && note(on: "codex-acp", codex(), Entry.noModel, Entry.claude("not_signed_in", nil)) == nil)
+        #expect(try note(on: "claude-acp", Entry.claude(), codex("not_signed_in")) == nil)
     }
 
     @Test func aChatWithAnAddressOfItsOwn() throws {
