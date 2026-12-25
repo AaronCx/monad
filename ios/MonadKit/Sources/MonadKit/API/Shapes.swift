@@ -579,6 +579,11 @@ public struct QuestionCard: Codable, Hashable, Sendable {
         allowOnce.flatMap { ["yes", "allow", "allow once"].contains($0.name.lowercased()) ? nil : $0.name }
     }
 
+    /// What the agent calls the no of the button, where it is more than that says.
+    public var otherNameOfNo: String? {
+        reject.flatMap { ["no", "deny", "deny once"].contains($0.name.lowercased()) ? nil : $0.name }
+    }
+
     public var reject: Choice? {
         canTellChoicesApart ? choices.first { $0.kind == .rejectOnce } : nil
     }

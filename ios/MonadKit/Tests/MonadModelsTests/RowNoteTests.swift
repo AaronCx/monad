@@ -37,7 +37,7 @@ import Testing
         try await eventually("all of it") { talk.items.count == 3 }
         #expect(
             talk.items.map { RowNote($0.row.content) } == [
-                RowNote(words: "An error was reported:", said: lie), RowNote(words: "Stopped. The reason given:", said: lie),
+                RowNote(words: "The computer reports:", said: lie), RowNote(words: "Stopped. The reason given:", said: lie),
                 RowNote(words: "Something this app does not show:", said: lie),
             ])
         await talk.close()
@@ -174,7 +174,7 @@ import Testing
             return screen.talk.note(on: try #require(screen.talk.items.last).row)
         }
         let first = try await fails()
-        #expect(first?.words == "An error was reported:" && first?.said == "Bad Gateway" && first?.provider == (lacks.contains("providers-v1") ? nil : "pc"))
+        #expect(first?.words == "The computer reports:" && first?.said == "Bad Gateway" && first?.provider == (lacks.contains("providers-v1") ? nil : "pc"))
         guard !lacks.contains("providers-v1") else { return await screen.end() }
         let row = try #require(screen.talk.items.last).row
         try await screen.airAgrees(to: SwitchScreen.claude)

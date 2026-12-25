@@ -633,7 +633,7 @@ final class DemoTests: XCTestCase {
         readToTheEnd([
             "File: setup.sh", "The old text is not known. If this file exists, all of it is replaced.", "echo cleaning \\\\u{D}", "rm -rf build",
             "File: config/tiles.txt", "16 lines above are not shown", "tile twenty", "17 lines below are not shown",
-            "The agent calls this answer \u{201C}Yes, and do not ask again in this folder\u{201D}.",
+            "The agent calls the yes \u{201C}Yes, and do not ask again in this folder\u{201D}.",
         ], "a change")
         app.buttons["Deny"].firstMatch.tap()
         XCTAssert(sees("Denied by you"))
