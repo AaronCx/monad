@@ -15,7 +15,7 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
     public var provider: MachineInfo.Provider?
     /// Only the chat that ran on it can go back to it.
     public var isOwn = false
-    /// Who gets the chat depends on the model alone, and `note` says it. The app marks no such model by itself.
+    /// Who gets the chat depends on the model alone, and `note` says it, the title of its group. The app marks no such model by itself.
     public var saysWhoGetsIt = false
     /// A built-in provider can also send messages to a remote endpoint.
     public var isNative: Bool { Self.isNative(backend) }
@@ -25,6 +25,8 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
     /// Claude Code has a value for the vendor's own effort in its lists, and that is what no effort at all means too.
     public static let vendorsOwn = "default"
     static func unlessOwn(_ effort: String?) -> String? { effort == vendorsOwn ? nil : effort }
+    /// `note`, where it does not stand above the row already, as the title of its group.
+    public var noteInRow: String? { saysWhoGetsIt ? nil : note }
     /// Those that can be chosen beside "Default".
     public var efforts: [String] { (choice?.efforts ?? []).compactMap(Self.unlessOwn) }
 
@@ -91,6 +93,27 @@ extension [MachineInfo.Backend] {
 }
 
 extension ModelGroup {
+    /// Models of which each says who gets the chat, once under each such sentence, in the computer's order. What stands before the first "/" of an id is
+    /// who has the model, so two of them stay apart also where the same is said of both, and that name is the title where nothing is said. What is off
+    /// and any other model come last, in one group without a title: there nobody is named.
+    static func bySentence(_ items: [ModelItem], off: [ModelOffer.Off], of harness: String) -> [ModelGroup] {
+        var groups: [ModelGroup] = [], others = ModelGroup(id: harness, items: [], off: off)
+        for item in items {
+            let who = item.choice.flatMap { $0.id.contains("/") ? String($0.id.prefix { $0 != "/" }) : nil } ?? "", title = item.note ?? who
+            guard item.saysWhoGetsIt, !title.isEmpty else {
+                others.items.append(item)
+                continue
+            }
+            let id = "\(who)/\(item.note ?? "")"
+            if let index = groups.firstIndex(where: { $0.id == id }) {
+                groups[index].items.append(item)
+            } else {
+                groups.append(ModelGroup(id: id, title: Exact.shown(title), items: [item]))
+            }
+        }
+        return groups + (others.items.isEmpty && others.off.isEmpty ? [] : [others])
+    }
+
     /// The models of monad's own loop under who gets a chat there, in the computer's order. What names nobody comes last, without a title. For a
     /// chat: `own` are those that only it can choose, and `present` is what it is on, which has its row however that stands.
     static func byProvider(_ entries: [MachineInfo.Backend], own: [MachineInfo.Backend] = [], present: String? = nil, on machine: String) -> [ModelGroup] {
@@ -155,10 +178,12 @@ public struct ModelOffer: Equatable, Sendable {
         public var name: String
         /// As its best entry stands.
         public var state: State
-        /// Where the computer says who gets a chat, one for each provider. None where nothing can be chosen.
+        /// Where the computer says who gets a chat, one for each provider, or for each sentence of the models. None where nothing can be chosen.
         public var groups: [ModelGroup]
         /// All of it that does not work, also in one that does. Each of the groups has its own.
         public var off: [Off]
+        /// What the computer says of those that can be chosen, as that there are more of them. In its words, for `Exact.shown`, like those above.
+        public var hints: [String]
 
         var items: [ModelItem] { groups.flatMap(\.items) }
     }
@@ -184,16 +209,15 @@ public struct ModelOffer: Equatable, Sendable {
                 if entries.contains(where: { $0.provider != nil }) {
                     ModelGroup.byProvider(entries, on: machine ?? info.name)
                 } else {
-                    [
-                        ModelGroup(
-                            id: id, items: entries.filter(\.canBeChosen).flatMap { ModelItem.all(of: $0, on: info) },
-                            off: entries.filter { !$0.canBeChosen }.map(Off.init))
-                    ]
+                    ModelGroup.bySentence(
+                        entries.filter(\.canBeChosen).flatMap { ModelItem.all(of: $0, on: info) }, off: entries.filter { !$0.canBeChosen }.map(Off.init), of: id)
                 }
             let items = groups.flatMap(\.items)
             return Harness(
                 id: id, name: name, state: items.isEmpty ? .off : items.contains { !$0.isUnchecked } ? .ready : .unchecked,
-                groups: items.isEmpty ? [] : groups, off: groups.flatMap(\.off))
+                groups: items.isEmpty ? [] : groups, off: groups.flatMap(\.off),
+                // Each model of a server is an entry of its own there, and says the same.
+                hints: entries.filter(\.canBeChosen).compactMap(\.hint).reduce(into: []) { if !$0.contains($1) { $0.append($1) } })
         }
         noneWorks = harnesses.allSatisfy { $0.state == .off }
         showsHarnesses = info.supportsHarnesses && (harnesses.count > 1 || harnesses.contains { $0.state == .off })
