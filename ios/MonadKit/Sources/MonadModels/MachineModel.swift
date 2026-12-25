@@ -122,6 +122,9 @@ public final class MachineModel: Identifiable {
     /// Only a change counts, or the list would be drawn anew with every message.
     func say(undelivered words: String?, in session: String) { if undelivered[session] != words { undelivered[session] = words } }
 
+    /// The sessions with a Stop that came to nothing.
+    @ObservationIgnored var unstopped: [String: ConversationModel.Unstopped] = [:]
+
     private let pairedClient: MachineClient
     /// Requests, including stream reconnects, belong to one uninterrupted pairing.
     public var client: MachineClient {
@@ -455,9 +458,10 @@ public final class MachineModel: Identifiable {
             for (session, conversation) in conversations where conversation.model != nil && !page.sessions.contains(where: { $0.id == session }) {
                 Task { await find(session, again: true) }
             }
+            // Ahead of the sessions: in one that another program closed, only a question tells of the turn that goes on there.
+            questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
             page.sessions.forEach { put($0) }
             drop(gone)
-            questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
             knowsQuestions = true
             unreadableQuestions = list?.unreadable ?? []
             // Without its stream nothing would come after this, so then it is not said to be online.

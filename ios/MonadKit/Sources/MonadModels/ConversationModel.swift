@@ -310,15 +310,19 @@ public final class ConversationModel: Identifiable {
     /// The taps on Stop that have not failed, each with the last message in the log then, or the newest row when nobody could say which one it is.
     @ObservationIgnored private var stops: [UUID: Int64] = [:]
     /// A Stop that came to nothing, as far as this phone knows. `problem` says so until what it was to end is over.
-    private struct Unstopped {
+    struct Unstopped {
         /// As in `stops`.
         let turn: Int64
-        /// What this phone had sent by then was on the screen too, and gets its number only with its row.
+        /// What had gone out from this phone by then was on the screen too, and gets its number only with its row.
         let sent: [String]
         /// No answer came, or a no. Why is over with the next connection.
         let hasFailed: Bool
     }
-    @ObservationIgnored private var unstopped: Unstopped?
+    /// The computer keeps it, because whoever leaves the conversation can come back to it.
+    private var unstopped: Unstopped? {
+        get { machine.unstopped[session] }
+        set { machine.unstopped[session] = newValue }
+    }
     /// Messages that the computer is asked to give back.
     public private(set) var withdrawing: Set<String> = []
     /// The computer is asked about a message that the agent did not get, before that goes out once more.
@@ -714,7 +718,7 @@ public final class ConversationModel: Identifiable {
     /// goes before what is in doubt.
     private static func undelivered(_ messages: [Outgoing]) -> String? {
         let states = messages.map(\.state)
-        if states.contains(where: { if case .failed = $0 { true } else { false } }) { return "A message was not sent." }
+        if states.contains(where: { if case .failed = $0 { true } else { false } }) { return "The agent did not get a message." }
         return states.contains(where: { if case .unsure = $0 { true } else { false } }) ? "Not sure whether a message arrived." : nil
     }
 
@@ -727,7 +731,7 @@ public final class ConversationModel: Identifiable {
     private static let started = "This message has started already, so it cannot be taken back."
     private static let startedAlready = "This message has started already, so it was not sent again."
     private static let anotherCame = "Another message came after this one, so it was not sent."
-    private static let stopFailed = "Stop may not have worked. Tap it again if the agent goes on."
+    private static let stopFailed = "Stop may not have worked, so the agent may go on."
     /// A message cannot go out before it is known whether it has to be signed.
     public var canSend: Bool {
         !isEnded && machine.reach != .unpaired && summary?.writable == true && cannotWrite == nil && !(isSigned && machine.isKeyGone)
@@ -787,9 +791,8 @@ public final class ConversationModel: Identifiable {
             connections += 1
             askForOlderAgain()
             // The agent goes on after a Stop that did not get through, and nothing sends that again. Only why it did not is over by now.
-            if let stop = unstopped {
-                if stop.hasFailed { problem = Self.stopFailed }
-                unstopped = stop
+            if let stop = unstopped, !isOver(stop), let words = stop.hasFailed ? Self.stopFailed : problem {
+                (problem, unstopped) = (words, stop)
             } else {
                 problem = nil
             }
@@ -1658,6 +1661,8 @@ public final class ConversationModel: Identifiable {
         let stop = UUID()
         (problem, stops[stop]) = (nil, turn ?? newest)
         let (turn, sent) = (turn, outbox.filter { $0.state == .sent }.map(\.id))
+        // These may have arrived as well. That is enough to know their rows by, and not to stop once more for them without a tap.
+        let unsure = outbox.filter { if case .unsure = $0.state { true } else { false } }.map(\.id) + line.filter(\.isOut).map(\.message)
         do {
             let now = try await machine.client.cancel(session, turn: turn)
             // The next message can have started before the news of it came, and that turn was not meant. One that is about to end can
@@ -1669,11 +1674,11 @@ public final class ConversationModel: Identifiable {
             self.turn = max(self.turn ?? 0, other.seq)
             // What this phone sent is on the screen too, and only its number was not here yet.
             if let id = MessageLog.id(of: other), sent.contains(id) { return await stopTurn() }
-            problem = "\(machine.name) works on another message by now. If you want to stop that too, look at it and stop it again."
-            unstopped = Unstopped(turn: other.seq, sent: [], hasFailed: false)
+            say(
+                "\(machine.name) works on another message by now. If you want to stop that too, look at it and stop it again.",
+                of: Unstopped(turn: other.seq, sent: [], hasFailed: false))
         } catch {
-            problem = machine.words(for: error)
-            if isWorking { unstopped = Unstopped(turn: stops[stop] ?? newest, sent: sent, hasFailed: true) }
+            say(machine.words(for: error), of: Unstopped(turn: stops[stop] ?? newest, sent: sent + unsure, hasFailed: true))
             Task { await readAnew(after: error) }
         }
         // It stopped nothing, or nobody knows whether it did. So a queue that is on hold later can be news to the person, also for what they
@@ -1681,12 +1686,21 @@ public final class ConversationModel: Identifiable {
         stops[stop] = nil
     }
 
-    /// That a Stop came to nothing is said for as long as what it was to end goes on: until nothing works there, or another turn has begun. Called
-    /// with everything that is heard of the session.
+    /// That a Stop came to nothing is said for as long as what it was to end goes on. That can be over before the answer is here.
+    private func say(_ words: String, of stop: Unstopped) {
+        if !isOver(stop) { (problem, unstopped) = (words, stop) }
+    }
+
+    /// Nothing works there any more, or another turn has begun.
+    private func isOver(_ stop: Unstopped) -> Bool {
+        // Another program can close a session while its turn waits for an answer, and only that question tells of the turn then.
+        let isClosed = summary?.state == .closed && machine.questions.contains { $0.sessionId == session }
+        return !isWorking && !isClosed || turn ?? 0 > max(stop.turn, stop.sent.compactMap { messages[$0] }.max() ?? 0)
+    }
+
+    /// Called with everything that is heard of the session.
     func forgetStop() {
-        guard let unstopped else { return }
-        let last = unstopped.sent.compactMap { messages[$0] }.max() ?? 0
-        if !isWorking || turn ?? 0 > max(unstopped.turn, last) { problem = nil }
+        if let unstopped, isOver(unstopped) { problem = nil }
     }
 
     // MARK: What it runs on

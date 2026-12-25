@@ -1362,7 +1362,7 @@ extension MachineStore {
 
     // MARK: What the list says
 
-    private nonisolated static let isNotThere = "A message was not sent."
+    private nonisolated static let isNotThere = "The agent did not get a message."
     private nonisolated static let mayBeThere = "Not sure whether a message arrived."
 
     /// Whoever went back to the list would believe that the agent works. To look at the message is not enough: it stays until somebody did something

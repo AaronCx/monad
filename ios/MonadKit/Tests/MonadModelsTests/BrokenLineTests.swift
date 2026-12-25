@@ -11,6 +11,8 @@ import Testing
         let line: Line
         let app: AppModel
         let talk: ConversationModel
+        /// A session that nobody has opened.
+        let other: String
 
         func send(_ text: String) async {
             talk.draft = text
@@ -33,14 +35,14 @@ import Testing
     }
 
     private static let away = Words.of(.unreachable(""), "Studio")
-    private static let failed = "Stop may not have worked. Tap it again if the agent goes on."
+    private static let failed = "Stop may not have worked, so the agent may go on."
     /// More than one page of the log, so that there is something further up.
     private static let long = (1...130).map { ("ask \($0)", [FakeMachine.Step.say("answer")]) }
 
     /// "first" waits for an answer, and everything else is over at once.
     private func open(turns: [(String, [FakeMachine.Step])] = []) async throws -> Screen {
         let host = FakeMachine(name: "Studio") { $0 == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \($0)")] }
-        let session = await host.tell("a", turns: turns)
+        let session = await host.tell("a", turns: turns), other = await host.tell("b")
         let line = Line(host)
         var services = environment([host])
         services.transport = { line }
@@ -52,7 +54,7 @@ import Testing
         let talk = app.machines[0].conversation(session)
         await talk.open()
         try await eventually("live") { talk.link == .live && talk.canSend }
-        return Screen(host: host, line: line, app: app, talk: talk)
+        return Screen(host: host, line: line, app: app, talk: talk, other: other)
     }
 
     enum Over: CaseIterable, Sendable { case tappedAgain, ended, endedInTheArchive, another }
@@ -137,23 +139,145 @@ import Testing
         await screen.end()
     }
 
+    enum Before: CaseIterable, Sendable { case itEnds, anotherStop, anotherTurn }
+
+    /// A request can hang for most of a minute, and what it was to end can be over by then. Nothing more would be heard that takes the line away.
+    @Test(arguments: Before.allCases) func aStopThatFailsTooLateIsNotToldOf(before: Before) async throws {
+        let screen = try await open(), talk = screen.talk, gate = Gate()
+        for _ in 0..<(before == .anotherTurn ? 2 : 1) { await screen.send("first") }
+        try await eventually("it asks") { talk.questions.count == 1 }
+        let question = try #require(talk.questions.first).question.key
+        await screen.line.before("POST cancel") {
+            await gate.wait()
+            throw URLError(.timedOut)
+        }
+        let stopping = Task { await talk.stop() }
+        try await eventually("it is under way") { await gate.isWaitedFor }
+        if before == .anotherStop {
+            await talk.stop()
+            #expect(await screen.stops() == 1)
+        } else {
+            await screen.host.answerAtTheComputer(question, yes: true)
+        }
+        if before == .anotherTurn {
+            try await eventually("the other one asks") { talk.questions.first.map { $0.question.key != question } == true && talk.outbox.isEmpty }
+            #expect(talk.isWorking)
+        } else {
+            try await eventually("it rests") { !talk.isWorking }
+        }
+        await gate.open()
+        await stopping.value
+        #expect(talk.problem == nil && talk.takeNews() == nil)
+        await screen.end()
+    }
+
+    /// Whoever leaves the conversation comes back to one that knows nothing of before. `isUnderWay`: they leave ahead of the answer.
+    @Test(arguments: [false, true], [false, true]) func aStopIsToldOfToWhoeverComesBack(isUnderWay: Bool, isOver: Bool) async throws {
+        let screen = try await open(), machine = screen.talk.machine, session = screen.other, gate = Gate()
+        weak var left: ConversationModel?
+        do {
+            let talk = machine.conversation(session)
+            left = talk
+            await talk.open()
+            try await eventually("live") { talk.link == .live && talk.canSend }
+            talk.draft = "first"
+            await talk.send()
+            try await eventually("it asks") { talk.questions.count == 1 }
+            await screen.line.before("POST cancel") {
+                await gate.wait()
+                throw URLError(.timedOut)
+            }
+            let stopping = Task { await talk.stop() }
+            try await eventually("it is under way") { await gate.isWaitedFor }
+            if isUnderWay { await talk.close() }
+            await gate.open()
+            await stopping.value
+            if !isUnderWay { await talk.close() }
+        }
+        try await eventually("nobody has it any more") { left == nil }
+        if isOver {
+            let question = try #require(machine.questions.first).key
+            await screen.host.answerAtTheComputer(question, yes: true)
+            try await eventually("it rests") { machine.summary(of: session)?.state == .idle }
+        }
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        #expect(talk.problem == (isOver ? nil : Self.failed))
+        await talk.close()
+        await screen.end()
+    }
+
+    /// Another program closed the session while its turn waits for an answer. Only the question tells of that turn, and it can be stopped from here.
+    @Test(arguments: [false, true]) func aStopInAClosedSessionIsToldOfUntilItsQuestionIsSettled(isMeanwhile: Bool) async throws {
+        let screen = try await open(), talk = screen.talk
+        await screen.send("first")
+        try await eventually("it asks") { talk.questions.count == 1 }
+        let question = try #require(talk.questions.first).question.key
+        await screen.host.set(state: .closed, of: talk.session)
+        try await eventually("closed") { talk.summary?.state == .closed && talk.questions.count == 1 }
+        try await screen.loseTheLine()
+        await talk.stop()
+        #expect(talk.problem == Self.away)
+        let gate = Gate()
+        if isMeanwhile {
+            await screen.host.answerAtTheComputer(question, yes: true)
+            await screen.line.after("GET permissions") { await gate.wait() }
+        }
+        try await screen.findTheLine()
+        if isMeanwhile {
+            // The list of the questions comes last.
+            try await eventually("it is asked for") { await gate.isWaitedFor }
+            try await eventually("all that is new in it is here") {
+                let last = await screen.host.log(of: talk.session).last
+                let read = try await talk.machine.store.place(of: talk.session)?.cursor
+                return last?.kind == .turnEnded && read == last?.seq
+            }
+            #expect(talk.problem == Self.failed)
+            await gate.open()
+        } else {
+            try await eventually("all of it is read") { talk.machine.reach == .online }
+            #expect(talk.problem == Self.failed && talk.questions.count == 1)
+            await screen.host.answerAtTheComputer(question, yes: true)
+        }
+        try await eventually("nothing more is said of it") { talk.problem == nil }
+        await screen.end()
+    }
+
+    enum Receipt: CaseIterable, Sendable { case here, onItsWay, lost }
+
     /// It is on the screen, and its number comes only with its row. That row is no other turn than the one that was meant.
-    @Test func aStopOfWhatWasJustSentIsToldOfWhenItsRowComes() async throws {
+    @Test(arguments: Receipt.allCases) func aStopOfWhatWasJustSentIsToldOfWhenItsRowComes(receipt: Receipt) async throws {
         let screen = try await open(turns: [("before", [.say("ok")])]), talk = screen.talk
         // The stream of the conversation breaks, and the next one is refused for a minute. Everything else gets through.
         await screen.host.refuse("GET /sessions/*/events", 429, "too_many_requests")
         await screen.host.hangUp()
         try await eventually("no line") { if case .lost(let why) = talk.link { why.hasPrefix("Studio got too many requests") } else { false } }
-        await screen.send("first")
-        #expect(talk.outbox.map(\.state) == [.sent])
-        try await eventually("it runs") { talk.isWorking }
+        let gate = Gate()
+        if receipt != .here {
+            await screen.line.after("POST prompt") {
+                if receipt == .onItsWay { await gate.wait() }
+                throw URLError(.timedOut)
+            }
+        }
+        let sending = Task { await screen.send("first") }
+        try await eventually("it runs") {
+            guard talk.isWorking, let state = talk.outbox.first?.state else { return false }
+            return switch receipt {
+            case .here: state == .sent
+            case .onItsWay: state == .sending
+            case .lost: if case .unsure = state { true } else { false }
+            }
+        }
         await screen.host.refuse("POST /sessions/*/cancel", 500, "internal")
         await talk.stop()
         #expect(talk.problem == "The computer says internal.")
         await talk.networkChanged()
-        try await eventually("its row") { talk.link == .live && talk.outbox.isEmpty }
+        try await eventually("its row") { talk.link == .live && talk.items.count == 4 }
         #expect(talk.problem == Self.failed)
         #expect(await screen.stops() == 1)
+        await gate.open()
+        await sending.value
         await talk.stop()
         #expect(talk.problem == nil)
         #expect(await screen.stops() == 2)

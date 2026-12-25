@@ -917,7 +917,7 @@ final class DemoTests: XCTestCase {
         app.launchArguments = ["-gallery", "01-home-not-sent"]
         app.launch()
         XCTAssert(app.staticTexts["Why is the map slow on first load?"].waitForExistence(timeout: 60), "no sessions")
-        XCTAssert(text("A message was not sent.").waitForExistence(timeout: 10), "the list says nothing of it")
+        XCTAssert(text("The agent did not get a message.").waitForExistence(timeout: 10), "the list says nothing of it")
     }
 
     func testEachLineOfACommandIsReadAsOne() {

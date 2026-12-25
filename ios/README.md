@@ -80,7 +80,8 @@ that `monadd` does not answer there.
 **Deleting the app does not end a pairing.** iOS keeps the Keychain of an app that is deleted. After a new install
 the computers are there again, and the app asks who you are if it did before. Drafts and messages that were not sent
 are gone. To end a pairing, remove the computer in **Settings** before you delete the app, or run
-`monad device revoke` on the computer.
+`monad device revoke` on the computer. On a new iPhone neither the computers nor that question are there: pair again,
+and switch the question on again.
 
 ## Ordinary coding sessions
 
@@ -256,9 +257,9 @@ Messages of one conversation go out one after the other. One that still waits on
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
 it stays there and goes out only when you tap **Again**.
 
-A message that did not get through is also said in the list, at its session: **A message was not sent.** or **Not
-sure whether a message arrived.** That stays, also after a new start of the app, until you send the message again or
-take it back, or until the open conversation shows that it arrived.
+A message that did not get through is also said in the list, at its session: **The agent did not get a message.** or
+**Not sure whether a message arrived.** That stays, also after a new start of the app, until you send the message again
+or take it back, or until the open conversation shows that it arrived.
 
 **Stop** also keeps back what waits on the phone, because sent later it would start again what you stopped.
 Each of these messages stays in the conversation and goes out only when you tap **Again**. It says that it
@@ -269,7 +270,8 @@ whose turn comes, if it knows by then that the messages on the computer are on h
 asks for nothing more that was taken back, because that can let them go on too.
 
 When a **Stop** did not get through, the conversation says so until that turn is over, or until you tap **Stop**
-again or send something, also when the connection is back. The phone does not send the stop again by itself.
+again or do something else there, also when the connection is back, and when you leave the conversation and come back.
+The phone does not send the stop again by itself.
 
 The words that go with a no do not wait in this line. They go out with the no, ahead of messages that still
 wait on the phone, because a no must never wait behind a message.
