@@ -609,6 +609,9 @@ public actor FakeMachine: Transport {
     /// The same with the settings of monad's own loop and the servers that are there by then.
     public func look(finds providers: [Provider]) { harnesses.found = { $0.set(providers) } }
 
+    /// The next agent that is no loop does not start, for this reason. Its session is there, and is closed.
+    public func set(startFails message: String?) { harnesses.startFails = message }
+
     /// A server takes its time. Whoever names a model that the list does not have waits from now on until the look is over, in monadd for 2 s at
     /// most. Everybody else gets an answer meanwhile.
     public func holdLook() { heldLook = heldLook ?? [] }
@@ -715,10 +718,12 @@ public actor FakeMachine: Transport {
         }
     }
 
-    /// monadd looks for a model of its own loop that a start or a choice names and that is not in its list. All else is judged after that.
+    /// monadd looks for a model of its own loop that a start or a choice names and that is not in its list, and at Codex before each start. All else is
+    /// judged after that.
     private func lookFor(_ asking: Asking) async {
-        guard ["POST sessions", "PUT options", "POST provider"].contains("\(asking.method) \(asking.path.last ?? "")"),
-            let backend = asking.body["backend"]?.string, FakeHarnesses.loop(backend) != nil, !harnesses.isOffered(backend, to: asking.path.dropFirst().first ?? "")
+        let route = "\(asking.method) \(asking.path.last ?? "")"
+        guard ["POST sessions", "PUT options", "POST provider"].contains(route), let backend = asking.body["backend"]?.string,
+            FakeHarnesses.loop(backend) != nil ? !harnesses.isOffered(backend, to: asking.path.dropFirst().first ?? "") : backend == FakeHarnesses.codex && route == "POST sessions"
         else { return }
         if heldLook != nil { await withCheckedContinuation { heldLook?.append($0) } }
         harnesses.look()
@@ -973,7 +978,8 @@ public actor FakeMachine: Transport {
                 if isFix, !isCopy || isChat { return (400, Self.refusal("mode_refused", "A phone starts interactive sessions, or fix sessions in their own copy.")) }
                 if isChat, isCopy { return Self.invalid }
                 let choice = FakeHarnesses.Choice(backend: body["backend"]?.string ?? "", model: body["model"]?.string, effort: body["effort"]?.string)
-                if let refusal = harnesses.refusal(of: choice, inFolder: !isChat) { return (refusal.status, refusal.body) }
+                let text = body["prompt"]?["text"]?.string ?? ""
+                if let refusal = harnesses.refusal(of: choice, inFolder: !isChat, isFix: isFix, text: text) { return (refusal.status, refusal.body) }
                 let project = if let ref { folders?.project(at: ref, among: projects) } else { projects.first { $0.id == named } }
                 let picked = project == nil ? ref.flatMap { folders?.folder(at: $0) } : nil
                 // Where a test named no folder at all, any is one.
@@ -1008,7 +1014,7 @@ public actor FakeMachine: Transport {
                     close(id, by: device)
                     return (refusal.status, refusal.body)
                 }
-                start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: id, isSigned: true, by: device)
+                start(NewPrompt(id: first, text: text), in: id, isSigned: true, by: device)
                 return (200, summary(id))
             }
         case (_, "sessions", 2...):

@@ -3,8 +3,9 @@ import Foundation
 
 /// What the stand-in for the computer can run sessions on, and what one of them can change to. The rules are monadd's: `offerRefusal`,
 /// `modelsOf` and `setOptions` in apps/daemon/src/app/writing.ts, `applyOptions` of the client for Claude Code, and `noteOffer` of the
-/// engine. Not as there: a harness stands as the list says and nobody looks again unless a test says what is found, and no model is known but
-/// those that the list or the session names. Who gets a chat is in FakeProviders.
+/// engine. Not as there: a harness stands as the list says and nobody looks again unless a test says what is found, no model is known but
+/// those that the list or the session names, and of the commands that monadd does not send only those of Codex are refused. Who gets a chat is in
+/// FakeProviders.
 struct FakeHarnesses: Sendable {
     /// What a session runs on. Nil is the vendor's own.
     struct Choice: Equatable, Sendable {
@@ -263,10 +264,20 @@ struct FakeHarnesses: Sendable {
 
     // MARK: A start
 
-    /// Why nothing is made for a start. How a harness stands is no reason, because that can be old.
-    func refusal(of start: Choice, inFolder: Bool) -> Refusal? {
+    static let codex = "codex-acp"
+    /// These do in Codex what a person would have to be asked about.
+    private static let codexCommands: Set<Substring> = ["plan", "rename", "compact", "mcp", "review", "review-branch", "review-commit", "goal", "logout"]
+
+    /// Why nothing is made for a start. How a harness stands is no reason, because that can be old. Only at Codex somebody looked just now, and its
+    /// list holds in every folder.
+    func refusal(of start: Choice, inFolder: Bool, isFix: Bool, text: String) -> Refusal? {
+        let isCodex = start.backend == Self.codex
+        if isCodex, isFix {
+            return Refusal(400, "mode_refused", "Codex is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp.")
+        }
         // An id of the loop without a model is on the list only to say that none of them can run.
         guard let entry = entry(start.backend), !start.backend.hasPrefix("native") || entry["models"] != nil else { return .backend }
+        if isCodex, entry["state"] != "ready" { return entry["hint"]?.string.map { Refusal(400, "backend_unavailable", $0) } ?? .backend }
         let models = known(start.backend)
         let chosen = start.model.flatMap { model in models?.first { $0.id == model } }
         if Self.loop(start.backend) != nil {
@@ -274,15 +285,27 @@ struct FakeHarnesses: Sendable {
             return start.effort == nil ? nil : .effort
         }
         // The settings of a folder can offer other models, so there Claude Code itself is asked.
-        if inFolder { return nil }
+        if inFolder, !isCodex { return nil }
         if start.model != nil, models != nil, chosen == nil { return .model }
-        if let effort = start.effort, chosen?.efforts?.contains(effort) == false { return .effort }
+        // Without a model any effort will do that one of them has.
+        let efforts = isCodex && chosen == nil ? models?.flatMap { $0.efforts ?? [] } : chosen?.efforts
+        if let effort = start.effort, efforts?.contains(effort) == false { return .effort }
+        if isCodex, let command = text.firstMatch(of: /^\s*\/\s*(\S+)/)?.1, Self.codexCommands.contains(command) {
+            return Refusal(400, "command_refused", "This command works only in Codex's own terminal.")
+        }
         return nil
     }
 
-    /// What comes of it when the session is there and Claude Code starts. The loop asks nobody before its first message.
+    /// Why the next agent does not start, in words of its own.
+    var startFails: String?
+
+    /// What comes of it when the session is there and its agent starts. The loop asks nobody before its first message.
     mutating func failure(ofStarting start: Choice, in session: String, at place: Place) -> (refusal: Refusal, message: String)? {
         guard Self.loop(start.backend) == nil else { return nil }
+        if let why = startFails {
+            startFails = nil
+            return (Refusal(502, "start_failed", why), why)
+        }
         if let state = entry(start.backend)?["state"]?.string, ["not_signed_in", "not_installed", "unreachable"].contains(state) {
             return (.start, "Claude Code did not start (\(state))")
         }

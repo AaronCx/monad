@@ -15,6 +15,12 @@ import Testing
 
     private static func read(_ answer: JSONValue) throws -> MachineInfo { try JSONText.read(MachineInfo.self, from: JSONEncoder().encode(answer)) }
 
+    /// The entries of one of them, for the stand-in.
+    static func backends(_ name: String) throws -> [JSONValue] {
+        let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
+        return try #require(examples.first { $0.name == name }?.answer["backends"]?.array)
+    }
+
     private static func read(backends: JSONValue, capabilities: JSONValue = ["machine-v1"]) throws -> MachineInfo {
         try read(["id": "m", "name": "Studio", "platform": "darwin", "version": "1", "capabilities": capabilities, "backends": backends])
     }
