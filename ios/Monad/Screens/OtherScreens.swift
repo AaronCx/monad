@@ -41,9 +41,12 @@ struct Flow: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize { places(proposal.width ?? .infinity, subviews).size }
 
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        for (view, point) in zip(subviews, places(bounds.width, subviews).points) {
-            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: ProposedViewSize(width: bounds.width, height: nil))
+    /// With the width that the size was reckoned with. `bounds` is only as wide as the longest line, and rounded: where that is a hair less, the
+    /// last one of the line would go to another that has no room.
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let width = proposal.width ?? .infinity
+        for (view, point) in zip(subviews, places(width, subviews).points) {
+            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: ProposedViewSize(width: width, height: nil))
         }
     }
 }
