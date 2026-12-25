@@ -86,14 +86,14 @@ import Testing
             let answer = Gate()
             await room.host.withhold("event")
             await room.line.after("POST prompt") { await answer.wait() }
-            async let first: Void = send("before", in: room)
+            let first = Task { await send("before", in: room) }
             try await eventually("the first one is in") { await answer.isWaitedFor }
             try await eventually("its answer is over") { await room.stops().count == 1 }
-            async let second: Void = send(text, in: room)
+            let second = Task { await send(text, in: room) }
             try await eventually("it waits for that") { states(room).last == .waiting(isUnsure: false) }
             await meanwhile()
             await answer.open()
-            _ = await (first, second)
+            _ = await (first.value, second.value)
             await room.host.withhold()
         case .atTheNumber:
             await room.line.before("POST challenge") { @MainActor in await meanwhile() }
@@ -185,15 +185,15 @@ import Testing
         await room.host.allow(.skip, on: room.talk.deviceId)
         await room.host.withhold("event")
         await room.line.after("POST prompt") { await answer.wait() }
-        async let first: Void = send("before", in: room)
+        let first = Task { await send("before", in: room) }
         try await eventually("the first one is in") { await answer.isWaitedFor }
         try await eventually("its answer is over") { await room.stops().count == 1 }
-        async let second: Void = send("go", in: room)
+        let second = Task { await send("go", in: room) }
         try await eventually("it waits for that") { states(room).last == .waiting(isUnsure: false) }
         try await room.choose(.skip)
         try await eventually("this phone may write there") { room.talk.options?.permissions?.last?.offered == true }
         await answer.open()
-        _ = await (first, second)
+        _ = await (first.value, second.value)
         await room.host.withhold()
         try await eventually("the first one is in the conversation") { room.talk.outbox.map(\.prompt.text) == ["go"] }
         #expect(states(room) == [.failed(Self.kept(in: .skip))] && room.asked.reasons.isEmpty)
@@ -220,13 +220,13 @@ import Testing
         case .right: break
         }
         room.asked.meanwhile = { await isTaken.wait() }
-        async let first: Void = send("a", in: room)
+        let first = Task { await send("a", in: room) }
         try await eventually("the finger is asked for") { await isTaken.isWaitedFor }
-        async let second: Void = send("b", in: room)
+        let second = Task { await send("b", in: room) }
         try await eventually("it waits for the other one") { states(room) == [.sending, .waiting(isUnsure: false)] }
         if failure == .right { await room.host.forbid(.auto, on: talk.deviceId) }
         await isTaken.open()
-        _ = await (first, second)
+        _ = await (first.value, second.value)
         #expect(room.asked.reasons.count == 1 && states(room).count == 2)
         #expect(await room.prompts().isEmpty)
         let last = states(room).last
@@ -249,13 +249,13 @@ import Testing
     @Test func oneThatIsKeptBeforeItsFingerKeepsTheNextOneToo() async throws {
         let room = try await room(.auto), number = Gate()
         await room.line.before("POST challenge") { await number.wait() }
-        async let first: Void = send("a", in: room)
+        let first = Task { await send("a", in: room) }
         try await eventually("it needs a number") { await number.isWaitedFor }
         try await room.choose(.skip)
-        async let second: Void = send("b", in: room)
+        let second = Task { await send("b", in: room) }
         try await eventually("it waits for the other one") { states(room) == [.sending, .waiting(isUnsure: false)] }
         await number.open()
-        _ = await (first, second)
+        _ = await (first.value, second.value)
         #expect(states(room) == [.failed(Self.kept(in: .skip)), .failed(Self.notYet)] && room.asked.reasons.isEmpty)
         #expect(await room.prompts().isEmpty)
         await room.end()
@@ -265,15 +265,15 @@ import Testing
     @Test func oneThatWaitedTooLongKeepsTheNextOneToo() async throws {
         let room = try await room(.skip), talk = room.talk, request = Gate()
         await room.line.before("POST prompt") { await request.wait() }
-        async let first: Void = send("a", in: room)
+        let first = Task { await send("a", in: room) }
         try await eventually("on its way") { await request.isWaitedFor }
-        async let second: Void = send("b", in: room)
+        let second = Task { await send("b", in: room) }
         try await eventually("it waits for that") { talk.outbox.count == 2 }
         room.clock.go(400)
-        async let third: Void = send("c", in: room)
+        let third = Task { await send("c", in: room) }
         try await eventually("so does the next") { talk.outbox.count == 3 }
         await request.open()
-        _ = await (first, second, third)
+        _ = await (first.value, second.value, third.value)
         try await eventually("the first one is in the conversation") { talk.outbox.map(\.prompt.text) == ["b", "c"] }
         #expect(states(room) == [.failed("This message is not on Studio. It waited here for more than 5 minutes."), .failed(Self.notYet)])
         #expect(room.asked.reasons.count == 1)
@@ -285,15 +285,15 @@ import Testing
         let room = try await room(.auto), finger = Gate()
         await room.host.withhold("session", "event")
         room.asked.meanwhile = { await finger.wait() }
-        async let first: Void = send("a", in: room)
+        let first = Task { await send("a", in: room) }
         try await eventually("the finger is asked for") { await finger.isWaitedFor }
-        async let second: Void = send("b", in: room)
+        let second = Task { await send("b", in: room) }
         try await eventually("it waits for the other one") { states(room).count == 2 }
         // That takes all numbers back.
         await room.host.end(room.session, for: .person)
         await room.host.refuse(Self.route, 401, "nonce_refused")
         await finger.open()
-        _ = await (first, second)
+        _ = await (first.value, second.value)
         #expect(room.word == .ask && room.asked.reasons.count == 1)
         #expect(states(room).last == .failed("This message is not on Studio. It was not sent."))
         await room.talk.sendAgain(try #require(room.talk.outbox.first).id)
