@@ -186,7 +186,8 @@ after you folded the phone. When the list lacks the model of the chat, nothing i
 On an older computer and while the computer is away, the model is only text. Each change is a row in the
 conversation with who made it, also when that was on another device. The harness and the provider are also in the
 sheet that the session ring at the top right opens, and under **Model** who gets the chat, where the model
-decides that.
+decides that. It is read anew when that sheet opens, because by then somebody can have signed in at the computer in
+another way.
 
 ## The folder of a session
 
