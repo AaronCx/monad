@@ -406,9 +406,9 @@ at **No project**: the demo has none for mixed sessions. It offers
 `synthetic-local` and `synthetic-hosted` without pairing, account access or provider calls.
 The instruction `Wait for synthetic cancellation.` keeps a demo
 turn open until you stop it. **Studio** also names an area with made up folders, for **Other folder** in
-a new session. With `-pairs YES` as well, **Add a computer** has the terminal of a computer that is not
-paired below it, to go through a pairing. `-gallery export` renders the screen gallery,
-and with `-only 2` those pictures whose names begin with "2".
+a new session, and it can run Claude Code, Codex and monad's own loop. With `-pairs YES` as well, **Add a computer**
+has the terminal of a computer that is not paired below it, to go through a pairing. `-gallery export` renders the
+screen gallery, and with `-only 2` those pictures whose names begin with "2".
 `-gallery 90-opencode-picked` opens a new session on a computer whose opencode has 184 models.
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 

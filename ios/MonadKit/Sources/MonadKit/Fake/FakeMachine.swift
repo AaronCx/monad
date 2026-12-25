@@ -585,8 +585,8 @@ public actor FakeMachine: Transport {
         start(NewPrompt(text: text), in: session, isSigned: nil)
     }
 
-    /// Another thing that a new session can run on.
-    public func add(backend: JSONValue) { harnesses.add(backend) }
+    /// Another thing that a new session can run on, behind all others where no place is named.
+    public func add(backend: JSONValue, at place: Int? = nil) { harnesses.add(backend, at: place) }
 
     /// What it knows of the models there by now. Of Claude's it knows none before the first session that does not run in a copy, and the efforts
     /// of one only once that ran.
