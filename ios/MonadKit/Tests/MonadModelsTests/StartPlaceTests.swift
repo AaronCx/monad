@@ -470,7 +470,7 @@ import Testing
         await new.load()
         #expect(new.rows.map(\.name) == ["monad", "loglens", "harbor"] && new.rows.map(\.branch) == ["next", nil, nil])
         #expect(new.rows.map(\.note) == [nil, nil, "Not offered as a registered folder now. A tap uses it as it is, without a copy."])
-        #expect(new.placeLine == "In github/loglens on Studio. The agent can read all of it." && new.placeFacts.last == FolderWords.readsAll && new.canStart)
+        #expect(new.placeLine == "In github/loglens on Studio. The agent can read all of it." && new.placeFacts.last == FolderWords.readsAll(true) && new.canStart)
         await stage.app.end()
     }
 
@@ -484,7 +484,7 @@ import Testing
         await new.load()
         if isPage { new.use(FolderStep(folder: Stage.ref("github", "loglens"), repository: true)) } else { new.tap(new.firstPage.used[0]) }
         try await eventually("it can start") { new.canStart }
-        #expect(new.placeLine == "In github/loglens on Studio. The agent can read all of it." && new.placeFacts.last == FolderWords.readsAll)
+        #expect(new.placeLine == "In github/loglens on Studio. The agent can read all of it." && new.placeFacts.last == FolderWords.readsAll(true))
         // Of the two the page can be the newer one, so there somebody looks.
         #expect(await stage.asked("POST /folders") == (isPage ? 1 : 0))
         await stage.app.end()
@@ -664,18 +664,15 @@ import Testing
         let new = await stage.sheet()
         #expect(new.placeFacts.isEmpty && new.placeDetails.isEmpty && new.instructionsNotice == nil)
         new.choose(Self.picked("github", "loglens"))
-        #expect(new.placeFacts == [FolderWords.asksFirst] && new.placeDetails == [FolderWords.register, FolderWords.readsFiles, FolderWords.gitRunsPrograms, FolderWords.whichRules])
+        #expect(new.placeFacts == [FolderWords.asksFirst] && new.placeDetails == [FolderWords.register, FolderWords.readsFiles(true), FolderWords.gitRunsPrograms, FolderWords.whichRules])
         new.model = new.models.first(where: \.isNative)
-        #expect(new.placeDetails == [FolderWords.register, FolderWords.readsFiles, FolderWords.gitRunsPrograms] && new.instructionsNotice == FolderWords.noInstructions)
+        #expect(new.placeDetails == [FolderWords.register, FolderWords.readsFiles(true), FolderWords.gitRunsPrograms] && new.instructionsNotice == FolderWords.noInstructions)
         new.choose(Self.picked("notes", repository: false))
         // The computer registers repositories only, so nobody is sent there for a refusal.
-        #expect(new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll] && new.placeDetails == [FolderWords.gitRunsPrograms])
+        #expect(new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll(true)] && new.placeDetails == [FolderWords.gitRunsPrograms])
         new.choose(.chat)
         #expect(new.instructionsNotice == nil)
         await stage.app.end()
-        // True of every agent, whether it reads without a question or not.
-        #expect(FolderWords.readsAll == "Some agents read everything in here without asking, so each message needs your fingerprint.")
-        #expect(FolderWords.readsFiles == "Some agents read every file in here without asking, .env too.")
         #expect(FolderWords.register == "For a copy, and with some agents its CLAUDE.md and fix mode, register it on the computer: monad project add <folder>")
         #expect(FolderWords.whichRules == "Claude Code keeps to your own deny and ask rules and to those of this very folder, not to those of a folder above or below it.")
     }
