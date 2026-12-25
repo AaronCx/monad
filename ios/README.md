@@ -390,6 +390,7 @@ turn open until you stop it. **Studio** also names an area with made up folders,
 a new session. With `-pairs YES` as well, **Add a computer** has the terminal of a computer that is not
 paired below it, to go through a pairing. `-gallery export` renders the screen gallery,
 and with `-only 2` those pictures whose names begin with "2".
+`-gallery 90-opencode-picked` opens a new session on a computer whose opencode has 184 models.
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
