@@ -21,14 +21,20 @@ import Testing
             AskingWords.yours, AskingWords.isPlanning, AskingWords.stillPlans, AskingWords.anHourAfter, AskingWords.asksAgain("at 17:15"), AskingWords.isLate("Studio"),
             AskingWords.asksNow, AskingWords.waits, AskingWords.notSent, AskingWords.didNotCount,
         ]
-    /// Of what waits, and of a no with words.
+    /// Of what waits, of a no with words, and where sessions are listed.
     private static let waiting: [String] = {
         let counted: [String?] = [1, 2].flatMap { [AskingWords.startFirst($0), AskingWords.hold(.asking, $0), AskingWords.hold(.message, $0)] }
         let others = [
             AskingWords.takeBackFirst(AskingWords.askMe), AskingWords.startsFirst, AskingWords.takingBack, AskingWords.denyAndSend, AskingWords.wordsGoAlone,
             AskingWords.noGoesFirst, AskingWords.noDidNotCount, AskingWords.noIsInDoubt, AskingWords.noWords,
         ]
-        return counted.compactMap(\.self) + others
+        let words = [SessionSummary.Permissions.auto, .skip, .init(rawValue: "later")].flatMap { word in
+            [true, false].flatMap { isSure in
+                let asking = Asking(word: word, isSure: isSure)
+                return [AskingWords.count(asking, 1), AskingWords.count(asking, 2), AskingWords.archiving(asking, isAnswering: true, starts: 2)]
+            }
+        }
+        return (counted + words).compactMap(\.self) + others
     }()
 
     @Test func noneHasAWordOfATerminalOrPromisesTooMuch() {

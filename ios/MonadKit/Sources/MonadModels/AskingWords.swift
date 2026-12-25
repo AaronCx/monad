@@ -17,6 +17,18 @@ public enum AskingWords {
         return asking.isSure ? name : "\(name), as last heard"
     }
 
+    /// Under "Nothing waits for you", which is no reason to be calm there.
+    static func count(_ asking: Asking, _ count: Int) -> String {
+        let sessions = count == 1 ? "1 session" : "\(count) sessions"
+        let words =
+            switch asking.word {
+            case .auto: "Claude decides in \(sessions)"
+            case .skip: "Nothing asks in \(sessions)"
+            default: "\(sessions) may act without asking"
+            }
+        return asking.isSure ? "\(words)." : "\(words), as last heard."
+    }
+
     /// In the sheet of the session. Where a person is asked the mode says more of it.
     static func permissions(_ asking: Asking, _ mode: SessionSummary.Mode?) -> String {
         if asking.isFree { return name(asking) }
@@ -28,6 +40,9 @@ public enum AskingWords {
         case let mode: mode?.rawValue ?? ""
         }
     }
+
+    /// On which phone somebody chose it. `mine` as in `changed`.
+    static func chosen(by who: SessionSummary.Chooser, mine: String) -> String { who.deviceId == mine ? "Chosen by you" : "Chosen on \(Exact.shown(who.name))" }
 
     /// Why each message is signed there. Nil for a word that this app does not know.
     static func whySigned(_ word: SessionSummary.Permissions) -> String? {
@@ -103,6 +118,19 @@ public enum AskingWords {
 
     /// To VoiceOver, when the line goes.
     static let asksNow = "This session asks you now."
+
+    // MARK: Archiving
+
+    /// It has a session ask, and here that does more than to put it away.
+    static func archiving(_ asking: Asking, isAnswering: Bool, starts count: Int) -> String? {
+        let isAnswerStopped = asking.word == .auto && asking.isSure && isAnswering
+        let words = [
+            isAnswerStopped ? "This stops what Claude is doing now." : nil,
+            count == 0 ? nil : count == 1 ? "1 message waits here. It starts then, and asks you." : "\(count) messages wait here. They start then, and ask you.",
+            asking.isSure && asking.isKnown ? nil : risk,
+        ].compactMap(\.self)
+        return words.isEmpty ? nil : words.joined(separator: " ")
+    }
 
     // MARK: Why nothing can be sent there
 
