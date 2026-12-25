@@ -473,6 +473,22 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         #expect(rows[1].content == .failure(message: "A message waits.") && rows.allSatisfy { $0.wentBack == nil })
     }
 
+    /// What only tells of something ends no turn: a command goes on, and so does a question. What failed can be the end of it, as before.
+    @Test func whatOnlyTellsOfSomethingEndsNothing() {
+        func rows(_ more: [String: JSONValue]) -> [TranscriptRow] {
+            let tells = LogEvent(seq: 4, kind: .error, payload: .object(["message": "It still runs."].merging(more) { $1 }))
+            return build([asks(1, "go"), calls(2, "a", ["title": "sleep 60", "status": "in_progress"]), question(3, "b", "rm x"), tells])
+        }
+        let told = rows(["notice": true])
+        #expect(told.map(\.isNotice) == [nil, nil, nil, true] && told[3].content == .failure(message: "It still runs."))
+        #expect(told[1].call?.status == .inProgress && told[2].call?.isAsking == true)
+        // Nothing else says so, and a computer from before the field cannot.
+        for more in [[:], ["notice": false], ["notice": 1], ["notice": "true"]] as [[String: JSONValue]] {
+            let failed = rows(more)
+            #expect(failed.allSatisfy { $0.isNotice == nil } && failed[1].call?.status == ToolCall.stopped && failed[2].call?.isAsking == false)
+        }
+    }
+
     /// The number is that of a message, or it says nothing here.
     @Test func onlyAMessageIsMarkedAsNotSent() {
         let rows = build([asks(1, "go", id: "p"), says(2, "ok"), keepsBack(3, 2), keepsBack(4, 99)])
@@ -489,7 +505,7 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         let rows = try JSONDecoder().decode([TranscriptRow].self, from: Data(kept.utf8))
         #expect(rows.map(\.content) == [.prompt(text: "go", id: "p"), .failure(message: "Cannot set this"), .other(kind: "options_changed")])
         #expect(rows.map(\.wentBack) == [nil, nil, nil])
-        let now = build([asks(1, "go", id: "p"), refuses(2, "p"), chooses(3, "sonnet", "low")])
+        let now = build([asks(1, "go", id: "p"), refuses(2, "p"), chooses(3, "sonnet", "low"), LogEvent(seq: 4, kind: .error, payload: ["message": "x", "notice": true])])
         #expect(try JSONDecoder().decode([TranscriptRow].self, from: JSONEncoder().encode(now)) == now)
     }
 
