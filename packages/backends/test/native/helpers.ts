@@ -61,6 +61,17 @@ export async function until(condition: () => boolean, what: string): Promise<voi
   }
 }
 
+/**
+ * Those of `pids` that still run after `limitMs`. What was just ended can still be seen for some milliseconds, above all on Linux where
+ * somebody else has to reap it, so a test that asks whether a program is gone asks more than once.
+ */
+export async function stillAlive(pids: () => number[], limitMs = 10_000): Promise<number[]> {
+  for (const end = Date.now() + limitMs; pids().some(alive) && Date.now() < end; ) {
+    await Bun.sleep(5);
+  }
+  return pids().filter(alive);
+}
+
 /** A zombie is not alive: in a container with no init, killed orphans are never reaped. */
 export function alive(pid: number): boolean {
   if (!WINDOWS) {

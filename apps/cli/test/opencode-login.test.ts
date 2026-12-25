@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { OPENCODE_SIGN_INS, opencodeSignIns, signOutOpencode } from "@aaroncx/backends";
 import { THIS_KIND } from "../../../packages/backends/test/fixtures/codex.ts";
 import { NOT_HERE, opencodeBench, type OpencodeBench, signedIn } from "../../../packages/backends/test/fixtures/opencode.ts";
+import { stillAlive } from "../../../packages/backends/test/native/helpers.ts";
 import { OpencodeMonadd } from "../../daemon/test/fixtures/opencode-monadd.ts";
 import { waitFor } from "../../daemon/test/helpers.ts";
 
@@ -223,7 +224,7 @@ describe.skipIf(NOT_HERE)("a sign-in that somebody stops", () => {
       process.kill(pid, "SIGTERM");
     }]);
     expect([code, opencode > 0]).toEqual([1, true]);
-    expect(() => process.kill(opencode, 0)).toThrow("ESRCH");
+    expect(await stillAlive(() => [opencode])).toEqual([]);
   });
 
   test("while monad still looks: nothing changed, and no folder is left", async () => {
