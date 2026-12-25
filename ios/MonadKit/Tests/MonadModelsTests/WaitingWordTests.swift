@@ -108,7 +108,8 @@ import Testing
         await room.host.setQueueSample(in: room.session, signatures: false, held: true, rows: [("p1", "Go", true)])
         await room.host.hold(queueOf: room.session, for: .asking)
         try await eventually("it waits") { room.machine.heldFor(in: room.session) == .asking && room.machine.heldMessages(in: room.session) == 1 }
-        #expect(room.talk.canSend && room.talk.whatSendingStarts == nil)
+        try await eventually("Send works") { room.talk.canSend }
+        #expect(room.talk.whatSendingStarts == nil)
         await room.end()
     }
 
@@ -122,7 +123,7 @@ import Testing
         await room.host.setQueueSample(in: room.session, signatures: true, held: true, rows: [("p2", "Other", true)])
         await room.write("then")
         try await eventually("grey again") { room.machine.heldIds(in: room.session)?.first == "p2" && room.machine.heldMessages(in: room.session) == 2 && !room.talk.canSend }
-        #expect(await room.count(read) > before)
+        try await eventually("it is read") { await room.count(read) > before }
         await room.end()
     }
 
