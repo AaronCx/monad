@@ -8,11 +8,12 @@ set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 TEMP=$(mktemp -d) || exit 1
 COMMAND="" COMPUTER="" WAY=""
-# end <process> <its group, or itself>. After half a minute without mercy, and then all of the group.
+# end <process> <its group, or itself>: waits until that is gone. After half a minute without mercy, and then all of the group.
 end() {
   [ -n "$1" ] && kill -- "$2" 2>/dev/null || return 0
-  for _ in $(seq 1 60); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.5; done
+  for _ in $(seq 1 60); do kill -0 -- "$2" 2>/dev/null || return 0; sleep 0.5; done
   kill -9 -- "-$1" 2>/dev/null
+  echo "ended the hard way; look for programs and for a folder monad-opencode-* in ${TMPDIR:-/tmp}" >&2
 }
 finish() {
   trap '' HUP INT TERM
