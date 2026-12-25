@@ -39,6 +39,7 @@ private struct Story {
                         if chance(9) { update(["sessionUpdate": "plan", "entries": [["content": .string("\(name) \(word)"), "status": "completed"]]]) }
                         // Somebody chooses another model.
                         if chance(9) { add(.optionsChanged, ["backend": "claude-acp", "model": .string(name)]) }
+                        if chance(9) { choose() }
                     }
                 case 3...5:
                     calls.append(name)
@@ -60,6 +61,15 @@ private struct Story {
                     }
                 case 6:
                     update(["sessionUpdate": "plan", "entries": [["content": .string(name), "status": "pending"]]])
+                case 7 where chance(3):
+                    // Claude decides about a step, and hears after its end what it may do instead.
+                    update(["sessionUpdate": "tool_call", "toolCallId": .string("auto \(name)"), "status": "in_progress"])
+                    if chance(2) { cuts.append(events.count) }
+                    let isRefused = chance(2)
+                    add(.update, decides(0, "auto \(name)", isRefused ? "Permission denied: \(seq)" : nil).payload)
+                    if chance(2) { cuts.append(events.count) }
+                    if isRefused { add(.update, tellsClaude(0, "auto \(name)", "for Claude \(seq)").payload) }
+                    if chance(2) { update(["sessionUpdate": "current_mode_update", "currentModeId": chance(2) ? "plan" : "auto"]) }
                 case 7:
                     if chance(3) { add(.optionsChanged, ["backend": "claude-acp", "effort": .string(name)]) }
                     add(.checks, .null)
@@ -97,6 +107,9 @@ private struct Story {
             }
         }
     }
+
+    /// Somebody has it ask, or not ask, and now and then a later computer says it in a way that nobody here can read.
+    private mutating func choose() { add(.permissionsChanged, chance(6) ? .null : turnsTo(0, chance(2) ? "ask" : "auto").payload) }
 
     /// One of the words, or none, as from an older computer.
     private var becomes: JSONValue { mutating get { [.string("waits"), "goes_on", "dropped", .null].randomElement(using: &dice) ?? .null } }
@@ -181,6 +194,7 @@ private struct Story {
             story.events.forEach { whole.apply($0) }
             #expect(try await store.context(of: "s") == whole.context)
             #expect(try await store.commands(of: "s") == whole.commands)
+            #expect(try await store.planning(of: "s") == whole.planning)
         }
     }
 
@@ -249,9 +263,10 @@ private struct Story {
         }
         let first = try #require(try await store.rows(of: "s", limit: 10_000).first?.position)
         // It has less when the copy had to come again: then it begins with its newest page. The end of a call that began before
-        // that page is a row of its own until its beginning comes.
+        // that page is a row of its own until its beginning comes, and so is a plan that was made before it.
         let here = try await store.rows(of: "s", limit: 10_000).filter { row in
-            row.call?.isContinued != true || !expected.contains { $0.key == row.key && $0.position < first }
+            if row.isPlan { return !expected.contains { $0.isPlan && $0.position < first && $0.lastSeq == row.lastSeq } }
+            return row.call?.isContinued != true || !expected.contains { $0.key == row.key && $0.position < first }
         }
         #expect(here.map(\.position) == expected.map(\.position).filter { $0 >= first })
         if try await store.place(of: "s")?.hasStart == true {

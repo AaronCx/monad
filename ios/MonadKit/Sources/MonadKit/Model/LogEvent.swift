@@ -195,6 +195,8 @@ public enum SessionUpdate: Hashable, Sendable {
     case plan([PlanEntry])
     case usage(ContextUse)
     case commands([SlashCommand])
+    /// The mode that the agent has now, by its own id.
+    case mode(String)
     case other(kind: String)
 
     public init(payload: JSONValue) {
@@ -216,6 +218,7 @@ public enum SessionUpdate: Hashable, Sendable {
             self = .usage(ContextUse(used: update["used"]?.integer ?? 0, size: update["size"]?.integer ?? 0))
         case "available_commands_update":
             self = .commands((update["availableCommands"]?.array ?? []).compactMap(SlashCommand.init))
+        case "current_mode_update" where update["currentModeId"]?.string != nil: self = .mode(update["currentModeId"]?.string ?? "")
         case let kind: self = .other(kind: kind ?? "unknown")
         }
     }
@@ -319,6 +322,8 @@ public struct ToolPatch: Hashable, Sendable {
     public var restIsLater = false
     public var diffs: [FileChange]?
     public var paths: [String]?
+    /// On the end of a call about which neither a person nor monad was asked: who let it run or refused it, as "claude".
+    public var decidedBy: String?
 
     init(_ json: JSONValue) {
         id = json["toolCallId"]?.string ?? ""
@@ -330,6 +335,7 @@ public struct ToolPatch: Hashable, Sendable {
         purpose = json["rawInput"]?["description"]?.string
         paths = json["locations"]?.array?.compactMap { $0["path"]?.string }
         let meta = json["_meta"]
+        decidedBy = meta?["monad.sh/decidedBy"]?.string
         // Only a command has a terminal. Neither a piece nor the end says more than that, and a page can begin with one.
         if kind == nil, ["terminal_info", "terminal_output_delta", "terminal_exit"].contains(where: { meta?[$0] != nil }) { kind = .execute }
         if status == nil, json["content"]?.array == nil {

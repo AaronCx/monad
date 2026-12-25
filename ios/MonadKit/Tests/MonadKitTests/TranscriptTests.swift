@@ -64,6 +64,23 @@ func chooses(_ seq: Int64, _ model: String, _ effort: String? = nil) -> LogEvent
     return LogEvent(seq: seq, kind: .optionsChanged, payload: .object(fields))
 }
 
+/// Another one says yes from now on.
+func turnsTo(_ seq: Int64, _ word: String, by: String = "monad", from: String = "auto", _ message: String = "This session asks again.") -> LogEvent {
+    LogEvent(seq: seq, kind: .permissionsChanged, payload: ["from": .string(from), "to": .string(word), "by": .string(by), "reason": "hour", "message": .string(message)])
+}
+
+/// The end of a call about which Claude decided. When it says `why`, Claude refused it, or it ran and failed.
+func decides(_ seq: Int64, _ id: String, _ why: String? = nil) -> LogEvent {
+    var fields: [String: JSONValue] = ["status": why == nil ? "completed" : "failed", "_meta": ["monad.sh/decidedBy": "claude"]]
+    fields["content"] = why.map { [["type": "content", "content": ["type": "text", "text": .string($0)]]] }
+    return calls(seq, id, fields, isNew: false)
+}
+
+/// What comes behind the end of a call that was refused: a text for Claude, without a status.
+func tellsClaude(_ seq: Int64, _ id: String, _ text: String) -> LogEvent {
+    calls(seq, id, ["content": [["type": "content", "content": ["type": "text", "text": .string(text)]]]], isNew: false)
+}
+
 func build(_ events: [LogEvent]) -> [TranscriptRow] {
     var builder = TranscriptBuilder()
     var rows: [Int64: TranscriptRow] = [:]
@@ -401,6 +418,48 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
     /// Of a later monadd, perhaps. That there was something is not hidden.
     @Test func aChangeThatCannotBeReadIsStillARow() {
         #expect(build([asks(1, "go"), LogEvent(seq: 2, kind: .optionsChanged, payload: ["model": "sonnet"])]).last?.content == .other(kind: "options_changed"))
+    }
+
+    // MARK: A session in which not everything asks
+
+    /// It comes at any moment too, and the reply goes on after it. Each one happened.
+    @Test func whoSaysYesIsARowBesideTheReply() throws {
+        let rows = build([asks(1, "go"), says(2, "one "), turnsTo(3, "skip", by: "Pocket", from: "ask"), says(4, "two"), turnsTo(5, "ask"), says(6, " three")])
+        #expect(rows.map(\.position) == [1, 2, 3, 5] && rows[1].content == .agent(text: "one two three", messageId: "m1"))
+        let changes = rows.compactMap { row in if case .permissions(let change) = row.content { change } else { nil } }
+        #expect(changes.map(\.to) == [.skip, .ask] && changes.map(\.by) == ["Pocket", "monad"] && changes.last?.message == "This session asks again.")
+    }
+
+    /// Of a later monadd, perhaps. Nothing is said of who says yes then, and that there was something is not hidden.
+    @Test func oneThatCannotBeReadIsStillARow() {
+        #expect(build([asks(1, "go"), LogEvent(seq: 2, kind: .permissionsChanged, payload: ["to": "skip"])]).last?.content == .other(kind: "permissions_changed"))
+    }
+
+    /// The end of a call says that Claude decided. A call about which a person or monad did has no such mark.
+    @Test func theMarkIsOnTheCall() throws {
+        let rows = build([asks(1, "go"), calls(2, "a"), decides(3, "a"), calls(4, "b"), ends(5, "b", "ok"), calls(6, "c"), decides(7, "c", "Permission denied: no")])
+        #expect(rows.compactMap(\.call).map(\.decidedBy) == ["claude", nil, "claude"])
+        #expect(rows.compactMap(\.call).map(\.status) == [.completed, .completed, .failed])
+    }
+
+    /// Why it did not run is what a person wants to read. The long text after it tells Claude what it may do instead.
+    @Test func whatIsForClaudeDoesNotReplaceTheReason() throws {
+        let (why, long) = ("Permission denied: the test says no", "Permission for this action was denied. If you have other tasks, continue with those.")
+        #expect(build([asks(1, "go"), calls(2, "t"), decides(3, "t", why), tellsClaude(4, "t", long)]).last?.call?.output == why)
+        // Elsewhere a later text is the newer one, as ever.
+        #expect(build([asks(1, "go"), calls(2, "t"), decides(3, "t"), tellsClaude(4, "t", long)]).last?.call?.output == long)
+        #expect(build([asks(1, "go"), calls(2, "t", ["status": "failed"]), tellsClaude(3, "t", long)]).last?.call?.output == long)
+    }
+
+    /// By the last mode that the agent named.
+    @Test func whetherItPlansIsKnown() {
+        func planning(_ modes: [JSONValue]) -> Bool? {
+            var builder = TranscriptBuilder()
+            for (index, mode) in modes.enumerated() { builder.apply(update(Int64(index + 1), ["sessionUpdate": "current_mode_update", "currentModeId": mode])) }
+            #expect(builder.takeChanges().isEmpty)
+            return builder.planning
+        }
+        #expect([[], ["plan"], ["plan", "auto"], ["default", "plan"], ["plan", 7], [.null]].map(planning) == [nil, true, false, true, true, nil])
     }
 
     // MARK: A message that went back

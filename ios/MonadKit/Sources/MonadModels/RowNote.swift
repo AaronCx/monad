@@ -32,6 +32,7 @@ public struct RowNote: Equatable, Sendable {
         case .refused(let refused): self.init(words: ModelWords.refused(refused.refused))
         // The sentence is the computer's, and somebody agreed to it.
         case .options(let change): self.init(words: ModelWords.changed(change, info, mine: mine), said: change.agreed)
+        case .permissions(let change): self.init(words: AskingWords.changed(change, mine: mine))
         case .prompt, .agent, .thought, .tool, .plan: return nil
         }
     }

@@ -339,6 +339,7 @@ public actor MachineStore {
 
     public func context(of session: String) throws -> ContextUse? { try opened(session).builder.context }
     public func commands(of session: String) throws -> [SlashCommand]? { try opened(session).builder.commands }
+    public func planning(of session: String) throws -> Bool? { try opened(session).builder.planning }
 
     /// The session is not on screen any more. What the disk did not take comes again from the machine.
     public func release(_ session: String) throws {

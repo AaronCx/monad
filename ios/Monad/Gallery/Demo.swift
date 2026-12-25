@@ -83,9 +83,9 @@ final class Demo {
     }
 
     /// `patience`: how long the app waits for a computer before it says what is wrong. Nil for as long as on a real phone.
-    init(pace: Duration = .milliseconds(45), patience: Duration? = nil) {
+    init(pace: Duration = .milliseconds(45), patience: Duration? = nil, script: @escaping @Sendable (String) -> [FakeMachine.Step] = Demo.script) {
         phone = DemoPhone()
-        studio = FakeMachine(name: "Studio", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01", mixedDemo: true, pace: pace, script: Self.script)
+        studio = FakeMachine(name: "Studio", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01", mixedDemo: true, pace: pace, script: script)
         tower = FakeMachine(name: "Tower", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a02", pace: pace, script: Self.script)
         attic = FakeMachine(name: "Attic", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a03", pace: pace)
         shed = FakeMachine(name: "Shed", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a04", pace: pace)

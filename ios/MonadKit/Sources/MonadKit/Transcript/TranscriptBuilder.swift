@@ -12,6 +12,7 @@ public struct TranscriptBuilder: Sendable {
         var commands: [SlashCommand]?
         var turnIsOpen = false
         var newest: Int64?
+        var planning: Bool?
         /// Calls from before the last prompt that go on.
         var loose: [Int64] = []
     }
@@ -20,6 +21,8 @@ public struct TranscriptBuilder: Sendable {
     public private(set) var cursor: Int64
     public private(set) var context: ContextUse?
     public private(set) var commands: [SlashCommand]?
+    /// Whether the agent only plans, by the last mode that it named. Nil where none was among what was read.
+    public private(set) var planning: Bool?
 
     private(set) var turnIsOpen = false
     /// A joined message came of which a part is somewhere in a longer row. Nobody can say where, so the rows are good for nothing now.
@@ -44,7 +47,7 @@ public struct TranscriptBuilder: Sendable {
     /// Goes on where another one was. `rows`: those from the last prompt on, and the loose ones.
     init(after cursor: Int64, rows: [TranscriptRow], memo: Memo) {
         self.cursor = cursor
-        (context, commands, turnIsOpen, newest) = (memo.context, memo.commands, memo.turnIsOpen, memo.newest)
+        (context, commands, planning, turnIsOpen, newest) = (memo.context, memo.commands, memo.planning, memo.turnIsOpen, memo.newest)
         prompt = rows.last(where: \.isPrompt)?.position
         take(rows)
     }
@@ -54,7 +57,7 @@ public struct TranscriptBuilder: Sendable {
 
     var memo: Memo {
         Memo(
-            context: context, commands: commands, turnIsOpen: turnIsOpen, newest: newest,
+            context: context, commands: commands, turnIsOpen: turnIsOpen, newest: newest, planning: planning,
             loose: live.values.filter { $0.position < prompt ?? 0 && ($0.call.map { !$0.isOver || $0.isAsking } ?? false) }.map(\.position).sorted())
     }
 
@@ -81,6 +84,7 @@ public struct TranscriptBuilder: Sendable {
         newest = newest ?? older.newest
         context = context ?? older.context
         commands = commands ?? older.commands
+        planning = planning ?? older.planning
     }
 
     /// `find` looks for the row of an older tool call: a command left in the background can end turns later. `findPrompt` looks for the
@@ -139,6 +143,9 @@ public struct TranscriptBuilder: Sendable {
             guard let change = OptionsChanged(payload: event.payload) else { return other(event.kind.rawValue, event) }
             // Beside the conversation, like a plan: the turn that runs goes on with what it has.
             put(.options(change), event)
+        case .permissionsChanged:
+            guard let change = PermissionsChanged(payload: event.payload) else { return other(event.kind.rawValue, event) }
+            put(.permissions(change), event)
         case .closed:
             endTurn()
         default:
@@ -186,6 +193,8 @@ public struct TranscriptBuilder: Sendable {
             context = use
         case .commands(let list):
             commands = list
+        case .mode(let id):
+            planning = id == "plan"
         case .other(let kind) where Self.quiet.contains(kind):
             break
         case .other(let kind):

@@ -202,6 +202,8 @@ public final class ConversationModel: Identifiable, OffersModels {
     public private(set) var isAtEnd = true
     public private(set) var context: ContextUse?
     public private(set) var commands: [SlashCommand] = []
+    /// The agent only plans now, as the log says.
+    public private(set) var isPlanning = false
     public private(set) var outbox: [Outgoing] = [] {
         didSet {
             guard outbox != oldValue else { return }
@@ -744,6 +746,7 @@ public final class ConversationModel: Identifiable, OffersModels {
             arrived(rows)
         case .context(let now): context = now
         case .commands(let now): commands = now
+        case .planning(let now): isPlanning = now == true
         case .turn: Task { await machine.find(session) }
         case .reading: isCatchingUp = true
         case .connected:

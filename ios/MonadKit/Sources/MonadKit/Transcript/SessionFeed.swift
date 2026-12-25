@@ -18,6 +18,8 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
         case reset([TranscriptRow])
         case context(ContextUse)
         case commands([SlashCommand])
+        /// Whether the agent only plans now. Nil when a new copy does not say it any more.
+        case planning(Bool?)
         /// A turn began or ended, or stopped for a question or went on after one. Not each of these has a row.
         case turn
         /// What was missed is read in pages now, because the stream was too slow for it. That can take minutes, and nothing of it is there
@@ -63,6 +65,7 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
     private var seen = 0
     private var context: ContextUse?
     private var commands: [SlashCommand]?
+    private var planning: Bool?
 
     public init(
         session: String, source: any SessionSource, store: MachineStore, clock: C, backoff: Backoff = Backoff(),
@@ -351,5 +354,12 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
             commands = now
             out.yield(.commands(now))
         }
+        do {
+            let now = try await store.planning(of: session)
+            if now != planning {
+                planning = now
+                out.yield(.planning(now))
+            }
+        } catch {}
     }
 }

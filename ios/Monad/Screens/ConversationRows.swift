@@ -29,6 +29,7 @@ struct ConversationRow: View {
         case .failure where note?.isNoFault == true: note("info.circle", Look.quiet, at: .leading)
         case .failure, .refused: note("exclamationmark.triangle", Look.failed, at: .leading)
         case .options: note("slider.horizontal.3", Look.quiet)
+        case .permissions(let change): note(change.to == .ask ? "hand.raised" : "bolt", Look.quiet, at: .leading)
         case .other: note("ellipsis.circle", Look.quiet)
         }
     }

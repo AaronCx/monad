@@ -62,6 +62,30 @@ import Testing
         #expect(try await note(by: "policy:skip", hasQuestion: false)?.words == "Nobody was asked")
     }
 
+    /// Claude decided, or a rule of its own let it: that no person and not monad was asked is all that the computer knows. While it runs it says
+    /// nothing. What was refused and what ran and failed look the same, so the app says only its first line.
+    @Test func whereClaudeDecides() throws {
+        func note(_ status: ToolPatch.Status, _ output: String? = nil, by: String? = "claude") -> CallNote? {
+            var call = ToolCall(id: "t")
+            (call.status, call.output, call.decidedBy) = (status, output, by)
+            return CallNote(call, mine: "mine")
+        }
+        #expect(note(.completed, "ok")?.words == "Ran without a question" && note(.completed)?.symbol == "bolt")
+        let refused = note(.failed, "Permission denied: [Rule] no\nand more")
+        #expect(refused?.words == "Nobody was asked. \u{201C}Permission denied: [Rule] no\u{201D}" && refused?.symbol == "bolt" && refused?.isBad == false)
+        #expect(note(.failed, "```console\n\nzsh: no such file\n```")?.words == "Nobody was asked. \u{201C}zsh: no such file\u{201D}")
+        #expect(note(.failed)?.words == "Nobody was asked" && note(.failed, "")?.words == "Nobody was asked")
+        // It could turn the line around or fill the screen.
+        #expect(note(.failed, "a\u{202E}b")?.words == "Nobody was asked. \u{201C}a\\u{202E}b\u{201D}")
+        #expect(note(.failed, String(repeating: "x", count: 5000)).map { $0.words.count < 230 && $0.words.hasSuffix("...\u{201D}") } == true)
+        #expect(note(.inProgress) == nil && note(ToolCall.stopped) == nil && note(.completed, by: nil) == nil && note(.failed, "x", by: "later") == nil)
+        // A question about it was asked, so its answer says it.
+        var call = ToolCall(id: "t")
+        (call.status, call.decidedBy) = (.completed, "claude")
+        call.permissions = [ToolCall.Permission(seq: 1, outcome: .denied, by: "Duo", deviceId: "mine")]
+        #expect(CallNote(call, mine: "mine")?.words == "Denied by you")
+    }
+
     /// Yes to the first command and no to the second, which then did not run. A question that was withdrawn says nothing.
     @Test func theLastAnswerCounts() async throws {
         #expect(try await note(by: "Duo", device: "mine", second: "withdrawn")?.words == "Not what you allowed, which was: \u{201C}ls\u{201D}")

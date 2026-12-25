@@ -36,6 +36,8 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
         case failure(message: String)
         /// Another model or effort, from the next message on.
         case options(OptionsChanged)
+        /// Another one says yes from now on: a person again, the agent by itself, or nobody.
+        case permissions(PermissionsChanged)
         /// A message did not reach the agent, and `wentBack` is on its row.
         case refused(OptionRefused)
         /// Something in the log that this version has no picture for, or that it could not read.
@@ -64,7 +66,10 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
 
     /// It can come at any moment of a turn and ends nothing there: a message goes on after it.
     public var isBeside: Bool {
-        if case .options = content { true } else { isPlan }
+        switch content {
+        case .options, .permissions, .plan: true
+        default: false
+        }
     }
 }
 
@@ -138,6 +143,8 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
     public var isPieces: Bool?
     /// True once the computer said that the rest comes with the end. Nil again when the text of the end is here.
     public var restIsLater: Bool?
+    /// Who let it run or refused it where neither a person nor monad was asked. The computer says it with the end of the call.
+    public var decidedBy: String?
 
     init(id: String, isContinued: Bool = false) {
         self.id = id
@@ -209,8 +216,12 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
     static let outputLimit = 46_000
     static let changeLimit = 60_000
 
+    /// The agent refused it by itself, or it ran and failed: the end says why. Then the agent can get a long text of its own, which has no status.
+    private var hasLastWord: Bool { decidedBy != nil && status == .failed }
+
     /// What is empty says nothing: so it does not matter whether a call is put together at once or in two halves.
     mutating func take(_ patch: ToolPatch) {
+        let isForTheAgent = hasLastWord && patch.status == nil
         if let title = patch.title, !title.isEmpty { self.title = title }
         if let kind = patch.kind, kind != .other { self.kind = kind }
         if let paths = patch.paths, !paths.isEmpty {
@@ -221,7 +232,8 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         status = patch.status ?? status
         command = patch.command ?? command
         purpose = patch.purpose ?? purpose
-        if let output = patch.output {
+        decidedBy = patch.decidedBy ?? decidedBy
+        if let output = patch.output, !isForTheAgent {
             self.output = cut(output)
             (isPieces, restIsLater) = (nil, nil)
         } else if let piece = patch.printed {
@@ -246,6 +258,7 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
             permission.complete(from: self)
             return permission
         }
+        let isForTheAgent = hasLastWord && later.status == Self.unknown
         later.answers.forEach { settle($0) }
         if !later.title.isEmpty { title = later.title }
         if later.kind != .other { kind = later.kind }
@@ -255,14 +268,15 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         name = later.name ?? name
         command = later.command ?? command
         purpose = later.purpose ?? purpose
+        decidedBy = later.decidedBy ?? decidedBy
         if later.isPieces == true, let more = later.output {
             add(more)
-        } else if let whole = later.output {
+        } else if let whole = later.output, !isForTheAgent {
             (output, isPieces, restIsLater) = (whole, nil, nil)
         }
         restIsLater = later.restIsLater ?? restIsLater
         permissions += asked
-        isCut = isCut || later.isCut
+        isCut = isCut || later.isCut && !isForTheAgent
     }
 
     /// Its turn is over, and with it everything that was still to come.
