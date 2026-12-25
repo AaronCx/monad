@@ -529,8 +529,8 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
 
 A route declares the kind of each parameter of its path (a session id is a UUID, checked before the
 handler; the path is never decoded) and the schema of its query (a parameter it does not know, or one
-twice, is refused). A device holds at most 2 machine streams and 4 streams of logs; one more is refused
-with 429. A stream reads its backlog from the log as its connection takes it, and a phone for which more
+twice, is refused). A device holds at most 2 machine streams and 4 streams of logs; one more ends its
+oldest. A stream reads its backlog from the log as its connection takes it, and a phone for which more
 than 1 MiB waits is cut off and comes back by number. The streams follow sessions through
 `SessionManager.watch`, which is never a client: never asked a question, never handed a held one. Decision
 record 0014 has the rules, "Reading".

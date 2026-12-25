@@ -617,17 +617,24 @@ describe("streams and revocation", () => {
     otherStream.close();
   });
 
-  test("a device holds at most two machine streams; a third is refused and the two stay", async () => {
+  test("a device holds at most two machine streams: with a third its oldest ends, also one that nobody reads, and no other phone's", async () => {
     const s = setup({ keepaliveMs: NEVER_MS });
     const phone = await pairedPhone(s);
-    const streams = [await phone.openStream(), await phone.openStream()];
-    expect(said(await phone.send("GET", "/app/v1/stream"))).toEqual(refused(429, "too_many_streams"));
-    expect(s.door.streams.count(phone.deviceId)).toBe(2);
-    streams[0]?.close();
-    await waitFor(() => s.door.streams.count(phone.deviceId) === 1, "the closed stream to be forgotten");
-    const again = await phone.openStream();
-    expect(again.status).toBe(200);
-    for (const stream of [...streams, again]) {
+    const other = await pairedPhone(s, "Other");
+    const others = [await other.openStream(), await other.openStream()];
+    const [first, second] = [await phone.openStream(), await phone.openStream()];
+    // As after a change of the network: the phone hears no more of it, and what it held stays open at the computer.
+    second.pause();
+    const third = await phone.openStream();
+    expect([third.status, s.door.streams.count(phone.deviceId)]).toEqual([200, 2]);
+    await first.ended;
+    const fourth = await phone.openStream();
+    expect([fourth.status, s.door.streams.count(phone.deviceId), s.door.streams.count(other.deviceId)]).toEqual([200, 2, 2]);
+    // The two that are left are the newest.
+    s.door.revoke(phone.deviceId as string, "computer");
+    await Promise.all([third.ended, fourth.ended]);
+    expect([s.door.streams.count(phone.deviceId), s.door.streams.count(other.deviceId)]).toEqual([0, 2]);
+    for (const stream of [first, second, ...others]) {
       stream.close();
     }
   });

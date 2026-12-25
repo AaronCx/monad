@@ -709,7 +709,7 @@ describe("the stream of a log", () => {
     stream.close();
   });
 
-  test("a device holds at most four log streams; a fifth is refused, and a revocation ends them all", async () => {
+  test("a device holds at most four log streams: with a fifth its oldest ends, and a revocation ends them all", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
     const record = await s.manager.create({ cwd: s.home });
@@ -717,8 +717,9 @@ describe("the stream of a log", () => {
     for (let index = 0; index < 4; index += 1) {
       streams.push(await phone.openEvents(`/app/v1/sessions/${record.id}/events?after=0`));
     }
-    const fifth = await phone.send("GET", `/app/v1/sessions/${record.id}/events?after=0`);
-    expect({ status: fifth.status, code: fifth.json?.error?.code }).toEqual({ status: 429, code: "too_many_streams" });
+    streams.push(await phone.openEvents(`/app/v1/sessions/${record.id}/events?after=0`));
+    await streams[0]?.ended;
+    expect([streams[4]?.status, s.door.logStreams.count(phone.deviceId)]).toEqual([200, 4]);
     // The machine stream is counted apart.
     const machine = await phone.openEvents("/app/v1/stream");
     expect(machine.status).toBe(200);

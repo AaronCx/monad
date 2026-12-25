@@ -25,7 +25,7 @@ export const SEARCH_MAX = 100;
 export const SEARCH_PER_SESSION = 3;
 /** The longest query read, in characters; the search itself reads 1,000 of them. */
 export const SEARCH_QUERY_MAX = 4096;
-/** Streams one device may hold at once, of each kind. One more is refused with 429 "too_many_streams". */
+/** Streams one device may hold at once, of each kind. One more ends its oldest. */
 export const LOG_STREAMS_PER_DEVICE = 4;
 export const MACHINE_STREAMS_PER_DEVICE = 2;
 /** The machine stream opens with the newest of the sessions that are not archived, at most this many. */

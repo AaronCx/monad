@@ -308,18 +308,18 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   seconds, and from there on all is as above. A phone without an open stream keeps the connections it has: nothing tells
   monadd of that revocation. It gets only refusals on them, and one ends behind the first body that is refused on it before it was
   read.
-- A device holds at most 2 machine streams and 4 streams of sessions' logs (milestone 3a); one more is
-  refused with 429 `too_many_streams`, and the open ones stay. In milestone 2 a fifth stream ended the oldest;
-  the refusal keeps a flood of new streams from pushing out the ones a phone reads, and a phone that left
-  half-open ones behind gets them back when they end: by its socket's close, by the back-pressure rules below,
-  or after two signs of life that the connection took nothing of (5 minutes while a large event is on its way,
-  see "Reading"). Through `tailscale serve` the connection is
-  tailscaled's, and tailscaled takes the signs of life of a phone that is gone as it takes those of one that is
-  there, into its own buffers: such a stream ends only when tailscaled gives up on the phone, and counts
-  against the cap until then. A phone that changed networks twice while its old machine streams stayed open
-  there is refused a third (429, which it retries) for that long. Ending the oldest stream of a full cap that
-  has sent nothing but signs of life for a while would shorten it; that is a change of the contract, not made
-  in milestone 3a (docs/status.md).
+- A device holds at most 2 machine streams and 4 streams of sessions' logs. One more ends the oldest of its kind,
+  as a stream ends that is done, and the phone that still reads that one comes back by number. From milestone 3a until
+  2026-12-25 one more was refused with 429 `too_many_streams`, so that a flood of new streams could not push out the
+  ones a phone reads. But only the phone's own key opens a stream, and no request counts twice, so nobody else can do
+  that. The refusal did harm instead. Through `tailscale serve` the connection is tailscaled's, and tailscaled takes the
+  signs of life of a phone that is gone as it takes those of one that is there, into its own buffers. So a phone whose
+  line broke twice without a goodbye had both places taken by streams that nobody read, got no third machine stream until
+  tailscaled gave up on the old ones, and showed no question meanwhile, because it counted the computer as away. The app
+  opens one machine stream and one stream for the conversation on screen, so its live ones never push each other out. It
+  still knows the refusal, from an older monadd.
+- A stream whose connection takes nothing ends by its socket's close, by the back-pressure rules below, or after two
+  signs of life that it took nothing of (5 minutes while a large event is on its way, see "Reading").
 
 ## Reading (milestone 3a)
 

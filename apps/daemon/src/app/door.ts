@@ -37,7 +37,7 @@ import { PairingBook } from "./pairing.ts";
 import { OpenDoor } from "./proof.ts";
 import { AppQuestions } from "./questions.ts";
 import type { Reply } from "./reply.ts";
-import { APP_ROUTES, type AppRoute, type AppServices, type StreamKind } from "./routes.ts";
+import { APP_ROUTES, type AppRoute, type AppServices, STREAM_CAPS, type StreamKind } from "./routes.ts";
 import { type AppServer, createAppServer } from "./server.ts";
 import { AppSessions } from "./sessions.ts";
 import { type EventStreamDeps, KEEPALIVE_MS, openMachineStream } from "./stream.ts";
@@ -438,7 +438,11 @@ export class AppDoor {
         return paired;
       },
       seen: () => this.devices.touch(device.id),
-      track: (end) => streams.track(device.id, end),
+      track: (end) => {
+        // The older ones may be on a connection that is dead, which monadd cannot see. Only the phone's own key opens a new one.
+        streams.makeRoom(device.id, STREAM_CAPS[kind]);
+        return streams.track(device.id, end);
+      },
       waitingLimit: this.options.streamWaitingLimit,
       highWater: this.options.streamHighWater,
     };
@@ -457,7 +461,6 @@ export class AppDoor {
       questions: this.questions,
       recheckPermissions: () => this.recheckPermissions(),
       askAgain: (device, id) => this.askAgain(id, { kind: "device", deviceId: device.id, name: device.name }),
-      streamCount: (deviceId, kind) => (kind === "machine" ? this.streams : this.logStreams).count(deviceId),
       openMachineStream: (reply, device, machineId) => {
         openMachineStream(reply, { machineId, deviceId: device.id }, this.feed, this.streamDeps(device, "machine"));
       },

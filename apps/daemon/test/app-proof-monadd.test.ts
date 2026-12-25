@@ -343,16 +343,10 @@ describe("somebody who took the port before monadd did, and passes everything on
     /** The stream from its beginning on, as he passes it on. */
     const open = async (change: Change): Promise<PhoneEventStream> => {
       relay.answer = change;
-      for (;;) {
-        const stream = await phone.openEvents(target, { mayBreak: true });
-        if (stream.status === 200) {
-          cleanups.push(() => stream.close());
-          return stream;
-        }
-        // monadd has not heard yet that the last ones were closed.
-        expect(said(stream)).toEqual(refused(429, "too_many_streams"));
-        await Bun.sleep(50);
-      }
+      const stream = await phone.openEvents(target, { mayBreak: true });
+      cleanups.push(() => stream.close());
+      expect(stream.status).toBe(200);
+      return stream;
     };
 
     const caughtUp = (stream: PhoneEventStream) => stream.events.some(({ name }) => name === "live");

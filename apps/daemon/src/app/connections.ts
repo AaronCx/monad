@@ -1,8 +1,8 @@
 import type { Socket } from "node:net";
 import { LAST_READ_MS } from "./http.ts";
 
-/** Why a connection ends: its device was revoked, or the door closes for everybody. */
-export type EndReason = "revoked" | "closed";
+/** Why a connection ends: its device was revoked, the door closes for everybody, or a newer one of its device has its place. */
+export type EndReason = "revoked" | "closed" | "replaced";
 type End = (why: EndReason) => void;
 
 /**
@@ -54,6 +54,14 @@ export class DeviceConnections {
   /** No revocation closes this connection: a request came on it that can be anybody's, or a refused body still comes. */
   forget(socket: Socket): void {
     this.lastAskers.delete(socket);
+  }
+
+  /** Ends the oldest of a device until one more fits under `most`. */
+  makeRoom(deviceId: string, most: number): void {
+    const ends = this.byDevice.get(deviceId) ?? new Set();
+    for (const end of [...ends].slice(0, Math.max(0, ends.size + 1 - most))) {
+      end("replaced");
+    }
   }
 
   endDevice(deviceId: string, why: EndReason): void {
