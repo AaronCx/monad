@@ -16,7 +16,7 @@ public final class NewSessionModel {
             lookup?.cancel()
             listOrder.drop()
             (place, doubt, known, held, order, isSilent, trail) = (nil, nil, nil, nil, [], false, [])
-            (star, keptStar, knowsStar, pickerLists) = (nil, nil, false, nil)
+            (star, keptStar, knowsStar, pickerLists, heard) = (nil, nil, false, nil, nil)
             page = nil
             model = nil
             choosing.end()
@@ -54,6 +54,8 @@ public final class NewSessionModel {
     @ObservationIgnored var listOrder = AnswerOrder()
     /// Of the folders, that are under way.
     var reads = 0
+    /// `folderNews` of the computer as they were last asked for.
+    @ObservationIgnored var heard: Int?
     /// The way through the pages, for the stack of the sheet. A choice ends it.
     public var trail: [NewSessionPage] = []
     /// What the computer had said when the picker was opened.

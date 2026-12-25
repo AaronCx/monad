@@ -122,6 +122,22 @@ import Testing
         await stage.app.end()
     }
 
+    /// Between the lists and the first look at the news.
+    @Test func whatChangedBeforeAnybodyWatchedIsReadToo() async throws {
+        let stage = try await Stage()
+        try await live(stage)
+        let new = await stage.sheet()
+        let heard = stage.machine.folderNews
+        await stage.host.set(projects: [Stage.harbor])
+        try await eventually("the news came") { stage.machine.folderNews == heard + 1 }
+        #expect(new.known?.projects.count == 2)
+        let watching = Task { await new.watch() }
+        try await eventually("read anew") { new.known?.projects.map(\.name) == ["harbor"] }
+        watching.cancel()
+        await watching.value
+        await stage.app.end()
+    }
+
     /// Whether a phone may write there goes with its folder, and no news of the session itself come for that.
     @Test func anOpenSessionIsReadAnew() async throws {
         let stage = try await Stage()

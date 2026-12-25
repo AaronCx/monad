@@ -310,13 +310,9 @@ extension NewSessionModel {
     /// When the computer says that its folders changed. While a read is under way there is no second one, and one more after it, however often it
     /// was said. Not while the page of who gets it covers the sheet.
     func readFoldersAtNews() async {
-        var (of, seen) = (machine?.id, machine?.folderNews)
-        for await (computer, news, isFree) in Observations({ (self.machine?.id, self.machine?.folderNews, self.reads == 0 && self.page == nil) }) {
-            // What is chosen anew is read by whoever chose it.
-            if computer != of { (of, seen) = (computer, news) }
-            guard isFree, news != seen else { continue }
-            seen = news
-            await readFolders()
+        for await (news, isFree) in Observations({ (self.machine?.folderNews, self.reads == 0 && self.page == nil) }) {
+            // The first time whoever chose the computer asks.
+            if isFree, let heard, news != heard { await readFolders() }
         }
     }
 
@@ -324,6 +320,7 @@ extension NewSessionModel {
         guard let machine else { return }
         reads += 1
         defer { reads -= 1 }
+        heard = machine.folderNews
         let question = listOrder.ask()
         let answer = await machine.loadProjects()
         guard machine === self.machine, app.machine(machine.id) === machine else { return }
