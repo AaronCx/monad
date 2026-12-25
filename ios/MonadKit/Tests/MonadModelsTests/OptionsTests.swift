@@ -630,6 +630,22 @@ import Testing
         for one in [screen, old, alone, claude] { await one.app.end() }
     }
 
+    /// Somebody can sign in with a key instead of a plan while the chat is open. The list of the computer is read for a new session too, and the chat
+    /// may not go on to say who paid before.
+    @Test func theSessionSaysWhatTheListOfTheComputerSaysSince() async throws {
+        let screen = try await opencode(), plan = "Anthropic gets this whole chat. It counts toward your plan."
+        try await screen.rests()
+        let before = await screen.count("GET")
+        await screen.host.set(backends: [Entry.claude(), Entry.opencode("ready", [Entry.model("anthropic/claude-opus-5-6", "Opus", description: .string(plan))])])
+        await screen.machine.refresh()
+        try await eventually("the sentence of now") { screen.talk.whoGetsIt == plan }
+        // The same list once more is no news.
+        await screen.machine.refresh()
+        try await screen.rests()
+        #expect(await screen.count("GET") == before + 1)
+        await screen.app.end()
+    }
+
     /// The plan lacks the model, and only the first message finds that out.
     @Test func anotherModelSendsWhatWaits() async throws {
         let copilot = ["opus", "haiku"].map { Entry.model("github-copilot/\($0)", $0, description: "GitHub gets this whole chat.") }
