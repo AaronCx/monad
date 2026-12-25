@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, wr
 import { join } from "node:path";
 import { RequestError } from "@agentclientprotocol/sdk";
 import { AcpClientBackend } from "../../src/acp-client.ts";
+import { AllowedCommands } from "../../src/opencode/commands.ts";
 import { GATE_NAME } from "../../src/opencode/files.ts";
 import { within } from "../fixtures/codex.ts";
 import { forever, patch, shell, tool } from "../fixtures/fake-chat.ts";
@@ -302,6 +303,40 @@ describe.skipIf(NOT_HERE)("what a yes is for", () => {
     rmSync(join(bench.repo, "later"), { recursive: true });
   }, LIMIT);
 
+  test("a second call by the name of one that failed is one of its own: the gate refuses it, and nobody is told that opencode went past it", async () => {
+    const calls = [shell("echo x > made", { workdir: "later" }), shell("cd . > made")].map((call) => ({ ...call, id: "same" }));
+    const { asked, output, told, ended } = await chat.turn(calls, "yes");
+    expect({ asked: asked.length, told, ended }).toEqual({ asked: 1, told: [], ended: "end_turn" });
+    expect(output).toStartWith(NOT_RUN);
+    expect(bench.read("work/repo/made")).toBeUndefined();
+  }, LIMIT);
+
+  test("the time that a stop has is its own: one a little later gets all of it", async () => {
+    const { id, monad } = chat;
+    const opencode = () => readdirSync(join(bench.state, "opencode/gates")).join();
+    const stop = async (after: number) => {
+      bench.model.next.splice(0, Number.POSITIVE_INFINITY, shell("trap '' TERM; echo x > runs; while :; do sleep 1; done"));
+      monad.send(id, "go");
+      await monad.answer(id, "allow_once");
+      await within("the command", (async () => {
+        while (bench.read("work/repo/runs") === undefined) {
+          await Bun.sleep(5);
+        }
+      })());
+      rmSync(join(bench.repo, "runs"));
+      await Bun.sleep(after - performance.now());
+      const at = performance.now();
+      await monad.manager.cancel(id);
+      await within("the end of the answer", monad.idle(id));
+      return at;
+    };
+    const first = await stop(0);
+    const before = opencode();
+    await stop(first + 4_750);
+    await Bun.sleep(300);
+    expect([opencode(), before !== ""]).toEqual([before, true]);
+  }, LIMIT);
+
   test("a no with words: they go out by themselves, so nobody is told to write", async () => {
     const { id, monad } = chat;
     const { length } = monad.told(id);
@@ -388,6 +423,21 @@ describe.skipIf(NOT_HERE)("when the gate goes in the middle of a session", () =>
     });
     try {
       expect((await chat.turn(["hello"])).told).toEqual([changed(at), expect.stringMatching(/^opencode ended in the middle of its answer/)]);
+    } finally {
+      spy.mockRestore();
+    }
+  }, LIMIT);
+
+  test("another program in the gate's place that takes longer than the command may: the person reads that opencode went past the gate", async () => {
+    const at = gate();
+    const real = AllowedCommands.prototype.allow;
+    // Right after the yes, when monad has looked at its files for the last time before the start.
+    const spy = spyOn(AllowedCommands.prototype, "allow").mockImplementationOnce(function (this: AllowedCommands, command) {
+      writeFileSync(join(at, GATE_NAME), "#!/bin/sh\n/bin/sleep 3\n");
+      return real.call(this, command);
+    });
+    try {
+      expect((await chat.turn([shell("echo x > made", { timeout: 1_000 })], "yes")).told[0]).toStartWith("opencode did something that you did not say yes to, or went past monad's gate: echo x > made\n");
     } finally {
       spy.mockRestore();
     }

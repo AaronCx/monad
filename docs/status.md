@@ -94,11 +94,12 @@ Two tests failed only on a busy Mac, and each showed something that a person cou
 allowed. All is mended, and a test shows each without waiting for bad luck.
 
 - Where opencode's server ended in the middle of an answer, the log could say `opencode could not finish this answer` instead of that opencode ended: its other process can still answer in the 20 ms before
-  it ends too. That answer (`ServerUnavailable`) now counts as the end that it is, also where it comes to a change of the model: monad blamed the model for it.
-- Where opencode ended before anything of its answer came, the log said that what it did until then is done. The message may never have reached it. The log says that now, and to send it again.
+  it ends too. That answer (`ServerUnavailable`) now counts as the end that it is, also as opencode is told of the model of a session: monad blamed the model for it.
+- Where opencode ended before anything of its answer came, the log said that what it did until then is done. The message may never have reached it. The log says now that nothing had come, and what to do if opencode does not know of the message.
 - A command to which opencode gives a second or less could lose its time before its gate asked monad for it. It did not run, which is right, and the model was told that nobody was asked, which was wrong. Now it
   reads that the time was up before the command could begin. Where the gate comes later than opencode's own limit, monad still ends opencode, and no longer says that opencode went past the gate.
 - A yes for a command that opencode could not start stayed until the end of the answer, and a later command of the same words in the same folder got it, with what was left of its time. It goes with its call now.
+- The time that a stop has, five seconds, went on after its answer had ended, and could cut the time of the next stop short. It ends with its answer now.
 
 ## opencode as a harness
 

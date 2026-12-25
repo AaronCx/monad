@@ -4,6 +4,7 @@ import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RequestError } from "@agentclientprotocol/sdk";
+import { SessionOptionError } from "@aaroncx/engine";
 import { AcpClientBackend } from "../../src/acp-client.ts";
 import { signOutOpencode } from "../../src/index.ts";
 import { THIS_KIND, within } from "../fixtures/codex.ts";
@@ -417,7 +418,7 @@ describe.skipIf(NOT_HERE)("opencode ends by itself", () => {
         beforeSend();
         throw serverIsGone();
       },
-      "opencode ended before it began its answer, so it may not know of your message. Send it again: that starts opencode anew.",
+      "opencode ended before anything of its answer came. Your next message starts it again. If it does not know of this one then, send it again.",
     ],
   ])("its server first, %s, and the other process still says so: it has ended, and the next message goes on", async (_when, prompt, sentence) => {
     const { bench } = setUp();
@@ -453,6 +454,16 @@ describe.skipIf(NOT_HERE)("opencode ends by itself", () => {
     expect([ended, requests]).toEqual(["opencode ended before it had the message. The message was not sent. It waits: send a message, and both are sent.", []]);
     const next = await chat.turn(["hello", "hello"], "no", "three");
     expect([next.ended, next.requests.map(({ text }) => ["two", "three"].filter((word) => text.includes(`"${word}"`)))]).toEqual(["end_turn", [["two"], ["two", "three"]]]);
+  }, LIMIT);
+
+  test("its server first, as a session starts with its model: the model is not to blame", async () => {
+    const { bench } = setUp();
+    const spy = spyOn(AcpClientBackend.prototype, "applyOptions").mockImplementationOnce(async () => {
+      throw new SessionOptionError("model", 'the vendor refused model "fake/m1": OpenCode server is unavailable', { cause: serverIsGone() });
+    });
+    closers.push(() => spy.mockRestore());
+    const error = await OpencodeChat.open(bench).then(() => undefined, (error: unknown) => error);
+    expect([error instanceof SessionOptionError, String((error as Error).message)]).toEqual([false, "OpenCode server is unavailable"]);
   }, LIMIT);
 
   test("in a command that got a yes: the command ends with it", async () => {
