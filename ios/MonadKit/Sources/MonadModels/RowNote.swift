@@ -7,17 +7,18 @@ public struct RowNote: Equatable, Sendable {
     public var said: String?
     /// Beside an error whose words do not name it: who had the chat then, as far as the log says that. It is not who said these words. Shown as it is.
     public var provider: String?
+    /// The log has it as an error, and nothing failed.
+    public var isNoFault = false
 
-    /// Nil for a row that is no note. `info` has the names of the models, and `mine` is the id that the computer has for this phone. `isMonad`: the
-    /// chat is on the computer's own loop.
-    public init?(_ content: TranscriptRow.Content, info: MachineInfo? = nil, mine: String = "", isMonad: Bool = false) {
+    /// Nil for a row that is no note. `info` has the names of the models, and `mine` is the id that the computer has for this phone. `hasReason`: only
+    /// the words of the computer say what was wrong with a refused model.
+    public init?(_ content: TranscriptRow.Content, info: MachineInfo? = nil, mine: String = "", hasReason: Bool = false) {
         switch content {
         case .quoted(let text): self.init(words: "The agent says it was told:", said: text)
         // Who it was is not in the log.
         case .stopped(""), .stopped("cancelled"): self.init(words: "Stopped.")
         case .stopped(let reason): self.init(words: "Stopped. The reason given:", said: reason)
         case .failure(""): self.init(words: "Something failed.")
-        // Also what is no error comes so, as that a no ended the answer.
         case .failure(let message): self.init(words: "The computer reports:", said: message)
         case .other(let kind):
             switch LogEvent.Kind(rawValue: kind) {
@@ -27,7 +28,7 @@ public struct RowNote: Equatable, Sendable {
             case .optionsChanged: self.init(words: ModelWords.changed)
             default: self.init(words: "Something this app does not show:", said: kind)
             }
-        case .refused(let refused) where isMonad && refused.message != nil: self.init(words: ModelWords.refusedAsSaid, said: refused.message)
+        case .refused(let refused) where hasReason && refused.message != nil: self.init(words: ModelWords.refusedAsSaid, said: refused.message)
         case .refused(let refused): self.init(words: ModelWords.refused(refused.refused))
         // The sentence is the computer's, and somebody agreed to it.
         case .options(let change): self.init(words: ModelWords.changed(change, info, mine: mine), said: change.agreed)
@@ -36,6 +37,23 @@ public struct RowNote: Equatable, Sendable {
     }
 
     init(words: String, said: String? = nil) { (self.words, self.said) = (words, said) }
+
+    /// With some agents a no ends the answer, and monadd says that in an error. What tells it from a real one is the form of the log: a call of this turn
+    /// was denied, the agent said nothing after it, and the turn ends once more. After a real error it does not.
+    static func isNoFault(_ row: TranscriptRow, in rows: [TranscriptRow]) -> Bool {
+        guard case .failure(let message) = row.content, !message.isEmpty, row.notSent == nil, row.held == nil,
+            let after = rows.first(where: { $0.position > row.position && !$0.isBeside }), after.content == .stopped(reason: "cancelled"), after.notSent == nil
+        else { return false }
+        let before = rows.prefix { $0.position < row.position }, turn = before.last(where: \.isPrompt)?.position ?? 0
+        let denied = before.flatMap { $0.call?.permissions ?? [] }.filter { $0.outcome == .denied }.compactMap(\.seq).max()
+        guard let denied, denied > turn else { return false }
+        return !before.contains {
+            switch $0.content {
+            case .agent, .thought: $0.lastSeq > denied
+            default: false
+            }
+        }
+    }
 
     /// The words of a server or of a gateway, as "Bad Gateway", name nobody. `now` is what the chat is on, where nothing changed that after this row.
     /// An answer under way can still come from the model of before, so a change in the middle of its turn says something only where the provider stayed.

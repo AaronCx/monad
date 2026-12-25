@@ -4,8 +4,8 @@ import Foundation
 /// What the stand-in for the computer can run sessions on, and what one of them can change to. The rules are monadd's: `offerRefusal`,
 /// `modelsOf` and `setOptions` in apps/daemon/src/app/writing.ts, `applyOptions` of the client for Claude Code, and `noteOffer` of the
 /// engine. Not as there: a harness stands as the list says and nobody looks again unless a test says what is found, no model is known but
-/// those that the list or the session names, and of the commands that monadd does not send only those of Codex are refused. Who gets a chat is in
-/// FakeProviders.
+/// those that the list or the session names, a hint stays as a test wrote it, and of the commands that monadd does not send only those of Codex are
+/// refused. Who gets a chat is in FakeProviders.
 struct FakeHarnesses: Sendable {
     /// What a session runs on. Nil is the vendor's own.
     struct Choice: Equatable, Sendable {
@@ -35,6 +35,11 @@ struct FakeHarnesses: Sendable {
         static let invalid = Refusal(400, "invalid_request", "The request is not valid.")
         static let agreement = Refusal(409, "agreement_needed", "Nobody has agreed yet that this provider gets this chat as it is set up now.")
         static let tooOften = Refusal(429, "too_many_changes", "This device changed the model or effort too often. Wait a minute and try again.")
+        static let noModel = Refusal(400, "model_unavailable", "opencode takes no model by itself. Pick one for this chat.")
+        static let otherAgent = Refusal(400, "model_unavailable", "A chat stays with the agent that it began with. For another agent start a new chat.")
+        static let otherProvider = Refusal(
+            400, "model_unavailable",
+            "A chat with opencode stays with the provider that it began with, because another one would get all of it. For a model of another provider start a new chat.")
         static let start = Refusal(502, "start_failed", "The session's agent could not start.")
     }
 
@@ -76,7 +81,7 @@ struct FakeHarnesses: Sendable {
         ]
     }
 
-    /// The vendor takes none of these, whatever the list says.
+    /// The vendor takes none of these, whatever the list says. Of opencode's they are those that the account at their provider does not have.
     var refusedModels: Set<String> = []
     var refusedEfforts: Set<String> = []
 
@@ -215,9 +220,14 @@ struct FakeHarnesses: Sendable {
     }
 
     /// What this session can change to, on the harness and the provider that it has.
-    func models(of session: String, on backend: String) -> [ModelChoice] {
+    func models(of session: String, on now: Choice) -> [ModelChoice] {
+        let backend = now.backend
         guard let loop = Self.loop(backend) else {
             let everywhere = known(backend) ?? []
+            if backend == Self.opencode, let model = now.model {
+                let models = (ownList(of: session) ?? everywhere).filter { Self.provider(of: $0.id) == Self.provider(of: model) }
+                return models.contains { $0.id == model } ? models : [ModelChoice(id: model, name: model)] + models
+            }
             return (catalog[session] ?? ownList(of: session)).map { Self.fill($0, from: everywhere) } ?? everywhere
         }
         let own = ModelChoice(id: loop.model, name: loop.model)
@@ -243,7 +253,8 @@ struct FakeHarnesses: Sendable {
 
     /// What a session runs on after a change that a device asks for, or nil when that is what it has. `time` in milliseconds.
     mutating func change(_ session: String, on now: Choice, to change: ChangeOptions, by device: String, at time: Int64) throws(Refusal) -> Choice? {
-        let models = models(of: session, on: now.backend), model = change.model ?? now.model
+        let models = models(of: session, on: now), model = change.model ?? now.model
+        if now.backend == Self.opencode, let next = change.model, Self.provider(of: next) != now.model.map(Self.provider) { throw .otherProvider }
         let chosen = models.first { $0.id == model }
         if model != nil, chosen == nil { throw .model }
         // Which model the vendor runs when nobody chose one is not known, so there any effort will do that one of them has.
@@ -264,20 +275,25 @@ struct FakeHarnesses: Sendable {
 
     // MARK: A start
 
-    static let codex = "codex-acp"
+    static let codex = "codex-acp", opencode = "opencode-acp"
+    /// Programs behind a gate of monadd's. It looks how they stand before each start, their list holds in every folder, and a chat with one stays there.
+    private static let gated = [codex: "Codex", opencode: "opencode"]
+    static func isGated(_ backend: String) -> Bool { gated[backend] != nil }
+    /// Who has a model of opencode's.
+    private static func provider(of model: String) -> Substring { model.prefix { $0 != "/" } }
     /// These do in Codex what a person would have to be asked about.
     private static let codexCommands: Set<Substring> = ["plan", "rename", "compact", "mcp", "review", "review-branch", "review-commit", "goal", "logout"]
 
-    /// Why nothing is made for a start. How a harness stands is no reason, because that can be old. Only at Codex somebody looked just now, and its
-    /// list holds in every folder.
+    /// Why nothing is made for a start. How a harness stands is no reason, because that can be old. Only at the gated ones somebody looked just now.
     func refusal(of start: Choice, inFolder: Bool, isFix: Bool, text: String) -> Refusal? {
-        let isCodex = start.backend == Self.codex
-        if isCodex, isFix {
-            return Refusal(400, "mode_refused", "Codex is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp.")
+        let gated = Self.gated[start.backend]
+        if let gated, isFix {
+            return Refusal(400, "mode_refused", "\(gated) is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp.")
         }
         // An id of the loop without a model is on the list only to say that none of them can run.
         guard let entry = entry(start.backend), !start.backend.hasPrefix("native") || entry["models"] != nil else { return .backend }
-        if isCodex, entry["state"] != "ready" { return entry["hint"]?.string.map { Refusal(400, "backend_unavailable", $0) } ?? .backend }
+        if gated != nil, entry["state"] != "ready" { return entry["hint"]?.string.map { Refusal(400, "backend_unavailable", $0) } ?? .backend }
+        if start.backend == Self.opencode, start.model == nil { return .noModel }
         let models = known(start.backend)
         let chosen = start.model.flatMap { model in models?.first { $0.id == model } }
         if Self.loop(start.backend) != nil {
@@ -285,12 +301,12 @@ struct FakeHarnesses: Sendable {
             return start.effort == nil ? nil : .effort
         }
         // The settings of a folder can offer other models, so there Claude Code itself is asked.
-        if inFolder, !isCodex { return nil }
+        if inFolder, gated == nil { return nil }
         if start.model != nil, models != nil, chosen == nil { return .model }
         // Without a model any effort will do that one of them has.
-        let efforts = isCodex && chosen == nil ? models?.flatMap { $0.efforts ?? [] } : chosen?.efforts
+        let efforts = gated != nil && chosen == nil ? models?.flatMap { $0.efforts ?? [] } : chosen?.efforts
         if let effort = start.effort, efforts?.contains(effort) == false { return .effort }
-        if isCodex, let command = text.firstMatch(of: /^\s*\/\s*(\S+)/)?.1, Self.codexCommands.contains(command) {
+        if start.backend == Self.codex, let command = text.firstMatch(of: /^\s*\/\s*(\S+)/)?.1, Self.codexCommands.contains(command) {
             return Refusal(400, "command_refused", "This command works only in Codex's own terminal.")
         }
         return nil
@@ -309,12 +325,18 @@ struct FakeHarnesses: Sendable {
         if let state = entry(start.backend)?["state"]?.string, ["not_signed_in", "not_installed", "unreachable"].contains(state) {
             return (.start, "Claude Code did not start (\(state))")
         }
-        return complaint(about: start, in: session, at: place).map { ($0.option == .effort ? .effort : .model, $0.message) }
+        return complaint(about: start, in: session, at: place).map { complaint in
+            guard start.backend == Self.opencode else { return (complaint.option == .effort ? .effort : .model, complaint.message) }
+            // Only the account lacks it, and no list says that. So the phone hears it too.
+            let why = "\(complaint.message)."
+            return (Refusal(400, "model_unavailable", why), why)
+        }
     }
 
     /// What the vendor does not take of a choice, the model first. Before it says no it tells what it offers, and so every list has it.
     mutating func complaint(about choice: Choice, in session: String, at place: Place) -> Complaint? {
         if let complaint = complaintOfSettings(about: choice.backend, in: session) { return complaint }
+        if choice.backend == Self.opencode { return complaintOfAccount(about: choice) }
         func complain(_ option: OptionRefused.Option, _ value: String, of offered: [String]) -> Complaint {
             let offered = offered.isEmpty ? "none" : offered.joined(separator: ", ")
             return Complaint(
@@ -322,7 +344,7 @@ struct FakeHarnesses: Sendable {
         }
         // What the vendor has is what a test said, whatever is known of it. The server of a loop tells nobody.
         let isLoop = Self.loop(choice.backend) != nil, everywhere = Self.models(entry(choice.backend)?["models"]) ?? [], own = ownList(of: session)
-        let models = isLoop ? models(of: session, on: choice.backend) : own.map { Self.fill($0, from: everywhere) } ?? everywhere
+        let models = isLoop ? models(of: session, on: choice) : own.map { Self.fill($0, from: everywhere) } ?? everywhere
         let offered = models.filter { !refusedModels.contains($0.id) }
         var efforts = offered.first { $0.id == choice.model }?.efforts
         // Nobody knows which model it runs when none was chosen, so there any effort will do that one of them has.
@@ -343,6 +365,19 @@ struct FakeHarnesses: Sendable {
             return complain(.model, model, of: offered.map(\.id))
         }
         return effort.map { complain(.effort, $0, of: efforts ?? []) }
+    }
+
+    /// What an account has at a provider is known once a chat with that begins, and then no list has the others any more. The sentence names five.
+    private mutating func complaintOfAccount(about choice: Choice) -> Complaint? {
+        guard let model = choice.model, var models = known(choice.backend) else { return nil }
+        let provider = Self.provider(of: model)
+        models.removeAll { refusedModels.contains($0.id) && Self.provider(of: $0.id) == provider }
+        catalog[choice.backend] = models
+        guard refusedModels.contains(model) else { return nil }
+        let offered = models.map(\.id).filter { Self.provider(of: $0) == provider }
+        let who = ["github-copilot": "GitHub Copilot", "openrouter": "OpenRouter"][provider].map { "\($0) does not offer your account" } ?? "opencode does not offer"
+        let more = offered.count > 5 ? " and \(offered.count - 5) more" : ""
+        return Complaint(option: .model, message: "\(who) the model \"\(model)\" (offered: \(offered.prefix(5).joined(separator: ", "))\(more))")
     }
 }
 #endif

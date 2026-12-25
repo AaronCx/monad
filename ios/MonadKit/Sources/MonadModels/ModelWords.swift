@@ -154,7 +154,10 @@ public enum ModelWords {
 
     /// The computer says of a message that waits why it does. The row stays in the conversation when that message has gone out.
     static let messageHeld = "A message had to wait. The computer said:"
-    /// On the computer's own loop, where the model is not always what was wrong.
+    /// What it says besides, and nothing went wrong.
+    static let computerSays = "The computer says:"
+    /// Where the name of the option says too little: on the computer's own loop the model is not always what was wrong, and where the model says who gets
+    /// the chat, it can be the account there.
     static let refusedAsSaid = "The agent did not get a message. The computer said:"
 
     /// For the conversation, where it stays. What it waits for now is said where one writes.
