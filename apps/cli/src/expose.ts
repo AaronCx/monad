@@ -162,7 +162,9 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
   }
   if (use.kind === "monad" && use.target !== target) {
     say(
-      `tailscale serve forwards port ${SERVE_PORT} to ${use.target}, not to ${target} where monad's door is. Run monad device unexpose first, or pass --app-port.`,
+      readAppConfig(deps.configPath)?.address === undefined
+        ? perhapsAnothers(tailscale, SERVE_PORT, use.target)
+        : `tailscale serve forwards port ${SERVE_PORT} to ${use.target}, not to ${target} where monad's door is. Run monad device unexpose first, or pass --app-port.`,
     );
     return 1;
   }
@@ -211,6 +213,12 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
   return 0;
 }
 
+const ending = (port: number): string[] => ["serve", `--https=${port}`, "off"];
+
+/** Of a forward to this machine while no address is saved: nothing here says that monad set it up. */
+const perhapsAnothers = (tailscale: string[], port: number, target: string): string =>
+  `No address for phones is saved here, and tailscale serve forwards port ${port} to ${target}. monad leaves it alone, because it may be another program's. If it is monad's, this ends it: ${shown(tailscale, ending(port))}`;
+
 export async function unexposeDoor(deps: DoorDeps): Promise<number> {
   const { terminal } = deps;
   const say = (text: string): void => terminal.write(`${text}\n`);
@@ -226,11 +234,9 @@ export async function unexposeDoor(deps: DoorDeps): Promise<number> {
       return 1;
     }
     const use = portUse(config, port);
-    const args = ["serve", `--https=${port}`, "off"];
+    const args = ending(port);
     if (use.kind === "monad" && saved?.address === undefined) {
-      say(
-        `No address for phones is saved here, and tailscale serve forwards port ${port} to ${use.target}. monad leaves it alone, because it may be another program's. If it is monad's, this ends it: ${shown(deps.tailscale, args)}`,
-      );
+      say(perhapsAnothers(deps.tailscale, port, use.target));
       return 1;
     }
     if (use.kind === "monad") {

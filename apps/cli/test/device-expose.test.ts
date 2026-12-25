@@ -253,9 +253,14 @@ describe("monad device expose", () => {
     serve({ ...OURS, Web: { [`${DNS}:7443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:7999" } } } } });
     const elsewhere = new FakeTerminal({ answers: ["y"] });
     expect((await expose(elsewhere, { yes: true })).code).toBe(1);
-    expect(elsewhere.output).toContain("forwards port 7443 to http://127.0.0.1:7999");
+    expect(elsewhere.output).toContain("forwards port 7443 to http://127.0.0.1:7999. monad leaves it alone, because it may be another program's.");
     expect(changes()).toEqual([]);
     expect(existsSync(configPath)).toBe(false);
+    writeAppConfig({ machineId: MACHINE, address: ADDRESS }, configPath);
+    const moved = new FakeTerminal({ answers: ["y"] });
+    expect((await expose(moved, { yes: true })).code).toBe(1);
+    expect(moved.output).toContain("Run monad device unexpose first, or pass --app-port.");
+    expect(changes()).toEqual([]);
   });
 
   test("already published to the app port: saves the address and runs nothing", async () => {

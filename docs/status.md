@@ -79,7 +79,7 @@ model, failed by a slip of the test, which tapped where the button had just been
 - **A phone calls a Mac by the name in its settings.** It was the host name with `.local` behind it. `monad device pair --name` still comes first.
 - **monadd starts also where another program has its database for a moment.** The time to wait was set one line too late.
 - **A review writes no `error:` before what is none,** like the terminal of a session since #100.
-- **`monad device unexpose` ends only what monad published.** Without a saved address it took every forward from port 7443 to this machine for its own and switched it off. Now it names it, and the command
+- **`monad device unexpose` ends nothing while no address is saved here.** Without one it took every forward from port 7443 to this machine for its own and switched it off. Now it names it, and the command
   that ends it, and changes nothing.
 - A test of the start of Codex looked too early whether an ended program is gone. Main was red by it.
 
