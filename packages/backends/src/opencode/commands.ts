@@ -109,6 +109,11 @@ export class AllowedCommands {
     return allowed;
   }
 
+  /** Takes a yes back that the gate has not come for. */
+  forget(allowed: Allowed): void {
+    this.waiting = this.waiting.filter((each) => each !== allowed);
+  }
+
   /** Forgets every yes and ends what runs. */
   end(): void {
     this.waiting = [];

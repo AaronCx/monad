@@ -63,7 +63,7 @@ function firstLine(socket: Socket): Promise<string | undefined> {
   });
 }
 
-/** Asks monad. Whatever is not a yes in the form that it has is a no. */
+/** Asks monad. No answer, and one that is no JSON or has no `run`, is a no. */
 async function ask(socket: Socket, question: GateQuestion): Promise<Partial<GateYes & GateLate>> {
   socket.write(`${JSON.stringify(question)}\n`);
   try {

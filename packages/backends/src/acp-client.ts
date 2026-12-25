@@ -636,7 +636,7 @@ export class AcpClientBackend implements SessionBackend {
           if (!(error instanceof RequestError)) {
             throw error; // No answer: its process ended, and another model would not help.
           }
-          throw new SessionOptionError(name, `the vendor refused ${name} "${value}": ${errorMessage(error)}`);
+          throw new SessionOptionError(name, `the vendor refused ${name} "${value}": ${errorMessage(error)}`, { cause: error });
         }
         this.configOptions = response.configOptions ?? this.configOptions;
         if (name === "model") {
