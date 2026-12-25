@@ -501,6 +501,15 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(LineDiff(from: nil, to: "a\n").aboutOldText == "The old text is not known. If this file exists, all of it is replaced.")
     }
 
+    /// opencode asks also where it writes a file with the text that it already has.
+    @Test func aPartWithNoTextOnEitherSideChangesNothing() {
+        let diff = LineDiff(from: "", to: "", isOnePlace: true)
+        #expect(diff.hunks.isEmpty && diff.aboutOldText == "No line of this file changes." && diff.aboutLineEnds == nil)
+        // Without its old text nobody knows that, and a file that is there whole can be a new one.
+        #expect(LineDiff(from: nil, to: "", isOnePlace: true).aboutOldText?.contains("No line") == false)
+        #expect(LineDiff(from: "", to: "").aboutOldText == nil)
+    }
+
     private func rows(_ old: String?, _ new: String) -> [String] { shown(LineDiff(from: old, to: new)).joined().map(Exact.shown) }
 
     /// After a backslash, or after the last word of a heredoc, it decides what a script does.
