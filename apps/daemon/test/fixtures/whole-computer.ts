@@ -46,24 +46,21 @@ export class WholeComputer {
   /** Another one each time: with the same name a phone takes it for the last one, whose keys have changed. */
   host = `harbour-${crypto.randomUUID().slice(0, 6)}.example.ts.net`;
 
-  private constructor(
-    readonly appPort: number,
-    readonly isExposed: boolean,
-  ) {}
+  /** Where the app looks for it. */
+  appPort = 0;
 
-  /**
-   * `appPort`: where the app looks for it. Without one a free port. `isExposed`: it is in the Tailscale network of this Mac's owner, as
-   * `monad device expose` does it, until it ends.
-   */
-  static async start(appPort?: number, isExposed = false): Promise<WholeComputer> {
-    const made = new WholeComputer(appPort ?? (await freePort()), isExposed);
+  private constructor() {}
+
+  static async start(appPort?: number): Promise<WholeComputer> {
+    const made = new WholeComputer();
     try {
+      made.appPort = appPort ?? (await freePort());
       await made.prepare();
       await made.up();
       await made.introduce();
       return made;
     } catch (error) {
-      await made.close();
+      await made.close().catch((second) => console.error(second));
       throw error;
     }
   }
@@ -97,24 +94,9 @@ export class WholeComputer {
   private async introduce(): Promise<void> {
     const config = join(this.bench.state, "app.json");
     await this.master("POST", "/v1/app/pairing"); // Refused, and makes the machine id.
-    if (this.isExposed) {
-      await this.monad("device", "expose", "--yes", "--app-port", String(this.appPort));
-      this.host = new URL(readAppConfig(config)?.address as string).hostname;
-    } else {
-      writeAppConfig({ machineId: readAppConfig(config)?.machineId as string, address: `https://${this.host}:7443` }, config);
-    }
+    writeAppConfig({ machineId: readAppConfig(config)?.machineId as string, address: `https://${this.host}:7443` }, config);
     await this.master("POST", "/v1/projects", { path: join(this.bench.root, "work"), area: true });
     await this.master("POST", "/v1/projects", { path: this.repo, name: "Harbour" });
-  }
-
-  /** The command line on this computer's own state. It finds Tailscale as the owner's does. */
-  private async monad(...args: string[]): Promise<void> {
-    const main = join(import.meta.dir, "../../../cli/src/main.ts");
-    const run = Bun.spawn([process.execPath, main, ...args], { env: { ...process.env, MONAD_HOME: this.bench.state }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-    const said = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text()]);
-    if ((await run.exited) !== 0) {
-      throw new Error(`monad ${args.join(" ")}: ${said.join("")}`);
-    }
   }
 
   async master(method: string, path: string, body?: unknown): Promise<any> {
@@ -212,46 +194,48 @@ export class WholeComputer {
   }
 
   async close(): Promise<void> {
-    if (this.isExposed) {
-      await this.monad("device", "unexpose");
+    try {
+      await this.down();
+    } finally {
+      this.codex.stop();
+      this.claude.stop();
+      this.ollama.stop();
+      await this.bench.close();
     }
-    await this.down();
-    this.codex.stop();
-    this.claude.stop();
-    this.ollama.stop();
-    await this.bench.close();
   }
 }
 
 /**
- * What the test in the simulator asks of the person at the computer, and of the models. Only for this computer: whoever reaches the
- * port can type the digits of a pairing. It is a made-up computer, that goes with this program.
+ * What the test in the simulator asks of the person at the computer, and of the models. Whoever may ask here can pair a phone, choose a
+ * command and say yes to it, and that command runs with the rights of whoever started this. So only programs of this Mac get an
+ * answer: a page in a browser names its own origin, or the name by which it found the port.
  */
-export function remoteControl(on: WholeComputer, port = 0) {
-  const acts: Record<string, (body: any) => unknown> = {
-    "/link": async () => ({ link: await on.link() }),
-    "/digits": ({ digits }) => on.digits(digits),
-    "/next": ({ agent, command }) => on.next(agent, command),
-    "/about": () => ({ host: on.host, ...(on.isExposed ? {} : { appPort: on.appPort }) }),
-    "/file": async ({ name }) => ({ text: (await on.file(name)) ?? null }),
-    "/sessions": async () => ({ sessions: (await on.sessions()).map(({ id, backend, status }) => ({ id, backend, status })) }),
-    "/asked": () => on.asked(),
-    "/messages": () => ({ messages: on.messages() }),
-    "/outside": () => ({ outside: on.outside }),
-    "/down": () => on.down(),
-    "/up": () => on.up(),
+export function remoteControl(computer: WholeComputer | Promise<WholeComputer>, port = 0) {
+  const acts: Record<string, (on: WholeComputer, body: any) => unknown> = {
+    "/link": async (on) => ({ link: await on.link() }),
+    "/digits": (on, { digits }) => on.digits(digits),
+    "/next": (on, { agent, command }) => on.next(agent, command),
+    "/about": (on) => ({ host: on.host, appPort: on.appPort }),
+    "/file": async (on, { name }) => ({ text: (await on.file(name)) ?? null }),
+    "/sessions": async (on) => ({ sessions: (await on.sessions()).map(({ id, backend, status }) => ({ id, backend, status })) }),
+    "/asked": (on) => on.asked(),
+    "/messages": (on) => ({ messages: on.messages() }),
+    "/outside": (on) => ({ outside: on.outside }),
+    "/down": (on) => on.down(),
+    "/up": (on) => on.up(),
   };
   return Bun.serve({
     hostname: "127.0.0.1",
     port,
     idleTimeout: 0,
-    async fetch(request) {
+    async fetch(request, server) {
       const act = acts[new URL(request.url).pathname];
-      if (request.method !== "POST" || act === undefined) {
+      const isFromHere = request.headers.get("host") === `127.0.0.1:${server.port}` && !request.headers.has("origin");
+      if (request.method !== "POST" || act === undefined || !isFromHere) {
         return new Response("no", { status: 404 });
       }
       try {
-        return Response.json((await act(await request.json())) ?? {});
+        return Response.json((await act(await computer, await request.json())) ?? {});
       } catch (error) {
         return Response.json({ failed: String(error) }, { status: 500 });
       }
@@ -259,21 +243,30 @@ export function remoteControl(on: WholeComputer, port = 0) {
   });
 }
 
-// bun apps/daemon/test/fixtures/whole-computer.ts [<control port> <app port> [exposed]]: prints both ports, and ends with SIGTERM or with
-// whoever started it.
+// bun apps/daemon/test/fixtures/whole-computer.ts [<control port> <app port>]: prints both ports, and ends with a signal or with whoever
+// started it. A start that is cut off is waited for, so that all of it can be ended.
 if (import.meta.main) {
   const [controlPort, appPort] = process.argv.slice(2, 4).map(Number);
   const starter = process.ppid;
-  const on = await WholeComputer.start(appPort, process.argv[4] === "exposed");
-  const control = remoteControl(on, controlPort);
   const over = new Promise<void>((resolve) => {
-    process.once("SIGTERM", () => resolve());
-    process.once("SIGINT", () => resolve());
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+      process.on(signal, () => resolve());
+    }
     setInterval(() => process.ppid !== starter && resolve(), 1_000);
   });
-  console.log(JSON.stringify({ control: control.port, app: on.appPort }));
-  await over;
-  await control.stop(true);
-  await on.close();
-  process.exit(0); // What a pretend server still holds is of no use to anybody.
+  const made = Promise.withResolvers<WholeComputer>();
+  const control = remoteControl(made.promise, controlPort); // First: where its port is taken, there is nothing to end yet.
+  let code = 0;
+  try {
+    const on = await WholeComputer.start(appPort);
+    made.resolve(on);
+    console.log(JSON.stringify({ control: control.port, app: on.appPort }));
+    await over;
+    await control.stop(true);
+    await on.close();
+  } catch (error) {
+    console.error(error);
+    code = 1;
+  }
+  process.exit(code); // What a pretend server still holds is of no use to anybody.
 }

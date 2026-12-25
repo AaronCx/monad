@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { parseProofPairingLink, type ProofPairingLink, type Question, QuestionCardSchema, QuestionListSchema, sha256Hex } from "@aaroncx/protocol";
 import { NOT_HERE } from "../../../packages/backends/test/fixtures/opencode.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
-import { AGENTS, type Agent, LOCAL, WholeComputer } from "./fixtures/whole-computer.ts";
+import { AGENTS, type Agent, LOCAL, remoteControl, WholeComputer } from "./fixtures/whole-computer.ts";
 import { waitFor } from "./helpers.ts";
 
 /** The computer that the app in a simulator is tried with (fixtures/whole-computer.ts), here with the phone of these tests. */
@@ -45,6 +45,17 @@ async function question(sessionId: string): Promise<Question> {
   return found as Question;
 }
 
+/** Nothing has happened when the question for `file` comes. */
+async function answer(asked: Question, file: string, wanted: "allow_once" | "reject_once"): Promise<void> {
+  expect([asked.card.includes(file), await on.file(file)]).toEqual([true, undefined]);
+  const choiceId = QuestionCardSchema.parse(JSON.parse(asked.card)).choices.find(({ kind }) => kind === wanted)?.id;
+  const body = { cardSha256: sha256Hex(asked.card), choiceId };
+  const { json } = await phone.send("POST", `/app/v1/sessions/${asked.sessionId}/permissions/${asked.key}`, { body, nonce: asked.nonce });
+  expect(json).toEqual({ accepted: true, by: "this" });
+}
+
+const rest = (id: string) => waitFor(async () => (await on.sessions()).find((session) => session.id === id)?.status === "idle", "the end of the answer", 60_000);
+
 test("every agent is ready", async () => {
   const states = async () => {
     const { backends } = (await phone.machine()).json as { backends: { id: string; state?: string }[] };
@@ -60,15 +71,31 @@ test.each(HERE.map((agent) => [agent]))("%s does what was allowed, and not what 
   const mark = `${agent}.txt`;
   on.next(agent, `echo ${agent} > ${mark}`);
   const id = await start(agent);
-  const asked = await question(id);
-  expect([asked.card.includes(mark), await on.file(mark)]).toEqual([true, undefined]);
-  const choiceId = QuestionCardSchema.parse(JSON.parse(asked.card)).choices.find(({ kind }) => kind === "allow_once")?.id;
-  const body = { cardSha256: sha256Hex(asked.card), choiceId };
-  expect((await phone.send("POST", `/app/v1/sessions/${id}/permissions/${asked.key}`, { body, nonce: asked.nonce })).json).toEqual({ accepted: true, by: "this" });
+  await answer(await question(id), mark, "allow_once");
   await waitFor(async () => (await on.file(mark)) !== undefined, "the file");
   expect((await on.file(mark))?.trim()).toBe(agent);
   expect(on.asked()[agent]).not.toEqual([]);
-  expect(on.messages()).toHaveLength(HERE.indexOf(agent) + 1);
+  await rest(id);
+
+  const other = `${agent}-no.txt`;
+  on.next(agent, `echo ${agent} > ${other}`);
+  expect((await phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: `again-${agent}`, text: "again" }, nonce: await phone.challenge() })).status).toBe(200);
+  await answer(await question(id), other, "reject_once");
+  await rest(id);
+  expect(await on.file(other)).toBeUndefined();
+  expect(on.messages()).toHaveLength(2 * (HERE.indexOf(agent) + 1));
+});
+
+test("what plays the person at the computer answers programs of this Mac, and no page in a browser", async () => {
+  const control = remoteControl(on);
+  const ask = async (headers: Record<string, string>) => (await fetch(`http://127.0.0.1:${control.port}/about`, { method: "POST", headers, body: "{}" })).status;
+  try {
+    const own = `127.0.0.1:${control.port}`;
+    const asked: Record<string, string>[] = [{}, { host: own }, { origin: "https://example.com" }, { host: `rebound.example.com:${control.port}` }, { host: own, origin: `http://${own}` }];
+    expect(await Promise.all(asked.map(ask))).toEqual([200, 200, 404, 404, 404]);
+  } finally {
+    await control.stop(true);
+  }
 });
 
 test("monadd comes back at the same place, and the phone with it", async () => {

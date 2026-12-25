@@ -11,8 +11,7 @@ final class RealComputerTests: XCTestCase {
     /// Pairing takes a minute, so the tests of one run share it. The host of the computer that this phone is paired with.
     private static var paired: String?
 
-    /// Without a port it is found by its address, through Tailscale.
-    private struct Computer: Decodable { let host: String; let appPort: Int? }
+    private struct Computer: Decodable { let host: String; let appPort: Int }
     private struct File: Decodable { let text: String? }
     private struct Session: Decodable { let id, backend, status: String }
 
@@ -73,7 +72,7 @@ final class RealComputerTests: XCTestCase {
     /// The app, paired with the computer of this run and with no other.
     private func begin() async throws {
         let here = try JSONDecoder().decode(Computer.self, from: await computer("about"))
-        app.launchEnvironment["MONAD_APP_PORT"] = here.appPort.map(String.init)
+        app.launchEnvironment["MONAD_APP_PORT"] = String(here.appPort)
         app.launch()
         if Self.paired != here.host {
             try await pair(here)

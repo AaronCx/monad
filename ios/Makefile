@@ -16,9 +16,10 @@ build: generate
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) CODE_SIGNING_ALLOWED=NO build
 
 # The app as a person uses it, on the computers of the demo. Needs a simulator: SIM is its name. iOS 27.1, the oldest that
-# the app runs on, exists for the iPhone Duo only. UI can name some of the tests, as xcodebuild wants it.
+# the app runs on, exists for the iPhone Duo only. UI can name some of the tests, as xcodebuild wants it. Those with a real monadd
+# need the computer that `realtest` starts.
 SIM ?= iPhone Duo
-UI ?=
+UI ?= -skip-testing:MonadUITests/RealComputerTests
 uitest: generate
 	rm -rf build/UITests.xcresult
 	udid=$$(scripts/sim.sh "$(SIM)") && xcodebuild test -project Monad.xcodeproj -scheme Monad -destination "id=$$udid" \
