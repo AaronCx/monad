@@ -12,6 +12,7 @@ import {
   gatedHarness,
   hasChanges,
   modelProvider,
+  modesToStart,
   NEEDS_MODEL,
   oneLine,
   onlyTalks,
@@ -79,6 +80,9 @@ export const no = (code: AppErrorCode, why?: Error): Refused => ({ ok: false, co
 
 /** Codex, opencode and every other agent keep a chat of their own, so none goes from one to the other (decision records 0020 and 0021). */
 const STAYS = "A chat stays with the agent that it began with. For another agent start a new chat.";
+
+/** For a model whose server says that it has no tools (decision record 0017). */
+const NO_FIX = "This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools.";
 
 const isGated = (backend: string): boolean => gatedHarness(backend) !== undefined;
 
@@ -228,9 +232,9 @@ export class AppWriting {
     }));
   }
 
-  private forPhone({ id, name, state, harness, hint, version, provider, models }: ListedHarness): MachineBackend {
+  private forPhone({ id, name, state, harness, hint, version, provider, models, modes, readsUnasked }: ListedHarness): MachineBackend {
     const known = models ?? choices(this.options.store.writing.catalog(id));
-    return { id, name, state, harness, hint, version, provider, models: known };
+    return { id, name, state, harness, hint, version, provider, models: known, modes, readsUnasked };
   }
 
   /** GET /app/v1/projects: the registered folders that are usable now, the areas and the last picks, without their paths. */
@@ -356,12 +360,13 @@ export class AppWriting {
     const { manager, store, projects, devices } = this.options;
     const ownCopy = body.ownCopy === true;
     const chat = typeof body.projectId !== "string" && !body.folder;
-    const talks = body.mode === "interactive" ? undefined : onlyTalks(body.backend);
-    if (talks !== undefined) {
-      return no("mode_refused", new Error(talks));
+    const mode = modesToStart(body.backend).find((each) => each === body.mode);
+    if (mode === undefined) {
+      const why = onlyTalks(body.backend);
+      return no("mode_refused", why === undefined ? undefined : new Error(why));
     }
     // Fix mode only in a copy of a registered folder: there its edits need no question (D12).
-    if ((body.mode !== "interactive" && body.mode !== "fix") || (body.mode === "fix" && (!ownCopy || chat))) {
+    if (mode === "fix" && (!ownCopy || chat)) {
       return no("mode_refused");
     }
     if (chat && ownCopy) {
@@ -394,7 +399,7 @@ export class AppWriting {
     }
     if (permissions !== "ask") {
       const why = whyItAsks(permissions, {
-        mode: body.mode,
+        mode,
         backend: body.backend,
         trust: picked ? "untrusted" : "trusted",
         origin: chat ? "chat" : ownCopy ? "copy" : picked ? place.kind : undefined,
@@ -425,7 +430,7 @@ export class AppWriting {
       manager.createRecord({
         id: sessionId,
         cwd: folder.cwd,
-        mode: body.mode as "interactive" | "fix",
+        mode,
         backend: body.backend,
         ...(body.model ? { model: body.model } : {}),
         ...(body.effort ? { effort: body.effort } : {}),
@@ -439,7 +444,7 @@ export class AppWriting {
     });
     devices.audit("session_started", {
       deviceId: device.id,
-      detail: { sessionId, promptId: body.prompt.id, mode: body.mode, permissions, ownCopy, chat, picked, backend: body.backend },
+      detail: { sessionId, promptId: body.prompt.id, mode, permissions, ownCopy, chat, picked, backend: body.backend },
     });
     const activated = manager.activate(sessionId);
     if (permissions !== "ask") {
@@ -535,6 +540,10 @@ export class AppWriting {
     const spec = parseBackendId(body.backend);
     if (!offer || !spec) {
       return no("backend_unavailable");
+    }
+    // An agent that takes no fix was refused before the look. That a model only talks is known after it.
+    if (offer.modes?.every((mode) => mode !== body.mode)) {
+      return no("mode_refused", new Error(NO_FIX));
     }
     const gated = isGated(body.backend);
     if (gated && offer.state !== "ready") {

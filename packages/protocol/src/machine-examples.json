@@ -19,7 +19,9 @@
             "models": [
               { "id": "opus", "name": "Opus", "efforts": ["low", "high"] },
               { "id": "sonnet", "name": "Sonnet" }
-            ]
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native",
@@ -46,7 +48,9 @@
             "state": "not_signed_in",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "hint": "Claude Code is not signed in. On the computer run: monad harness",
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -62,7 +66,9 @@
               "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "8694a83d33a05ae4"
             },
-            "models": [{ "id": "qwen", "name": "qwen" }]
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai/gpt-x",
@@ -77,7 +83,9 @@
               "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
               "mark": "company"
             },
-            "models": [{ "id": "gpt-x", "name": "gpt-x" }]
+            "models": [{ "id": "gpt-x", "name": "gpt-x" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -96,7 +104,9 @@
             "name": "Claude",
             "state": "not_installed",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "hint": "Claude Code is not set up for monad. On the computer run: monad harness"
+            "hint": "Claude Code is not set up for monad. On the computer run: monad harness",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native",
@@ -122,7 +132,9 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -137,7 +149,9 @@
               "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "8694a83d33a05ae4"
             },
-            "models": [{ "id": "qwen", "name": "qwen" }]
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai",
@@ -179,7 +193,9 @@
             "state": "unreachable",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "hint": "Claude Code does not start. On the computer run: monad harness",
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -194,7 +210,9 @@
               "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "8694a83d33a05ae4"
             },
-            "models": [{ "id": "qwen", "name": "qwen" }]
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -212,7 +230,9 @@
             "id": "claude-acp",
             "name": "Claude",
             "state": "unknown",
-            "harness": { "id": "claude-code", "name": "Claude Code" }
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -227,7 +247,9 @@
               "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "8694a83d33a05ae4"
             },
-            "models": [{ "id": "qwen", "name": "qwen" }]
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -246,7 +268,9 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:anthropic/claude-x",
@@ -261,7 +285,9 @@
               "ask": "Anthropic gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
               "mark": "company"
             },
-            "models": [{ "id": "claude-x", "name": "claude-x" }]
+            "models": [{ "id": "claude-x", "name": "claude-x" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:openrouter/anthropic/claude-x",
@@ -276,7 +302,9 @@
               "ask": "OpenRouter gets this whole chat and passes it on to whoever runs the model: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
               "mark": "company"
             },
-            "models": [{ "id": "anthropic/claude-x", "name": "anthropic/claude-x" }]
+            "models": [{ "id": "anthropic/claude-x", "name": "anthropic/claude-x" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai/gpt-x",
@@ -291,7 +319,9 @@
               "ask": "The server that is set up on Build box under the name openai gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
               "mark": "51b6c9eacedd41f6"
             },
-            "models": [{ "id": "gpt-x", "name": "gpt-x" }]
+            "models": [{ "id": "gpt-x", "name": "gpt-x" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:pc/qwen3:8b",
@@ -306,7 +336,9 @@
               "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "7c353269a6fdfb25"
             },
-            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }]
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:studio/llama",
@@ -322,7 +354,9 @@
               "mark": "3e9bce436e03c381"
             },
             "hint": "The server studio on the computer does not answer. Start it there.",
-            "models": [{ "id": "llama", "name": "llama" }]
+            "models": [{ "id": "llama", "name": "llama" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:opanai",
@@ -348,7 +382,9 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:ollama/qwen3:8b",
@@ -363,7 +399,9 @@
               "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "6f6c6c616d610000"
             },
-            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }]
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:ollama/llama3.2:3b",
@@ -378,7 +416,9 @@
               "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "6f6c6c616d610000"
             },
-            "models": [{ "id": "llama3.2:3b", "name": "llama3.2:3b", "description": "Holds little text. Good for short tasks." }]
+            "models": [{ "id": "llama3.2:3b", "name": "llama3.2:3b", "description": "Holds little text. Good for short tasks." }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -397,7 +437,9 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:ollama/qwen3:8b",
@@ -412,7 +454,9 @@
               "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "6f6c6c616d610000"
             },
-            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }]
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:ollama/llama3.2:1b",
@@ -427,7 +471,9 @@
               "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "6f6c6c616d610000"
             },
-            "models": [{ "id": "llama3.2:1b", "name": "llama3.2:1b", "description": "Holds little text. Good for short tasks." }]
+            "models": [{ "id": "llama3.2:1b", "name": "llama3.2:1b", "description": "Holds little text. Good for short tasks." }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:ollama/gemma3:4b",
@@ -442,7 +488,9 @@
               "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "6f6c6c616d610000"
             },
-            "models": [{ "id": "gemma3:4b", "name": "gemma3:4b", "description": "Only talks. It cannot read files or run commands." }]
+            "models": [{ "id": "gemma3:4b", "name": "gemma3:4b", "description": "Only talks. It cannot read files or run commands." }],
+            "modes": ["interactive"],
+            "readsUnasked": false
           },
           {
             "id": "native:pc/qwen3:8b",
@@ -457,7 +505,9 @@
               "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "73850ed506fed47f"
             },
-            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }]
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:ollama",
@@ -491,7 +541,9 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:lm-studio/qwen3-0.6b",
@@ -506,7 +558,9 @@
               "ask": "The server lm-studio, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "6c6d73747564696f"
             },
-            "models": [{ "id": "qwen3-0.6b", "name": "qwen3-0.6b" }]
+            "models": [{ "id": "qwen3-0.6b", "name": "qwen3-0.6b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:lm-studio/smollm2-135m-instruct",
@@ -521,7 +575,9 @@
               "ask": "The server lm-studio, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "6c6d73747564696f"
             },
-            "models": [{ "id": "smollm2-135m-instruct", "name": "smollm2-135m-instruct", "description": "Only talks. It cannot read files or run commands. Holds little text. Good for short tasks." }]
+            "models": [{ "id": "smollm2-135m-instruct", "name": "smollm2-135m-instruct", "description": "Only talks. It cannot read files or run commands. Holds little text. Good for short tasks." }],
+            "modes": ["interactive"],
+            "readsUnasked": false
           },
           {
             "id": "native:llama-cpp/Qwen3-0.6B-Q4_K_M.gguf",
@@ -536,7 +592,9 @@
               "ask": "The server llama-cpp, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "6c6c616d61637070"
             },
-            "models": [{ "id": "Qwen3-0.6B-Q4_K_M.gguf", "name": "Qwen3-0.6B-Q4_K_M.gguf", "description": "Holds little text. Good for short tasks." }]
+            "models": [{ "id": "Qwen3-0.6B-Q4_K_M.gguf", "name": "Qwen3-0.6B-Q4_K_M.gguf", "description": "Holds little text. Good for short tasks." }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:vllm/ibm-granite/granite-4.0-350m",
@@ -551,7 +609,9 @@
               "ask": "The server vllm, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "766c6c6d00000000"
             },
-            "models": [{ "id": "ibm-granite/granite-4.0-350m", "name": "ibm-granite/granite-4.0-350m" }]
+            "models": [{ "id": "ibm-granite/granite-4.0-350m", "name": "ibm-granite/granite-4.0-350m" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:llama-cpp-2",
@@ -585,7 +645,9 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:mini/qwen3:8b",
@@ -600,7 +662,9 @@
               "ask": "The server mini, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "98690b9cc664b2d0"
             },
-            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }]
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:mini/gone",
@@ -616,7 +680,9 @@
               "ask": "The server mini, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "98690b9cc664b2d0"
             },
-            "models": [{ "id": "gone", "name": "gone" }]
+            "models": [{ "id": "gone", "name": "gone" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:ollama/qwen3:8b",
@@ -632,7 +698,9 @@
               "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "6f6c6c616d610000"
             },
-            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }]
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:pc",
@@ -666,7 +734,9 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:ollama",
@@ -700,7 +770,9 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "native:ollama",
@@ -734,7 +806,9 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "codex-acp",
@@ -750,14 +824,18 @@
                 "efforts": ["low", "medium", "high", "xhigh", "max"]
               },
               { "id": "gpt-5.5", "name": "5.5", "description": "Legacy coding model.", "efforts": ["low", "medium", "high", "xhigh"] }
-            ]
+            ],
+            "modes": ["interactive"],
+            "readsUnasked": false
           },
           {
             "id": "native:openai-compatible/qwen",
             "name": "qwen",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
-            "models": [{ "id": "qwen", "name": "qwen" }]
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -776,7 +854,9 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "codex-acp",
@@ -784,14 +864,18 @@
             "state": "not_signed_in",
             "harness": { "id": "codex", "name": "Codex" },
             "hint": "Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)",
-            "version": "0.179.0"
+            "version": "0.179.0",
+            "modes": ["interactive"],
+            "readsUnasked": false
           },
           {
             "id": "native:openai-compatible/qwen",
             "name": "qwen",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
-            "models": [{ "id": "qwen", "name": "qwen" }]
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -810,21 +894,27 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "codex-acp",
             "name": "Codex",
             "state": "not_installed",
             "harness": { "id": "codex", "name": "Codex" },
-            "hint": "Codex is not set up for monad. On the computer run: monad harness (it shows what is missing)"
+            "hint": "Codex is not set up for monad. On the computer run: monad harness (it shows what is missing)",
+            "modes": ["interactive"],
+            "readsUnasked": false
           },
           {
             "id": "native:openai-compatible/qwen",
             "name": "qwen",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
-            "models": [{ "id": "qwen", "name": "qwen" }]
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -843,21 +933,27 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "codex-acp",
             "name": "Codex",
             "state": "not_installed",
             "harness": { "id": "codex", "name": "Codex" },
-            "hint": "monad does not start Codex the way this computer is set up. For the reason run there: monad harness"
+            "hint": "monad does not start Codex the way this computer is set up. For the reason run there: monad harness",
+            "modes": ["interactive"],
+            "readsUnasked": false
           },
           {
             "id": "native:openai-compatible/qwen",
             "name": "qwen",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
-            "models": [{ "id": "qwen", "name": "qwen" }]
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -876,7 +972,9 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "codex-acp",
@@ -884,14 +982,18 @@
             "state": "unreachable",
             "harness": { "id": "codex", "name": "Codex" },
             "hint": "Codex does not start. For the reason run on the computer: monad harness",
-            "version": "0.179.0"
+            "version": "0.179.0",
+            "modes": ["interactive"],
+            "readsUnasked": false
           },
           {
             "id": "native:openai-compatible/qwen",
             "name": "qwen",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
-            "models": [{ "id": "qwen", "name": "qwen" }]
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -910,21 +1012,27 @@
             "name": "Claude",
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "codex-acp",
             "name": "Codex",
             "state": "unknown",
             "harness": { "id": "codex", "name": "Codex" },
-            "hint": "monad does not know yet how Codex stands. Open the list again in a moment."
+            "hint": "monad does not know yet how Codex stands. Open the list again in a moment.",
+            "modes": ["interactive"],
+            "readsUnasked": false
           },
           {
             "id": "native:openai-compatible/qwen",
             "name": "qwen",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
-            "models": [{ "id": "qwen", "name": "qwen" }]
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -953,7 +1061,9 @@
               "id": "claude-code",
               "name": "Claude Code"
             },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "codex-acp",
@@ -988,7 +1098,9 @@
                   "xhigh"
                 ]
               }
-            ]
+            ],
+            "modes": ["interactive"],
+            "readsUnasked": false
           },
           {
             "id": "opencode-acp",
@@ -1039,7 +1151,9 @@
                 "description": "GitHub gets this whole chat and passes it on to whoever runs the model. It counts toward your Copilot plan.",
                 "efforts": []
               }
-            ]
+            ],
+            "modes": ["interactive"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -1054,7 +1168,9 @@
                 "id": "qwen",
                 "name": "qwen"
               }
-            ]
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -1083,7 +1199,9 @@
               "id": "claude-code",
               "name": "Claude Code"
             },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "opencode-acp",
@@ -1094,7 +1212,9 @@
               "name": "opencode"
             },
             "hint": "opencode is not signed in. On the computer run: monad harness login opencode (it shows with whom you can)",
-            "version": "2.6.7"
+            "version": "2.6.7",
+            "modes": ["interactive"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -1109,7 +1229,9 @@
                 "id": "qwen",
                 "name": "qwen"
               }
-            ]
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -1138,7 +1260,9 @@
               "id": "claude-code",
               "name": "Claude Code"
             },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "opencode-acp",
@@ -1148,7 +1272,9 @@
               "id": "opencode",
               "name": "opencode"
             },
-            "hint": "opencode is not set up for monad. On the computer run: monad harness (it shows what is missing)"
+            "hint": "opencode is not set up for monad. On the computer run: monad harness (it shows what is missing)",
+            "modes": ["interactive"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -1163,7 +1289,9 @@
                 "id": "qwen",
                 "name": "qwen"
               }
-            ]
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -1192,7 +1320,9 @@
               "id": "claude-code",
               "name": "Claude Code"
             },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "opencode-acp",
@@ -1202,7 +1332,9 @@
               "id": "opencode",
               "name": "opencode"
             },
-            "hint": "monad does not start opencode the way this computer is set up. For the reason run there: monad harness"
+            "hint": "monad does not start opencode the way this computer is set up. For the reason run there: monad harness",
+            "modes": ["interactive"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -1217,7 +1349,9 @@
                 "id": "qwen",
                 "name": "qwen"
               }
-            ]
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -1246,7 +1380,9 @@
               "id": "claude-code",
               "name": "Claude Code"
             },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "opencode-acp",
@@ -1257,7 +1393,9 @@
               "name": "opencode"
             },
             "hint": "opencode does not start. For the reason run on the computer: monad harness",
-            "version": "2.6.7"
+            "version": "2.6.7",
+            "modes": ["interactive"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -1272,7 +1410,9 @@
                 "id": "qwen",
                 "name": "qwen"
               }
-            ]
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -1301,7 +1441,9 @@
               "id": "claude-code",
               "name": "Claude Code"
             },
-            "version": "2.1.341"
+            "version": "2.1.341",
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           },
           {
             "id": "opencode-acp",
@@ -1311,7 +1453,9 @@
               "id": "opencode",
               "name": "opencode"
             },
-            "hint": "monad does not know yet how opencode stands. Open the list again in a moment."
+            "hint": "monad does not know yet how opencode stands. Open the list again in a moment.",
+            "modes": ["interactive"],
+            "readsUnasked": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -1326,7 +1470,9 @@
                 "id": "qwen",
                 "name": "qwen"
               }
-            ]
+            ],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -1353,7 +1499,9 @@
               "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "7c353269a6fdfb25"
             },
-            "models": [{ "id": "unnamed", "name": "unnamed" }]
+            "models": [{ "id": "unnamed", "name": "unnamed" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ],
         "permissions": [
@@ -1393,7 +1541,9 @@
               "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "7c353269a6fdfb25"
             },
-            "models": [{ "id": "unnamed", "name": "unnamed" }]
+            "models": [{ "id": "unnamed", "name": "unnamed" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ],
         "permissions": [

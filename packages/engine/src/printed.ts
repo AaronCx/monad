@@ -40,6 +40,15 @@ export function pieceOf(event: Logged): string | undefined {
   return typeof data === "string" && sessionUpdateOf(event)?.status === undefined ? data : undefined;
 }
 
+/**
+ * Whether an event says only that a call still runs, which is no activity of its session: a piece, or how long the call has run, which
+ * Claude Code's adapter says every 30 seconds.
+ */
+export function stillRuns(event: Logged): boolean {
+  const { claudeCode } = (metaOf(event) ?? {}) as { claudeCode?: { toolResponse?: { elapsedTimeSeconds?: unknown } | null } | null };
+  return pieceOf(event) !== undefined || (typeof claudeCode?.toolResponse?.elapsedTimeSeconds === "number" && sessionUpdateOf(event)?.status === undefined);
+}
+
 const isText = (value: unknown): boolean => value === undefined || typeof value === "string";
 
 /** An event as it is to be read: `pieces` gives the last ones of a command, oldest first. */

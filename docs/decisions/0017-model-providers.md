@@ -310,6 +310,8 @@ A model whose server says that it has no tools can be chosen since 2026-12-24, a
 - A call that it makes up all the same is refused and ends the turn.
 - **Where a session has to work on files (fix and review) it is refused** before anything goes out: `ollama has this model only to talk with: it cannot read files or run
   commands, and this session has to. Choose a model that can use tools.` Where the server's list says it already, no model is loaded for that.
+  A phone cannot start a fix with one that is known to only talk: its entry has no `fix` in `modes` (record 0016), and the start is refused with `mode_refused` and
+  `This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools.` before a copy is made.
 - `monad exec` takes one, since it can also be asked something, and says on stderr: `monad exec: this model only talks. It cannot read files or run commands.` Its status is that of any answer.
 
 *Who says it:* Ollama and LM Studio in their lists. llama.cpp by the chat template of the model: tools for one without them are left out

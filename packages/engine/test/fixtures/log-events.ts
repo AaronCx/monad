@@ -1,7 +1,15 @@
+import type { ErrorPayload } from "@aaroncx/protocol";
+
 /**
  * Payloads of a session's log as monadd stores them (packages/protocol/src/events.ts), for tests of what is
  * read from a log: the phone's list, pages and streams.
  */
+
+/** What an `error` event tells a person, and before it whether it says of itself that nothing failed. */
+export const toldBy = (payload: unknown): string => {
+  const { message, notice } = payload as ErrorPayload;
+  return notice ? `notice: ${message}` : message;
+};
 
 export const prompt = (sessionId: string, text: string) => ({
   sessionId,

@@ -368,7 +368,7 @@ process is ended. It is no Stop of a person's, so what waits behind it goes out,
 it looks at each question, and here none comes. So a setting with another address, the right of the phone that sent the message, or an "ask
 again" at another monadd stops the answer within a second, also in the middle of a command. What the computer takes from the phone that
 chose `auto`, and a folder that leaves its list, count at once as ever. One look takes about a millisecond. What ends the session's `auto` is in the tables below. Where only the phone that sent this message may
-not any more, while the one that chose `auto` still may, the answer is stopped and the session stays as that one chose. The log says so, as an `error`:
+not any more, while the one that chose `auto` still may, the answer is stopped and the session stays as that one chose. The log says so, as an `error` with `notice` (record 0014):
 `The phone that sent this message may not have Claude decide by itself any more. What Claude was doing was stopped. Commands that it has started can go on.`
 
 | `reason` | When | The sentence in the log |

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { NativeProviderSchema } from "./backend.ts";
 import { HeldForSchema } from "./events.ts";
-import { PermissionsRefusalSchema, PermissionsSchema, SessionIdSchema } from "./session.ts";
+import { PermissionsRefusalSchema, PermissionsSchema, SessionIdSchema, SessionModeSchema } from "./session.ts";
 
 /**
  * What a paired phone writes (decision record 0014, milestone 3b): the folders it may start in, a new
@@ -341,6 +341,19 @@ export const MachineBackendSchema = z.strictObject({
   provider: ModelProviderSchema.optional(),
   /** Absent where they are not known without starting one, and where no model can run. */
   models: z.array(ModelChoiceSchema).optional(),
+  /**
+   * The modes that POST /app/v1/sessions takes with it, whatever its state is. Any other is refused with mode_refused, and so is "fix"
+   * anywhere but in a copy of a registered folder. A model that only talks has no "fix", and says so only once its server was asked.
+   * Absent is not known, as with `readsUnasked`: an older monadd sends neither, and an entry that no session can name has none.
+   */
+  modes: z.array(SessionModeSchema).optional(),
+  /**
+   * Whether its model reads files in the session's folder without a question where everything asks, in each place where a phone can
+   * start: a registered folder, a copy of it, a picked one, a chat. True where it does so in most cases and can still ask in some.
+   * False means that each read asks first, or that it has nothing to read with. It says nothing of files outside the folder, nor of
+   * what the agent's program reads for itself: Codex reads the skills of the folder (decision record 0019).
+   */
+  readsUnasked: z.boolean().optional(),
   /** modes-v1: who can say yes in a session with it. Absent from an older monadd, where every session asks. */
   permissions: z.array(PermissionsOfferSchema).optional(),
 });

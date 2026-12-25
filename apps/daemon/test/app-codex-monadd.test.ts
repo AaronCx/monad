@@ -72,7 +72,7 @@ const left = () => readdirSync(on.temporary).filter((name) => name.startsWith("m
 test("the list has Codex with its models and their efforts, which cost no question to a model, and a request looks at nothing", async () => {
   await waitFor(async () => (await entry())?.state === "ready", "the first look");
   const { models, permissions: _, ...rest } = (await entry()) ?? {};
-  expect(rest).toEqual({ id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, state: "ready", version: "0.179.0" });
+  expect(rest).toEqual({ id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, state: "ready", version: "0.179.0", modes: ["interactive"], readsUnasked: false });
   expect(models?.length).toBeGreaterThan(3);
   expect(models?.every(({ id, name, efforts }) => /^gpt-\d/.test(id) && name !== "" && (efforts?.length ?? 0) > 1)).toBe(true);
   const others = bench.model.others.length;

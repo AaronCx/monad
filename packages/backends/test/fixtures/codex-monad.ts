@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { type BackendFactory, type OpenQuestion, questionCard, SessionManager, SessionStore } from "@aaroncx/engine";
-import type { QuestionCard, SessionRecord } from "@aaroncx/protocol";
+import type { ErrorPayload, QuestionCard, SessionRecord } from "@aaroncx/protocol";
 import { type CodexBackendOptions, createBackendFactory, createCodexBackend } from "../../src/index.ts";
 import { type CodexBench, THIS_KIND, within } from "./codex.ts";
 
@@ -19,11 +19,11 @@ export interface CodexMonad {
   send(id: string, text: string): string;
   /** The question that waits, once one does. */
   question(id: string): Promise<{ key: string; card: QuestionCard; params: RequestPermissionRequest; isCurrent: () => boolean }>;
-  /** Waits for a question and answers it. */
-  answer(id: string, kind: "allow_once" | "reject_once"): Promise<QuestionCard>;
+  /** Waits for a question and answers it. `words`: what a phone sends along with a no. */
+  answer(id: string, kind: "allow_once" | "reject_once", words?: string): Promise<QuestionCard>;
   /** Waits until no turn runs. */
   idle(id: string): Promise<void>;
-  /** What the log has of these kinds, each as its kind and what a person reads of it. */
+  /** The messages, the ends of the turns and the errors in the log, each as its kind and what a person reads of it. An error that says of itself that nothing failed is a `notice`. */
   told(id: string): string[];
   /** The updates of the log. */
   updates(id: string): Array<Record<string, any>>;
@@ -76,17 +76,20 @@ export function monadWith(
       return promptId;
     },
     question,
-    async answer(id, kind) {
+    async answer(id, kind, words) {
       const { key, card } = await question(id);
       const choice = card.choices.find((each) => each.kind === kind);
       manager.answerQuestion(key, choice?.id ?? "", { kind: "device", deviceId: "phone", name: "Phone" });
+      if (words !== undefined) {
+        manager.submit(id, { promptId: `words of ${key}`, text: words, deviceId: "phone", signed: true, withDenial: true });
+      }
       return card;
     },
     idle: (id) => until("the end of the turn", () => !manager.inTurn(id)),
     told: (id) =>
       store.replayKinds(id, ["prompt", "turn_ended", "error"]).map(({ kind, payload }) => {
-        const { prompt, stopReason, message } = payload as { prompt?: Array<{ text: string }>; stopReason?: string; message?: string };
-        return `${kind}: ${prompt?.[0]?.text ?? stopReason ?? message}`;
+        const { prompt, stopReason, message, notice } = payload as { prompt?: Array<{ text: string }>; stopReason?: string } & Partial<ErrorPayload>;
+        return `${notice ? "notice" : kind}: ${prompt?.[0]?.text ?? stopReason ?? message}`;
       }),
     updates: (id) => store.replayKinds(id, ["update"]).map(({ payload }) => (payload as { update: Record<string, any> }).update),
     async stop() {

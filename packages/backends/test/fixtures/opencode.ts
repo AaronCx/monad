@@ -26,7 +26,7 @@ export interface OpencodeTurn {
   asked: QuestionCard[];
   /** How the answer ended, or the sentence of its error. */
   ended: string;
-  /** What monad told the person meanwhile. */
+  /** What monad told the person meanwhile. Where nothing failed it begins with `notice: `. */
   told: string[];
   /** What the last call of a tool gave the model back. */
   output: string;
@@ -229,7 +229,7 @@ export class OpencodeChat {
     return {
       asked,
       ended: (said.findLast((each) => each.startsWith("turn_ended: ")) ?? said.at(-1) ?? "").replace(/^\w+: /, ""),
-      told: said.filter((each) => each.startsWith("error: ")).map((each) => each.slice("error: ".length)),
+      told: said.filter((each) => /^(error|notice): /.test(each)).map((each) => each.replace(/^error: /, "")),
       output: typeof output === "string" ? output : JSON.stringify(output ?? ""),
       requests: made,
     };

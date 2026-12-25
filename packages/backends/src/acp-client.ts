@@ -27,7 +27,7 @@ import {
   SessionOptionError,
   type SetSessionModeOptions,
 } from "@aaroncx/engine";
-import { COMMANDS_META_KEY, type SessionId, type SessionMode, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
+import { COMMANDS_META_KEY, NO_ENDS_ANSWER_META_KEY, PARTS_META_KEY, type SessionId, type SessionMode, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
 import type { AcpHarness, VendorDecides } from "./harness.ts";
 import { signalTree } from "./process-tree.ts";
 
@@ -110,9 +110,13 @@ function withSent(message: AnyMessage): AnyMessage {
   return { ...message, params: { ...params, _meta: { ...(isRecord(_meta) ? _meta : {}), [SENT_META_KEY]: params } } } as AnyMessage;
 }
 
+/** What only monad itself says beside a question. */
+const OWN_META_KEYS = [SENT_META_KEY, UNREAD_META_KEY, COMMANDS_META_KEY, NO_ENDS_ANSWER_META_KEY, PARTS_META_KEY];
+
 /** The request as the vendor sent it, and beside it what of it was left out (UNREAD_META_KEY), if anything was. */
 function withUnread(params: RequestPermissionRequest): RequestPermissionRequest {
-  const { [SENT_META_KEY]: sent, [UNREAD_META_KEY]: _theirs, [COMMANDS_META_KEY]: _nor, ..._meta } = params._meta ?? {};
+  const sent = params._meta?.[SENT_META_KEY];
+  const _meta = Object.fromEntries(Object.entries(params._meta ?? {}).filter(([key]) => !OWN_META_KEYS.includes(key)));
   const unread = isRecord(sent) ? unreadOf(sent, params) : [];
   return { ...params, _meta: unread.length === 0 ? _meta : { ..._meta, [UNREAD_META_KEY]: unread.join(", ") } };
 }

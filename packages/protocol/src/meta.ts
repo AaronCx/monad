@@ -96,6 +96,19 @@ export const WORKTREE_META_KEY = "monad.sh/worktree";
 export const COMMANDS_META_KEY = "monad.sh/commands";
 
 /**
+ * _meta key of a permission request's params: true where a no to it ends the agent's whole answer, as monad knows of this agent. Of
+ * Codex a no to a change of files does, of opencode every no. Absent everywhere else, which is "not known" and never "it goes on".
+ */
+export const NO_ENDS_ANSWER_META_KEY = "monad.sh/noEndsAnswer";
+
+/**
+ * _meta key of a permission request's params: the paths of the diffs in the call's content that show one place of a file, with some
+ * lines around it, and not all of the file. monad says so where it made the diff itself or looked at the file, or where the agent's
+ * diffs always have this form. Of a file that is not named here nothing is said.
+ */
+export const PARTS_META_KEY = "monad.sh/parts";
+
+/**
  * _meta key of a tool call's update in the log, where that ends the call (`completed`, `failed`): who decided whether it runs,
  * when nobody asked monad about it in an answer in which the vendor decides by itself (decision record 0018). "claude" is Claude
  * Code: its judge, its own rules, or what the person's settings of it allow or deny, which it does not say apart. Absent on every

@@ -621,6 +621,7 @@ test("a stop while the agent still starts holds too: the first message waits for
         message: "This session was stopped before its first message was sent. So that waits: send a message, and both are sent. Or take it back.",
         heldFor: "message",
         promptId: "first",
+        notice: true,
       },
     ]);
     // Its repeat finds it there, and sends nothing either.
