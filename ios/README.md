@@ -157,6 +157,10 @@ computer says something else since your tap, the button is **Next** and opens th
 reads the sentence once more before it asks for your finger. When you come back to that agent, your model is
 marked again, as long as the computer still says the same of it.
 
+Your plan can lack a model of that list, as with GitHub Copilot, and only a start finds that out. The sheet then
+says why in the computer's words, with some of the models that your plan has. The list is without that model from
+then on, and the reason stays until you choose another one.
+
 **In a conversation** the model stands below the message field, with the effort if it is not **Default**. It is
 what the next message runs on. Tap it to choose another one. The harness is the title of that sheet and stays as
 it is for the whole session. A choice counts from the next message on, also while a turn runs. The sheet stays
@@ -173,9 +177,16 @@ cannot be pulled away, and it is there again after you folded the phone. The con
 was agreed to. Where the model is paid by use, **, paid** stands behind its name below the message field. A chat
 on any other agent has only the models of that, and the sheet says so where another one can be chosen.
 
+A chat on an agent such as opencode stays with the one that gets it: another one would get all of it, so the
+computer refuses the models of any other. The sheet shows the marked model under who gets the chat, with its
+efforts. More than eight models are on a page there too, with the search. A tap on that page goes back to the
+sheet, where you see what came of it. The page cannot be pulled away, and it is there again, with what you typed,
+after you folded the phone. When the list lacks the model of the chat, nothing is said of its efforts.
+
 On an older computer and while the computer is away, the model is only text. Each change is a row in the
 conversation with who made it, also when that was on another device. The harness and the provider are also in the
-sheet that the session ring at the top right opens.
+sheet that the session ring at the top right opens, and under **Model** who gets the chat, where the model
+decides that.
 
 ## The folder of a session
 
@@ -229,16 +240,16 @@ write yet. The computer takes a message there only when it was signed for just t
 sign it. It says so where you write, asks for no fingerprint and sends nothing. To write there, have the
 session ask again. On the computer: `monad permissions ask <session>`.
 
-When the model or the effort of a message was not accepted, the agent did not get that message. It
-waits on the computer again as the first one, and the queue is on hold. The conversation has a row
-that says so, and where you write it says what is needed: another choice, and where messages are
-signed a message after it. **Waiting messages** says the same. **Choose** beside these words, and at the
-message itself, opens the models and efforts. When the queue is still on hold after the choice, for
-example because the computer started again, a message is needed there too. A computer with `details-v1`
-says itself what a queue on hold waits for. From an older one the phone goes by the refusal, and where it
-does not know what helps it says only that messages wait. A message from this phone is **Queued** again.
-It can be taken back, and the phone does not send it a second time by itself. If its text was in the
-field already, the phone asks the computer for it, with the limits below.
+When the model or the effort of a message was not accepted, the agent did not get that message. It waits on
+the computer again as the first one, and the queue is on hold. The conversation has a row that says so, on
+monad's own loop and on an agent such as opencode with the computer's reason. Where you write it says what is
+needed: another choice, and where messages are signed a message after it. **Waiting messages** says the same.
+**Choose** beside these words, and at the message itself, opens the models and efforts. When the queue is
+still on hold after the choice, for example because the computer started again, a message is needed there too.
+A computer with `details-v1` says itself what a queue on hold waits for. From an older one the phone goes by
+the refusal, and where it does not know what helps it says only that messages wait. A message from this phone
+is **Queued** again. It can be taken back, and the phone does not send it a second time by itself. If its text
+was in the field already, the phone asks the computer for it, with the limits below.
 
 The agent can miss a message for another reason too: the computer started again first, or somebody
 stopped the turn. The computer's log says so. From a computer with `details-v1` it also says what becomes
@@ -362,6 +373,9 @@ part can go on before it, and a last line without a line break can go on behind 
 a place, or leaves it, is drawn as another one. The numbers count from the start of the part. The card also
 says how many lines are not shown, what can happen to the last line break, and when the old text is not known.
 When it is not known for a part of a file, the change can only be denied.
+
+**After a no** the agent goes on, or its answer ends, as with Codex and opencode. The conversation then has what
+the computer says of that, as a quiet row: nothing failed.
 
 Until this has been tried on a real iPhone, answer permission questions at the computer.
 
