@@ -97,7 +97,6 @@ struct NewSessionScreen: View {
         .navigationDestination(isPresented: .constant(new.page != nil)) { page }
         .task { await new.load() }
         // Whoever comes back to the app can have repaired something at the computer meanwhile.
-        .task(id: phase == .active) { if phase == .active { await new.watch() } }
         .onChange(of: phase == .active) { if phase == .active { Task { await new.load() } } }
     }
 

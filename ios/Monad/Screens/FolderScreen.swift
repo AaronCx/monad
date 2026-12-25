@@ -7,6 +7,7 @@ import SwiftUI
 struct NewSessionSheet: View {
     @State var new: NewSessionModel
     var open: (String) -> Void
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         NavigationStack(path: $new.trail) {
@@ -17,6 +18,8 @@ struct NewSessionSheet: View {
         }
         // Also on the pages: a swipe would take with it what was written.
         .interactiveDismissDisabled(!new.text.isEmpty)
+        // For the pages too: what they show comes and goes at the computer.
+        .task(id: phase == .active) { if phase == .active { await new.watch() } }
     }
 }
 

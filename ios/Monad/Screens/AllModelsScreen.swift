@@ -19,7 +19,10 @@ struct AllModelsScreen: View {
                     isHeard = isInside
                     touched()
                 }
-            ) {}
+            ) {
+                // The computer has none of them any more. The sheet below this page announces it.
+                if new.modelGroups.isEmpty, let notice = new.modelNotice { ProblemLine(text: notice) }
+            }
             .gesture(FingerDown(act: touched))
             .frame(maxWidth: Look.readingWidth, alignment: .leading).padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
