@@ -161,8 +161,9 @@ import Testing
         await room.host.allow(.auto, on: talk.deviceId)
         await room.host.withhold("session")
         await room.host.choose(.auto, in: room.session, by: room.pocket)
-        try await eventually("the row") { room.word == .auto }
-        #expect(talk.summary?.permissions == nil && talk.isSigned && talk.permissions == "Claude decides" && talk.canSend)
+        // What this phone may is read after it.
+        try await eventually("the row, and that this phone may write there") { room.word == .auto && talk.canSend }
+        #expect(talk.summary?.permissions == nil && talk.isSigned && talk.permissions == "Claude decides")
         #expect(talk.whySigned == "Claude decides by itself here, so each message needs your fingerprint.")
         await room.host.withhold()
         await room.machine.refresh()
