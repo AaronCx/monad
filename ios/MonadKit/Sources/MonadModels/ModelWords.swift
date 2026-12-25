@@ -104,6 +104,11 @@ public enum ModelWords {
 
     /// Leads to a list for which the sheet has no room.
     public static func all(_ models: Int) -> String { "All \(models) models" }
+    /// In the field above that list.
+    public static let search = "Search models"
+    static let noHit = "No model with these words."
+    /// Those that a search finds.
+    static func models(_ count: Int) -> String { count == 1 ? "1 model" : "\(count) models" }
     public static let next = "Next"
     public static let start = "Start"
     /// The sentence can read as before: perhaps only the address is another one.

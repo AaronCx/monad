@@ -124,7 +124,9 @@ words for why. A tap on that chooses nothing and looks again.
 
 When a harness has more than eight models, the sheet of a new session shows the chosen one and, as an example,
 **All 30 models**. That opens the whole list on a page of its own, and a tap on a model there goes back to the
-sheet with it.
+sheet with it. **Search models** above the list leaves those that have each of your words in the name or the id,
+in any order: `opus copilot` finds Claude Opus 5.6 (GitHub Copilot). It does not look at the titles, and it chooses
+nothing by itself. What you typed stays until you take a model, or go to another harness or computer.
 
 **Who gets the chat** is said before a start, in the computer's words. For a server on the computer itself they
 stand under the chosen model. When the provider is paid by use or runs elsewhere, and on a `monadd` without
