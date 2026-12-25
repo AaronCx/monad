@@ -30,6 +30,12 @@ public enum ModelWords {
 
     // MARK: Who gets a chat
 
+    /// At the models, where none is marked.
+    public static let chooseAModel = "Choose a model. It decides who gets this chat."
+    /// Above the button that starts, where else stands who gets the chat.
+    static let noModelYet = "No model is chosen yet."
+    /// Of a model that says it itself, in the computer's words.
+    static func whoGetsIt(_ model: ModelItem, _ machine: String) -> String { model.note.map(Exact.shown) ?? "\(machine) does not say who gets this chat." }
     /// Above the models of a provider. `isAlone`: no other one is on the computer itself.
     static func title(_ provider: MachineInfo.Provider, on machine: String, isAlone: Bool) -> String {
         guard provider.here, isAlone else { return Exact.shown(provider.inWords(on: machine)) }

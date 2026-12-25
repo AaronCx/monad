@@ -12,6 +12,9 @@ struct NewSessionScreen: View {
     @State private var height: CGFloat = 0
     @State private var isScrolling = false
     @State private var position = ScrollPosition(idType: String.self)
+    /// Which line on who gets the chat was measured above the button, and what of it was on screen.
+    @State private var measured: (line: String, seen: Seen) = ("", Seen())
+    @State private var settling: Task<Void, Never>?
     private static let folders = "folders"
     /// VoiceOver is on this harness, or somewhere in the models and efforts.
     @AccessibilityFocusState private var heardHarness: String?
@@ -81,12 +84,14 @@ struct NewSessionScreen: View {
         .disabled(new.isBusy)
         .background { Look.page.ignoresSafeArea() }
         .bottomBar { foot }
+        .measuresVisibleArea()
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onChange(of: new.placeNotice, initial: true) { announce(new.placeNotice) }
         // What is left of a refusal once another model is chosen was heard with it.
         .onChange(of: new.problem) { before, now in if let now, before?.hasSuffix(now) != true { announce(new.problem) } }
         .onChange(of: new.modelNotice) { announce(new.isNoticeKnown ? nil : new.modelNotice) }
         .onChange(of: new.effortNotice) { announce(new.effortNotice) }
+        .onChange(of: new.modelLine) { if let notice = new.changeNotice, let line = new.modelLine { announce("\(notice) \(line)") } }
         .onChange(of: new.keyNotice) { announce(new.keyNotice) }
         .onChange(of: new.machine?.absence) { announce(new.machine?.absence) }
         .navigationTitle("New session")
@@ -142,7 +147,7 @@ struct NewSessionScreen: View {
         Button {
             touched()
             new.choose(harness: harness.id)
-            if harness.state == .off { announce(reasons(harness).joined(separator: " ")) }
+            if harness.state == .off { announce(reasons(harness).joined(separator: " ")) } else if new.isModelMissing { announce(ModelWords.chooseAModel) }
         } label: {
             Chip(text: Exact.shown(harness.name), isOn: harness.id == new.harness, isOff: harness.state == .off)
         }
@@ -169,7 +174,9 @@ struct NewSessionScreen: View {
                 touched()
             }
         ) {
-            if let words = new.whoGetsIt {
+            if new.isModelMissing {
+                QuietLine(text: ModelWords.chooseAModel)
+            } else if let words = new.whoGetsIt {
                 QuietLine(text: words)
             } else if let name = new.runsOn {
                 Text(verbatim: "\(computer) · \(name)").font(.fact).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
@@ -205,9 +212,13 @@ struct NewSessionScreen: View {
             // The place comes last: what is new above it moves neither that nor "Start", and both have to be on screen at the tap.
             VStack(spacing: Look.Gap.small) {
                 notices
+                if let line = new.modelLine { LineToRead(text: line, isQuiet: new.isModelMissing) }
                 PlaceLine(new: new) { withAnimation { position.scrollTo(id: Self.folders, anchor: .top) } }
             }
             .scrolls(above: max(60, height * 0.5), isEndFirst: true)
+            .saysWhatIsSeen { [line = new.modelLine] in look($0, at: line) }
+            // Another one is measured too where it has the same place.
+            .id(new.modelLine)
             Button {
                 // The keyboard would cover the page.
                 isWriting = false
@@ -234,6 +245,21 @@ struct NewSessionScreen: View {
         if let problem = new.problem { ProblemLine(text: problem) }
         whyNot
         if let notice = new.effortNotice { QuietLine(text: notice) }
+        // Right above what it is about.
+        if let notice = new.changeNotice { ProblemLine(text: notice) }
+    }
+
+    private func look(_ sight: Sight, at line: String?) {
+        guard let line else { return }
+        if measured.line != line { measured = (line, Seen()) }
+        measured.seen.look(sight, inline: true, fade: 0)
+        settling?.cancel()
+        if measured.seen.reading.isComplete { return new.saw(measured.seen.reading, ofLine: line) }
+        // While the keyboard comes or goes, its room and the line are measured one after the other. A tap on "Start" would open the page then.
+        settling = Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            if !Task.isCancelled { new.saw(measured.seen.reading, ofLine: line) }
+        }
     }
 
     /// Why nothing can be started now.
@@ -271,5 +297,20 @@ struct NewSessionScreen: View {
             .padding(Look.Gap.large).contentShape(.rect)
         }
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// Who gets the chat, right above the place. It has to be on screen before anybody is asked for a finger.
+private struct LineToRead: View {
+    var text: String
+    /// No model is chosen, so it says nobody.
+    var isQuiet: Bool
+    @Environment(\.fadesAbove) private var fadesAbove
+
+    var body: some View {
+        Text(verbatim: text).font(.footnote).foregroundStyle(isQuiet ? Look.quiet : Look.ink).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Look.Gap.hair).frame(maxWidth: .infinity, alignment: .leading)
+            // What is pale at the edge was not seen.
+            .background { Color.clear.isToBeRead().padding(.top, fadesAbove ? -Look.fade : 0) }
     }
 }
