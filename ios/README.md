@@ -347,6 +347,10 @@ numbers, and a row without one goes on from above. **Allow once** and **Deny** a
 calls them. Where its own name says more, like "No, and tell Codex what to do differently", the card has that
 too. The name of the no is right above the buttons, because a no needs nothing read.
 
+**The same once more.** After a yes Codex can ask about the same command again, when it failed in the sandbox. Only
+the reason on that card is another one, so above it the card says that this is a new question, for which your
+earlier yes does not count. It says so of whatever else is asked once more right after your yes to it here.
+
 **Signs.** Only the reason is prose, with its hidden characters written out and signs like the closing quote
 made plain. In all the rest of what a yes is about every blank is a small dot and every tab an arrow: `~/
 build` is two folders, `~/build` is one. What shows nothing or can be taken for something else is written out,

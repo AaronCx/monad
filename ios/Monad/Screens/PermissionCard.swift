@@ -98,6 +98,11 @@ struct PermissionCard: View {
         VStack(alignment: .leading, spacing: Look.Gap.medium) {
             if let card = item.card {
                 head(card.heading)
+                // Outside the box: all else that tells it from the first one is the reason in there.
+                if item.isAgain {
+                    Text("This is a new question. Your earlier yes does not count for it.").font(.footnote).foregroundStyle(Look.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 subject(card)
                 let why = card.whyNotWhole(in: letters)
                 if let why { notWhole(why, card.missing) }
