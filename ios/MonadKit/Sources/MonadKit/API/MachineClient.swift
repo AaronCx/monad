@@ -376,6 +376,12 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let _: Empty = try await plain("POST", ["sessions", session, "close"], Empty(), ifItRan: .again)
     }
 
+    /// Has a session ask that does not. Any phone may, without a signature, and as often as it takes. `state` can still say that an answer runs which
+    /// this stopped: only `permissions` says that it worked.
+    public func askAgain(in session: String) async throws(MachineFailure) -> SessionSummary {
+        try await plain("POST", ["sessions", session, "ask-again"], Empty(), ifItRan: .again)
+    }
+
     /// Gives the queue as it is after it, when the others may have gone on already. Nil where the answer does not say it.
     @discardableResult
     public func withdraw(prompt id: String, from session: String) async throws(MachineFailure) -> WaitingQueue? {
