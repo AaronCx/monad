@@ -136,10 +136,12 @@ public final class NewSessionModel {
         var about: About?
         /// The computer refused the model or the effort. Else it can be that who gets the chat has to be read once more.
         var isRefusal = false
+        /// The list had the reason since. What is put right there would else bring this back.
+        var isInList = false
     }
     private var outcome: Outcome?
-    /// Why the last try did not start a session. Where `modelNotice` has the reason by now, only what else there is to say.
-    public var problem: String? { (outcome?.about == .choice && modelNotice != nil ? whatStays : outcome)?.words }
+    /// Why the last try did not start a session. Once `modelNotice` had the reason, only what else there is to say.
+    public var problem: String? { (outcome?.isInList == true || outcome?.about == .choice && modelNotice != nil ? whatStays : outcome)?.words }
     /// Whatever is chosen since, a session of an earlier try can be there.
     private var whatStays: Outcome? { unsure.isEmpty ? nil : Outcome(words: Self.earlier) }
     /// Another one is chosen, which nobody refused.
@@ -355,6 +357,7 @@ public final class NewSessionModel {
     public func watch() async {
         async let first: Void = chooseWhenItCan()
         async let news: Void = readFoldersAtNews()
+        async let list: Void = endRefusals()
         while !Task.isCancelled {
             let round = Task { await look() }
             self.round = round
@@ -362,11 +365,21 @@ public final class NewSessionModel {
         }
         await first
         await news
+        await list
     }
 
     /// The first answer with something in it can also come with everything else that is read of a computer.
     private func chooseWhenItCan() async {
         for await _ in Observations({ self.firstChoice }) { chooseFirst() }
+    }
+
+    /// What a refusal said of the choice goes for good with the notice of the list that has the reason. When that comes once more, it is news.
+    private func endRefusals() async {
+        for await _ in Observations({ (self.outcome?.isRefusal, self.modelNotice) }) {
+            let isInList = modelNotice != nil
+            guard let outcome, outcome.isRefusal, outcome.isInList != isInList else { continue }
+            if isInList { self.outcome?.isInList = true } else { self.outcome = whatStays }
+        }
     }
 
     /// Now and 2 s later: monadd answers with what it saw last, and looks only then. After that only while nobody can say that the chosen one

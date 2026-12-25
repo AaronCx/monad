@@ -505,6 +505,70 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// The person did what the refusal says. It must not come back once the list has nothing against it any more.
+    @Test(arguments: [
+        ("backend_unavailable", Entry.codexIsOff), ("model_unavailable", Entry.codex("ready", [Entry.model("other", "Other")])),
+        ("effort_unavailable", Entry.codex("ready", [Entry.model("opus", "Opus", ["low"])])),
+    ])
+    func whatWasPutRightIsNotSaidAgain(code: String, now: JSONValue) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Self.codex])
+        let sheet = try await Sheet(studio), new = sheet.new, machine = sheet.app.machines[0]
+        new.choose(harness: "codex")
+        new.effort = "high"
+        for isEarlier in [false, true] {
+            if isEarlier {
+                await studio.refuse("POST /sessions", 500, "internal", ran: true)
+                #expect(await new.start() == nil)
+                new.text = "Try that"
+            }
+            await studio.refuse("POST /sessions", 400, code)
+            #expect(await new.start() == nil)
+            let said = try #require(new.problem)
+            // The list of before says nothing against it, and that puts nothing right.
+            await machine.refresh()
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+            #expect(new.problem == said && new.modelNotice == nil)
+            let rest = isEarlier ? "An earlier try may have started a session. Check the list of sessions." : nil
+            await studio.set(backends: [Entry.claude(), now])
+            await machine.refresh()
+            #expect(new.problem == rest && new.modelNotice != nil)
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+            await studio.set(backends: [Entry.claude(), Self.codex])
+            await machine.refresh()
+            #expect(new.problem == rest && new.modelNotice == nil && new.canStart)
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+            #expect(new.problem == rest)
+            // When it goes wrong once more, that is news.
+            await studio.set(backends: [Entry.claude(), now])
+            await machine.refresh()
+            #expect(new.modelNotice != nil && !new.isNoticeKnown)
+            await studio.set(backends: [Entry.claude(), Self.codex])
+            await machine.refresh()
+        }
+        await sheet.close()
+    }
+
+    /// That who gets the chat has to be read once more is no refusal. It is so all the same after the list had something else to say.
+    @Test func whatHasToBeReadOnceMoreComesBack() async throws {
+        let studio = FakeMachine(name: "Studio")
+        func offer(isRunning: Bool) async { await studio.set(providers: [.init("studio", ["qwen"], address: "one", isHere: true, isRunning: isRunning)]) }
+        await offer(isRunning: true)
+        let sheet = try await Sheet(studio), new = sheet.new, machine = sheet.app.machines[0]
+        new.model = new.models.first { $0.backend == "native:studio/qwen" }
+        await studio.refuse("POST /sessions", 409, "agreement_needed")
+        #expect(await new.start() == nil)
+        let said = "The settings on Studio changed. Read this once more."
+        #expect(new.problem == said && new.modelNotice == nil)
+        for isRunning in [false, true] {
+            await offer(isRunning: isRunning)
+            await machine.refresh()
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+            #expect(new.problem == (isRunning ? said : nil) && (new.modelNotice == nil) == isRunning)
+        }
+        await sheet.close()
+    }
+
     /// Nothing is asked beside a start. What was to be read then is read after it.
     @Test func nothingIsReadWhileAStartIsUnderWay() async throws {
         let studio = FakeMachine(name: "Studio")
