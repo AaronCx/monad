@@ -94,8 +94,9 @@ answer, and what you typed and did not send stays on the phone. The search finds
 
 Check the conversation before retrying an uncertain send.
 The demo includes permission cards, changes, usage, plan limits and in-session model controls.
-The host has the routes for permission questions. In a test the app's code answered some of a real
-`monadd`, with a stand-in for the agent; no iPhone has yet. The routes for the others are still pending.
+The host has the routes for permission questions and for the model of a session. In a test the app's code
+answered some questions of a real `monadd`, with a stand-in for the agent; no iPhone has yet. The routes for
+changes, usage and plan limits are still pending.
 
 ## The model of a session
 
@@ -104,7 +105,8 @@ session names them where the computer has more than one, or one on which nothing
 grey, and a tap on it says why in the computer's words. The first that is not grey is chosen, with its first
 model that is not paid by use, else its first, and the effort **Default**, which is the vendor's own. What you
 chose stays. When the computer does not offer it any more, the sheet says so, and you choose another one before
-you can start. An effort that another model does not have is **Default** again, and the app says so. An older
+you can start. An effort that another model does not have is **Default** again, and the app says so where that
+model has efforts at all. An older
 `monadd` names no harness, and all of its models are in one list.
 
 The models of an Ollama that runs on the computer, and of each server without a key that its owner named, are
@@ -375,7 +377,8 @@ and with `-only 2` those pictures whose names begin with "2".
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
 the phone signs, seals and checks the same bytes as monadd, one of `packages/protocol/src/machine-examples.json`,
 whole answers about what a computer can run sessions on, one of `packages/protocol/src/folder-examples.json`, the
-same for the folders in which one can start, two conversations as claude-agent-acp 0.117.1 sent them, and the
+same for the folders in which one can start, one of `packages/protocol/src/modes-examples.json`, the same for
+sessions in which not everything asks, two conversations as claude-agent-acp 0.117.1 sent them, and the
 permission cards that monadd makes for each tool, with neutral names and paths.
 
 ## Security and design rules
@@ -409,8 +412,8 @@ permission cards that monadd makes for each tool, with neutral names and paths.
   `monadd` in test mode on the same device.
 - Mixed-session starts, previews, confirmations and stops need the approval key. A confirmation
   covers the digest of the preview the phone received. An unfamiliar preview field blocks sending.
-- Start requests, fix-mode messages and permission answers need it too. The permission
-  card UI offers one-time approval only after measuring the visible action and location.
+- Start requests, messages where they are signed, an agreement to a provider and permission answers need it
+  too. The permission card UI offers one-time approval only after measuring the visible action and location.
   An incomplete or unfamiliar card cannot be approved. A changed card must be read again.
   A compact strip opens the question on its own screen when space is tight.
 - What it does not know stays visible: unknown events, states and kinds are kept as they came. What it
