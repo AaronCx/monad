@@ -1,4 +1,3 @@
-import { hostname } from "node:os";
 import { dirname, resolve } from "node:path";
 import {
   type Answerer,
@@ -28,6 +27,7 @@ import {
   type Unasked,
 } from "@aaroncx/protocol";
 import { harnessList, type ListedHarness } from "../harnesses.ts";
+import { computerName } from "./computer-name.ts";
 import { DeviceConnections } from "./connections.ts";
 import { FailureLimiter } from "./limiter.ts";
 import { openLogStream } from "./log-stream.ts";
@@ -132,6 +132,8 @@ export class AppDoor {
   private lastAnswers = 0;
   private closed = false;
   private lastConfigError: string | undefined;
+  /** Asked for once: the next monadd has a name that was changed since. */
+  private computerName: string | undefined;
   private readonly stopObserving: () => void;
   private readonly log: (line: string) => void;
 
@@ -204,7 +206,12 @@ export class AppDoor {
 
   /** What a phone calls this computer. */
   machineName(): string {
-    return this.config()?.name ?? hostname();
+    const given = this.config()?.name;
+    if (given !== undefined) {
+      return given;
+    }
+    this.computerName ??= computerName();
+    return this.computerName;
   }
 
   /** app.json as it is now; undefined, and one log line per new problem, when it is missing or unreadable. */
