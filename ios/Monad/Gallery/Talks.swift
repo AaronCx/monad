@@ -162,9 +162,11 @@ enum TalkStep: String, CaseIterable {
             _ = try await MachineClient(studio.device(named: "Tablet", key: key), key: key, transport: studio)?.cancel(session)
             try await wait { if case .choiceAndMessage = talk.waitsFor { true } else { false } }
         case .message, .asking, .switching, .listed:
+            // They wait for that where not everything asks.
+            if [.asking, .listed].contains(self) { await studio.set(permissions: .skip, of: session) }
             await studio.setQueueSample(in: session, signatures: true, held: true, rows: [("first", "And on the large file?", false), ("second", "Then write it down.", false)])
             await studio.hold(queueOf: session, for: self == .message ? .message : self == .switching ? .switching : .asking)
-            try await wait { talk.heldNotice != nil && (self == .switching || talk.items.contains { talk.canTakeBack($0.id) }) }
+            try await wait { (talk.heldNotice != nil || talk.askingLine?.waiting != nil) && (self == .switching || talk.items.contains { talk.canTakeBack($0.id) }) }
         case .readOnly:
             talk.draft = "And on the large file?"
             await studio.set(isWritable: false, of: session)
