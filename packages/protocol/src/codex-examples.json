@@ -1,5 +1,5 @@
 {
-  "note": "How a phone starts a session with Codex (decision record 0020, \"On a phone\"), from a monadd that has it in the list of GET /app/v1/machine; machine-examples.json has that entry in each of its states. Nothing here needs a capability of its own: whether a computer offers Codex says the entry. monadd's test sends the requests in this order to a real monadd with the pinned Codex behind it, and compares each answer; the app's are to read them. The last two are of a Codex that is not ready: no session was made, and the same request can be sent again as it is, once that is mended. `offers` are the permissions of the entry. `cards` are the questions about what the model wanted (`item`), as the text in `card` of a question. `log` is the part of a session's log about `command`, without the updates that say nothing of it. The event with `_meta.terminal_output_delta` came while the command ran: its `data` goes behind what was there before. The end has all of it as `content`, also what came first, which Codex says only then, and takes the place of the pieces.",
+  "note": "How a phone starts a session with Codex (decision record 0020, \"On a phone\"), from a monadd that has it in the list of GET /app/v1/machine; machine-examples.json has that entry in each of its states. Nothing here needs a capability of its own: whether a computer offers Codex says the entry. monadd's test sends the requests in this order to a real monadd with the pinned Codex behind it, and compares each answer; the app's are to read them. The last two are of a Codex that is not ready: no session was made, and the same request can be sent again as it is, once that is mended. `offers` are the permissions of the entry. `cards` are the questions about what the model wanted (`item`), as the text in `card` of a question. `log` is the part of a session's log about `command`, without the updates that say nothing of it. The event with `_meta.terminal_output_delta` came while the command ran: its `data` goes behind what was there before. The end has all of it as `content`, also what came first, which Codex says only then, and takes the place of the pieces. `again` is a command that got a yes and failed in Codex's sandbox: a second question about the same call, whose card says so (`cards`), and one end. Codex never says what the first run printed. `no` is the end of an answer in which a person said no to a change of files, as `noEndsAnswer` on its card says: the log tells it with an error event that has `notice`, because nothing failed. In `noWithNote` a note came with that no. It goes out by itself, so nobody is told to write.",
   "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
   "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
   "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
@@ -546,6 +546,26 @@
       }
     },
     {
+      "name": "two places in a longer file, one of which only gets a line",
+      "item": ["patch", "*** Update File: long.txt", "@@", " two", "+two and a half", " three", "@@", "-eight", "+8"],
+      "card": {
+        "title": "Change long.txt",
+        "tool": "apply_patch",
+        "kind": "edit",
+        "folder": "/Users/somebody/app",
+        "changes": [
+          { "path": "/Users/somebody/app/long.txt", "old": "two\nthree\n", "new": "two\ntwo and a half\nthree\n", "part": true },
+          { "path": "/Users/somebody/app/long.txt", "old": "seven\neight\nnine\n", "new": "seven\n8\nnine\n", "part": true }
+        ],
+        "paths": ["/Users/somebody/app/long.txt"],
+        "choices": [
+          { "id": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+          { "id": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once" }
+        ],
+        "noEndsAnswer": true
+      }
+    },
+    {
       "name": "a file goes, and one gets another name",
       "item": ["patch", "*** Delete File: old.txt", "*** Update File: text.txt", "*** Move to: moved.txt", "@@", "-two", "+2"],
       "card": {
@@ -660,5 +680,281 @@
         }
       }
     }
-  ]
+  ],
+  "again": {
+    "command": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+    "cards": [
+      {
+        "title": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+        "tool": "exec_command",
+        "kind": "execute",
+        "command": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+        "folder": "/Users/somebody/app",
+        "reason": "With a yes Codex may also run this outside its sandbox, where it can do all that you can on this computer, the network included.",
+        "choices": [
+          { "id": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+          { "id": "decline", "name": "No, continue without running it", "kind": "reject_once" }
+        ]
+      },
+      {
+        "title": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+        "tool": "exec_command",
+        "kind": "execute",
+        "command": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+        "folder": "/Users/somebody/app",
+        "reason": "Codex ran this in its sandbox after your yes, and there it failed. With another yes it runs again, outside the sandbox, where it can do all that you can on this computer, the network included.",
+        "choices": [
+          { "id": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+          { "id": "decline", "name": "No, continue without running it", "kind": "reject_once" }
+        ]
+      }
+    ],
+    "log": [
+      {
+        "seq": 51,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:19.020Z",
+        "kind": "update",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "update": {
+            "toolCallId": "call_7_0",
+            "title": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+            "kind": "execute",
+            "status": "in_progress",
+            "content": [{ "terminalId": "call_7_0", "type": "terminal" }],
+            "rawInput": { "command": "/bin/zsh -lc 'echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done'", "cwd": "/Users/somebody/app" },
+            "_meta": { "terminal_info": { "cwd": "/Users/somebody/app", "terminal_id": "call_7_0" } },
+            "sessionUpdate": "tool_call"
+          }
+        }
+      },
+      {
+        "seq": 53,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:19.023Z",
+        "kind": "permission_requested",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "toolCall": {
+            "toolCallId": "call_7_0",
+            "kind": "execute",
+            "status": "pending",
+            "title": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+            "rawInput": {
+              "command": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+              "cwd": "/Users/somebody/app",
+              "description": "With a yes Codex may also run this outside its sandbox, where it can do all that you can on this computer, the network included."
+            },
+            "name": "exec_command"
+          },
+          "options": [
+            { "optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+            { "optionId": "decline", "name": "No, continue without running it", "kind": "reject_once" }
+          ],
+          "_meta": { "monad.sh/questionKey": "3d7583f4-3d7c-4bdc-be0a-8b795f80c6fe" }
+        }
+      },
+      {
+        "seq": 54,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:19.037Z",
+        "kind": "permission_resolved",
+        "payload": {
+          "outcome": { "outcome": "selected", "optionId": "allow_once" },
+          "by": "Pocket",
+          "requestSeq": 53,
+          "optionId": "allow_once",
+          "toolCallId": "call_7_0",
+          "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+        }
+      },
+      {
+        "seq": 57,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:19.095Z",
+        "kind": "permission_requested",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "toolCall": {
+            "toolCallId": "call_7_0",
+            "kind": "execute",
+            "status": "pending",
+            "title": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+            "rawInput": {
+              "command": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+              "cwd": "/Users/somebody/app",
+              "description": "Codex ran this in its sandbox after your yes, and there it failed. With another yes it runs again, outside the sandbox, where it can do all that you can on this computer, the network included."
+            },
+            "name": "exec_command"
+          },
+          "options": [
+            { "optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+            { "optionId": "decline", "name": "No, continue without running it", "kind": "reject_once" }
+          ],
+          "_meta": { "monad.sh/questionKey": "8c31a272-0f9c-41b5-848a-5ee7d5a5f3a4" }
+        }
+      },
+      {
+        "seq": 58,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:19.135Z",
+        "kind": "permission_resolved",
+        "payload": {
+          "outcome": { "outcome": "selected", "optionId": "allow_once" },
+          "by": "Pocket",
+          "requestSeq": 57,
+          "optionId": "allow_once",
+          "toolCallId": "call_7_0",
+          "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+        }
+      },
+      {
+        "seq": 60,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:20.151Z",
+        "kind": "update",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_7_0",
+            "_meta": { "terminal_output_delta": { "data": "trying\nmade\n", "terminal_id": "call_7_0" } }
+          }
+        }
+      },
+      {
+        "seq": 61,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.306Z",
+        "kind": "update",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "update": {
+            "title": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+            "toolCallId": "call_7_0",
+            "status": "completed",
+            "name": "exec_command",
+            "_meta": { "terminal_exit": { "exit_code": 0, "signal": null, "terminal_id": "call_7_0" } },
+            "sessionUpdate": "tool_call_update",
+            "content": [{ "type": "content", "content": { "type": "text", "text": "trying\nmade\ndone\n" } }]
+          }
+        }
+      }
+    ]
+  },
+  "no": {
+    "item": ["patch", "*** Add File: never.txt", "+never"],
+    "log": [
+      {
+        "seq": 63,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.324Z",
+        "kind": "update",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "update": {
+            "toolCallId": "call_8_0",
+            "title": "Editing files",
+            "kind": "edit",
+            "status": "in_progress",
+            "content": [{ "path": "/Users/somebody/app/never.txt", "oldText": null, "newText": "never\n", "_meta": { "kind": "add" }, "type": "diff" }],
+            "locations": [{ "path": "/Users/somebody/app/never.txt" }],
+            "sessionUpdate": "tool_call"
+          }
+        }
+      },
+      {
+        "seq": 65,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.327Z",
+        "kind": "permission_requested",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "toolCall": {
+            "toolCallId": "call_8_0",
+            "kind": "edit",
+            "status": "pending",
+            "title": "Add never.txt",
+            "locations": [{ "path": "/Users/somebody/app/never.txt" }],
+            "name": "apply_patch",
+            "content": [{ "path": "/Users/somebody/app/never.txt", "oldText": null, "newText": "never\n", "_meta": { "kind": "add" }, "type": "diff" }]
+          },
+          "options": [
+            { "optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+            { "optionId": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once" }
+          ],
+          "_meta": { "monad.sh/noEndsAnswer": true, "monad.sh/questionKey": "1130c909-6502-440a-a01d-099a2b6420f0" }
+        }
+      },
+      {
+        "seq": 66,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.370Z",
+        "kind": "permission_resolved",
+        "payload": {
+          "outcome": { "outcome": "selected", "optionId": "cancel" },
+          "by": "Pocket",
+          "requestSeq": 65,
+          "optionId": "cancel",
+          "toolCallId": "call_8_0",
+          "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+        }
+      },
+      {
+        "seq": 70,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.379Z",
+        "kind": "error",
+        "payload": {
+          "message": "A no to a change ends Codex's answer. Write a message to go on: what waits goes out then too.",
+          "notice": true
+        }
+      },
+      {
+        "seq": 71,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.379Z",
+        "kind": "turn_ended",
+        "payload": {
+          "stopReason": "cancelled"
+        }
+      }
+    ]
+  },
+  "noWithNote": {
+    "note": "Put it into text.txt instead",
+    "log": [
+      {
+        "seq": 81,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.473Z",
+        "kind": "error",
+        "payload": {
+          "message": "A no to a change ends Codex's answer.",
+          "notice": true
+        }
+      },
+      {
+        "seq": 82,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.474Z",
+        "kind": "turn_ended",
+        "payload": {
+          "stopReason": "cancelled"
+        }
+      },
+      {
+        "seq": 83,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.475Z",
+        "kind": "prompt",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "prompt": [{ "type": "text", "text": "Put it into text.txt instead" }],
+          "_meta": { "monad.sh/promptId": "note-63e3d225-e5c3-4993-92f5-c64fbecdf1ec", "monad.sh/device": "01a2828f-ee81-7000-82f0-a9a7b63225db" }
+        }
+      }
+    ]
+  }
 }
