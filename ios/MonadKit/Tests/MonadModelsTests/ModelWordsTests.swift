@@ -57,7 +57,7 @@ import Testing
         ModelWords.title(.init(id: "studio", name: "studio", here: true, paid: true, ask: "", mark: ""), on: "Studio", isAlone: false),
     ]
     private static let whereAProviderIsChosen = [
-        ModelWords.keepsItsModel, ModelWords.runsOnlyThese("Claude Code", other: "monad"), ModelWords.nextUsesTheNewOne, ModelWords.notOfferedNow("Studio"),
+        ModelWords.keepsItsModel, ModelWords.runsOnlyThese("Claude Code"), ModelWords.nextUsesTheNewOne, ModelWords.notOfferedNow("Studio"),
         ModelWords.unsureAgain, ModelWords.noKey, ModelWords.nobodyNamed("Studio"), ModelWords.settingsChanged("Studio"), ModelWords.tooLate, ModelWords.unsureYes("Studio"),
         ModelWords.overtaken(by: "qwen", "pc"), ModelWords.unsure(on: "qwen", "pc"),
     ]
@@ -128,10 +128,16 @@ import Testing
         #expect(!ModelWords.spokenModel("a\u{202E}b", effort: nil, isPaid: false).contains("\u{202E}"))
     }
 
+    /// "Xhigh" is no word.
+    @Test func howAnEffortIsCalled() {
+        #expect(["low", "xhigh", "max"].map(ModelWords.name(ofEffort:)) == ["Low", "Extra high", "Max"])
+        #expect(!ModelWords.name(ofEffort: "a\u{202E}b").contains("\u{202E}"))
+    }
+
     @Test func whatIsSaidWhereAProviderIsChosen() {
         #expect(
             Self.whereAProviderIsChosen == [
-                "This session keeps its model.", "Claude Code runs only these. For another model start a session on monad.",
+                "This session keeps its model.", "Claude Code runs only these. For another agent start a new session.",
                 "The answer under way can still come from the model of before. The next message uses the new one.", "Not offered on Studio now. Nothing changed.",
                 "Not sure whether that counted. Choose it again.", "This phone has no key any more. Pair it again to agree.",
                 "Studio did not say who would get this chat. Nothing changed.",

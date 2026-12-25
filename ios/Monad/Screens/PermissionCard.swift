@@ -98,6 +98,10 @@ struct PermissionCard: View {
                 if let why = card.whyNotWhole { notWhole(why, card.missing) }
                 let (yes, no) = isReadOnly ? (nil, nil) : (card.allowOnce, card.reject)
                 // Not in the box that scrolls: a no needs nothing read.
+                if no != nil, let name = card.otherNameOfNo {
+                    ExactText(name, before: "The agent calls the no \u{201C}", after: "\u{201D}.").font(.fact).foregroundStyle(Look.ink)
+                        .fixedSize(horizontal: false, vertical: true).marked()
+                }
                 if no != nil, card.endsWithNo {
                     Text("Deny also ends the agent's answer.").font(.footnote).foregroundStyle(Look.ink).fixedSize(horizontal: false, vertical: true)
                 }
@@ -251,7 +255,8 @@ private struct CardSubject: View, Equatable {
                 ExactText(card.title, before: "\u{201C}", after: "\u{201D}", heard: "Title: ").font(.fact).foregroundStyle(Look.quiet).marked()
             }
             if let words = card.aboutKind { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
-            if let reason = card.reason, !reason.isEmpty { Said(text: reason, heard: "The agent says: ").font(.subheadline).foregroundStyle(Look.quiet).marked() }
+            // The agent's own words, or the computer's: with Codex it says here that a yes counts outside the sandbox.
+            if let reason = card.reason, !reason.isEmpty { Said(text: reason, heard: "The reason given: ").font(.subheadline).marked() }
             // By place and not by path: one file can be changed in several places.
             ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in
                 ExactText(change.path, before: "File: ").font(.fact.weight(.semibold))
@@ -269,7 +274,7 @@ private struct CardSubject: View, Equatable {
             }
             place(card)
             if let name = card.otherNameOfYes {
-                ExactText(name, before: "The agent calls this answer \u{201C}", after: "\u{201D}.").font(.fact)
+                ExactText(name, before: "The agent calls the yes \u{201C}", after: "\u{201D}.").font(.fact)
             }
         }
         .fixedSize(horizontal: false, vertical: true)

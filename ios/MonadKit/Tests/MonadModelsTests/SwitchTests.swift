@@ -1067,7 +1067,7 @@ import Testing
     /// The body is the one of before, and the line says what to do for another model.
     @Test func aChatOnClaudeCodeKeepsToItsOwn() async throws {
         let screen = try await S(on: "claude-acp")
-        #expect(screen.rows == ["-: Opus 5.5, Sonnet 5.5"] && screen.talk.modelsNote == "Claude Code runs only these. For another model start a session on monad.")
+        #expect(screen.rows == ["-: Opus 5.5, Sonnet 5.5"] && screen.talk.modelsNote == "Claude Code runs only these. For another agent start a new session.")
         #expect(await screen.talk.choose(try #require(screen.talk.modelGroups.first?.items.last)) == .done)
         #expect(try await screen.changes == [["model": "sonnet"]])
         await screen.host.set(providers: [])
