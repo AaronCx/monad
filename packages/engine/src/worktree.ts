@@ -443,6 +443,12 @@ export function chatFolder(sessionId: string, env: Record<string, string | undef
   return join(worktreesRoot(env), "chat", sessionId);
 }
 
+/** Whether this is a repository that has nothing yet with which a copy could begin. False where git does not say. */
+export async function lacksCommit(repoRoot: string): Promise<boolean> {
+  const [isThere, head] = [await tryGit(["rev-parse", "--is-inside-work-tree"], repoRoot), await tryGit(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], repoRoot)];
+  return isThere !== undefined && head === undefined;
+}
+
 /**
  * A session's own copy of a registered folder (decision record 0014): a new git worktree on a new branch
  * `monad/<short name>-<id>` at the folder's current HEAD, at $MONAD_HOME/worktrees/<repoKey>/<sessionId>, made

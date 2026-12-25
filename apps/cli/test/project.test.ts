@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { git } from "../../../packages/engine/test/fixtures/hostile-repo.ts";
 import { bootDaemon } from "../../daemon/test/helpers.ts";
 import { daemonProjectControl, folderArgument, type ListedFolder, parseAddFlags, type ProjectControl, runProject } from "../src/project.ts";
 import type { Terminal } from "../src/terminal.ts";
@@ -105,6 +106,16 @@ describe("monad project", () => {
     await expect(runProject(["remove", "Nothing"], fake, term)).rejects.toThrow("no registered folder");
     expect(fake.calls).toEqual([`add ${app} App`, `add ${other} App`, `remove ${first.id}`]);
     expect(await runProject([], fake, term)).toBe(1);
+  });
+
+  test("a folder without a commit is registered, and the person hears that a copy needs one", async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), "monad-no-commit-")));
+    cleanups.push(() => removeDir(folder));
+    git(folder, "init", "-q");
+    const hint = "It has no commit yet, and a copy begins with the last one. So make one first, or switch off the copy when you start a session.\n";
+    expect(await run(control(), "add", folder)).toEndWith(hint);
+    git(folder, "commit", "-q", "--allow-empty", "-m", "first");
+    expect(await run(control(), "add", folder)).not.toContain("commit yet");
   });
 
   const run = async (projects: ProjectControl, ...argv: string[]) => {
