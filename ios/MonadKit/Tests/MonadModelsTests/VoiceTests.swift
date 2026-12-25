@@ -47,3 +47,54 @@ import Testing
         #expect(heard.said.count == 2)
     }
 }
+
+/// Each notice of a computer is said once, when it comes, for whoever does not see it.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SpokenNoticeTests {
+    /// The second tap can end as the first one did. Whoever hears nothing then does not know whether it counted.
+    @Test func theSameNoticeAfterAnotherTapIsSaidAgain() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let card: JSONValue = ["title": "x", "folder": "/w", "command": "ls", "choices": [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]]
+        await studio.ask(card, in: studio.tell("Tidy up"))
+        var services = environment([studio])
+        services.key = { _ in throw VoidKey.Gone() }
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
+        await app.becomeActive()
+        try await eventually("a question") { app.questions.count == 1 }
+        let (machine, item) = (app.machines[0], try #require(app.questions.first))
+        #expect(app.takeNotices() == nil)
+        for _ in 0..<2 {
+            let before = app.noticesSoFar
+            #expect(await machine.answer(item, yes: true) != nil)
+            #expect(app.noticesSoFar != before && app.takeNotices() == "This phone has no key for Studio any more. Pair it again.")
+            // It stands there still, and is no news any more.
+            #expect(app.notice != nil && app.takeNotices() == nil)
+        }
+        await app.end()
+    }
+
+    /// Of several computers, and of several messages at one, only what is new is said. Two that came together and have the same words are said once.
+    @Test func whatWasSaidIsNotSaidAgainWithTheNextOne() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let ids = [await studio.tell("Tidy up"), await studio.tell("Tidy up"), await tower.tell("Move the build")]
+        let app = try await app(with: studio, tower)
+        let (first, second) = (app.machines[0], app.machines[1])
+        func words(_ title: String) -> String { FolderWords.notAsked(in: title, isUnsure: false) }
+        first.sayNotAsked("m1", in: ids[0], isUnsure: false)
+        #expect(app.takeNotices() == words("Tidy up"))
+        second.sayNotAsked("m2", in: ids[2], isUnsure: false)
+        #expect(app.notice == "\(words("Tidy up"))\n\(words("Move the build"))" && app.takeNotices() == words("Move the build"))
+        // Another message with the words of one that still stands there.
+        let before = app.noticesSoFar
+        first.sayNotAsked("m3", in: ids[1], isUnsure: false)
+        first.sayNotAsked("m4", in: ids[1], isUnsure: false)
+        #expect(app.noticesSoFar != before && app.takeNotices() == words("Tidy up"))
+        #expect(app.takeNotices() == nil)
+        // One that is over before it could be said is not said any more.
+        second.sayNotAsked("m5", in: ids[2], isUnsure: false)
+        app.forgetNotice()
+        #expect(app.takeNotices() == nil)
+        await app.end()
+    }
+}

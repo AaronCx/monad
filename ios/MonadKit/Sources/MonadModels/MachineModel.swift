@@ -689,25 +689,48 @@ public final class MachineModel: Identifiable {
     }
 
     /// What an answer did not do. The card that it was for can be gone by then, so it is said elsewhere too.
-    private var answerNotice: String? { didSet { if answerNotice != nil { noticesSoFar += 1 } } }
+    private var answerNotice: String? {
+        didSet {
+            isAnswerSaid = false
+            if answerNotice != nil { noticesSoFar += 1 }
+        }
+    }
+    @ObservationIgnored private var isAnswerSaid = false
+    private struct NotAsked {
+        let message: String
+        let session: String
+        let isUnsure: Bool
+        var isSaid = false
+    }
     /// Messages that need a finger, and whose conversation was not on screen when their turn came.
-    private var notAsked: [(message: String, session: String, isUnsure: Bool)] = []
-    /// Two of them can have the same words, as for two sessions of one name. So whoever wants to know whether there is a new one compares this.
-    @ObservationIgnored private(set) var noticesSoFar = 0
+    private var notAsked: [NotAsked] = []
+    /// Two of them can have the same words, as for two sessions of one name, or when a second tap ends as the first one did. So whoever wants to know
+    /// whether there is a new one compares this.
+    private(set) var noticesSoFar = 0
 
     /// What did not go out, and is not said where the person is. Neither hides the other.
-    public var notice: String? {
-        var notices = [answerNotice].compactMap(\.self)
+    public var notice: String? { together(answerNotice, notAsked) }
+    public func forgetNotice() { (answerNotice, notAsked) = (nil, []) }
+
+    /// What of it nobody has said aloud yet. Each is given once.
+    func takeNotices() -> String? {
+        let news = together(isAnswerSaid ? nil : answerNotice, notAsked.filter { !$0.isSaid })
+        isAnswerSaid = true
+        for index in notAsked.indices { notAsked[index].isSaid = true }
+        return news
+    }
+
+    private func together(_ answer: String?, _ notAsked: [NotAsked]) -> String? {
+        var notices = [answer].compactMap(\.self)
         for one in notAsked {
             let words = FolderWords.notAsked(in: summary(of: one.session)?.title ?? "A session", isUnsure: one.isUnsure)
             if !notices.contains(words) { notices.append(words) }
         }
         return notices.isEmpty ? nil : notices.joined(separator: "\n")
     }
-    public func forgetNotice() { (answerNotice, notAsked) = (nil, []) }
 
     func sayNotAsked(_ message: String, in session: String, isUnsure: Bool) {
-        notAsked.append((message, session, isUnsure))
+        notAsked.append(NotAsked(message: message, session: session, isUnsure: isUnsure))
         noticesSoFar += 1
     }
     /// Nil for all of the session: its conversation is open, and says it at each of them.
