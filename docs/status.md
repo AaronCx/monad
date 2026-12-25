@@ -87,7 +87,6 @@ optional on the wire: absent means "not known". Records 0014 (cards, events, the
 
 - An app that knows neither `noEndsAnswer` nor `part` can only say no to a card that has one. The app knows both since `feat/phone-models`, before its first build.
 - The edits of Claude Code and of monad's own `edit_file` have no `part`: their text is what the model chose, and monad has not compared it with the file. The app says of them that they can be a part.
-- monad's command line still writes `error:` before an event with `notice`.
 - Where monad has to end opencode to end a command that does not listen, that takes opencode about three seconds, on a Mac and on Linux. The command can go on for so long after the log says that monad ended it.
 
 ### Sentences about opencode that were wrong now and then

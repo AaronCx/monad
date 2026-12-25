@@ -141,6 +141,23 @@ describe("Renderer update kinds", () => {
     expect(lines[3]).toBe("--- live ---");
   });
 
+  test("what tells of no failure is not called an error, in a replay, live and after a question", () => {
+    const said = { sessionId: "s", message: "A no ends opencode's answer.", notice: true };
+    const renderer = new Renderer({ divider: true });
+    renderer.onError(said);
+    renderer.onUpdate(userChunk("hi"));
+    renderer.beginLive(1);
+    renderer.onError(said);
+    renderer.hold();
+    renderer.onError(said);
+    renderer.flush();
+    // Only the word itself counts: whatever else stands there is an error.
+    renderer.onError({ ...said, notice: "no" });
+    renderer.ensureLine();
+    const line = "A no ends opencode's answer.\n";
+    expect(captured).toBe(`[replay] ${line}[replay] you: hi\n--- live ---\n${line}${line}error: ${line}`);
+  });
+
   test("so do the news of who says yes in the session, and live without it", () => {
     const renderer = new Renderer({ divider: true });
     renderer.onUpdate(userChunk("hi"));
