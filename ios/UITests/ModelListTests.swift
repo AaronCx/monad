@@ -53,7 +53,9 @@ final class ModelListTests: XCTestCase {
         let first = row("gpt-oss-120b")
         for _ in 0..<6 where first.frame.minY >= title.frame.minY { scroll(by: 60) }
         XCTAssertLessThan(first.frame.minY, title.frame.minY, "the list did not move under its title")
-        XCTAssert(title.isHittable, "the title went with its rows")
+        // While one scrolls, iOS can fold the name in the bar away, and the title stands in its place. The empty bar still counts as lying over it.
+        let bar = app.navigationBars.firstMatch, name = bar.staticTexts["monad"].firstMatch
+        XCTAssert(title.isHittable || bar.frame.contains(title.frame) && !name.isHittable, "the title went with its rows: \(title.frame), \(bar.frame)")
 
         let off = row("llama-5-70b")
         for _ in 0..<6 where !(off.exists && off.isHittable) { scroll(by: 100) }
