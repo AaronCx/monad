@@ -1883,13 +1883,17 @@ public final class ConversationModel: Identifiable, OffersModels {
         var row: Int64
         /// The newest event while no turn runs. The vendor names the efforts of a model only once that ran.
         var rest: Int64?
+        /// The models of its agent in the list of the computer. That is read for other reasons too, and when it says something else of who gets the chat
+        /// and who pays, the options do so by then.
+        var listed: [ModelChoice]?
     }
 
     private var occasion: Occasion? {
         guard canChoose, link == .live, let summary else { return nil }
         return Occasion(
             connection: connections, backend: summary.backend, runsOn: summary.runsOn,
-            row: max(lastChoice, refusals.values.map(\.seq).max() ?? 0), rest: isWorking ? nil : summary.lastSeq)
+            row: max(lastChoice, refusals.values.map(\.seq).max() ?? 0), rest: isWorking ? nil : summary.lastSeq,
+            listed: machine.info?.backends?.entry(summary.backend)?.models)
     }
 
     /// Reads them each time that they can be others, for as long as the conversation is on screen.
