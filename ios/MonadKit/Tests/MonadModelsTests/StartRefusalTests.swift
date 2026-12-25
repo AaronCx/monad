@@ -58,6 +58,55 @@ import Testing
         await stage.app.end()
     }
 
+    /// What only one agent does not take says nothing of another one, and what a fix may not says nothing of a session that asks.
+    @Test(arguments: [(502, "start_failed"), (400, "mode_refused"), (400, "command_refused")]) func aRefusalGoesWithWhatItIsAbout(status: Int, code: String) async throws {
+        let stage = try await Stage()
+        let new = await stage.sheet()
+        for tap in ["model", "mode"] {
+            await stage.host.refuse("POST /sessions", status, code)
+            #expect(await new.start() == nil)
+            let said = try #require(new.problem)
+            // The same one once more is no other one, and the folder has nothing to do with it.
+            new.model = new.model
+            new.choose(new.place == .chat ? .project(FolderStage.monad) : .chat)
+            #expect(new.problem == said)
+            if tap == "model" { new.model = new.models.last { $0.backend != new.model?.backend } } else { new.isFix.toggle() }
+            #expect(new.problem == nil && new.canStart)
+        }
+        await stage.app.end()
+    }
+
+    /// Why an agent did not start is not in the list, so it stays where that has something to say too.
+    @Test func whyItDidNotStartStaysBesideTheList() async throws {
+        let stage = try await Stage()
+        let new = await stage.sheet()
+        await stage.host.refuse("POST /sessions", 502, "start_failed")
+        #expect(await new.start() == nil)
+        let said = try #require(new.problem)
+        await stage.host.set(backends: [Entry.claude("unreachable", nil, hint: "Claude Code does not start.")])
+        await stage.machine.refresh()
+        #expect(new.modelNotice == "Claude Code does not start." && new.problem == said)
+        await stage.app.end()
+    }
+
+    /// The hint of a computer can end with what one types there. What the app adds begins on a line of its own, and nothing is put to the command.
+    @Test func aCommandKeepsItsEnd() async throws {
+        let stage = try await Stage()
+        await stage.host.set(backends: [Entry.claude(), Entry.codex()])
+        await stage.machine.refresh()
+        let new = await stage.sheet()
+        new.choose(harness: "codex")
+        await stage.line.after("POST sessions") { throw URLError(.networkConnectionLost) }
+        #expect(await new.start() == nil)
+        new.text = "Look at the tests"
+        await stage.host.look(finds: [Entry.claude(), Entry.codexIsOff])
+        #expect(await new.start() == nil)
+        #expect(
+            new.problem == "Codex is not signed in. On the computer run: monad harness login codex\n"
+                + "An earlier try may have started a session. Check the list of sessions.")
+        await stage.app.end()
+    }
+
     /// What the phone had heard of the folder before the refusal.
     enum Heard: CaseIterable, Sendable { case onAPage, inTheLists, inListsThatCameMeanwhile }
 
