@@ -55,6 +55,42 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
+## The app with a real monadd and every agent
+
+Built 2026-12-25 on `app/computer-in-the-loop`, from `cb3d8245`. Until then the app had only met computers of its own demo, and monadd only the phone of its tests. Now the app in an iPhone Duo simulator
+(iOS 27.2) pairs with a real monadd that has the pinned Claude Code, Codex and opencode and monad's own loop. Only the models behind them are pretend servers. `make realtest` in `ios/` does it.
+
+### What was tried
+
+All of these pass. The app pairs by the link, six digits and four digits first, as a person does.
+
+- With Claude Code, Codex, opencode and a local model: a question comes, nothing happens before the yes, the file is there after it, and after a no it is not.
+- Another model in the chat, and the next answer comes from it.
+- Stop: a command that runs ends, and what stands behind it never happens.
+- The app is ended while a question waits, and the question is there again.
+- monadd ends and comes back. The app says so and finds it by itself. A message that may have arrived goes out again only by a tap, and it stands in the log once.
+- The computer is removed, and nothing of it stays on the phone.
+
+On 2026-12-25 the same tests also ran once through a real `tailscale serve` (1.106.4), before a reader pointed out that the tests of this repository do not do that. Eight of nine passed. The ninth, the other
+model, failed by a slip of the test, which tapped where the button had just been. The way through Tailscale was taken out of the tests after that. What was measured on it stands in record 0014.
+
+### What it changed
+
+- **A phone calls a Mac by the name in its settings.** It was the host name with `.local` behind it. `monad device pair --name` still comes first.
+- **monadd starts also where another program has its database for a moment.** The time to wait was set one line too late.
+- **A review writes no `error:` before what is none,** like the terminal of a session since #100.
+- A test of the start of Codex looked too early whether an ended program is gone. Main was red by it.
+
+An agent that had not written any of it read the branch and found nine things, among them that a starter that was ended at a bad moment left a monadd behind. All are mended. The starter was then ended by a
+signal in the middle of its start and of a test, had its port taken, and had a command that failed: nothing was left in any of eleven cases. Only where the starter itself is killed hard does the command go on.
+
+### Limits that remain
+
+- A simulator has no camera and no Secure Enclave. The link is typed in instead of scanned, and the key is a software key. A real iPhone is the next step.
+- No real account was used with any agent, and no real model.
+- These tests need a Mac with a simulator and are not part of CI. CI runs the same computer with the phone of monadd's tests (`apps/daemon/test/whole-computer.test.ts`).
+- With the keyboard up, a drag that puts it away stops the app for about two seconds in the simulator. The session that builds the app has the cause in hand.
+
 ## What the app asked for after Codex and opencode
 
 Built 2026-12-24 on `app/phone-extras`, from `963eb930`. The session that builds the app read the texts on Codex and opencode and named what a phone could not tell. All of it is
