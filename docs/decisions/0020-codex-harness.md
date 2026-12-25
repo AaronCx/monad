@@ -22,8 +22,8 @@ what it wants to do, says yes or no, stops it, and goes on with it after anythin
   Claude Code. At first it was only for the computer. A session from there is on the phone like every other, and a yes counts from both.
 - **A chat stays with its harness.** None goes from Codex to another one or from another one to Codex: each keeps the conversation in its own
   form. A request for that is refused, and nothing of the chat goes out.
-- **No new field on a card.** An app that does not know a field takes the yes away (record 0014). What had to be said fits the
-  fields that are there.
+- **No new field on a card for Codex alone.** An app that does not know a field takes the yes away (record 0014). What had to be said to
+  ask well fits the fields that were there. Two came later the same day for every agent, `noEndsAnswer` and `part`, agreed with the app's side.
 
 ## The start
 
@@ -51,6 +51,8 @@ the command's folder. Neither names the tool. `calls.ts` puts them together befo
 | A command | the command, without the shell around it where the shell is one that the computer brings along; the folder that it runs in; the reason below |
 | The same command of the same call, after a yes | the same, with the second reason |
 | A change | each file with its change, line by line; a title that says add, replace, change, delete or move |
+| A change of a file | each place with one line before and after it, as Codex shows it, so an entry has `part` (record 0014). One that holds the whole file, by monad's own look at the disk, has none |
+| Any change | `noEndsAnswer`: a no to it ends the answer. A command never has it |
 | A new file where one is | `Replace`, with the text that goes away. Codex says "add" and writes over it. A text that a card cannot show is named in `missing` |
 | A deleted file that is not as it was when Codex read it | `missing` says so |
 | Two things for one place | `missing` names it |
@@ -77,6 +79,8 @@ It comes in pieces of the adapter's own form, `_meta.terminal_output_delta`, and
 piece a second, fewer the longer it runs, and at most the first 15,000 characters. After those a last piece says that the rest comes with
 the end. It has `_meta["monad.sh/printed"]: "note"`, because the command did not print it.
 
+- **A piece is no activity.** It moves neither `updated_at` nor the place of the session in the list. A command that prints for an hour would
+  have kept its session on top for as long.
 - **Nothing is in the log twice.** The update that ends the command has beside it only what the pieces do not have, and how many they are. The
   store puts the text together for whoever reads that update or hears of it, as its content, where every client looks. So one that knows
   nothing of pieces shows what it always did: all of it with the end, at most 30,000 characters.
@@ -91,7 +95,10 @@ the end. It has `_meta["monad.sh/printed"]: "note"`, because the command did not
 
 - **A no to a command** goes back to the model, and the answer goes on.
 - **A no to a change ends the answer.** That is Codex's own way. The log says `A no to a change ends Codex's answer. Write a message to go
-  on: what waits goes out then too.`
+  on: what waits goes out then too.` Where the no came with a note, which goes out by itself right after, only the first sentence is there.
+- **What fails in the sandbox asks again** under the same id of the call, with the second reason. The pinned Codex does so only
+  where the command failed at once: tried with a pause before it, one of 0.02 seconds still asked again and one of 0.05 did not. It never says what that
+  first run printed. The pieces and the end are those of the second run.
 - **A stop** ends the command that Codex waits for. One that Codex left running after its answer has no word in ACP that ends it, so a stop then
   ends the adapter, and with it Codex and all its commands. The next message starts Codex again, in the same conversation.
   monad does the same where Codex has not followed a stop after five seconds.
@@ -179,7 +186,8 @@ On a Linux that forbids the sandbox Codex is `not_available`, and the list and t
 
 ## On a phone
 
-Built 2026-12-24. No new field, value or capability: whether a computer offers Codex says the entry in the list (record 0016).
+Built 2026-12-24. No capability: whether a computer offers Codex says the entry in the list, and since the same day also that it takes
+no fix and reads nothing unasked (`modes`, `readsUnasked`, record 0016).
 
 **The entry** is right after Claude Code, with the models that Codex names and the efforts of each. Only `ask` is offered in `permissions`. One
 that is not ready has no models, or, as with Claude Code, those that the last session named, where only the one that ran has its efforts.
@@ -226,8 +234,8 @@ that is not ready has no models, or, as with Claude Code, those that the last se
 - **An app of today** shows Codex's models beside those of Claude Code, answers its questions, and shows what a command printed when it has ended.
 - **An older monadd** has no such entry and refuses the start as one on an agent that does not exist.
 
-`packages/protocol/src/machine-examples.json` has the entry in each state, and `codex-examples.json` the start, its answers, each refusal, the cards and
-what a phone gets of a command that runs. monadd's tests make both.
+`packages/protocol/src/machine-examples.json` has the entry in each state, and `codex-examples.json` the start, its answers, each refusal, the cards,
+what a phone gets of a command that runs, a second question about one command, and the end of an answer after a no. monadd's tests make both.
 
 ## What this does not cover
 

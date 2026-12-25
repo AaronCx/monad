@@ -163,7 +163,10 @@ Any other tool, a path with `~`, a path that names another computer, and a secon
 with what is there now. Otherwise opencode would write over the change with a text that it made from the old one. The same holds for the real place of
 every path: a link that leads to another place by then is another file, although the path on the card is the same.
 
-**A no ends opencode's answer.** That is opencode's own way, and it holds for a refusal of monad's too. The log says it, and says why.
+**A no ends opencode's answer.** That is opencode's own way, and it holds for a refusal of monad's too. The log says it, and says why, as an event with
+`notice` (record 0014). After a person's no it says `A no ends opencode's answer. Write a message to go on: what waits goes out then too.` Where the no
+came with a note, which goes out by itself right after, only the first sentence is there. Every card of opencode's has `noEndsAnswer`, and an entry of its
+changes has `part` where monad left lines of the file out.
 
 ### A message
 
@@ -315,7 +318,7 @@ On Windows and on a Mac with Intel's chip the entry is left out.
 
 ### On a phone
 
-No new field, value or capability. A start waits for a new look, at most 20 seconds, and is refused with the sentence of the table where opencode is not ready; nothing is made then and the same request can
+No capability. The entry in the list says that opencode takes no fix, and that it reads in the session's folder without a question (`modes`, `readsUnasked`, record 0016). A start waits for a new look, at most 20 seconds, and is refused with the sentence of the table where opencode is not ready; nothing is made then and the same request can
 come again. It is judged by the code of the others: a project, its own copy, a folder of an area, a plain chat, the same start twice, the limits. What a look could not see comes as 502 `start_failed` with the
 sentence of the session's log, or as 400 `model_unavailable` where it is the model. The same request gets the same answer again. Requests and answers are in `packages/protocol/src/opencode-examples.json`, and the entry in each state in `machine-examples.json`; monadd's tests play both.
 

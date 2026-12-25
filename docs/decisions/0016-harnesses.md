@@ -156,6 +156,17 @@ Capability `harness-v1`. An entry of `backends` in `GET /app/v1/machine` has, be
   name of an account or that of a model. An entry without `models` is there for its hint alone: an app shows that and not the state, since
   an Ollama that runs and has one model too many for monad is `not_installed` too. `monad harness` calls such a row `left out`.
 - `version`: of the vendor's program. Not there when somebody put another in its place (`MONAD_BACKEND_CMD`).
+- `modes`, since 2026-12-24: the modes that `POST /app/v1/sessions` takes with it, `["interactive"]` for Codex and opencode and
+  `["interactive","fix"]` for the others. The refusal `mode_refused` comes from the same function (`modesToStart` in
+  `packages/engine/src/gated-harness.ts`), so the two cannot differ. It is about the agent: a fix needs a copy of a registered folder besides, and
+  a model that only talks has `fix` too, because a start takes it.
+- `readsUnasked`, since the same day: whether its model reads files in the session's folder without a question where everything asks. It
+  stands in the table beside the name. `true` for Claude Code, opencode and monad's own loop, which do so in most cases and can still
+  ask in some, as opencode does with an `AGENTS.md` on the way. `false` for Codex, which reads with commands and so asks for each, and for a
+  model that only talks and has nothing to read with. It holds for each place where a phone can start, and says nothing of files outside the folder, nor of
+  what the program reads for itself: of Codex the names and descriptions of the folder's skills reach the model, and all of one that a message names (record 0019).
+
+An entry that no session can name has neither of the last two, nor has one from an older monadd: absent means "not known".
 
 Since record 0017 an entry of monad's own loop has a `provider` too: who gets a chat that runs there, in a finished sentence,
 whether that is on this computer and paid by use, and a mark that stands for its address. With `providers-v1` a chat of monad's own loop can go to any entry of

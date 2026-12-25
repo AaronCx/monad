@@ -339,7 +339,7 @@ archived sessions and only they; without it they are left out. A summary holds n
 | `title`, `mode`, `createdAt` | the record; where not a person says yes `mode` has that word, `skip` or `auto` (record 0018) |
 | `permissions` | who says yes: `ask`, or `skip` or `auto`, and then with `permissionsBy` and `permissionsUntil` (`modes-v1`, `auto-v1`) |
 | `lastActiveAt` | `updated_at`: every event but a piece of what a running command prints (record 0020), and a change of status or mode; never a title, a pin or an archive |
-| `state` | `closed`, `running` or `waiting_for_permission` from the status, the last also while a client is asked; otherwise `error` when the newest turn ended with an error event, else `idle`. An error outside a turn (a failed start, a failed change of mode, a vendor that reports one while idle) ends no turn |
+| `state` | `closed`, `running` or `waiting_for_permission` from the status, the last also while a client is asked; otherwise `error` when the newest turn ended with an error event, else `idle`. An error outside a turn (a failed start, a failed change of mode, a vendor that reports one while idle) ends no turn, and neither does one with `notice` (below) |
 | `openQuestions` | the policy: questions held, and those a client is being asked (`PermissionPolicy.openCount`, which only reads) |
 | `lastLine` | the newest agent text or prompt: its last line that has a letter or a digit, as one line (`oneLine`), redacted like a title, at most 200 characters; of a line longer than the 8 KiB that are kept, its end from a whole word |
 | `context` | the newest `usage_update`: `used` and `size` |
@@ -395,6 +395,13 @@ left out. Each holds the whole list (ACP's `availableCommands`, `configOptions`)
 only the newest says anything. Their numbers are simply missing: a phone that counts numbers sees a gap there,
 and that gap is expected. What arrives live is always sent, because nobody can know yet that it will be
 replaced.
+
+**An `error` event that tells of no failure** has `"notice": true` in its payload since 2026-12-24, so that an app need not show it as one. It
+tells what a person or monad decided and what follows from that, or what still goes on: a no that ended an answer, a change that monad refused
+by itself, a command that Codex left running, a message that waits for a person or until the session asks again, an answer that
+was stopped because its phone may not have Claude decide any more, a mode that monad put back, instructions that were left out because of a link.
+It is never on an event that ends a turn in the place of `turn_ended`, nor on one with `notSent`. An older monadd sends it on none, so absent
+means "not known". The kind of the event and its `message` stay as they were, and an app that does not know the field shows it as before.
 
 **The stream of a log.** `GET /app/v1/sessions/:id/events?after=N` (exactly one of `after` and `before`; `limit`
 only with `before`) is `text/event-stream`. Every event of the log after N, then live, each as `id: <seq>`,
@@ -1139,7 +1146,8 @@ they were. It is made once, when somebody first reads the question, and kept wit
 finds a file somewhere else (below), so a phone that lists again and again costs no more than the sending. `monad run`,
 `attach` and `exec` print the same card under the title of a question since 2026-12-22, and still take a yes there when
 the card says that something is missing. Its fields are those the phone
-knows, no other, because the phone allows nothing on a card that has a field it cannot show:
+knows, no other, because the phone allows nothing on a card that has a field it cannot show. `noEndsAnswer`, and `part` in `changes`,
+came on 2026-12-24, agreed with the app's side before the app's first build: one that knows neither can only say no to such a card.
 
 | Field | What |
 |---|---|
@@ -1148,9 +1156,10 @@ knows, no other, because the phone allows nothing on a card that has a field it 
 | `command` | the command of a shell call; the plan of a plan approval; for any other call without a change, its arguments as JSON |
 | `folder` | the session's folder, as `asked -> real` when a link stands in its place, because it can lead to another project by then; a yes looks at it again. Claude's commands start in it, whatever an earlier `cd` did. With ", or a git worktree of it" after it where Claude may be in a worktree: a helper agent, and any call once the session entered one or started a workflow |
 | `reason` | what the agent says it is for, and any text of the call that is not on the card yet |
-| `changes` | the diffs of the call, or, for monad's own file tools, the change that their arguments describe |
+| `changes` | the diffs of the call, or, for monad's own file tools, the change that their arguments describe. With `part` (only ever `true`) an entry is one place of a file and not all of it: see below |
 | `paths` | the places it names |
 | `choices` | every option with its kind, in the agent's order, "always" too: the phone shows no button for it |
+| `noEndsAnswer` | only ever `true`: a no to this ends the agent's whole answer. So it is with a change of files by Codex (record 0020) and with every question of opencode's (record 0021). Absent means "not known" |
 | `cut` | the card is a part of the question |
 | `missing` | what is not on it, in words |
 
@@ -1177,6 +1186,15 @@ without a word, so `acp-client.ts` keeps a permission request as it was sent, co
 and puts what is gone, by its name, into its `_meta["monad.sh/unread"]`, in the log too: of the call, its content, its
 places, the choices and the request itself. A card that was cut, or that says `missing`, cannot be allowed from a phone,
 and can be denied.
+
+**What is only a part of a file.** An entry with `part` shows whole lines around a change, and the file can have more before and after them.
+Several entries can then have one path. It always has an `old`, which is empty where lines come in with none around them. Only what monad
+itself knows sets the mark: for opencode it makes the change from the file on the disk and leaves the rest out itself; for Codex, whose
+patches show each place with a line before and after it, it compares the entry with the file that it reads, and one that holds the
+whole file has no mark. A new file, one that goes and one that is replaced as a whole have none. Under the names that carry this from an
+agent's adapter to the card (`_meta["monad.sh/parts"]`, `["monad.sh/noEndsAnswer"]`) nothing from outside counts: `acp-client.ts` takes away
+what the program sent there. The edits of Claude Code and of monad's own `edit_file` have no mark, and that means "not known": their `old`
+and `new` are the text that the model chose, which can begin in the middle of a line, and monad has not compared it with the file.
 
 **Where a file is.** A repository can commit a link, and an edit through it lands outside the folder, while the agent
 names a file inside. So every file that a call names as a change or a place is looked up (`resolvePhysicalPath`,
