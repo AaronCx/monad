@@ -1,6 +1,6 @@
-import MonadKit
 import Testing
 
+@testable import MonadKit
 @testable import MonadModels
 
 @MainActor @Suite struct CallNoteTests {
@@ -76,5 +76,18 @@ import Testing
         let denied = try await note(by: "Duo", device: "mine", choice: "n")
         #expect(denied?.words == "Denied by you" && denied?.isBad == true)
         #expect(try await note(by: "Duo", device: "mine", hasQuestion: false)?.words == "Answered. The log does not say how.")
+    }
+
+    /// What a sighted person reads from the ring. A command of Codex can go on when its answer has ended, so that one is not called stopped.
+    @Test func howAStepStandsIsSaid() {
+        func state(_ status: ToolPatch.Status, asks: Bool = false) -> String {
+            var call = ToolCall(id: "t")
+            call.status = status
+            if asks { call.permissions = [ToolCall.Permission(seq: 1)] }
+            return call.spokenState
+        }
+        #expect([.pending, .inProgress, .init(rawValue: "later")].map { state($0) } == ["Working", "Working", "Working"])
+        #expect(state(.pending, asks: true) == "Waits for you" && state(.completed) == "Done" && state(.failed) == "Failed")
+        #expect([ToolCall.stopped, ToolCall.unknown].map { state($0) } == ["Its end is not known here", "Its end is not known here"])
     }
 }

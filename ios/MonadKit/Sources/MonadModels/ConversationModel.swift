@@ -224,6 +224,11 @@ public final class ConversationModel: Identifiable {
         didSet { if !draft.utf8.elementsEqual(oldValue.utf8), isDraftLoaded { keepDraft() } }
     }
 
+    /// Steps that the person opened, and those of them whose output is shown from its beginning. They are kept here, because the screen is another
+    /// one after folding.
+    public var opened: Set<Int64> = []
+    public var shownWhole: Set<Int64> = []
+
     private let backoff: Backoff
     private let renderer = Renderer()
     @ObservationIgnored private var window = TranscriptWindow()
@@ -616,6 +621,7 @@ public final class ConversationModel: Identifiable {
     public func close() async {
         (screens, leaving) = (max(0, screens - 1), max(0, leaving - 1))
         guard screens == 0 else { return }
+        (opened, shownWhole) = ([], [])
         agreement = nil
         choosing.end()
         queueRevision = UUID()
