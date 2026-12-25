@@ -42,7 +42,7 @@ import Testing
     private static let atAStart = [
         ModelWords.whatAHarnessIs, ModelWords.unchecked("Studio"), ModelWords.ownModel, ModelWords.ownModelOfSeveral, ModelWords.notAvailable("Studio"), ModelWords.noneWorks("Studio"),
         ModelWords.gone("Opus 5.5", "Studio"), ModelWords.off("Opus 5.5", "Studio"), ModelWords.effortGone("Opus 5.5"),
-        ModelWords.changedBeforeTheStart("Studio"), ModelWords.tooLateToStart,
+        ModelWords.changedBeforeTheStart("Studio"), ModelWords.tooLateToStart, ModelWords.noHit,
     ]
     private static let inASession = [
         ModelWords.runsItsOwn("Claude Code"), ModelWords.notOffered, ModelWords.effortsNotKnown, ModelWords.noOptions("Studio"), ModelWords.fromTheNextOn,
@@ -63,7 +63,7 @@ import Testing
     ]
     /// What is no sentence.
     private static let parts = titles + [
-        ModelWords.messageHeld, ModelWords.refusedAsSaid, ModelWords.all(30), ModelWords.onlyHere, ModelWords.agree, ModelWords.readOn, ModelWords.notNow, ModelWords.paid,
+        ModelWords.messageHeld, ModelWords.refusedAsSaid, ModelWords.all(30), ModelWords.search, ModelWords.models(1), ModelWords.models(2), ModelWords.onlyHere, ModelWords.agree, ModelWords.readOn, ModelWords.notNow, ModelWords.paid,
         ModelWords.spokenModel("claude-x", effort: nil, isPaid: true),
         ModelWords.chosen("claude-x", under: "Anthropic, paid by use"), agreed(by: "Duo", deviceId: "duo"),
         ModelWords.spoken(ModelItem(ModelChoice(id: "claude-x", name: "claude-x"), on: "native:anthropic/claude-x"), under: "Anthropic, paid by use", isMarked: true),
@@ -199,7 +199,7 @@ import Testing
                 "Its own model.", "Not available on Studio.", "Nothing on Studio can start a session now.",
                 "Opus 5.5 is not offered on Studio now. Choose another one.", "Opus 5.5 cannot start on Studio now. Choose another one.",
                 "Opus 5.5 does not have this effort now. Choose another one or Default.",
-                "The settings on Studio changed. Read this once more.", "That did not count: it came too late. Start once more.",
+                "The settings on Studio changed. Read this once more.", "That did not count: it came too late. Start once more.", "No model with these words.",
             ])
     }
 

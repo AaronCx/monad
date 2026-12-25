@@ -1546,6 +1546,39 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// It is there when the page is drawn anew, as after folding the phone, until it has found something or belongs to another list.
+    @Test func theSearchGoesWithTheModelAndTheHarness() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        for machine in [studio, tower] { await machine.set(backends: [Entry.claude(), Entry.opencode(), Entry.noModel]) }
+        let sheet = try await Sheet(studio, tower), new = sheet.new
+        new.choose(harness: "opencode")
+        func look() {
+            new.trail = [.models]
+            new.modelSearch = "sol"
+        }
+        look()
+        await new.lookAgain()
+        // Back on the sheet, and on the page once more.
+        new.trail = []
+        new.choose(harness: "opencode")
+        // That one is off, so nothing else is chosen.
+        new.choose(harness: "monad")
+        #expect(new.modelSearch == "sol" && new.harness == "opencode")
+        new.take(try model(new, Self.gpt))
+        #expect(new.modelSearch.isEmpty && new.model?.choice?.id == Self.gpt)
+        look()
+        // The one that is marked already.
+        new.take(try model(new, Self.gpt))
+        #expect(new.modelSearch.isEmpty)
+        look()
+        new.choose(harness: "claude-code")
+        #expect(new.modelSearch.isEmpty)
+        look()
+        new.machine = sheet.app.machine(tower.id)
+        #expect(new.modelSearch.isEmpty)
+        await sheet.close()
+    }
+
     /// All of it is chosen anew, no hint stays open, and the new one is read from the beginning.
     @Test func anotherComputer() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
