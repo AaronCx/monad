@@ -311,7 +311,7 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
         }
         const { id } = deps.manager.createRecord({ cwd: ctx.params.cwd, backend, model });
         const record = await deps.manager.activate(id).catch(async (error) => {
-          if (gatedHarness(backend ?? "") !== undefined) {
+          if (gatedHarness(backend ?? "") !== undefined || model !== undefined) {
             await deps.manager.close(id, null).catch(() => {}); // As one that a phone began. Every phone would have it as a chat that waits.
           }
           throw error;

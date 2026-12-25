@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import { methods, PROTOCOL_VERSION, type RequestPermissionResponse } from "@agentclientprotocol/sdk";
-import { REPLAY_COUNT_META_KEY, SESSION_STATUS_META_KEY } from "@aaroncx/protocol";
+import { MODEL_META_KEY, REPLAY_COUNT_META_KEY, SESSION_STATUS_META_KEY } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { connectClient, initialize, type TestClient, updateKinds, waitFor } from "./helpers.ts";
 
@@ -253,6 +253,21 @@ describe("monadd over the HTTP transport", () => {
       expect(list.sessions[0]?._meta?.[SESSION_STATUS_META_KEY]).toBe("idle");
       // monad Link: the title is derived from the first prompt ("hello").
       expect(list.sessions[0]?.title).toBe("hello");
+    },
+    30_000,
+  );
+
+  test(
+    "a model that Claude does not offer leaves no session that waits, which every phone would show",
+    async () => {
+      const mistyped = { cwd: home, mcpServers: [], _meta: { [MODEL_META_KEY]: "opuss" } };
+      const refused = await clientA.connection.agent.request(methods.agent.session.new, mistyped).catch((error) => error.data?.details);
+      expect(refused).toStartWith('the vendor does not offer model "opuss" (offered: ');
+      const { sessions } = await clientB.connection.agent.request(methods.agent.session.list, {});
+      expect(sessions.map(({ sessionId: id, _meta }) => [id === sessionId, _meta?.[SESSION_STATUS_META_KEY]]).toSorted()).toEqual([
+        [false, "closed"],
+        [true, "idle"],
+      ]);
     },
     30_000,
   );
