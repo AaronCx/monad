@@ -15,6 +15,8 @@ struct RootView: View {
     @State var sheet: Sheet?
     /// The session that gets another name, while the question for it is open.
     @State private var renaming: SessionItem?
+    /// The same with one that is archived, where that does more.
+    @State private var archiving: SessionItem?
     @State private var problem: String?
     @State private var column = NavigationSplitViewColumn.sidebar
     @State private var columns = NavigationSplitViewVisibility.all
@@ -27,7 +29,7 @@ struct RootView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $column) {
-            HomeScreen(app: app, selection: Binding(get: { selection }, set: { choose($0) }), sheet: $sheet, renaming: $renaming, problem: $problem)
+            HomeScreen(app: app, selection: Binding(get: { selection }, set: { choose($0) }), sheet: $sheet, renaming: $renaming, archiving: $archiving, problem: $problem)
                 // With less than this the four buttons in its bar leave no room for the whole heading.
                 .navigationSplitViewColumnWidth(min: 380, ideal: 380, max: 400)
         } detail: {
@@ -55,6 +57,13 @@ struct RootView: View {
             guard let machine = app.machine(of: item) else { return }
             Task { problem = await machine.rename(item.summary.id, to: name) }
         }
+        .asksToArchive(
+            Binding(get: { archiving != nil }, set: { if !$0 { archiving = nil } }),
+            notice: archiving.flatMap { item in app.machine(of: item)?.archiveNotice(item.summary.id) }
+        ) {
+            guard let item = archiving, let machine = app.machine(of: item) else { return }
+            Task { problem = await machine.mark(item.summary.id, archived: true) }
+        }
         .tint(Look.act)
         .onChange(of: selection, initial: true) {
             chosenAt = .now
@@ -72,6 +81,7 @@ struct RootView: View {
             app.onLeave = {
                 if selection?.hasPrefix($0 + " ") == true { selection = nil }
                 if renaming?.machineId == $0 { renaming = nil }
+                if archiving?.machineId == $0 { archiving = nil }
             }
         }
         // One that began before the app was ended goes on by itself, and the person has to see it.
@@ -104,7 +114,7 @@ struct RootView: View {
     private func arrange() { columns = shape == .upright && selection != nil ? .detailOnly : .all }
 
     /// Also by the list, while somebody has it open over the conversation.
-    private var isChatCovered: Bool { isUnder || sheet != nil || renaming != nil || shape == .upright && columns != .detailOnly }
+    private var isChatCovered: Bool { isUnder || sheet != nil || renaming != nil || archiving != nil || shape == .upright && columns != .detailOnly }
 
     private var conversation: ConversationModel? {
         guard let selection, let machine = app.machines.first(where: { selection.hasPrefix($0.id + " ") }) else { return nil }

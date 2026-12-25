@@ -371,6 +371,17 @@ public final class ConversationModel: Identifiable, OffersModels {
     }
     /// Who decides what the agent may do there, in as few words as a row has room for.
     public var permissions: String { asking.map { AskingWords.permissions($0, summary?.mode) } ?? "" }
+    /// On which phone somebody chose that. Nil where a person is asked, and while the news of it are not there yet.
+    public var whoChose: String? {
+        guard let asking, asking.isFree, summary?.permissions == asking.word, let who = summary?.permissionsBy else { return nil }
+        return AskingWords.chosen(by: who, mine: deviceId)
+    }
+    /// The computer's sentence about why this phone may not choose that, and so not write there. The command that changes it is in it.
+    public var whyNotOffered: String? {
+        guard let asking, asking.isFree, let offer = options?.permissions?.first(where: { $0.id == asking.word }), !offer.offered else { return nil }
+        return offer.message.map(Exact.shown)
+    }
+
     /// The newest refusal of a message that waits for a person there, from this phone or another one.
     private var heldRefusal: Refusal? { machine.heldIds(in: session)?.compactMap { refusals[$0] }.max { $0.seq < $1.seq } }
 

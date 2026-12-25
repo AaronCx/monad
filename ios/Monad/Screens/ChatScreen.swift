@@ -584,6 +584,7 @@ struct SessionScreen: View {
     private let choose: () -> Void
     @State private var title: String
     @State private var problem: String?
+    @State private var isArchiving = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var type
 
@@ -630,15 +631,20 @@ struct SessionScreen: View {
                         fact("Provider", provider)
                         line
                     }
-                    fact(ModelWords.model, Exact.shown(talk.model ?? ""), more: talk.whoGetsIt)
+                    fact(ModelWords.model, Exact.shown(talk.model ?? ""), more: [talk.whoGetsIt].compactMap(\.self))
                     line
-                    fact("Permissions", talk.permissions, more: talk.whySigned)
+                    fact("Permissions", talk.permissions, more: [talk.whoChose, talk.whySigned].compactMap(\.self))
+                    // There is a command in it, for the computer.
+                    if let why = talk.whyNotOffered {
+                        Text(verbatim: why).font(.footnote).foregroundStyle(Look.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            .padding([.horizontal, .bottom], Look.Gap.large).accessibilityIdentifier("session.whynot")
+                    }
                 }
                 .card()
                 if let problem { ProblemLine(text: problem) }
                 VStack(spacing: Look.Gap.small) {
                     Button(talk.summary?.pinned == true ? "Unpin" : "Pin") { act { await talk.machine.mark(talk.session, pinned: talk.summary?.pinned != true) } }
-                    Button("Archive") { act(thenLeave: true) { await talk.machine.mark(talk.session, archived: true) } }
+                    Button("Archive") { if talk.machine.archiveNotice(talk.session) == nil { archive() } else { isArchiving = true } }
                 }
                 .buttonStyle(OnlyByTap(style: QuietButton()))
             }
@@ -647,14 +653,17 @@ struct SessionScreen: View {
         .choosesOnlyByTaps()
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Session").navigationBarTitleDisplayMode(.inline).closeButton()
-        // Who gets the chat and who pays can be another one by now, and no news say that.
+        .asksToArchive($isArchiving, notice: talk.machine.archiveNotice(talk.session), archive: archive)
+        // Who gets the chat, who pays and whether this phone may write there can have changed at the computer, and no news say that.
         .task { await talk.optionsOpened() }
     }
+
+    private func archive() { act(thenLeave: true) { await talk.machine.mark(talk.session, archived: true) } }
 
     private var line: some View { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large) }
 
     /// `more`: what has to be said of it in a sentence.
-    private func fact(_ name: String, _ value: String, more: String? = nil) -> some View {
+    private func fact(_ name: String, _ value: String, more: [String] = []) -> some View {
         // With very large letters two columns would break the words.
         let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Look.Gap.hair)) : AnyLayout(HStackLayout(spacing: Look.Gap.medium))
         return VStack(alignment: .leading, spacing: Look.Gap.small) {
@@ -663,7 +672,7 @@ struct SessionScreen: View {
                 if !type.isAccessibilitySize { Spacer(minLength: 0) }
                 Text(verbatim: value).foregroundStyle(Look.ink).multilineTextAlignment(type.isAccessibilitySize ? .leading : .trailing)
             }
-            if let more { Text(more).font(.footnote).foregroundStyle(Look.quiet) }
+            ForEach(more, id: \.self) { Text($0).font(.footnote).foregroundStyle(Look.quiet) }
         }
         .font(.subheadline).fixedSize(horizontal: false, vertical: true).padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)

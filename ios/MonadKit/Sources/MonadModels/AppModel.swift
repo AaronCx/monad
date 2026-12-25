@@ -12,6 +12,8 @@ public struct SessionItem: Identifiable, Equatable, Sendable {
     let computerKeys: String
     public var machine: String
     public var isReachable: Bool
+    /// Where not everything asks a person: who does, in a few words. Nil for any other.
+    public var whoDecides: String?
 
     public var id: String { "\(machineId) \(summary.id)" }
     /// What was said last, without the marks of Markdown.
@@ -255,6 +257,9 @@ public final class AppModel {
         }.sorted { ($0.summary.pinned ? 1 : 0, $0.summary.lastActiveAt, $0.id) > ($1.summary.pinned ? 1 : 0, $1.summary.lastActiveAt, $1.id) }
     }
 
+    /// At a hit of the search, as in the row of the session. Nil also where this phone does not know that one.
+    public func whoDecides(in item: SearchItem) -> String? { machine(item.machineId)?.whoDecides(in: item.hit.sessionId) }
+
     /// Of all computers, whatever the filter says: a question waits for a person. The one that waits longest first. None of
     /// a computer that is out of reach, because it could not be answered.
     public var questions: [QuestionItem] {
@@ -279,7 +284,16 @@ public final class AppModel {
         if !silent.isEmpty { why.append("\(names(silent)) \(silent.count == 1 ? "has" : "have") not answered yet") }
         let rest = why.isEmpty ? nil : "\(why.joined(separator: ", and ")), so a question can still wait there."
         let words = [unreadableQuestions, rest].compactMap(\.self)
-        return words.isEmpty ? "Nothing waits for you." : words.joined(separator: " ")
+        return ((words.isEmpty ? ["Nothing waits for you."] : words) + freeSessions).joined(separator: " ")
+    }
+
+    /// How many sessions do not ask, by who decides there. Of all computers, as the questions.
+    private var freeSessions: [String] {
+        let all = machines.flatMap { machine in machine.sessions.map(machine.asking(of:)) }.filter(\.isFree)
+        let known = [SessionSummary.Permissions.auto, .skip].map { word in all.filter { $0.word == word } }
+        return (known + [all.filter { !$0.isKnown }]).compactMap { some in
+            some.first.map { AskingWords.count(Asking(word: $0.word, isSure: some.allSatisfy(\.isSure)), some.count) }
+        }
     }
 
     /// Somebody has to look at the computer for these.

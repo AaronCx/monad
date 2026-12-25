@@ -8,6 +8,7 @@ struct HomeScreen: View {
     @Binding var sheet: RootView.Sheet?
     @State private var isAtTop = true
     @Binding var renaming: SessionItem?
+    @Binding var archiving: SessionItem?
     /// What went wrong with the last thing that was done to a session.
     @Binding var problem: String?
     @Environment(\.horizontalSizeClass) private var width
@@ -126,7 +127,10 @@ struct HomeScreen: View {
                 .contextMenu {
                     Button(item.summary.pinned ? "Unpin" : "Pin", systemImage: item.summary.pinned ? "pin.slash" : "pin") { act(on: item) { await $0.mark(item.summary.id, pinned: !item.summary.pinned) } }
                     Button("Rename", systemImage: "pencil") { renaming = item }
-                    Button("Archive", systemImage: "archivebox") { act(on: item) { await $0.mark(item.summary.id, archived: true) } }
+                    Button("Archive", systemImage: "archivebox") {
+                        // Where it only leaves the list, nobody is asked.
+                        if app.machine(of: item)?.archiveNotice(item.summary.id) != nil { archiving = item } else { act(on: item) { await $0.mark(item.summary.id, archived: true) } }
+                    }
                 }
         }
         ForEach(app.machines.filter { $0.hasMore && (app.filter == nil || app.filter == $0.id) }) { machine in
@@ -147,6 +151,7 @@ struct HomeScreen: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.hit.title ?? "New session").font(.body.weight(.semibold)).foregroundStyle(Look.ink).lineLimit(1)
                     Text(marked(Exact.quotedProse(item.snippet))).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(3)
+                    if let who = app.whoDecides(in: item) { WhoDecides(words: who).font(.subheadline) }
                     Text(verbatim: item.machine).font(.caption.monospaced()).foregroundStyle(Look.quiet)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -181,6 +186,32 @@ extension View {
     /// It belongs to what is on screen in every posture. The list is not, once the phone is folded shut or turned, and the question
     /// would then keep all others from being answered without being there itself.
     func asksForName(_ item: Binding<SessionItem?>, save: @escaping (SessionItem, String) -> Void) -> some View { modifier(NameAlert(item: item, save: save)) }
+
+    /// `notice`: what archiving stops and starts there.
+    func asksToArchive(_ isAsking: Binding<Bool>, notice: String?, archive: @escaping () -> Void) -> some View {
+        modifier(ArchiveAlert(isAsking: isAsking, notice: notice, archive: archive))
+    }
+}
+
+private struct ArchiveAlert: ViewModifier {
+    @Binding var isAsking: Bool
+    var notice: String?
+    var archive: () -> Void
+    @State private var isShown = false
+
+    func body(content: Content) -> some View {
+        content.alert("Archive this session?", isPresented: $isShown) {
+            Button("Archive", role: .destructive) {
+                archive()
+                isAsking = false
+            }
+            Button("Cancel", role: .cancel) { isAsking = false }
+        } message: {
+            // It can have come to ask by itself while this is open.
+            if let notice { Text(notice) }
+        }
+        .comesBack($isShown, while: isAsking)
+    }
 }
 
 private struct NameAlert: ViewModifier {
@@ -276,6 +307,7 @@ struct SessionRow: View {
                 if let line = item.line, !line.isEmpty {
                     Text(verbatim: Exact.quotedProse(line)).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(2)
                 }
+                if let who = item.whoDecides { WhoDecides(words: who).font(.subheadline) }
                 Text(verbatim: facts).font(.caption.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
             }
         }

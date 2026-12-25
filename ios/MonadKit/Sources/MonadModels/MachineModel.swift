@@ -980,7 +980,9 @@ public final class MachineModel: Identifiable {
     func model(of session: SessionSummary) -> String? { info?.model(session.model, of: session.backend) ?? session.model }
 
     func item(_ session: SessionSummary) -> SessionItem {
-        SessionItem(summary: session, model: model(of: session), machineId: id, computerKeys: computerKeys, machine: name, isReachable: reach.isHopeful)
+        SessionItem(
+            summary: session, model: model(of: session), machineId: id, computerKeys: computerKeys, machine: name, isReachable: reach.isHopeful,
+            whoDecides: whoDecides(asking(of: session)))
     }
 
     /// What a session is has to be known before anything is sent to it. The news say it of one that is on the list, and nothing
@@ -1027,10 +1029,21 @@ public final class MachineModel: Identifiable {
     private static let longestWish = 300.0
 
     /// The log and the news of a session both say it, each with its number, and the higher one counts. Nil where nothing is known of the session.
-    public func asking(in session: String) -> Asking? {
-        guard let summary = summary(of: session) else { return nil }
-        let change = changes[session].flatMap { $0.seq > summary.lastSeq ? $0.to : nil }
-        return Asking(word: change ?? summary.permissions ?? .ask, isSure: isCurrent(session))
+    public func asking(in session: String) -> Asking? { summary(of: session).map(asking(of:)) }
+
+    func asking(of session: SessionSummary) -> Asking {
+        let change = changes[session.id].flatMap { $0.seq > session.lastSeq ? $0.to : nil }
+        return Asking(word: change ?? session.permissions ?? .ask, isSure: isCurrent(session.id))
+    }
+
+    /// In a list, where only a session that does not ask says it.
+    func whoDecides(in session: String) -> String? { asking(in: session).flatMap(whoDecides) }
+    private func whoDecides(_ asking: Asking) -> String? { asking.isFree ? AskingWords.name(asking) : nil }
+
+    /// What archiving stops and starts there, because it has the session ask. Nil where one tap is enough.
+    public func archiveNotice(_ session: String) -> String? {
+        guard let asking = asking(in: session), asking.isFree else { return nil }
+        return AskingWords.archiving(asking, isAnswering: isAnswering(session), starts: startsWhenItAsks(in: session))
     }
 
     /// What is known of it is what the computer said since the line to it is there. A short break changes nothing.
