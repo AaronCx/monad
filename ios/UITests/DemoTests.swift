@@ -783,8 +783,34 @@ final class DemoTests: XCTestCase {
             // More than has room without the step.
             for _ in 0..<14 { more.tap() }
             XCTAssert(text("number 14").waitForExistence(timeout: 30))
-            XCTAssert(text("number 14").wait(for: \.isHittable, toEqual: true, timeout: 10), closesIt ? "the step is closed, and what came is out of sight" : "what came is out of sight")
+            XCTAssert(isInSight(text("number 14")), closesIt ? "the step is closed, and what came is out of sight" : "what came is out of sight")
         }
+    }
+
+    /// A finger went up and came back to the end. What comes then is seen as before, also above the keyboard.
+    func testWhoeverCameBackToTheEndSeesWhatComes() {
+        app.launchArguments = ["-gallery", "84-command-says-more"]
+        app.launch()
+        let answer = text("There are 4,096 tiles"), more = app.buttons["More"].firstMatch
+        XCTAssert(answer.waitForExistence(timeout: 60) && more.waitForExistence(timeout: 10))
+        let there = answer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        for way in [60, -90] as [CGFloat] { there.press(forDuration: 0.05, thenDragTo: there.withOffset(CGVector(dx: 0, dy: way)), withVelocity: .slow, thenHoldForDuration: 0.3) }
+        for number in 1...6 {
+            more.tap()
+            XCTAssert(text("number \(number)").waitForExistence(timeout: 10) && isInSight(text("number \(number)")), "number \(number) is out of sight")
+        }
+        composer.tap()
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssert(isInSight(text("number 6")), "the newest is behind the keyboard")
+    }
+
+    /// Above the field to write in. That a line can be tapped says nothing: it is said of one behind the keyboard too.
+    private func isInSight(_ line: XCUIElement) -> Bool {
+        for _ in 0..<50 {
+            if line.frame.maxY <= composer.frame.minY, line.frame.minY >= 0 { return true }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        return false
     }
 
     /// On a line that comes and goes, whoever reads in the middle keeps their place.

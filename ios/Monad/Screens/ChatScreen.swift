@@ -98,10 +98,14 @@ struct ChatScreen: View {
         // to the end as well counts that room twice, and a short conversation is then above the screen, with nothing in sight.
         // While someone reads further up, or in the box of a step, nothing moves under their eyes.
         .defaultScrollAnchor(isFollowing && boxBeingRead == nil ? .bottom : .top, for: .sizeChanges)
-        .onScrollPhaseChange { _, phase in
+        .onScrollPhaseChange { _, phase, context in
             let now = phase == .interacting || phase == .decelerating || phase == .tracking
             // Where it came to rest counts, also when the last step of it was not measured.
-            if isTouched, !now { (isFollowing, boxBeingRead) = (isNearEnd, nil) }
+            if isTouched, !now {
+                let below = Self.below(context.geometry)
+                (isFollowing, boxBeingRead) = (below < 80, nil)
+                if isFollowing { settle(below) }
+            }
             if isTouched != now { isTouched = now }
         }
         // Only a finger decides whether it follows. Nothing here scrolls: what is measured would change by it, without end.
@@ -201,6 +205,15 @@ struct ChatScreen: View {
         let first = talk.items.first?.id, top = position.viewID(type: Int64.self) ?? first
         await talk.loadOlder(isAtTheEnd: isFollowing)
         if let top, !isFollowing, talk.items.first?.id != first { position.scrollTo(id: top, anchor: .top) }
+    }
+
+    /// iOS keeps the end in sight only where the conversation stands exactly there, at a position that nothing has moved. After a finger, what comes would
+    /// be below the screen or behind the keyboard. So it goes the rest of the way, and has a new position then, as when it was opened.
+    private func settle(_ below: CGFloat) {
+        if below < 1 { return position = ScrollPosition(idType: Int64.self) }
+        withAnimation(.snappy(duration: 0.2)) { position.scrollTo(edge: .bottom) } completion: {
+            if !isTouched { position = ScrollPosition(idType: Int64.self) }
+        }
     }
 
     /// How far the end is below the screen. `containerSize` is without the room at the edges, so with it nobody was ever at the end.
