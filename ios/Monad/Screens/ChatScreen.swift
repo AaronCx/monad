@@ -621,6 +621,8 @@ struct SessionScreen: View {
         .choosesOnlyByTaps()
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Session").navigationBarTitleDisplayMode(.inline).closeButton()
+        // Who gets the chat and who pays can be another one by now, and no news say that.
+        .task { await talk.optionsOpened() }
     }
 
     private var line: some View { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large) }
