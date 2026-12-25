@@ -2,10 +2,10 @@ import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BackendHooks } from "@aaroncx/engine";
-import type { BackendState, HarnessState, ModelChoice } from "@aaroncx/protocol";
+import type { BackendState, ModelChoice } from "@aaroncx/protocol";
 import { AcpClientBackend } from "../acp-client.ts";
 import { defaultChildEnv } from "../claude.ts";
-import { type HarnessLook, lookAtHarness } from "../harness.ts";
+import { type GatedLook, lookAtHarness } from "../harness.ts";
 import { aboutOf, CLIENT, isSignedOut } from "./backend.ts";
 import { GateError, REFUSED } from "./gate.ts";
 import { CODEX_HARNESS, effortsHere, SIGN_IN } from "./harness.ts";
@@ -15,16 +15,6 @@ import { requireSandbox } from "./run.ts";
 import { type CodexStart, type CodexStartOptions, prepareCodexStart } from "./start.ts";
 
 type Env = Record<string, string | undefined>;
-
-/**
- * How Codex stands. `not_available` is for the person at the computer: monad does not start it here, whatever they set up in
- * monad. With a `hint` it is about this one computer, and without one nobody can change it.
- */
-export type CodexLook = Omit<HarnessLook, "state"> & {
-  state: HarnessState;
-  /** What a session can run on, when it is ready. */
-  models?: ModelChoice[];
-};
 
 /** What a person with a phone reads of each state: why, and the one next step. The computer's own person gets `detail` too. */
 export const CODEX_HINTS: Record<Exclude<BackendState, "ready">, string> & { stopped: string } = {
@@ -147,7 +137,7 @@ async function tryStart({ env = process.env, passedOn, machine, pair, program, t
 }
 
 /** The look at Codex: one state, and the one next step. Ready only where Codex started just now, as for a session. Never throws. */
-export async function lookAtCodex(options: CodexLookOptions): Promise<CodexLook> {
+export async function lookAtCodex(options: CodexLookOptions): Promise<GatedLook> {
   return await codexLooks(options)(options.signal);
 }
 
@@ -159,7 +149,7 @@ const STARTED_COUNTS_MS = 60 * 60_000;
  * takes a twentieth of a second and asks nobody. Codex is started where that has not been for an hour, or with `again`: it takes one
  * second, and Codex asks the account's server six or seven small things.
  */
-export function codexLooks(options: Omit<CodexLookOptions, "signal">, now: () => number = Date.now): (signal: AbortSignal, again?: boolean) => Promise<CodexLook> {
+export function codexLooks(options: Omit<CodexLookOptions, "signal">, now: () => number = Date.now): (signal: AbortSignal, again?: boolean) => Promise<GatedLook> {
   const { env = process.env, limitMs = LOOK_LIMIT_MS } = options;
   const { version } = CODEX_HARNESS;
   /** What Codex started with, and until when that counts. */
@@ -167,7 +157,7 @@ export function codexLooks(options: Omit<CodexLookOptions, "signal">, now: () =>
   /** Another sign-in is another file. monad never opens it. */
   const signIn = () => statSync(join(codexHome(env), "auth.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
 
-  const look = async (signal: AbortSignal): Promise<CodexLook> => {
+  const look = async (signal: AbortSignal): Promise<GatedLook> => {
     const why = await whyNoCodex({ ...options, pair: undefined, signal });
     if (why !== undefined) {
       const isKind = codexUnavailable(process.platform, process.arch, options.passedOn) !== undefined;
@@ -199,7 +189,7 @@ export function codexLooks(options: Omit<CodexLookOptions, "signal">, now: () =>
       started = undefined;
     }
     const limit = AbortSignal.timeout(limitMs);
-    const isNot = (detail: string): CodexLook => ({ state: "unreachable", hint: CODEX_HINTS.unreachable, detail, version });
+    const isNot = (detail: string): GatedLook => ({ state: "unreachable", hint: CODEX_HINTS.unreachable, detail, version });
     let seen = await look(AbortSignal.any([signal, limit])).catch((error: Error) => isNot(error.message));
     if (seen.state !== "ready") {
       started = undefined;

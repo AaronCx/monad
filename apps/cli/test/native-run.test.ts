@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import { agent, methods, PROTOCOL_VERSION, type RequestPermissionResponse } from "@agentclientprotocol/sdk";
+import { agent, methods, PROTOCOL_VERSION, RequestError, type RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import { REPLAY_COUNT_META_KEY } from "@aaroncx/protocol";
 import { bootDaemon, control, type TestDaemon, waitFor } from "../../daemon/test/helpers.ts";
@@ -455,11 +455,19 @@ test("a backend monad does not know is refused before anything starts, and one m
     code: 1,
     stdout: "",
     stderr:
-      'monad: --backend: expected "claude-acp", "codex-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)\n',
+      'monad: --backend: expected "claude-acp", "codex-acp", "opencode-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)\n',
   });
   expect((await monad(["run", "--backend"])).stderr).toStartWith("monad: --backend: expected");
   const attach = await monad(["attach", sessionId, "--backend", fake.backend]);
   expect([attach.code, attach.stderr]).toEqual([1, "monad: --backend applies to run only\n"]);
+  for (const [args, said] of [
+    [["attach", sessionId, "--model", "m"], "--model applies to run only"],
+    [["run", "--backend", fake.backend, "--model", "m"], "--model: the id of a native backend has its model already"],
+    [["run", "--backend", "claude-acp", "--model"], "--model needs the id of a model"],
+    [["run", "--backend", "opencode-acp"], "opencode takes no model by itself. Pick one for this chat. Name it with --model. What there is shows: monad harness models opencode"],
+  ] as const) {
+    expect(await monad([...args])).toEqual({ code: 1, stdout: "", stderr: `monad: ${said}\n` });
+  }
   const elsewhere = await monad(["run", "--backend", "native:openai-compatible/m@http://192.0.2.1/v1", "-p", "hello"]);
   expect(elsewhere.code).toBe(1);
   expect(elsewhere.stderr).toStartWith(
@@ -481,7 +489,13 @@ test("a monadd from before --backend, which opens a claude-acp session whatever 
           protocolVersion: PROTOCOL_VERSION,
           agentCapabilities: { loadSession: true },
         }))
-        .onRequest(methods.agent.session.new, () => ({ sessionId: "old-session" }))
+        .onRequest(methods.agent.session.new, ({ params }) => {
+          // One from after it, and from before there was opencode, takes only the ids that it knows.
+          if (params._meta?.["monad.sh/backend"] === "opencode-acp") {
+            throw RequestError.invalidParams(undefined, '_meta["monad.sh/backend"]: expected "claude-acp", "codex-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)');
+          }
+          return { sessionId: "old-session" };
+        })
         .onRequest(methods.agent.session.prompt, (ctx) => {
           prompts.push(ctx.params.prompt);
           return { stopReason: "end_turn" as const };
@@ -511,6 +525,19 @@ test("a monadd from before --backend, which opens a claude-acp session whatever 
     // claude-acp it does serve, named or not.
     const vendor = await monad(["run", "--backend", "claude-acp", "-p", "hello"], {}, home);
     expect([vendor.code, vendor.stdout, prompts.length]).toEqual([0, "session: old-session\n", 1]);
+    const unknown = await monad(["run", "--backend", "opencode-acp", "--model", "openai/gpt", "-p", "hello"], {}, home);
+    expect(unknown).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: "could not start the session: the running monadd does not know the backend opencode-acp. It is older than this monad: run monad daemon stop, then try again.\n",
+    });
+    // It knows of no model in a start either, and its own is somebody else's choice.
+    const model = await monad(["run", "--model", "haiku", "-p", "hello"], {}, home);
+    expect([model.code, model.stderr, prompts.length]).toEqual([
+      1,
+      "monad: the running monadd opened a session with another model than haiku, so nothing was sent to it. It is older than this monad: run monad daemon stop, then try again.\n",
+      1,
+    ]);
   } finally {
     await old.close();
   }

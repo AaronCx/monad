@@ -113,8 +113,8 @@ export const ReviewRequestSchema = z.object({
   trust: TrustLevelSchema.optional(),
   /** --install: install an untrusted PR's dependencies anyway. */
   install: z.boolean().optional(),
-  /** A review runs only with Claude. Codex is read here too, so that the refusal can say what to take instead. */
-  backend: z.enum(["claude-acp", "codex-acp"]).optional(),
+  /** A review runs only with Claude. Codex and opencode are read here too, so that the refusal can say what to take instead. */
+  backend: z.enum(["claude-acp", "codex-acp", "opencode-acp"]).optional(),
 });
 export type ReviewRequest = z.infer<typeof ReviewRequestSchema>;
 

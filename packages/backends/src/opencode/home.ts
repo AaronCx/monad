@@ -17,11 +17,22 @@ export function opencodeHome(env: Env = process.env): string {
 export const OPENCODE_TOOLS: readonly string[] = ["shell", "write", "edit", "patch", "read", "glob", "grep"];
 
 /**
- * Whose models monad lets opencode use, by opencode's names for them: a list of what may be, so that one that a later version
+ * Whose models monad lets opencode use, by opencode's names for them, and what people call them: a list of what may be, so that one that a later version
  * brings, or that a key in the environment turns on, is not among them. The free models of opencode's own service are not, and
  * neither are those on this computer, which monad's own loop has.
  */
-export const OPENCODE_PROVIDERS: readonly string[] = ["anthropic", "openai", "google", "xai", "openrouter", "github-copilot"];
+export const PROVIDER_NAMES: Readonly<Record<string, string>> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  google: "Google",
+  xai: "xAI",
+  openrouter: "OpenRouter",
+  "github-copilot": "GitHub Copilot",
+};
+export const OPENCODE_PROVIDERS: readonly string[] = Object.keys(PROVIDER_NAMES);
+
+export const nameOf = (provider: string): string => PROVIDER_NAMES[provider] ?? provider;
+export const signInAt = (provider: string): string => `opencode is not signed in with ${nameOf(provider)}. On the computer run: monad harness login opencode`;
 
 /** The name of monad's own model server in opencode's settings, and its two models: opencode gives other tools to one of the name gpt. */
 export const TRIAL_PROVIDER = "monad-trial";
@@ -76,6 +87,10 @@ export interface SettingsOptions {
   gate: string;
   /** Where monad's own model listens (trial.ts). */
   trialServer: string;
+  /** The provider of the session's model, which is then the only one there. Without it all of monad's list are. */
+  provider?: string;
+  /** With whom somebody may sign in: for the command that does it, and for nothing else (sign-in.ts). */
+  connect?: readonly string[];
   /** For tests: providers with their servers on this computer, under a name of theirs or of a real one. */
   testProviders?: Record<string, ProviderSettings>;
 }
@@ -102,6 +117,15 @@ const PARTS_OFF = [
   "tool.*",
 ];
 
+/**
+ * The parts that ask their provider for a list of its models as soon as somebody is signed in there, by the provider: in a session
+ * with another one they are off, so that nobody but the one who gets the chat hears of it.
+ */
+const ASKS_FOR_MODELS: Record<string, string> = { openrouter: "provider.openrouter", "github-copilot": "provider.github.copilot" };
+
+/** Whether what a session can run on is what this provider says as it starts, and not what opencode brings. */
+export const asksForModels = (provider: string): boolean => Object.hasOwn(ASKS_FOR_MODELS, provider);
+
 /** Of several policies for one thing the last one counts. */
 const POLICIES = [
   // Each call needs a decision of its own: no rule, and no yes from before, settles it.
@@ -121,11 +145,13 @@ const POLICIES = [
  * project counts. `model` is monad's own, which answers nothing but its trial, so that no message ever goes to a model that
  * nobody chose. The title of a conversation would be such a message: opencode asks another, smaller model for it.
  */
-export function opencodeSettings({ gate, trialServer, testProviders = {} }: SettingsOptions): string {
+export function opencodeSettings({ gate, trialServer, provider, connect = [], testProviders: all = {} }: SettingsOptions): string {
+  const testProviders = Object.fromEntries(Object.entries(all).filter(([name]) => provider === undefined || name === provider));
   if (Object.values(testProviders).some(({ settings }) => new URL(settings.baseURL).hostname !== "127.0.0.1")) {
     throw new Error("a server for tests is on this computer");
   }
-  const allowed = [...OPENCODE_PROVIDERS, TRIAL_PROVIDER, ...Object.keys(testProviders)];
+  const allowed = [...(provider === undefined ? OPENCODE_PROVIDERS : [provider]), TRIAL_PROVIDER, ...Object.keys(testProviders)];
+  const others = provider === undefined ? [] : Object.entries(ASKS_FOR_MODELS).flatMap(([name, part]) => (name === provider ? [] : [part]));
   const text = JSON.stringify({
     update: "disable",
     share: "disabled",
@@ -137,14 +163,18 @@ export function opencodeSettings({ gate, trialServer, testProviders = {} }: Sett
     shell: gate,
     model: `${TRIAL_PROVIDER}/${TRIAL_MODELS[0]}`,
     agents: { title: { disabled: true } },
-    plugins: [...PARTS_OFF.map((name) => `-opencode.${name}`), ...OPENCODE_TOOLS.map((name) => `opencode.tool.${name}`)],
+    plugins: [...[...PARTS_OFF, ...others].map((name) => `-opencode.${name}`), ...OPENCODE_TOOLS.map((name) => `opencode.tool.${name}`)],
     permissions: [
       ["*", "deny"],
       // A second question for what lies outside the folder. The first one has the place already.
       ["external_directory", "allow"],
       ...["shell", "edit", "read", "glob", "grep"].map((action) => [action, "ask"]),
     ].map(([action, effect]) => ({ action, resource: "*", effect })),
-    policies: [...POLICIES, ...allowed.map((name) => ["provider.use", name, "allow"])].map(([action, resource, effect]) => ({ action, resource, effect })),
+    policies: [
+      ...POLICIES,
+      ...allowed.map((name) => ["provider.use", name, "allow"]),
+      ...connect.map((name) => ["integration.connect", name, "allow"]),
+    ].map(([action, resource, effect]) => ({ action, resource, effect })),
     providers: {
       ...testProviders,
       [TRIAL_PROVIDER]: {

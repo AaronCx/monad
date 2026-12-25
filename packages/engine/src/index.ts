@@ -7,6 +7,7 @@ export { checksBinding } from "./checks-binding.ts";
 export { containmentOf, foldLoosely, isPathInside, pathWithin, resolvePhysicalPath, vendorOpensAsWritten } from "./containment.ts";
 export * from "./indexer.ts";
 export * from "./devices.ts";
+export * from "./gated-harness.ts";
 export * from "./http-guard.ts";
 export * from "./mixed.ts";
 export * from "./own-file.ts";

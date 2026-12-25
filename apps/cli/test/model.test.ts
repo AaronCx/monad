@@ -587,9 +587,9 @@ describe("remove", () => {
 
 describe("with a running monadd", () => {
   let daemon: TestDaemon;
-  /** Without Codex, which stands as it does on this computer. */
+  /** Without Codex and opencode, which stand as they do on this computer. */
   const backends = async () =>
-    (await control<{ backends: HarnessEntry[] }>(daemon, "/v1/harness")).backends.filter(({ id }) => id !== "codex-acp").map(({ id, state }) => `${id} ${state}`);
+    (await control<{ backends: HarnessEntry[] }>(daemon, "/v1/harness")).backends.filter(({ id }) => id !== "codex-acp" && id !== "opencode-acp").map(({ id, state }) => `${id} ${state}`);
 
   test("a new model is in its list without a restart, and the change of the file asks nobody else", async () => {
     daemon = await bootDaemon(home);
@@ -705,6 +705,21 @@ describe.skipIf(WINDOWS)("on a pseudo terminal", () => {
     const { proc, screen } = run("-e", `import { processTerminal } from ${module}; await processTerminal().quietly(Bun.sleep(1)); console.log("raw: " + process.stdin.isRaw);`);
     expect(await proc.exited).toBe(0);
     expect(screen()).toContain("raw: false");
+  });
+
+  test("a terminal that is to show nothing while something runs does so only then, also where that fails", async () => {
+    const module = JSON.stringify(new URL("../src/terminal.ts", import.meta.url).href);
+    const { proc, screen } = run("-e", `
+      import { processTerminal } from ${module};
+      const terminal = processTerminal();
+      const look = () => console.log(Bun.spawnSync(["stty", "-a"], { stdin: "inherit" }).stdout.toString().match(/-?\\b(echo|icanon|isig)\\b/g).toSorted().join());
+      await terminal.unseen(async () => look());
+      look();
+      await terminal.unseen(() => terminal.quietly(Promise.reject(new Error("no")))).catch(() => {});
+      look();
+    `);
+    expect(await proc.exited).toBe(0);
+    expect(screen().trim().split(/\s+/)).toEqual(["-echo,icanon,isig", "echo,icanon,isig", "echo,icanon,isig"]);
   });
 
   test("Ctrl-C at the key ends the command with 130, and the file is as it was", async () => {

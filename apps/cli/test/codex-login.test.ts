@@ -82,7 +82,7 @@ afterEach(async () => {
   await removeDir(root);
 });
 
-const terminal: Terminal = { interactive: false, columns: () => undefined, write: () => {}, ask: async () => undefined, askHidden: async () => undefined, quietly: (work) => work, onInterrupt: () => () => {} };
+const terminal: Terminal = { interactive: false, columns: () => undefined, write: () => {}, ask: async () => undefined, askHidden: async () => undefined, quietly: (work) => work, unseen: (work) => work(), onInterrupt: () => () => {} };
 
 /** Runs the command as the person does, and gives all that they read, Codex's own words too. */
 async function harness(args: string[], more: Partial<CodexLoginOptions> = {}) {
@@ -257,7 +257,7 @@ test("where no monadd can be told, the person is signed in all the same", async 
 });
 
 test("anything else is refused with what there is", async () => {
-  const usage = "monad harness: use monad harness, monad harness login codex or monad harness logout codex";
+  const usage = "monad harness: use monad harness, or monad harness login or logout with codex or opencode, or monad harness models opencode";
   for (const args of [["codex"], ["login"], ["login", "claude"], ["login", "codex", "--with-api-key"], ["logout"], ["status"]]) {
     await harness(args).then(
       () => {

@@ -376,7 +376,7 @@ describe("a native session over the HTTP transport", () => {
       );
     const elsewhere = "native:openai-compatible/m@http://192.0.2.1/v1";
     const grammar =
-      'Invalid params: _meta["monad.sh/backend"]: expected "claude-acp", "codex-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)';
+      'Invalid params: _meta["monad.sh/backend"]: expected "claude-acp", "codex-acp", "opencode-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)';
     const onlyLocal = `Invalid params: monadd sends native requests only to a loopback base URL or to providers["openai-compatible"].baseURL in ${providers}`;
 
     expect(await refusal("native:Gemini/x")).toEqual([-32602, grammar]);

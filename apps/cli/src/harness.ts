@@ -1,4 +1,22 @@
-import { type CodexSignInOptions, hasCodexSignIn, requireCodex, signInCodex, signOutCodex, type WhyNoCodexOptions, whyNoCodex } from "@aaroncx/backends";
+import {
+  type CodexSignInOptions,
+  GateError,
+  hasCodexSignIn,
+  OPENCODE_SIGN_INS,
+  type OpencodeSignIn,
+  type OpencodeSignInOptions,
+  opencodeModels,
+  opencodeSignIns,
+  requireCodex,
+  settleSignIn,
+  signInCodex,
+  signInOpencode,
+  signOutCodex,
+  signOutOpencode,
+  type WhyNoCodexOptions,
+  whyNoCodex,
+} from "@aaroncx/backends";
+import { BackendSetupError } from "@aaroncx/engine";
 import { type HarnessEntry, ListHarnessesResponseSchema } from "@aaroncx/protocol";
 import { claudeLoginCommand } from "./client.ts";
 import { authHeaders, type DaemonHandle, ensureDaemon, findRunningDaemon } from "./daemon.ts";
@@ -40,17 +58,16 @@ function providerOf({ provider }: HarnessEntry): string {
 }
 
 const CODEX_LOGIN = "monad harness login codex";
+const OPENCODE_LOGIN = "monad harness login opencode";
+const LOGINS: Record<string, string | undefined> = { "claude-code": undefined, codex: CODEX_LOGIN, opencode: OPENCODE_LOGIN };
 
-/** What the person at this computer can do about an entry that is not ready. */
+/** What the person at this computer can do about an entry that is not ready, and of opencode also with whom they are signed in. */
 function reasonOf(entry: HarnessEntry): string | undefined {
   if (entry.state === "ready") {
-    return undefined;
+    return entry.detail && displayText(entry.detail);
   }
-  if (entry.state === "not_signed_in" && entry.harness?.id === "claude-code") {
-    return `${nameOf(entry)} is not signed in. Run this in your terminal:\n  ${claudeLoginCommand()}`;
-  }
-  if (entry.state === "not_signed_in" && entry.harness?.id === "codex") {
-    return `${nameOf(entry)} is not signed in. Run this in your terminal:\n  ${CODEX_LOGIN}`;
+  if (entry.state === "not_signed_in" && entry.harness !== undefined && entry.harness.id in LOGINS) {
+    return `${nameOf(entry)} is not signed in. Run this in your terminal:\n  ${LOGINS[entry.harness.id] ?? claudeLoginCommand()}`;
   }
   if (entry.state === "not_available" && entry.detail !== undefined) {
     return displayText(entry.detail); // A whole sentence, which names it.
@@ -97,12 +114,21 @@ export function harnessText(entries: HarnessEntry[]): string {
 const HELP = `Usage: monad harness
        monad harness login codex
        monad harness logout codex
+       monad harness login opencode [name]
+       monad harness logout opencode [name]
+       monad harness models opencode
 
 What sessions can run on here, how it stands, and what to do where something is missing.
 
 login codex signs you in to Codex for monad: Codex shows a link and a code, and you can finish that on any device.
 It keeps its sign-in in a folder of monad's own. The Codex that you may have installed is not touched, and it does
 not know of this one. A new login ends the one from before at once. logout codex signs monad's Codex out again.
+
+login opencode shows with whom you can sign in, what each costs or needs, and lets you pick. With a name it goes there
+directly: ${Object.keys(OPENCODE_SIGN_INS).join(", ")}. A key is typed into opencode itself: monad neither
+sees nor keeps it. opencode keeps its sign-ins in a folder of monad's own, apart from an opencode that you may have
+installed. logout opencode takes them all back, or the one that you name. models opencode lists every model that a
+session can run on with them, for: monad run --backend opencode-acp --model <model>
 `;
 
 /** For tests, what they put in the place of the issuer, of the computer and of Codex. */
@@ -119,13 +145,13 @@ export async function lookAgain(): Promise<void> {
 }
 
 /** Has `work` end when somebody ends this program, or its terminal: Codex would go on alone, and sign them in later. */
-async function untilStopped<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+async function untilStopped<T>(work: (stop: AbortController) => Promise<T>): Promise<T> {
   const stop = new AbortController();
   const listener = () => stop.abort();
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   signals.forEach((signal) => process.on(signal, listener));
   try {
-    return await work(stop.signal);
+    return await work(stop);
   } finally {
     signals.forEach((signal) => process.off(signal, listener));
   }
@@ -141,7 +167,7 @@ async function loginCodex(terminal: Terminal, options: CodexLoginOptions): Promi
   if (hasCodexSignIn(options.env)) {
     terminal.write("You are signed out of Codex for monad now, until this sign-in is finished.\n\n");
   }
-  if (!(await untilStopped((signal) => signInCodex((text) => terminal.write(text), { ...options, signal })))) {
+  if (!(await untilStopped(({ signal }) => signInCodex((text) => terminal.write(text), { ...options, signal })))) {
     terminal.write(`\nThe sign-in did not finish, and nobody is signed in to Codex for monad now. Try again with: ${CODEX_LOGIN}\n`);
     return 1;
   }
@@ -158,7 +184,177 @@ async function logoutCodex(terminal: Terminal, options: CodexLoginOptions): Prom
   return 0;
 }
 
-export async function cmdHarness(argv: string[], terminal: Terminal = processTerminal(), codex: CodexLoginOptions = { changed: lookAgain }): Promise<number> {
+/** For tests, what they put in the place of the computer and of the way to other ones. */
+export type OpencodeLoginOptions = OpencodeSignInOptions & Pick<CodexLoginOptions, "changed">;
+
+const PLAN_OF_CLAUDE =
+  "opencode cannot use a Claude plan, and monad has no way around that. For your plan start a session with Claude Code, which is what monad run does by itself. With an API key of Anthropic's, paid by use: monad harness login opencode anthropic";
+
+/** Every way to sign in, with a number for each. */
+function menu(signedIn: string[]): string {
+  const ways = Object.entries(OPENCODE_SIGN_INS).map(([name, way], index) => ({ name, number: index + 1, ...way }));
+  const row = ({ name, number, title, about }: (typeof ways)[number]) =>
+    `  ${number}  ${title.padEnd(14)}  ${about}${signedIn.includes(name) ? " (you are signed in)" : ""}`;
+  return [
+    "opencode works with models of several companies, and you choose with whom you sign in.",
+    "",
+    "With an API key, which you make on their website. You pay by use:",
+    ...ways.filter(({ by }) => by === "key").map(row),
+    "",
+    "With a plan that you have, by a link and a code that you can finish on any device:",
+    ...ways.filter(({ by }) => by === "link").map(row),
+    "",
+    "",
+  ].join("\n");
+}
+
+/** The name of the way that somebody picks; undefined where they pick none. */
+async function pickWay(terminal: Terminal, signedIn: string[], signal: AbortSignal): Promise<string | undefined> {
+  const names = Object.keys(OPENCODE_SIGN_INS);
+  terminal.write(menu(signedIn));
+  for (;;) {
+    const typed = (await terminal.ask("Number (Enter for none): ", signal))?.trim().toLowerCase();
+    if (typed === undefined || typed === "") {
+      return undefined;
+    }
+    const name = names[Number(typed) - 1] ?? names.find((each) => each === typed);
+    if (name !== undefined) {
+      return name;
+    }
+    terminal.write(`Type a number from 1 to ${names.length}, or Enter for none.\n`);
+  }
+}
+
+/** What a person reads before opencode asks. It takes a moment to start. */
+function beforeOpencodeAsks({ title, by }: OpencodeSignIn): string {
+  return by === "key"
+    ? `In a moment opencode asks for your ${title} key. What you type goes to opencode alone: monad neither sees nor keeps it.\n\n`
+    : `In a moment opencode shows a link and a code for ${title}. Open the link on any device, type the code there, and come back.\n\n`;
+}
+
+async function loginOpencode(name: string | undefined, terminal: Terminal, options: OpencodeLoginOptions, stop: AbortController): Promise<number> {
+  if (name === "claude") {
+    terminal.write(`${PLAN_OF_CLAUDE}\n`);
+    return 1;
+  }
+  if (!terminal.interactive) {
+    terminal.write(`This needs a terminal, because opencode asks you there. Run it in one: ${OPENCODE_LOGIN}\n`);
+    return 1;
+  }
+  const looking = opencodeSignIns(options); // First, because it says why opencode does not start where it does not.
+  if ((await terminal.quietly(looking)) === undefined) {
+    stop.abort();
+  }
+  const before = await looking;
+  const picked = name ?? (await pickWay(terminal, before.names, stop.signal));
+  const way = OPENCODE_SIGN_INS[picked ?? ""];
+  if (picked === undefined || way === undefined) {
+    terminal.write("Nothing was changed.\n");
+    return 1;
+  }
+  terminal.write(`${name === undefined ? "\n" : ""}${beforeOpencodeAsks(way)}`);
+  const other = before.names.find((each) => OPENCODE_SIGN_INS[each]?.provider === way.provider);
+  if (other !== undefined) {
+    terminal.write(`You are signed in with ${OPENCODE_SIGN_INS[other]?.title}${other === picked ? " already" : ""}. This takes its place once it is done.\n\n`);
+  }
+  await signInOpencode(picked, options);
+  let isOver = false;
+  const settling = settleSignIn(picked, before, options)
+    .catch(() => undefined)
+    .finally(() => {
+      isOver = true;
+    });
+  while (!isOver) {
+    await terminal.quietly(settling); // Until the end, whatever somebody types now: a Ctrl-C would end what monad runs for it.
+  }
+  const isDone = await settling;
+  if (isDone === undefined) {
+    terminal.write("\nmonad could not see what came of this sign-in. How opencode stands, and with whom it is signed in, shows: monad harness\n");
+    return 1;
+  }
+  if (!isDone) {
+    terminal.write(`\nThe sign-in did not finish, and nothing changed. Try again with: ${OPENCODE_LOGIN} ${picked}\n`);
+    return 1;
+  }
+  const isUntried = way.by === "key" ? ` Whether the key is right shows with your first message: nobody has asked ${way.title} yet.` : "";
+  terminal.write(`\nopencode is signed in with ${way.title} for monad.${isUntried}\nIts models: monad harness models opencode\nA session: monad run --backend opencode-acp --model <model>\n`);
+  return 0;
+}
+
+async function logoutOpencode(name: string | undefined, terminal: Terminal, options: OpencodeLoginOptions): Promise<number> {
+  const out = (await signOutOpencode(name, options)).map((each) => OPENCODE_SIGN_INS[each]?.title);
+  const whom = name === undefined ? "" : ` with ${OPENCODE_SIGN_INS[name]?.title}`;
+  terminal.write(
+    out.length === 0
+      ? `opencode was not signed in${whom} for monad.\n`
+      : `opencode is signed out of ${out.join(", ")} for monad. A session that runs on it gets no further answer until you sign in again.\n`,
+  );
+  return 0;
+}
+
+async function listOpencodeModels(terminal: Terminal, options: OpencodeLoginOptions): Promise<number> {
+  const { models, mayLack } = await opencodeModels(options);
+  if (models.length === 0) {
+    terminal.write(`opencode is not signed in with anybody. Run this in your terminal:\n  ${OPENCODE_LOGIN}\n`);
+    return 1;
+  }
+  const width = Math.max(...models.map(({ id }) => id.length));
+  terminal.write(models.map(({ id, name }) => `${displayText(id.padEnd(width))}  ${displayText(name)}\n`).join(""));
+  if (mayLack !== undefined) {
+    terminal.write(`\n${mayLack}\n`);
+  }
+  return 0;
+}
+
+const USAGE = "monad harness: use monad harness, or monad harness login or logout with codex or opencode, or monad harness models opencode";
+
+const STOPPED = "\nStopped. With whom opencode is signed in shows: monad harness\n";
+
+/** `login opencode [name]`, `logout opencode [name]` and `models opencode`. */
+async function cmdOpencode([verb, , name, ...rest]: string[], terminal: Terminal, options: OpencodeLoginOptions): Promise<number> {
+  const names = Object.keys(OPENCODE_SIGN_INS);
+  const isName = name === undefined || names.includes(name) || (verb === "login" && name === "claude");
+  if (rest.length > 0 || (verb === "models" && name !== undefined)) {
+    throw new Error(USAGE);
+  }
+  if (!isName) {
+    throw new Error(`monad harness ${verb} opencode: ${displayText(name)} is none of ${names.join(", ")}`);
+  }
+  return await untilStopped(async (stop) => {
+    const all = { ...options, signal: stop.signal };
+    try {
+      if (verb === "login") {
+        // A key belongs to opencode's own prompt, which hides it, and that comes only a moment after monad says so.
+        return await terminal.unseen(() => loginOpencode(name, terminal, all, stop));
+      }
+      return verb === "models" ? await listOpencodeModels(terminal, all) : await logoutOpencode(name, terminal, all);
+    } catch (error) {
+      if (stop.signal.aborted) {
+        terminal.write(STOPPED);
+        return 1;
+      }
+      if (error instanceof GateError || error instanceof BackendSetupError) {
+        terminal.write(`${error.message}\n`); // Why opencode does not start here, and what to do.
+        return 1;
+      }
+      throw error;
+    } finally {
+      if (verb !== "models") {
+        await options.changed?.().catch(() => {}); // The person has done what they wanted all the same.
+      }
+    }
+  });
+}
+
+export async function cmdHarness(
+  argv: string[],
+  terminal: Terminal = processTerminal(),
+  codex: CodexLoginOptions = { changed: lookAgain },
+  opencode: OpencodeLoginOptions = { changed: lookAgain },
+): Promise<number> {
+  if (argv[1] === "opencode" && ["login", "logout", "models"].includes(argv[0] ?? "")) {
+    return await cmdOpencode(argv, terminal, opencode);
+  }
   const words = argv.join(" ");
   switch (words) {
     case "--help":
@@ -177,6 +373,6 @@ export async function cmdHarness(argv: string[], terminal: Terminal = processTer
         await codex.changed?.().catch(() => {}); // The person has done what they wanted all the same.
       }
     default:
-      throw new Error("monad harness: use monad harness, monad harness login codex or monad harness logout codex");
+      throw new Error(USAGE);
   }
 }

@@ -65,8 +65,8 @@ describe("parseReviewFlags", () => {
     expect(() => parseReviewFlags([])).toThrow("needs a PR number or URL");
     expect(() => parseReviewFlags(["1", "--deep"])).toThrow("unknown flag --deep");
     expect(() => parseReviewFlags(["1", "2"])).toThrow("takes one PR");
-    for (const codex of ["codex", "codex-acp"]) {
-      expect(() => parseReviewFlags(["1", "--backend", codex])).toThrow("Codex is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp.");
+    for (const [value, name] of [["codex", "Codex"], ["codex-acp", "Codex"], ["opencode", "opencode"], ["opencode-acp", "opencode"]] as const) {
+      expect(() => parseReviewFlags(["1", "--backend", value])).toThrow(`${name} is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp.`);
     }
     expect(() => parseReviewFlags(["1", "--backend", "native:ollama/m"])).toThrow("unknown backend native:ollama/m: a review runs only with claude-acp");
     expect(() => parseReviewFlags(["1", "--backend"])).toThrow("--backend needs a value: claude-acp, the only one for a review");

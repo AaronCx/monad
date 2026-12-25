@@ -178,6 +178,7 @@ describe("what can decide by itself", () => {
       ["not_trusted", { trust: "untrusted" }],
       ["harness_cannot", { backend: "native:anthropic/claude-x" }],
       ["harness_cannot", { backend: "codex-acp" }],
+      ["harness_cannot", { backend: "opencode-acp" }],
       ["changed_address", { canDecide: "changed_address" }],
       ["version_too_old", { canDecide: "version_too_old" }],
       ["model_cannot", { canDecide: "model_cannot" }],
@@ -188,7 +189,7 @@ describe("what can decide by itself", () => {
     for (const [reason, about] of cases) {
       expect([about, whyItAsks("auto", { ...PLAIN, ...about })]).toEqual([about, reason]);
       // Where it is not about the judge, nothing asks for the same reason or can.
-      const judge = about.backend !== "codex-acp" && ["harness_cannot", "changed_address", "version_too_old", "model_cannot", "not_available"].includes(reason);
+      const judge = !["codex-acp", "opencode-acp"].includes(about.backend ?? "") && ["harness_cannot", "changed_address", "version_too_old", "model_cannot", "not_available"].includes(reason);
       expect([about, whyItAsks("skip", { ...PLAIN, ...about })]).toEqual([about, judge ? undefined : reason]);
     }
     expect(new Set(cases.map(([reason]) => reason))).toEqual(new Set(PermissionsRefusalSchema.options));

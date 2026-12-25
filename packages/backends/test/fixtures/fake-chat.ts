@@ -32,6 +32,8 @@ export const patch = (...lines: string[]): ToolCall => tool("patch", { patchText
 /** An answer that never ends, after its first word. */
 export const forever = (): Response => new Response(new ReadableStream({ start: (stream) => stream.enqueue(new TextEncoder().encode(": wait\n\n")) }), { headers: { "content-type": "text/event-stream" } });
 
+const nameOf = (each: { function?: { name: string }; custom?: { name: string } }): string => (each.function ?? each.custom)?.name ?? "";
+
 export function startFakeChat(): FakeChat {
   let count = 0;
   const fake: Omit<FakeChat, "url" | "stop"> = { next: [], requests: [], others: [] };
@@ -47,7 +49,7 @@ export function startFakeChat(): FakeChat {
       }
       const text = await request.text();
       const { model, tools = [], messages, reasoning_effort: effort } = JSON.parse(text);
-      fake.requests.push({ model, tools: tools.map((each: any) => each.function.name).toSorted(), effort, messages, text });
+      fake.requests.push({ model, tools: tools.map(nameOf).toSorted(), effort, messages, text });
       const instead = fake.instead?.();
       if (instead !== undefined) {
         return instead;
@@ -63,7 +65,10 @@ export function startFakeChat(): FakeChat {
           : [
               ...[answer].flat().map(({ name, input, id }, index) => {
                 const words = typeof input === "string" ? input : JSON.stringify(input);
-                return say({ role: "assistant", tool_calls: [{ index, id: id ?? `call-${count}-${index}`, type: "function", function: { name, arguments: words } }] });
+                // The newest models of OpenAI's take a change as plain text, and call its tool so.
+                const isPlain = tools.some((each: any) => each.type === "custom" && nameOf(each) === name);
+                const call = isPlain ? { type: "custom", custom: { name, input: (input as { patchText?: string }).patchText ?? words } } : { type: "function", function: { name, arguments: words } };
+                return say({ role: "assistant", tool_calls: [{ index, id: id ?? `call-${count}-${index}`, ...call }] });
               }),
               say({}, "tool_calls", usage),
             ];

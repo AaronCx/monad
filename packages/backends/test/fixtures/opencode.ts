@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import type { QuestionCard, SessionRecord } from "@aaroncx/protocol";
 import { createOpencodeBackend, type OpencodeBackendOptions } from "../../src/index.ts";
+import { noteSignIn } from "../../src/opencode/sign-in.ts";
+import { prepareOpencodeStart } from "../../src/opencode/start.ts";
 import { type Answer, THIS_KIND, within } from "./codex.ts";
 import { type CodexMonad, monadWith } from "./codex-monad.ts";
 import { type FakeChat, type NextAnswer, startFakeChat } from "./fake-chat.ts";
@@ -43,6 +45,8 @@ export interface OpencodeBench {
   /** What opencode or a command wanted of any other computer. It got nothing. */
   outside: string[];
   env: Record<string, string | undefined>;
+  /** The proxy that wrote that down. */
+  proxy: string;
   /** Writes a file by its path below the bench. */
   put(path: string, text: string, mode?: number): string;
   /** The text of a file below the bench, or undefined. */
@@ -100,6 +104,7 @@ export function opencodeBench(): OpencodeBench {
     repo,
     model: fake,
     outside,
+    proxy: `http://127.0.0.1:${proxy.port}`,
     env,
     put(path, text, mode) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -119,7 +124,7 @@ export function opencodeBench(): OpencodeBench {
         passedOn: [THIS_KIND],
         machine: [join(root, "machine")],
         testProviders: { fake: providerAt(fake.url) },
-        testProxy: `http://127.0.0.1:${proxy.port}`,
+        proxy: `http://127.0.0.1:${proxy.port}`,
         stderr: "ignore",
         ...options,
       });
@@ -136,6 +141,46 @@ export function opencodeBench(): OpencodeBench {
   };
 }
 
+const LATER = Date.now() + 300 * 24 * 60 * 60_000;
+const token = `e30.${btoa(JSON.stringify({ chatgpt_account_id: "made-up" })).replaceAll("=", "")}.e30`;
+const key = (integrationID: string) => ({ integrationID, value: { type: "key", key: `made-up-key-of-${integrationID}` } });
+const link = (integrationID: string, methodID: string, more = {}) => ({ integrationID, value: { type: "oauth", methodID, refresh: "made-up", access: token, expires: LATER, ...more } });
+
+/** What a person can sign in with, all of it made up. */
+const SIGN_INS = {
+  anthropic: key("anthropic"),
+  openai: key("openai"),
+  google: key("google"),
+  xai: key("xai"),
+  openrouter: key("openrouter"),
+  chatgpt: link("openai", "chatgpt-headless", { metadata: { accountID: "made-up" } }),
+  copilot: link("github-copilot", "device", { metadata: {} }),
+};
+export type MadeUpSignIn = keyof typeof SIGN_INS;
+
+/** Has opencode take made-up sign-ins into its home, in the way of its own for that. None of them was ever anybody's. */
+export async function signedIn(bench: Pick<OpencodeBench, "root" | "env" | "repo">, ...names: MadeUpSignIn[]): Promise<void> {
+  if (names.length === 0) {
+    return;
+  }
+  const list = names.map((name) => ({ id: `cred_${crypto.randomUUID().replaceAll("-", "")}`, label: "Made up", active: true, ...SIGN_INS[name] }));
+  const connect = [...new Set(list.map(({ integrationID }) => integrationID))];
+  const start = await prepareOpencodeStart({ cwd: bench.repo, env: bench.env, passedOn: [THIS_KIND], machine: [], connect, proxy: "http://127.0.0.1:9" });
+  const file = join(bench.root, `sign-ins-${crypto.randomUUID()}.json`);
+  writeFileSync(file, JSON.stringify(list), { mode: 0o600 });
+  try {
+    const [program = ""] = start.command;
+    const run = Bun.spawn([program, "--standalone", "auth", "import", file], { cwd: start.startIn, env: start.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const said = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text()]);
+    if ((await run.exited) !== 0) {
+      throw new Error(`the made-up sign-in did not come to opencode: ${said.join("")}`);
+    }
+    noteSignIn(bench.env);
+  } finally {
+    start.dispose();
+  }
+}
+
 const CHOICE: Record<Answer, "allow_once" | "reject_once"> = { yes: "allow_once", no: "reject_once", always: "allow_once" };
 
 /** One session of a bench's, and the person in front of it. */
@@ -147,8 +192,7 @@ export class OpencodeChat {
   ) {}
 
   static async open(bench: OpencodeBench, record: Partial<SessionRecord> = {}, monad: CodexMonad = bench.monad()): Promise<OpencodeChat> {
-    // monad has no name for sessions with opencode yet, and this one gets no special treatment that opencode's would not.
-    return new OpencodeChat(bench, monad, await monad.open({ backend: "claude-acp", model: PLAIN, ...record }));
+    return new OpencodeChat(bench, monad, await monad.open({ backend: "opencode-acp", model: PLAIN, ...record }));
   }
 
   /** The same session in another monad, as after a restart. */

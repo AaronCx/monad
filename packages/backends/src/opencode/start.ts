@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -9,13 +9,13 @@ import { GateError } from "../codex/gate.ts";
 import { holdsOwnFiles, isRunning } from "../codex/start.ts";
 import { AllowedCommands } from "./commands.ts";
 import { GATE_NAME, notAsWritten, writeFolder, writeGate, writeLock, type Wrote } from "./files.ts";
-import { machinePlaces, machineSettings, opencodeHome, opencodeSettings, type ProviderSettings, reason } from "./home.ts";
+import { machinePlaces, machineSettings, opencodeHome, opencodeSettings, reason, type SettingsOptions } from "./home.ts";
 import { opencodeUnavailable, requireOpencodeAsPinned, resolveOpencode } from "./program.ts";
 import { TrialModel, writeBait } from "./trial.ts";
 
 type Env = Record<string, string | undefined>;
 
-export interface OpencodeStartOptions {
+export interface OpencodeStartOptions extends Pick<SettingsOptions, "provider" | "connect" | "testProviders"> {
   /** The session's folder. */
   cwd: string;
   /** monad's own environment. opencode gets nothing of it, and an allowed command what a vendor's program gets (defaultChildEnv). */
@@ -26,14 +26,14 @@ export interface OpencodeStartOptions {
   strangersConfig?: boolean;
   signal?: AbortSignal;
   /**
-   * For tests: the kinds of computer that count as passed, what starts the gate, the places of the computer's settings, providers
-   * with their servers on this computer, and a server there in place of a proxy, so that opencode reaches no other one.
+   * A server on this computer in place of a proxy, so that opencode reaches no other one: for what monad asks opencode itself
+   * (ask.ts), and for tests.
    */
+  proxy?: string;
+  /** For tests: the kinds of computer that count as passed, what starts the gate, and the places of the computer's settings. */
   passedOn?: readonly string[];
   gateProgram?: string[];
   machine?: string[];
-  testProviders?: Record<string, ProviderSettings>;
-  testProxy?: string;
 }
 
 /** All that starts opencode for one session, and what monad has to ask it for as long as it runs. */
@@ -91,7 +91,7 @@ async function programOf(env: Env): Promise<string> {
  * not there. It starts nothing itself.
  */
 export async function prepareOpencodeStart(options: OpencodeStartOptions): Promise<OpencodeStart> {
-  const { cwd, env = process.env, signal, machine = machinePlaces(), testProxy } = options;
+  const { cwd, env = process.env, signal, machine = machinePlaces(), provider, connect, testProviders, proxy } = options;
   const unavailable = opencodeUnavailable(process.platform, process.arch, options.passedOn);
   if (unavailable !== undefined) {
     throw new GateError(unavailable);
@@ -121,11 +121,18 @@ export async function prepareOpencodeStart(options: OpencodeStartOptions): Promi
   const start = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-opencode-start-")));
   const commands = await AllowedCommands.open({ ...base, ...git, SHELL: env.SHELL });
   const trial = new TrialModel();
+  // opencode keeps what the commands of each folder printed, that of the trial too, and by this name.
+  const printed = join(home, "data/opencode/shell", createHash("sha1").update(`directory:${join(start, "bait")}`).digest("hex"));
   const dispose = () => {
     commands.close();
     trial.stop();
     for (const each of [gateFolder, start]) {
       rmSync(each, { recursive: true, force: true });
+    }
+    try {
+      rmSync(printed, { recursive: true, force: true });
+    } catch {
+      // What opencode keeps is no folder any more.
     }
   };
   try {
@@ -162,14 +169,14 @@ export async function prepareOpencodeStart(options: OpencodeStartOptions): Promi
         HGRCSKIPREPO: "1",
         // It would run commands through another program of its own, if there were one.
         OPENCODE_PTY_BIN: join(process.execPath, "no-program"),
-        OPENCODE_CONFIG_CONTENT: opencodeSettings({ gate, trialServer: trial.url, testProviders: options.testProviders }),
+        OPENCODE_CONFIG_CONTENT: opencodeSettings({ gate, trialServer: trial.url, provider, connect, testProviders }),
         OPENCODE_CONFIG_PROJECT_DISABLE: "1",
         OPENCODE_DISABLE_PROJECT_CONFIG: "1",
         OPENCODE_DISABLE_CLAUDE_CODE: "1",
         OPENCODE_DISABLE_MODELS_FETCH: "1",
         OPENCODE_DISABLE_FREE_MODELS: "1",
         OPENCODE_DISABLE_AUTOUPDATE: "1",
-        ...(testProxy === undefined ? {} : { HTTP_PROXY: testProxy, HTTPS_PROXY: testProxy, ALL_PROXY: testProxy, NO_PROXY: "127.0.0.1" }),
+        ...(proxy === undefined ? {} : { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: "127.0.0.1" }),
       },
       strange() {
         const changed = notAsWritten(wrote);

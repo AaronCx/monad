@@ -10,7 +10,8 @@ one, once a person agreed that this provider gets it; what an Ollama, LM Studio,
 `monad model` sets up the rest. The app has no screen for that yet, and no real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
 of a file and foreign tool, and asking stays the default. A phone that the computer allows it can choose that one session asks
 nothing, or that Claude decides there by itself; the app has no screen for that yet. A person can pick Codex for a session, at the computer or on a phone, with a
-sign-in of its own (`monad harness login codex`); everything asks there, and no real account was tried. The phone's general screens, the one for
+sign-in of its own (`monad harness login codex`); everything asks there, and no real account was tried. The same holds for opencode, with a key of one of five
+companies or a ChatGPT, GitHub Copilot or SuperGrok plan (`monad harness login opencode`). The phone's general screens, the one for
 questions among them, are in this source tree, and
 were used on simulators. The R1 brief and the app's brief are the plans; this file is where the work stands: what
 landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
@@ -44,12 +45,63 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Sessions in which Claude decides by itself | #90 | merged 2026-12-24 on the computer's side (`auto-v1`), attacked and settled: see below. Never tried with Anthropic's real judge. The app's side is not there |
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
-| opencode, not offered yet | `app/opencode` | the program, its gate, its cards and its conversation are built, attacked by two readers and settled; its own pull request: see below. No list, command or phone has it. That is the next part |
+| opencode behind a gate | `app/opencode` | the program, its gate, its cards and its conversation are built, attacked by two readers and settled; its own pull request: see below. The next row offers it |
+| opencode as a harness, at the computer and on a phone | `app/opencode-offered` | built on the computer's side, on top of the row above, attacked by two readers and settled; its own pull request: see below. The app has no screen for the harness |
 | Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled: see below |
 | Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8, the next row |
 | A phone starts a session with Codex | `app/codex-phone` | built on the computer's side (step 8), its own pull request: see below. The app has no screen for the harness yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## opencode as a harness
+
+Built 2026-12-24 on `app/opencode-offered`, from `d1ce575a`. A person picks opencode for a session, at the computer and on a phone, as the third program after Claude Code and Codex. Decision
+record 0021, from "Picking it" to "The sign-in", has the design and what was measured.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 598 files |
+| `bun run typecheck -- --force` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip that others used too | 5,898 pass, 19 skip, 0 fail (282 files). Two tests failed now and then before, each by the speed of the Mac: one gave a Codex that hangs too little time to be there, and one took a quick start of opencode for a mistake |
+| the opencode that is pinned, with made-up sign-ins and servers on loopback | in those numbers: the look, the sign-in at a real terminal up to the first address, sessions from the command line, and from a paired phone through a real monadd |
+| 18 mutations, each taking one rule out | 17 caught, and the last one after its test was sharpened |
+| 51 more, for what the two readers found and what lay beside it | all caught |
+| Linux and Windows | this part has not run there yet. CI does that with the pull request |
+| a real account, a real model, a real phone | not tried |
+
+### What landed
+
+- **`opencode-acp`**: `monad run --backend opencode-acp --model <provider>/<model>`, and one entry in the list right after Codex, for a phone too. No new field and no capability.
+- **The sign-in**: `monad harness login opencode` with a menu of eight ways, `logout opencode [name]`, `models opencode`. A key is typed into opencode and nothing of monad's sees it.
+  It is done only where opencode has it afterwards, and a key that is pasted too early is not shown.
+- **The list of models** says of each who gets the chat and how it is paid. It has at most 60 of a provider, and the entry's hint says of whom there are more.
+  For a Copilot plan it has what GitHub gave the last session, and until the first one the hint says that some can be missing.
+- **A look that reaches nobody**: a proxy of monad's own on this computer is all that opencode finds.
+- **One provider for each chat.** A session's opencode has only that one, and a change to another provider's model is refused.
+- **`opencode-examples.json`** for the app's tests, and six more states in `machine-examples.json`.
+
+### What a user of monad will notice
+
+- `monad harness` has a row for opencode, and starts it for the look where somebody is signed in, which takes about two seconds.
+- `monad run --backend codex-acp` without a sign-in is refused before a session is made. It left one in the list before. With opencode a model that does not exist is refused there too.
+- `monad run` has `--model`, also for Claude Code and Codex.
+
+### Found on the way, and closed
+
+- **As each session started, opencode asked OpenRouter and GitHub for their models** where somebody was signed in there, also in a session with another provider. Those parts are off there now.
+- A start of opencode that hung had no limit, and would have held up a phone for good. It has 30 seconds now.
+- Of two sign-ins with one provider opencode goes on using the first. The new one takes its place now.
+
+### Limits that remain
+
+- No real account, model or phone, and no key was ever checked: opencode does not ask the provider about one. The first real sign-in shows whether the device codes come through to the end.
+- `ready` says that a session starts, and not that the provider takes the key or that the plan has something left.
+- A chat cannot go to another provider's model. The record says what that would take in the app's requests.
+- An app that shows the hint only of an entry that is not ready does not say that models are left out, or that a Copilot plan can lack some.
+- That GitHub gives a smaller Copilot plan a shorter list was tried with a made-up GitHub only. After a change of the plan the list is right again with the next session on Copilot or the next sign-in.
+- What a command prints comes with its end: opencode sends nothing of it before.
 
 ## A phone starts a session with Codex
 
@@ -259,7 +311,7 @@ again on the pinned pair before it was settled, and each has a test that failed 
 - monad's own checks are not there in such a session, and a folder's `AGENTS.md` is not read.
 - The app has no picture or word of its own for Codex.
 
-## opencode, not offered yet
+## opencode behind a gate
 
 Built 2026-12-24 on `app/opencode`, from `1b21d415`. After Codex, opencode is to be the third program that a person can pick for a session.
 This is all that has to stand before that: the pinned program, its settings, monad's gate in place of its shell, the trial before each session, the
@@ -317,8 +369,6 @@ All of it was checked first, and nothing was put off. For each there is a test t
 
 ### Limits that remain
 
-- Nobody can pick it yet. The row in the list, `monad harness login opencode` and the phone are the next part. How the sign-in goes is measured and
-  in the record.
 - It is available on a Mac with Apple's chip and on Linux. Windows stays out, and the record says why.
 - opencode has no sandbox, so a yes to a command is a yes to all that it does. Each card says so.
 - A no ends opencode's answer, and so does everything that monad refuses by itself, such as an edit whose old text is not in the file.

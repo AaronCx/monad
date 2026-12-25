@@ -376,13 +376,20 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   test.skipIf(WINDOWS)("because Codex does not answer: it is ended in time, and the message waits", async () => {
     const { bench } = setUp();
     const { adapter, codex } = resolveCodexPair(bench.env);
-    const hangs = join(bench.root, "hangs");
-    writeFileSync(hangs, `#!/bin/sh\ncase "$1" in app-server) echo $$ > "${bench.root}/pid"; exec sleep 600;; esac\nexec "${codex}" "$@"\n`, { mode: 0o755 });
-    const monad = codexMonad(bench, { pair: { adapter, codex: hangs }, startLimitMs: 3_000, db: "hangs.db" });
-    closers.push(() => monad.stop());
+    const [hangs, pid] = [join(bench.root, "hangs"), join(bench.root, "pid")];
+    writeFileSync(hangs, `#!/bin/sh\ncase "$1" in app-server) echo $$ > "${pid}"; exec sleep 600;; esac\nexec "${codex}" "$@"\n`, { mode: 0o755 });
     const say = "Codex did not answer in time, so monad ended it. For the reason run on the computer: monad harness";
-    expect(await refusal(monad)).toEqual({ whole: "Codex did not start within 3 seconds", shown: say });
-    expect(() => process.kill(Number(readFileSync(join(bench.root, "pid"), "utf8")), 0)).toThrow("ESRCH");
+    const refusedAfter = async (seconds: number) => {
+      const monad = codexMonad(bench, { pair: { adapter, codex: hangs }, startLimitMs: seconds * 1000, db: `hangs-${seconds}.db` });
+      closers.push(() => monad.stop());
+      expect(await refusal(monad)).toEqual({ whole: `Codex did not start within ${seconds} seconds`, shown: say });
+      return monad;
+    };
+    let monad = await refusedAfter(3);
+    if (!existsSync(pid)) {
+      monad = await refusedAfter(20); // This computer is so busy that what comes before Codex took all of the three seconds.
+    }
+    expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow("ESRCH");
     const { id } = monad.manager.createRecord({ cwd: bench.repo, backend: "codex-acp" });
     monad.send(id, "one");
     await monad.idle(id);

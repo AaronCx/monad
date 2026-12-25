@@ -13,6 +13,7 @@ import { Harnesses, receiverOf } from "../src/harnesses.ts";
 /** LM Studio, llama.cpp and vLLM in the list of harnesses (decision record 0017, "Other model servers"), and models that only talk. */
 
 const BOX = { machine: "Mac mini", secret: "a secret" };
+const NOT_HERE = { look: async () => ({ state: "not_available" as const }), isHere: false };
 const NOBODY = "native not_installed: No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic";
 const TALKS = "Only talks. It cannot read files or run commands.";
 const LITTLE = "Holds little text. Good for short tasks.";
@@ -41,8 +42,7 @@ beforeEach(() => {
   now(0);
   harnesses = new Harnesses({
     lookAtClaude: async () => ({ state: "ready" }),
-    lookAtCodex: async () => ({ state: "not_available" }),
-    hasCodex: false,
+    gated: { "codex-acp": NOT_HERE, "opencode-acp": NOT_HERE },
     native: (found) => nativeSetup(env, [], found),
     isListening,
     lookAtServer: (baseURL, only) => {
@@ -67,7 +67,7 @@ afterEach(async () => {
 
 type Entry = ReturnType<Harnesses["list"]>[number];
 /** The list but for Claude and Codex, as "id state: hint". */
-const said = (list: Awaited<ReturnType<Harnesses["look"]>>) => list.filter(({ id }) => id !== "claude-acp" && id !== "codex-acp").map(({ id, state, hint }) => `${id.replace("native:", "")} ${state}${hint === undefined ? "" : `: ${hint}`}`);
+const said = (list: Awaited<ReturnType<Harnesses["look"]>>) => list.filter(({ id }) => !["claude-acp", "codex-acp", "opencode-acp"].includes(id)).map(({ id, state, hint }) => `${id.replace("native:", "")} ${state}${hint === undefined ? "" : `: ${hint}`}`);
 const caughtUp = async () => {
   await harnesses.catchUp();
   return said(harnesses.list(BOX));

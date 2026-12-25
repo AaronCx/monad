@@ -1,35 +1,39 @@
-import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { MessageTooLargeError, type PromptRequest, type PromptResponse, RequestError, type RequestPermissionRequest, type RequestPermissionResponse } from "@agentclientprotocol/sdk";
-import { ENGINE_VERSION } from "@aaroncx/checks";
 import {
   type BackendFactory,
   type BackendHooks,
   BackendSetupError,
+  modelProvider,
+  NEEDS_MODEL,
   type RunOptions,
   type SessionBackend,
   SessionOptionError,
 } from "@aaroncx/engine";
-import { AcpClientBackend } from "../acp-client.ts";
+import type { AcpClientBackend } from "../acp-client.ts";
 import { GateError } from "../codex/gate.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
-import { OPENCODE_PROVIDERS, opencodeHome, reason } from "./home.ts";
-import { endServer, serverOf } from "./server.ts";
+import { asksForModels, nameOf, OPENCODE_PROVIDERS, reason, signInAt } from "./home.ts";
+import { startTried } from "./run.ts";
+import { endServer } from "./server.ts";
+import { signInMark } from "./sign-in.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "./start.ts";
-import { type Heard, tryOpencode } from "./trial.ts";
+import { noteTold } from "./told.ts";
+import type { Heard } from "./trial.ts";
 
 export interface OpencodeBackendOptions
-  extends Pick<OpencodeStartOptions, "env" | "nodeDir" | "passedOn" | "gateProgram" | "machine" | "testProviders" | "testProxy"> {
+  extends Pick<OpencodeStartOptions, "env" | "nodeDir" | "passedOn" | "gateProgram" | "machine" | "testProviders" | "proxy"> {
   /** Where opencode's own words for monadd's log go. */
   stderr?: "inherit" | "ignore";
+  /** For tests: how long a start may take. */
+  startLimitMs?: number;
+  /** A provider has other models for this account than were known of it (told.ts): a list from before does not count any more. */
+  onTold?: () => void;
 }
 
-const CLIENT = { name: "monad", version: ENGINE_VERSION };
-
-/** What opencode calls its two options. Without a word of the person's a model has the effort that it has by itself. */
-const HARNESS = { options: { model: "model", effort: "effort" }, ownEffort: "default" } as const;
+/** A start takes a second or two, and waits for another one's at most 20 (run.ts). One that takes this long hangs. */
+const START_LIMIT_MS = 30_000;
 
 /** ACP's codes for an error of the agent's, for "nobody is signed in" and for "there is no such conversation". */
 const INTERNAL = -32603;
@@ -37,9 +41,14 @@ const NOT_SIGNED_IN = -32000;
 const NOT_THERE = -32602;
 /** opencode's code for a provider that wants money first. Its message is the provider's, for a person. */
 const LIMIT_REACHED = -32003;
+/** opencode's name for the error that nobody is there for the model of the chat. */
+const NO_ROUTE = "provider.no-route";
 
-const SIGN_IN = "opencode is not signed in. On the computer run: monad harness login opencode";
-const NO_MODEL = "This session has no model yet, and opencode takes none by itself. Pick one for it";
+const notTaken = (provider: string): string => `${nameOf(provider)} did not take the key or the sign-in that is on the computer. Run there: monad harness login opencode`;
+const signedOut = (provider: string): string =>
+  `The sign-in with ${nameOf(provider)} was taken back or changed, and this chat's model went with it. On the computer run: monad harness login opencode (it shows with whom you are signed in)`;
+const NO_START = "opencode did not start. The reason is in monadd's log on the computer";
+const TOO_LATE = "opencode did not answer in time, so monad ended it. For the reason run on the computer: monad harness";
 const ENDED = "opencode ended in the middle of its answer. What it did until then is done. Your next message starts it again.";
 const ENDED_BEFORE = "opencode ended before it had the message";
 const FAILED = "opencode could not finish this answer. The reason is in monadd's log on the computer.";
@@ -53,8 +62,6 @@ const TOO_LARGE =
 const SHORTEN_ALONE =
   "opencode takes a message that begins with /compact for its command to shorten the conversation, and drops all else in it. So monad did not send it. Send /compact by itself, or begin the message with another word.";
 
-/** How long the start of another session waits for one. It takes about a second. */
-const START_LIMIT_MS = 20_000;
 /** So many models stand in the sentence for one that is not offered. */
 const NAMED = 5;
 /** How long a stop waits for opencode to end its answer. It takes a moment, and one that hangs is ended. */
@@ -68,9 +75,6 @@ const saying = (sentence: string): RequestError => new RequestError(INTERNAL, se
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const codeOf = (error: unknown): number | undefined => (error instanceof RequestError ? error.code : undefined);
 
-/** Whose model it is, by opencode's name for it: `anthropic/claude-sonnet-4-6`. */
-const providerOf = (model: string): string => model.split("/")[0] ?? "";
-
 /** A no to a question of opencode's. */
 function no({ options }: RequestPermissionRequest): RequestPermissionResponse {
   const reject = options.find(({ kind }) => kind === "reject_once");
@@ -80,36 +84,6 @@ function no({ options }: RequestPermissionRequest): RequestPermissionResponse {
 /** The kind of the choice that an answer names. */
 const chosen = ({ options }: RequestPermissionRequest, { outcome }: RequestPermissionResponse): string | undefined =>
   outcome.outcome === "selected" ? options.find(({ optionId }) => optionId === outcome.optionId)?.kind : undefined;
-
-/**
- * One start in this home after the other, also of another program of monad's: opencode makes its database with the first one, and two
- * at once break it for one of them. The turn is a lock of SQLite's, which goes with the program that has it. A start that hangs
- * holds the others up only for so long.
- */
-async function inTurn<T>(home: string, signal: AbortSignal, start: () => Promise<T>): Promise<T> {
-  const turn = new Database(join(home, "starting"));
-  try {
-    for (const end = performance.now() + START_LIMIT_MS; !takes(turn) && performance.now() < end; ) {
-      await Bun.sleep(20);
-      signal.throwIfAborted();
-    }
-    return await start();
-  } finally {
-    turn.close();
-  }
-}
-
-function takes(turn: Database): boolean {
-  try {
-    turn.run("BEGIN EXCLUSIVE");
-    return true;
-  } catch (error) {
-    if ((error as { code?: string }).code !== "SQLITE_BUSY") {
-      throw error;
-    }
-    return false;
-  }
-}
 
 /** Whether opencode would take a message for its command `/compact` and drop what else is in it. It reads the texts as one, without the blanks around them. */
 function losesWords(prompt: PromptRequest["prompt"]): boolean {
@@ -123,19 +97,28 @@ function losesWords(prompt: PromptRequest["prompt"]): boolean {
  * process. A session that cannot start says why, and its message waits.
  */
 export function createOpencodeBackend(options: OpencodeBackendOptions = {}): BackendFactory {
-  return async (record, hooks, signal) => {
-    const { stderr, ...rest } = options;
+  return async (record, hooks, stop) => {
+    const { stderr, startLimitMs = START_LIMIT_MS, onTold, ...rest } = options;
     if (!existsSync(record.cwd)) {
       throw new BackendSetupError(`the folder of the session is not there: ${record.cwd}`, "The folder of this session is not there any more");
     }
-    const allowed = [...OPENCODE_PROVIDERS, ...Object.keys(options.testProviders ?? {})];
+    if (record.model === undefined) {
+      throw new BackendSetupError(NEEDS_MODEL, NEEDS_MODEL, "model");
+    }
+    const provider = modelProvider(record.model);
+    if (![...OPENCODE_PROVIDERS, ...Object.keys(options.testProviders ?? {})].includes(provider)) {
+      throw new SessionOptionError("model", `monad does not let opencode use the model "${record.model}"`);
+    }
+    const late = new AbortController();
+    const limit = setTimeout(() => late.abort(), startLimitMs);
+    const signal = AbortSignal.any([stop, late.signal]);
     let start: OpencodeStart | undefined;
-    let acp: AcpClientBackend | undefined;
     let backend: OpencodeBackend | undefined;
+    const signIns = signInMark(options.env);
     /** What opencode says before the session has it. */
     const heard: Heard = { updates: [], questions: [] };
     try {
-      const ready = await prepareOpencodeStart({ ...rest, cwd: record.cwd, trust: record.trust, signal });
+      const ready = await prepareOpencodeStart({ ...rest, cwd: record.cwd, trust: record.trust, provider, signal });
       start = ready;
       let offered: string[] = [];
       const ours: BackendHooks = {
@@ -149,49 +132,38 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
           return no(params);
         },
         setAgentSessionId: (id) => void (backend !== undefined && hooks.setAgentSessionId(id)),
-        noteOffer: ({ models: all }) => {
-          const models = all.filter(({ id }) => allowed.includes(providerOf(id)));
-          offered = models.map(({ id }) => id);
-          if (backend !== undefined) {
-            hooks.noteOffer?.({ models });
+        // For the session alone: what a list has of them comes from the look at opencode (look.ts), which knows the efforts of each.
+        noteOffer: ({ models }) => {
+          offered = models.map(({ id }) => id).filter((id) => modelProvider(id) === provider);
+          if (asksForModels(provider) && noteTold(provider, offered, signIns, options.env)) {
+            onTold?.();
           }
         },
       };
-      acp = await inTurn(opencodeHome(options.env), signal, () =>
-        AcpClientBackend.start({
-          harness: HARNESS,
-          command: ready.command,
-          cwd: ready.folder,
-          startIn: ready.startIn,
-          env: ready.env,
-          monadSessionId: record.id,
-          hooks: ours,
-          clientInfo: CLIENT,
-          stderr,
-          sessionMeta: {},
-          signal,
-        }),
-      );
-      const server = await serverOf(acp.pid, ready.command);
-      await tryOpencode({ acp, model: ready.trial, commands: ready.commands, bait: ready.bait, heard });
-      backend = new OpencodeBackend(acp, server, ready, hooks, allowed, () => offered);
+      const { acp, server } = await startTried(ready, { env: options.env, id: record.id, hooks: ours, heard, stderr, signal });
+      backend = new OpencodeBackend(acp, server, ready, hooks, provider, () => offered);
       await converse(acp, record.agentSessionId, hooks);
       acp.noteOffer();
       if (offered.length === 0) {
-        throw new BackendSetupError(SIGN_IN, SIGN_IN);
+        throw new BackendSetupError(signInAt(provider), signInAt(provider));
       }
       await backend.begin({ model: record.model, effort: record.effort });
       return backend;
     } catch (error) {
-      await (backend ?? acp)?.close().catch(() => {});
+      await backend?.close().catch(() => {});
       start?.dispose();
-      if (signal.aborted || error instanceof SessionOptionError || error instanceof BackendSetupError) {
+      if (stop.aborted || error instanceof SessionOptionError || error instanceof BackendSetupError) {
         throw error;
+      }
+      if (late.signal.aborted) {
+        throw new BackendSetupError(`opencode did not start within ${startLimitMs / 1000} seconds`, TOO_LATE);
       }
       if (error instanceof GateError) {
         throw reason(error.message);
       }
-      throw codeOf(error) === NOT_SIGNED_IN ? new BackendSetupError(SIGN_IN, SIGN_IN) : new BackendSetupError(messageOf(error), "opencode did not start");
+      throw codeOf(error) === NOT_SIGNED_IN ? new BackendSetupError(signInAt(provider), signInAt(provider)) : new BackendSetupError(messageOf(error), NO_START);
+    } finally {
+      clearTimeout(limit);
     }
   };
 }
@@ -241,8 +213,9 @@ class OpencodeBackend implements SessionBackend {
     private readonly server: number | undefined,
     private readonly start: OpencodeStart,
     private readonly hooks: BackendHooks,
-    private readonly providers: string[],
-    /** The models that it offers now, of those that monad lets it use. */
+    /** Who gets the chat, by opencode's name for them. */
+    private readonly provider: string,
+    /** The models of that one which it offers now. */
     private readonly offered: () => string[],
   ) {
     this.calls = new OpencodeCalls(start.folder);
@@ -269,20 +242,20 @@ class OpencodeBackend implements SessionBackend {
     this.acp.useOptions(options);
   }
 
-  /** opencode offers only what its settings let it, and monad's own two of the trial, which are for no session. */
-  private mayRunOn({ model }: Wanted): void {
+  /**
+   * opencode offers only what its settings let it, and monad's own two of the trial, which are for no session. Of a provider that says
+   * itself what an account has, that is the reason.
+   */
+  private mayRunOn({ model = "" }: Wanted): void {
     const offered = this.offered();
-    if (model === undefined || offered.includes(model)) {
+    if (offered.includes(model)) {
       return;
     }
-    if (!this.providers.includes(providerOf(model))) {
-      throw new SessionOptionError("model", `monad does not let opencode use the model "${model}"`);
-    }
     // One provider can have hundreds, and a phone reads this too.
-    const near = offered.filter((id) => providerOf(id) === providerOf(model));
-    const names = near.length > 0 ? near : offered;
-    const more = names.length > NAMED ? ` and ${names.length - NAMED} more` : "";
-    throw new SessionOptionError("model", `opencode does not offer the model "${model}" (offered: ${names.slice(0, NAMED).join(", ")}${more})`);
+    const more = offered.length > NAMED ? ` and ${offered.length - NAMED} more` : "";
+    const who = asksForModels(this.provider) ? `${nameOf(this.provider)} does not offer your account` : "opencode does not offer";
+    const why = `${who} the model "${model}" (offered: ${offered.slice(0, NAMED).join(", ")}${more})`;
+    throw new BackendSetupError(why, why, "model");
   }
 
   update(params: Parameters<BackendHooks["onUpdate"]>[0]): void {
@@ -377,9 +350,6 @@ class OpencodeBackend implements SessionBackend {
       throw saying(SHORTEN_ALONE);
     }
     this.mayRunOn(this.wanted);
-    if (this.wanted.model === undefined) {
-      throw new BackendSetupError(NO_MODEL, NO_MODEL, "model");
-    }
     let isSent = false;
     let kept: unknown;
     this.calls.begin();
@@ -469,15 +439,16 @@ class OpencodeBackend implements SessionBackend {
       console.error(`monadd: opencode ended in the middle of an answer: ${this.last ?? messageOf(error)}`);
       return saying(error instanceof MessageTooLargeError ? TOO_LARGE : ENDED);
     }
-    if (code === NOT_SIGNED_IN) {
-      // A provider that takes the key no more. The next message gets an opencode with the sign-in of then.
+    const data = ((error as RequestError).data ?? {}) as { errorName?: unknown };
+    if (code === NOT_SIGNED_IN || data.errorName === NO_ROUTE) {
+      // The next message gets an opencode with the sign-in of then.
       this.end();
-      return saying(SIGN_IN);
+      return saying((code === NOT_SIGNED_IN ? notTaken : signedOut)(this.provider));
     }
     if (code === LIMIT_REACHED) {
       return saying(messageOf(error));
     }
-    console.error(`monadd: opencode did not finish an answer: ${messageOf(error)} ${JSON.stringify((error as RequestError).data ?? {})}`);
+    console.error(`monadd: opencode did not finish an answer: ${messageOf(error)} ${JSON.stringify(data)}`);
     return saying(FAILED);
   }
 }

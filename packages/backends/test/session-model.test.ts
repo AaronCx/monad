@@ -424,6 +424,7 @@ describe("a native session", () => {
     const factory = createBackendFactory({
       claude: notThisOne,
       codex: notThisOne,
+      opencode: notThisOne,
       native: () => {
         started += 1;
         return { prompt: async () => ({ stopReason: "end_turn" }), cancel: async () => {}, close: async () => {} };

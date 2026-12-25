@@ -56,6 +56,10 @@ export class FakeTerminal implements Terminal {
     return answer;
   }
 
+  async unseen<T>(work: () => Promise<T>): Promise<T> {
+    return await work();
+  }
+
   onInterrupt(handler: () => void): () => void {
     this.interrupt = handler;
     return () => {

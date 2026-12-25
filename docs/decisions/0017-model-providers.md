@@ -484,7 +484,8 @@ was judged>`), and the change is judged once more from where the chat is then. W
 here, may have the chat is judged there and before each message, by one function (`comesUnasked`).
 
 **What goes nowhere:** a session on Claude Code, whose program keeps to its own models, one whose id has an address of its
-own, and any chat to either of these.
+own, and any chat to either of these. A chat with opencode has models of several providers and goes to none but the one that it was started with: record 0021,
+"One provider for each chat".
 
 The requests of a phone, the code `agreement_needed` and the event are in record 0014, "Another provider in a session".
 

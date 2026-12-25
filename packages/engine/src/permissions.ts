@@ -9,6 +9,7 @@ import {
   type Unasked,
 } from "@aaroncx/protocol";
 import type { DeviceStore } from "./devices.ts";
+import { gatedHarness } from "./gated-harness.ts";
 import type { Projects } from "./projects.ts";
 import type { OriginKind } from "./writing-tables.ts";
 
@@ -73,12 +74,11 @@ export function whyItAsks(to: Unasked, about: WhatAsks): PermissionsRefusal | un
   if (about.trust !== "trusted") {
     return "not_trusted";
   }
-  const kind = parseBackendId(about.backend)?.kind;
-  if (kind === "codex-acp") {
-    return "harness_cannot"; // monad's gate has Codex ask before everything, whatever the session is (decision record 0019).
+  if (gatedHarness(about.backend) !== undefined) {
+    return "harness_cannot"; // monad's gate has it ask before everything, whatever the session is (decision records 0019 and 0021).
   }
   if (to === "auto") {
-    if (kind !== "claude-acp") {
+    if (parseBackendId(about.backend)?.kind !== "claude-acp") {
       return "harness_cannot";
     }
     if (canDecide !== true) {
@@ -109,17 +109,18 @@ const REFUSALS: Record<PermissionsRefusal, string> = {
   version_too_old: "The Claude Code that runs here is no version of which monad knows that it can decide by itself.",
 };
 
-/** `harness_cannot` where nothing is to ask: monad's own loop and Claude Code can do that, and only Codex cannot. */
-const CODEX_ASKS = "With Codex every session asks before each command and each change. That cannot be turned off yet.";
+/** `harness_cannot` where nothing is to ask: monad's own loop and Claude Code can do that, and what is behind a gate cannot. */
+const alwaysAsks = (name: string): string => `With ${name} every session asks before each command and each change. That cannot be turned off yet.`;
 
 /** Somebody wanted a session to stop asking, or to write to one that did, and may not. The message is for that person. */
 export class PermissionsRefusedError extends Error {
-  /** `wanted` is the word that they wanted. The computer allows each of the two by itself. */
+  /** `wanted` is the word that they wanted. The computer allows each of the two by itself. `backend` is that of the session. */
   constructor(
     readonly reason: PermissionsRefusal,
     readonly wanted: Unasked,
+    backend = "codex-acp",
   ) {
-    const said = reason === "harness_cannot" && wanted === "skip" ? CODEX_ASKS : REFUSALS[reason];
+    const said = reason === "harness_cannot" && wanted === "skip" ? alwaysAsks(gatedHarness(backend) ?? "this agent") : REFUSALS[reason];
     super(reason === "allow_on_computer" ? `${said} ${wanted}` : said);
     this.name = "PermissionsRefusedError";
   }

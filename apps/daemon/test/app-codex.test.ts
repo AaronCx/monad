@@ -1,15 +1,10 @@
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { CodexLook } from "@aaroncx/backends";
-import { BackendSetupError, CODEX_TALKS, Projects, type RunOptions, SessionManager, SessionOptionError, SessionStore, writeAppConfig } from "@aaroncx/engine";
-import { MachineResponseSchema, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionOptionsSchema, SessionSummarySchema } from "@aaroncx/protocol";
-import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
-import { AppDoor } from "../src/app/door.ts";
-import { harnessList } from "../src/harnesses.ts";
-import { TestPhone } from "./fixtures/proof-phone.ts";
+import type { GatedLook } from "@aaroncx/backends";
+import { BackendSetupError, onlyTalks, SessionOptionError } from "@aaroncx/engine";
+import { MachineResponseSchema, SessionOptionsSchema } from "@aaroncx/protocol";
+import { gatedDoor, LOCAL, refusal } from "./fixtures/gated-door.ts";
 import { waitFor } from "./helpers.ts";
 
 /**
@@ -20,50 +15,18 @@ import { waitFor } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
-const LOCAL = "native:pc/qwen";
 const MODELS = [
   { id: "gpt-a", name: "A", efforts: ["low", "high"] },
   { id: "gpt-b", name: "B", efforts: ["low"] },
 ];
-const READY: CodexLook = { state: "ready", version: "1", models: MODELS };
+const READY: GatedLook = { state: "ready", version: "1", models: MODELS };
 const STAYS = "A chat stays with the agent that it began with. For another agent start a new chat.";
 
-const cleanups: Array<() => unknown> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) {
-    await cleanup();
-  }
-});
-
-function repository(at: string): string {
-  mkdirSync(at, { recursive: true });
-  const env = { ...process.env, GIT_AUTHOR_NAME: "f", GIT_AUTHOR_EMAIL: "f@example.invalid", GIT_COMMITTER_NAME: "f", GIT_COMMITTER_EMAIL: "f@example.invalid" };
-  writeFileSync(join(at, "README.md"), "read me\n");
-  for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "first"]]) {
-    execFileSync("git", args, { cwd: at, env });
-  }
-  return at;
-}
-
-async function setup(before: CodexLook | undefined = READY) {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-codex-")));
-  cleanups.push(() => removeDir(root));
-  const home = join(root, "home");
-  mkdirSync(home);
-  mkdirSync(join(root, "somebody"));
-  const env = { ...process.env, MONAD_HOME: home };
-  const configPath = join(home, "app.json");
-  writeAppConfig({ machineId: crypto.randomUUID(), address: "https://machine.example.ts.net:7443" }, configPath);
-  const dbPath = join(home, "monad.db");
-  const store = new SessionStore({ dbPath });
-  /** Every message that an agent got, and what it ran on then. */
-  const got: Array<{ backend: string; model?: string; effort?: string; text: string }> = [];
-  const manager = new SessionManager({
-    store,
-    env,
-    idleEndMs: 0,
-    receiverOf: () => ({ mark: "one", ask: "The server pc gets this whole chat." }),
-    createBackend: async ({ backend, model, effort, trust, cwd }) => {
+const setup = (before: GatedLook | undefined = READY) =>
+  gatedDoor({
+    kind: "codex-acp",
+    before,
+    startsOr: ({ model, effort, cwd }) => {
       if (model === "gpt-refused") {
         throw new SessionOptionError("model", "Codex does not offer it");
       }
@@ -71,83 +34,14 @@ async function setup(before: CodexLook | undefined = READY) {
         const shown = { none: "Codex did not start. The reason is there", high: "Codex is not signed in. Run: monad harness login codex" }[effort ?? "none"];
         throw shown === undefined ? new Error(`something in ${cwd}`) : new BackendSetupError(`it died in ${cwd}`, shown);
       }
-      started.push({ trust, cwd });
-      let on: RunOptions = { backend, model, effort };
-      return {
-        useOptions: (next) => {
-          on = next;
-        },
-        prompt: async (params, beforeSend) => {
-          beforeSend();
-          got.push({ ...on, text: (params.prompt[0] as { text: string }).text });
-          return { stopReason: "end_turn" };
-        },
-        cancel: async () => {},
-        close: async () => {},
-      };
-    },
-  });
-  const started: Array<{ trust?: string; cwd: string }> = [];
-  /** What a look sees now, what the list has, and how often somebody waited for a look. */
-  const codex: { now?: CodexLook; listed?: CodexLook; looks: number } = { now: before, listed: before, looks: 0 };
-  const native = { models: [{ id: LOCAL, model: "qwen" }], providers: [{ id: "pc", baseURL: "http://192.0.2.7:11434/v1", here: false, paid: false, keyed: false }] };
-  const projects = new Projects(store, { env, home: join(root, "somebody") });
-  const door = new AppDoor({
-    manager,
-    store,
-    projects,
-    env,
-    harnesses: (machine) => harnessList({ state: "ready" }, native, { machine, secret: "" }, undefined, codex.listed),
-    lookFor: async (backend) => {
-      if (backend === "codex-acp") {
-        codex.looks += 1;
-        codex.listed = codex.now;
+      if (model === "qwen") {
+        throw new BackendSetupError(`the address is wrong in ${cwd}`, "monad cannot use pc as it is set up now. On the computer run: monad harness", "model");
       }
     },
-    canDecide: () => true,
-    dbPath,
-    configPath,
-    port: 0,
-    testMode: false,
-    version: "0",
-    log: () => {},
   });
-  cleanups.push(async () => {
-    await door.close();
-    await manager.shutdown().catch(() => {});
-    store.close();
-  });
-  const app = repository(join(root, "work", "app"));
-  const picked = repository(join(root, "work", "picked"));
-  const project = projects.add(app);
-  // monad has no areas on Windows yet.
-  const area = process.platform === "win32" ? undefined : await projects.addArea(join(root, "work"));
-  /** A start in a folder that a person picked, where there are areas. */
-  const inPicked = area === undefined ? [] : [{ folder: { areaId: area.id, path: ["picked"] } }];
-  const opened = (await door.openPairing()).body as OpenPairingResponse;
-  const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, keyKind: "secure-enclave", login: "phone-owner@example.com", host: "machine.example.ts.net:7443" });
-  await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink);
-  await phone.collect();
-  expect(door.pairings.confirm(opened.id, phone.digits()).ok).toBe(true);
-  expect((await phone.collect()).json?.status).toBe("paired");
-  let count = 0;
-  const signed = async (method: string, target: string, body: unknown) => await phone.send(method, target, { body, nonce: await phone.challenge() });
-  const start = (more: object = {}, id = `m${++count}`, text = "Look at the build", query = "") =>
-    signed("POST", `/app/v1/sessions${query}`, { backend: "codex-acp", mode: "interactive", ownCopy: false, prompt: { id, text }, ...more });
-  const started200 = async (more: object = {}) => {
-    const { status, json } = await start(more);
-    expect({ status, json }).toMatchObject({ status: 200 });
-    return SessionSummarySchema.parse(json);
-  };
-  /** All that a refused start may not make. */
-  const made = () => ({ sessions: store.list().length, folders: existsSync(join(home, "worktrees")) ? readdirSync(join(home, "worktrees"), { recursive: true }) : [], got });
-  return { root, app, picked, project, inPicked, store, manager, door, phone, codex, got, started, signed, start, started200, made };
-}
-
-const refusal = ({ status, json }: { status: number; json: any }) => [status, json?.error?.code, json?.error?.message];
 
 test("the machine's list has it right after Claude, with its models, and only that everything asks", async () => {
-  const { phone, codex } = await setup();
+  const { phone, seen } = await setup();
   const list = async () => MachineResponseSchema.parse((await phone.machine()).json).backends?.map(({ permissions: _permissions, ...entry }) => entry);
   const entry = { id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" } };
   expect((await list())?.map(({ id }) => id)).toEqual(["claude-acp", "codex-acp", LOCAL]);
@@ -159,9 +53,9 @@ test("the machine's list has it right after Claude, with its models, and only th
     ["skip", false, "harness_cannot"],
   ]);
   // The reason that has a path in it stays at the computer.
-  codex.listed = { state: "not_available", hint: "Ask there.", detail: "it is in /a/folder" };
+  seen.listed = { state: "not_available", hint: "Ask there.", detail: "it is in /a/folder" };
   expect((await list())?.[1]).toEqual({ ...entry, state: "not_installed", hint: "Ask there." });
-  expect(codex.looks).toBe(0);
+  expect(seen.looks).toBe(0);
 });
 
 test.each([
@@ -176,23 +70,23 @@ test.each([
   for (const more of [{ projectId: s.project.id }, { projectId: s.project.id, ownCopy: true }, ...s.inPicked, {}]) {
     expect(refusal(await s.start(more, "the-same"))).toEqual([400, "backend_unavailable", hint]);
   }
-  expect([s.made(), s.codex.looks]).toEqual([before, 3 + s.inPicked.length]);
+  expect([s.made(), s.seen.looks]).toEqual([before, 3 + s.inPicked.length]);
   // What the list still says from before is no reason: the start had a look of its own.
-  s.codex.now = READY;
+  s.seen.now = READY;
   const { status, json } = await s.start({ projectId: s.project.id }, "the-same");
   expect([status, json.backend, s.store.list().length]).toEqual([200, "codex-acp", 1]);
 });
 
 test("a start on a Codex that the list still calls ready, and that is not any more, is refused too", async () => {
   const s = await setup();
-  s.codex.now = { state: "not_signed_in", hint: "Codex is not signed in." };
+  s.seen.now = { state: "not_signed_in", hint: "Codex is not signed in." };
   expect(refusal(await s.start())).toEqual([400, "backend_unavailable", "Codex is not signed in."]);
   expect(s.store.list()).toEqual([]);
 });
 
 test("where Codex is not available a start is one on an agent that does not exist", async () => {
   const s = await setup();
-  s.codex.now = undefined;
+  s.seen.now = undefined;
   const nobody = refusal(await s.start({ backend: "nobody-acp" }));
   expect(refusal(await s.start())).toEqual(nobody);
   expect(nobody).toEqual([400, "backend_unavailable", "This computer does not offer that agent."]);
@@ -236,7 +130,7 @@ test("what Codex cannot have is refused with a sentence, in every folder, and no
   const before = s.made();
   const project = { projectId: s.project.id };
   for (const more of [{ ...project, mode: "fix", ownCopy: true }, { ...project, mode: "fix" }, { ...project, mode: "review" }, { mode: "review" }]) {
-    expect(refusal(await s.start(more))).toEqual([400, "mode_refused", CODEX_TALKS]);
+    expect(refusal(await s.start(more))).toEqual([400, "mode_refused", onlyTalks("codex-acp") ?? ""]);
   }
   for (const place of [project, ...s.inPicked, { ...project, ownCopy: true }, {}]) {
     expect(refusal(await s.start({ ...place, model: "opus" }))).toEqual([400, "model_unavailable", "That model is not offered here."]);
@@ -255,7 +149,7 @@ test("what Codex cannot have is refused with a sentence, in every folder, and no
   expect(refusal(await s.start(project, undefined, "go", "?permissions=auto"))[1]).toBe("permissions_refused");
   expect(s.made()).toEqual(before);
   // Codex can take a model away after the look: that session never began, and says so each time.
-  s.codex.now = { ...READY, models: [...MODELS, { id: "gpt-refused", name: "Refused" }] };
+  s.seen.now = { ...READY, models: [...MODELS, { id: "gpt-refused", name: "Refused" }] };
   for (const _time of ["first", "again"]) {
     expect(refusal(await s.start({ model: "gpt-refused" }, "gone"))).toEqual([400, "model_unavailable", "That model is not offered here."]);
   }
@@ -274,6 +168,15 @@ test("a start whose Codex does not start says why, as the session's log does, ea
   expect(sessions.map(({ status }) => status)).toEqual(["closed", "closed", "closed"]);
   const logged = sessions.flatMap(({ id }) => s.store.replayKinds(id, ["error"]).map(({ payload }) => (payload as { message: string }).message));
   expect(logged).toContain("Codex did not start. The reason is there");
+});
+
+test("a start on a model of the owner's that is set up wrongly says so, and that another model would help", async () => {
+  const s = await setup();
+  const sentence = "monad cannot use pc as it is set up now. On the computer run: monad harness";
+  for (const _time of ["first", "again"]) {
+    expect(refusal(await s.start({ backend: LOCAL, model: "qwen" }, "one"))).toEqual([400, "model_unavailable", sentence]);
+  }
+  expect(s.store.list().map(({ status }) => status)).toEqual(["closed"]);
 });
 
 test("a start that names an effort and no model gets that effort", async () => {
@@ -295,7 +198,7 @@ test("no chat goes from Codex to another agent, or from another agent to Codex, 
     expect({ from, to, answers: answers.map(refusal) }).toEqual({ from, to, answers: Array(2).fill([400, "model_unavailable", STAYS]) });
     expect([s.store.get(id)?.backend, s.store.replay(id).length]).toEqual([from, log]);
   }
-  expect([s.got.length, s.codex.looks]).toEqual([before, 1]);
+  expect([s.got.length, s.seen.looks]).toEqual([before, 1]);
 });
 
 test("a session's options have the models and the efforts of all of them, before Codex named any in it", async () => {

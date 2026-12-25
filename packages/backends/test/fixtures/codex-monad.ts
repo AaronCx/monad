@@ -38,7 +38,7 @@ export function codexMonad(bench: CodexBench, { idleEndMs, db, ...codexOptions }
     throw new Error("no other harness runs here");
   };
   const codex = createCodexBackend({ env: bench.env, testServer: bench.model.url, passedOn: [THIS_KIND], stderr: "ignore", ...codexOptions });
-  return monadWith(bench, createBackendFactory({ claude: other, native: other, codex }), { idleEndMs, db });
+  return monadWith(bench, createBackendFactory({ claude: other, native: other, opencode: other, codex }), { idleEndMs, db });
 }
 
 /** The same with any backend behind it, by whatever name its sessions have. */

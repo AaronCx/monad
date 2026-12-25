@@ -1,6 +1,7 @@
-import type { BackendSpec, BackendState, SessionMode } from "@aaroncx/protocol";
+import type { BackendSpec, BackendState, HarnessState, ModelChoice, SessionMode } from "@aaroncx/protocol";
 import { CLAUDE_HARNESS, defaultChildEnv } from "./claude.ts";
 import { CODEX_HARNESS } from "./codex/harness.ts";
+import { OPENCODE_HARNESS } from "./opencode/harness.ts";
 
 /** What does the work in a session: a vendor's own program, or monad's own loop (decision record 0016). */
 export interface Harness {
@@ -60,18 +61,30 @@ export interface AcpHarness extends Harness {
 export const HARNESSES = {
   "claude-acp": CLAUDE_HARNESS,
   "codex-acp": CODEX_HARNESS,
+  "opencode-acp": OPENCODE_HARNESS,
   native: { id: "monad", name: "monad" },
 } satisfies Record<BackendSpec["kind"], Harness>;
 
 /** How a harness stands now. */
 export interface HarnessLook {
   state: BackendState;
-  /** For a phone, where there is something to do: at most two sentences of monad's own, no path, address or account. */
+  /** For a phone, where there is something to do or to know: at most two sentences of monad's own, no path, address or account. */
   hint?: string;
   /** For the person at this computer: why, with the paths and commands. No phone gets it. */
   detail?: string;
   version?: string;
 }
+
+/**
+ * How Codex or opencode stands, which monad starts behind a gate of its own. `not_available` is for the person at the computer: monad
+ * does not start it here, whatever they set up in monad. With a `hint` it is about this one computer, and without one nobody can
+ * change it.
+ */
+export type GatedLook = Omit<HarnessLook, "state"> & {
+  state: HarnessState;
+  /** What a session can run on, when it is ready. */
+  models?: ModelChoice[];
+};
 
 /** The real adapter took 0.5 to 1 s on a Mac mini, and it gives Claude Code 5 s to answer. */
 const LOOK_LIMIT_MS = 30_000;

@@ -31,6 +31,13 @@ export const SESSION_STATUS_META_KEY = "monad.sh/status";
 export const BACKEND_META_KEY = "monad.sh/backend";
 
 /**
+ * _meta key on session/new naming the model that the session begins with, as its backend names it: "anthropic/claude-sonnet-5-6"
+ * with opencode, which needs one (decision record 0021). A native backend's id has it already. monadd's answer names the model
+ * back: one that predates this key ignores it.
+ */
+export const MODEL_META_KEY = "monad.sh/model";
+
+/**
  * _meta key monadd refuses on session/new. Sessions monadd serves always get
  * the mode-aware policy; the sandbox policy exists only inside `monad exec`.
  */

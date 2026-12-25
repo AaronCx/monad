@@ -1,0 +1,47 @@
+import { parseBackendId, type SessionMode } from "@aaroncx/protocol";
+
+/**
+ * What holds for a vendor's program that runs behind a gate of monad's: Codex (decision record 0020) and opencode (0021). It is
+ * there for a session that a person talks with and nothing else yet, it asks before everything, and a chat never leaves it.
+ */
+const NAMES = new Map([
+  ["codex-acp", "Codex"],
+  ["opencode-acp", "opencode"],
+]);
+
+/** The name of such a program for people, by the id of its backend; undefined for any other backend. */
+export const gatedHarness = (backend: string): string | undefined => NAMES.get(parseBackendId(backend)?.kind ?? "");
+
+/** What somebody hears who wants one for anything but a session to talk with; undefined where the backend can be had for that. */
+export function onlyTalks(backend: string): string | undefined {
+  const name = gatedHarness(backend);
+  return name && `${name} is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp.`;
+}
+
+const isOpencode = (backend: string): boolean => parseBackendId(backend)?.kind === "opencode-acp";
+
+export const NEEDS_MODEL = "opencode takes no model by itself. Pick one for this chat.";
+export const STAYS_WITH_PROVIDER =
+  "A chat with opencode stays with the provider that it began with, because another one would get all of it. For a model of another provider start a new chat.";
+
+/** Whose model it is, by opencode's name for it: `anthropic/claude-sonnet-4-6`. */
+export const modelProvider = (model: string): string => model.split("/")[0] ?? "";
+
+/** Why no session begins like this, in a sentence, or undefined where one can. */
+export function whyNoSession(backend: string, { mode, pullRequest = false, model }: { mode: SessionMode; pullRequest?: boolean; model?: string }): string | undefined {
+  if (mode !== "interactive" || pullRequest) {
+    return onlyTalks(backend);
+  }
+  return isOpencode(backend) && model === undefined ? NEEDS_MODEL : undefined;
+}
+
+/**
+ * Why a session does not change from one model to another, in a sentence, or undefined where it can. With opencode the model says who
+ * gets the chat, and nothing that a phone sends with the choice could be a person's word on that (decision record 0021).
+ */
+export function whyNotThisModel(backend: string, from: string | undefined, to: string | undefined): string | undefined {
+  if (!isOpencode(backend)) {
+    return undefined;
+  }
+  return to === undefined ? NEEDS_MODEL : from !== undefined && modelProvider(from) !== modelProvider(to) ? STAYS_WITH_PROVIDER : undefined;
+}
