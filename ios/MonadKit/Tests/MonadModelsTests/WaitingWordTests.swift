@@ -100,13 +100,19 @@ import Testing
     /// Nothing is said of it then, and Send works. The computer keeps the message behind the others.
     @Test func whatWasNotReadIsNotSaid() async throws {
         let room = try await AskingRoom()
-        await room.host.allow(.auto, on: room.talk.deviceId)
+        for word in [SessionSummary.Permissions.auto, .skip] { await room.host.allow(word, on: room.talk.deviceId) }
         try await room.choose(.auto)
         await room.host.set(queueCapabilities: ["prompt-v1"])
         await room.machine.refresh()
-        await room.host.hold(queueOf: room.session, for: .asking)
-        await room.host.setQueueSample(in: room.session, signatures: false, held: true, rows: [("p1", "Go", true)])
-        await room.host.hold(queueOf: room.session, for: .asking)
+        func hold() async {
+            await room.host.setQueueSample(in: room.session, signatures: false, held: true, rows: [("p1", "Go", true)])
+            await room.host.hold(queueOf: room.session, for: .asking)
+        }
+        await hold()
+        try await eventually("the log says that it is kept back") { !room.talk.canSend }
+        // That was before this choice, and says nothing of what comes after it.
+        try await room.choose(.skip)
+        await hold()
         try await eventually("it waits") { room.machine.heldFor(in: room.session) == .asking && room.machine.heldMessages(in: room.session) == 1 }
         try await eventually("Send works") { room.talk.canSend }
         #expect(room.talk.whatSendingStarts == nil)

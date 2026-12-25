@@ -150,7 +150,7 @@ import Testing
         }
         let start = NewSession(projectId: nil, backend: "claude-acp", prompt: NewPrompt(text: "go"))
         let started = try await machine.start(start, reason: "Start", onSending: { _ in }).get()
-        #expect(started.permissions != .auto && machine.asking(in: started.id) == Asking(word: .auto, isSure: true))
+        #expect(started.permissions == .auto && machine.asking(in: started.id) == Asking(word: .auto, isSure: true))
         await room.end()
     }
 
