@@ -155,10 +155,11 @@ struct ChatScreen: View {
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
                 }
             }
-            .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions || talk.agreement != nil ? [.large] : [.medium, .large])
+            .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions || sheet == .model && talk.agreement != nil ? [.large] : [.medium, .large])
         }
-        // Only the model ends the page. iOS closes its sheet while the phone is folded, and this screen can be a new one that finds it.
-        .comesBack(Binding(get: { sheet == .model }, set: { if $0 { sheet = .model } }), while: talk.agreement != nil)
+        // Only the model ends the page. iOS closes its sheet while the phone is folded, and this screen can be a new one that finds it. When the
+        // question comes late, and the person has opened something else by then, it waits until that is closed.
+        .comesBack(Binding(get: { isCovered }, set: { if $0, !isCovered { sheet = .model } }), while: talk.agreement != nil)
         // Whoever does not see the notice would wait for an answer that cannot come. How many wait there is no news.
         .onChange(of: talk.waitsFor) { if talk.waitsFor != nil { sayWhatWaits() } }
         .onChange(of: talk.holdReason != nil) { if talk.holdReason != nil, talk.waitsFor == nil { sayWhatWaits() } }
