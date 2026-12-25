@@ -55,6 +55,7 @@ public enum ModelWords {
     }
     static func chosen(_ model: String, under title: String?) -> String { "\(Exact.shown(model)) is chosen\(title.map { ", \($0)" } ?? "")" }
     static let keepsItsModel = "This session keeps its model."
+    static let staysWithWhoGetsIt = "This chat stays with the one that gets it now. For any other model start a new session."
     static func runsOnlyThese(_ harness: String) -> String { "\(Exact.shown(harness)) runs only these. For another agent start a new session." }
 
     // MARK: Where the model of a session is chosen

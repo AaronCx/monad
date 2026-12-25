@@ -35,11 +35,15 @@ import Testing
         }
     }
 
-    init(on backend: String = qwen, _ settings: [Provider]? = settings(), mode: SessionSummary.Mode = .interactive, lacks: Set<String> = []) async throws {
+    /// `list`: what the computer has besides, or instead where there are no settings.
+    init(
+        on backend: String = qwen, model: String = "opus", _ settings: [Provider]? = settings(), list: [JSONValue]? = nil, mode: SessionSummary.Mode = .interactive,
+        lacks: Set<String> = []
+    ) async throws {
         host = FakeMachine(name: "Studio") { _ in [.say("ok")] }
-        await host.set(providers: settings)
+        if let list { await host.set(backends: list) } else { await host.set(providers: settings) }
         await host.set(harnessCapabilities: ["harness-v1", "options-v1", "providers-v1", "details-v1"].filter { !lacks.contains($0) })
-        session = await host.tell("a", backend: backend, model: ModelItem.isNative(backend) ? nil : "opus", mode: mode)
+        session = await host.tell("a", backend: backend, model: ModelItem.isNative(backend) ? nil : model, mode: mode)
         line = Line(host)
         let key = SoftwareKey(), own = SoftwareKey()
         air = try #require(MachineClient(await host.device(named: "Air", key: key), key: key, transport: host))
@@ -1059,6 +1063,61 @@ import Testing
         try await eventually("it runs") { screen.talk.isWorking }
         #expect(
             screen.talk.turnNote == (isOlder ? "This counts from the next message on." : "The answer under way can still come from the model of before. The next message uses the new one."))
+        await screen.end()
+    }
+
+    // MARK: A chat whose model says who gets it
+
+    /// So many models of the company that has the chat, and one of another company.
+    private static func opencode(_ count: Int) async throws -> S {
+        let models = (1...count).map { Entry.model("anthropic/claude-\($0)", "Claude \($0)", ["low", "high"], description: .string(Entry.byUse)) }
+        return try await S(on: "opencode-acp", model: "anthropic/claude-5", list: [Entry.claude(), Entry.opencode("ready", models + [Entry.gpt()])])
+    }
+
+    /// The computer keeps it there. Of a long list only the marked one stands on the sheet, with its efforts, and the others have a page.
+    @Test(arguments: [57, 8]) func opencodeStaysWithItsProvider(count: Int) async throws {
+        let screen = try await Self.opencode(count), talk = screen.talk
+        #expect(screen.rows == ["\(Entry.byUse): \((1...count).map { "Claude \($0)" }.joined(separator: ", "))"] && screen.marked == "opencode-acp")
+        #expect(talk.modelsNote == "This chat stays with the one that gets it now. For any other model start a new session.")
+        #expect(talk.allModels == (count > 8 ? "All 57 models" : nil))
+        #expect(talk.groupsOnSheet.map(\.title) == [Entry.byUse] && talk.groupsOnSheet[0].items.map(\.name) == (count > 8 ? ["Claude 5"] : (1...8).map { "Claude \($0)" }))
+        #expect(talk.efforts == ["low", "high"] && talk.showsEfforts && talk.markedEffort == "high")
+
+        talk.modelSearch = "claude 7"
+        #expect(talk.groupsOnPage.map(\.title) == [Entry.byUse])
+        #expect(await talk.choose(try #require(talk.groupsOnPage[0].items.first)) == .done)
+        #expect(await talk.choose(effort: "low"))
+        #expect(try await screen.changes == [["model": "anthropic/claude-7"], ["effort": "low"]])
+        #expect(try await screen.agreements.isEmpty && talk.agreement == nil)
+        #expect(talk.markedModel == "opencode-acp anthropic/claude-7" && talk.markedEffort == "low" && talk.spokenChoice == "Claude 7 is chosen, \(Entry.byUse)")
+        await screen.end()
+    }
+
+    /// Whoever looks for a model folds the phone, and iOS closes the sheet. The page is there again on the other screen, with what was typed.
+    @Test func theSearchOfAChatStays() async throws {
+        let screen = try await Self.opencode(57), talk = screen.talk
+        talk.showsAllModels = true
+        talk.modelSearch = "claude 7"
+        #expect(talk.hitsNotice == "6 models" && talk.noHit == nil)
+        await talk.open()
+        talk.forgetOptionsProblem()
+        await talk.close()
+        #expect(talk.showsAllModels && talk.modelSearch == "claude 7")
+        // It ends with a choice or with the way back.
+        talk.showsAllModels = false
+        #expect(talk.modelSearch.isEmpty)
+        (talk.showsAllModels, talk.modelSearch) = (true, "nothing")
+        #expect(talk.noHit == "No model with these words." && talk.groupsOnPage.isEmpty)
+        await talk.close()
+        #expect(!talk.showsAllModels && talk.modelSearch.isEmpty)
+        await screen.end()
+    }
+
+    /// Any other chat has all of its rows on the sheet, however many they are: no search is needed for the few of a vendor.
+    @Test(arguments: ["claude-acp", "native:pc/qwen"]) func onlyWhereTheModelDecidesThereIsAPage(backend: String) async throws {
+        let models = (1...9).map { Entry.model($0 == 1 ? "opus" : "m\($0)", "Model \($0)") }
+        let screen = try await S(on: backend, list: [Entry.claude("ready", models)] + (1...9).map { Entry.loop($0 == 1 ? "qwen" : "m\($0)", provider: "pc") })
+        #expect(screen.talk.modelGroups.flatMap(\.items).count == 9 && screen.talk.allModels == nil && screen.talk.groupsOnSheet == screen.talk.modelGroups)
         await screen.end()
     }
 

@@ -4,7 +4,7 @@ import Observation
 
 /// One conversation on screen.
 @Observable @MainActor
-public final class ConversationModel: Identifiable {
+public final class ConversationModel: Identifiable, OffersModels {
     /// A message that is not in the log yet.
     public struct Outgoing: Identifiable, Equatable, Codable, Sendable {
         public enum State: Equatable, Codable, Sendable {
@@ -627,7 +627,7 @@ public final class ConversationModel: Identifiable {
         (screens, leaving) = (max(0, screens - 1), max(0, leaving - 1))
         guard screens == 0 else { return }
         (opened, shownWhole) = ([], [])
-        agreement = nil
+        (agreement, showsAllModels) = (nil, false)
         choosing.end()
         queueRevision = UUID()
         stopFeed()
@@ -1662,10 +1662,22 @@ public final class ConversationModel: Identifiable {
     }
     /// What the chat is on by the last answer. An older computer says it only of the session.
     private var present: String? { options?.backend ?? summary?.backend }
-    /// Whether it is on the computer's own loop, where it can go to a model of any provider. Else it has only those of its own.
-    private var modelDecides: Bool {
-        summary.map { MachineInfo.Backend.modelDecides($0.backend, options?.models ?? machine.info?.backends?.entry($0.backend)?.models ?? []) } ?? false
+    /// The models of its agent, by the list of the chat and by that of the computer.
+    private var listed: [ModelChoice] { (options?.models ?? []) + (summary.flatMap { machine.info?.backends?.entry($0.backend)?.models } ?? []) }
+    /// Whether its model says who gets it, so that it can go only to the others that say the same.
+    private var modelDecides: Bool { summary.map { MachineInfo.Backend.modelDecides($0.backend, listed) } ?? false }
+    /// Then, in the words of the computer. Nil where it does not say it of this one: the name in front of an id is no promise of anybody.
+    public var whoGetsIt: String? {
+        guard modelDecides, let model = summary?.model else { return nil }
+        return listed.lazy.filter { $0.id.isSameId(model) }.compactMap(\.description).first.map(Exact.shown)
     }
+    /// The page with all models is open. It ends with a choice or with the way back, and not with the sheet, which iOS closes while the phone is folded.
+    public var showsAllModels = false {
+        didSet { if !showsAllModels { modelSearch = "" } }
+    }
+    public var modelSearch = ""
+    public var allModels: String? { modelDecides ? modelGroups.all : nil }
+    /// Whether it is on the computer's own loop, where it can go to a model of any provider. Else it has only those of its own.
     private var canChangeProvider: Bool { summary.map { machine.info?.canChangeProvider(on: $0.backend) == true } ?? false }
     /// What of the sheet stays as it is while the person chooses: everything that makes something else move when it changes. What is marked does not.
     private struct OnSheet {
@@ -1820,6 +1832,8 @@ public final class ConversationModel: Identifiable {
 
     /// The person is choosing, as `NewSessionModel.touched` has it. While there are no rows yet, none can move away.
     public func touched(stays: Bool = false) { if options != nil { choosing.touched(ofNow, stays: stays) } }
+    /// The finger that moves the page was heard as it came down. After a pull there is nothing to keep: what it pulled for is seen at once.
+    public func scrolled(stays: Bool) { if !stays, choosing.frozen != nil { touched() } }
 
     /// The person can ask for it too, where nothing came.
     public func loadOptions() async {
