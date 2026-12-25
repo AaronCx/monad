@@ -5,7 +5,7 @@ import Foundation
 /// to pair because of one: the phone leaves them out, and shows the name that it sends.
 public enum DeviceName {
     /// In code points.
-    static let longest = 40
+    public static let longest = 40
 
     private static let scripts = ["Arab", "Syrc", "Deva", "Beng", "Guru", "Gujr", "Orya", "Taml", "Telu", "Knda", "Mlym", "Sinh", "Khmr", "Mymr"]
         .map { "\\p{sc=\($0)}" }.joined()
@@ -24,7 +24,7 @@ public enum DeviceName {
     }
 
     /// What monadd takes, as near to `raw` as it can be. `fallback` when nothing is left.
-    public static func clean(_ raw: String, fallback: String = "iPhone") -> String {
+    public static func clean(_ raw: String, fallback: String = "iPhone", atMost longest: Int = longest) -> String {
         var name = raw
         // Leaving something out can bring two others together, so until nothing changes.
         for _ in 0..<8 {

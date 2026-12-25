@@ -61,6 +61,21 @@ import Testing
     }
 
     /// Computers of two tailnets, where the first part of the address is the same as well.
+    /// It stands in what a finger confirms, and there nothing can turn the text around or begin a line of its own. A usual name stays as it is.
+    @Test(arguments: [
+        ("Studio\u{202E}\nDeny", "Studio Deny"), ("Kim\u{2019}s Mac mini", "Kim\u{2019}s Mac mini"), ("\u{200B}", "Studio"),
+        (String(repeating: "a", count: 90), String(repeating: "a", count: 64)),
+    ]) func theNameOfAComputerHidesNothing(name: String, shown: String) async throws {
+        let studio = FakeMachine(name: name, address: "studio"), key = SoftwareKey()
+        let app = AppModel(environment([studio]))
+        await app.load()
+        try await app.add(studio.device(named: "Duo", key: key), name: "Studio", key: key)
+        await app.becomeActive()
+        try await eventually("online") { app.machines[0].reach == .online }
+        #expect(app.machines[0].name.utf8.elementsEqual(shown.utf8))
+        await app.end()
+    }
+
     @Test func namesakesWithTheSameFirstLabelAreToldApart() async throws {
         let one = FakeMachine(name: "Studio", address: "studio.tail-a", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01")
         let two = FakeMachine(name: "Studio", address: "studio.tail-b", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a02")

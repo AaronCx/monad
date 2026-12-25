@@ -479,8 +479,10 @@ public final class MachineModel: Identifiable {
         guard infoOrder.takes(asked) else { return }
         if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
         self.info = info
-        if !info.name.isEmpty, info.name != ownName {
-            ownName = info.name
+        // It stands in what a finger confirms. monadd checks the name in its settings, and sends that of a host as it is.
+        let name = DeviceName.clean(info.name, fallback: ownName, atMost: 64)
+        if name != ownName {
+            ownName = name
             renamed()
         }
     }
