@@ -153,6 +153,13 @@ import Testing
         #expect(Words.of(.refused(status: 418, code: "new_code", message: ""), Self.name) == "Studio said no.")
     }
 
+    /// A sentence of the computer can have words of others in it, as the name of a folder or what an agent said.
+    @Test func whatTheComputerSaysShowsWhatItHides() {
+        for message in ["Not \u{202E}that\u{202C} one.", "No \u{5D0}\u{5D1} here.", "One\u{200B}line.\nAnother one."] {
+            #expect(Words.of(.refused(status: 418, code: "new_code", message: message), Self.name) == Exact.shown(message) && Exact.shown(message) != message)
+        }
+    }
+
     /// Whoever reads that looks whether it is awake. One that said something, or that lost its line in the middle, is.
     @Test func onlyAComputerThatIsOutOfReachCannotBeReached() {
         for failure in Self.all {
@@ -316,7 +323,7 @@ import Testing
         new.text = "Try this"
         await between.next("POST /sessions", .late)
         #expect(await new.start() == nil)
-        #expect(new.problem == "\(Self.isLate) The session may have started all the same. Check the list of sessions.")
+        #expect(new.problem == "\(Self.isLate)\nThe session may have started all the same. Check the list of sessions.")
 
         await between.next("PATCH /sessions/\(session)", .late)
         #expect(await machine.rename(session, to: "Another") == Self.isLate)
