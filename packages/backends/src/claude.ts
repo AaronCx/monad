@@ -1203,6 +1203,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     if (traits.ledOut !== undefined && vendorMayLoadProjectInstructions(traits)) {
       hooks.onError({
         message: `the model does not get this project's instructions (CLAUDE.md, .claude/CLAUDE.md, .claude/rules): ${traits.ledOut} is a link that leads out of the folder, or nowhere`,
+        notice: true,
       });
     }
     const env = options.env ?? defaultChildEnv(options);

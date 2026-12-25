@@ -489,6 +489,7 @@ describe.skipIf(NOT_HERE)("a provider that does not answer", () => {
     const answer = chat.turn([]);
     await until("the word of it", () => monad.told(id).length > 1);
     expect(monad.told(id).at(-1)).toMatch(/^error: The model did not answer, and opencode tries again: .*Slow down/);
+    expect(monad.notices(id)).toEqual([]);
     await monad.manager.cancel(id);
     expect((await answer).ended).toBe("cancelled");
   }, LIMIT);

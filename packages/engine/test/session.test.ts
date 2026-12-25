@@ -266,10 +266,10 @@ describe("a vendor mode the session does not allow", () => {
     return { store, manager, backends };
   }
 
-  function errorPayloads(events: EventRecord[]): Array<{ message: string; reportedModeId?: string }> {
+  function errorPayloads(events: EventRecord[]): Array<{ message: string; reportedModeId?: string; notice?: boolean }> {
     return events
       .filter((event) => event.kind === "error")
-      .map((event) => event.payload as { message: string; reportedModeId?: string });
+      .map((event) => event.payload as { message: string; reportedModeId?: string; notice?: boolean });
   }
 
   test("monad sets the session's own mode again and says so", async () => {
@@ -284,6 +284,7 @@ describe("a vendor mode the session does not allow", () => {
       {
         message: `the vendor switched this session to its "default" mode, which monad's review mode does not allow; monad set the session's mode again`,
         reportedModeId: "default",
+        notice: true,
       },
     ]);
     expect(backend.closed).toBe(false);
@@ -331,8 +332,8 @@ describe("a vendor mode the session does not allow", () => {
     expect(backend.closed).toBe(true);
     expect(manager.activeBackends()).toEqual([]);
     expect(errorPayloads(store.replay(record.id))).toEqual([
-      { message: SET_AGAIN, reportedModeId: "auto" },
-      { message: SET_AGAIN, reportedModeId: "auto" },
+      { message: SET_AGAIN, reportedModeId: "auto", notice: true },
+      { message: SET_AGAIN, reportedModeId: "auto", notice: true },
       { message: STOPPED, reportedModeId: "auto" },
     ]);
 
@@ -379,8 +380,8 @@ describe("a vendor mode the session does not allow", () => {
     expect(backend.closed).toBe(true);
     expect(manager.activeBackends()).toEqual([]);
     expect(errorPayloads(store.replay(record.id))).toEqual([
-      { message: SET_AGAIN, reportedModeId: "auto" },
-      { message: SET_AGAIN, reportedModeId: "auto" },
+      { message: SET_AGAIN, reportedModeId: "auto", notice: true },
+      { message: SET_AGAIN, reportedModeId: "auto", notice: true },
       { message: STOPPED, reportedModeId: "auto" },
     ]);
   });
@@ -867,6 +868,7 @@ describe("a vendor mode the session does not allow", () => {
           {
             message: `the vendor switched this session to its "default" mode, which monad's review mode does not allow; monad set the session's mode again`,
             reportedModeId: "default",
+            notice: true,
           },
         ],
       ]);

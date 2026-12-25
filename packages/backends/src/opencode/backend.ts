@@ -12,6 +12,7 @@ import {
 } from "@aaroncx/engine";
 import { NO_ENDS_ANSWER_META_KEY } from "@aaroncx/protocol";
 import type { AcpClientBackend } from "../acp-client.ts";
+import { WRITE_TO_GO_ON } from "../codex/backend.ts";
 import { GateError } from "../codex/gate.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
@@ -53,7 +54,7 @@ const TOO_LATE = "opencode did not answer in time, so monad ended it. For the re
 const ENDED = "opencode ended in the middle of its answer. What it did until then is done. Your next message starts it again.";
 const ENDED_BEFORE = "opencode ended before it had the message";
 const FAILED = "opencode could not finish this answer. The reason is in monadd's log on the computer.";
-const NO_ENDS_IT = "A no ends opencode's answer. Write a message to go on: what waits goes out then too.";
+const NO_ENDS_IT = "A no ends opencode's answer.";
 const unseen = (title: string): string =>
   `opencode did something that you did not say yes to, or went past monad's gate: ${title.slice(0, 200)}\nThe opencode that monad was tested with does not do that, so monad ended it. Look at what it did before you go on.`;
 const LEFT_RUNNING = "A command of opencode's took longer than its limit, and monad ended it and opencode. Your next message starts opencode again.";
@@ -304,7 +305,7 @@ class OpencodeBackend implements SessionBackend {
     }
     for (let decision: Decision | undefined = this.calls.decide(params); ; ) {
       if ("refuse" in decision) {
-        this.hooks.onError({ message: decision.refuse });
+        this.hooks.onError({ message: decision.refuse, notice: true });
         return no(params);
       }
       if ("pass" in decision) {
@@ -376,7 +377,7 @@ class OpencodeBackend implements SessionBackend {
         isSent = true;
       });
       if (response.stopReason === "cancelled" && !this.stopped && this.refused) {
-        this.hooks.onError({ message: NO_ENDS_IT });
+        this.hooks.onError({ message: NO_ENDS_IT + (this.hooks.wordsFollow?.() ? "" : WRITE_TO_GO_ON), notice: true });
       }
       return response;
     } catch (error) {

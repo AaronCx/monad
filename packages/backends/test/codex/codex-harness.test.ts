@@ -204,6 +204,7 @@ describe("the cards", () => {
       const { length } = monad.told(id);
       await monad.idle(id);
       expect([monad.told(id).slice(length), files.map(read), there("m3.txt")]).toEqual([[NOT_ASKED, "turn_ended: end_turn"], ["m1.txt\n", "m2.txt\n"], [false]]);
+      expect(monad.notices(id).at(-1)).toBe(NOT_ASKED);
     }
   }, LIMIT);
 
@@ -319,6 +320,7 @@ describe("a stop", () => {
         monad.send(id, "next");
         await monad.idle(id);
         expect(monad.told(id)).toEqual(["prompt: go", said, "turn_ended: end_turn", "prompt: talk", "turn_ended: end_turn", ...told, "prompt: next", "turn_ended: end_turn"]);
+        expect(monad.notices(id)).toEqual([said]);
       }
     }
   }, LIMIT);
@@ -355,6 +357,24 @@ test("a no to a change ends the answer: the log says so, and what waits stays un
     }
   })());
   expect(monad.told(id).slice(3)).toEqual(["prompt: waits", "turn_ended: end_turn", "prompt: and on", "turn_ended: end_turn"]);
+  expect(monad.notices(id)).toEqual([`error: ${said}`]);
+}, LIMIT);
+
+test("a no to a change with words: they go out by themselves, with what waited before them, so nobody is told to write", async () => {
+  const id = await monad.open();
+  bench.model.next.push(patch("*** Add File: refused.txt", "+x"));
+  monad.send(id, "change it");
+  await monad.question(id);
+  monad.send(id, "waits");
+  await monad.answer(id, "reject_once", "not that one");
+  await within("all", (async () => {
+    while (monad.told(id).length < 7) {
+      await Bun.sleep(5);
+    }
+  })());
+  const said = "error: A no to a change ends Codex's answer.";
+  expect(monad.told(id)).toEqual(["prompt: change it", said, "turn_ended: cancelled", "prompt: waits", "turn_ended: end_turn", "prompt: not that one", "turn_ended: end_turn"]);
+  expect(monad.notices(id)).toEqual([said]);
 }, LIMIT);
 
 describe("the commands of Codex's own", () => {

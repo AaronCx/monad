@@ -1479,7 +1479,8 @@
       "ts": "2026-12-24T19:36:27.672Z",
       "kind": "error",
       "payload": {
-        "message": "A no ends opencode's answer. Write a message to go on: what waits goes out then too."
+        "message": "A no ends opencode's answer. Write a message to go on: what waits goes out then too.",
+        "notice": true
       }
     },
     {

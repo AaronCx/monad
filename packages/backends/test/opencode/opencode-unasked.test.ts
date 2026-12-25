@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { within } from "../fixtures/codex.ts";
 import { forever, patch, shell, tool } from "../fixtures/fake-chat.ts";
 import { everyFile, NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, PATCHES, PLAIN } from "../fixtures/opencode.ts";
 
@@ -136,6 +137,7 @@ describe.skipIf(NOT_HERE)("what monad refuses by itself", () => {
     const before = everyFile(join(bench.root, "work"));
     const { asked, ended, told, requests } = await of.turn([call], "yes");
     expect({ asked, ended, requests: requests.length, told }).toEqual({ asked: [], ended: "cancelled", requests: 1, told: [why + END] });
+    expect(of.monad.notices(of.id).at(-1)).toBe(`error: ${why}${END}`);
     expect(everyFile(join(bench.root, "work"))).toEqual(before);
   };
 
@@ -280,10 +282,28 @@ describe.skipIf(NOT_HERE)("what a yes is for", () => {
     const { output, told, ended } = await chat.turn([shell("trap '' TERM; (sleep 5; echo x > stubborn) & wait; sleep 5", { timeout: 1_000 })], "yes", "the stubborn one");
     expect(output).toContain("moved to the background");
     expect({ told, ended }).toEqual({ told: ["A command of opencode's took longer than its limit, and monad ended it and opencode. Your next message starts opencode again."], ended: "end_turn" });
+    // That is a failure: what it was to do is not done.
+    expect(chat.monad.notices(chat.id)).not.toContain(`error: ${told[0]}`);
     const before = bench.model.requests.length;
     await Bun.sleep(5_000);
     expect([bench.read("work/repo/stubborn"), bench.model.requests.length]).toEqual([undefined, before]);
     expect((await chat.turn(["hello"])).requests[0]?.text).toContain("the stubborn one");
+  }, LIMIT);
+
+  test("a no with words: they go out by themselves, so nobody is told to write", async () => {
+    const { id, monad } = chat;
+    const { length } = monad.told(id);
+    bench.model.next.splice(0, Number.POSITIVE_INFINITY, shell("echo x > made"));
+    monad.send(id, "make it");
+    await monad.answer(id, "reject_once", "not that one");
+    await within("both", (async () => {
+      while (monad.told(id).length < length + 5) {
+        await Bun.sleep(5);
+      }
+    })());
+    const said = "error: A no ends opencode's answer.";
+    expect(monad.told(id).slice(length)).toEqual(["prompt: make it", said, "turn_ended: cancelled", "prompt: not that one", "turn_ended: end_turn"]);
+    expect([monad.notices(id).at(-1), bench.read("work/repo/made")]).toEqual([said, undefined]);
   }, LIMIT);
 
   test("a yes that opencode did not use is gone with its answer", async () => {

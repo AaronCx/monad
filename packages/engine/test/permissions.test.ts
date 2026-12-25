@@ -748,7 +748,7 @@ describe("a message in a session in which nothing asks", () => {
     for (const promptId of ["one", "two"]) {
       s.manager.submit(s.id, s.message({ promptId, withDenial: true }));
     }
-    const said = (promptId: string) => ({ message: WAITS, heldFor: "asking" as const, promptId });
+    const said = (promptId: string) => ({ message: WAITS, heldFor: "asking" as const, promptId, notice: true as const });
     expect([events(), s.manager.queue(s.id).heldFor]).toEqual([[said("one")], "asking"]);
     s.manager.withdraw(s.id, "one");
     expect(events()).toEqual([said("one")]);

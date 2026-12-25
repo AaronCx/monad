@@ -102,6 +102,8 @@ async function setup(vendor: Partial<SessionBackend> = {}) {
     prompts,
     changes,
     question: (params: RequestPermissionRequest, signal?: AbortSignal) => (hooks as BackendHooks).requestPermission(params, signal),
+    /** Whether the backend hears that a message goes out by itself after its answer. */
+    follows: () => (hooks as BackendHooks).wordsFollow?.(),
     resolved: () => store.replay(id).filter(({ kind }) => kind === "permission_resolved").map(({ payload }) => payload as Record<string, unknown>),
   };
 }
@@ -446,12 +448,14 @@ describe("the words that go with a denial", () => {
   const words = { promptId: "note-1", text: "use the trash", deviceId: "device-1", signed: true };
 
   test.each(["end_turn", "cancelled", "refusal"] as const)("go on as the next message when the turn ends with %s", async (stopReason) => {
-    const { manager, id, question, turns, prompts } = await setup();
+    const { manager, id, question, turns, prompts, follows } = await setup();
     manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-1" });
     await Bun.sleep(1);
     const answer = question(ask("rm"));
     manager.answerQuestion(manager.questions()[0]?.key as string, "no", PHONE);
+    expect(follows()).toBe(false);
     expect(manager.submit(id, { ...words, withDenial: true })).toEqual({ state: "queued" });
+    expect(follows()).toBe(true);
     expect(await answer).toEqual(NO);
     turns[0]?.(stopReason);
     await Bun.sleep(1);
@@ -467,7 +471,7 @@ describe("the words that go with a denial", () => {
     ["taken back", (manager: SessionManager, id: string) => manager.withdraw(id, "note-1")],
     ["gone with the device that sent them", (manager: SessionManager) => void manager.withdrawDevice("device-1")],
   ])("let nothing else go on once they are %s", async (_name, goAway) => {
-    const { manager, id, question, turns, prompts } = await setup();
+    const { manager, id, question, turns, prompts, follows } = await setup();
     manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-2" });
     await Bun.sleep(1);
     void question(ask("rm"));
@@ -475,11 +479,27 @@ describe("the words that go with a denial", () => {
     manager.submit(id, { ...words, withDenial: true });
     manager.submit(id, { promptId: "p2", text: "something else", deviceId: "device-2" });
     goAway(manager, id);
+    expect(follows()).toBe(false);
     void question(ask("rm again"));
     manager.answerQuestion(manager.questions()[0]?.key as string, "no", PHONE);
     turns[0]?.("cancelled");
     await Bun.sleep(1);
     expect([prompts, manager.queue(id)]).toMatchObject([["clean up"], { held: true, prompts: [{ promptId: "p2" }] }]);
+  });
+
+  test("are not said to follow where the queue is held, and there they do not", async () => {
+    const { store, manager, id, question, turns, prompts, follows } = await setup();
+    manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-1" });
+    await Bun.sleep(1);
+    void question(ask("rm"));
+    manager.answerQuestion(manager.questions()[0]?.key as string, "no", PHONE);
+    manager.submit(id, { ...words, withDenial: true });
+    expect(follows()).toBe(true);
+    store.writing.setHeld(id, true);
+    expect(follows()).toBe(false);
+    turns[0]?.("cancelled");
+    await Bun.sleep(1);
+    expect([prompts, manager.queue(id).held]).toEqual([["clean up"], true]);
   });
 
   test("go on after another denial in the same turn, without words: they are still what the person wants instead", async () => {
@@ -537,14 +557,16 @@ describe("the words that go with a denial", () => {
   });
 
   test("wait for the person when the turn is cancelled after them", async () => {
-    const { manager, id, question, prompts } = await setup();
+    const { manager, id, question, prompts, follows } = await setup();
     manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-1" });
     await Bun.sleep(1);
     const answer = question(ask("rm"));
     manager.answerQuestion(manager.questions()[0]?.key as string, "no", PHONE);
     manager.submit(id, { ...words, withDenial: true });
     await answer;
-    await manager.cancel(id);
+    const cancelled = manager.cancel(id);
+    expect(follows()).toBe(false);
+    await cancelled;
     await Bun.sleep(1);
     expect([prompts, manager.queue(id).held]).toEqual([["clean up"], true]);
   });
