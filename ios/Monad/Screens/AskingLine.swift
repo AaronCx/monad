@@ -1,7 +1,20 @@
 import MonadModels
 import SwiftUI
 
-/// Who says yes where not everything asks, right above the place to write, and the button that has the session ask. Nothing closes it.
+/// Who says yes where not everything asks, in a few words, wherever sessions are.
+struct WhoDecides: View {
+    var words: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
+            Image(systemName: "bolt.fill").imageScale(.small).accessibilityHidden(true)
+            Text(words).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("asking.who")
+        }
+        .fontWeight(.semibold).foregroundStyle(Look.ink)
+    }
+}
+
+/// The same right above the place to write, and the button that has the session ask. Nothing closes it.
 struct AskingLine: View {
     var line: AskingWords.Line
     /// Somebody writes, and with the keyboard up there is only room for what a tap does.
@@ -16,29 +29,22 @@ struct AskingLine: View {
         VStack(alignment: .leading, spacing: 0) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Look.Gap.medium) {
-                    who
+                    WhoDecides(words: line.first)
                     Spacer(minLength: 0)
                     button
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    who.padding(.top, Look.Gap.small)
+                    WhoDecides(words: line.first).padding(.top, Look.Gap.small)
                     button
                 }
             }
+            .font(.subheadline)
             if line.hasTaps || line.more != nil && !isShort { sentences.scrolls(above: limit, on: Look.failedWash) }
         }
         .padding(.horizontal, Look.Gap.medium).padding(.bottom, Look.Gap.hair)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Look.failedWash, in: .rect(cornerRadius: Look.corner, style: .continuous))
         .accessibilityElement(children: .contain).accessibilityIdentifier("asking")
-    }
-
-    private var who: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
-            Image(systemName: "bolt.fill").imageScale(.small).accessibilityHidden(true)
-            Text(line.first).accessibilityIdentifier("asking.who")
-        }
-        .font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
     }
 
     private var button: some View {
