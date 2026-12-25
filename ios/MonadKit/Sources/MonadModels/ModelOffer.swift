@@ -1,4 +1,5 @@
 import MonadKit
+import Observation
 
 /// What a session can be started on or changed to: a model, or a harness that names none yet and runs its own.
 public struct ModelItem: Identifiable, Equatable, Sendable {
@@ -158,6 +159,12 @@ extension ModelGroup {
 }
 
 extension [ModelGroup] {
+    /// The words that lead to all of them, where they are too many for a sheet.
+    var all: String? {
+        let count = reduce(0) { $0 + $1.items.count }
+        return count > 8 ? ModelWords.all(count) : nil
+    }
+
     /// What has each of these words in its name or in its id, in any order. A title does not count: each of them says "this whole chat". One that is
     /// off is found by its name, and says why.
     func found(by search: String) -> [ModelGroup] {
@@ -173,6 +180,42 @@ extension [ModelGroup] {
             group.off.removeAll { !isFound($0.name) }
             return group.items.isEmpty && group.off.isEmpty ? nil : group
         }
+    }
+}
+
+/// Where a model is chosen: the sheet of a new session, or that of a chat. Of a long list it has room for the marked one only, and all of them have a
+/// page of their own, with a search.
+@MainActor public protocol OffersModels: AnyObject, Observable {
+    var modelGroups: [ModelGroup] { get }
+    /// The id of a row.
+    var markedModel: String? { get }
+    /// The words that lead to that page. Nil while the sheet has room for all.
+    var allModels: String? { get }
+    /// What is looked for there. It is here, so that it is not lost when the phone is folded.
+    var modelSearch: String { get set }
+    func lookAgain() async
+    func touched(stays: Bool)
+    func scrolled(stays: Bool)
+}
+
+extension OffersModels {
+    public var allModels: String? { modelGroups.all }
+    /// What stands on the sheet: of a long list only the marked one, under who gets a chat there. What does not work is on the page.
+    public var groupsOnSheet: [ModelGroup] {
+        guard allModels != nil else { return modelGroups }
+        return modelGroups.compactMap { group in
+            group.items.first { $0.id == markedModel }.map { ModelGroup(id: group.id, title: group.title, items: [$0]) }
+        }
+    }
+    /// What stands on the page.
+    public var groupsOnPage: [ModelGroup] { modelGroups.found(by: modelSearch) }
+    /// In the place of the models, where the search finds none.
+    public var noHit: String? { groupsOnPage.isEmpty && !modelGroups.isEmpty ? ModelWords.noHit : nil }
+    /// For VoiceOver, while something is looked for.
+    public var hitsNotice: String? {
+        if modelSearch.allSatisfy(\.isWhitespace) || modelGroups.isEmpty { return nil }
+        let count = groupsOnPage.reduce(0) { $0 + $1.items.count + $1.off.count }
+        return count == 0 ? ModelWords.noHit : ModelWords.models(count)
     }
 }
 

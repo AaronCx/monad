@@ -13,7 +13,7 @@ struct NewSessionSheet: View {
         NavigationStack(path: $new.trail) {
             NewSessionScreen(new: new, open: open).titleAtTheLeft()
                 .navigationDestination(for: NewSessionPage.self) { page in
-                    Group { if page == .models { AllModelsScreen(new: new) } else { FolderScreen(new: new, page: page) } }.titleAtTheLeft()
+                    Group { if page == .models { AllOfNewSession(new: new) } else { FolderScreen(new: new, page: page) } }.titleAtTheLeft()
                 }
         }
         // Also on the pages: a swipe would take with it what was written.
