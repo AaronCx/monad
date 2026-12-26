@@ -53,7 +53,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8, the next row |
 | A phone starts a session with Codex | `app/codex-phone` | built on the computer's side (step 8), its own pull request: see below. The app offers it where the computer's list has it. What a command prints is there when it ends, not while it runs |
 | What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app knows `noEndsAnswer` and `part`, and uses neither `modes`, `readsUnasked` nor `notice` yet |
-| 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has a screen for it with demo data, and does not ask a computer yet |
+| 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app's page asks for it on `usage-1`: tried with a stand-in for the computer, not with a real monadd |
 | 6b, monadd starts by itself on a Mac | `feat/daemon-install` | built, its own pull request: see below. Tried with the real launchd, not with a real restart |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7 to 10 | | not started |
@@ -85,7 +85,9 @@ the sessions used", has the rules.
 - Tried with the pinned Claude Code, Codex and opencode against made-up servers, not with an account. The design was read by somebody else first, and
   the code attacked by two readers, with a third and a fourth who tried to refute what they found, and a fifth who read the mends. Work that Claude Code did by itself had been
   counted twice in one order of its messages and never in another; a turn whose monadd had died was lost when another one went on with the session.
-- Not there: costs, a row in the phone's app, and a command for the computer.
+- The app's page (built 2026-12-26 on `usage-1`) has the sums by day, model, harness, project, session and computer, and says where a number is too low
+  or not known. A computer whose monad is older is named and not asked. Tried with a stand-in for the computer only, not with a real monadd.
+- Not there: costs, and a command for the computer.
 
 ## A review reads only the pull request's folder
 

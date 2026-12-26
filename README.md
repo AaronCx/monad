@@ -839,9 +839,9 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
   in a simulator: it paired, and used Claude Code, Codex, opencode and a local model in interactive sessions, changed the
   model in a chat and stopped an answer. The models were pretend ones, `monadd` was in its test mode, and the keys were in
   software. No turn of a mixed session was among that, and of fix mode only single requests, by the app's code without its
-  screens. Once, on 2026-12-25, most of it also went through a real `tailscale serve`. Changes, usage and limits have demo
-  screens. The host counts the tokens of each session and has a route for them, which the app does not ask yet. It has none
-  for changes and limits.
+  screens. Once, on 2026-12-25, most of it also went through a real `tailscale serve`. The host counts the tokens of each
+  session, and the app has a page for them that has met a real `monadd` in no test yet. For changes and limits the app has
+  screens and the host has no routes.
   Until a real phone has answered a permission question, handle those on the computer.
   The [approval card guide](ios/README.md#reading-a-permission-card) explains how a card
   distinguishes invisible characters from literal escapes. Stopping a turn can leave later messages queued.
