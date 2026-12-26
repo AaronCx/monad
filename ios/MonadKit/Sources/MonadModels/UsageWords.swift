@@ -28,7 +28,7 @@ public enum UsageWords {
             let some = sum.turns == 1 ? turns(1) : "\(count(sum.unknownTurns)) of \(turns(sum.turns))"
             gaps.append("\(some) did not say what \(sum.unknownTurns == 1 ? "it" : "they") used.")
         }
-        if sum.partialTurns > 0 { gaps.append("\(turns(sum.partialTurns)) used more than \(sum.partialTurns == 1 ? "it" : "they") said, or can have.") }
+        if sum.partialTurns > 0 { gaps.append("\(turns(sum.partialTurns)) may have used more than \(sum.partialTurns == 1 ? "it" : "they") said.") }
         return gaps
     }
 

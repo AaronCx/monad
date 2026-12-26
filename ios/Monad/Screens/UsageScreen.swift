@@ -76,6 +76,8 @@ struct UsageScreen: View {
                         Spacer(minLength: 0)
                         // One computer is there, and another one still has to answer.
                         if usage.isLoading, state == .sums { ProgressView().controlSize(.small) }
+                        // As high as the words beside it, so that the bars stay where they are when it comes.
+                        if usage.chosenDay != nil { Button { usage.chosenDay = nil } label: { Chip(text: "All days") }.buttonStyle(.plain).padding(.vertical, -Chip.reach) }
                     }
                     if state == .sums {
                         Text(verbatim: UsageWords.amount(sum)).font(.system(.largeTitle, weight: .semibold)).foregroundStyle(Look.ink)
@@ -87,18 +89,23 @@ struct UsageScreen: View {
                 case .nothing: Text(UsageWords.nothing).foregroundStyle(Look.ink)
                 case .sums:
                     chart
-                    ForEach(UsageWords.gaps(sum), id: \.self) { QuietLine(text: $0) }
+                    ForEach(UsageWords.gaps(sum), id: \.self, content: quiet)
                 case .missing: EmptyView()
                 }
-                if let elsewhere = usage.elsewhere { QuietLine(text: elsewhere) }
+                if let elsewhere = usage.elsewhere { quiet(elsewhere) }
             }
             .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
         }
     }
 
+    /// Inside a card, where a line begins at its edge.
+    private func quiet(_ text: String) -> some View { Text(text).font(.footnote).foregroundStyle(Look.quiet) }
+
     @ViewBuilder private var chart: some View {
         let days = usage.perDay
         let most = days.map(\.sum.tokens).max() ?? 0
+        // Eight dates do not fit side by side.
+        let step = days.count <= 7 ? 1 : days.count <= 14 ? 2 : 7
         // A day of which nobody knows anything has no bar, and only such days are no chart.
         if days.count > 1, most > 0 {
             Chart(days) { day in
@@ -111,7 +118,8 @@ struct UsageScreen: View {
                     }
                     .accessibilityLabel(short(day.id)).accessibilityValue(UsageWords.amount(day.sum))
             }
-            .chartXSelection(value: $usage.chosenDay)
+            // The selection of iOS is over when the finger leaves, and then nobody can read the lists of that day.
+            .chartGesture { chart in SpatialTapGesture().onEnded { usage.tapped(chart.value(atX: $0.location.x)) } }
             .chartYAxis {
                 AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
                     AxisGridLine().foregroundStyle(Look.line)
@@ -119,7 +127,7 @@ struct UsageScreen: View {
                 }
             }
             .chartXAxis {
-                AxisMarks(values: days.map(\.id).enumerated().filter { days.count <= 7 || $0.offset % 7 == 0 }.map(\.element)) { value in
+                AxisMarks(values: days.map(\.id).enumerated().filter { $0.offset % step == 0 }.map(\.element)) { value in
                     AxisValueLabel { if let day = value.as(String.self) { Text(short(day)).font(.caption2).foregroundStyle(Look.quiet) } }
                 }
             }

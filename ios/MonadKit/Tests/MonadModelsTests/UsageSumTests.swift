@@ -163,8 +163,8 @@ import Testing
         for (sum, words) in [
             (Sum(input: 1, turns: 40), []), (Sum(input: 1, turns: 40, unknownTurns: 2), ["2 of 40 turns did not say what they used."]),
             (Sum(input: 1, turns: 1_240, unknownTurns: 1), ["1 of 1,240 turns did not say what it used."]), (Sum(turns: 1, unknownTurns: 1), ["1 turn did not say what it used."]),
-            (Sum(input: 1, turns: 9, partialTurns: 3), ["3 turns used more than they said, or can have."]),
-            (Sum(input: 1, turns: 9, unknownTurns: 9, partialTurns: 1), ["9 of 9 turns did not say what they used.", "1 turn used more than it said, or can have."]),
+            (Sum(input: 1, turns: 9, partialTurns: 3), ["3 turns may have used more than they said."]),
+            (Sum(input: 1, turns: 9, unknownTurns: 9, partialTurns: 1), ["9 of 9 turns did not say what they used.", "1 turn may have used more than it said."]),
         ] as [(Sum, [String])] { #expect(UsageWords.gaps(sum) == words) }
     }
 
@@ -219,6 +219,22 @@ import Testing
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return state ^ state >> 33
         }
+    }
+
+    @Test func aTapChoosesADayAndASecondOneAllOfThem() async throws {
+        let studio = FakeMachine(name: "Studio", address: "studio")
+        await studio.set(projects: [], usage: Stage.answer([Stage.entry("2026-12-15", "opus", input: 7), Stage.entry("2026-12-16", "opus", input: 2)]))
+        let usage = try await Stage(studio).usage
+        await usage.load()
+        usage.tapped("2026-12-15")
+        #expect(usage.chosenDay == "2026-12-15" && usage.total.tokens == 7)
+        usage.tapped("2026-12-16")
+        #expect(usage.chosenDay == "2026-12-16" && usage.total.tokens == 2)
+        // Beside the bars, and a day that is not there.
+        for nowhere in [nil, "2026-11-01"] { usage.tapped(nowhere) }
+        #expect(usage.chosenDay == "2026-12-16")
+        usage.tapped("2026-12-16")
+        #expect(usage.chosenDay == nil && usage.total.tokens == 9)
     }
 
     /// Whatever there is, every list has all of it. Two computers of one name have the same ids here, and those are of two folders and two sessions.

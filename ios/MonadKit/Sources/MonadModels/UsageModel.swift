@@ -86,6 +86,11 @@ public final class UsageModel {
     }
     /// One day of the span, or all of them.
     public var chosenDay: String?
+    /// On the bar of a day, or above it. A second tap on the same one goes back to all of them.
+    public func tapped(_ day: String?) {
+        guard let day, days.contains(day) else { return }
+        chosenDay = day == chosenDay ? nil : day
+    }
     private var round: Round?
     /// Nil until somebody asked for the span on screen. What came for another one never stands under its name.
     private var current: Round? { round?.span == span ? round : nil }
