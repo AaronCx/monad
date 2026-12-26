@@ -1,3 +1,4 @@
+import notify
 import XCTest
 
 /// In a sheet iOS lets a button go off when the finger that moved the page comes up over it, and the button goes with the finger. Nobody has
@@ -19,11 +20,21 @@ final class ScrollTests: XCTestCase {
     }
 
     /// Slow, and at the end the finger is still on what it began on.
-    private func scroll(on button: XCUIElement, by way: CGFloat, thenRest rest: TimeInterval) {
+    private func scroll(on button: XCUIElement, by way: CGFloat, thenRest rest: TimeInterval, isLate: Bool = false) {
+        finger(on: button, isLate: isLate) {
+            $0.press(forDuration: 0.05, thenDragTo: $0.withOffset(CGVector(dx: 0, dy: -way)), withVelocity: .slow, thenHoldForDuration: rest)
+        }
+    }
+
+    /// `isLate`: the app is busy while the finger is there.
+    private func finger(on button: XCUIElement, isLate: Bool, _ act: (XCUICoordinate) -> Void) {
         let frame = button.frame
+        // The Home Screen has the same places, and answers while the app is busy.
+        let screen = isLate ? XCUIApplication(bundleIdentifier: "com.apple.springboard") : app
+        if isLate { notify_post("monad.demo.busy") }
         // By its place, because the button goes with the finger.
-        let finger = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
-        finger.press(forDuration: 0.05, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: -way)), withVelocity: .slow, thenHoldForDuration: rest)
+        act(screen.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)))
+        if isLate { notify_post("monad.demo.free") }
     }
 
     private func openTheQuestions(_ more: [String] = []) {
@@ -72,23 +83,27 @@ final class ScrollTests: XCTestCase {
         XCTAssert(questions.label.contains("4 questions"), "the tap did nothing: \(questions.label)")
     }
 
+    /// How many fingers came and went while the app was busy.
+    private var late: UInt64 {
+        var token: Int32 = 0, count: UInt64 = 0
+        notify_register_check("monad.demo.late", &token)
+        notify_get_state(token, &count)
+        notify_cancel(token)
+        return count
+    }
+
     /// An app that is busy as the finger comes hears of the whole drag in one go, when the finger is gone. The page has not moved then.
     func testADragThatTheAppHearsOfLateAnswersNothing() {
-        openTheQuestions(["-stalls", "1.5"])
+        openTheQuestions(["-stalls", "YES"])
         for name in ["Deny", "Allow once"] {
-            var late = 0, drags = 0
-            // On a slow Mac one after the other can fall between two stalls.
-            while drags < 4 || late == 0 && drags < 16 {
-                let way: CGFloat = [60, -60, 80, -80][drags % 4]
-                drags += 1
+            let before = late
+            for way in [60, -60, 80, -80] as [CGFloat] {
                 checkTheMiddleCanBeAllowed("a drag that was heard late")
                 guard let button = middle(name) else { return XCTFail("no \(name)") }
-                let before = button.frame
-                scroll(on: button, by: way, thenRest: 0)
-                Thread.sleep(forTimeInterval: 2)
-                if abs((middle(name)?.frame ?? .null).minY - before.minY) < 2 { late += 1 }
+                scroll(on: button, by: way, thenRest: 0, isLate: true)
+                Thread.sleep(forTimeInterval: 3)
             }
-            XCTAssertGreaterThan(late, 0, "every drag on \(name) was heard in time, so this shows nothing")
+            XCTAssertGreaterThan(late, before, "every drag on \(name) was heard in time, so this shows nothing")
         }
         app.buttons["Close"].firstMatch.tap()
         XCTAssert(questions.waitForExistence(timeout: 10))
@@ -96,8 +111,11 @@ final class ScrollTests: XCTestCase {
         // A tap is still one, however late it is heard.
         questions.tap()
         checkTheMiddleCanBeAllowed("opening it again")
-        middle("Deny")?.tap()
+        let before = late
+        guard let deny = middle("Deny") else { return XCTFail("no Deny") }
+        finger(on: deny, isLate: true) { $0.tap() }
         Thread.sleep(forTimeInterval: 3)
+        XCTAssertGreaterThan(late, before, "the tap was heard in time")
         app.buttons["Close"].firstMatch.tap()
         XCTAssert(questions.waitForExistence(timeout: 10))
         XCTAssert(questions.label.contains("4 questions"), "the tap did nothing: \(questions.label)")
@@ -109,11 +127,11 @@ final class ScrollTests: XCTestCase {
 
     func testAScrollChangesNoSession() { checkNoSessionIsChanged() }
 
-    func testADragThatTheAppHearsOfLateChangesNoSession() { checkNoSessionIsChanged(["-stalls", "1.5"]) }
+    func testADragThatTheAppHearsOfLateChangesNoSession() { checkNoSessionIsChanged(isLate: true) }
 
     /// By a drag on the buttons of a session, on the sheet about it.
-    private func checkNoSessionIsChanged(_ more: [String] = []) {
-        launchDemo(app, ["-traces", "YES"] + more)
+    private func checkNoSessionIsChanged(isLate: Bool = false) {
+        launchDemo(app, ["-traces", "YES", "-stalls", isLate ? "YES" : "NO"])
         let row = app.buttons.containing(.staticText, identifier: "Names for a sourdough starter").firstMatch
         XCTAssert(row.waitForExistence(timeout: 20))
         row.tap()
@@ -129,13 +147,15 @@ final class ScrollTests: XCTestCase {
         for button in [pin, archive] {
             for way in [-60, 60, -90, 90] as [CGFloat] {
                 XCTAssert(button.isHittable, "\(button.label) went away")
-                scroll(on: button, by: way, thenRest: 0.3)
+                scroll(on: button, by: way, thenRest: isLate ? 0 : 0.3, isLate: isLate)
                 Thread.sleep(forTimeInterval: 2)
                 XCTAssert(sheet.exists && archive.exists, "a scroll by \(way) on \(button) archived the session")
                 XCTAssert(pin.exists, "a scroll by \(way) on \(button) pinned the session")
                 farthest = max(farthest, abs(pin.frame.minY - start))
             }
         }
-        XCTAssertGreaterThan(farthest, 20, "the page never moved, so this shows nothing")
+        // A page does not move by what it hears late.
+        if isLate { XCTAssertGreaterThan(late, 0, "every drag was heard in time, so this shows nothing") }
+        else { XCTAssertGreaterThan(farthest, 20, "the page never moved, so this shows nothing") }
     }
 }

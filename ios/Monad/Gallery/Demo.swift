@@ -343,15 +343,6 @@ struct DemoScreen: View {
         _terminal = State(initialValue: UserDefaults.standard.bool(forKey: "pairs") ? DemoTerminal(demo.shed) : nil)
     }
 
-    /// Never twice the same pause or the same length after one another. A UI test looks at the screen before each drag and gets its answers only in
-    /// the pauses, so its finger would come down in the same moment each time, and on a slow Mac that can be a wrong one for good.
-    private func stall(_ busy: TimeInterval, _ round: Int) {
-        Timer.scheduledTimer(withTimeInterval: [0.3, 0.05, 0.15][round % 3], repeats: false) { _ in
-            Thread.sleep(forTimeInterval: busy * (round % 2 == 0 ? 1 : 1.6))
-            Task { @MainActor in stall(busy, round + 1) }
-        }
-    }
-
     var body: some View {
         RootView(app: demo.app)
             .environment(\.demoTerminal, terminal)
@@ -383,9 +374,7 @@ struct DemoScreen: View {
                     if UserDefaults.standard.string(forKey: "asks") == "open" { Task { await demo.askInTheOpen(talk, after: .seconds(10)) } }
                 }
                 if UserDefaults.standard.bool(forKey: "prints") { await demo.prints() }
-                // The app is busy most of the time, for so many seconds, and hears late of what a finger did.
-                let busy = UserDefaults.standard.double(forKey: "stalls")
-                if busy > 0 { stall(busy, 0) }
+                if UserDefaults.standard.bool(forKey: "stalls") { Busy.listens() }
                 isReady = true
             }
             .onChange(of: phase) { _, now in
