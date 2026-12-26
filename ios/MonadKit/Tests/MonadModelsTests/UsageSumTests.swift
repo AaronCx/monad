@@ -186,6 +186,23 @@ import Testing
         await stage.app.end()
     }
 
+    /// No computer used that much. One that is out of order can say so, and the page ended the app by adding it up.
+    @Test func numbersThatNobodyCanHaveUsedEndNothing() async throws {
+        let (studio, most) = (FakeMachine(name: "Studio"), Int64(9_007_199_254_740_991))
+        let entries = [
+            Stage.entry("2026-12-15", input: .max, cached: .max, output: 1, turns: .max, unknown: .max, partial: .max),
+            Stage.entry("2026-12-16", "sonnet", input: -5, cached: .min, output: .min),
+        ]
+        await studio.set(projects: [], usage: Stage.answer(entries + (0..<600).map { Stage.entry("2026-12-16", session: "s\($0)", input: most, output: most, turns: most) }))
+        let stage = try await Stage(studio), usage = stage.usage
+        await usage.load()
+        // The largest number that a computer can say, and none is below nothing.
+        #expect(usage.total == Sum(input: most, output: most, cached: most, turns: Int(most), unknownTurns: Int(most), partialTurns: Int(most)))
+        #expect(usage.models.map(\.sum.tokens) == [2 * most, 0] && usage.sessions.count == 9 && usage.perDay.map(\.sum.tokens).suffix(2) == [most + 1, 2 * most])
+        #expect(UsageWords.amount(usage.total).hasPrefix("At least ") && UsageWords.gaps(usage.total).count == 2)
+        await stage.app.end()
+    }
+
     // MARK: Parts
 
     private struct Dice: RandomNumberGenerator {
