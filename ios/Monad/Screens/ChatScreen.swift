@@ -689,7 +689,7 @@ struct ChangesScreen: View {
         }
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Changes").navigationBarTitleDisplayMode(.inline).closeButton()
-        .refreshable { await changes.load() }
+        .readsAnewWhenPulled { await changes.load() }
         .task { await changes.load() }
     }
 

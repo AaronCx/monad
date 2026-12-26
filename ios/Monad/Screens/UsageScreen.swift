@@ -26,7 +26,7 @@ struct UsageScreen: View {
         .navigationTitle("Usage")
         .navigationBarTitleDisplayMode(.inline)
         .closeButton()
-        .refreshable { await usage.load() }
+        .readsAnewWhenPulled { await usage.load() }
         .task(id: usage.span) { await usage.load() }
     }
 

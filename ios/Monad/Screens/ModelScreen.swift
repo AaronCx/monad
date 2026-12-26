@@ -31,7 +31,7 @@ struct ModelScreen: View {
         }
         .begins(at: talk.markedModel, hasRows: !talk.modelGroups.isEmpty).choosesOnlyByTaps()
         // The finger that pulls is heard as it comes down, and not again while it moves the page: what it pulled for is seen at once.
-        .refreshable { await talk.lookAgain() }
+        .readsAnewWhenPulled { await talk.lookAgain() }
         .background { Look.page.ignoresSafeArea() }
         // Below, where they move no row and are in sight wherever the tap was.
         .bottomBar(isShown: isChangingUnseen || problem != nil || !notices.isEmpty) {

@@ -59,7 +59,7 @@ struct HomeScreen: View {
             }
             .padding(.top, Look.Gap.hair)
         }
-        .refreshable { for machine in app.machines { await machine.refresh() } }
+        .readsAnewWhenPulled { for machine in app.machines { await machine.refresh() } }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 8 } action: { isAtTop = $1 }
         .scrollDismissesKeyboard(.immediately)
         .bottomBar {
