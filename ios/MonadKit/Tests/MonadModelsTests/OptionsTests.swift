@@ -646,6 +646,18 @@ import Testing
         await screen.app.end()
     }
 
+    /// Its name can say who is paid too. After an answer the list of the chat is the newer one, and the two stand beside each other.
+    @Test func theSessionCallsItsModelAsTheListWithThoseWordsDoes() async throws {
+        let screen = try await opencode(), talk = screen.talk, plan = "Anthropic gets this whole chat. It counts toward your plan."
+        #expect(talk.whoGetsIt == Entry.byUse)
+        await screen.host.set(backends: [Entry.claude(), Entry.opencode("ready", [Entry.model("anthropic/claude-opus-5-6", "Opus (Plan)", description: .string(plan))])])
+        talk.draft = "go"
+        await talk.send()
+        try await eventually("the sentence of now") { talk.whoGetsIt == plan }
+        #expect(talk.model == "Opus (Plan)")
+        await screen.app.end()
+    }
+
     /// The plan lacks the model, and only the first message finds that out.
     @Test func anotherModelSendsWhatWaits() async throws {
         let copilot = ["opus", "haiku"].map { Entry.model("github-copilot/\($0)", $0, description: "GitHub gets this whole chat.") }

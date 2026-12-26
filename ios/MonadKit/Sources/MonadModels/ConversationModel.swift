@@ -380,7 +380,7 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// By its name, or whose it is where nobody chose one.
     public var model: String? {
         guard let summary else { return nil }
-        return machine.model(of: summary) ?? machine.info?.backend(summary.backend) ?? summary.backend
+        return whoHasIt?.name ?? machine.model(of: summary) ?? machine.info?.backend(summary.backend) ?? summary.backend
     }
     /// Who decides what the agent may do there, in as few words as a row has room for.
     public var permissions: String {
@@ -1770,9 +1770,11 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// Whether its model says who gets it, so that it can go only to the others that say the same.
     private var modelDecides: Bool { summary.map { MachineInfo.Backend.modelDecides($0.backend, listed) } ?? false }
     /// Then, in the words of the computer. Nil where it does not say it of this one: the name in front of an id is no promise of anybody.
-    public var whoGetsIt: String? {
+    public var whoGetsIt: String? { whoHasIt?.description.map(Exact.shown) }
+    /// The entry with those words. The name beside them is of the same one, because it can say who is paid too.
+    private var whoHasIt: ModelChoice? {
         guard modelDecides, let model = summary?.model else { return nil }
-        return listed.lazy.filter { $0.id.isSameId(model) }.compactMap(\.description).first.map(Exact.shown)
+        return listed.first { $0.id.isSameId(model) && $0.description != nil }
     }
     /// The page with all models is open. It ends with a choice or with the way back, and not with the sheet, which iOS closes while the phone is folded.
     public var showsAllModels = false {
