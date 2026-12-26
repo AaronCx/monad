@@ -49,6 +49,8 @@ import {
 export interface ControlDeps {
   manager: SessionManager;
   mixed?: () => MixedSessions;
+  /** How many mixed turns run, without opening what mixed sessions need. */
+  mixedTurns?: () => number;
   mixedDestinations?: () => MixedDestinationInfo[];
   /** The aliases that cannot be used, each with its reason. Never for a phone. */
   mixedUnavailable?: () => MixedUnavailable[];
@@ -524,6 +526,7 @@ export function createControlHandler(deps: ControlDeps) {
         startedAt: deps.startedAt.toISOString(),
         uptimeMs: Math.max(0, Date.now() - deps.startedAt.getTime()),
         activeBackends: deps.manager.activeBackends(),
+        mixedTurns: deps.mixedTurns?.() ?? 0,
       };
       sendJson(res, 200, body);
       return;

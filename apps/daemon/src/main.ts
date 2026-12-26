@@ -399,6 +399,7 @@ function openMixed(): MixedSessions {
 const controlHandler = createControlHandler({
   manager,
   mixed: openMixed,
+  mixedTurns: () => mixed?.sessions.turns ?? 0,
   mixedDestinations: mixedResolver.list,
   mixedUnavailable: mixedResolver.unavailable,
   harnesses: () => harnesses.look({ machine: door.machineName(), secret: token }),
@@ -433,7 +434,17 @@ const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: 
 
 // Loopback only in M1; exposing the daemon beyond 127.0.0.1 is a later,
 // deliberate decision, not a flag.
-const { port } = await server.listen(flags.port, "127.0.0.1");
+const { port } = await server.listen(flags.port, "127.0.0.1").catch(async (error: NodeJS.ErrnoException) => {
+  if (error.code !== "EADDRINUSE") {
+    throw error;
+  }
+  // Asked without the token, which is for nobody else: a monadd says who it is as it refuses.
+  const says = await fetch(`http://127.0.0.1:${flags.port}/v1/status`, { redirect: "manual", signal: AbortSignal.timeout(3_000) }).catch(() => undefined);
+  const isServed = otherMonadd() === "runs" && says?.headers.get("www-authenticate") === 'Bearer realm="monad"';
+  console.error(`monadd: port ${flags.port} is taken${isServed ? ", and a monadd runs already" : ""}`);
+  // launchd starts one again that ends with anything but 0. Beside another monadd none is needed.
+  return process.exit(isServed ? 0 : 1);
+});
 bound.port = port;
 /**
  * Whether the monadd that last wrote monadd.json still runs: one that crashed left the file behind. A file that

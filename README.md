@@ -687,7 +687,9 @@ certificate puts this machine's name in the public certificate logs for good, as
 `tailscale serve --bg --https=7443 http://127.0.0.1:7332`. Only devices of your own tailnet can reach
 that address, and of those only paired phones get in. The computer keeps the public keys of a phone and
 nothing secret of it. The daemon's own token never leaves the computer.
-After a restart of the computer run `monad daemon start` there, also over SSH. The pairing stays.
+On a Mac `monad daemon install` has monadd start by itself when you sign in, and again after a crash, so that the phone finds
+it. Tailscale has to start by itself too. Without that, and on other computers, run `monad daemon start` there after a restart, also over SSH.
+The pairing stays. [Decision record 0022](docs/decisions/0022-monadd-starts-by-itself.md) has what changes with it.
 For a lost phone, run `monad device revoke <name or id>` on each computer and remove the phone from
 your tailnet. To withdraw the app listener from the tailnet, run `monad device unexpose`.
 [Decision record 0014](docs/decisions/0014-app-door.md) describes the boundaries.

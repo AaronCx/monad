@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +13,9 @@ import { type ChangedFile, plannedCommands, READS_ANY_FILE_REASON, runChecks } f
  * computer that way, so where a model or a report gets what they say, they do
  * not run on a stranger's code (decision record 0007).
  */
+
+// The first starts many programs, one after the other: 1.4 s on GitHub's Macs, and more than 5 on a slow one.
+setDefaultTimeout(60_000);
 
 const path = process.env.PATH;
 let root: string;
