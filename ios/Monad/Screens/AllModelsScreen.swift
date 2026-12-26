@@ -17,8 +17,6 @@ struct AllModelsScreen<Offer: OffersModels>: View {
     var choose: (ModelItem) -> Void
     @State private var isScrolling = false
     @State private var isHeard = false
-    /// The field of the search is in use.
-    @State private var isSearching = false
 
     var body: some View {
         ScrollView {
@@ -26,12 +24,7 @@ struct AllModelsScreen<Offer: OffersModels>: View {
                 // They can end with a command, to be typed at the computer.
                 ForEach(hints, id: \.self) { QuietLine(text: $0).textSelection(.enabled) }
                 ModelList(
-                    computer: Exact.shown(machine?.name ?? ""), groups: offer.groupsOnPage, marked: offer.markedModel, canChoose: canChoose,
-                    choose: { model in
-                        // First, or iOS brings the field and the keyboard back on a sheet that gets lower with it, where they lie over its Close.
-                        isSearching = false
-                        choose(model)
-                    },
+                    computer: Exact.shown(machine?.name ?? ""), groups: offer.groupsOnPage, marked: offer.markedModel, canChoose: canChoose, choose: choose,
                     lookAgain: { Task { await offer.lookAgain() } },
                     heard: { isInside in
                         isHeard = isInside
@@ -56,18 +49,45 @@ struct AllModelsScreen<Offer: OffersModels>: View {
         .background { Look.page.ignoresSafeArea() }
         .bottomBar(isShown: machine?.absence != nil) { if let absence = machine?.absence { QuietLine(text: absence) } }
         .onChange(of: offer.hitsNotice) { announce(offer.hitsNotice) }
-        // Once more inside the search, as on the page of a folder.
+        // Always there, as in front of any long list.
+        .safeAreaInset(edge: .top, spacing: 0) { SearchField(text: $offer.modelSearch) }
         .titleAtTheLeft()
-        // Always there, as in front of any long list. The return key only hides the keyboard: whoever looks for a model has not chosen it yet.
-        .searchable(text: $offer.modelSearch, isPresented: $isSearching, placement: .navigationBarDrawer(displayMode: .always), prompt: ModelWords.search)
-        // iOS would make other words of "qwen" and "glm".
-        .autocorrectionDisabled()
         .navigationTitle(harness.map(Exact.shown) ?? ModelWords.model).navigationBarTitleDisplayMode(.inline)
     }
 
     /// No row may move under a finger or under VoiceOver.
     private func touched() { offer.touched(stays: stays) }
     private var stays: Bool { isScrolling || isHeard }
+}
+
+/// It is a part of the page and goes with it. The one of iOS is a part of the bar: where a tap chose what was found, and the sheet below changed while the
+/// page went, that one came back on the sheet with its keyboard, in the place of the button that closes it.
+private struct SearchField: View {
+    @Binding var text: String
+    @FocusState private var isWriting: Bool
+
+    var body: some View {
+        HStack(spacing: Look.Gap.small) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Look.quiet).accessibilityHidden(true)
+            TextField(ModelWords.search, text: $text, prompt: Text(ModelWords.search).foregroundStyle(Look.quiet))
+                .foregroundStyle(Look.ink).focused($isWriting)
+                // The return key only hides the keyboard: whoever looks for a model has not chosen it yet.
+                .submitLabel(.search)
+                // iOS would make other words of "qwen" and "glm".
+                .autocorrectionDisabled()
+                .accessibilityAddTraits(.isSearchField).accessibilityIdentifier("models.search")
+            if !text.isEmpty {
+                Button("Clear", systemImage: "xmark.circle.fill") { text = "" }.labelStyle(.iconOnly).foregroundStyle(Look.quiet)
+            }
+        }
+        .padding(.horizontal, Look.Gap.large).frame(minHeight: 44)
+        .background(Look.sunken, in: .capsule).contentShape(.capsule)
+        .onTapGesture { isWriting = true }
+        .accessibilityElement(children: .contain).accessibilityIdentifier("models.search.field")
+        .frame(maxWidth: Look.readingWidth).padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.small)
+        // Up to the edge of the screen, or a row comes in sight again above it.
+        .frame(maxWidth: .infinity).background { Look.page.ignoresSafeArea(edges: .top) }
+    }
 }
 
 /// The page of a new session. The way through its pages is in the model too.

@@ -166,7 +166,7 @@ final class RealComputerTests: XCTestCase {
         let all = app.buttons.matching(NSPredicate(format: "label MATCHES 'All [0-9]+ models'")).firstMatch
         if !app.buttons[model].firstMatch.waitForExistence(timeout: 5) {
             press(all, "All models", above: bar)
-            app.write(model, in: app.searchFields.firstMatch)
+            app.write(model, in: app.modelSearch)
         }
         press(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", model)).firstMatch, model)
         XCTAssert(bar.waitForExistence(timeout: 10), "a tap on \(model) does not go back")
