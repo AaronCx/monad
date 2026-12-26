@@ -1259,7 +1259,8 @@ function searchedBy(params: RequestPermissionRequest): string[] | undefined {
   if (name === "Glob" && /(^|[\\/])\.\.([\\/]|$)/.test(pattern)) {
     folders.push("");
   } else if (name === "Glob" && isAbsolute(pattern)) {
-    folders.push(pattern.replace(/[*?[{].*$/s, "").replace(/[^\\/]*$/, ""));
+    const plain = pattern.split(/[*?[{]/, 1)[0] ?? "";
+    folders.push(plain.slice(0, Math.max(plain.lastIndexOf("/"), plain.lastIndexOf("\\")) + 1));
   }
   return folders;
 }

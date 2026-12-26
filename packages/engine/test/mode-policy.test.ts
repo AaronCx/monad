@@ -188,6 +188,10 @@ describe("decideReviewPermission", () => {
     // A pull request can name a link like that, and the vendor takes the bracket for a letter.
     symlinkSync(outside, join(worktree, "l(1)"), "junction");
     expect(glob(join(worktree, "l(1)", "*"))).toBe("reject");
+    // Its length is the model's choice, and monadd does nothing else meanwhile.
+    const began = performance.now();
+    expect(glob(`${worktree}/${".".repeat(400_000)}/x*`)).toBe("reject");
+    expect(performance.now() - began).toBeLessThan(5_000);
     // A Grep's pattern is text.
     expect(decideReviewPermission(request({ kind: "search", name: "Grep", rawInput: { pattern: "/../" } }), { worktree }).kind).toBe("allow");
   });
