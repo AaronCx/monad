@@ -365,7 +365,8 @@ struct DemoScreen: View {
                 case "odd": await demo.askOddly()
                 case "parts": await demo.askInParts()
                 case "row": await demo.askInARow()
-                case "changes": await demo.askAndChange(after: .seconds(8))
+                // A slow Mac needs ten seconds until the first one can be allowed.
+                case "changes": await demo.askAndChange(after: .seconds(20))
                 default: break
                 }
                 // The vendor does not have this model any more, and nobody knows it until a message goes out.
