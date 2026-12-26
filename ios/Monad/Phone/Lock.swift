@@ -47,7 +47,7 @@ struct Locked: ViewModifier {
                 case .active:
                     lock.isBack()
                     Task { await lock.phoneUnlocked() }
-                case .background: lock.left()
+                case .background: lock.left(isAway: UIApplication.shared.applicationState == .background)
                 case .inactive: lock.stepsBack()
                 default: break
                 }

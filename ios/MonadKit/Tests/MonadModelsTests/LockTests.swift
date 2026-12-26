@@ -50,6 +50,39 @@ private final class Settings: UserDefaults, @unchecked Sendable {
         }
     }
 
+    /// SwiftUI begins every start as if the app were in the background. The cover was there for a tenth of a second then, for nobody.
+    @Test func whoeverWantsNoQuestionSeesNoCoverAtTheStart() async {
+        let lock = start()
+        lock.left(isAway: false)
+        #expect(!lock.isCovered)
+        lock.stepsBack()
+        #expect(!lock.isCovered)
+        await lock.came()
+        lock.left(isAway: false)
+        #expect(lock.isCovered, "from then on something can be on screen")
+    }
+
+    /// iOS can start it without showing it, and takes a picture of it all the same.
+    @Test func anAppThatStartsInTheBackgroundIsCovered() async {
+        let lock = start()
+        lock.left(isAway: true)
+        #expect(lock.isCovered)
+        lock.stepsBack()
+        #expect(lock.isCovered)
+        await lock.came()
+        #expect(!lock.isCovered)
+    }
+
+    @Test(arguments: [false, true]) func aLockedAppIsCoveredFromItsStart(canBeRead: Bool) {
+        #expect(start().set(true) == nil)
+        secrets.set(isLocked: !canBeRead)
+        let lock = start()
+        lock.left(isAway: false)
+        #expect(lock.isCovered && lock.isLocked)
+        lock.stepsBack()
+        #expect(lock.isCovered && lock.isLocked)
+    }
+
     /// A question of the phone itself, for a finger or the camera, puts the app aside too. What it is about has to stay in sight.
     @Test func nothingIsCoveredWhileThePhoneAsks() async {
         let lock = start()

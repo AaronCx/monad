@@ -21,6 +21,8 @@ public final class Lock {
     /// What the app switcher shows is a picture of the app, so the conversations are covered before it is taken. Unless nobody wants the question, also
     /// until the app is on screen for the first time.
     public private(set) var isCovered = true
+    /// It was in front since its start. On the way there, a cover that was not up from the beginning would only flash.
+    private var wasHere = false
     private var leftAt: ContinuousClock.Instant?
     private var isAsking = false
     /// Once each time the app comes: who says no to the question is not asked again at once, but has a button.
@@ -43,13 +45,14 @@ public final class Lock {
     /// and a keyboard that is still up has to go before anybody sees it.
     public func stepsBack() {
         lockAfterLong()
-        if Self.asking == 0, !isAsking { isCovered = true }
+        if Self.asking == 0, !isAsking, wasHere { isCovered = true }
     }
 
     private func lockAfterLong() { if let leftAt, now() - leftAt > Self.grace, isOn != false { isLocked = true } }
 
-    public func left() {
-        isCovered = true
+    /// SwiftUI says this first at every start, also of an app that goes straight to the screen. `isAway`: iOS says it as well, and can take a picture.
+    public func left(isAway: Bool = true) {
+        if isAway || wasHere { isCovered = true }
         leftAt = leftAt ?? now()
         shallAsk = true
     }
@@ -60,7 +63,7 @@ public final class Lock {
         // Before the cover goes, or who never wanted the question sees its button for a moment.
         read()
         lockAfterLong()
-        (isCovered, leftAt) = (false, nil)
+        (isCovered, leftAt, wasHere) = (false, nil, true)
     }
 
     func came() async {
