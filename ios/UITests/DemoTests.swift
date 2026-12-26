@@ -848,7 +848,12 @@ final class DemoTests: XCTestCase {
             XCTAssert(newest.waitForExistence(timeout: 5), "nothing says how to come back")
             // A little down again, to have the line where it can be read best.
             let swings = counted("swings")
-            drag({ move(by: -20) }, until: { answer.frame.minY < higher - 4 })
+            // iOS keeps the first points of a drag for itself, on a busy Mac all twenty.
+            var way: CGFloat = -20
+            drag({
+                move(by: way)
+                way -= 6
+            }, until: { answer.frame.minY < higher - 4 })
             place = answer.standsStill().minY
             XCTAssertLessThan(place, higher, "the page did not go down")
             if place > start + 8 { break }
