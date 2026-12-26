@@ -54,18 +54,18 @@ extension EnvironmentValues {
     @Entry var phoneCovered = false
 }
 
+/// Hides what must not be in the picture for the app switcher. Not while the phone itself asks, for a finger or for the camera: the app is not active
+/// then either, and whoever answers wants to see what it is about. `Lock` knows one from the other.
 struct SnapshotPrivacy: ViewModifier {
     @Environment(\.phoneCovered) private var covered
-    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
-        let obscured = covered || scenePhase != .active
         content
-            .opacity(obscured ? 0 : 1)
-            .accessibilityHidden(obscured)
-            .allowsHitTesting(!obscured)
+            .opacity(covered ? 0 : 1)
+            .accessibilityHidden(covered)
+            .allowsHitTesting(!covered)
             .overlay {
-                if obscured { Color(uiColor: .systemBackground).ignoresSafeArea() }
+                if covered { Color(uiColor: .systemBackground).ignoresSafeArea() }
             }
     }
 }

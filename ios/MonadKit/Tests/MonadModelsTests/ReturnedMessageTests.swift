@@ -480,14 +480,14 @@ extension FakeMachine {
         // The other one asks for it while the person sends it again.
         let gate = Gate()
         await screen.line.before("DELETE queue") { await gate.wait() }
-        async let other: Void = screen.send("other")
+        let other = Task { await screen.send("other") }
         try await eventually("asked for") { await gate.isWaitedFor }
-        async let again: Void = screen.send("go")
+        let again = Task { await screen.send("go") }
         try await eventually("behind it") { talk.outbox.last?.state == .waiting(isUnsure: true) }
         await screen.line.after("DELETE queue") {}
         await screen.line.after("DELETE queue") { try await host.refuseNow(in: session) }
         await gate.open()
-        _ = await (other, again)
+        _ = await (other.value, again.value)
         #expect(screen.waiting.last == "go: failed(\"This message is not on Studio. It was not sent.\")")
         #expect(try await !screen.queue().contains("go"))
         #expect(await screen.prompts().filter { $0 == "go" } == ["go"])
@@ -621,14 +621,14 @@ extension FakeMachine {
         let talk = screen.talk
         let gate = Gate()
         await screen.line.before("POST prompt") { await gate.wait() }
-        async let other: Void = screen.send("other")
+        let other = Task { await screen.send("other") }
         try await eventually("on its way") { talk.outbox.count == 2 }
-        async let again: Void = talk.sendAgain(id)
+        let again = Task { await talk.sendAgain(id) }
         try await eventually("behind it") { talk.outbox.first?.state == .waiting(isUnsure: true) }
         try await screen.hear(true)
         try await eventually("back") { talk.outbox.first?.state == .queued }
         await gate.open()
-        _ = await (other, again)
+        _ = await (other.value, again.value)
         #expect(await screen.count("POST /sessions/\(screen.session)/prompt") == 2)
         try await eventually("both") { try await screen.queue() == ["go", "other"] }
         await screen.app.end()

@@ -131,6 +131,11 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
     public var isCut: Bool
     /// What is here is the end of a call that began in a part of the conversation that is not here.
     public var isContinued: Bool
+    /// True while `output` is only the pieces that came as the command printed. Nil once its end brought the text, and in a row that an older
+    /// version of the app kept.
+    public var isPieces: Bool?
+    /// True once the computer said that the rest comes with the end. Nil again when the text of the end is here.
+    public var restIsLater: Bool?
 
     init(id: String, isContinued: Bool = false) {
         self.id = id
@@ -197,8 +202,9 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         }
     }
 
-    /// Characters of output and of one side of a change that are kept. The log on the machine has all of it.
-    static let outputLimit = 16_000
+    /// Characters of output and of one side of a change that are kept. The log on the machine has all of it. Of a command of Codex monadd sends up to
+    /// 45,100, and says where it left something out: cut once more, lines would go that were on screen while the command ran.
+    static let outputLimit = 46_000
     static let changeLimit = 60_000
 
     /// What is empty says nothing: so it does not matter whether a call is put together at once or in two halves.
@@ -215,6 +221,11 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         purpose = patch.purpose ?? purpose
         if let output = patch.output {
             self.output = cut(output)
+            (isPieces, restIsLater) = (nil, nil)
+        } else if let piece = patch.printed {
+            add(piece)
+        } else if patch.restIsLater {
+            restIsLater = true
         }
         if let diffs = patch.diffs {
             changes = diffs.prefix(20).map { change in
@@ -242,7 +253,12 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         name = later.name ?? name
         command = later.command ?? command
         purpose = later.purpose ?? purpose
-        output = later.output ?? output
+        if later.isPieces == true, let more = later.output {
+            add(more)
+        } else if let whole = later.output {
+            (output, isPieces, restIsLater) = (whole, nil, nil)
+        }
+        restIsLater = later.restIsLater ?? restIsLater
         permissions += asked
         isCut = isCut || later.isCut
     }
@@ -251,6 +267,12 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
     mutating func end() {
         if !isOver { status = Self.stopped }
         for index in permissions.indices where permissions[index].outcome == nil { (permissions[index].outcome, permissions[index].isAssumed) = (.cancelled, true) }
+    }
+
+    /// What was printed goes behind what is there.
+    private mutating func add(_ piece: String) {
+        if output == nil { isPieces = true }
+        output = cut((output ?? "") + piece)
     }
 
     /// The beginning and the end, because a command's result is at its end.

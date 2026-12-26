@@ -224,6 +224,11 @@ public final class ConversationModel: Identifiable {
         didSet { if !draft.utf8.elementsEqual(oldValue.utf8), isDraftLoaded { keepDraft() } }
     }
 
+    /// Steps that the person opened, and those of them whose output is shown from its beginning. They are kept here, because the screen is another
+    /// one after folding.
+    public var opened: Set<Int64> = []
+    public var shownWhole: Set<Int64> = []
+
     private let backoff: Backoff
     private let renderer = Renderer()
     @ObservationIgnored private var window = TranscriptWindow()
@@ -616,6 +621,7 @@ public final class ConversationModel: Identifiable {
     public func close() async {
         (screens, leaving) = (max(0, screens - 1), max(0, leaving - 1))
         guard screens == 0 else { return }
+        (opened, shownWhole) = ([], [])
         agreement = nil
         choosing.end()
         queueRevision = UUID()
@@ -809,20 +815,30 @@ public final class ConversationModel: Identifiable {
             // Leave room for the visible rows and the scroll anchor when prepending a full page.
             let limit = window.limit / 2
             let rows: [TranscriptRow]
-            let gone: Set<Int64>
+            let gone: [Int64: Int64]
             if let feed {
                 let older = try await feed.older(than: first, limit: limit)
                 (rows, gone) = (older.rows, older.gone)
             } else if machine.reach == .unpaired {
                 rows = try await machine.store.rows(of: session, before: first, limit: limit)
-                gone = []
+                gone = [:]
             } else { return }
             let items = await renderer.render(rows)
-            // The window can be another one by now.
-            guard window.rows.first?.position == first else { return }
+            // An open step has its beginning now, and with it another number.
+            for (end, step) in gone {
+                if opened.remove(end) != nil { opened.insert(step) }
+                if shownWhole.remove(end) != nil { shownWhole.insert(step) }
+            }
+            // The window can be another one by now. The end of the step goes from there too: the store says that only once, and nothing would change the
+            // row again.
+            guard window.rows.first?.position == first else {
+                window.extend(withOlder: [], insteadOf: Set(gone.keys))
+                show()
+                return
+            }
             let wasAtEnd = window.isAtEnd
             if rows.isEmpty || (machine.reach == .unpaired && rows.count < limit) { isAtStart = true }
-            window.extend(withOlder: rows, insteadOf: gone)
+            window.extend(withOlder: rows, insteadOf: Set(gone.keys))
             for item in items { rendered[item.id] = item }
             note(rows)
             takeIn(rows)

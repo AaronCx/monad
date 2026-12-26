@@ -13,6 +13,57 @@ enum Offered {
         entry("claude-acp", "Claude", ["id": "claude-code", "name": "Claude Code"], state, models, hint)
     }
 
+    static let sol: JSONValue = [
+        "id": "gpt-6.2-sol", "name": "6.2 Sol", "description": "Fast, go-to model for coding and everyday work.", "efforts": ["low", "medium", "high", "xhigh", "max"],
+    ]
+    static let gpt: JSONValue = ["id": "gpt-5.5", "name": "5.5", "description": "Legacy coding model.", "efforts": ["low", "medium", "high", "xhigh"]]
+
+    static func codex(_ state: String = "ready", models: [JSONValue]? = [sol, gpt], hint: String? = nil) -> JSONValue {
+        entry("codex-acp", "Codex", ["id": "codex", "name": "Codex"], state, models, hint)
+    }
+    static let codexIsOff = codex(
+        "not_signed_in", models: nil, hint: "Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)")
+
+    /// What the models of one provider are called, in the order of monadd: the newest of each family, then the next of each.
+    private static func names(_ families: [String], _ versions: [String]) -> [String] { versions.flatMap { version in families.map { $0.replacing("#", with: version) } } }
+
+    /// The 184 models of six that somebody is signed in with, and each says who gets a chat. `qwenIsFree`: the first of OpenRouter has no price any more.
+    static func manyOfOpencode(qwenIsFree: Bool = false) -> [JSONValue] {
+        func models(_ provider: String, _ names: [String], _ whom: String, _ sentence: String, _ efforts: [JSONValue] = []) -> [JSONValue] {
+            names.map { name in
+                // OpenRouter has the maker in front of it.
+                let shown = name.split(separator: "/").last.map(String.init) ?? name, id = name.lowercased().replacing(" ", with: "-")
+                return ["id": .string("\(provider)/\(id)"), "name": .string("\(shown) (\(whom))"), "description": .string(sentence), "efforts": .array(efforts)]
+            }
+        }
+        let byUse = "You pay by use, with the key on the computer.", passedOn = "gets this whole chat and passes it on to whoever runs the model."
+        let efforts: [JSONValue] = ["low", "medium", "high", "xhigh", "max", "default"]
+        let claude = names(["Claude Opus #", "Claude Sonnet #", "Claude Haiku #"], ["5.6", "5.5", "5", "4.6", "4.5"])
+        let gpt = names(["GPT-# Sol", "GPT-# Luna", "GPT-# Codex", "GPT-# Mini"], ["6.2", "6.1", "6", "5.5", "5.1"])
+        let gemini = names(["Gemini # Pro", "Gemini # Flash", "Gemini # Flash Lite"], ["4.1", "4", "3.5", "3.1", "3", "2.5"])
+        let grok = names(["Grok #", "Grok # Fast", "Grok # Code"], ["5", "4.5", "4.3", "4.2", "4.1", "4"])
+        let passed = names(
+            [
+                "qwen/Qwen# Max", "qwen/Qwen# Coder", "z-ai/GLM-# Air", "moonshotai/Kimi K#", "deepseek/DeepSeek V#", "mistralai/Devstral #", "meta-llama/Llama # Maverick",
+                "minimax/MiniMax M#", "nvidia/Nemotron # Ultra", "cohere/Command R#", "microsoft/Phi # Reasoning", "tencent/Hunyuan #",
+            ], ["4", "3.5", "3", "2.5"])
+        let free = passed.prefix(12).map { "\($0) free" }, freed = qwenIsFree ? 1 : 0
+        return models("anthropic", claude, "Anthropic", "Anthropic gets this whole chat. \(byUse)", efforts)
+            + models("openai", gpt, "ChatGPT", "OpenAI gets this whole chat. It counts toward your ChatGPT plan.", efforts)
+            + models("google", gemini, "Google", "Google gets this whole chat. \(byUse)", ["low", "high", "default"])
+            + models("xai", grok, "xAI", "xAI gets this whole chat. You pay by use with a key, or it counts toward your plan at xAI.")
+            + models("openrouter", Array(passed.dropFirst(freed)), "OpenRouter", "OpenRouter \(passedOn) \(byUse)")
+            + models("openrouter", passed.prefix(freed) + free, "OpenRouter", "OpenRouter \(passedOn) It has no price there now.")
+            + models("github-copilot", claude + gpt + gemini, "GitHub Copilot", "GitHub \(passedOn) It counts toward your Copilot plan.")
+    }
+    /// What monadd says of a list like that one.
+    static let moreOfOpencode =
+        "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins. OpenRouter has more models than this list, and you start a session with any of those on the computer: monad harness models opencode"
+
+    static func opencode(_ state: String = "ready", models: [JSONValue]? = manyOfOpencode(), hint: String? = moreOfOpencode) -> JSONValue {
+        entry("opencode-acp", "opencode", ["id": "opencode", "name": "opencode"], state, models, hint)
+    }
+
     static func qwen(_ state: String = "ready", hint: String? = nil) -> JSONValue {
         entry("native:openai-compatible/qwen", "Qwen3.8 27B", monad, state, [["id": "qwen", "name": "Qwen3.8 27B"]], hint)
     }
@@ -49,6 +100,12 @@ enum StartStep: String, CaseIterable {
     case otherHarness = "39-new-session-other-harness"
     /// As on most computers, after a tap on the one that is not set up.
     case whyNot = "39-new-session-why-not"
+    /// After a tap on it: another company, on another bill.
+    case codex = "39-new-session-codex"
+    /// After a tap on it, and nobody is signed in there.
+    case codexOff = "39-new-session-codex-off"
+    /// The first of the computer is off, and what is left is for the person to choose.
+    case choose = "40-new-session-choose"
     case noneWorks = "40-new-session-none-works"
     /// It names no harness and gives no reason.
     case noneWorksOlder = "40-new-session-none-works-older"
@@ -67,6 +124,10 @@ enum StartStep: String, CaseIterable {
         switch self {
         case .otherHarness: [Offered.claude(), Offered.qwen("unknown"), Offered.noKey]
         case .whyNot, .modelGone, .effortLost, .cannotConfirm, .large: [Offered.claude(), Offered.noModel]
+        case .codex: [Offered.claude(), Offered.codex(), Offered.noModel]
+        case .codexOff: [Offered.claude(), Offered.codexIsOff, Offered.noModel]
+        case .choose:
+            [Offered.claude("not_signed_in", models: nil, hint: "Claude Code is not signed in. On the computer run: monad harness"), Offered.codex(), Offered.noModel]
         case .noneWorks: [Offered.claude("not_installed", models: nil, hint: "Claude Code is not set up for monad. On the computer run: monad harness"), Offered.unreadable]
         case .noneWorksOlder: [Offered.claude("not_signed_in", models: nil)]
         case .unfolded: [Offered.claude(), Offered.qwen()]
@@ -97,7 +158,8 @@ enum StartStep: String, CaseIterable {
         case .effortLost:
             new.effort = "max"
             new.model = new.models.first { $0.name == "Sonnet 5.5" }
-        case .noneWorks, .noneWorksOlder, .cannotConfirm, .unfolded, .providers: break
+        case .codex, .codexOff: new.choose(harness: "codex")
+        case .choose, .noneWorks, .noneWorksOlder, .cannotConfirm, .unfolded, .providers: break
         }
         guard isReached(new) else { throw Gallery.NotReached(name: rawValue) }
         return Gallery.Stage(view: AnyView(NavigationStack { NewSessionScreen(new: new) { _ in } }))
@@ -106,7 +168,10 @@ enum StartStep: String, CaseIterable {
     private func isReached(_ new: NewSessionModel) -> Bool {
         switch self {
         case .otherHarness: new.harness == "monad" && new.canStart
-        case .whyNot, .large: new.harness == "claude-code" && new.explained == "monad" && new.canStart
+        case .whyNot, .large: new.harness == "claude-code" && new.explained.map(\.id) == ["monad"] && new.canStart
+        case .codex: new.harness == "codex" && new.canStart
+        case .codexOff: new.harness == "claude-code" && new.explained.map(\.id) == ["codex"] && new.canStart
+        case .choose: new.harness == nil && !new.shown.noneWorks && !new.canStart
         case .noneWorks: new.shown.noneWorks && new.model == nil
         case .noneWorksOlder: new.shown.noneWorks && !new.shown.showsHarnesses
         case .modelGone: new.modelNotice != nil && !new.canStart

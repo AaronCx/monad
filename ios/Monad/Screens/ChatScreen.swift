@@ -4,18 +4,25 @@ import SwiftUI
 
 struct ChatScreen: View {
     @Bindable var talk: ConversationModel
-    /// Rows that the person opened.
-    @State private var opened: Set<Int64> = []
     @State private var position = ScrollPosition(idType: Int64.self)
     /// Counts how often the scroll view was made anew.
     @State private var beginning = 0
     /// It follows the end until the person scrolls away from it.
     @State private var isFollowing = true
+    /// The box of a step in which somebody scrolled. It is not the same as reading further up: the end stays in sight, and nothing older is loaded.
+    @State private var boxBeingRead: UUID?
     @State private var isTouched = false
     @State private var isNearEnd = true
+    /// How far the end was below the screen when a finger began to move the page.
+    @State private var belowBefore: CGFloat = 0
+    /// Nothing is below what is on the screen.
+    @State private var isAtEnd = true
     @State private var isNearTop = false
-    /// All of it has room on the screen.
+    /// All of it has room on the screen, or so nearly that it is near its end wherever it stands.
     @State private var isShort = false
+    /// That of the notice above the lines: of the usual one, and of the highest that came.
+    @ScaledMetric(relativeTo: .caption) private var usualNotice: CGFloat = 40
+    @State private var highestNotice: CGFloat = 0
     /// This one, among all that show the conversation while the phone is folded.
     @State private var screen = UUID()
     @State private var sheet: Sheet?
@@ -40,9 +47,9 @@ struct ChatScreen: View {
 
     static let isOnlyRead = "This session can only be read here."
 
-    init(talk: ConversationModel, opened: Set<Int64> = [], sheet: Sheet? = nil) {
+    init(talk: ConversationModel, sheet: Sheet? = nil) {
         self.talk = talk
-        (_opened, _sheet) = (State(initialValue: opened), State(initialValue: sheet))
+        _sheet = State(initialValue: sheet)
     }
 
     private var activity: StateRing.Activity {
@@ -64,7 +71,7 @@ struct ChatScreen: View {
                         ConversationRow(
                             item: item, continuesUp: isStep && self.isStep(index - 1), continuesDown: isStep && self.isStep(index + 1), lost: lost?.words,
                             note: talk.note(on: item.row),
-                            isOpen: Binding(get: { opened.contains(item.id) }, set: { if $0 { opened.insert(item.id) } else { opened.remove(item.id) } })
+                            isOpen: isIn(\.opened, item.id), showsAll: isIn(\.shownWhole, item.id)
                         )
                         if let lost {
                             under(lost, of: item.id)
@@ -78,29 +85,40 @@ struct ChatScreen: View {
             }
             .scrollTargetLayout()
             .frame(maxWidth: Look.readingWidth)
-            .padding(.horizontal, Look.Gap.large).padding(.top, Look.Gap.medium)
+            .padding(.horizontal, Look.Gap.large)
+            // Always there. With a place that comes and goes with the notice, the lines would move under the eyes of whoever reads them.
+            .padding(.top, max(usualNotice, highestNotice))
             .frame(maxWidth: .infinity)
         }
+        .environment(\.boxBeingRead, $boxBeingRead)
         .accessibilityIdentifier("conversation")
         .scrollPosition($position)
-        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.bottom, for: .alignment)
+        // iOS goes back to where it began at each new size, until a finger moves the conversation itself. One in the box of a step does not count.
+        .defaultScrollAnchor(boxBeingRead == nil ? .bottom : nil, for: .initialOffset)
         // It keeps the end in sight: with new words, and when a question, the keyboard or a turned phone takes room below. Scrolling
         // to the end as well counts that room twice, and a short conversation is then above the screen, with nothing in sight.
-        // While someone reads further up, nothing moves under their eyes.
-        .defaultScrollAnchor(isFollowing ? .bottom : .top, for: .sizeChanges)
-        .onScrollPhaseChange { _, phase in
-            let now = phase == .interacting || phase == .decelerating || phase == .tracking
-            // Where it came to rest counts, also when the last step of it was not measured.
-            if isTouched, !now { isFollowing = isNearEnd }
+        // While someone reads further up, or in the box of a step, nothing moves under their eyes.
+        .defaultScrollAnchor(isFollowing && boxBeingRead == nil ? .bottom : .top, for: .sizeChanges)
+        .onScrollPhaseChange { _, phase, context in
+            let now = phase == .interacting || phase == .decelerating || phase == .tracking, below = Self.below(context.geometry)
+            if phase == .interacting { belowBefore = below }
+            // Where it came to rest counts, also when the last step of it was not measured. Whoever comes from further up can stop a little short of the
+            // end, and whoever stands there already reads.
+            if isTouched, !now {
+                (isFollowing, boxBeingRead) = (below < 8 || below < 80 && belowBefore >= 80, nil)
+                if isFollowing { settle(below) }
+            }
             if isTouched != now { isTouched = now }
         }
         // Only a finger decides whether it follows. Nothing here scrolls: what is measured would change by it, without end.
-        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height - $0.contentOffset.y - $0.containerSize.height + $0.contentInsets.bottom < 80 } action: { _, isNear in
+        .onScrollGeometryChange(for: Bool.self) { Self.below($0) < 80 } action: { _, isNear in
             isNearEnd = isNear
             if isTouched, isFollowing != isNear { isFollowing = isNear }
         }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 600 } action: { isNearTop = $1 }
-        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height < $0.containerSize.height } action: { isShort = $1 }
+        .onScrollGeometryChange(for: Bool.self) { Self.below($0) < 8 } action: { isAtEnd = $1 }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height < $0.containerSize.height + 80 } action: { isShort = $1 }
         .id(beginning)
         // Only for someone who went up: while a conversation opens, its top is near for a moment, and what is loaded then takes
         // the place of its end.
@@ -110,7 +128,10 @@ struct ChatScreen: View {
         .scrollDismissesKeyboard(.interactively)
         .background { Look.page.ignoresSafeArea() }
         .overlay { if talk.isEmpty, talk.items.isEmpty { empty } }
-        .overlay(alignment: .top) { connection }
+        // Over the lines, and at the upper end over the room above the first of them.
+        .overlay(alignment: .top) {
+            connection.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { highestNotice = max(highestNotice, $0) }
+        }
         .overlay(alignment: .bottomTrailing) { down }
         .bottomBar { foot }
         .measuresVisibleArea(isCovered: sheet != nil || noting != nil) { if abs(room - $0.height) >= 1 { room = $0.height } }
@@ -160,6 +181,7 @@ struct ChatScreen: View {
         // Only the model ends the page. iOS closes its sheet while the phone is folded, and this screen can be a new one that finds it. When the
         // question comes late, and the person has opened something else by then, it waits until that is closed.
         .comesBack(Binding(get: { isCovered }, set: { if $0, !isCovered { sheet = .model } }), while: talk.agreement != nil)
+        .onChange(of: isWriting) { if isWriting { followAgain() } }
         .onChange(of: talk.choiceProblem) { if sheet != .model { announce(talk.choiceProblem) } }
         // As soon as it begins to go, or what was read there would come here for a moment.
         .onChange(of: sheet) { before, _ in if before == .model { talk.forgetOptionsProblem() } }
@@ -183,17 +205,36 @@ struct ChatScreen: View {
 
     /// What is on screen stays where it is, and the older rows are above it.
     private func loadOlder() async {
-        let top = position.viewID(type: Int64.self) ?? talk.items.first?.id
+        let first = talk.items.first?.id, top = position.viewID(type: Int64.self) ?? first
         await talk.loadOlder(isAtTheEnd: isFollowing)
-        if let top, !isFollowing { position.scrollTo(id: top, anchor: .top) }
+        if let top, !isFollowing, talk.items.first?.id != first { position.scrollTo(id: top, anchor: .top) }
     }
+
+    /// iOS keeps the end in sight only where the conversation stands exactly there, at a position that nothing has moved. After a finger, what comes would
+    /// be below the screen or behind the keyboard. So it goes the rest of the way, and has a new position then, as when it was opened.
+    private func settle(_ below: CGFloat) {
+        if below < 1 { return position = ScrollPosition(idType: Int64.self) }
+        withAnimation(.snappy(duration: 0.2)) { position.scrollTo(edge: .bottom) } completion: {
+            if !isTouched { position = ScrollPosition(idType: Int64.self) }
+        }
+    }
+
+    /// How far the end is below the screen. `containerSize` is without the room at the edges, so with it nobody was ever at the end.
+    private nonisolated static func below(_ place: ScrollGeometry) -> CGFloat { place.contentSize.height + place.contentInsets.bottom - place.visibleRect.maxY }
+
+    /// Whoever writes at the end wants to see their message and the answer.
+    private func followAgain() { if isNearEnd { boxBeingRead = nil } }
 
     /// A new scroll view opens at the end. Scrolling the old one there counts the room that is taken below twice, and letting go of
     /// that place did not always put it right again.
     private func beginAtTheEnd() {
         position = ScrollPosition(idType: Int64.self)
-        (isFollowing, isNearEnd, isNearTop, isTouched) = (true, true, false, false)
+        (isFollowing, boxBeingRead, isNearEnd, isAtEnd, isNearTop, isTouched) = (true, nil, true, true, false, false)
         beginning += 1
+    }
+
+    private func isIn(_ rows: ReferenceWritableKeyPath<ConversationModel, Set<Int64>>, _ row: Int64) -> Binding<Bool> {
+        Binding(get: { talk[keyPath: rows].contains(row) }, set: { if $0 { talk[keyPath: rows].insert(row) } else { talk[keyPath: rows].remove(row) } })
     }
 
     private func isStep(_ index: Int) -> Bool { talk.items.indices.contains(index) && talk.items[index].row.call != nil }
@@ -235,7 +276,7 @@ struct ChatScreen: View {
 
     @ViewBuilder private var down: some View {
         // With a question and very large letters there is no room for it.
-        if !isFollowing || !talk.isAtEnd, talk.questions.isEmpty || !type.isAccessibilitySize {
+        if !isFollowing || boxBeingRead != nil && !isAtEnd || !talk.isAtEnd, talk.questions.isEmpty || !type.isAccessibilitySize {
             Button {
                 Task {
                     await talk.jumpToEnd()
@@ -385,6 +426,7 @@ struct ChatScreen: View {
                 if !canStop || hasText {
                     round("arrow.up", "Send", on: Look.act, Look.onAct) {
                         isJustSent = true
+                        followAgain()
                         Task {
                             try? await Task.sleep(for: .seconds(1))
                             isJustSent = false
@@ -574,12 +616,14 @@ struct SessionScreen: View {
                 .card()
                 if let problem { ProblemLine(text: problem) }
                 VStack(spacing: Look.Gap.small) {
-                    Button(talk.summary?.pinned == true ? "Unpin" : "Pin") { act { await talk.machine.mark(talk.session, pinned: talk.summary?.pinned != true) } }.buttonStyle(QuietButton())
-                    Button("Archive") { act(thenLeave: true) { await talk.machine.mark(talk.session, archived: true) } }.buttonStyle(QuietButton())
+                    Button(talk.summary?.pinned == true ? "Unpin" : "Pin") { act { await talk.machine.mark(talk.session, pinned: talk.summary?.pinned != true) } }
+                    Button("Archive") { act(thenLeave: true) { await talk.machine.mark(talk.session, archived: true) } }
                 }
+                .buttonStyle(OnlyByTap(style: QuietButton()))
             }
             .padding(Look.Gap.large)
         }
+        .choosesOnlyByTaps()
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Session").navigationBarTitleDisplayMode(.inline).closeButton()
     }

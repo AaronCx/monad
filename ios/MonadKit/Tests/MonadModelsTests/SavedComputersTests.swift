@@ -137,9 +137,9 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
             await studio.openDoor()
             let key = SoftwareKey()
             let credentials = await other.device(named: "Duo", key: key)
-            async let news: Void = machine.refresh()
+            let news = Task { await machine.refresh() }
             try await app.add(credentials, name: other.name, key: key)
-            await news
+            await news.value
             try await eventually("the new door is saved") { try door(of: studio, in: app) != before }
         }
         for one in [studio] + others { #expect(try app.savedComputer(one.id) != nil, "\(one.name)") }

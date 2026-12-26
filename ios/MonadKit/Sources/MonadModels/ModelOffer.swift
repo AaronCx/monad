@@ -15,6 +15,8 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
     public var provider: MachineInfo.Provider?
     /// Only the chat that ran on it can go back to it.
     public var isOwn = false
+    /// Who gets the chat depends on the model alone, and `note` says it, the title of its group. The app marks no such model by itself.
+    public var saysWhoGetsIt = false
     /// A built-in provider can also send messages to a remote endpoint.
     public var isNative: Bool { Self.isNative(backend) }
     static func isNative(_ backend: String) -> Bool { backend.hasPrefix("native:") }
@@ -23,6 +25,8 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
     /// Claude Code has a value for the vendor's own effort in its lists, and that is what no effort at all means too.
     public static let vendorsOwn = "default"
     static func unlessOwn(_ effort: String?) -> String? { effort == vendorsOwn ? nil : effort }
+    /// `note`, where it does not stand above the row already, as the title of its group.
+    public var noteInRow: String? { saysWhoGetsIt ? nil : note }
     /// Those that can be chosen beside "Default".
     public var efforts: [String] { (choice?.efforts ?? []).compactMap(Self.unlessOwn) }
 
@@ -39,8 +43,16 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
                     backend: entry.id, choice: nil, name: entry.name, note: isReady ? ModelWords.ownModel : nil, isReady: isReady, isUnchecked: isUnchecked)
             ]
         }
-        return choices.map { ModelItem($0, on: entry.id, provider: entry.provider, isReady: isReady, isUnchecked: isUnchecked) }
+        let saysWhoGetsIt = MachineInfo.Backend.modelDecides(entry.id, choices)
+        return choices.map {
+            var item = ModelItem($0, on: entry.id, provider: entry.provider, isReady: isReady, isUnchecked: isUnchecked)
+            item.saysWhoGetsIt = saysWhoGetsIt
+            return item
+        }
     }
+
+    /// Whether the same stands below its name, by its bytes: Swift takes two spellings of an accent for the same.
+    func isSaid(as other: ModelItem) -> Bool { (note ?? "").utf8.elementsEqual((other.note ?? "").utf8) }
 }
 
 extension ModelItem {
@@ -81,6 +93,27 @@ extension [MachineInfo.Backend] {
 }
 
 extension ModelGroup {
+    /// Models of which each says who gets the chat, once under each such sentence, in the computer's order. What stands before the first "/" of an id is
+    /// who has the model, so two of them stay apart also where the same is said of both, and that name is the title where nothing is said. What is off
+    /// and any other model come last, in one group without a title: there nobody is named.
+    static func bySentence(_ items: [ModelItem], off: [ModelOffer.Off], of harness: String) -> [ModelGroup] {
+        var groups: [ModelGroup] = [], others = ModelGroup(id: harness, items: [], off: off)
+        for item in items {
+            let who = item.choice.flatMap { $0.id.contains("/") ? String($0.id.prefix { $0 != "/" }) : nil } ?? "", title = item.note ?? who
+            guard item.saysWhoGetsIt, !title.isEmpty else {
+                others.items.append(item)
+                continue
+            }
+            let id = "\(who)/\(item.note ?? "")"
+            if let index = groups.firstIndex(where: { $0.id == id }) {
+                groups[index].items.append(item)
+            } else {
+                groups.append(ModelGroup(id: id, title: Exact.shown(title), items: [item]))
+            }
+        }
+        return groups + (others.items.isEmpty && others.off.isEmpty ? [] : [others])
+    }
+
     /// The models of monad's own loop under who gets a chat there, in the computer's order. What names nobody comes last, without a title. For a
     /// chat: `own` are those that only it can choose, and `present` is what it is on, which has its row however that stands.
     static func byProvider(_ entries: [MachineInfo.Backend], own: [MachineInfo.Backend] = [], present: String? = nil, on machine: String) -> [ModelGroup] {
@@ -124,6 +157,25 @@ extension ModelGroup {
     }
 }
 
+extension [ModelGroup] {
+    /// What has each of these words in its name or in its id, in any order. A title does not count: each of them says "this whole chat". One that is
+    /// off is found by its name, and says why.
+    func found(by search: String) -> [ModelGroup] {
+        let words = search.plain.split(whereSeparator: \.isWhitespace)
+        if words.isEmpty { return self }
+        func isFound(_ names: String?...) -> Bool {
+            let names = names.compactMap { $0?.plain }
+            return words.allSatisfy { word in names.contains { $0.contains(word) } }
+        }
+        return compactMap { group in
+            var group = group
+            group.items.removeAll { !isFound($0.name, $0.choice?.id) }
+            group.off.removeAll { !isFound($0.name) }
+            return group.items.isEmpty && group.off.isEmpty ? nil : group
+        }
+    }
+}
+
 /// What a computer offers for a session, as its last answer had it, in the computer's order.
 public struct ModelOffer: Equatable, Sendable {
     public enum State: Sendable { case ready, unchecked, off }
@@ -145,10 +197,12 @@ public struct ModelOffer: Equatable, Sendable {
         public var name: String
         /// As its best entry stands.
         public var state: State
-        /// Where the computer says who gets a chat, one for each provider. None where nothing can be chosen.
+        /// Where the computer says who gets a chat, one for each provider, or for each sentence of the models. None where nothing can be chosen.
         public var groups: [ModelGroup]
         /// All of it that does not work, also in one that does. Each of the groups has its own.
         public var off: [Off]
+        /// What the computer says of those that can be chosen, as that there are more of them. In its words, for `Exact.shown`, like those above.
+        public var hints: [String]
 
         var items: [ModelItem] { groups.flatMap(\.items) }
     }
@@ -174,16 +228,15 @@ public struct ModelOffer: Equatable, Sendable {
                 if entries.contains(where: { $0.provider != nil }) {
                     ModelGroup.byProvider(entries, on: machine ?? info.name)
                 } else {
-                    [
-                        ModelGroup(
-                            id: id, items: entries.filter(\.canBeChosen).flatMap { ModelItem.all(of: $0, on: info) },
-                            off: entries.filter { !$0.canBeChosen }.map(Off.init))
-                    ]
+                    ModelGroup.bySentence(
+                        entries.filter(\.canBeChosen).flatMap { ModelItem.all(of: $0, on: info) }, off: entries.filter { !$0.canBeChosen }.map(Off.init), of: id)
                 }
             let items = groups.flatMap(\.items)
             return Harness(
                 id: id, name: name, state: items.isEmpty ? .off : items.contains { !$0.isUnchecked } ? .ready : .unchecked,
-                groups: items.isEmpty ? [] : groups, off: groups.flatMap(\.off))
+                groups: items.isEmpty ? [] : groups, off: groups.flatMap(\.off),
+                // Each model of a server is an entry of its own there, and says the same.
+                hints: entries.filter(\.canBeChosen).compactMap(\.hint).reduce(into: []) { if !$0.contains($1) { $0.append($1) } })
         }
         noneWorks = harnesses.allSatisfy { $0.state == .off }
         showsHarnesses = info.supportsHarnesses && (harnesses.count > 1 || harnesses.contains { $0.state == .off })
@@ -192,10 +245,10 @@ public struct ModelOffer: Equatable, Sendable {
     /// A model that was chosen from an earlier answer, as this one has it. Nil where nothing can be started on it now.
     func find(_ model: ModelItem) -> ModelItem? {
         let items = harnesses.flatMap(\.items)
-        if let same = items.first(where: { $0.id == model.id }) { return same }
+        if let same = items.first(where: { $0.id.isSameId(model.id) }) { return same }
         // Its harness named no model then and names some now, as from the first session. It has its own all the same.
         guard model.choice == nil, var own = items.first(where: { $0.backend == model.backend }) else { return nil }
-        (own.choice, own.name, own.note) = (nil, model.name, ModelWords.ownModelOfSeveral)
+        (own.choice, own.name, own.note, own.saysWhoGetsIt) = (nil, model.name, ModelWords.ownModelOfSeveral, false)
         return own
     }
 

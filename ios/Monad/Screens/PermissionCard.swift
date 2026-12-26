@@ -71,6 +71,7 @@ struct PermissionCard: View {
     @State private var position = ScrollPosition()
     @Environment(\.visibleArea) private var area
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.finger) private var finger
 
     private static let pause: Duration = {
         #if DEBUG
@@ -98,6 +99,10 @@ struct PermissionCard: View {
                 if let why = card.whyNotWhole { notWhole(why, card.missing) }
                 let (yes, no) = isReadOnly ? (nil, nil) : (card.allowOnce, card.reject)
                 // Not in the box that scrolls: a no needs nothing read.
+                if no != nil, let name = card.otherNameOfNo {
+                    ExactText(name, before: "The agent calls the no \u{201C}", after: "\u{201D}.").font(.fact).foregroundStyle(Look.ink)
+                        .fixedSize(horizontal: false, vertical: true).marked()
+                }
                 if no != nil, card.endsWithNo {
                     Text("Deny also ends the agent's answer.").font(.footnote).foregroundStyle(Look.ink).fixedSize(horizontal: false, vertical: true)
                 }
@@ -128,6 +133,9 @@ struct PermissionCard: View {
             ready = nil
         }
     }
+
+    /// In the list a finger that moves the page can go up on a button. Not for the menu of "Deny": a finger may slide to what it chooses there.
+    private func tapped(_ act: () -> Void) { if finger?.isDragging != true { act() } }
 
     private func say(_ yes: Bool) {
         guard isSettled, !isBusy, !area.isNull, !yes || (isRead && isReady) else { return }
@@ -209,14 +217,14 @@ struct PermissionCard: View {
         } label: {
             Text("Deny")
         } primaryAction: {
-            say(false)
+            tapped { say(false) }
         }
         .buttonStyle(QuietButton(tint: Look.failed))
     }
 
     @ViewBuilder private var allow: some View {
         // Nobody allows what they have not had on screen. Both are of one size, so that the card is the same before and after.
-        Button { if isRead { say(true) } else { readOn() } } label: {
+        Button { tapped { if isRead { say(true) } else { readOn() } } } label: {
             ZStack {
                 Label("Allow once", systemImage: "touchid").opacity(isRead ? 1 : 0)
                 Label("Read on", systemImage: "arrow.down").opacity(isRead ? 0 : 1)
@@ -251,7 +259,8 @@ private struct CardSubject: View, Equatable {
                 ExactText(card.title, before: "\u{201C}", after: "\u{201D}", heard: "Title: ").font(.fact).foregroundStyle(Look.quiet).marked()
             }
             if let words = card.aboutKind { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
-            if let reason = card.reason, !reason.isEmpty { Said(text: reason, heard: "The agent says: ").font(.subheadline).foregroundStyle(Look.quiet).marked() }
+            // The agent's own words, or the computer's: with Codex it says here that a yes counts outside the sandbox.
+            if let reason = card.reason, !reason.isEmpty { Said(text: reason, heard: "The reason given: ").font(.subheadline).marked() }
             // By place and not by path: one file can be changed in several places.
             ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in
                 ExactText(change.path, before: "File: ").font(.fact.weight(.semibold))
@@ -269,7 +278,7 @@ private struct CardSubject: View, Equatable {
             }
             place(card)
             if let name = card.otherNameOfYes {
-                ExactText(name, before: "The agent calls this answer \u{201C}", after: "\u{201D}.").font(.fact)
+                ExactText(name, before: "The agent calls the yes \u{201C}", after: "\u{201D}.").font(.fact)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -376,7 +385,7 @@ struct QuestionList: View {
                         HStack {
                             Text(item.session).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
                             Spacer()
-                            if let open { Button("Open") { open(item) }.font(.subheadline).foregroundStyle(Look.act) }
+                            if let open { Button("Open") { open(item) }.buttonStyle(ChoiceButton()).font(.subheadline).foregroundStyle(Look.act) }
                         }
                         .padding(.horizontal, Look.Gap.hair)
                         PermissionCard(
@@ -390,5 +399,6 @@ struct QuestionList: View {
             .frame(maxWidth: Look.readingWidth).padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
         .scrollPosition($position)
+        .choosesOnlyByTaps()
     }
 }

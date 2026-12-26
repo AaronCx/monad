@@ -59,11 +59,7 @@ extension FakeMachine {
 /// What a computer offers can be old, so it is asked again while somebody starts a session.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct StartOfferTests {
     private static let ready: [JSONValue] = [Entry.claude(), Entry.loop("qwen")]
-    /// One of a later computer, with a model that has the same name as one of Claude's.
-    private static let codex: JSONValue = [
-        "id": "codex-acp", "name": "Codex", "state": "ready", "harness": ["id": "codex", "name": "Codex"],
-        "models": [Entry.model("opus", "Opus", ["low", "high"]), Entry.model("other", "Other")],
-    ]
+    nonisolated private static let codex = Entry.codex()
     private static let silent: [JSONValue] = [Entry.claude("unreachable", nil, hint: "Claude Code does not start."), Entry.loop("qwen")]
 
     // MARK: One read
@@ -162,6 +158,48 @@ extension FakeMachine {
         #expect(sheet.new.shown.harnesses.first?.state == .ready)
         for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
         #expect(sheet.new.model?.name == "qwen" && sheet.new.harness == "monad" && sheet.new.canStart)
+        await sheet.close()
+    }
+
+    nonisolated private static let claudeIsOff = Entry.claude("not_signed_in", nil, hint: "Sign in.")
+
+    /// Another agent is another company, perhaps on a bill. Only the first of the computer and monad's own loop are chosen without a tap.
+    @Test func noOtherAgentIsChosenByTheApp() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Self.claudeIsOff, Self.codex, Entry.noModel])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(new.model == nil && new.harness == nil && new.modelGroups.isEmpty && !new.canStart && new.explained.isEmpty && !new.shown.noneWorks)
+        #expect(await new.start() == nil)
+        #expect(try await studio.started.isEmpty)
+        // Its first model, and no effort.
+        new.choose(harness: "codex")
+        #expect(new.harness == "codex" && new.model?.name == "Opus" && new.model?.backend == "codex-acp" && new.effort == nil && new.canStart)
+        // What was tapped stays, also when the first one works again.
+        await studio.set(backends: [Entry.claude(), Self.codex, Entry.noModel])
+        await sheet.app.machines[0].refresh()
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(new.harness == "codex" && new.canStart)
+        await sheet.close()
+    }
+
+    /// The same with something that the app may choose.
+    @Test(arguments: [(claudeIsOff, Entry.loop("qwen"), "monad"), (Entry.claude(), Entry.noModel, "claude-code")] as [(JSONValue, JSONValue, String)])
+    func oneOfTheseIsChosenBesideAnotherAgent(claude: JSONValue, loop: JSONValue, harness: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Self.claudeIsOff, Self.codex, Entry.noModel])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(new.model == nil)
+        // Nobody tapped yet.
+        await studio.set(backends: [claude, Self.codex, loop])
+        await sheet.app.machines[0].refresh()
+        try await eventually("a choice") { new.model != nil }
+        #expect(new.harness == harness && new.canStart)
         await sheet.close()
     }
 
@@ -467,6 +505,100 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// The person did what the refusal says. It must not come back once the list has nothing against it any more.
+    @Test(arguments: [
+        ("backend_unavailable", Entry.codexIsOff), ("model_unavailable", Entry.codex("ready", [Entry.model("other", "Other")])),
+        ("effort_unavailable", Entry.codex("ready", [Entry.model("opus", "Opus", ["low"])])),
+    ])
+    func whatWasPutRightIsNotSaidAgain(code: String, now: JSONValue) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Self.codex])
+        let sheet = try await Sheet(studio), new = sheet.new, machine = sheet.app.machines[0]
+        new.choose(harness: "codex")
+        new.effort = "high"
+        for isEarlier in [false, true] {
+            if isEarlier {
+                await studio.refuse("POST /sessions", 500, "internal", ran: true)
+                #expect(await new.start() == nil)
+                new.text = "Try that"
+            }
+            await studio.refuse("POST /sessions", 400, code)
+            #expect(await new.start() == nil)
+            let said = try #require(new.problem)
+            // The list of before says nothing against it, and that puts nothing right.
+            await machine.refresh()
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+            #expect(new.problem == said && new.modelNotice == nil)
+            let rest = isEarlier ? "An earlier try may have started a session. Check the list of sessions." : nil
+            await studio.set(backends: [Entry.claude(), now])
+            await machine.refresh()
+            #expect(new.problem == rest && new.modelNotice != nil)
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+            await studio.set(backends: [Entry.claude(), Self.codex])
+            await machine.refresh()
+            #expect(new.problem == rest && new.modelNotice == nil && new.canStart)
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+            #expect(new.problem == rest)
+            // When it goes wrong once more, that is news.
+            await studio.set(backends: [Entry.claude(), now])
+            await machine.refresh()
+            #expect(new.modelNotice != nil && !new.isNoticeKnown)
+            await studio.set(backends: [Entry.claude(), Self.codex])
+            await machine.refresh()
+        }
+        await sheet.close()
+    }
+
+    /// That who gets the chat has to be read once more is no refusal. It is so all the same after the list had something else to say.
+    @Test func whatHasToBeReadOnceMoreComesBack() async throws {
+        let studio = FakeMachine(name: "Studio")
+        func offer(isRunning: Bool) async { await studio.set(providers: [.init("studio", ["qwen"], address: "one", isHere: true, isRunning: isRunning)]) }
+        await offer(isRunning: true)
+        let sheet = try await Sheet(studio), new = sheet.new, machine = sheet.app.machines[0]
+        new.model = new.models.first { $0.backend == "native:studio/qwen" }
+        await studio.refuse("POST /sessions", 409, "agreement_needed")
+        #expect(await new.start() == nil)
+        let said = "The settings on Studio changed. Read this once more."
+        #expect(new.problem == said && new.modelNotice == nil)
+        for isRunning in [false, true] {
+            await offer(isRunning: isRunning)
+            await machine.refresh()
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+            #expect(new.problem == (isRunning ? said : nil) && (new.modelNotice == nil) == isRunning)
+        }
+        await sheet.close()
+    }
+
+    /// For Codex and opencode the refusal is the hint of the list, word for word. One who hears it has heard it with the refusal.
+    @Test func theHintOfARefusalIsHeardOnce() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Self.codex])
+        let sheet = try await Sheet(studio), new = sheet.new, machine = sheet.app.machines[0]
+        new.choose(harness: "codex")
+        for isEarlier in [false, true] {
+            if isEarlier {
+                await studio.refuse("POST /sessions", 500, "internal", ran: true)
+                #expect(await new.start() == nil)
+                new.text = "Try that"
+            }
+            await studio.look(finds: [Entry.claude(), Entry.codexIsOff])
+            #expect(await new.start() == nil)
+            let hint = "Codex is not signed in. On the computer run: monad harness login codex"
+            #expect(new.problem?.hasPrefix(hint) == true)
+            await machine.refresh()
+            #expect(new.modelNotice == hint && new.isNoticeKnown)
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+            #expect(new.isNoticeKnown)
+            // Another reason than that of the refusal is news.
+            await studio.set(backends: [Entry.claude(), Entry.codex("unreachable", nil, hint: "Codex does not start.")])
+            await machine.refresh()
+            #expect(new.modelNotice == "Codex does not start." && !new.isNoticeKnown)
+            await studio.set(backends: [Entry.claude(), Self.codex])
+            await machine.refresh()
+        }
+        await sheet.close()
+    }
+
     /// Nothing is asked beside a start. What was to be read then is read after it.
     @Test func nothingIsReadWhileAStartIsUnderWay() async throws {
         let studio = FakeMachine(name: "Studio")
@@ -563,7 +695,7 @@ extension FakeMachine {
         #expect(await studio.looks == looks + 2)
         #expect(new.shown.harnesses.map(\.state) == [.off, .ready] && new.modelGroups.isEmpty)
         // That it does not work any more is said once, by the notice.
-        #expect(new.explained == nil)
+        #expect(new.explained.isEmpty)
         await sheet.close()
     }
 
@@ -619,16 +751,331 @@ extension FakeMachine {
         new.touched()
         await studio.look(finds: Self.ready)
         new.choose(harness: "monad")
-        #expect(new.explained == "monad" && new.harness == "claude-code" && new.model?.name == "Opus" && new.canStart)
+        #expect(new.explained.map(\.id) == ["monad"] && new.harness == "claude-code" && new.model?.name == "Opus" && new.canStart)
         try await sheet.rests(2)
         #expect(await studio.looks == looks + 1)
-        #expect(new.explained == "monad")
+        #expect(new.explained.map(\.id) == ["monad"])
         sheet.pauses.end(2)
         try await sheet.rests(5)
         // It works now, so there is nothing to say, and nothing was chosen by it.
-        #expect(new.shown.harnesses.map(\.state) == [.ready, .ready] && new.explained == nil && new.harness == "claude-code")
+        #expect(new.shown.harnesses.map(\.state) == [.ready, .ready] && new.explained.isEmpty && new.harness == "claude-code")
         new.choose(harness: "monad")
-        #expect(new.harness == "monad" && new.model?.name == "qwen" && new.explained == nil)
+        #expect(new.harness == "monad" && new.model?.name == "qwen" && new.explained.isEmpty)
+        await sheet.close()
+    }
+
+    /// Whoever put it right at the computer sees that here, also long after the tap.
+    @Test func whatIsExplainedIsReadAgain() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.codexIsOff])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        new.choose(harness: "codex")
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(new.explained.map(\.id) == ["codex"])
+        let looks = await studio.looks
+        sheet.pauses.end(5)
+        try await sheet.rests(15)
+        #expect(await studio.looks == looks + 1)
+        await studio.set(backends: [Entry.claude(), Self.codex])
+        sheet.pauses.end(15)
+        try await sheet.rests(30)
+        #expect(await studio.looks == looks + 2)
+        #expect(new.explained.isEmpty && new.harness == "claude-code" && new.model?.name == "Opus" && new.canStart)
+        // There is nothing more to wait for.
+        sheet.pauses.end(30)
+        try await sheet.rests(30)
+        #expect(await studio.looks == looks + 2)
+        await sheet.close()
+    }
+
+    // MARK: Where the model says who gets the chat
+
+    private func model(_ new: NewSessionModel, _ id: String) throws -> ModelItem { try #require(new.modelGroups.flatMap(\.items).first { $0.choice?.id == id }) }
+    private static let gpt = "openai/gpt-6.2-sol"
+
+    /// Whoever chose one would choose a company and a bill, so the person does it, also of an agent that comes only later.
+    @Test(arguments: ["opencode", "newcomer"]) func aTapOnOpencodeMarksNoModel(id: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.opencode(id: id)])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        new.effort = "high"
+        #expect(new.canStart && new.modelLine == nil && !new.isModelMissing)
+        new.choose(harness: id)
+        #expect(new.harness == id && new.model == nil && new.isModelMissing && new.explained.isEmpty && new.modelNotice == nil)
+        #expect(new.groupsOnSheet.flatMap(\.items).count == 2 && !new.showsEfforts && new.effortNotice == nil)
+        #expect(new.modelLine == "No model is chosen yet." && !new.canStart && !new.needsPage && new.runsOn == nil)
+        new.next()
+        #expect(await new.start() == nil)
+        #expect(new.page == nil && new.problem == nil)
+        #expect(await !studio.requests.contains("POST /challenge"))
+        new.model = try model(new, Self.gpt)
+        #expect(new.harness == id && !new.isModelMissing && new.canStart && new.modelLine == Entry.plan && new.runsOn == nil)
+        #expect(new.effort == nil && new.efforts == ["low", "high"] && new.effortNotice != nil)
+        await sheet.close()
+    }
+
+    /// Claude Code is ready and stands first, and it is not what the person tapped.
+    @Test func theNextAnswerPutsNothingInItsPlace() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.opencode()])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        new.choose(harness: "opencode")
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(new.harness == "opencode" && new.model == nil && new.isModelMissing)
+        await studio.set(backends: [Entry.claude(), Entry.opencode("ready", [Entry.opus])])
+        await new.lookAgain()
+        #expect(new.harness == "opencode" && new.model == nil && new.isModelMissing && new.modelGroups.flatMap(\.items).count == 1)
+        await sheet.close()
+    }
+
+    /// Not by its place in the list either.
+    @Test(arguments: [
+        ([Entry.claude("not_signed_in", nil), Entry.codexIsOff, Entry.opencode()], nil),
+        ([Entry.claude("not_signed_in", nil), Entry.codexIsOff, Entry.opencode(), Entry.loop("qwen")], "qwen"),
+        ([Entry.opencode()], nil), ([Entry.opencode(), Entry.claude()], nil),
+    ] as [([JSONValue], String?)]) func opencodeIsNeverTheFirstChoice(backends: [JSONValue], name: String?) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: backends)
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(new.model?.name == name && new.canStart == (name != nil))
+        #expect(new.harness == (name == nil ? nil : "monad") && new.modelLine == nil)
+        await sheet.close()
+    }
+
+    /// The person took it once, under this very sentence. With another one, or on another computer, nobody has.
+    @Test func whatWasTakenThereIsMarkedAgain() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        for machine in [studio, tower] { await machine.set(backends: [Entry.claude(), Entry.opencode()]) }
+        let sheet = try await Sheet(studio, tower), new = sheet.new
+        try await sheet.rests(2)
+        func thereAndBack(_ backends: JSONValue...) async {
+            new.choose(harness: "claude-code")
+            #expect(new.model?.name == "Opus")
+            if !backends.isEmpty {
+                await studio.set(backends: backends)
+                await new.lookAgain()
+            }
+            new.choose(harness: "opencode")
+        }
+        new.choose(harness: "opencode")
+        new.model = try model(new, Self.gpt)
+        new.effort = "high"
+        await thereAndBack()
+        #expect(new.model?.choice?.id == Self.gpt && new.effort == nil && new.modelLine == Entry.plan && !new.isModelMissing)
+        await thereAndBack(Entry.claude(), Entry.opencode("ready", [Entry.opus]))
+        #expect(new.model == nil && new.isModelMissing)
+        await thereAndBack(Entry.claude(), Entry.opencode("ready", [Entry.opus, Entry.gpt(Entry.byUse)]))
+        #expect(new.model == nil && new.isModelMissing)
+        await thereAndBack(Entry.claude(), Entry.opencode())
+        #expect(new.model?.choice?.id == Self.gpt)
+        for other in [tower, studio] {
+            new.machine = sheet.app.machine(other.id)
+            #expect(new.harness == nil && new.model == nil)
+            try await eventually("a choice") { new.canStart }
+            new.choose(harness: "opencode")
+            #expect(new.harness == "opencode" && new.model == nil && new.isModelMissing)
+        }
+        await sheet.close()
+    }
+
+    /// Its reason stands there, as after a tap on one that is grey, and the app takes no other one.
+    @Test func opencodeGoesOffWhilePicked() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.opencode()])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        new.choose(harness: "opencode")
+        await studio.set(backends: [Entry.claude(), Entry.opencodeIsOff])
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(new.explained.map(\.id) == ["opencode"] && new.harness == "opencode" && new.model == nil && !new.isModelMissing && new.modelLine == nil && !new.canStart)
+        // It is being put right, perhaps, so that is read again.
+        await studio.set(backends: [Entry.claude(), Entry.opencode()])
+        sheet.pauses.end(5)
+        try await sheet.rests(15)
+        #expect(new.explained.isEmpty && new.harness == "opencode" && new.model == nil && new.isModelMissing)
+        await sheet.close()
+    }
+
+    /// The page with all of them has no row then, and mostly nobody has taken one yet.
+    @Test(arguments: [
+        ([Entry.claude(), Entry.opencodeIsOff], "opencode has no provider. On the computer run: monad harness login opencode"),
+        // Its state is not known after a start of monadd, and then it still has the models of before.
+        ([Entry.claude(), Entry.opencode("unknown", hint: "monad looks at opencode.\u{200B}")], #"monad looks at opencode.\u{200B}"#),
+        ([Entry.claude(), Entry.opencode("unreachable", nil)], "Not available on Studio."),
+    ] as [([JSONValue], String)]) func thePageOfOneThatWentOffSaysWhy(backends: [JSONValue], why: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.opencode()])
+        let sheet = try await Sheet(studio), new = sheet.new
+        new.choose(harness: "opencode")
+        new.trail = [.models]
+        new.modelSearch = "sol"
+        #expect(new.groupsOnPage.flatMap(\.items).count == 1 && new.pickedNotice == nil)
+        await studio.set(backends: backends)
+        await sheet.app.machines[0].refresh()
+        #expect(new.groupsOnPage.isEmpty && new.noHit == nil && new.hitsNotice == nil && new.modelNotice == nil && new.pickedNotice == why)
+        await studio.set(backends: [Entry.claude(), Entry.opencode()])
+        await sheet.app.machines[0].refresh()
+        #expect(new.pickedNotice == nil && new.groupsOnPage.flatMap(\.items).count == 1)
+        // Of a chosen model that notice speaks which has always done it.
+        new.take(try model(new, Self.gpt))
+        await studio.set(backends: backends)
+        await sheet.app.machines[0].refresh()
+        #expect(new.pickedNotice == nil && new.modelNotice != nil)
+        await sheet.close()
+    }
+
+    /// The person taps a grey one to read why it is, and then the picked one goes off too. Nobody else would say why its models are gone.
+    @Test func theOneThatWentOffIsExplainedBesideTheOneThatWasTapped() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.codexIsOff, Entry.opencode()])
+        let sheet = try await Sheet(studio), new = sheet.new
+        new.choose(harness: "opencode")
+        new.choose(harness: "codex")
+        #expect(new.explained.map(\.id) == ["codex"] && new.harness == "opencode" && new.isModelMissing && new.pickedNotice == nil)
+        await studio.set(backends: [Entry.claude(), Entry.codexIsOff, Entry.opencodeIsOff])
+        await sheet.app.machines[0].refresh()
+        #expect(new.harness == "opencode" && !new.isModelMissing && new.modelLine == nil && !new.canStart)
+        #expect(new.explained.flatMap(new.reasons) == [Entry.codexIsOff, Entry.opencodeIsOff].map { $0["hint"]?.string } && new.pickedNotice == Entry.opencodeIsOff["hint"]?.string)
+        // Whichever was tapped last.
+        for (tap, said) in [("opencode", ["opencode"]), ("codex", ["codex", "opencode"])] {
+            new.choose(harness: tap)
+            #expect(new.explained.map(\.id) == said && new.harness == "opencode" && !new.isModelMissing)
+        }
+        await studio.set(backends: [Entry.claude(), Entry.codexIsOff, Entry.opencode()])
+        await sheet.app.machines[0].refresh()
+        #expect(new.explained.map(\.id) == ["codex"] && new.isModelMissing && new.modelLine == "No model is chosen yet.")
+        await sheet.close()
+    }
+
+    /// The chosen one stands on the sheet under what is said of it, and above it nobody else is named.
+    @Test func theSheetSaysItAboveTheModel() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let many = (1...8).map { Entry.model("anthropic/claude-\($0)", "Claude \($0)", description: .string(Entry.byUse)) }
+        await studio.set(backends: [Entry.claude(), Entry.opencode("ready", many + [Entry.gpt()])])
+        let sheet = try await Sheet(studio), new = sheet.new
+        new.choose(harness: "opencode")
+        #expect(new.allModels == "All 9 models" && new.groupsOnSheet.isEmpty && new.modelGroups.map(\.title) == [Entry.byUse, Entry.plan])
+        new.model = try model(new, Self.gpt)
+        #expect(new.groupsOnSheet.map(\.title) == [Entry.plan] && new.groupsOnSheet[0].items.map(\.name) == ["GPT-6.2 Sol (ChatGPT)"])
+        await sheet.close()
+    }
+
+    /// An agent named no model, and now it names some that say who gets the chat. Which one it runs by itself, nobody knows.
+    @Test func itsOwnModelStandsUnderNobodysSentence() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.opencode("ready", nil, id: "newcomer")])
+        let sheet = try await Sheet(studio), new = sheet.new
+        new.choose(harness: "newcomer")
+        #expect(new.model?.choice == nil && new.canStart)
+        await studio.set(backends: [Entry.claude(), Entry.opencode(id: "newcomer")])
+        await new.lookAgain()
+        #expect(new.modelGroups.map(\.title) == [nil, Entry.byUse, Entry.plan] && new.modelGroups.map { $0.items.count } == [1, 1, 1])
+        #expect(new.modelGroups[0].items[0].id == new.model?.id && new.modelGroups[0].items[0].noteInRow == "Its own model." && new.modelLine == nil)
+        #expect(Set(new.modelGroups.map(\.id)).count == 3)
+        await sheet.close()
+    }
+
+    // MARK: What the computer says of a list
+
+    private static let planCanLack = "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins."
+    private static let hasMore = "OpenRouter has more models than this list, and you start a session with any of those on the computer: monad harness models opencode"
+    private static func copilot(_ names: String...) -> [JSONValue] {
+        names.map { Entry.model("github-copilot/\($0)", $0, description: "GitHub gets this whole chat and passes it on to whoever runs the model. It counts toward your Copilot plan.") }
+    }
+
+    /// It says something of the models that can be chosen, so it stands with them: on their page, or on the sheet where there is none. What is off has a
+    /// place of its own.
+    @Test func theHintOfAReadyOneIsShownAsItIs() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let few = [Entry.opus, Entry.gpt()], many = few + Self.copilot("a", "b", "c", "d", "e", "f", "g")
+        await studio.set(backends: [Entry.claude(), Entry.opencode("ready", few, hint: .string("\(Self.planCanLack) \(Self.hasMore)")), Entry.noModel])
+        let sheet = try await Sheet(studio), new = sheet.new
+        #expect(new.hints.isEmpty && new.hintsOnSheet.isEmpty)
+        new.choose(harness: "opencode")
+        // Nothing is put to the command at its end.
+        #expect(new.hints == ["\(Self.planCanLack) \(Self.hasMore)"] && new.hintsOnSheet == new.hints && new.explained.isEmpty)
+        await studio.set(backends: [Entry.claude(), Entry.opencode("ready", many, hint: .string("\(Self.hasMore)\u{200B}")), Entry.noModel])
+        await new.lookAgain()
+        #expect(new.allModels != nil && new.hints == ["\(Self.hasMore)\\u{200B}"] && new.hintsOnSheet.isEmpty)
+        await studio.set(backends: [Entry.claude(), Entry.opencode("ready", many), Entry.noModel])
+        await new.lookAgain()
+        #expect(new.hints.isEmpty)
+        new.choose(harness: "monad")
+        #expect(new.explained.map(\.id) == ["monad"] && new.hints.isEmpty)
+        // A server says it of each of its models.
+        let loads: JSONValue = "pc still loads its model. Open the list again in a moment."
+        await studio.set(backends: ["a", "b"].map { Entry.loop($0, "unknown", hint: loads) } + [Entry.loop("c", "unreachable", hint: "Start it there.")])
+        await new.lookAgain()
+        #expect(new.shown.harnesses.map(\.hints) == [["pc still loads its model. Open the list again in a moment."]])
+        await sheet.close()
+    }
+
+    /// GitHub says what the plan has only as a chat begins. From then on both the next sheet and that chat have the list without the others.
+    @Test func afterTheFirstCopilotChatTheListIsAnother() async throws {
+        let studio = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "x")] }
+        func offered(_ names: String..., hint: String? = nil) -> [JSONValue] {
+            [Entry.claude(), Entry.opencode("ready", [Entry.gpt()] + names.flatMap { Self.copilot($0) }, hint: hint.map(JSONValue.string))]
+        }
+        await studio.set(backends: offered("haiku", "opus", hint: Self.planCanLack))
+        let app = try await app(with: studio)
+        let machine = app.machines[0]
+        func sheet() async -> NewSessionModel {
+            let new = NewSessionModel(app)
+            new.text = "Try this"
+            await new.load()
+            _ = await machine.readOffer()
+            new.choose(harness: "opencode")
+            return new
+        }
+        func names(_ groups: [ModelGroup]) -> [String] { groups.flatMap(\.items).map(\.name) }
+        let first = await sheet()
+        #expect(names(first.modelGroups) == ["GPT-6.2 Sol (ChatGPT)", "haiku", "opus"] && first.hints == [Self.planCanLack])
+        first.model = first.models.first { $0.name == "haiku" }
+        if let line = first.modelLine {
+            var whole = Reading()
+            whole.saw(from: 0, to: 100, of: 100)
+            first.saw(whole, ofLine: line)
+        }
+        let session = try #require(await first.start()).summary.id
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("the first list") { names(talk.modelGroups).contains("opus") }
+        try await eventually("the question") { await !studio.open().isEmpty }
+        await studio.set(backends: offered("haiku"))
+        await studio.set(models: Self.copilot("haiku"), of: session)
+        await studio.answerAtTheComputer(try #require(await studio.open().first).key, yes: true)
+        try await eventually("what the plan has") { names(talk.modelGroups) == ["haiku"] }
+        let next = await sheet()
+        #expect(names(next.modelGroups) == ["GPT-6.2 Sol (ChatGPT)", "haiku"] && next.hints.isEmpty)
+        await app.end()
+    }
+
+    /// The list would change while somebody looks for a model in it.
+    @Test func twoAnswersAreEnough() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.opencode()])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        new.choose(harness: "opencode")
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        let looks = await studio.looks
+        sheet.pauses.end(5)
+        try await sheet.rests(15)
+        sheet.pauses.end(15)
+        try await sheet.rests(30)
+        #expect(await studio.looks == looks)
+        #expect(new.isModelMissing)
         await sheet.close()
     }
 
@@ -1187,15 +1634,15 @@ extension FakeMachine {
         new.choose(harness: "codex")
         #expect(new.model?.name == "Other" && new.harness == "codex")
         new.choose(harness: "gone")
-        #expect(new.model?.name == "Other" && new.harness == "codex" && new.explained == nil)
+        #expect(new.model?.name == "Other" && new.harness == "codex" && new.explained.isEmpty)
         // A model says to which harness it belongs.
         new.model = new.models[0]
         #expect(new.harness == "claude-code")
         // Whoever chooses one that works has read why another one does not.
         new.choose(harness: "monad")
-        #expect(new.explained == "monad")
+        #expect(new.explained.map(\.id) == ["monad"])
         new.choose(harness: "codex")
-        #expect(new.explained == nil)
+        #expect(new.explained.isEmpty)
         await sheet.close()
     }
 
@@ -1244,11 +1691,44 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// It is there when the page is drawn anew, as after folding the phone, until it has found something or belongs to another list.
+    @Test func theSearchGoesWithTheModelAndTheHarness() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        for machine in [studio, tower] { await machine.set(backends: [Entry.claude(), Entry.opencode(), Entry.noModel]) }
+        let sheet = try await Sheet(studio, tower), new = sheet.new
+        new.choose(harness: "opencode")
+        func look() {
+            new.trail = [.models]
+            new.modelSearch = "sol"
+        }
+        look()
+        await new.lookAgain()
+        // Back on the sheet, and on the page once more.
+        new.trail = []
+        new.choose(harness: "opencode")
+        // That one is off, so nothing else is chosen.
+        new.choose(harness: "monad")
+        #expect(new.modelSearch == "sol" && new.harness == "opencode")
+        new.take(try model(new, Self.gpt))
+        #expect(new.modelSearch.isEmpty && new.model?.choice?.id == Self.gpt)
+        look()
+        // The one that is marked already.
+        new.take(try model(new, Self.gpt))
+        #expect(new.modelSearch.isEmpty)
+        look()
+        new.choose(harness: "claude-code")
+        #expect(new.modelSearch.isEmpty)
+        look()
+        new.machine = sheet.app.machine(tower.id)
+        #expect(new.modelSearch.isEmpty)
+        await sheet.close()
+    }
+
     /// All of it is chosen anew, no hint stays open, and the new one is read from the beginning.
     @Test func anotherComputer() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
         await studio.set(backends: [Entry.claude(), Entry.noModel])
-        await tower.set(backends: [Entry.claude("not_signed_in", nil), Self.codex, Entry.noModel])
+        await tower.set(backends: [Entry.claude("not_signed_in", nil), Self.codex, Entry.loop("qwen")])
         let sheet = try await Sheet(studio, tower)
         let new = sheet.new
         try await sheet.rests(2)
@@ -1258,10 +1738,10 @@ extension FakeMachine {
         new.touched()
         let (before, others) = (await tower.looks, await studio.looks)
         new.machine = sheet.app.machine(tower.id)
-        #expect(new.model == nil && new.harness == nil && new.effort == nil && new.explained == nil && !new.canStart)
-        #expect(new.shown.harnesses.map(\.state) == [.off, .ready, .off])
+        #expect(new.model == nil && new.harness == nil && new.effort == nil && new.explained.isEmpty && !new.canStart)
+        #expect(new.shown.harnesses.map(\.state) == [.off, .ready, .ready])
         try await eventually("a choice") { new.canStart }
-        #expect(new.model?.backend == "codex-acp" && new.harness == "codex" && new.effort == nil)
+        #expect(new.model?.name == "qwen" && new.harness == "monad" && new.effort == nil)
         try await sheet.rests(2)
         #expect(await tower.looks == before + 1)
         #expect(await studio.looks == others)

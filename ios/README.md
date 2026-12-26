@@ -100,11 +100,12 @@ changes, usage and plan limits are still pending.
 
 ## The model of a session
 
-**Harness** is the program that runs the session, such as Claude Code or monad's own loop. The sheet of a new
-session names them where the computer has more than one, or one on which nothing can be started. That one is
-grey, and a tap on it says why in the computer's words. The first that is not grey is chosen, with its first
-model that is not paid by use, else its first, and the effort **Default**, which is the vendor's own. What you
-chose stays. When the computer does not offer it any more, the sheet says so, and you choose another one before
+**Harness** is the program that runs the session, such as Claude Code, Codex or monad's own loop. The sheet of a
+new session names them where the computer has more than one, or one on which nothing can be started. That one is
+grey, and a tap on it says why in the computer's words. The first of the computer is chosen, or monad's own loop
+where that is grey, with its first model that is not paid by use, else its first, and the effort **Default**,
+which is the vendor's own. Any other agent you choose yourself: it can be another company, on another bill. What
+you chose stays. When the computer does not offer it any more, the sheet says so, and you choose another one before
 you can start. An effort that another model does not have is **Default** again, and the app says so where that
 model has efforts at all. An older
 `monadd` names no harness, and all of its models are in one list.
@@ -123,7 +124,9 @@ words for why. A tap on that chooses nothing and looks again.
 
 When a harness has more than eight models, the sheet of a new session shows the chosen one and, as an example,
 **All 30 models**. That opens the whole list on a page of its own, and a tap on a model there goes back to the
-sheet with it.
+sheet with it. **Search models** above the list leaves those that have each of your words in the name or the id,
+in any order: `opus copilot` finds Claude Opus 5.6 (GitHub Copilot). It does not look at the titles, and it chooses
+nothing by itself. What you typed stays until you take a model, or go to another harness or computer.
 
 **Who gets the chat** is said before a start, in the computer's words. For a server on the computer itself they
 stand under the chosen model. When the provider is paid by use or runs elsewhere, and on a `monadd` without
@@ -131,9 +134,18 @@ stand under the chosen model. When the provider is paid by use or runs elsewhere
 is there, once all of them were on screen. **Not now** goes back to the sheet, where nothing has changed. Before
 it asks for your finger, the phone reads the words once more. When they are others by then, nothing is signed,
 and the page shows the new ones. What went wrong stands on the sheet once the page is gone, or on the page when
-you can try again there. Claude Code and a `monadd` without `providers-v1` name nobody. There is no page then,
-and the sheet says only that the computer chooses the endpoint and that a remote provider can get the messages.
+you can try again there. For Claude Code, for Codex and on a `monadd` without `providers-v1` nobody is named.
+There is no page then, and the sheet says only that the computer chooses the endpoint and that a remote provider can get the messages.
 The name of a model alone, also one with `native:`, says nothing about where it runs.
+
+On an agent such as opencode the model decides **who gets the chat**, so the app marks none by itself. After a
+tap on that agent the sheet asks you to choose one, and until then nothing can start. The models stand under who
+gets the chat and how that is paid, in the computer's words. What the computer says of the whole list, such as
+that it leaves some models out, stands with it. The sentence of your model stands once more right above the place
+and **Start**, and the question for your finger has its name. Where there is no room for all of it, or where the
+computer says something else since your tap, the button is **Next** and opens the page with it. Here too the phone
+reads the sentence once more before it asks for your finger. When you come back to that agent, your model is
+marked again, as long as the computer still says the same of it.
 
 **In a conversation** the model stands below the message field, with the effort if it is not **Default**. It is
 what the next message runs on. Tap it to choose another one. The harness is the title of that sheet and stays as
@@ -149,7 +161,7 @@ agreement first, the same page as before a start says who gets the whole chat. *
 when all of it was on screen, and asks for a face or a finger. **Not now** leaves everything as it was. The page
 cannot be pulled away, and it is there again after you folded the phone. The conversation keeps the sentence that
 was agreed to. Where the model is paid by use, **, paid** stands behind its name below the message field. A chat
-on Claude Code has only the models of that.
+on any other agent has only the models of that, and the sheet says so where another one can be chosen.
 
 On an older computer and while the computer is away, the model is only text. Each change is a row in the
 conversation with who made it, also when that was on another device. The harness and the provider are also in the
@@ -167,7 +179,7 @@ read or change there. A tap on that line goes to the folders.
   whose whole path stands on the page, and only once all of it was on screen. **Read on** shows the rest of a long one.
   The search looks at the names on the page and not into the folders.
 - In a folder that is not registered every command, change and web page asks first, and the agent works on your
-  files and not on a copy. **More** says what else is so there. When it is no repository, the agent can read all of
+  files and not on a copy. **More** says what else is so there. When it is no repository, some agents read all of
   it without asking, so each message to such a session [is signed](#waiting-messages).
 
 **Start here first** chooses the marked place in each new session with this computer, also a chat. Only this phone
@@ -188,7 +200,7 @@ On a computer advertising `queue-signatures-v1`, **No signature recorded** means
 has none on file for this send. This includes older entries without a record. Where messages are
 signed, such a message cannot start when it reaches the front. Later messages wait behind it.
 Messages are signed in fix mode, in a session in which nothing asks a person, and where a session was
-started from a phone in a folder that is neither registered nor a repository, because the agent reads
+started from a phone in a folder that is neither registered nor a repository, because some agents read
 all that is in it without asking. The computer says of each session whether it is one.
 **Signature recorded** applies only to that send and grants no other permission. With only
 `prompt-v1`, the phone reads the older queue and shows **Signature status unavailable**.
@@ -257,6 +269,35 @@ In the Debug simulator, launch with `-demo YES -waitingDemo YES` and open **Wait
 demo enters the background. With `-demo YES -refuses YES` the model of **Names for a sourdough starter** is not
 accepted any more, so a message there comes back and waits for another choice.
 
+## What a command printed
+
+Tap a step to open it. What a command printed stands there to the letter and line by line, with what is hidden
+in it written out: no line of it is a heading, a list or a link. Each step of a progress bar is a line of its
+own, so nothing is hidden by what came later. Only the last lines are on screen, also when the command has
+ended, so nothing below moves when more comes. **Show the lines above** brings the others, and the copy button
+takes all that the phone has. A step that you opened stays open until you leave the conversation.
+
+Where the command, its changes or what it printed is higher than about half of a folded screen, it scrolls in a box
+of its own, so a step with thousands of lines does not grow by many screens. What was printed begins there at its
+end, all else at its top. Once you scrolled up or down in such a box, more of the output or of the answer below does
+not move what you read. Only the first lines of a command of Codex can still push it down when the command ends.
+
+A conversation goes along with what comes while you are at its end. When you scroll up, also by a few lines, it
+stays there until you come back to the end or tap **To the newest**.
+
+Claude Code sends all of it at the end, as one block of code. That is shown whole, without **Show the lines
+above**, and with the steps of a progress bar on one line: the carriage return between them is written out, as
+`\u{D}`. A command that never got a yes printed nothing. What stands there then is what the agent or the
+computer says of it.
+
+Where an agent sends the lines while the command runs, as Codex does, they are there at once. Below them the app
+says when they may not be all. That is so while the command runs, also when the rest comes only with its end, and
+for good when no end told the phone what was printed, as when you stop the turn. Codex says only at the end what
+came first. Of a very long output the middle is left out.
+
+In the Debug simulator, launch with `-demo YES -prints YES` and open **Count the tiles** for a command that
+prints for about 20 seconds.
+
 ## Reading a permission card
 
 Read the whole action and its place. **Read on** shows what is further down, and **Allow once** comes when
@@ -266,9 +307,12 @@ In a session that a phone may only read, it has no buttons.
 **Whose words.** Only what runs a command is asked as **Run this command?** Other calls show their arguments
 in that place, and the card says what the agent calls them, like reading. It also says so of a delete or a
 move that comes with a change. A bar stands beside the title and the reason, because the agent can have
-written them: whatever looks like a line of the app there is not one. The computer adds to the title what
+written them: whatever looks like a line of the app there is not one. The reason can also be the computer's,
+as with Codex: there it says that a yes counts outside the sandbox too. The computer adds to the title what
 stands nowhere else, like where a link leads, so it is as exact as a path. Several lines or paths have
-numbers, and a row without one goes on from above.
+numbers, and a row without one goes on from above. **Allow once** and **Deny** are called so whatever the agent
+calls them. Where its own name says more, like "No, and tell Codex what to do differently", the card has that
+too. The name of the no is right above the buttons, because a no needs nothing read.
 
 **Signs.** Only the reason is prose, with its hidden characters written out and signs like the closing quote
 made plain. In all the rest of what a yes is about every blank is a small dot and every tab an arrow: `~/
@@ -375,17 +419,20 @@ at **No project**: the demo has none for mixed sessions. It offers
 `synthetic-local` and `synthetic-hosted` without pairing, account access or provider calls.
 The instruction `Wait for synthetic cancellation.` keeps a demo
 turn open until you stop it. **Studio** also names an area with made up folders, for **Other folder** in
-a new session. With `-pairs YES` as well, **Add a computer** has the terminal of a computer that is not
-paired below it, to go through a pairing. `-gallery export` renders the screen gallery,
-and with `-only 2` those pictures whose names begin with "2".
+a new session, and it can run Claude Code, Codex and monad's own loop. With `-pairs YES` as well, **Add a computer**
+has the terminal of a computer that is not paired below it, to go through a pairing. `-gallery export` renders the
+screen gallery, and with `-only 2` those pictures whose names begin with "2".
+`-gallery 90-opencode-picked` opens a new session on a computer whose opencode has 184 models.
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
 the phone signs, seals and checks the same bytes as monadd, one of `packages/protocol/src/machine-examples.json`,
 whole answers about what a computer can run sessions on, one of `packages/protocol/src/folder-examples.json`, the
 same for the folders in which one can start, one of `packages/protocol/src/modes-examples.json`, the same for
-sessions in which not everything asks, two conversations as claude-agent-acp 0.117.1 sent them, and the
-permission cards that monadd makes for each tool, with neutral names and paths.
+sessions in which not everything asks, one of `packages/protocol/src/codex-examples.json`, starts, refusals,
+questions and the log of a command with Codex, one of `packages/protocol/src/opencode-examples.json`, the same with
+opencode, two conversations as claude-agent-acp 0.117.1 sent them, and the permission cards that monadd makes for
+each tool, with neutral names and paths.
 
 ## Security and design rules
 

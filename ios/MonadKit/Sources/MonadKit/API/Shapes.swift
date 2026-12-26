@@ -54,7 +54,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var state: State
         /// Nil from a computer without harness-v1, like the two below.
         public var harness: Harness?
-        /// Why it is not ready and what to do, in the computer's words. They are plain text for `Exact.shown`, with nothing to tap.
+        /// Why it is not ready and what to do, in the computer's words, or what else is to be known of the models of a ready one. They are plain text for
+        /// `Exact.shown`, with nothing to tap.
         public var hint: String?
         /// Of the harness. Nil where the computer does not know which one it would start.
         public var version: String?
@@ -75,6 +76,12 @@ public struct MachineInfo: Codable, Hashable, Sendable {
             let needsModel = provider != nil || ["native", "opencode-acp"].contains(kind)
             let canRun = state == .ready || state == .unknown && (hint == nil || kind == "native")
             return canRun && (models?.isEmpty == false || !needsModel)
+        }
+
+        /// Whether a model says who gets the chat, so that nobody but the person chooses one: then an id begins with who has the model. Of monad's own
+        /// loop the entry says it. `models` are those of the entry, or those that a chat on it can have.
+        public static func modelDecides(_ id: String, _ models: [ModelChoice]) -> Bool {
+            id.prefix { $0 != ":" } != "native" && models.contains { $0.id.contains("/") }
         }
     }
 
@@ -575,6 +582,11 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     /// What the agent calls that yes, where it is more than the button says.
     public var otherNameOfYes: String? {
         allowOnce.flatMap { ["yes", "allow", "allow once"].contains($0.name.lowercased()) ? nil : $0.name }
+    }
+
+    /// What the agent calls the no of the button, where it is more than that says.
+    public var otherNameOfNo: String? {
+        reject.flatMap { ["no", "deny", "deny once", "reject", "reject once"].contains($0.name.lowercased()) ? nil : $0.name }
     }
 
     public var reject: Choice? {

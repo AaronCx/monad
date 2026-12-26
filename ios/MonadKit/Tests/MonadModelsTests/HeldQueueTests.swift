@@ -261,14 +261,14 @@ import Testing
         await screen.send("first")
         try await eventually("the question") { await !screen.host.open().isEmpty }
         await screen.line.after("POST prompt") { await answer.wait() }
-        async let sent: Void = screen.send("go")
+        let sent = Task { await screen.send("go") }
         try await eventually("there, and the answer is on its way") { await answer.isWaitedFor }
         await screen.host.hold(queueOf: screen.session, for: .asking)
         try await eventually("the row") { screen.talk.items.last.map { screen.talk.canTakeBack($0.id) } == true }
         let row = try #require(screen.talk.items.last).id
         #expect(screen.waiting == ["go: sending"] && !screen.talk.offersTakeBack(row))
         await answer.open()
-        await sent
+        await sent.value
         #expect(screen.waiting == ["go: queued"] && !screen.talk.offersTakeBack(row))
         await screen.app.end()
     }
@@ -349,7 +349,10 @@ import Testing
         }
         let back = Task { await screen.talk.takeBack(row: row) }
         if second == .lost { await back.value } else { try await eventually("it is on its way") { await gate.isWaitedFor } }
-        #expect(screen.talk.draft == "go" && screen.waiting == ["go: queued"])
+        // The computer has done it when only its answer is late, and the news of that are here first.
+        let there = second == .lateAnswer ? "go: failed(\"This message does not wait on Studio any more.\")" : "go: queued"
+        try await eventually("what is known of it") { screen.waiting == [there] }
+        #expect(screen.talk.draft == "go")
         let sent = Task { await screen.talk.send() }
         // It waits for what became of the second try.
         if second != .lost { try await eventually("it is to be sent") { screen.talk.draft.isEmpty && screen.waiting == ["go: sending"] } }

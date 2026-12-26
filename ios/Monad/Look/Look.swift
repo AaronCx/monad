@@ -361,6 +361,34 @@ struct Fade: View {
     }
 }
 
+extension EnvironmentValues {
+    /// This scrolls, and is pale below the upper edge.
+    @Entry var fadesAbove = false
+    /// What this stands in keeps its end in sight when more comes. It does not hear by itself that somebody reads in a box that scrolls in itself, so
+    /// that box says it here, and takes it back when it goes.
+    @Entry var boxBeingRead: Binding<UUID?>?
+}
+
+/// Scrolls in itself, and is pale where it goes on. One that begins at its end stays there when more comes, until somebody reads further up.
+private struct ScrollBox<Content: View>: View {
+    var isEndFirst: Bool
+    var ground: Color
+    var content: Content
+    @State private var name = UUID()
+    @Environment(\.boxBeingRead) private var boxBeingRead
+
+    var body: some View {
+        ScrollView { content.padding(isEndFirst ? .top : .bottom, Look.fade).environment(\.fadesAbove, isEndFirst) }
+            .defaultScrollAnchor(isEndFirst ? .bottom : nil).scrollIndicatorsFlash(onAppear: true)
+            .onScrollPhaseChange { _, phase in
+                // A quick finger is gone before the first of the two is told.
+                if phase == .interacting || phase == .decelerating, boxBeingRead?.wrappedValue != name { boxBeingRead?.wrappedValue = name }
+            }
+            .onDisappear { if boxBeingRead?.wrappedValue == name { boxBeingRead?.wrappedValue = nil } }
+            .overlay(alignment: isEndFirst ? .top : .bottom) { Fade(color: ground).scaleEffect(y: isEndFirst ? -1 : 1) }
+    }
+}
+
 extension View {
     /// Scrolls where it is higher than this, as some sentences are with very large letters. `isEndFirst`: it begins at its end, for the most important
     /// words are there. `ground`: what it stands on.
@@ -368,9 +396,7 @@ extension View {
         Capped(height: height) {
             ViewThatFits(in: .vertical) {
                 self
-                ScrollView { self.padding(isEndFirst ? .top : .bottom, Look.fade) }
-                    .defaultScrollAnchor(isEndFirst ? .bottom : nil).scrollIndicatorsFlash(onAppear: true)
-                    .overlay(alignment: isEndFirst ? .top : .bottom) { Fade(color: ground).scaleEffect(y: isEndFirst ? -1 : 1) }
+                ScrollBox(isEndFirst: isEndFirst, ground: ground, content: self)
             }
         }
     }

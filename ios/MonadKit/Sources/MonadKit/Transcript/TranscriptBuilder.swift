@@ -310,14 +310,16 @@ public struct TranscriptBuilder: Sendable {
     }
 
     /// Whether a call that is said to begin now can be the one of this row: begun in this turn, or known from a question that
-    /// came before it, as some vendors have it.
+    /// came before it, as some vendors have it. Once that one has ended it is another one, and no yes to the first counts for it.
     private func beginsWithin(_ position: Int64) -> Bool {
-        guard position >= prompt ?? 0, let call = live[position]?.call else { return false }
+        guard position >= prompt ?? 0, let call = live[position]?.call, ![.completed, .failed].contains(call.status) else { return false }
         return !call.isContinued || call.permissions.first?.seq == position
     }
 
     private mutating func ask(_ event: LogEvent, _ find: (String) -> TranscriptRow?) {
         var patch = ToolPatch(event.payload["toolCall"] ?? .null)
+        // The card says why somebody is asked, and the computer can have written it. As the purpose of the call it would stand there for good.
+        patch.purpose = nil
         // A question about nothing that has a name is one all the same.
         let hasNoCall = patch.id.isEmpty
         if hasNoCall { patch.id = "question-\(event.seq)" }
