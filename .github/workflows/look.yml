@@ -25,6 +25,7 @@ jobs:
           - { part: conversations, ui: "-only-testing:MonadUITests/DemoTests" }
           - { part: starts and models, ui: "-only-testing:MonadUITests/StartTests -only-testing:MonadUITests/FolderTests -only-testing:MonadUITests/ModelListTests -only-testing:MonadUITests/SwitchTests -only-testing:MonadUITests/AgreementTests -only-testing:MonadUITests/ScrollTests" }
           - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests -skip-testing:MonadUITests/StartTests -skip-testing:MonadUITests/FolderTests -skip-testing:MonadUITests/ModelListTests -skip-testing:MonadUITests/SwitchTests -skip-testing:MonadUITests/AgreementTests -skip-testing:MonadUITests/ScrollTests -skip-testing:MonadUITests/RealComputerTests" }
+          - { part: a pull twelve times, ui: "-test-iterations 12 -only-testing:MonadUITests/SwitchTests/testAPullShowsWhatWasFoundMeanwhile" }
           - { part: pictures }
     name: ${{ matrix.part }}
     runs-on: xcode-27
