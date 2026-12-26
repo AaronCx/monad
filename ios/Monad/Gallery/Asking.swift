@@ -114,7 +114,12 @@ enum AskingPicture: String, CaseIterable {
             await studio.hold(queueOf: session, for: .asking)
             await studio.write("Then write down what it was.", in: session, by: talk.deviceId)
             try await wait { talk.askingLine?.waiting?.hasPrefix("3 messages") == true }
-            if self == .signed { return Gallery.Stage(view: AnyView(NavigationStack { WaitingMessagesScreen(talk: talk) {} })) }
+            if self == .signed {
+                // In the app the conversation is below it, and only an open one reads its queue.
+                await talk.open()
+                try await wait { talk.link == .live }
+                return Gallery.Stage(view: AnyView(NavigationStack { WaitingMessagesScreen(talk: talk) {} }))
+            }
             talk.draft = "And the third one?"
             return Gallery.Stage(view: AnyView(Gallery.pushed { ChatScreen(talk: talk) }), act: { try await wait { talk.link == .live && talk.whyNotSend?.hasPrefix("Take back") == true } })
         case .note:
