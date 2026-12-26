@@ -73,7 +73,6 @@ enum Gallery {
             Shot("05-long-command") { busy in pushed { ChatScreen(talk: busy.demo.talk("clean")) } },
             Shot("06-cut-card") { busy in pushed { ChatScreen(talk: busy.demo.talk("notes")) } },
             Shot("07-new-session", size: tall(1560)) { busy in NavigationStack { NewSessionScreen(new: busy.idea) { _ in } } },
-            Shot("08-usage", size: tall(1400)) { busy in NavigationStack { UsageScreen(usage: UsageModel(busy.app)) } },
             Shot("09-no-computer", stage: {
                 let demo = Demo()
                 await demo.app.becomeActive()
@@ -139,7 +138,7 @@ enum Gallery {
             },
         ]
         let steps = PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) } + FolderPicture.allCases.flatMap { pictures(of: $0) }
-        let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots) + PrintStep.allCases.flatMap(\.shots)
+        let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots) + PrintStep.allCases.flatMap(\.shots) + UsagePicture.allCases.flatMap(\.shots)
         let agents = OpencodePicture.allCases.flatMap(\.shots) + OpencodeChat.allCases.flatMap(\.shots) + CardStep.allCases.flatMap(\.shots) + AskingPicture.allCases.flatMap(\.shots)
             + ChoosingPicture.allCases.flatMap(\.shots)
         return (screens + notices + models + messages + steps + pages + agents).sorted { $0.name < $1.name }
