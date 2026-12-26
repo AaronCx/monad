@@ -144,11 +144,17 @@ import Testing
             // It was used beside another model, in a turn that counts there.
             (Sum(input: 500), "500"),
             (Sum(input: 500, turns: 1, unknownTurns: 1), "At least 500"),
+            // The nearest number can be more than anybody knows of.
+            (Sum(input: 1_996_000, turns: 1), "2M"), (Sum(input: 1_996_000, turns: 2, unknownTurns: 1), "At least 1.99M"),
+            (Sum(input: 999_600, turns: 1, partialTurns: 1), "At least 999K"),
+            (Sum(input: 1_000_000, output: 235_900, turns: 2, unknownTurns: 1), "At least 1.23M"), (Sum(input: 9_996, turns: 2, unknownTurns: 1), "At least 9.99K"),
         ] { #expect(UsageWords.amount(sum) == words) }
         // The cache is a part of what was read, and is in no sum of its own.
         #expect(Sum(input: 100, output: 10, cached: 90).tokens == 110)
         #expect(UsageWords.inAndOut(Sum(input: 100_000, output: 1_000, cached: 90_000, turns: 1)) == "100K read, of them 90K from the cache. 1K written.")
         #expect(UsageWords.inAndOut(Sum(turns: 1, unknownTurns: 1)) == nil)
+        // The two lines stand below each other, and what was read is never more than all of it.
+        #expect(UsageWords.inAndOut(Sum(input: 1_246_000, turns: 1, partialTurns: 1)) == "1.24M read, of them 0 from the cache. 0 written.")
     }
 
     @Test func whatTheNumbersLack() {
