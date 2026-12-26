@@ -32,6 +32,8 @@ import {
   sha256Hex,
   type StopAskingQuery,
   StopAskingQuerySchema,
+  type UsageQuery,
+  UsageQuerySchema,
   WRITE_BODY_LIMIT_BYTES,
 } from "@aaroncx/protocol";
 import { errorBody } from "./http.ts";
@@ -378,6 +380,15 @@ export const APP_ROUTES: readonly AppRoute[] = [
         return;
       }
       ctx.reply.json(200, page);
+    },
+  },
+  {
+    method: "GET",
+    path: "/app/v1/usage",
+    query: UsageQuerySchema,
+    auth: "device",
+    handle(ctx) {
+      ctx.reply.json(200, ctx.services.sessions.usage(ctx.query as UsageQuery));
     },
   },
   {

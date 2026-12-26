@@ -3,7 +3,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 import { execFile } from "@aaroncx/checks";
-import type { FolderLevel, FolderRef, RecentFolder, SessionRecord } from "@aaroncx/protocol";
+import type { FolderLevel, FolderRef, RecentFolder, SessionId, SessionRecord } from "@aaroncx/protocol";
 import { containmentOf, type PathFlavor } from "./containment.ts";
 import { monadStateDir } from "./paths.ts";
 import type { SessionStore } from "./store.ts";
@@ -422,6 +422,11 @@ export class Projects {
       }
     }
     return recent;
+  }
+
+  /** The folder that a session belongs to, whatever became of both since (WritingTables.folderOf). */
+  folderOf(id: SessionId): { id: string; name: string } | undefined {
+    return this.store.writing.folderOf(id, (path) => realPathOf(path, this.host));
   }
 
   /**

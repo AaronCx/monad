@@ -595,10 +595,12 @@ test("an Ollama that is too old, and one that is gone: the phone is told, and th
     ollama.state.version = "0.11.4";
     expect(await says("two")).toEqual({
       message: "ollama is too old for monad: it is version 0.11.4. Update Ollama there to 0.12.6 or later, or choose another model.",
+      turn: { backend: "native:ollama/qwen3:8b", model: "qwen3:8b" },
     });
     ollama.stop();
     expect(await says("three")).toEqual({
       message: "ollama does not answer. It may be off or asleep. Try again later or choose another model.",
+      turn: { backend: "native:ollama/qwen3:8b", model: "qwen3:8b" },
     });
     expect((await agree(phone, id, MODELS.claude)).status).toBe(200);
     await turn(phone, id, "four", "message four");
@@ -687,7 +689,10 @@ test("an Ollama that comes, gets a model, loses one and goes: the phone sees it 
     expect(await listed(phone)).toEqual([`${OLLAMA} unreachable: The server ollama on the computer does not answer. Start it there.`]);
     await turn(phone, id, "three", "three");
     const events = await eventsOf(phone, id);
-    expect(events.findLast(({ kind }) => kind === "error")?.payload).toEqual({ message: "ollama does not answer. It may be off or asleep. Try again later or choose another model." });
+    expect(events.findLast(({ kind }) => kind === "error")?.payload).toEqual({
+      message: "ollama does not answer. It may be off or asleep. Try again later or choose another model.",
+      turn: { backend: "native:ollama/qwen3:8b", model: "qwen3:8b" },
+    });
     const { text } = await phone.machine();
     expect([shown(text, [ollama.url]), text.includes(String(port)), shown(JSON.stringify(events), [ollama.url])]).toEqual([[], false, []]);
     expect(existsSync(join(home, "providers.json"))).toBe(false);

@@ -578,8 +578,9 @@ test("every stream says what it is and begins with its proof, and every other an
   const session = await startChat(phone, "hello");
   const id = session.split("/").at(-1) as string;
   const streams: string[] = [];
+  const queries: Record<string, string> = { "/app/v1/sessions/:id/events": "?after=0", "/app/v1/usage": "?from=2026-12-01&to=2026-12-31" };
   for (const { path } of APP_ROUTES.filter(({ method }) => method === "GET")) {
-    const target = `${path.replace(":id", id)}${path.endsWith("/events") ? "?after=0" : ""}`;
+    const target = `${path.replace(":id", id)}${queries[path] ?? ""}`;
     const raw = await phone.openRaw(target);
     cleanups.push(() => raw.close());
     await waitFor(() => raw.text().includes(END_OF_HEAD), `an answer to ${target}`);

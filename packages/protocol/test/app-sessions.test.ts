@@ -13,10 +13,13 @@ import {
   SessionsQuerySchema,
   SessionSummarySchema,
   StreamHelloSchema,
+  USAGE_DAYS_MAX,
+  UsageQuerySchema,
+  UsageSchema,
 } from "../src/index.ts";
 
 /**
- * The bodies of milestone 3a's routes against the phone's own types: ios/MonadKit/Sources/MonadKit/API/Shapes.swift
+ * The bodies of milestone 3a's routes, and of milestone 5's for the tokens, against the phone's own types: ios/MonadKit/Sources/MonadKit/API/Shapes.swift
  * and Model/LogEvent.swift (branch app/kit). Swift's JSONDecoder needs every field that is not optional there,
  * not null, and ignores what it does not know; a name that differs is a field the phone never sees.
  */
@@ -55,6 +58,9 @@ const SWIFT: Record<string, SwiftFields> = {
   EventPage: { events: true, isFirst: true, startsInTurn: false },
   LogEvent: { seq: true, firstSeq: false, ts: true, kind: true, payload: "null" },
   SearchHit: { sessionId: true, title: false, kind: true, firstSeq: true, lastSeq: true, ts: true, snippet: true },
+  Usage: { timeZone: true, entries: true, projects: true, sessions: true },
+  "Usage.Entry": { day: true, backend: true, model: false, projectId: false, sessionId: true, tokens: true },
+  TokenCount: { input: true, output: true, cached: true, turns: true, unknownTurns: true, estimatedCost: false },
   /** MachineEvent's: hello, session-gone. */
   Hello: { machineId: true },
   Gone: { id: true },
@@ -66,6 +72,8 @@ const EXTRA: Record<string, string[]> = {
   Hello: ["deviceId"],
   // Until its build that shows them (modes-v1).
   SessionSummary: ["permissionsBy", "permissionsUntil", "folder", "picked"],
+  // Until its build that shows them (usage-v1).
+  TokenCount: ["partialTurns"],
 };
 
 /** Whether a JSON value decodes as the Swift type: every field it needs, no name it does not know. */
@@ -214,6 +222,41 @@ describe("the queries, and two bodies", () => {
     expect(AppUpdateSessionRequestSchema.parse({})).toEqual({});
     for (const refused of [{ title: "" }, { title: "   " }, { pinned: "yes" }, { archived: 1 }, { cwd: "/" }, { title: "x".repeat(201) }]) {
       expect({ refused, ok: AppUpdateSessionRequestSchema.safeParse(refused).success }).toEqual({ refused, ok: false });
+    }
+  });
+});
+
+describe("the tokens of the sessions, as the phone reads them", () => {
+  const tokens = { input: 1200, cached: 1000, output: 30, turns: 2, unknownTurns: 0 };
+  const entry = { day: "2026-12-26", backend: "claude-acp", model: "claude-opus-5-6", projectId: "p1", sessionId: SESSION, tokens };
+  const usage = { timeZone: "Europe/Berlin", entries: [entry], projects: { p1: "monad" }, sessions: { [SESSION]: "Why does the build fail?" } };
+  const reads = (value: unknown) => UsageSchema.safeParse(value).success;
+
+  test("an answer with all there can be, and one with the least", () => {
+    const { model: _model, projectId: _projectId, ...plain } = entry;
+    for (const each of [entry, { ...entry, tokens: { ...tokens, partialTurns: 1 } }, plain]) {
+      const answer = { ...usage, entries: [each] };
+      expect(UsageSchema.parse(answer)).toEqual(answer);
+      expectSwiftReads("Usage", answer);
+      expectSwiftReads("Usage.Entry", each);
+      expectSwiftReads("TokenCount", each.tokens);
+    }
+    expect(reads({ timeZone: "UTC", entries: [], projects: {}, sessions: {} })).toBe(true);
+  });
+
+  test("nothing in it is less than none, half a token, or a field too many", () => {
+    const wrongTokens = [{ input: -1 }, { cached: 0.5 }, { output: null }, { turns: undefined }, { partialTurns: 0 }, { cacheWrite: 1 }];
+    const wrong = [...wrongTokens.map((more) => ({ tokens: { ...tokens, ...more } })), { day: "2026-02-30" }, { day: "today" }, { cwd: "/home/someone" }, { model: null }];
+    expect(wrong.filter((more) => reads({ ...usage, entries: [{ ...entry, ...more }] }))).toEqual([]);
+  });
+
+  test("a question is for whole days that exist, in their order, and not too many", () => {
+    const asks = (from: string, to: string) => UsageQuerySchema.safeParse({ from, to }).success;
+    expect(USAGE_DAYS_MAX).toBe(31);
+    expect([asks("2026-12-26", "2026-12-26"), asks("2026-12-01", "2026-12-31"), asks("2026-03-15", "2026-04-14")]).toEqual([true, true, true]);
+    expect([asks("2026-12-01", "2027-01-01"), asks("2026-12-26", "2026-12-25"), asks("2026-02-30", "2026-03-01"), asks("2026-12-26T00:00:00Z", "2026-12-26")]).toEqual([false, false, false, false]);
+    for (const query of [{}, { from: "2026-12-26" }, { from: "2026-12-26", to: "2026-12-26", days: "7" }]) {
+      expect({ query, ok: UsageQuerySchema.safeParse(query).success }).toEqual({ query, ok: false });
     }
   });
 });

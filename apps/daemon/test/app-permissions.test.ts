@@ -1043,7 +1043,7 @@ test("Claude decides by itself where the computer allowed the phone that, in wor
     from: "auto", to: "ask", by: "Later", deviceId: later.deviceId, reason: "person",
     message: "From now on this session asks. What Claude was doing was stopped. Commands that it has started can go on.",
   });
-  expect(store.replayKinds(id, ["turn_ended"]).map(({ payload }) => payload)).toEqual([{ stopReason: "cancelled" }]);
+  expect(store.replayKinds(id, ["turn_ended"]).map(({ payload }) => payload)).toEqual([{ stopReason: "cancelled", turn: { backend: "claude-acp" } }]);
   backend().turns[0]?.();
   await waitFor(() => !manager.inTurn(id), "the end of the answer");
   expect((await askAgain(id)).json).toMatchObject({ permissions: "ask" });
@@ -1059,7 +1059,7 @@ test("Claude decides by itself where the computer allowed the phone that, in wor
   expect((await master("DELETE", "/v1/app/permissions/auto")).json).toEqual({ phones: [expect.objectContaining({ name: "Pocket" })], sessions: 1 });
   await waitFor(() => !manager.inTurn(id), "the end of the answer");
   expect(await summary(id)).toMatchObject({ permissions: "ask" });
-  expect(store.replayKinds(id, ["turn_ended"]).at(-1)?.payload).toEqual({ stopReason: "cancelled" });
+  expect(store.replayKinds(id, ["turn_ended"]).at(-1)?.payload).toEqual({ stopReason: "cancelled", turn: { backend: "claude-acp" } });
   expect(door.devices.mayNow("skip").map(({ name }) => name)).toEqual(["Later"]);
   expect(audit("auto_allowed", "auto_forbidden").map(({ kind, deviceId }) => [kind, deviceId])).toEqual([["auto_allowed", phone.deviceId], ["auto_forbidden", phone.deviceId]]);
 });

@@ -322,7 +322,7 @@ test("a turn that ends because Ollama does not answer leaves what is behind it f
   expect(await queue()).toEqual({ held: false, heldFor: undefined, prompts: ["three"] });
   await waitFor(async () => (await errors()).length === 1, "the end of the look");
   // The message is in the chat and counts as sent, so nothing says that it waits.
-  expect(await errors()).toEqual([{ message: "ollama takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model." }]);
+  expect(await errors()).toEqual([{ message: "ollama takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model.", turn: { backend: "native:ollama/qwen3:8b", model: "qwen3:8b" } }]);
   const waiting = { held: true, heldFor: "message", prompts: ["three"] };
   expect([await queue(), await summary()]).toEqual([waiting, expect.objectContaining({ state: "error", permissions: "skip" })]);
   ollama.state.silent = [];

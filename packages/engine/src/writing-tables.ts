@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
+import { basename } from "node:path";
 import { type Permissions, PermissionsSchema, type SessionId } from "@aaroncx/protocol";
 import { addColumn } from "./columns.ts";
 
@@ -311,6 +312,22 @@ export class WritingTables {
       ...(row.branch === null ? {} : { branch: row.branch }),
       madeAt: row.made_at,
     };
+  }
+
+  /**
+   * The folder that a session belongs to: the registered one that it is in or was copied from, also when that was taken off the list
+   * since, or the one that a phone picked for it. `realPathOf` is asked where the session has a folder that no list has as it is spelled.
+   */
+  folderOf(sessionId: SessionId, realPathOf: (path: string) => string | undefined): { id: string; name: string } | undefined {
+    const listed = (column: "id" | "path", value: string | undefined) =>
+      this.db.query<{ id: string; name: string }, { value: string | null }>(`SELECT id, name FROM projects WHERE ${column} = $value`).get({ value: value ?? null }) ?? undefined;
+    const origin = this.origin(sessionId);
+    if (origin) {
+      const isPick = isPicked(origin.kind) && origin.projectId !== undefined;
+      return listed("id", origin.projectId) ?? (isPick ? { id: origin.projectId as string, name: basename(origin.path) } : undefined);
+    }
+    const row = this.db.query<{ cwd: string }, { sessionId: string }>("SELECT cwd FROM sessions WHERE id = $sessionId").get({ sessionId });
+    return row ? (listed("path", row.cwd) ?? listed("path", realPathOf(row.cwd))) : undefined;
   }
 
   /** The registered folder that monadd copied for a session, also when it was taken off the list since. */
