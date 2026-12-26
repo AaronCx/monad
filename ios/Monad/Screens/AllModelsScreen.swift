@@ -51,6 +51,8 @@ struct AllModelsScreen<Offer: OffersModels>: View {
         .onChange(of: offer.hitsNotice) { announce(offer.hitsNotice) }
         // Always there, as in front of any long list.
         .safeAreaInset(edge: .top, spacing: 0) { SearchField(text: $offer.modelSearch) }
+        // On the folded phone the bar has a corner beside the field, and iOS makes it white under a page that moved.
+        .toolbarBackground(Look.page, for: .navigationBar)
         .titleAtTheLeft()
         .navigationTitle(harness.map(Exact.shown) ?? ModelWords.model).navigationBarTitleDisplayMode(.inline)
     }
