@@ -157,6 +157,10 @@ computer says something else since your tap, the button is **Next** and opens th
 reads the sentence once more before it asks for your finger. When you come back to that agent, your model is
 marked again, as long as the computer still says the same of it.
 
+Your plan can lack a model of that list, as with GitHub Copilot, and only a start finds that out. The sheet then
+says why in the computer's words, with some of the models that your plan has. The list is without that model from
+then on, and the reason stays until you choose another one.
+
 **In a conversation** the model stands below the message field, with the effort if it is not **Default**. It is
 what the next message runs on. Tap it to choose another one. The harness is the title of that sheet and stays as
 it is for the whole session. A choice counts from the next message on, also while a turn runs. The sheet stays
@@ -173,9 +177,17 @@ cannot be pulled away, and it is there again after you folded the phone. The con
 was agreed to. Where the model is paid by use, **, paid** stands behind its name below the message field. A chat
 on any other agent has only the models of that, and the sheet says so where another one can be chosen.
 
+A chat on an agent such as opencode stays with the one that gets it: another one would get all of it, so the
+computer refuses the models of any other. The sheet shows the marked model under who gets the chat, with its
+efforts. More than eight models are on a page there too, with the search. A tap on that page goes back to the
+sheet, where you see what came of it. The page cannot be pulled away, and it is there again, with what you typed,
+after you folded the phone. When the list lacks the model of the chat, nothing is said of its efforts.
+
 On an older computer and while the computer is away, the model is only text. Each change is a row in the
 conversation with who made it, also when that was on another device. The harness and the provider are also in the
-sheet that the session ring at the top right opens.
+sheet that the session ring at the top right opens, and under **Model** who gets the chat, where the model
+decides that. It is read anew when that sheet opens, because by then somebody can have signed in at the computer in
+another way.
 
 ## The folder of a session
 
@@ -183,14 +195,19 @@ sheet that the session ring at the top right opens.
 the check mark is where the session starts, and it is on screen above **Start** too, with what the agent can
 read or change there. A tap on that line goes to the folders.
 
-- **A registered folder** gets a copy of its own on a new branch, unless you switch that off. Only there is fix mode.
+- **A registered folder** gets a copy of its own on a new branch, unless you switch that off. Only there is fix mode,
+  and only with an agent and a model that take it. Where the computer says that one does not, as of Codex, of opencode
+  and of a model that only talks, **Fix by itself** is not on the sheet, and a session asks. When you had chosen it,
+  the app says above **Start** that it went back to **Ask me**, and stays there until you choose the fix again.
 - **Other folder** leads to what else there is, on a computer with `folders-v1` that names an area:
   `monad project add ~/Developer --area`. In an area a tap on a row only opens it. **Use this folder** takes the one
   whose whole path stands on the page, and only once all of it was on screen. **Read on** shows the rest of a long one.
   The search looks at the names on the page and not into the folders.
 - In a folder that is not registered every command, change and web page asks first, and the agent works on your
-  files and not on a copy. **More** says what else is so there. When it is no repository, some agents read all of
-  it without asking, so each message to such a session [is signed](#waiting-messages).
+  files and not on a copy. **More** says what else is so there. When it is no repository, each message to such a
+  session [is signed](#waiting-messages), because most agents read all of it without asking. The sheet says so of
+  Claude Code, of opencode and of monad's own loop. Codex asks for each read, so there it says only that the folder
+  is no repository. An older computer does not say which agent reads, and then the sheet says that some do.
 
 **Start here first** chooses the marked place in each new session with this computer, also a chat. Only this phone
 knows it. Without it the registered folder that was used last is chosen, and never one that is not registered.
@@ -210,7 +227,7 @@ On a computer advertising `queue-signatures-v1`, **No signature recorded** means
 has none on file for this send. This includes older entries without a record. Where messages are
 signed, such a message cannot start when it reaches the front. Later messages wait behind it.
 Messages are signed in fix mode, in a session in which nothing asks a person, and where a session was
-started from a phone in a folder that is neither registered nor a repository, because some agents read
+started from a phone in a folder that is neither registered nor a repository, because most agents read
 all that is in it without asking. The computer says of each session whether it is one.
 **Signature recorded** applies only to that send and grants no other permission. With only
 `prompt-v1`, the phone reads the older queue and shows **Signature status unavailable**.
@@ -229,16 +246,16 @@ write yet. The computer takes a message there only when it was signed for just t
 sign it. It says so where you write, asks for no fingerprint and sends nothing. To write there, have the
 session ask again. On the computer: `monad permissions ask <session>`.
 
-When the model or the effort of a message was not accepted, the agent did not get that message. It
-waits on the computer again as the first one, and the queue is on hold. The conversation has a row
-that says so, and where you write it says what is needed: another choice, and where messages are
-signed a message after it. **Waiting messages** says the same. **Choose** beside these words, and at the
-message itself, opens the models and efforts. When the queue is still on hold after the choice, for
-example because the computer started again, a message is needed there too. A computer with `details-v1`
-says itself what a queue on hold waits for. From an older one the phone goes by the refusal, and where it
-does not know what helps it says only that messages wait. A message from this phone is **Queued** again.
-It can be taken back, and the phone does not send it a second time by itself. If its text was in the
-field already, the phone asks the computer for it, with the limits below.
+When the model or the effort of a message was not accepted, the agent did not get that message. It waits on
+the computer again as the first one, and the queue is on hold. The conversation has a row that says so, on
+monad's own loop and on an agent such as opencode with the computer's reason. Where you write it says what is
+needed: another choice, and where messages are signed a message after it. **Waiting messages** says the same.
+**Choose** beside these words, and at the message itself, opens the models and efforts. When the queue is
+still on hold after the choice, for example because the computer started again, a message is needed there too.
+A computer with `details-v1` says itself what a queue on hold waits for. From an older one the phone goes by
+the refusal, and where it does not know what helps it says only that messages wait. A message from this phone
+is **Queued** again. It can be taken back, and the phone does not send it a second time by itself. If its text
+was in the field already, the phone asks the computer for it, with the limits below.
 
 The agent can miss a message for another reason too: the computer started again first, or somebody
 stopped the turn. The computer's log says so. From a computer with `details-v1` it also says what becomes
@@ -332,6 +349,10 @@ numbers, and a row without one goes on from above. **Allow once** and **Deny** a
 calls them. Where its own name says more, like "No, and tell Codex what to do differently", the card has that
 too. The name of the no is right above the buttons, because a no needs nothing read.
 
+**The same once more.** After a yes Codex can ask about the same command again, when it failed in the sandbox. Only
+the reason on that card is another one, so above it the card says that this is a new question, for which your
+earlier yes does not count. It says so of whatever else is asked once more right after your yes to it here.
+
 **Signs.** Only the reason is prose, with its hidden characters written out and signs like the closing quote
 made plain. In all the rest of what a yes is about every blank is a small dot and every tab an arrow: `~/
 build` is two folders, `~/build` is one. What shows nothing or can be taken for something else is written out,
@@ -359,9 +380,16 @@ below, Chinese characters and Korean syllables with one more short stroke, and s
 **A change.** An agent sends a part of a file, and nothing says where that begins and ends. So the card says
 that it can be a part of longer lines, unless the computer sent whole lines of the file. The first line of the
 part can go on before it, and a last line without a line break can go on behind it. A line that comes to such
-a place, or leaves it, is drawn as another one. The numbers count from the start of the part. The card also
-says how many lines are not shown, what can happen to the last line break, and when the old text is not known.
-When it is not known for a part of a file, the change can only be denied.
+a place, or leaves it, is drawn as another one. With Codex and opencode the computer says which change is one place in
+a longer file, with whole lines around it, and the card says only that. One file can have several such places. The
+numbers count from the start of the part. The card also says how many lines are not shown, what can happen to the
+last line break, and when the old text is not known. When it is not known for a part of a file, the change can only
+be denied.
+
+**After a no** the agent goes on, or its answer ends, as with Codex and opencode. The conversation then has what
+the computer says of that, as a quiet row: nothing failed. So stands whatever else the computer only tells, such as
+that a command still runs after the answer. An older one does not say which of its rows are no failure, so there only
+the one after a no is quiet.
 
 Until this has been tried on a real iPhone, answer permission questions at the computer.
 

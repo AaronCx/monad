@@ -4,7 +4,7 @@ import Observation
 
 /// One conversation on screen.
 @Observable @MainActor
-public final class ConversationModel: Identifiable {
+public final class ConversationModel: Identifiable, OffersModels {
     /// A message that is not in the log yet.
     public struct Outgoing: Identifiable, Equatable, Codable, Sendable {
         public enum State: Equatable, Codable, Sendable {
@@ -375,11 +375,12 @@ public final class ConversationModel: Identifiable {
     public var isSigned: Bool { summary?.needsSignature == true }
     /// For the sheet of the session, below `permissions`. Nil where there is nothing to add to that, and on a phone that was removed: it hears no
     /// news, and nothing that is done at the computer lets it write again.
-    public var whySigned: String? { machine.reach == .unpaired ? nil : FolderWords.whySigned(summary) }
+    public var whySigned: String? { machine.reach == .unpaired ? nil : FolderWords.whySigned(summary, reads: readsUnasked) }
+    private var readsUnasked: Bool? { present.flatMap { entries.entry($0)?.readsUnasked } }
     /// By its name, or whose it is where nobody chose one.
     public var model: String? {
         guard let summary else { return nil }
-        return machine.model(of: summary) ?? machine.info?.backend(summary.backend) ?? summary.backend
+        return whoHasIt?.name ?? machine.model(of: summary) ?? machine.info?.backend(summary.backend) ?? summary.backend
     }
     /// Who decides what the agent may do there, in as few words as a row has room for.
     public var permissions: String {
@@ -432,7 +433,7 @@ public final class ConversationModel: Identifiable {
 
     /// Above the composer: the sheet of the start said that the folder is a repository, and it was none any more. The first message was in by
     /// then. Until the person writes the next one, because whoever does that knows. What stays true of it is `whySigned`.
-    public var folderNotice: String? { machine.openedUnasked.contains(session) ? FolderWords.noRepository : nil }
+    public var folderNotice: String? { machine.openedUnasked.contains(session) ? FolderWords.noRepository(readsUnasked) : nil }
 
     /// What to say at a message that is `queued`, instead of only that. Nil when there is no more to say.
     public func note(for one: Outgoing) -> String? {
@@ -456,8 +457,13 @@ public final class ConversationModel: Identifiable {
 
     /// What the app says of a row that is no message and no step. Nil for any other.
     public func note(on row: TranscriptRow) -> RowNote? {
-        if let held = row.held { return RowNote(words: ModelWords.messageHeld, said: held.message) }
-        var note = RowNote(row.content, info: machine.info, mine: deviceId, isMonad: canChangeProvider)
+        var note = RowNote(row.content, info: machine.info, mine: deviceId, hasReason: canChangeProvider || modelDecides)
+        let isNoFault = RowNote.isNoFault(row, in: window.rows)
+        if row.held != nil || isNoFault {
+            note?.words = row.held == nil ? ModelWords.computerSays : ModelWords.messageHeld
+            note?.isNoFault = isNoFault
+            return note
+        }
         guard canChangeProvider, case .failure = row.content else { return note }
         let last = sure ?? wasSure.flatMap { lastChoice <= $0.seq ? $0 : nil }
         note?.provider = RowNote.provider(of: row, in: window.rows, isFromStart: isAtStart, now: lastChoice < row.position ? last?.backend : nil)
@@ -638,7 +644,7 @@ public final class ConversationModel: Identifiable {
         (screens, leaving) = (max(0, screens - 1), max(0, leaving - 1))
         guard screens == 0 else { return }
         (opened, shownWhole) = ([], [])
-        agreement = nil
+        (agreement, showsAllModels) = (nil, false)
         choosing.end()
         queueRevision = UUID()
         stopFeed()
@@ -1508,7 +1514,7 @@ public final class ConversationModel: Identifiable {
         if let cannotWrite { return set(unsent(place, cannotWrite), of: one.id) }
         do {
             let receipt = try await machine.client.send(
-                one.prompt, to: session, reason: FolderWords.reason(ofMessageTo: summary, on: machine.name, onMac: machine.isMac),
+                one.prompt, to: session, reason: FolderWords.reason(ofMessageTo: summary, reads: readsUnasked, on: machine.name, onMac: machine.isMac),
                 ifCurrent: { self.goesOn(place) }, mayAsk: { self.isOnScreen }, onSending: { place.isOut = $0 })
             // With an answer it has its place on the computer. What is asked for from here on is for its row alone.
             leave(place)
@@ -1759,6 +1765,23 @@ public final class ConversationModel: Identifiable {
     }
     /// What the chat is on by the last answer. An older computer says it only of the session.
     private var present: String? { options?.backend ?? summary?.backend }
+    /// The models of its agent, by the list of the chat and by that of the computer.
+    private var listed: [ModelChoice] { (options?.models ?? []) + (summary.flatMap { machine.info?.backends?.entry($0.backend)?.models } ?? []) }
+    /// Whether its model says who gets it, so that it can go only to the others that say the same.
+    private var modelDecides: Bool { summary.map { MachineInfo.Backend.modelDecides($0.backend, listed) } ?? false }
+    /// Then, in the words of the computer. Nil where it does not say it of this one: the name in front of an id is no promise of anybody.
+    public var whoGetsIt: String? { whoHasIt?.description.map(Exact.shown) }
+    /// The entry with those words. The name beside them is of the same one, because it can say who is paid too.
+    private var whoHasIt: ModelChoice? {
+        guard modelDecides, let model = summary?.model else { return nil }
+        return listed.first { $0.id.isSameId(model) && $0.description != nil }
+    }
+    /// The page with all models is open. It ends with a choice or with the way back, and not with the sheet, which iOS closes while the phone is folded.
+    public var showsAllModels = false {
+        didSet { if !showsAllModels { modelSearch = "" } }
+    }
+    public var modelSearch = ""
+    public var allModels: String? { modelDecides ? modelGroups.all : nil }
     /// Whether it is on the computer's own loop, where it can go to a model of any provider. Else it has only those of its own.
     private var canChangeProvider: Bool { summary.map { machine.info?.canChangeProvider(on: $0.backend) == true } ?? false }
     /// What of the sheet stays as it is while the person chooses: everything that makes something else move when it changes. What is marked does not.
@@ -1862,13 +1885,17 @@ public final class ConversationModel: Identifiable {
         var row: Int64
         /// The newest event while no turn runs. The vendor names the efforts of a model only once that ran.
         var rest: Int64?
+        /// The models of its agent in the list of the computer. That is read for other reasons too, and when it says something else of who gets the chat
+        /// and who pays, the options do so by then.
+        var listed: [ModelChoice]?
     }
 
     private var occasion: Occasion? {
         guard canChoose, link == .live, let summary else { return nil }
         return Occasion(
             connection: connections, backend: summary.backend, runsOn: summary.runsOn,
-            row: max(lastChoice, refusals.values.map(\.seq).max() ?? 0), rest: isWorking ? nil : summary.lastSeq)
+            row: max(lastChoice, refusals.values.map(\.seq).max() ?? 0), rest: isWorking ? nil : summary.lastSeq,
+            listed: machine.info?.backends?.entry(summary.backend)?.models)
     }
 
     /// Reads them each time that they can be others, for as long as the conversation is on screen.
@@ -1903,17 +1930,22 @@ public final class ConversationModel: Identifiable {
     /// over when the answer is there. As when the sheet opens, the lists are read once more a moment later.
     public func lookAgain() async {
         choosing.end()
-        await readLists()
-        guard canChangeProvider, !Task.isCancelled else { return }
         secondLook?.cancel()
+        let first = Task { await readLists() }
+        // It is there from the start, so that the sheet can end it also while the first one still waits for its answer.
         secondLook = Task { [weak self, machine] in
+            await first.value
+            guard !Task.isCancelled, self?.canChangeProvider == true else { return }
             await machine.pause(.seconds(2))
             if !Task.isCancelled { await self?.readLists() }
         }
+        await first.value
     }
 
     /// The person is choosing, as `NewSessionModel.touched` has it. While there are no rows yet, none can move away.
     public func touched(stays: Bool = false) { if options != nil { choosing.touched(ofNow, stays: stays) } }
+    /// The finger that moves the page was heard as it came down. After a pull there is nothing to keep: what it pulled for is seen at once.
+    public func scrolled(stays: Bool) { if !stays, choosing.frozen != nil { touched() } }
 
     /// The person can ask for it too, where nothing came.
     public func loadOptions() async {
@@ -2133,7 +2165,7 @@ public final class ConversationModel: Identifiable {
 
     /// The computer said no, and nothing changed. The list that it was chosen from can be old.
     private func refused(_ failure: MachineFailure) async {
-        let isGone = if case .refused(_, "model_unavailable", _) = failure { true } else { false }
+        let isGone = if case .refused(_, "model_unavailable", _) = failure { Words.saysNoReason(failure) } else { false }
         outcome = .refused(isGone ? ModelWords.notOfferedNow(machine.name) : machine.words(for: failure))
         await readAnew(after: failure)
         async let list = machine.readOffer()

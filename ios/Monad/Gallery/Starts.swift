@@ -10,7 +10,7 @@ enum Offered {
     static let haiku: JSONValue = ["id": "haiku", "name": "Haiku 5", "description": "Fastest for quick answers", "efforts": []]
 
     static func claude(_ state: String = "ready", models: [JSONValue]? = [opus, sonnet, haiku], hint: String? = nil) -> JSONValue {
-        entry("claude-acp", "Claude", ["id": "claude-code", "name": "Claude Code"], state, models, hint)
+        entry("claude-acp", "Claude", ["id": "claude-code", "name": "Claude Code"], state, models, hint, modes: ["interactive", "fix"], reads: true)
     }
 
     static let sol: JSONValue = [
@@ -19,7 +19,7 @@ enum Offered {
     static let gpt: JSONValue = ["id": "gpt-5.5", "name": "5.5", "description": "Legacy coding model.", "efforts": ["low", "medium", "high", "xhigh"]]
 
     static func codex(_ state: String = "ready", models: [JSONValue]? = [sol, gpt], hint: String? = nil) -> JSONValue {
-        entry("codex-acp", "Codex", ["id": "codex", "name": "Codex"], state, models, hint)
+        entry("codex-acp", "Codex", ["id": "codex", "name": "Codex"], state, models, hint, modes: ["interactive"], reads: false)
     }
     static let codexIsOff = codex(
         "not_signed_in", models: nil, hint: "Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)")
@@ -61,11 +61,11 @@ enum Offered {
         "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins. OpenRouter has more models than this list, and you start a session with any of those on the computer: monad harness models opencode"
 
     static func opencode(_ state: String = "ready", models: [JSONValue]? = manyOfOpencode(), hint: String? = moreOfOpencode) -> JSONValue {
-        entry("opencode-acp", "opencode", ["id": "opencode", "name": "opencode"], state, models, hint)
+        entry("opencode-acp", "opencode", ["id": "opencode", "name": "opencode"], state, models, hint, modes: ["interactive"], reads: true)
     }
 
     static func qwen(_ state: String = "ready", hint: String? = nil) -> JSONValue {
-        entry("native:openai-compatible/qwen", "Qwen3.8 27B", monad, state, [["id": "qwen", "name": "Qwen3.8 27B"]], hint)
+        entry("native:openai-compatible/qwen", "Qwen3.8 27B", monad, state, [["id": "qwen", "name": "Qwen3.8 27B"]], hint, modes: ["interactive", "fix"], reads: true)
     }
 
     /// The server that has it was not started.
@@ -85,9 +85,13 @@ enum Offered {
 
     private static let monad: JSONValue = ["id": "monad", "name": "monad"]
 
-    private static func entry(_ id: String, _ name: String, _ harness: JSONValue, _ state: String, _ models: [JSONValue]?, _ hint: String?) -> JSONValue {
+    /// `modes` and `reads`: nil where no session can name it.
+    private static func entry(
+        _ id: String, _ name: String, _ harness: JSONValue, _ state: String, _ models: [JSONValue]?, _ hint: String?, modes: JSONValue? = nil, reads: Bool? = nil
+    ) -> JSONValue {
         var fields: [String: JSONValue] = ["id": .string(id), "name": .string(name), "harness": harness, "state": .string(state)]
         fields["models"] = models.map(JSONValue.array)
+        (fields["modes"], fields["readsUnasked"]) = (modes, reads.map(JSONValue.bool))
         fields["hint"] = hint.map(JSONValue.string)
         return .object(fields)
     }
@@ -111,7 +115,7 @@ enum StartStep: String, CaseIterable {
     case noneWorksOlder = "40-new-session-none-works-older"
     /// The computer does not offer the chosen one any more.
     case modelGone = "41-new-session-model-gone"
-    /// After a tap on another model, which does not have the effort of before.
+    /// After a tap on another agent, which keeps no effort of before and takes no fix.
     case effortLost = "41-new-session-effort-lost"
     /// The computer is there, and the key that a finger unlocks is void.
     case cannotConfirm = "41-new-session-cannot-confirm"
@@ -123,8 +127,8 @@ enum StartStep: String, CaseIterable {
     private var offered: [JSONValue] {
         switch self {
         case .otherHarness: [Offered.claude(), Offered.qwen("unknown"), Offered.noKey]
-        case .whyNot, .modelGone, .effortLost, .cannotConfirm, .large: [Offered.claude(), Offered.noModel]
-        case .codex: [Offered.claude(), Offered.codex(), Offered.noModel]
+        case .whyNot, .modelGone, .cannotConfirm, .large: [Offered.claude(), Offered.noModel]
+        case .codex, .effortLost: [Offered.claude(), Offered.codex(), Offered.noModel]
         case .codexOff: [Offered.claude(), Offered.codexIsOff, Offered.noModel]
         case .choose:
             [Offered.claude("not_signed_in", models: nil, hint: "Claude Code is not signed in. On the computer run: monad harness"), Offered.codex(), Offered.noModel]
@@ -157,7 +161,8 @@ enum StartStep: String, CaseIterable {
             await demo.app.machines.first?.refresh()
         case .effortLost:
             new.effort = "max"
-            new.model = new.models.first { $0.name == "Sonnet 5.5" }
+            new.isFix = true
+            new.choose(harness: "codex")
         case .codex, .codexOff: new.choose(harness: "codex")
         case .choose, .noneWorks, .noneWorksOlder, .cannotConfirm, .unfolded, .providers: break
         }
@@ -175,7 +180,7 @@ enum StartStep: String, CaseIterable {
         case .noneWorks: new.shown.noneWorks && new.model == nil
         case .noneWorksOlder: new.shown.noneWorks && !new.shown.showsHarnesses
         case .modelGone: new.modelNotice != nil && !new.canStart
-        case .effortLost: new.effortNotice != nil && new.canStart
+        case .effortLost: new.place?.project != nil && new.effortNotice != nil && new.fixNotice != nil && new.canStart
         case .cannotConfirm: new.keyNotice != nil && new.model != nil && !new.canStart
         case .unfolded: true
         case .providers: new.modelGroups.count == Offered.providers.count && new.model != nil

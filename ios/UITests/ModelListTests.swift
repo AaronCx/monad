@@ -51,17 +51,18 @@ final class ModelListTests: XCTestCase {
     func testSearchFindsOneOfMany() {
         app.launchArguments = ["-gallery", "94-opencode-models"]
         app.launch()
-        let search = app.searchFields.firstMatch, place = app.buttons["start.place"].firstMatch, words = "claude copilot haiku 4.5"
+        let search = app.modelSearch, field = app.descendants(matching: .any)["models.search.field"].firstMatch
+        let place = app.buttons["start.place"].firstMatch, words = "claude copilot haiku 4.5"
         let first = row("Claude Opus 5.6 (Anthropic)"), wanted = row("Claude Haiku 4.5 (GitHub Copilot)")
         XCTAssert(first.waitForExistence(timeout: 60) && search.waitForExistence(timeout: 10), "the page did not come")
         XCTAssert(search.isHittable && first.isHittable, "the first model is out of sight")
-        for (one, name) in [(search, "the search"), (first, "a row")] { XCTAssertGreaterThanOrEqual(one.frame.height, 44 - 0.001, "\(name) is hard to tap") }
+        for (one, name) in [(field, "the search"), (first, "a row")] { XCTAssertGreaterThanOrEqual(one.frame.height, 44 - 0.001, "\(name) is hard to tap") }
 
         // However far down the page is, what is found is read from its top.
-        for _ in 0..<3 { app.scrollOn() }
-        XCTAssertLessThan(first.frame.minY, search.frame.maxY, "the page did not move")
+        for _ in 0..<8 where first.frame.minY >= field.frame.maxY { app.scrollOn() }
+        XCTAssertLessThan(first.frame.minY, field.frame.maxY, "the page did not move")
         app.write("claude", in: search)
-        XCTAssert(wanted.exists && first.frame.minY >= search.frame.maxY, "what was found begins above the page")
+        XCTAssert(wanted.exists && first.frame.minY >= field.frame.maxY, "what was found begins above the page")
         search.typeText(" copilot haiku 4.5")
         XCTAssert(first.waitForNonExistence(timeout: 10) && wanted.exists, "the search finds something else")
         // The return key puts the keyboard away. A single hit is no choice.
@@ -77,6 +78,28 @@ final class ModelListTests: XCTestCase {
         wanted.tap()
         XCTAssert(place.waitForExistence(timeout: 10) && search.waitForNonExistence(timeout: 10), "a tap does not go back")
         XCTAssert(wanted.wait(for: \.isSelected, toEqual: true, timeout: 10), "the tap did not count")
+    }
+
+    /// Whoever looks for a model taps what was found, or goes back, with the keyboard still there. iOS kept the search open then: its field and the
+    /// keyboard came along to the sheet, over the button that closes it.
+    func testTheSearchGoesWithItsPageInANewSession() { leaveTheSearch(of: "94-opencode-models", by: { $0.tap() }) }
+    func testTheSearchGoesWithTheWayBackInANewSession() { leaveTheSearch(of: "94-opencode-models", by: { _ in self.app.goBack() }) }
+    func testTheSearchGoesWithItsPageInAChat() { leaveTheSearch(of: "87-opencode-chat-models", by: { $0.tap() }) }
+    func testTheSearchGoesWithTheWayBackInAChat() { leaveTheSearch(of: "87-opencode-chat-models", by: { _ in self.app.goBack() }) }
+
+    private func leaveTheSearch(of picture: String, by leave: (XCUIElement) -> Void) {
+        app.launchArguments = ["-gallery", picture]
+        app.launch()
+        let search = app.modelSearch, found = row("Claude Haiku 4.5 (Anthropic)"), all = app.buttons["All 15 models"].firstMatch
+        XCTAssert(row("Claude Opus 5.6 (Anthropic)").waitForExistence(timeout: 60))
+        if all.waitForExistence(timeout: 2) { all.tap() }
+        XCTAssert(search.waitForExistence(timeout: 10), "the page did not come")
+        app.write("haiku 4.5 anthropic", in: search)
+        XCTAssert(found.waitForExistence(timeout: 10) && app.keyboards.firstMatch.exists, "nothing was found, or the keyboard is gone")
+        leave(found)
+        XCTAssert(search.waitForNonExistence(timeout: 10), "the search came along")
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "the keyboard stays")
+        XCTAssert(app.buttons["Close"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10), "the sheet cannot be closed")
     }
 
     func testARowIsNeverSeenWithoutItsProvider() {

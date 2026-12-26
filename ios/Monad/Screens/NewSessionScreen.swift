@@ -47,7 +47,7 @@ struct NewSessionScreen: View {
                     Titled("Permissions") {
                         VStack(spacing: 0) {
                             mode("Ask me", "The computer decides when it has to ask. Its questions come to this phone and to the computer.", isOn: !new.isFix) { new.isFix = false }
-                            if place.project != nil {
+                            if place.project != nil, new.offersFix {
                                 Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large)
                                 mode("Fix by itself", "It can change files in its own copy without asking. Other questions come to this phone and to the computer.", isOn: new.isFix) { new.isFix = true }
                             }
@@ -75,7 +75,7 @@ struct NewSessionScreen: View {
         // On a folded phone it leaves room for little more than the text.
         .scrollDismissesKeyboard(.immediately)
         .choosesOnlyByTaps()
-        .refreshable { await new.lookAgain() }
+        .readsAnewWhenPulled { await new.lookAgain() }
         // Only by a finger. The page also moves by itself, for the keyboard.
         .onScrollPhaseChange { _, phase in isScrolling = phase == .interacting || phase == .decelerating }
         .onChange(of: isScrolling) { new.scrolled(stays: stays) }
@@ -91,7 +91,11 @@ struct NewSessionScreen: View {
         .onChange(of: new.problem) { before, now in if let now, before?.hasSuffix(now) != true { announce(new.problem) } }
         .onChange(of: new.modelNotice) { announce(new.isNoticeKnown ? nil : new.modelNotice) }
         .onChange(of: new.pickedNotice) { announce(new.pickedNotice) }
-        .onChange(of: new.effortNotice) { announce(new.effortNotice) }
+        // One tap can lose both. In one piece, or one would cut the other off.
+        .onChange(of: [new.effortNotice, new.fixNotice].compactMap(\.self)) { before, now in
+            let news = now.filter { !before.contains($0) }
+            if !news.isEmpty { announce(news.joined(separator: " ")) }
+        }
         .onChange(of: new.modelLine) { announce(new.spokenChange) }
         .onChange(of: new.keyNotice) { announce(new.keyNotice) }
         .onChange(of: new.machine?.absence) { announce(new.machine?.absence) }
@@ -241,6 +245,7 @@ struct NewSessionScreen: View {
         if let problem = new.problem { ProblemLine(text: problem) }
         whyNot
         if let notice = new.effortNotice { QuietLine(text: notice) }
+        if let notice = new.fixNotice { QuietLine(text: notice) }
         // Right above what it is about.
         if let notice = new.changeNotice { ProblemLine(text: notice) }
     }

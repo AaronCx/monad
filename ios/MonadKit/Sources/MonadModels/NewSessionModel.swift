@@ -4,7 +4,7 @@ import Observation
 
 /// What a new session will be.
 @Observable @MainActor
-public final class NewSessionModel {
+public final class NewSessionModel: OffersModels {
     public var text = "" {
         didSet { if text != oldValue { forget(.command) } }
     }
@@ -77,6 +77,7 @@ public final class NewSessionModel {
                 picked = nil
                 if model.saysWhoGetsIt, let harness { taken[harness] = model }
             }
+            dropFix()
             guard model?.id != oldValue?.id else { return }
             // It says who gets a chat on the other one.
             page = nil
@@ -120,9 +121,24 @@ public final class NewSessionModel {
     /// The computer has answered twice since the sheet asked it first, so it has looked meanwhile.
     @ObservationIgnored private var isSeen = false
     /// It changes files by itself, always in a copy. Only for a registered folder, like the next one: elsewhere neither counts.
-    public var isFix = false {
-        didSet { if isFix != oldValue { forget(.agent, .command, .start) } }
+    public var isFix: Bool {
+        get { wantsFix && offersFix }
+        set {
+            // A tap on what the app went back to is a choice too.
+            guard newValue != wantsFix || isFixLost else { return }
+            (wantsFix, isFixLost) = (newValue, false)
+            forget(.agent, .command, .start)
+        }
     }
+    private var wantsFix = false
+    /// The person chose a fix, and an agent or a list since then took none.
+    private var isFixLost = false
+    /// The mark says it too, but it can be out of sight, and the line above "Start" just has nothing of a fix any more.
+    public var fixNotice: String? { isFixLost ? ModelWords.fixLost : nil }
+    /// Not where the computer says that the agent, or the model, takes none. Where it does not say it, it refuses the start.
+    public var offersFix: Bool { agent?.modes?.contains("fix") != false }
+    /// For good, or a session would change files by itself after the person has read that it asks.
+    private func dropFix() { if wantsFix, !offersFix { (wantsFix, isFixLost) = (false, true) } }
     public var inItsOwnCopy = true {
         didSet { if inItsOwnCopy != oldValue { forget(.start) } }
     }
@@ -138,12 +154,17 @@ public final class NewSessionModel {
         var about: About?
         /// The computer refused the model or the effort. Else it can be that who gets the chat has to be read once more.
         var isRefusal = false
+        /// Why, in the words of the computer. The list says no more than that it is gone.
+        var saysWhy = false
         /// The list had the reason since. What is put right there would else bring this back.
         var isInList = false
     }
     private var outcome: Outcome?
-    /// Why the last try did not start a session. Once `modelNotice` had the reason, only what else there is to say.
-    public var problem: String? { (outcome?.isInList == true || outcome?.about == .choice && modelNotice != nil ? whatStays : outcome)?.words }
+    /// Why the last try did not start a session. Once the list had the reason, only what else there is to say.
+    public var problem: String? {
+        let isInList = outcome?.isInList == true || outcome?.about == .choice && whyNot != nil
+        return (isInList && outcome?.saysWhy != true ? whatStays : outcome)?.words
+    }
     /// Whatever is chosen since, a session of an earlier try can be there.
     private var whatStays: Outcome? { unsure.isEmpty ? nil : Outcome(words: Self.earlier) }
     /// Another one is chosen, which nobody refused.
@@ -211,38 +232,14 @@ public final class NewSessionModel {
         return groups
     }
 
-    /// The words that lead to the page with all of them. Nil while the sheet has room for them.
-    public var allModels: String? {
-        let count = modelGroups.reduce(0) { $0 + $1.items.count }
-        return count > 8 ? ModelWords.all(count) : nil
-    }
-
-    /// What of them stands on the sheet: of a long list only the chosen one, under who gets a chat there. What does not work is on the page.
-    public var groupsOnSheet: [ModelGroup] {
-        guard allModels != nil else { return modelGroups }
-        return modelGroups.compactMap { group in
-            group.items.first { $0.id == model?.id }.map { ModelGroup(id: group.id, title: group.title, items: [$0]) }
-        }
-    }
+    public var markedModel: String? { model?.id }
 
     /// What the computer says of these models. It stands with all of them: on their page, and on the sheet where they have none.
     public var hints: [String] { (shown.harnesses.first { $0.id == harness }?.hints ?? []).map(Exact.shown) }
     public var hintsOnSheet: [String] { allModels == nil ? hints : [] }
 
-    /// What is looked for on the page with all of them. It is here, so that it is not lost when the phone is folded.
     public var modelSearch = ""
-    /// What stands on that page.
-    public var groupsOnPage: [ModelGroup] { modelGroups.found(by: modelSearch) }
-    /// In the place of the models, where the search finds none.
-    public var noHit: String? { groupsOnPage.isEmpty && !modelGroups.isEmpty ? ModelWords.noHit : nil }
-    /// For VoiceOver, while something is looked for.
-    public var hitsNotice: String? {
-        if modelSearch.allSatisfy(\.isWhitespace) || modelGroups.isEmpty { return nil }
-        let count = groupsOnPage.reduce(0) { $0 + $1.items.count + $1.off.count }
-        return count == 0 ? ModelWords.noHit : ModelWords.models(count)
-    }
-
-    /// From that page back to the sheet, also with the one that was marked already.
+    /// From the page with all of them back to the sheet, also with the one that was marked already.
     public func take(_ model: ModelItem) { (self.model, trail, modelSearch) = (model, [], "") }
 
     /// The computer cannot say whether the chosen one works, which is said beside it.
@@ -276,8 +273,11 @@ public final class NewSessionModel {
     /// Where nobody knows what the model has, nothing speaks against an effort.
     private var effortUnavailable: Bool { effort.map { chosen?.choice?.efforts?.contains($0) == false } ?? false }
 
-    /// Why nothing can be started with what is chosen. The app takes no other one by itself: that can be one of another provider.
-    public var modelNotice: String? {
+    /// Why nothing can be started with what is chosen. Not beside a refusal that says more, unless what runs the model is off since: that is news.
+    public var modelNotice: String? { outcome?.saysWhy == true && model.flatMap { offer.off($0.backend) } == nil ? nil : whyNot }
+
+    /// The app takes no other one by itself: that can be one of another provider.
+    private var whyNot: String? {
         guard let model, let machine else { return nil }
         let name = Exact.shown(chosen?.name ?? model.name)
         if modelUnavailable {
@@ -291,7 +291,7 @@ public final class NewSessionModel {
     /// refusal has the words of that.
     public var isNoticeKnown: Bool {
         guard let outcome, outcome.isRefusal, let modelNotice else { return false }
-        return model.flatMap { offer.off($0.backend)?.hint } == nil || outcome.words.hasPrefix(modelNotice)
+        return !outcome.saysWhy && model.flatMap { offer.off($0.backend)?.hint } == nil || outcome.words.hasPrefix(modelNotice)
     }
 
     /// The first harness of the computer, or monad's own loop where that is off. Any other one can be of another company and on another bill, so it
@@ -373,6 +373,7 @@ public final class NewSessionModel {
         async let first: Void = chooseWhenItCan()
         async let news: Void = readFoldersAtNews()
         async let list: Void = endRefusals()
+        async let fix: Void = dropFixWhereItGoes()
         while !Task.isCancelled {
             let round = Task { await look() }
             self.round = round
@@ -381,6 +382,7 @@ public final class NewSessionModel {
         await first
         await news
         await list
+        await fix
     }
 
     /// The first answer with something in it can also come with everything else that is read of a computer.
@@ -388,10 +390,15 @@ public final class NewSessionModel {
         for await _ in Observations({ self.firstChoice }) { chooseFirst() }
     }
 
+    /// A list can take it away too, and a later one can have it again.
+    private func dropFixWhereItGoes() async {
+        for await _ in Observations({ self.offersFix }) { dropFix() }
+    }
+
     /// What a refusal said of the choice goes for good with the notice of the list that has the reason. When that comes once more, it is news.
     private func endRefusals() async {
-        for await _ in Observations({ (self.outcome?.isRefusal, self.modelNotice) }) {
-            let isInList = modelNotice != nil
+        for await _ in Observations({ (self.outcome?.isRefusal, self.whyNot) }) {
+            let isInList = whyNot != nil
             guard let outcome, outcome.isRefusal, outcome.isInList != isInList else { continue }
             if isInList { self.outcome?.isInList = true } else { self.outcome = whatStays }
         }
@@ -496,6 +503,11 @@ public final class NewSessionModel {
 
     /// As the computer has it now. By that the sheet says who gets the chat, and the same goes out with the start.
     private var entry: MachineInfo.Backend? { model.flatMap { model in machine?.info?.backends?.entry(model.backend) } }
+    /// The same, or that of the tapped harness while none of its models is chosen.
+    var agent: MachineInfo.Backend? {
+        guard let picked, let info = machine?.info else { return entry }
+        return info.backends?.first { info.harness(of: $0.id)?.id == picked }
+    }
 
     /// Whether the button of the sheet leads to the page, and only the one there starts. Where the model says who gets the chat, the sheet says it
     /// itself: right above that button, if there is room for all of it, and if it is what stood at the tap on the model.
@@ -611,6 +623,7 @@ public final class NewSessionModel {
         (isBusy, isOpen, outcome) = (true, false, nil)
         // It was read there. At a model without efforts nothing said it, and the start can be in vain.
         if showsEfforts { isEffortLost = false }
+        isFixLost = false
         page?.isBusy = true
         defer {
             isBusy = false
@@ -681,7 +694,7 @@ public final class NewSessionModel {
             default: nil
             }
         // What stands on the sheet was not so any more.
-        if about == .choice || code == "start_failed" { isDue = true }
+        if about == .choice || ["start_failed", "mode_refused"].contains(code) { isDue = true }
         if ["project_unavailable", "folder_changed"].contains(code), place?.id == named.place.id {
             about = .place
             // A chat gets a new folder at each start, so this one says nothing against the next.
@@ -703,7 +716,8 @@ public final class NewSessionModel {
         } else if page != nil, code == "nonce_refused" || !isSent && !failure.isFinal {
             page?.stays(words)
         } else {
-            (page, outcome) = (nil, Outcome(words: words, about: about, isRefusal: about == .choice))
+            let saysWhy = ["model_unavailable", "effort_unavailable"].contains(code) && !Words.saysNoReason(failure)
+            (page, outcome) = (nil, Outcome(words: words, about: about, isRefusal: about == .choice, saysWhy: saysWhy))
         }
     }
 

@@ -2,8 +2,8 @@ import MonadKit
 
 /// What stands on the sheet where the model of a session is chosen, by what the computer said last of it.
 struct SessionOffer: Equatable {
-    /// One for each provider where the chat can go to any of them. Else it is one, without a title, and its first row can be one that says what runs
-    /// now and cannot be chosen.
+    /// One for each provider where the chat can go to any of them, and one for each sentence of who gets it where the model decides that. Else it is
+    /// one, without a title, and its first row can be one that says what runs now and cannot be chosen.
     let groups: [ModelGroup]
     /// The id of a row.
     let markedModel: String
@@ -22,7 +22,8 @@ struct SessionOffer: Equatable {
 
     /// `machine`: the name that the app has for the computer, where that is not its own.
     init(_ options: SessionOptions, on backend: String, info: MachineInfo?, machine: String? = nil) {
-        modelsNote = info.flatMap { Self.note(for: backend, $0) }
+        let modelDecides = MachineInfo.Backend.modelDecides(backend, options.models)
+        modelsNote = modelDecides ? ModelWords.staysWithWhoGetsIt : info.flatMap { Self.note(for: backend, $0) }
         if let info, info.canChangeProvider(on: backend) {
             let loop = (info.backends ?? []).filter { $0.id == "native" || ModelItem.isNative($0.id) }
             groups = ModelGroup.byProvider(loop, own: options.own ?? [], present: backend, on: machine ?? info.name)
@@ -33,7 +34,11 @@ struct SessionOffer: Equatable {
         }
         // An id of monad's own loop names the model as well, and the rows have to stay the same ones when that changes.
         let place = String(backend.prefix { $0 != "/" })
-        var rows = options.models.map { ModelItem($0, on: place) }
+        var rows = options.models.map {
+            var row = ModelItem($0, on: place)
+            row.saysWhoGetsIt = modelDecides
+            return row
+        }
         let listed: [String]?
         let marked: ModelItem
         if let model = options.model {
@@ -48,12 +53,13 @@ struct SessionOffer: Equatable {
             listed = options.models.flatMap { $0.efforts ?? [] }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         }
         if !marked.isReady { rows.insert(marked, at: 0) }
-        groups = [ModelGroup(id: place, items: rows)]
+        groups = modelDecides ? ModelGroup.bySentence(rows, off: [], of: place) : [ModelGroup(id: place, items: rows)]
         markedModel = marked.id
         efforts = (listed ?? []).compactMap(ModelItem.unlessOwn)
         markedEffort = ModelItem.unlessOwn(options.effort)
         canChooseDefault = listed?.contains(ModelItem.vendorsOwn) == true
-        effortsNote = listed == nil && !marked.isNative ? ModelWords.effortsNotKnown : nil
+        // Of one that the list lacks the computer does not say when they come.
+        effortsNote = listed == nil && !marked.isNative && !modelDecides ? ModelWords.effortsNotKnown : nil
     }
 
     private static func note(for backend: String, _ info: MachineInfo) -> String? {

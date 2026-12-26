@@ -55,6 +55,7 @@ public enum ModelWords {
     }
     static func chosen(_ model: String, under title: String?) -> String { "\(Exact.shown(model)) is chosen\(title.map { ", \($0)" } ?? "")" }
     static let keepsItsModel = "This session keeps its model."
+    static let staysWithWhoGetsIt = "This chat stays with the one that gets it now. For any other model start a new session."
     static func runsOnlyThese(_ harness: String) -> String { "\(Exact.shown(harness)) runs only these. For another agent start a new session." }
 
     // MARK: Where the model of a session is chosen
@@ -66,6 +67,7 @@ public enum ModelWords {
     /// While a turn runs, or it would seem to change that one.
     static let fromTheNextOn = "This counts from the next message on."
     static let effortLost = "Effort is \(defaultEffort) again."
+    static let fixLost = "The app went back to \u{201C}Ask me\u{201D}."
     /// While a message waits for another choice: the tap would seem to do nothing.
     static let nothingChanged = "That holds already, so nothing changed. Choose another one."
     /// The same for a chat that can go to another provider: a message whose answer has not begun goes along.
@@ -154,7 +156,10 @@ public enum ModelWords {
 
     /// The computer says of a message that waits why it does. The row stays in the conversation when that message has gone out.
     static let messageHeld = "A message had to wait. The computer said:"
-    /// On the computer's own loop, where the model is not always what was wrong.
+    /// What it says besides, and nothing went wrong.
+    static let computerSays = "The computer says:"
+    /// Where the name of the option says too little: on the computer's own loop the model is not always what was wrong, and where the model says who gets
+    /// the chat, it can be the account there.
     static let refusedAsSaid = "The agent did not get a message. The computer said:"
 
     /// For the conversation, where it stays. What it waits for now is said where one writes.

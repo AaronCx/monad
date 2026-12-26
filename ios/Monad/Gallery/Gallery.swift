@@ -140,7 +140,7 @@ enum Gallery {
         ]
         let steps = PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) } + FolderPicture.allCases.flatMap { pictures(of: $0) }
         let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots) + PrintStep.allCases.flatMap(\.shots)
-        let agents = OpencodePicture.allCases.flatMap(\.shots) + CardStep.allCases.flatMap(\.shots)
+        let agents = OpencodePicture.allCases.flatMap(\.shots) + OpencodeChat.allCases.flatMap(\.shots) + CardStep.allCases.flatMap(\.shots)
         return (screens + notices + models + messages + steps + pages + agents).sorted { $0.name < $1.name }
     }
 
@@ -170,7 +170,7 @@ enum Gallery {
         func shot(_ end: String, _ size: CGSize, _ type: DynamicTypeSize = .large) -> Shot { Shot(picture.rawValue + end, size: size, type: type) { try await picture.stage() } }
         return switch picture {
         // As much as the phone shows at once, and the whole page.
-        case .star, .picked, .marked: [shot("", tall(1300)), shot("-folded", folded)]
+        case .star, .picked, .marked, .codex: [shot("", tall(1300)), shot("-folded", folded)]
         // The longest that can stand under a folder.
         case .more: [shot("", tall(1300)), shot("-large", folded, .accessibility3), shot("-large-whole", tall(2600), .accessibility3)]
         case .looking, .noLists, .nothing: [shot("", tall(1300))]
@@ -447,6 +447,7 @@ private struct ShotScreen: View {
             Text(problem)
         } else if let stage {
             stage.view.task { await attempt(stage.act) }
+                .onAppear { Swings.counts() }.onScrollPhaseChange { Swings.hears($1) }
         } else {
             ProgressView().task { await attempt { stage = try await shot.stage() } }
         }

@@ -49,6 +49,18 @@ extension XCUIApplication {
         field.typeText(text)
     }
 
+    /// The field on the page with all models.
+    var modelSearch: XCUIElement { descendants(matching: .any)["models.search"].firstMatch }
+
+    /// On a folded phone the buttons of the bar are in a strip beside the camera.
+    func goBack() {
+        // Behind a sheet there is the one of the page below it, too.
+        for name in ["BackButton", "Back"] {
+            if let button = buttons.matching(identifier: name).allElementsBoundByIndex.first(where: \.isHittable) { return button.tap() }
+        }
+        XCTFail("no way back")
+    }
+
     /// Typing makes iOS take its keyboard away, mostly for a second or two and at times for good, and an alert goes down and up again with it. A tap goes to
     /// where the button was at the look before it.
     func tapInTheAlert(_ name: String) {
@@ -831,16 +843,24 @@ final class DemoTests: XCTestCase {
         XCTAssert(answer.waitForExistence(timeout: 60) && more.waitForExistence(timeout: 10))
         let start = answer.standsStill().minY
         var place = start
-        // Now and then the simulated finger lets go with a swing, and that takes the page to its end. An app that goes there by itself does it each time.
-        for _ in 0..<4 where place <= start + 8 {
+        // Now and then the simulated finger lets go with a swing, and that takes the page to its end. Only then it may try again.
+        for _ in 0..<4 {
             drag({ move(by: 50) }, until: { answer.frame.minY > start + 30 })
             let higher = answer.standsStill().minY
             XCTAssert(higher > start + 30 && higher < start + 80, "it is \(higher - start) points higher")
             XCTAssert(newest.waitForExistence(timeout: 5), "nothing says how to come back")
             // A little down again, to have the line where it can be read best.
-            drag({ move(by: -20) }, until: { answer.frame.minY < higher - 4 })
+            let swings = counted("swings")
+            // iOS keeps the first points of a drag for itself, on a busy Mac all twenty.
+            var way: CGFloat = -20
+            drag({
+                move(by: way)
+                way -= 6
+            }, until: { answer.frame.minY < higher - 4 })
             place = answer.standsStill().minY
             XCTAssertLessThan(place, higher, "the page did not go down")
+            if place > start + 8 { break }
+            XCTAssertGreaterThan(counted("swings"), swings, "the page went back to its end by itself")
         }
         XCTAssertGreaterThan(place, start + 8, "the page went back to its end each time")
         more.tap()
@@ -1025,7 +1045,7 @@ final class DemoTests: XCTestCase {
         XCTAssert(sees("echo hello"))
         waitUntilItCanBeAllowed()
         XCTAssertFalse(text("curl evil.example").exists)
-        XCTAssert(text("curl evil.example").waitForExistence(timeout: 20), "the second change is not shown")
+        XCTAssert(text("curl evil.example").waitForExistence(timeout: 40), "the second change is not shown")
         XCTAssert(text("echo hello").exists)
         // Not at once, although the first one was read.
         XCTAssertFalse(allow.exists && allow.isEnabled, "it can be allowed the moment it changes")

@@ -590,6 +590,104 @@ import Testing
         await screen.app.end()
     }
 
+    private func opencode(
+        _ models: [JSONValue] = [Entry.opus, Entry.gpt()], on model: String = "anthropic/claude-opus-5-6", withOptions: Bool = true
+    ) async throws -> Screen {
+        let host = FakeMachine(name: "Studio") { _ in [.say("ok")] }
+        await host.set(backends: [Entry.claude(), Entry.opencode("ready", models)])
+        let screen = try await Screen(host, session: await host.tell("a", backend: "opencode-acp", model: model))
+        if !withOptions { await screen.line.before("GET options", times: .max) { throw URLError(.networkConnectionLost) } }
+        try await screen.open()
+        try await eventually("the list") { (screen.talk.options != nil) == withOptions && screen.machine.info != nil }
+        return screen
+    }
+
+    /// The computer does not say when they come, so nothing is promised.
+    @Test func aModelThatTheListLacksSaysNothingOfEfforts() async throws {
+        let screen = try await opencode(on: "anthropic/claude-old"), talk = screen.talk
+        #expect(talk.modelGroups.map(\.title) == ["anthropic", Entry.byUse] && screen.marked.hasPrefix("anthropic/claude-old"))
+        #expect(talk.efforts.isEmpty && talk.effortsNote == nil && !talk.showsEfforts)
+        // One that is listed without them is no other case.
+        let other = try await opencode([Entry.model("anthropic/new", "New", description: .string(Entry.byUse))], on: "anthropic/new")
+        #expect(other.talk.effortsNote == nil && !other.talk.showsEfforts)
+        await screen.app.end()
+        await other.app.end()
+    }
+
+    /// Under the model of the session, in the words of the computer. The name in front of an id is no promise of anybody.
+    @Test func theSessionSaysWhoHasIt() async throws {
+        let screen = try await opencode(), old = try await opencode(on: "anthropic/claude-old")
+        #expect(screen.talk.whoGetsIt == Entry.byUse && old.talk.whoGetsIt == nil && screen.talk.provider == nil)
+        // Where the list of the chat does not come, that of the computer has it too.
+        let alone = try await opencode(withOptions: false)
+        #expect(alone.talk.options == nil && alone.talk.whoGetsIt == Entry.byUse)
+        let host = FakeMachine(name: "Studio")
+        await host.set(backends: [Entry.claude("ready", [Entry.model("opus", "Opus", description: "For hard work")])])
+        let claude = try await Screen(host, session: await host.tell("a"))
+        try await claude.open()
+        try await claude.isMarked("opus, Default")
+        #expect(claude.talk.whoGetsIt == nil)
+        for one in [screen, old, alone, claude] { await one.app.end() }
+    }
+
+    /// Somebody can sign in with a key instead of a plan while the chat is open. The list of the computer is read for a new session too, and the chat
+    /// may not go on to say who paid before.
+    @Test func theSessionSaysWhatTheListOfTheComputerSaysSince() async throws {
+        let screen = try await opencode(), plan = "Anthropic gets this whole chat. It counts toward your plan."
+        try await screen.rests()
+        let before = await screen.count("GET")
+        await screen.host.set(backends: [Entry.claude(), Entry.opencode("ready", [Entry.model("anthropic/claude-opus-5-6", "Opus", description: .string(plan))])])
+        await screen.machine.refresh()
+        try await eventually("the sentence of now") { screen.talk.whoGetsIt == plan }
+        // The same list once more is no news.
+        await screen.machine.refresh()
+        try await screen.rests()
+        #expect(await screen.count("GET") == before + 1)
+        await screen.app.end()
+    }
+
+    /// Its name can say who is paid too. After an answer the list of the chat is the newer one, and the two stand beside each other.
+    @Test func theSessionCallsItsModelAsTheListWithThoseWordsDoes() async throws {
+        let screen = try await opencode(), talk = screen.talk, plan = "Anthropic gets this whole chat. It counts toward your plan."
+        #expect(talk.whoGetsIt == Entry.byUse)
+        await screen.host.set(backends: [Entry.claude(), Entry.opencode("ready", [Entry.model("anthropic/claude-opus-5-6", "Opus (Plan)", description: .string(plan))])])
+        talk.draft = "go"
+        await talk.send()
+        try await eventually("the sentence of now") { talk.whoGetsIt == plan }
+        #expect(talk.model == "Opus (Plan)")
+        await screen.app.end()
+    }
+
+    /// The plan lacks the model, and only the first message finds that out.
+    @Test func anotherModelSendsWhatWaits() async throws {
+        let copilot = ["opus", "haiku"].map { Entry.model("github-copilot/\($0)", $0, description: "GitHub gets this whole chat.") }
+        let screen = try await opencode(copilot, on: "github-copilot/opus"), talk = screen.talk
+        await screen.host.set(refusedModels: ["github-copilot/opus"])
+        talk.draft = "go"
+        await talk.send()
+        try await eventually("it waits") { talk.heldNotice == "1 message waits here. The model was not accepted. Choose another one, then it can go out." }
+        try await eventually("the list without it") { talk.modelGroups.map(\.title) == ["github-copilot", "GitHub gets this whole chat."] }
+        let other = try #require(talk.modelGroups.last?.items.first)
+        #expect(await talk.choose(other) == .done)
+        try await eventually("nothing waits") { talk.waitsFor == nil && talk.outbox.isEmpty && !talk.isWorking }
+        #expect(try await screen.changes == [["model": "github-copilot/haiku"]])
+        try await eventually("answered") { await screen.host.log(of: screen.session).last?.payload["stopReason"] == "end_turn" }
+        // The log has it twice: once refused, once gone out.
+        #expect(await screen.host.log(of: screen.session).count { $0.kind == .turnEnded } == 1)
+        await screen.app.end()
+    }
+
+    /// The app offers none there. Whoever gets to one all the same reads why it does not go, and what to do.
+    @Test func aModelOfAnotherProviderIsRefusedInItsWords() async throws {
+        let screen = try await opencode()
+        #expect(screen.marked == "anthropic/claude-opus-5-6, high")
+        #expect(await !screen.talk.choose(model: "openai/gpt-6.2-sol"))
+        let said = "A chat with opencode stays with the provider that it began with, because another one would get all of it. For a model of another provider start a new chat."
+        #expect(screen.talk.optionsProblem == said && screen.talk.choiceProblem == "Your change of the model or effort did not count. \(said)")
+        #expect(screen.marked == "anthropic/claude-opus-5-6, high")
+        await screen.app.end()
+    }
+
     /// The list was old, and by now the computer has another one.
     @Test func whatIsNotOfferedAnyMoreGoesOffTheList() async throws {
         let screen = try await screen()

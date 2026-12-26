@@ -176,11 +176,11 @@ struct ChatScreen: View {
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
                 }
             }
-            .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions || sheet == .model && talk.agreement != nil ? [.large] : [.medium, .large])
+            .tint(Look.act).presentationDetents(detents)
         }
-        // Only the model ends the page. iOS closes its sheet while the phone is folded, and this screen can be a new one that finds it. When the
+        // Only the model ends a page. iOS closes its sheet while the phone is folded, and this screen can be a new one that finds it. When the
         // question comes late, and the person has opened something else by then, it waits until that is closed.
-        .comesBack(Binding(get: { isCovered }, set: { if $0, !isCovered { sheet = .model } }), while: talk.agreement != nil)
+        .comesBack(Binding(get: { isCovered }, set: { if $0, !isCovered { sheet = .model } }), while: hasPage)
         .onChange(of: isWriting) { if isWriting { followAgain() } }
         .onChange(of: talk.choiceProblem) { if sheet != .model { announce(talk.choiceProblem) } }
         // As soon as it begins to go, or what was read there would come here for a moment.
@@ -197,6 +197,17 @@ struct ChatScreen: View {
     }
 
     private var isCovered: Bool { isUnder || sheet != nil || noting != nil }
+    /// On the sheet of the model: who gets the chat, or all models.
+    private var hasPage: Bool { talk.agreement != nil || talk.showsAllModels }
+    private var detents: Set<PresentationDetent> {
+        switch sheet {
+        case .changes, .questions: [.large]
+        case .model where hasPage: [.large]
+        // Half of a folded phone would end above the efforts.
+        case .model where talk.allModels != nil: [.fraction(0.65), .large]
+        default: [.medium, .large]
+        }
+    }
 
     private struct Top: Equatable {
         var isNear: Bool
@@ -611,7 +622,7 @@ struct SessionScreen: View {
                         fact("Provider", provider)
                         line
                     }
-                    fact(ModelWords.model, Exact.shown(talk.model ?? ""))
+                    fact(ModelWords.model, Exact.shown(talk.model ?? ""), more: talk.whoGetsIt)
                     line
                     fact("Permissions", talk.permissions, more: talk.whySigned)
                 }
@@ -628,6 +639,8 @@ struct SessionScreen: View {
         .choosesOnlyByTaps()
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Session").navigationBarTitleDisplayMode(.inline).closeButton()
+        // Who gets the chat and who pays can be another one by now, and no news say that.
+        .task { await talk.optionsOpened() }
     }
 
     private var line: some View { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large) }
@@ -676,7 +689,7 @@ struct ChangesScreen: View {
         }
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Changes").navigationBarTitleDisplayMode(.inline).closeButton()
-        .refreshable { await changes.load() }
+        .readsAnewWhenPulled { await changes.load() }
         .task { await changes.load() }
     }
 
