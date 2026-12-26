@@ -51,17 +51,18 @@ final class ModelListTests: XCTestCase {
     func testSearchFindsOneOfMany() {
         app.launchArguments = ["-gallery", "94-opencode-models"]
         app.launch()
-        let search = app.searchFields.firstMatch, place = app.buttons["start.place"].firstMatch, words = "claude copilot haiku 4.5"
+        let search = app.modelSearch, field = app.descendants(matching: .any)["models.search.field"].firstMatch
+        let place = app.buttons["start.place"].firstMatch, words = "claude copilot haiku 4.5"
         let first = row("Claude Opus 5.6 (Anthropic)"), wanted = row("Claude Haiku 4.5 (GitHub Copilot)")
         XCTAssert(first.waitForExistence(timeout: 60) && search.waitForExistence(timeout: 10), "the page did not come")
         XCTAssert(search.isHittable && first.isHittable, "the first model is out of sight")
-        for (one, name) in [(search, "the search"), (first, "a row")] { XCTAssertGreaterThanOrEqual(one.frame.height, 44 - 0.001, "\(name) is hard to tap") }
+        for (one, name) in [(field, "the search"), (first, "a row")] { XCTAssertGreaterThanOrEqual(one.frame.height, 44 - 0.001, "\(name) is hard to tap") }
 
         // However far down the page is, what is found is read from its top.
-        for _ in 0..<8 where first.frame.minY >= search.frame.maxY { app.scrollOn() }
-        XCTAssertLessThan(first.frame.minY, search.frame.maxY, "the page did not move")
+        for _ in 0..<8 where first.frame.minY >= field.frame.maxY { app.scrollOn() }
+        XCTAssertLessThan(first.frame.minY, field.frame.maxY, "the page did not move")
         app.write("claude", in: search)
-        XCTAssert(wanted.exists && first.frame.minY >= search.frame.maxY, "what was found begins above the page")
+        XCTAssert(wanted.exists && first.frame.minY >= field.frame.maxY, "what was found begins above the page")
         search.typeText(" copilot haiku 4.5")
         XCTAssert(first.waitForNonExistence(timeout: 10) && wanted.exists, "the search finds something else")
         // The return key puts the keyboard away. A single hit is no choice.
@@ -89,7 +90,7 @@ final class ModelListTests: XCTestCase {
     private func leaveTheSearch(of picture: String, by leave: (XCUIElement) -> Void) {
         app.launchArguments = ["-gallery", picture]
         app.launch()
-        let search = app.searchFields.firstMatch, found = row("Claude Haiku 4.5 (Anthropic)"), all = app.buttons["All 15 models"].firstMatch
+        let search = app.modelSearch, found = row("Claude Haiku 4.5 (Anthropic)"), all = app.buttons["All 15 models"].firstMatch
         XCTAssert(row("Claude Opus 5.6 (Anthropic)").waitForExistence(timeout: 60))
         if all.waitForExistence(timeout: 2) { all.tap() }
         XCTAssert(search.waitForExistence(timeout: 10), "the page did not come")

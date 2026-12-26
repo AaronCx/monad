@@ -49,6 +49,9 @@ extension XCUIApplication {
         field.typeText(text)
     }
 
+    /// The field on the page with all models.
+    var modelSearch: XCUIElement { descendants(matching: .any)["models.search"].firstMatch }
+
     /// On a folded phone the buttons of the bar are in a strip beside the camera.
     func goBack() {
         // Behind a sheet there is the one of the page below it, too.

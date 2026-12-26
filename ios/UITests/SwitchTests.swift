@@ -120,7 +120,7 @@ final class SwitchTests: XCTestCase {
     func testOpencodeChatOffersOnlyItsProvider() {
         open("87-opencode-chat-models")
         let sheet = app.navigationBars["opencode"].firstMatch, opus = "Claude Opus 5.6 (Anthropic)", haiku = "Claude Haiku 4.5 (Anthropic)"
-        let all = app.buttons["All 15 models"].firstMatch, search = app.searchFields.firstMatch, effort = row("Effort, High")
+        let all = app.buttons["All 15 models"].firstMatch, search = app.modelSearch, effort = row("Effort, High")
         XCTAssert(row(opus).waitForExistence(timeout: 60) && row(opus).wait(for: \.isSelected, toEqual: true, timeout: 20), "the model of the chat is not marked")
         XCTAssert(sheet.exists && text(beginning: "Anthropic gets this whole chat. You pay by use").exists, "nothing says who gets the chat")
         XCTAssert(text(beginning: "This chat stays with the one that gets it now.").exists)
