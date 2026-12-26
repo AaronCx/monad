@@ -6,12 +6,15 @@ import SwiftUI
 /// What was used: of the plan, and in tokens.
 struct UsageScreen: View {
     @State var usage: UsageModel
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Look.Gap.wide) {
-                ForEach(usage.problems, id: \.self) { ProblemLine(text: $0) }
+                // By their place: two computers with one name can say the same.
+                ForEach(Array(usage.problems.enumerated()), id: \.offset) { ProblemLine(text: $0.element) }
                 if let plan = usage.limits.first { self.plan(plan.limits) }
+                ForEach([usage.planProblem, usage.older].compactMap(\.self), id: \.self) { QuietLine(text: $0) }
                 Picker("Time", selection: $usage.span) { ForEach(UsageModel.Span.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
                 total
                 parts("Models", usage.models)
@@ -19,6 +22,7 @@ struct UsageScreen: View {
                 parts("Projects", usage.projects)
                 parts("Sessions", usage.sessions)
                 if usage.machines.count > 1 { parts("Computers", usage.machines) }
+                if let uncounted = usage.uncounted { QuietLine(text: uncounted) }
             }
             .frame(maxWidth: Look.readingWidth).padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
@@ -44,7 +48,7 @@ struct UsageScreen: View {
                         Text(window.name).foregroundStyle(Look.ink)
                         Spacer()
                         if isNearlyGone { Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(Look.failed) }
-                        Text(verbatim: "\(Int(window.usedPercent.rounded())) %").monospacedDigit().foregroundStyle(Look.ink)
+                        Text(verbatim: "\(Int(window.usedPercent.rounded())) %").monospacedDigit().foregroundStyle(Look.ink).fixedSize()
                     }
                     .font(.subheadline)
                     Bar(share: window.usedPercent / 100, tint: isNearlyGone ? Look.failed : Look.act, height: 8)
@@ -56,78 +60,111 @@ struct UsageScreen: View {
         .padding(Look.Gap.large).card()
     }
 
-    private var total: some View {
-        let sum = usage.total
-        let days = usage.perDay
-        let most = days.map(\.sum.tokens).max() ?? 0
-        return VStack(alignment: .leading, spacing: Look.Gap.medium) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(usage.chosenDay.map { "Tokens on \(short($0))" } ?? (usage.span == .day ? "Tokens today" : "Tokens in \(usage.span.rawValue)")).font(.subheadline).foregroundStyle(Look.quiet)
-                Text(verbatim: UsageWords.amount(sum)).font(.system(.largeTitle, weight: .semibold)).foregroundStyle(Look.ink)
-                if let words = UsageWords.inAndOut(sum) { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
-            }
-            if days.count > 1 {
-                Chart(days) { day in
-                    BarMark(x: .value("Day", day.id), y: .value("Tokens", day.sum.tokens), width: .ratio(0.62))
-                        .clipShape(.rect(topLeadingRadius: 4, topTrailingRadius: 4))
-                        .foregroundStyle(usage.chosenDay == nil || usage.chosenDay == day.id ? Look.act : Look.act.opacity(0.35))
-                        .annotation(position: .top, spacing: 3) {
-                            if day.sum.tokens == most, most > 0 { Text(verbatim: UsageWords.amount(day.sum)).font(.caption2).foregroundStyle(Look.quiet).fixedSize() }
-                        }
-                        .accessibilityLabel(short(day.id)).accessibilityValue(UsageWords.amount(day.sum))
-                }
-                .chartXSelection(value: $usage.chosenDay)
-                .chartYAxis {
-                    AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
-                        AxisGridLine().foregroundStyle(Look.line)
-                        AxisValueLabel { if let tokens = value.as(Int64.self) { Text(verbatim: UsageWords.amount(tokens)).font(.caption2).foregroundStyle(Look.quiet) } }
-                    }
-                }
-                .chartXAxis {
-                    AxisMarks(values: days.map(\.id).enumerated().filter { days.count <= 7 || $0.offset % 7 == 0 }.map(\.element)) { value in
-                        AxisValueLabel { if let day = value.as(String.self) { Text(short(day)).font(.caption2).foregroundStyle(Look.quiet) } }
-                    }
-                }
-                .frame(height: 150)
-            }
-            ForEach(UsageWords.gaps(sum), id: \.self) { QuietLine(text: $0) }
-            if let elsewhere = usage.elsewhere { QuietLine(text: elsewhere) }
-        }
-        .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
-        .overlay(alignment: .topTrailing) { if usage.isLoading { ProgressView().padding(Look.Gap.large) } }
-    }
-
-    @ViewBuilder private func parts(_ title: LocalizedStringKey, _ parts: [UsageModel.Part]) -> some View {
-        if !parts.isEmpty {
-            let most = max(1, parts.first?.sum.tokens ?? 1)
+    /// Not there when no computer answered: a 0 would say that nothing was used, and the lines above say what is wrong.
+    @ViewBuilder private var total: some View {
+        let state = usage.state
+        if state != .missing {
             VStack(alignment: .leading, spacing: Look.Gap.medium) {
-                Text(title).font(.headline).foregroundStyle(Look.ink)
-                ForEach(parts) { part in
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(part.name).foregroundStyle(Look.ink)
-                            Spacer()
-                            Text(verbatim: UsageWords.amount(part.sum)).monospacedDigit().foregroundStyle(Look.quiet)
-                        }
-                        .font(.subheadline)
-                        Bar(share: Double(part.sum.tokens) / Double(most), tint: Look.act, height: 6)
+                let sum = usage.total
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(usage.chosenDay.map { "Tokens on \(short($0))" } ?? (usage.span == .day ? "Tokens today" : "Tokens in \(usage.span.rawValue)"))
+                            .font(.subheadline).foregroundStyle(Look.quiet)
+                        Spacer(minLength: 0)
+                        // One computer is there, and another one still has to answer.
+                        if usage.isLoading, state == .sums { ProgressView().controlSize(.small) }
                     }
-                    .accessibilityElement(children: .combine)
+                    if state == .sums {
+                        Text(verbatim: UsageWords.amount(sum)).font(.system(.largeTitle, weight: .semibold)).foregroundStyle(Look.ink)
+                        if let words = UsageWords.inAndOut(sum) { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
+                    }
                 }
+                switch state {
+                case .loading: ProgressView().frame(maxWidth: .infinity, minHeight: 150)
+                case .nothing: Text(UsageWords.nothing).foregroundStyle(Look.ink)
+                case .sums:
+                    chart
+                    ForEach(UsageWords.gaps(sum), id: \.self) { QuietLine(text: $0) }
+                case .missing: EmptyView()
+                }
+                if let elsewhere = usage.elsewhere { QuietLine(text: elsewhere) }
             }
             .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
         }
     }
 
+    @ViewBuilder private var chart: some View {
+        let days = usage.perDay
+        let most = days.map(\.sum.tokens).max() ?? 0
+        // A day of which nobody knows anything has no bar, and only such days are no chart.
+        if days.count > 1, most > 0 {
+            Chart(days) { day in
+                BarMark(x: .value("Day", day.id), y: .value("Tokens", day.sum.tokens), width: .ratio(0.62))
+                    .clipShape(.rect(topLeadingRadius: 4, topTrailingRadius: 4))
+                    .foregroundStyle(usage.chosenDay == nil || usage.chosenDay == day.id ? Look.act : Look.act.opacity(0.35))
+                    // It is wider than its bar, and stays inside where that is the last one.
+                    .annotation(position: .top, spacing: 3, overflowResolution: .init(x: .fit(to: .chart))) {
+                        if day.sum.tokens == most { Text(verbatim: UsageWords.amount(day.sum)).font(.caption2).foregroundStyle(Look.quiet).fixedSize() }
+                    }
+                    .accessibilityLabel(short(day.id)).accessibilityValue(UsageWords.amount(day.sum))
+            }
+            .chartXSelection(value: $usage.chosenDay)
+            .chartYAxis {
+                AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine().foregroundStyle(Look.line)
+                    AxisValueLabel { if let tokens = value.as(Int64.self) { Text(verbatim: UsageWords.amount(tokens)).font(.caption2).foregroundStyle(Look.quiet) } }
+                }
+            }
+            .chartXAxis {
+                AxisMarks(values: days.map(\.id).enumerated().filter { days.count <= 7 || $0.offset % 7 == 0 }.map(\.element)) { value in
+                    AxisValueLabel { if let day = value.as(String.self) { Text(short(day)).font(.caption2).foregroundStyle(Look.quiet) } }
+                }
+            }
+            .frame(height: 150)
+            // Seven names of days stand beside each other. What the bars say is above in letters of any size, for a day after a tap on it.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        }
+    }
+
+    @ViewBuilder private func parts(_ title: LocalizedStringKey, _ parts: [UsageModel.Part]) -> some View {
+        if !parts.isEmpty {
+            // Not the first one: the row of all other sessions can have more.
+            let most = max(1, parts.map(\.sum.tokens).max() ?? 1)
+            VStack(alignment: .leading, spacing: Look.Gap.medium) {
+                Text(title).font(.headline).foregroundStyle(Look.ink).accessibilityAddTraits(.isHeader)
+                ForEach(parts) { row($0, most: most) }
+            }
+            .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
+        }
+    }
+
+    private func row(_ part: UsageModel.Part, most: Int64) -> some View {
+        // With very large letters the amount is below the name, or one of the two would break in the middle of a word.
+        let isLarge = type.isAccessibilitySize
+        let layout = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Look.Gap.medium))
+        return VStack(alignment: .leading, spacing: 5) {
+            layout {
+                Text(verbatim: part.name).foregroundStyle(Look.ink).lineLimit(isLarge ? 4 : 2)
+                if !isLarge { Spacer(minLength: 0) }
+                Text(verbatim: UsageWords.amount(part.sum)).monospacedDigit().foregroundStyle(Look.quiet).fixedSize(horizontal: !isLarge, vertical: true)
+            }
+            .font(.subheadline)
+            if let note = part.note { Text(verbatim: note).font(.caption).foregroundStyle(Look.quiet) }
+            Bar(share: Double(part.sum.tokens) / Double(most), tint: Look.act, height: 6)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private func short(_ day: String) -> String {
         guard let date = try? Date.ISO8601FormatStyle().year().month().day().parse(day) else { return day }
-        var style = usage.span == .month ? Date.FormatStyle().day().month(.abbreviated) : Date.FormatStyle().weekday(.abbreviated)
+        // With more than seven a name of the week would stand there twice.
+        var style = usage.days.count > 7 ? Date.FormatStyle().day().month(.abbreviated) : Date.FormatStyle().weekday(.abbreviated)
         style.timeZone = .gmt
         return date.formatted(style)
     }
 }
 
-/// How much of something. What is left is a quieter step of the same colour.
+/// How much of something. What is left is a quieter step of the same colour. Nothing is nothing, and anything else can be seen.
 private struct Bar: View {
     var share: Double
     var tint: Color
@@ -137,7 +174,7 @@ private struct Bar: View {
         GeometryReader { space in
             ZStack(alignment: .leading) {
                 Capsule().fill(tint.opacity(0.18))
-                Capsule().fill(tint).frame(width: max(height, space.size.width * min(1, max(0, share))))
+                if share > 0 { Capsule().fill(tint).frame(width: max(height, space.size.width * min(1, share))) }
             }
         }
         .frame(height: height).accessibilityHidden(true)
