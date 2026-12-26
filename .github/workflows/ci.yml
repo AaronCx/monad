@@ -18,13 +18,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every system does the test files in two jobs. In one, the Mac's took 40 minutes. It is the slowest, so its two may
-        # take longer.
+        # Every system does the test files in parts. In one, the Mac's took 40 minutes. It is the slowest, so its two may
+        # take longer. Ubuntu runs the tests of all vendors: in two parts, the slow ones can be in one, which then takes 25.
         include:
           - os: ubuntu-latest
-            part: 1/2
+            part: 1/3
           - os: ubuntu-latest
-            part: 2/2
+            part: 2/3
+          - os: ubuntu-latest
+            part: 3/3
           - os: macos-latest
             part: 1/2
             minutes: 35

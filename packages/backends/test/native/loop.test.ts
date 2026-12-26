@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
-import type { EventRecord } from "@aaroncx/protocol";
+import type { EventRecord, Turn } from "@aaroncx/protocol";
 import { APICallError } from "ai";
 import { TURN_ENDED } from "../../src/native/acp.ts";
 import { callsApart, requestId } from "../../src/native/history.ts";
@@ -20,6 +20,7 @@ import {
   type Request,
   restart,
   results,
+  type Script,
   say,
   selected,
   session,
@@ -161,6 +162,19 @@ describe("a turn", () => {
     expect(await run.prompt("go")).toEqual({ stopReason: "end_turn" });
     expect(shape(run.log())).not.toContain("usage_update");
     expect(run.stats.at(-1)).toMatchObject({ steps: 1, firstInputTokens: null, inputTokens: null, outputTokens: null });
+  });
+
+  test.each<[string, Script[], Setup, boolean]>([
+    ["every step", [[...write("a.txt"), finish("tool-calls")], [...say("ok"), finish()]], {}, false],
+    ["the first step alone, because the time was over in the second", [[...write("a.txt"), finish("tool-calls")], [...say("on my"), "hang"]], limits({ wallClockMs: 700 }), true],
+    ["the second step alone", [[...write("a.txt"), finish("tool-calls", {})], [...say("ok"), finish()]], {}, true],
+    ["the second step alone, and said 0 of everything for the first", [[...write("a.txt"), finish("tool-calls", { input: 0, output: 0 })], [...say("ok"), finish()]], {}, true],
+    ["every step, and one without its output", [[...write("a.txt"), finish("tool-calls")], [...say("ok"), finish("stop", { input: 1 })]], {}, true],
+  ])("the end of the turn says whether its count is all of it: the server counted %s", async (_name, scripts, setup, partial) => {
+    const run = await session(scripts, setup);
+    await run.prompt("go");
+    const { turn } = run.log().at(-1)?.payload as { turn: Turn };
+    expect([turn.backend, turn.model, turn.tokens?.length, turn.partial === true]).toEqual([BACKEND, "test", 1, partial]);
   });
 
   test("a step's stats are reported once its answer is in, before its calls run", async () => {

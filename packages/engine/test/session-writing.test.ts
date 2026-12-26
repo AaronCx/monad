@@ -1266,7 +1266,7 @@ describe("the end of monadd", () => {
     expect(second.manager.recoverStates()).toBe(1);
     // All that the event says: a turn that was cut off is no notice.
     const { kind, payload } = second.store.replay(id).at(-1) ?? {};
-    expect({ kind, payload }).toEqual({ kind: "error", payload: { message: "monad stopped while this session was working, so its turn did not finish", interrupted: "running" } });
+    expect({ kind, payload }).toEqual({ kind: "error", payload: { message: "monad stopped while this session was working, so its turn did not finish", turn: { backend: "claude-acp" }, interrupted: "running" } });
     expect(second.store.get(id)?.status).toBe("idle");
     expect(second.manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "p2" }] });
   });
@@ -1284,7 +1284,7 @@ describe("the end of monadd", () => {
     await until(() => !manager.inTurn(id), "the end of the turn");
     expect([backends.length, backend.turns.length]).toEqual([1, 1]);
     expect(manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "p2" }] });
-    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual(how === "fails" ? [{ message: closed.message }] : []);
+    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual(how === "fails" ? [{ message: closed.message, turn: { backend: "claude-acp" } }] : []);
   });
 
   test("sends no prompt of the computer's any more, which waits for nobody", async () => {
@@ -1345,7 +1345,7 @@ describe("a close under way", () => {
     await manager.close(id);
     expect(backends[0]?.turns.length).toBe(sent ? 2 : 1);
     const { seq } = store.lastEventOfKind(id, "prompt") ?? {};
-    expect(store.lastEventOfKind(id, "turn_ended")?.payload).toEqual({ stopReason: "cancelled", ...(sent ? {} : { notSent: seq, becomes: "dropped" }) });
+    expect(store.lastEventOfKind(id, "turn_ended")?.payload).toEqual({ stopReason: "cancelled", ...(sent ? { turn: { backend: "claude-acp" } } : { notSent: seq, becomes: "dropped" }) });
   });
 
   test("refuses a message that arrives while the vendor exits, and the session stays closed", async () => {
@@ -1414,11 +1414,13 @@ describe("after a crash", () => {
     if (action === "recover") {
       expect(second.manager.recoverStates()).toBe(1);
       expect(second.store.replayKinds(id, ["error"]).map((e) => e.payload)).toEqual([
-        expect.objectContaining({ interrupted: "running" }),
+        expect.objectContaining({ interrupted: "running", turn: { backend: "claude-acp" } }),
       ]);
     } else {
       await second.manager.cancel(id);
-      expect(second.store.replayKinds(id, ["error"])).toEqual([]);
+      expect(second.store.replayKinds(id, ["error", "turn_ended"])).toEqual([
+        expect.objectContaining({ kind: "turn_ended", payload: { stopReason: "cancelled", turn: { backend: "claude-acp" } } }),
+      ]);
     }
     expect(second.store.get(id)?.status).toBe("idle");
     expect(second.store.writing.runner(id)).toBeUndefined();

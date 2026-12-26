@@ -118,6 +118,8 @@ export class Turn {
   private thought = 0;
   /** The most that can be: what the model has thought, or written, since it last got none of its thinking back. */
   private mostThought = 0;
+  /** The steps whose server said what they used. */
+  private counted = 0;
   private timeLeft: number;
   private runningSince = 0;
   private timer: Timer | undefined;
@@ -129,6 +131,11 @@ export class Turn {
   /** Whether its first answer is still to come, or the calls that this asked for still run. */
   get inFirstStep(): boolean {
     return this.stats.steps <= 1;
+  }
+
+  /** Whether the token counts of the stats are of all its steps. One that was stopped or failed on its way has none. */
+  get isCounted(): boolean {
+    return this.counted === this.stats.steps;
   }
 
   /** Stops the model, a running tool and any wait for an answer. The first reason counts. */
@@ -354,6 +361,7 @@ export class Turn {
   private count(usage: LanguageModelUsage, inputTokens: number): void {
     const { stats, agent } = this;
     const add = (total: number | null, n: number | undefined) => (n === undefined ? total : (total ?? 0) + n);
+    this.counted += inputTokens > 0 && usage.outputTokens !== undefined ? 1 : 0; // A server that counts nothing can say 0 of everything.
     stats.firstInputTokens = stats.steps === 1 ? inputTokens : stats.firstInputTokens;
     stats.inputTokens = add(stats.inputTokens, inputTokens);
     stats.outputTokens = add(stats.outputTokens, usage.outputTokens);

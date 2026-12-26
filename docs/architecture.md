@@ -437,11 +437,11 @@ Replay reads the status and its events in one SQLite snapshot.
 A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
 `monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
 listener is never published. The app listener runs only while a pairing is open, a minute longer when one ended without
-a device, and while a device is paired, and has twenty-three standard routes under `/app/v1` (the two requests of a pairing,
+a device, and while a device is paired, and has twenty-seven standard routes under `/app/v1` (the two requests of a pairing,
 a nonce, the machine, the machine stream, remove itself, since milestone 3a the sessions, their marks, a session's log
 in pages or as a stream, and the search, since milestone 3b the registered folders and those of an area, a start, a
-message, the queue, the model and effort, cancel and close, and since milestone 4 the open questions and the answer to one); nothing of the master listener
-exists on it, and everything else is 404 for a paired phone and 401 for everybody else. A request to switch protocols
+message, the queue, the model and effort, another provider, who says yes, cancel and close, since milestone 4 the open questions and
+the answer to one, and since milestone 5 the tokens that the sessions used); nothing of the master listener exists on it, and everything else is 404 for a paired phone and 401 for everybody else. A request to switch protocols
 (Upgrade) or for a tunnel (CONNECT) is cut on both listeners.
 
 Phone and computer prove themselves to each other, and there is no token. A phone makes two P-256 keys for each pairing:
@@ -521,6 +521,9 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   denial), always signed, with that number and no other. monadd compares it with the card of the question that waits
   (`packages/engine/src/question-card.ts`) and refuses another one, a choice for good, and a yes to a card that was cut or lacks
   something, or whose files are somewhere else by now. The words of a denial are the session's next message from that device.
+- what the sessions used (milestone 5, capability `usage-v1`): `GET /app/v1/usage?from=<day>&to=<day>`, 31 days at most, one entry for a
+  day, a backend, a model and a session. The counts are in the log: the event that ends a turn has them as `turn`
+  (`packages/engine/src/usage.ts`, which knows how each harness counts), with an index over these events;
 - With `MONAD_APP_MIXED=1` the machine advertises `mixed-v1`. A paired phone reads
   `GET /app/v1/mixed/destinations`, `GET /app/v1/mixed?before=<id>` and
   `GET /app/v1/mixed/<id>` with an optional `before` or `after` event number. Only sessions

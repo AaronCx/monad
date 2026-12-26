@@ -3,6 +3,7 @@ export * from "./app.ts";
 export * from "./app-proof.ts";
 export * from "./app-questions.ts";
 export * from "./app-sessions.ts";
+export * from "./app-usage.ts";
 export * from "./app-writing.ts";
 export * from "./backend.ts";
 export * from "./control.ts";

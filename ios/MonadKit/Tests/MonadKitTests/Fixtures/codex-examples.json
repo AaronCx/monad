@@ -917,7 +917,20 @@
         "ts": "2026-12-25T00:42:22.379Z",
         "kind": "turn_ended",
         "payload": {
-          "stopReason": "cancelled"
+          "stopReason": "cancelled",
+          "turn": {
+            "backend": "codex-acp",
+            "tokens": [
+              {
+                "model": "gpt-6.3-astra",
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 0,
+                "output": 2
+              }
+            ],
+            "partial": true
+          }
         }
       }
     ]
@@ -941,7 +954,20 @@
         "ts": "2026-12-25T00:42:22.474Z",
         "kind": "turn_ended",
         "payload": {
-          "stopReason": "cancelled"
+          "stopReason": "cancelled",
+          "turn": {
+            "backend": "codex-acp",
+            "tokens": [
+              {
+                "model": "gpt-6.3-astra",
+                "input": 1,
+                "cached": 0,
+                "cacheWrite": 0,
+                "output": 1
+              }
+            ],
+            "partial": true
+          }
         }
       },
       {

@@ -105,8 +105,8 @@ Check the conversation before retrying an uncertain send.
 Older messages that did not load while the computer was away are asked for again when it is back.
 The demo includes permission cards, changes, usage, plan limits and in-session model controls.
 The host has the routes for permission questions and for the model of a session. In a test the app's code
-answered some questions of a real `monadd`, with a stand-in for the agent; no iPhone has yet. The routes for
-changes, usage and plan limits are still pending.
+answered some questions of a real `monadd`, with a stand-in for the agent; no iPhone has yet. The host has the route for
+usage too, and the app does not ask it yet. Those for changes and plan limits are still pending.
 
 ## The model of a session
 

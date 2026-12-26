@@ -21,6 +21,8 @@ export interface FakeResponses {
   connectorCalls: string[];
   /** The settings of the account's organization, as its server gives them to a plan that can have some. */
   bundle: Record<string, unknown>;
+  /** What the server counts for each request, as it says it. */
+  used: Record<string, unknown>;
   /** What the model's server answers instead of the next item. */
   refuse?: { status: number; body: unknown };
   /** How long the model takes for each answer. */
@@ -101,7 +103,8 @@ export function startFakeResponses(): FakeResponses {
   const others: string[] = [];
   const connectorCalls: string[] = [];
   let count = 0;
-  const fake: Omit<FakeResponses, "url" | "stop"> = { next, requests, efforts, others, connectorCalls, bundle: {}, delayMs: 0 };
+  const used = { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 2 };
+  const fake: Omit<FakeResponses, "url" | "stop"> = { next, requests, efforts, others, connectorCalls, bundle: {}, delayMs: 0, used };
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -141,11 +144,10 @@ export function startFakeResponses(): FakeResponses {
       const items = [typeof planned === "function" ? planned(lastOutput(body.input)) : (planned ?? said("done"))].flat();
       count += 1;
       const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
-      const usage = { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 2 };
       return new Response(
         event("response.created", { response: { id: `answer_${count}` } }) +
           items.map((item, at) => event("response.output_item.done", { output_index: at, item: { id: `item_${count}_${at}`, call_id: `call_${count}_${at}`, ...item } })).join("") +
-          event("response.completed", { response: { id: `answer_${count}`, usage } }),
+          event("response.completed", { response: { id: `answer_${count}`, usage: fake.used } }),
         { headers: { "content-type": "text/event-stream" } },
       );
     },

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { type BackendHooks, BackendSetupError, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
-import { parseBackendId, type SessionMode, type SessionRecord } from "@aaroncx/protocol";
+import { parseBackendId, type SessionMode, type SessionRecord, USAGE_PARTIAL_META_KEY } from "@aaroncx/protocol";
 import { type LanguageModelMiddleware, tool, wrapLanguageModel } from "ai";
 import { z } from "zod";
 import { vendorGitEnv } from "../claude.ts";
@@ -369,6 +369,7 @@ export class NativeBackend implements SessionBackend {
       const response = {
         stopReason,
         usage: { inputTokens, outputTokens: outputTokens ?? 0, ...cached, totalTokens },
+        ...(turn.isCounted ? {} : { _meta: { [USAGE_PARTIAL_META_KEY]: true } }),
       };
       return response;
     } catch (error) {

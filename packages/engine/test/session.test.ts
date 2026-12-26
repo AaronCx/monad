@@ -173,7 +173,7 @@ describe("SessionManager prompt", () => {
     const kinds = store.replay(record.id).map((e) => e.kind);
     expect(kinds).toEqual(["session_created", "prompt", "turn_ended"]);
     const turnEnded = store.replay(record.id).at(-1);
-    expect(turnEnded?.payload).toEqual({ stopReason: "end_turn" });
+    expect(turnEnded?.payload).toEqual({ stopReason: "end_turn", turn: { backend: "claude-acp" } });
   });
 
   test("a failing backend turn appends an error event and frees the lock", async () => {

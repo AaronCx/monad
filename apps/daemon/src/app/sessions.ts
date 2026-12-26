@@ -8,6 +8,8 @@ import {
   type SessionManager,
   type SessionStore,
   snippetOf,
+  startOfDay,
+  usageOf,
 } from "@aaroncx/engine";
 import {
   type AppSearchHit,
@@ -24,6 +26,8 @@ import {
   type SessionPage,
   type SessionState,
   type SessionSummary,
+  type Usage,
+  type UsageQuery,
 } from "@aaroncx/protocol";
 import { wellFormedText } from "./http.ts";
 import { appEvent } from "./log-stream.ts";
@@ -203,6 +207,41 @@ export class AppSessions {
       hits.push({ sessionId, title: titles.get(sessionId) ?? null, kind, firstSeq, lastSeq, ts, snippet });
     }
     return hits;
+  }
+
+  /**
+   * GET /app/v1/usage: every ordinary session, for every phone the same. A folder that nobody registered or picked is not named, and
+   * its sessions are there without one.
+   */
+  usage({ from, to }: UsageQuery): Usage {
+    // With the day before: what Claude Code did by itself is told from a turn by what came before it, over midnight too.
+    const events = this.store.turnEnds(startOfDay(from, -1), startOfDay(to, 1));
+    const entries = usageOf(events, (id) => this.store.promptsRunOn(id)).filter(({ day }) => day >= from);
+    const projects: Record<string, string> = {};
+    const sessions: Record<string, string> = {};
+    const folders = new Map<SessionId, string | undefined>();
+    for (const { sessionId } of entries) {
+      if (!folders.has(sessionId)) {
+        const folder = this.projects.folderOf(sessionId);
+        folders.set(sessionId, folder?.id);
+        if (folder) {
+          projects[folder.id] = folder.name;
+        }
+        const title = this.store.listing(sessionId)?.title;
+        if (title !== undefined) {
+          sessions[sessionId] = title;
+        }
+      }
+    }
+    return {
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      entries: entries.map((entry) => {
+        const projectId = folders.get(entry.sessionId);
+        return projectId === undefined ? entry : { ...entry, projectId };
+      }),
+      projects,
+      sessions,
+    };
   }
 
   /**

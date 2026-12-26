@@ -61,6 +61,8 @@ export const APP_CAPABILITIES = [
   // The word `auto` (decision record 0018) beside `skip`, wherever modes-v1 has one: the vendor decides by itself, with a right
   // of its own at the computer, four more reasons why not, three more why it ended, and in the log who decided about a call.
   "auto-v1",
+  // Milestone 5: what the sessions used by day, model, folder and session, and in the event that ends a turn what that one used (`turn`).
+  "usage-v1",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */

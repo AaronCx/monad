@@ -20,6 +20,8 @@ export interface FakeChat {
   requests: Array<{ model: string; tools: string[]; effort?: string; messages: Array<Record<string, any>>; text: string }>;
   /** Every other request, as "METHOD /path". */
   others: string[];
+  /** What the server counts for each request, as it says it. */
+  used: Record<string, unknown>;
   /** Answers instead of the model, for a server that refuses or does not answer. */
   instead?: () => Response | undefined;
   stop(): void;
@@ -36,7 +38,7 @@ const nameOf = (each: { function?: { name: string }; custom?: { name: string } }
 
 export function startFakeChat(): FakeChat {
   let count = 0;
-  const fake: Omit<FakeChat, "url" | "stop"> = { next: [], requests: [], others: [] };
+  const fake: Omit<FakeChat, "url" | "stop"> = { next: [], requests: [], others: [], used: { prompt_tokens: 9, completion_tokens: 3, total_tokens: 12 } };
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -58,7 +60,7 @@ export function startFakeChat(): FakeChat {
       count += 1;
       const say = (delta: object, finish_reason: string | null = null, more: object = {}) =>
         `data: ${JSON.stringify({ id: `chat-${count}`, object: "chat.completion.chunk", created: 1, model, choices: [{ index: 0, delta, finish_reason }], ...more })}\n\n`;
-      const usage = { usage: { prompt_tokens: 9, completion_tokens: 3, total_tokens: 12 } };
+      const usage = { usage: fake.used };
       const parts =
         typeof answer === "string"
           ? [say({ role: "assistant", content: answer }), say({}, "stop", usage)]

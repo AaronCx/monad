@@ -28,6 +28,7 @@ import type {
   SessionPr,
   SessionRecord,
   TrustLevel,
+  Turn,
   Unasked,
   Unsent,
 } from "@aaroncx/protocol";
@@ -87,6 +88,7 @@ import {
   type SessionRun,
   type SessionStore,
 } from "./store.ts";
+import { shortensUnsaid, turnOf } from "./usage.ts";
 import { commandRefusal, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 import { type QueueEntry, textSha256 } from "./writing-tables.ts";
@@ -622,6 +624,15 @@ interface LiveSession {
   cancelled?: boolean;
   /** Whether the message of the running turn was let out: its backend asked as it sent it, and nothing kept it back. */
   sent?: boolean;
+  /** What that message went out on. */
+  sentOn?: RunOptions;
+  /** The vendor shortened the conversation in the running turn, and its answer does not count that (shortensUnsaid). */
+  shortened?: boolean;
+  /**
+   * `backend` took up a conversation from before, and has not said yet what a turn used. The first time that Claude Code says it
+   * after that, its helpers and what it does on the side are left out.
+   */
+  justLoaded?: boolean;
   /** ...unless a person sent or took back a message after the cancel. */
   actedAfterCancel?: boolean;
   /**
@@ -1557,6 +1568,7 @@ export class SessionManager {
     if (now !== "ask") {
       throw new RequestError(INVALID_PARAMS_ERROR_CODE, onlyFromThePhone(id, now), { sessionId: id }); // It has no signature.
     }
+    this.endAbandoned(id);
     if (!session.promptLock.tryAcquire("turn")) {
       throw new RequestError(
         PROMPT_IN_FLIGHT_ERROR_CODE,
@@ -1609,6 +1621,7 @@ export class SessionManager {
         throw new PermissionsRefusedError(why, now, record.backend);
       }
     }
+    this.endAbandoned(id);
     const session = this.ensureLive(id);
     const mayGo = now === "ask" || prompt.permissions === now;
     const stopped = prompt.first === true && session.cancelled === true;
@@ -1697,6 +1710,7 @@ export class SessionManager {
     if (!this.store.writing.withdraw(id, promptId)) {
       throw new SessionWriteError("not_queued", "this message does not wait");
     }
+    this.endAbandoned(id);
     const decides = this.decides(record, options.signed);
     const session = this.live.get(id);
     if (decides) {
@@ -2146,6 +2160,7 @@ export class SessionManager {
       session.vendorModeRestores = undefined;
       session.cancelled = false;
       session.sent = false;
+      session.shortened = false;
       session.actedAfterCancel = false;
       session.wordsWithDenials = undefined;
       session.heldFor = undefined;
@@ -2213,6 +2228,7 @@ export class SessionManager {
         this.store.agree(id, [[provider, mark]]); // It has the chat from here on.
       }
       session.sent = true;
+      session.sentOn = runsOn;
       if (deciding) {
         looks = setInterval(() => this.checkDeciding(session), this.lookAtDecidingMs);
         looks.unref?.();
@@ -2266,7 +2282,7 @@ export class SessionManager {
         return response; // The close said how this turn ended.
       }
       options?.beforeTurnEnded?.(response.stopReason);
-      this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason, ...notSentOf(session) });
+      this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason, ...endOf(session, response) });
       this.turnOver(id);
       // A message that the gate took back is no end that a person waits for: what other devices sent goes on. A cancel
       // and a close hold it all the same (finishTurn).
@@ -2293,7 +2309,7 @@ export class SessionManager {
       if (notSent && message && !session.cancelled && !this.takenOver(id)) {
         ended = this.putBack(session, message, notSent, runsOn) ? "ok" : "failed";
       } else {
-        this.appendAndPublish(id, "error", { message: loggedMessage(id, error), ...notSentOf(session) });
+        this.appendAndPublish(id, "error", { message: loggedMessage(id, error), ...endOf(session) });
       }
       this.turnOver(id);
       throw error;
@@ -2613,9 +2629,10 @@ export class SessionManager {
   /**
    * Starts the oldest waiting message, if no turn runs, the queue is not held and the session is not closing: its
    * prompt goes in as it leaves the queue, in one step. The message is judged again first, as it starts now (keepsBack):
-   * that holds the queue, or takes the message back. Returns whether a turn started.
+   * that holds the queue, or takes the message back. So does a turn in which another monadd died. Returns whether a turn started.
    */
   private startNext(id: SessionId, session: LiveSession): boolean {
+    this.endAbandoned(id);
     let head: QueueEntry | undefined;
     for (;;) {
       head = this.store.writing.queue(id)[0];
@@ -2761,7 +2778,7 @@ export class SessionManager {
     const ours = !closed && (run.pid === null || this.store.ownsRun(run, this.pid));
     if (!ours && !inTurn) {
       // An abandoned turn has no local backend to cancel. Never direct this cancel to its successor.
-      if (this.runnerStopped(run)) this.finishRun(id, run, "abandonedCancel");
+      this.endAbandoned(id);
       return;
     }
     if (session && by !== null) {
@@ -2790,6 +2807,18 @@ export class SessionManager {
   }
 
   /**
+   * Ends the turn in which another monadd died, before somebody goes on with its session here. Otherwise the log would never say that it
+   * ended. What waits is held, as after any turn that did not end well.
+   */
+  private endAbandoned(id: SessionId): void {
+    const run = this.store.sessionRun(id);
+    const isWorking = run?.status === "running" || run?.status === "waiting_for_permission";
+    if (isWorking && !this.inTurn(id) && !this.store.ownsRun(run, this.pid) && this.runnerStopped(run)) {
+      this.finishRun(id, run, "abandoned");
+    }
+  }
+
+  /**
    * Closes a session for good: backend down, closed event, status closed. What waits in its queue never runs, nor
    * does a message whose vendor still starts: that start is aborted, and waited for as long as closeOnceStarted does. A
    * phone's message is refused from the moment the close begins, while the vendor still exits. `by` is who closed
@@ -2810,6 +2839,7 @@ export class SessionManager {
   }
 
   private async closeNow(id: SessionId, by?: Answerer | null): Promise<void> {
+    this.endAbandoned(id);
     const session = this.live.get(id);
     if (session) {
       clearTimeout(session.idleTimer);
@@ -2827,7 +2857,7 @@ export class SessionManager {
       session.switching?.undo?.();
       session.checksAllowed = [];
       if (session.promptLock.inTurn) {
-        this.appendAndPublish(id, "turn_ended", { stopReason: "cancelled", ...notSentOf(session) });
+        this.appendAndPublish(id, "turn_ended", { stopReason: "cancelled", ...endOf(session) });
       }
       session.over.abort(new SessionWriteError("session_closed", CLOSED_MEANWHILE));
     }
@@ -3450,6 +3480,7 @@ export class SessionManager {
       if (keepsOnlyMessages && !this.promptsLetOut(id).some(({ seq }) => seq !== waits)) {
         record.agentSessionId = undefined; // No message went out in it yet, so the vendor that ended kept nothing to load.
       }
+      session.justLoaded = record.agentSessionId !== undefined;
       const deciding: Deciding | undefined = decides ? { model: record.model, asked: new Set(), stopped: false } : undefined;
       session.deciding = deciding;
       /** What a vendor of a session that was closed says is about nothing any more. */
@@ -3461,6 +3492,7 @@ export class SessionManager {
       const hooks: BackendHooks = {
         onUpdate: whileOpen((params) => {
           this.appendAndPublish(id, "update", withDecider(withoutRefusedCommands(record.backend, params), deciding?.asked));
+          session.shortened ||= shortensUnsaid(record.backend, params);
           if (params.update.sessionUpdate === "tool_call") {
             this.checkDeciding(session);
           }
@@ -3481,6 +3513,7 @@ export class SessionManager {
         },
         setAgentSessionId: whileOpen((agentSessionId) => {
           this.store.setAgentSessionId(id, agentSessionId);
+          session.justLoaded = false; // A new one after all: the one from before was not there any more.
         }),
         onError: whileOpen((payload) => {
           this.appendAndPublish(id, "error", payload);
@@ -3592,6 +3625,17 @@ export class SessionManager {
     }
     return record;
   }
+}
+
+/** For the event that ends a turn: what the turn ran on and used, as far as `answer` says it, or that its message was never let out. */
+function endOf(session: LiveSession, answer?: PromptResponse): { turn: Turn } | ReturnType<typeof notSentOf> {
+  if (!session.sent || !session.sentOn) {
+    return notSentOf(session);
+  }
+  const lacksSome = session.shortened || (session.justLoaded && parseBackendId(session.sentOn.backend)?.kind === "claude-acp");
+  const turn = turnOf(session.sentOn, answer, lacksSome);
+  session.justLoaded &&= turn.tokens === undefined;
+  return { turn };
 }
 
 /**

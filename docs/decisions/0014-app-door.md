@@ -131,6 +131,7 @@ approval key signs the request too ("Signed requests").
 | `GET /app/v1/stream` | device | The machine stream: `hello`, then the sessions and their changes (Reading, below) |
 | `DELETE /app/v1/device` | device | The phone removes itself |
 | `GET /app/v1/sessions` | device | The list of sessions, in pages (milestone 3a) |
+| `GET /app/v1/usage?from=2026-12-20&to=2026-12-26` | device | The tokens that the sessions used on these days (`usage-v1`, milestone 5) |
 | `GET /app/v1/sessions/:id` | device | The summary of one session, archived or not: a search can find one that no loaded page has (milestone 3a) |
 | `PATCH /app/v1/sessions/:id` | device | Title, pinned, archived (milestone 3a) |
 | `GET /app/v1/sessions/:id/events` | device | A page of a session's log (`before=`), or its stream (`after=`) (milestone 3a) |
@@ -170,7 +171,7 @@ elsewhere the host name without `.local`), `process.platform`, the version, and 
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
 `mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1`,
-`providers-v1`, `modes-v1`, `details-v1` and `auto-v1`) so that an app can ask an older monadd what it has. Since
+`providers-v1`, `modes-v1`, `details-v1`, `auto-v1` and `usage-v1`) so that an app can ask an older monadd what it has. Since
 milestone 3b it also lists the backends it starts sessions with (section "Writing"),
 and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016), and with
 `modes-v1` who can say yes in a session with it, for the phone that asks (record 0018). Nothing
@@ -1305,6 +1306,60 @@ session's mode again, as for a yes at the computer (`vendorModeAllowed`).
 - The phone's code asks `POST /app/v1/challenge` for a number once a question's is used up, and signs again. By the
   contract such a number answers no question, so that second try is refused (`nonce_refused`), the phone lists again,
   and the person answers with the number of the new list.
+
+## What the sessions used (`usage-v1`, milestone 5)
+
+`GET /app/v1/usage?from=&to=` answers for whole days where the computer is, both included and 31 at most:
+`{timeZone, entries, projects, sessions}`. An entry is one day, one backend, one model and one session, with
+`tokens: {input, cached, output, turns, unknownTurns, partialTurns?}`, and the phone does all the adding, so that a total is always the
+sum of the parts it shows. `cached` is a part of `input`, and thinking a part of `output`. `projects` and `sessions` have the names for
+the ids in the entries. Every phone gets the same, closed and archived sessions are in it, and nothing of a mixed session is. An answer has
+32 MiB at most, like every other. That is some 125,000 entries; beyond it the phone gets `internal`, and fewer days work.
+
+**Where it is kept: in the event that ends the turn.** That is a `turn_ended`, or an `error` in its place. It has
+`turn: {backend, model?, tokens?, partial?}`, or `notSent` where the message never left, which counts for nothing. An `error` with neither
+ended no turn, or is from before this. `backend` and `model` are what the message went out on, whatever the session has by now. After a crash they
+are what the session had as the message went into the log: a provider that somebody changed in the moment before it left is not known then.
+An older monadd reads past the field. An index over the events that count (`idx_turn_ends`) lets monadd read some days without the rest of
+the log. A database from before gets it as it is opened, and one that another program keeps locked is read without it.
+
+**What nobody said is "not known", never 0.** A turn without `tokens` is one of `unknownTurns`: it failed, it was stopped before an answer, the
+server counts nothing (0 of everything means that too), a monadd ended in the middle of it, or it is from before this. Three kinds of turn are in no
+count: one from before this that ended with an error, because such an error does not say that it ended a turn; one that somebody had just stopped as
+monadd was killed, before the harness had answered the stop; and one of a monadd that died while another one ran a turn of the same session. `partial` stands beside counts that are too low, or can be:
+
+- a turn that was stopped, always: a request can have been on its way, and nobody says what that used;
+- a step of monad's own loop whose server gave no count, or 0, for example because the time was over (`monad.sh/usagePartial` in the answer);
+- a turn in which Codex or opencode shortened the conversation by itself. Their answers leave out what that used, and only an update in
+  the turn says that it happened (`shortensUnsaid`);
+- the first count of Claude Code after it took up a conversation from before: the adapter leaves out helpers and what Claude does on the side.
+
+**Each harness counts in its own way,** and `packages/engine/src/usage.ts` is the only place that knows how. Measured with the pinned
+programs against a server that counts 1115 tokens for a request:
+
+- Claude Code: the rows by model (`_meta.quota.model_usage`), not `usage`, which has the main conversation alone. So a turn can have
+  several models: helpers have their own row. It counts as a turn where it used the most. Claude Code asks for a title of the chat beside
+  a turn, and that request is in the rows of this turn or of the next.
+- Codex: `usage`, whose input is without what came from a cache. The model is the chosen one, else the one its answer names.
+- opencode: `usage`, with the thinking beside the output, where the two others have it inside. By itself it would also send a long conversation once
+  more after an answer, to have a shorter one ready, and say so nowhere. monad has that off (record 0021).
+- monad's own loop: `usage`, with the cache inside the input.
+
+What Claude Code does by itself, because a command or a helper in the background ended or by its own clock (`ScheduleWakeup`, `CronCreate`), is
+in no turn's count. The update that ends such work says what the conversation has cost so far, so each is one turn that is not known. Two things keep it
+from being counted too often. Of several commands that ended together only the last has work of its own, and the others say the cost from before.
+Helpers that ended together say their own cost there, so they count as one turn each, which is more than there were. And where Claude Code takes a
+message into work that runs already, the end of that work is the end of the turn, whose answer has the tokens. After work by the clock the person's own
+answer can come behind that end, and is the turn that is not known.
+
+**A turn is of the day on which it ended,** also one that the next start of monadd ended for a monadd that was gone. Days are the
+computer's, by the zone that it had when monadd started, which `timeZone` names. One with 23 or 25 hours is a whole day.
+
+**Names.** A session has the registered folder that it is in or was copied from, or the one that a phone picked for it, also when it is closed or
+the folder is taken off the list, where a summary names none: what was used in it does not go away. A folder that was registered once has the name of then, also where a summary calls it by the
+folder's own. A session in a folder that nobody registered or picked is in the answer without one, and the path is said nowhere.
+
+Costs are not in it. Claude Code and opencode estimate them, and Claude Code's running total went back after its program was killed.
 
 ## Mixed sessions (opt-in, record 0015)
 
@@ -2662,6 +2717,14 @@ solve" there.
   `packages/protocol/test/app-writing.test.ts` (the shapes, and `packages/protocol/src/folder-examples.json` for the
   app's tests), `apps/cli/test/project.test.ts` (`--area` against a real monadd and one that is older, the list, both
   kinds of removal).
+- `usage-v1`: `packages/engine/test/usage.test.ts` (what each harness's answer comes to, every way a turn can end, counted once and
+  added up against the log, a restart, another monadd that goes on with a session, the orders in which Claude Code says that it worked by
+  itself, days of 23 and 25 hours, a log from before, a database that is locked),
+  `packages/backends/test/vendor-usage.test.ts` (the pinned Claude Code, Codex and opencode against a server that counts: a helper on
+  another model, a command in the background, a restart, a conversation that is shortened or gets long),
+  `packages/backends/test/native/loop.test.ts` (steps that nobody counted),
+  `apps/daemon/test/app-usage.test.ts` (through the listener: names, a folder spelled another way, a session closed or archived, a folder taken
+  off the list, a session of a newer monad, two phones, questions that are refused), `packages/protocol/test/app-sessions.test.ts` (the shapes against `Shapes.swift`).
 
 ## Revisit when
 

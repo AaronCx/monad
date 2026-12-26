@@ -554,5 +554,5 @@ test("a message that was sent is not named, and nothing says what becomes of it"
   const id = session();
   say(id);
   await until(() => store.lastEventOfKind(id, "turn_ended") !== undefined && !manager.inTurn(id), "the end of the turn");
-  expect([store.lastEventOfKind(id, "turn_ended")?.payload, told]).toEqual([{ stopReason: "end_turn" }, []]);
+  expect([store.lastEventOfKind(id, "turn_ended")?.payload, told]).toEqual([{ stopReason: "end_turn", turn: { backend: "claude-acp" } }, []]);
 });

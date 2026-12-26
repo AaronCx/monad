@@ -567,7 +567,8 @@ describe("where nobody answers", () => {
     const start = Date.now();
     expect(await failed(run.prompt("one"))).toBe(SILENT);
     expect(Date.now() - start).toBeLessThan(4000); // Windows tries for 2 s before it says so.
-    expect(run.log().filter(({ kind }) => kind === "error").map(({ payload }) => payload)).toEqual([{ message: SILENT }]);
+    const turn = { backend: "native:ollama/qwen3:8b", model: "qwen3:8b" };
+    expect(run.log().filter(({ kind }) => kind === "error").map(({ payload }) => payload)).toEqual([{ message: SILENT, turn }]);
     const server = ollama();
     writeFileSync(join(run.home, "providers.json"), JSON.stringify({ ...ONE_LINE, providers: { ollama: { baseURL: server.url } } }), { mode: 0o600 });
     await run.prompt("two");

@@ -1489,7 +1489,21 @@
       "ts": "2026-12-24T19:36:27.673Z",
       "kind": "turn_ended",
       "payload": {
-        "stopReason": "cancelled"
+        "stopReason": "cancelled",
+        "turn": {
+          "backend": "opencode-acp",
+          "model": "anthropic/claude-opus-5-6",
+          "tokens": [
+            {
+              "model": "anthropic/claude-opus-5-6",
+              "input": 54,
+              "cached": 0,
+              "cacheWrite": 0,
+              "output": 18
+            }
+          ],
+          "partial": true
+        }
       }
     }
   ]
