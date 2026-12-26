@@ -145,6 +145,36 @@ final class PhoneIntegrationTests: XCTestCase {
         XCTAssert(text("Your note was not sent either.").waitForExistence(timeout: 10), "nothing says what became of the note")
     }
 
+    /// iOS takes an image within the button of a bar for the image of the button. When it goes, the button is drawn anew: as large as half of a folded
+    /// screen, over the conversation and over "Stop".
+    func testTheRingStaysWhereItIsWithoutAConnection() {
+        let (ring, changes, line) = openTheRing(of: "72-chat-loses-the-line")
+        let (place, others) = (ring.standsStill(), changes.standsStill()), without = NSPredicate(format: "label BEGINSWITH 'Nothing comes'")
+        for isThere in [false, true, false] {
+            line.tap()
+            let said = XCTNSPredicateExpectation(predicate: isThere ? NSCompoundPredicate(notPredicateWithSubpredicate: without) : without, object: ring)
+            // The app says it after the whole pause to its next try, and those grow to half a minute.
+            XCTAssertEqual(XCTWaiter.wait(for: [said], timeout: 60), .completed, "the ring says: \(ring.label)")
+            XCTAssertEqual(ring.standsStill(), place, "the ring moved, connected: \(isThere)")
+            XCTAssertEqual(changes.standsStill(), others, "the button of the changes moved, connected: \(isThere)")
+        }
+    }
+
+    /// Nobody knows yet how much of the context is used, so the ring has no colour. It stood beside the title then.
+    func testTheRingStandsWithTheOthersWithoutAContext() {
+        let (ring, changes, _) = openTheRing(of: "72-chat-not-connected")
+        XCTAssertEqual(ring.standsStill().midX, changes.standsStill().midX, accuracy: 1, "the ring stands somewhere else")
+    }
+
+    /// The button at the end cuts the line, or brings it back.
+    private func openTheRing(of picture: String) -> (ring: XCUIElement, changes: XCUIElement, line: XCUIElement) {
+        app.launchArguments = ["-gallery", picture]
+        app.launch()
+        let ring = app.descendants(matching: .any)["session.details"].firstMatch, changes = app.buttons["Changes"].firstMatch
+        XCTAssert(ring.waitForExistence(timeout: 60) && changes.waitForExistence(timeout: 15))
+        return (ring, changes, app.buttons["Cut the line"].firstMatch)
+    }
+
     func testAnIncompleteCommandCanOnlyBeDenied() {
         start(["-asks", "more"])
         open("Tidy the release notes")

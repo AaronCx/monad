@@ -222,7 +222,7 @@ enum Gallery {
         if isLong { await demo.studio.cutPages(to: 90) }
         let short = [("Count to forty.", [FakeMachine.Step.say((1...40).map { "\($0)." }.joined(separator: "\n\n"))])]
         let long = (1...60).map { ("Question \($0)", [FakeMachine.Step.say("Answer \($0).")]) }
-        let session = await demo.studio.tell("Count to forty", turns: isLong ? long : short)
+        let session = await demo.studio.tell("Count to forty", context: isTapped ? 0.3 : nil, turns: isLong ? long : short)
         guard let talk = demo.app.machines.first?.conversation(session) else { throw NotReached(name: "72") }
         await talk.open()
         _ = await Demo.comes { talk.items.count == (isLong ? 60 : 2) && talk.link == .live }
