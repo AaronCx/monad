@@ -15,10 +15,10 @@ struct UsageScreen: View {
                 Picker("Time", selection: $usage.span) { ForEach(UsageModel.Span.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
                 total
                 parts("Models", usage.models)
+                if usage.harnesses.count > 1 { parts("Harnesses", usage.harnesses) }
                 parts("Projects", usage.projects)
+                parts("Sessions", usage.sessions)
                 if usage.machines.count > 1 { parts("Computers", usage.machines) }
-                Text("The cost is an estimate from list prices. A plan is not charged by it, and a model on your own computer costs nothing.")
-                    .font(.footnote).foregroundStyle(Look.quiet)
             }
             .frame(maxWidth: Look.readingWidth).padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
@@ -63,9 +63,8 @@ struct UsageScreen: View {
         return VStack(alignment: .leading, spacing: Look.Gap.medium) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(usage.chosenDay.map { "Tokens on \(short($0))" } ?? (usage.span == .day ? "Tokens today" : "Tokens in \(usage.span.rawValue)")).font(.subheadline).foregroundStyle(Look.quiet)
-                Text(verbatim: amount(sum.tokens)).font(.system(.largeTitle, weight: .semibold)).foregroundStyle(Look.ink)
-                Text("\(amount(sum.input)) read, of them \(amount(sum.cached)) from the cache. \(amount(sum.output)) written.").font(.footnote).foregroundStyle(Look.quiet)
-                if let cost = sum.cost { Text("About $\(cost.formatted(.number.precision(.fractionLength(2)))), an estimate").font(.footnote.weight(.medium)).foregroundStyle(Look.ink) }
+                Text(verbatim: UsageWords.amount(sum)).font(.system(.largeTitle, weight: .semibold)).foregroundStyle(Look.ink)
+                if let words = UsageWords.inAndOut(sum) { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
             }
             if days.count > 1 {
                 Chart(days) { day in
@@ -73,15 +72,15 @@ struct UsageScreen: View {
                         .clipShape(.rect(topLeadingRadius: 4, topTrailingRadius: 4))
                         .foregroundStyle(usage.chosenDay == nil || usage.chosenDay == day.id ? Look.act : Look.act.opacity(0.35))
                         .annotation(position: .top, spacing: 3) {
-                            if day.sum.tokens == most, most > 0 { Text(verbatim: amount(most)).font(.caption2).foregroundStyle(Look.quiet).fixedSize() }
+                            if day.sum.tokens == most, most > 0 { Text(verbatim: UsageWords.amount(day.sum)).font(.caption2).foregroundStyle(Look.quiet).fixedSize() }
                         }
-                        .accessibilityLabel(short(day.id)).accessibilityValue(amount(day.sum.tokens))
+                        .accessibilityLabel(short(day.id)).accessibilityValue(UsageWords.amount(day.sum))
                 }
                 .chartXSelection(value: $usage.chosenDay)
                 .chartYAxis {
                     AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
                         AxisGridLine().foregroundStyle(Look.line)
-                        AxisValueLabel { if let tokens = value.as(Int64.self) { Text(verbatim: amount(tokens)).font(.caption2).foregroundStyle(Look.quiet) } }
+                        AxisValueLabel { if let tokens = value.as(Int64.self) { Text(verbatim: UsageWords.amount(tokens)).font(.caption2).foregroundStyle(Look.quiet) } }
                     }
                 }
                 .chartXAxis {
@@ -91,10 +90,8 @@ struct UsageScreen: View {
                 }
                 .frame(height: 150)
             }
-            if sum.unknownTurns > 0 {
-                Label("\(sum.unknownTurns) turns are missing here: they failed, or their server counts no tokens.", systemImage: "questionmark.circle")
-                    .font(.footnote).foregroundStyle(Look.quiet)
-            }
+            ForEach(UsageWords.gaps(sum), id: \.self) { QuietLine(text: $0) }
+            if let elsewhere = usage.elsewhere { QuietLine(text: elsewhere) }
         }
         .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
         .overlay(alignment: .topTrailing) { if usage.isLoading { ProgressView().padding(Look.Gap.large) } }
@@ -110,7 +107,7 @@ struct UsageScreen: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text(part.name).foregroundStyle(Look.ink)
                             Spacer()
-                            Text(verbatim: amount(part.sum.tokens)).monospacedDigit().foregroundStyle(Look.quiet)
+                            Text(verbatim: UsageWords.amount(part.sum)).monospacedDigit().foregroundStyle(Look.quiet)
                         }
                         .font(.subheadline)
                         Bar(share: Double(part.sum.tokens) / Double(most), tint: Look.act, height: 6)
@@ -121,8 +118,6 @@ struct UsageScreen: View {
             .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
         }
     }
-
-    private func amount(_ tokens: Int64) -> String { tokens.formatted(.number.notation(.compactName).precision(.significantDigits(1...3))) }
 
     private func short(_ day: String) -> String {
         guard let date = try? Date.ISO8601FormatStyle().year().month().day().parse(day) else { return day }

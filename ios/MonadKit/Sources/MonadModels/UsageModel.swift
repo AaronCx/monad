@@ -2,31 +2,39 @@ import Foundation
 import MonadKit
 import Observation
 
-/// What was used, of every computer or of one. Every sum is made here from the same entries, so that totals and parts agree.
+/// What was used, on every computer that says it. Every sum is made here from the same entries, so that totals and parts agree.
 @Observable @MainActor
 public final class UsageModel {
     public enum Span: String, CaseIterable, Sendable {
         case day = "Today", week = "7 days", month = "30 days"
+        /// No more than a computer gives at once, which are 31.
         var days: Int { switch self { case .day: 1; case .week: 7; case .month: 30 } }
     }
 
     public struct Sum: Equatable, Sendable {
         public var input: Int64 = 0
         public var output: Int64 = 0
+        /// A part of `input`, so it is in no sum of its own.
         public var cached: Int64 = 0
         public var turns = 0
+        /// Of the turns, those that did not say what they used.
         public var unknownTurns = 0
-        /// Nil when nothing of it has a price.
-        public var cost: Double?
+        /// Of the turns, those that used more than they said, or can have.
+        public var partialTurns = 0
         public var tokens: Int64 { input + output }
 
-        mutating func add(_ more: TokenCount) {
-            input += more.input
-            output += more.output
-            cached += more.cached
-            turns += more.turns
-            unknownTurns += more.unknownTurns
-            if let price = more.estimatedCost { cost = (cost ?? 0) + price }
+        /// It is less than what was used, or can be.
+        public var isAtLeast: Bool { unknownTurns > 0 || partialTurns > 0 }
+        /// Nobody said anything of it.
+        public var isUnknown: Bool { turns > 0 && unknownTurns == turns && tokens == 0 }
+
+        static func += (sum: inout Sum, more: Sum) {
+            sum.input += more.input
+            sum.output += more.output
+            sum.cached += more.cached
+            sum.turns += more.turns
+            sum.unknownTurns += more.unknownTurns
+            sum.partialTurns += more.partialTurns
         }
     }
 
@@ -34,84 +42,158 @@ public final class UsageModel {
         public var id: String
         public var name: String
         public var sum: Sum
+        /// What the name does not say.
+        public var note: String?
+    }
+
+    /// What one computer said, and for which days it was asked.
+    private struct Answer {
+        let machine: MachineModel
+        let usage: Usage
+        let days: [String]
+        /// Its zone, by its own word.
+        let zone: TimeZone
+        /// Its today was another day than that of the phone.
+        let isElsewhere: Bool
     }
 
     public var span = Span.week {
-        didSet { if span != oldValue { chosenDay = nil } }
+        // What is there is of the other one.
+        didSet { if span != oldValue { (chosenDay, answers) = (nil, []) } }
     }
     /// One day of the span, or all of them.
     public var chosenDay: String?
     public private(set) var limits: [(machine: String, limits: Limits)] = []
     public private(set) var problems: [String] = []
     public private(set) var isLoading = false
-    private var entries: [(machine: String, usage: Usage)] = []
+    private var answers: [Answer] = []
+    /// Of each computer, as it said last.
+    @ObservationIgnored private var zones: [String: TimeZone] = [:]
     private let app: AppModel
-    private let calendar: Calendar
+    /// The phone's.
+    private let zone: TimeZone
 
+    /// Of the calendar only the zone counts: a computer names its days as ISO 8601 does, whichever years the phone counts in.
     public init(_ app: AppModel, calendar: Calendar = .current) {
         self.app = app
-        self.calendar = calendar
+        zone = calendar.timeZone
     }
 
     public var now: Date { app.environment.now() }
 
-    /// Days as a computer names them, the oldest first.
-    public var days: [String] {
-        let today = app.environment.now()
-        return (0..<span.days).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today).map(name) }
+    // MARK: Days
+
+    /// Those of the computers that answered, the oldest first. They are more than the span has where today is not the same day everywhere.
+    public var days: [String] { answers.isEmpty ? days(of: span, in: zone, at: now) : Set(answers.flatMap(\.days)).sorted() }
+
+    /// As a computer names them. Its today is the last one.
+    private func days(of span: Span, in zone: TimeZone, at now: Date) -> [String] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let name = Date.ISO8601FormatStyle(timeZone: zone).year().month().day()
+        return (0..<span.days).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: now)?.formatted(name) }
     }
 
-    private func name(_ date: Date) -> String {
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    /// Whose days they are, where not the phone's.
+    public var elsewhere: String? {
+        let some = answers.filter(\.isElsewhere).map(\.machine.name)
+        return some.isEmpty ? nil : UsageWords.elsewhere(some)
     }
+
+    // MARK: Loading
 
     public func load() async {
         isLoading = true
         defer { isLoading = false }
-        let days = days
-        var (found, plans, failed): ([(String, Usage)], [(String, Limits)], [String]) = ([], [], [])
+        let (span, now) = (span, now)
+        var (found, plans, failed): ([Answer], [(String, Limits)], [String]) = ([], [], [])
         for machine in app.machines {
             do {
-                found.append((machine.name, try await machine.client.usage(from: days.first ?? "", to: days.last ?? "")))
+                let answer = try await ask(machine, span, now)
+                zones[machine.id] = answer.zone
+                found.append(answer)
             } catch { failed.append(machine.words(for: error)) }
             // Nobody has these yet, and a no to them says nothing about what was used.
             if let plan = try? await machine.client.limits() { plans.append((machine.name, plan)) }
         }
-        entries = found.map { (machine: $0, usage: $1) }
+        answers = found
         // Two computers with the same plan say the same; the newer one counts.
         limits = plans.filter { !$0.1.windows.isEmpty }.sorted { ($0.1.readAt ?? "") > ($1.1.readAt ?? "") }.map { (machine: $0, limits: $1) }
         problems = failed
     }
 
-    private func sums(_ key: (Usage.Entry, Usage, String) -> (id: String, name: String)) -> [Part] {
-        var parts: [String: Part] = [:]
-        for (machine, usage) in entries {
-            for entry in usage.entries where chosenDay == nil || entry.day == chosenDay {
-                let (id, name) = key(entry, usage, machine)
-                parts[id, default: Part(id: id, name: name, sum: Sum())].sum.add(entry.tokens)
-            }
+    /// Which day it is there is certain only by the answer. When that names another one it is asked once more, and then what comes counts: a
+    /// computer that names a new zone each time would be asked without end.
+    private func ask(_ machine: MachineModel, _ span: Span, _ now: Date) async throws(MachineFailure) -> Answer {
+        func usage(_ days: [String]) async throws(MachineFailure) -> Usage { try await machine.client.usage(from: days.first ?? "", to: days.last ?? "") }
+        func named(_ usage: Usage) -> TimeZone { TimeZone(identifier: usage.timeZone) ?? zone }
+        var days = days(of: span, in: zones[machine.id] ?? zone, at: now)
+        var said = try await usage(days)
+        let own = self.days(of: span, in: named(said), at: now)
+        if own != days {
+            days = own
+            said = try await usage(own)
         }
-        return parts.values.sorted { ($0.sum.tokens, $1.name) > ($1.sum.tokens, $0.name) }
+        return Answer(machine: machine, usage: said, days: days, zone: named(said), isElsewhere: days.last != self.days(of: span, in: zone, at: now).last)
     }
 
-    public var total: Sum { sums { _, _, _ in ("", "") }.first?.sum ?? Sum() }
-    public var models: [Part] { sums { entry, _, _ in (entry.model ?? entry.backend, entry.model ?? entry.backend) } }
+    // MARK: Sums
+
+    /// `id`: what belongs together. An id that a computer gave is one only there, so that of the computer goes with it.
+    private func parts(_ id: (Usage.Entry, Answer) -> String, named name: (Usage.Entry, Answer) -> String) -> [Part] {
+        var parts: [String: Part] = [:]
+        for answer in answers {
+            for entry in answer.usage.entries where chosenDay == nil || entry.day == chosenDay {
+                let id = id(entry, answer)
+                parts[id, default: Part(id: id, name: name(entry, answer), sum: Sum())].sum += Sum(entry.tokens)
+            }
+        }
+        return parts.values.sorted { ($0.sum.tokens, $1.name, $1.id) > ($1.sum.tokens, $0.name, $0.id) }
+    }
+
+    /// As at a session. The list of the computer can lack this one by now.
+    private func harness(_ entry: Usage.Entry, _ answer: Answer) -> String {
+        let info = answer.machine.info
+        return info?.harness(of: entry.backend)?.name ?? info?.backend(entry.backend) ?? entry.backend
+    }
+
+    public var total: Sum { parts({ _, _ in "" }, named: { _, _ in "" }).first?.sum ?? Sum() }
+    /// Where nobody named the model, the program stands for it.
+    public var models: [Part] {
+        parts({ entry, answer in entry.model.map { "model \($0)" } ?? "harness \(harness(entry, answer))" }, named: { Exact.shown($0.model ?? harness($0, $1)) })
+    }
+    public var harnesses: [Part] { parts(harness, named: { Exact.shown(harness($0, $1)) }) }
     public var projects: [Part] {
-        sums { entry, usage, machine in
-            guard let id = entry.projectId else { return ("", "No project") }
-            return ("\(machine) \(id)", usage.projects[id] ?? "A folder that is not registered")
+        parts({ entry, answer in entry.projectId.map { "\(answer.machine.id) \($0)" } ?? "" }) { entry, answer in
+            guard let id = entry.projectId else { return UsageWords.noProject }
+            return answer.usage.projects[id].map { Exact.name($0, onMac: answer.machine.isMac) } ?? UsageWords.unnamedProject
+        }
+        .map { part in
+            var part = part
+            if part.id.isEmpty { part.note = UsageWords.whyNoProject }
+            return part
         }
     }
-    public var machines: [Part] { sums { _, _, machine in (machine, machine) } }
+    /// Those with the most, and all others in one row, or the list would not add up to the total.
+    public var sessions: [Part] {
+        let all = parts({ "\($1.machine.id) \($0.sessionId)" }, named: { $1.usage.sessions[$0.sessionId] ?? UsageWords.noTitle })
+        let rest = all.dropFirst(8)
+        if rest.isEmpty { return all }
+        return all.prefix(8) + [Part(id: "", name: UsageWords.moreSessions(rest.count), sum: rest.reduce(into: Sum()) { $0 += $1.sum })]
+    }
+    public var machines: [Part] { parts({ $1.machine.id }, named: { $1.machine.name }) }
 
     /// A bar for every day of the span, also for those on which nothing happened.
     public var perDay: [Part] {
-        let all = entries.flatMap(\.usage.entries)
-        return days.map { day in
-            var sum = Sum()
-            for entry in all where entry.day == day { sum.add(entry.tokens) }
-            return Part(id: day, name: day, sum: sum)
-        }
+        var sums: [String: Sum] = [:]
+        for answer in answers { for entry in answer.usage.entries { sums[entry.day, default: Sum()] += Sum(entry.tokens) } }
+        return days.map { Part(id: $0, name: $0, sum: sums[$0] ?? Sum()) }
+    }
+}
+
+extension UsageModel.Sum {
+    fileprivate init(_ tokens: TokenCount) {
+        self.init(
+            input: tokens.input, output: tokens.output, cached: tokens.cached, turns: tokens.turns, unknownTurns: tokens.unknownTurns, partialTurns: tokens.partialTurns ?? 0)
     }
 }

@@ -1053,7 +1053,9 @@ public actor FakeMachine: Transport {
             // Each list has new numbers. The older ones are still good.
             for index in questions.indices { questions[index].nonce = nonce(for: questions[index].key) }
             return (200, ["questions": value(questions)])
-        case ("GET", "usage", 1): return usageCapabilities.contains("usage-v1") ? (200, usage) : nothing
+        case ("GET", "usage", 1):
+            guard usageCapabilities.contains("usage-v1") else { return nothing }
+            return used(from: query["from"], to: query["to"]).map { (200, $0) } ?? Self.invalid
         case ("GET", "limits", 1): return limits.map { (200, $0) } ?? nothing
         case ("POST", "search", 1):
             // The words are not in the target, which is not sealed.
@@ -1284,6 +1286,17 @@ public actor FakeMachine: Transport {
             }
         default: return nothing
         }
+    }
+
+    /// Nil when these are no days, are in the wrong order or are more than 31.
+    private func used(from: String?, to: String?) -> JSONValue? {
+        let day = Date.ISO8601FormatStyle().year().month().day()
+        // The form is looked at by writing the day anew: the style also takes a day that has words behind it.
+        guard let from, let to, let first = try? day.parse(from), let last = try? day.parse(to), day.format(first) == from, day.format(last) == to,
+            (0..<31 * 86400).contains(last.timeIntervalSince(first)), var said = usage.object
+        else { return nil }
+        said["entries"] = .array((usage["entries"]?.array ?? []).filter { (from...to).contains($0["day"]?.string ?? "") })
+        return .object(said)
     }
 
     /// The phone takes the code, or asks once more. Whoever comes with anything else was refused by the door.

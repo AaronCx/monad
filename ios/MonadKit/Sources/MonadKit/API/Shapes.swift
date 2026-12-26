@@ -815,29 +815,33 @@ public enum MachineEvent: Equatable, Sendable {
 
 // MARK: - Usage, limits, changes
 
-/// Tokens as the machine's log has them. Unknown is nil and never zero.
+/// What an entry counts. The tokens are those of the turns that said what they used.
 public struct TokenCount: Codable, Hashable, Sendable {
+    /// All that went in.
     public var input: Int64
+    /// Thinking included.
     public var output: Int64
     /// Read from a cache, and part of `input`.
     public var cached: Int64
-    /// Turns that are counted here.
+    /// None in the entry of a model that a turn used beside another one: such a turn counts where it used the most.
     public var turns: Int
-    /// Turns of which the tokens are not known: from before monad kept them, or from a server that does not say.
+    /// Those of `turns` that did not say what they used: they failed, their server counts nothing, or they are from before monad kept it.
     public var unknownTurns: Int
-    /// In dollars. Always an estimate, and nil when there is no price to estimate with.
-    public var estimatedCost: Double?
+    /// Those of `turns` that said it, and used more or can have. Nil for none.
+    public var partialTurns: Int?
 }
 
-/// `GET usage?from=<day>&to=<day>`: whole days, in the time zone of the machine, which it names.
+/// `GET usage?from=<day>&to=<day>`: whole days, both included and 31 at most, in the time zone of the machine, which it names.
 public struct Usage: Codable, Hashable, Sendable {
-    /// One combination of a day, a model and a session; the sums by any of them are the phone's to make, so that totals
+    /// One combination of a day, a backend, a model and a session; the sums by any of them are the phone's to make, so that totals
     /// and parts always agree.
     public struct Entry: Codable, Hashable, Sendable {
         /// "2026-12-16".
         public var day: String
         public var backend: String
+        /// As the vendor names it, or else as it was chosen. Nil where nobody said.
         public var model: String?
+        /// Nil for a plain chat, and for a folder that nobody registered or picked.
         public var projectId: String?
         public var sessionId: String
         public var tokens: TokenCount
@@ -845,7 +849,7 @@ public struct Usage: Codable, Hashable, Sendable {
 
     public var timeZone: String
     public var entries: [Entry]
-    /// Names for the ids in the entries, also of what is closed or gone by now.
+    /// Names for the ids in the entries, also of what is closed or gone by now. A session without a title has none.
     public var projects: [String: String]
     public var sessions: [String: String]
 }
