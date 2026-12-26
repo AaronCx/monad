@@ -281,6 +281,24 @@ import Testing
         await stage.app.end()
     }
 
+    /// The same repository on two computers is two rows, and their names do not say which is which. Two rows on one computer have nothing to add.
+    @Test func aNameThatIsOnTwoComputersSaysWhereItIs() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let entries = [
+            Stage.entry("2026-12-16", project: "p", session: "a", input: 40), Stage.entry("2026-12-16", project: "q", session: "c", input: 5),
+            Stage.entry("2026-12-16", session: "d", input: 4),
+        ]
+        await studio.set(projects: [], usage: Stage.answer(entries, projects: ["p": "atlas", "q": "harbor"], sessions: ["a": "Tidy"]))
+        let other = Stage.entry("2026-12-16", project: "p", session: "a", input: 30)
+        await tower.set(projects: [], usage: Stage.answer([other], projects: ["p": "atlas"], sessions: ["a": "Tidy"]))
+        let stage = try await Stage(studio, tower), usage = stage.usage
+        await usage.load()
+        func words(_ parts: [UsageModel.Part]) -> [String] { parts.map { [$0.name, $0.note].compactMap(\.self).joined(separator: " | ") } }
+        #expect(words(usage.projects) == ["atlas | Studio", "atlas | Tower", "harbor", "No project | A plain chat, or a folder that is not on the list."])
+        #expect(words(usage.sessions) == ["Tidy | Studio", "Tidy | Tower", "Without a title", "Without a title"])
+        await stage.app.end()
+    }
+
     @Test(arguments: [(8, nil), (9, "1 more session"), (20, "12 more sessions")]) func theSessionsWithTheMost(count: Int, more: String?) async throws {
         let studio = FakeMachine(name: "Studio")
         let entries = (1...count).map { Stage.entry("2026-12-16", session: "s\($0)", input: Int64($0) * 10) }

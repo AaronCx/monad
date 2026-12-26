@@ -48,6 +48,8 @@ public final class UsageModel {
         public var sum: Sum
         /// What the name does not say.
         public var note: String?
+        /// Of a part that is only on one computer, its name.
+        var machine: String?
     }
 
     /// What there is to show.
@@ -264,15 +266,27 @@ public final class UsageModel {
     // MARK: Sums
 
     /// `id`: what belongs together. An id that a computer gave is one only there, so that of the computer goes with it.
-    private func parts(_ id: (Usage.Entry, Answer) -> String, named name: (Usage.Entry, Answer) -> String) -> [Part] {
+    private func parts(
+        _ id: (Usage.Entry, Answer) -> String, named name: (Usage.Entry, Answer) -> String, on machine: (Usage.Entry, Answer) -> String? = { _, _ in nil }
+    ) -> [Part] {
         var parts: [String: Part] = [:]
         for answer in answers {
             for entry in answer.usage.entries where chosenDay == nil || entry.day == chosenDay {
                 let id = id(entry, answer)
-                parts[id, default: Part(id: id, name: name(entry, answer), sum: Sum())].sum += Sum(entry.tokens)
+                parts[id, default: Part(id: id, name: name(entry, answer), sum: Sum(), machine: machine(entry, answer))].sum += Sum(entry.tokens)
             }
         }
         return parts.values.sorted { ($0.sum.tokens, $1.name, $1.id) > ($1.sum.tokens, $0.name, $0.id) }
+    }
+
+    /// The same name on two computers would be two rows that nobody can tell from each other.
+    private func apart(_ parts: [Part]) -> [Part] {
+        let places = Dictionary(grouping: parts, by: \.name).mapValues { Set($0.map(\.machine)).count }
+        return parts.map { part in
+            var part = part
+            if places[part.name] != 1 { part.note = part.machine }
+            return part
+        }
     }
 
     /// As at a session. The list of the computer can lack this one by now.
@@ -288,11 +302,11 @@ public final class UsageModel {
     }
     public var harnesses: [Part] { parts(harness, named: { Exact.shown(harness($0, $1)) }) }
     public var projects: [Part] {
-        parts({ entry, answer in entry.projectId.map { "\(answer.machine.id) \($0)" } ?? "" }) { entry, answer in
+        let all = parts({ entry, answer in entry.projectId.map { "\(answer.machine.id) \($0)" } ?? "" }) { entry, answer in
             guard let id = entry.projectId else { return UsageWords.noProject }
             return answer.usage.projects[id].map { Exact.name($0, onMac: answer.machine.isMac) } ?? UsageWords.unnamedProject
-        }
-        .map { part in
+        } on: { $0.projectId == nil ? nil : $1.machine.name }
+        return apart(all).map { part in
             var part = part
             if part.id.isEmpty { part.note = UsageWords.whyNoProject }
             return part
@@ -300,10 +314,10 @@ public final class UsageModel {
     }
     /// Those with the most, and all others in one row, or the list would not add up to the total.
     public var sessions: [Part] {
-        let all = parts({ "\($1.machine.id) \($0.sessionId)" }, named: { $1.usage.sessions[$0.sessionId] ?? UsageWords.noTitle })
-        let rest = all.dropFirst(8)
-        if rest.isEmpty { return all }
-        return all.prefix(8) + [Part(id: "", name: UsageWords.moreSessions(rest.count), sum: rest.reduce(into: Sum()) { $0 += $1.sum })]
+        let all = parts({ "\($1.machine.id) \($0.sessionId)" }, named: { $1.usage.sessions[$0.sessionId] ?? UsageWords.noTitle }, on: { $1.machine.name })
+        let (most, rest) = (apart(Array(all.prefix(8))), all.dropFirst(8))
+        if rest.isEmpty { return most }
+        return most + [Part(id: "", name: UsageWords.moreSessions(rest.count), sum: rest.reduce(into: Sum()) { $0 += $1.sum })]
     }
     public var machines: [Part] { parts({ $1.machine.id }, named: { $1.machine.name }) }
 

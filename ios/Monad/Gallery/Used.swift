@@ -89,9 +89,9 @@ enum UsagePicture: String, CaseIterable {
 
     var shots: [Gallery.Shot] {
         func shot(_ end: String, _ size: CGSize, _ type: DynamicTypeSize = .large) -> Gallery.Shot { Gallery.Shot(rawValue + end, size: size, type: type) { try await stage() } }
-        let page = shot("", Gallery.tall(2100))
+        let page = shot("", Gallery.tall(2200))
         // As much as the phone shows at once, and the whole page.
-        let large = [shot("-large", Gallery.folded, .accessibility3), shot("-large-whole", Gallery.tall(4600), .accessibility3)]
+        let large = [shot("-large", Gallery.folded, .accessibility3), shot("-large-whole", Gallery.tall(4800), .accessibility3)]
         return switch self {
         case .usual: [page, shot("-folded", Gallery.folded), shot("-unfolded", Gallery.unfolded)] + large
         case .unknown, .limits: [page] + large
