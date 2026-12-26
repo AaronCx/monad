@@ -55,12 +55,16 @@ actor UsageLine: Transport {
     let clock: Moment
     let usage: UsageModel
 
-    /// `isOn`: false for an app that has heard nothing of its computers yet.
-    init(_ machines: FakeMachine..., at time: String = "2026-12-16T15:00:00Z", phone zone: String = "GMT", calendar: Calendar.Identifier = .gregorian, isOn: Bool = true) async throws {
+    /// `isOn`: false for an app that has heard nothing of its computers yet. `pauses`: those of the page last until the test ends them.
+    init(
+        _ machines: FakeMachine..., at time: String = "2026-12-16T15:00:00Z", phone zone: String = "GMT", calendar: Calendar.Identifier = .gregorian, isOn: Bool = true,
+        pauses: Pauses? = nil
+    ) async throws {
         let (line, clock) = (UsageLine(machines), Moment(time))
         var environment = environment(machines)
         environment.transport = { line }
         environment.now = { clock.now }
+        if let pauses { environment.pause = { await pauses.wait($0) } }
         let app = AppModel(environment)
         for machine in machines {
             let key = SoftwareKey()

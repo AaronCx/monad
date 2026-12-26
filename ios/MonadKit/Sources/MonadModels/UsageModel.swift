@@ -67,8 +67,7 @@ public final class UsageModel {
         let days: [String]
         /// Its zone, by its own word.
         let zone: TimeZone
-        /// Its today was another day than that of the phone.
-        let isElsewhere: Bool
+        let askedAt: Date
     }
 
     /// What came for one span, each by the id of the computer.
@@ -89,7 +88,7 @@ public final class UsageModel {
     /// Nil until somebody asked for the span on screen. What came for another one never stands under its name.
     private var current: Round? { round?.span == span ? round : nil }
     /// In the order of the computers.
-    private var answers: [Answer] { app.machines.compactMap { current?.answers[$0.id] } }
+    private var answers: [Answer] { app.machines.compactMap(answer) }
     /// Of each computer that has them, for whatever span. They are of now.
     private var plans: [String: Limits] = [:]
     /// The computers whose limits did not come.
@@ -97,6 +96,8 @@ public final class UsageModel {
     @ObservationIgnored private var order = AnswerOrder()
     /// Of each computer, as it said last.
     @ObservationIgnored private var zones: [String: TimeZone] = [:]
+    /// How many days began while the page was open.
+    private var mornings = 0
     private let app: AppModel
     /// The phone's.
     private let zone: TimeZone
@@ -124,13 +125,46 @@ public final class UsageModel {
     private static func today(in zone: TimeZone, at now: Date) -> String { now.formatted(Date.ISO8601FormatStyle(timeZone: zone).year().month().day()) }
 
     /// Whose days they are, where not the phone's.
-    public var elsewhere: String? { words(UsageWords.elsewhere, of: answers.filter(\.isElsewhere).map(\.machine)) }
+    public var elsewhere: String? {
+        let here = Self.today(in: zone, at: now)
+        return words(UsageWords.elsewhere, of: answers.filter { $0.days.last != here }.map(\.machine))
+    }
 
     // MARK: Loading
 
+    /// Once this is something else the screen asks anew.
+    public struct Occasion: Hashable, Sendable {
+        var span: Span
+        var mornings: Int
+        /// The computers that can say what was used, for all that is known.
+        var machines: [String]
+    }
+    public var occasion: Occasion { Occasion(span: span, mornings: mornings, machines: app.machines.filter { $0.info?.supportsUsage != false }.map(\.id)) }
+
+    /// For as long as the page is on screen. Nobody pulls at midnight, so it finds by itself that a day begins, here or where a computer is.
+    public func watch() async {
+        var before = now
+        while !Task.isCancelled {
+            // In every zone a day begins with a minute.
+            await app.environment.pause(.seconds(60 - before.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)))
+            let now = now
+            if Set(zones.values).union([zone]).contains(where: { Self.today(in: $0, at: before) != Self.today(in: $0, at: now) }) { mornings += 1 }
+            before = now
+        }
+    }
+
+    /// Nil once its today is another day: then these are the numbers of a time that has another name by now.
+    private func answer(of machine: MachineModel) -> Answer? {
+        guard let answer = current?.answers[machine.id], Self.today(in: answer.zone, at: answer.askedAt) == Self.today(in: answer.zone, at: now) else { return nil }
+        return answer
+    }
+
+    /// Also while one is not asked yet that can say it: what is there lacks it, and nothing else says so.
     public var isLoading: Bool {
         guard let current else { return true }
-        return app.machines.contains { current.asked.contains($0.id) }
+        return app.machines.contains { machine in
+            current.asked.contains(machine.id) || machine.info?.supportsUsage == true && answer(of: machine) == nil && current.problems[machine.id] == nil
+        }
     }
     public var state: State {
         if answers.contains(where: { !$0.usage.entries.isEmpty }) { return .sums }
@@ -192,7 +226,7 @@ public final class UsageModel {
             days = own
             said = try await usage(own)
         }
-        return Answer(machine: machine, usage: said, days: days, zone: named(said), isElsewhere: days.last != self.days(of: span, in: zone, at: now).last)
+        return Answer(machine: machine, usage: said, days: days, zone: named(said), askedAt: now)
     }
 
     /// A no to this says nothing about what was used, so it is no problem of the sums.
