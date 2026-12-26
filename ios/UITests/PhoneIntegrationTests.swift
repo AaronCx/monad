@@ -109,8 +109,7 @@ final class PhoneIntegrationTests: XCTestCase {
             let field = alert.textFields.firstMatch
             XCTAssert(field.waitForExistence(timeout: 10))
             XCTAssertNotEqual(field.value as? String, "Discard this")
-            field.tap()
-            field.typeText(cancel ? "Discard this" : "Run a smaller test")
+            app.write(cancel ? "Discard this" : "Run a smaller test", in: field)
             app.tapInTheAlert(cancel ? "Cancel" : "Deny")
             XCTAssert(alert.waitForNonExistence(timeout: 10))
             if cancel { XCTAssert(deny.waitForExistence(timeout: 10)) }
@@ -139,8 +138,7 @@ final class PhoneIntegrationTests: XCTestCase {
         let alert = app.alerts.firstMatch
         let field = alert.textFields.firstMatch
         XCTAssert(field.waitForExistence(timeout: 10))
-        field.tap()
-        field.typeText("Run a smaller test")
+        app.write("Run a smaller test", in: field)
         // A second until it is gone, and four until the app no longer hopes.
         let end = Date(timeIntervalSinceNow: 10)
         while Date() < end {
