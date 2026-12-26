@@ -831,16 +831,19 @@ final class DemoTests: XCTestCase {
         XCTAssert(answer.waitForExistence(timeout: 60) && more.waitForExistence(timeout: 10))
         let start = answer.standsStill().minY
         var place = start
-        // Now and then the simulated finger lets go with a swing, and that takes the page to its end. An app that goes there by itself does it each time.
-        for _ in 0..<4 where place <= start + 8 {
+        // Now and then the simulated finger lets go with a swing, and that takes the page to its end. Only then it may try again.
+        for _ in 0..<4 {
             drag({ move(by: 50) }, until: { answer.frame.minY > start + 30 })
             let higher = answer.standsStill().minY
             XCTAssert(higher > start + 30 && higher < start + 80, "it is \(higher - start) points higher")
             XCTAssert(newest.waitForExistence(timeout: 5), "nothing says how to come back")
             // A little down again, to have the line where it can be read best.
+            let swings = counted("swings")
             drag({ move(by: -20) }, until: { answer.frame.minY < higher - 4 })
             place = answer.standsStill().minY
             XCTAssertLessThan(place, higher, "the page did not go down")
+            if place > start + 8 { break }
+            XCTAssertGreaterThan(counted("swings"), swings, "the page went back to its end by itself")
         }
         XCTAssertGreaterThan(place, start + 8, "the page went back to its end each time")
         more.tap()

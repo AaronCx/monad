@@ -84,13 +84,7 @@ final class ScrollTests: XCTestCase {
     }
 
     /// How many fingers came and went while the app was busy.
-    private var late: UInt64 {
-        var token: Int32 = 0, count: UInt64 = 0
-        notify_register_check("monad.demo.late", &token)
-        notify_get_state(token, &count)
-        notify_cancel(token)
-        return count
-    }
+    private var late: UInt64 { counted("late") }
 
     /// An app that is busy as the finger comes hears of the whole drag in one go, when the finger is gone. The page has not moved then.
     func testADragThatTheAppHearsOfLateAnswersNothing() {
