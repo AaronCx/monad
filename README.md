@@ -909,9 +909,9 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 ### What's next
 
 - Improve the native loop, one measured change at a time. Gemini support over ACP is planned.
-- Pair a real iPhone through Tailscale and answer permission questions from it, before the app is distributed. Token counts
-  come next, and file changes and plan limits need support on the host. Wake-on-LAN and notifications
-  are planned.
+- Pair a real iPhone through Tailscale and answer permission questions from it, before the app is distributed. The page
+  of token counts still has to be tried with a real `monadd`, and file changes and plan limits need support on the host.
+  Wake-on-LAN and notifications are planned.
 - **R3** covers desktop and web clients over ACP. **R5** covers GitHub-triggered reviews, Check
   Runs and review comments through a GitHub App.
 
