@@ -60,6 +60,10 @@ export class FakeTerminal implements Terminal {
     return answer;
   }
 
+  async toTheEnd<T>(work: () => Promise<T>): Promise<T> {
+    return await work();
+  }
+
   async unseen<T>(work: () => Promise<T>): Promise<T> {
     return await work();
   }

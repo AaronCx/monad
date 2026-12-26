@@ -43,7 +43,8 @@ async function onScreen(command: string[], typed: Typed[]): Promise<{ code: numb
   let from = 0;
   const waiting = [...typed];
   const decoder = new TextDecoder();
-  const run = Bun.spawn(command, {
+  // At Ctrl-C a terminal throws away what was written and not read yet, and with it what monad said a moment before. Not this one.
+  const run = Bun.spawn(["sh", "-c", 'stty noflsh; exec "$@"', "sh", ...command], {
     env,
     terminal: {
       cols: 100,
@@ -274,13 +275,16 @@ describe.skipIf(NOT_HERE)("a sign-in that somebody stops", () => {
     await signedIn(bench, "chatgpt");
     const { ids } = await signIns();
     // More often than anybody can press it, until the command has ended: there is no moment in which it harms.
+    let isOver = false; // On Linux the terminal stays open when the command has ended.
     const presses = async (_: number, terminal: Bun.Terminal) => {
-      while (!terminal.closed) {
+      while (!isOver && !terminal.closed) {
         terminal.write("\x03");
-        await Bun.sleep(5);
+        await Bun.sleep(0);
       }
     };
-    const { code, screen } = await atTerminal(["login", "opencode", "openai"], ["Enter your OpenAI API key", `${KEY}\r`], ["Connected to OpenAI", presses, 0]);
+    const { code, screen } = await atTerminal(["login", "opencode", "openai"], ["Enter your OpenAI API key", `${KEY}\r`], ["Connected to OpenAI", presses, 0]).finally(() => {
+      isOver = true;
+    });
     expect(screen).toContain("opencode is signed in with OpenAI for monad.");
     expect([0, 130]).toContain(code); // One that comes as the command ends, with all of it done, ends it as it does any program.
     const now = await signIns();

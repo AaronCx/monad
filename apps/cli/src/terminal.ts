@@ -28,6 +28,11 @@ export interface Terminal {
    */
   quietly<T>(work: Promise<T>): Promise<T | undefined>;
   /**
+   * Runs `work` to its end, whatever is typed or pasted meanwhile. None of it is shown or kept, and Ctrl-C ends neither monad nor a
+   * program that `work` starts: a terminal tells all of them.
+   */
+  toTheEnd<T>(work: () => Promise<T>): Promise<T>;
+  /**
    * The terminal itself shows nothing of what is typed or pasted while `work` runs, and keeps it for whoever reads next: a program
    * that `work` starts, for one, which shows what it wants of it. Ctrl-C stays what it is.
    */
@@ -57,33 +62,18 @@ export function processTerminal(): Terminal {
       return answer;
     },
     async quietly(work) {
-      const { stdin } = process;
-      if (!interactive) {
-        return await work;
-      }
       const { promise: interrupted, resolve } = Promise.withResolvers<undefined>();
-      // Without this the terminal itself shows what is typed. Ctrl-C is then a character too.
-      const listener = (typed: Buffer | string): void => {
-        if (typed.includes("\u0003")) {
-          process.stdout.write("\n");
-          resolve(undefined);
-        }
-      };
-      // A terminal that is gone is an error here on Linux. One that nobody hears would end monad in the middle of the work.
-      const isGone = (): void => {};
-      stdin.on("error", isGone);
-      stdin.setRawMode(true);
-      stdin.on("data", listener);
-      stdin.resume();
-      try {
-        return await Promise.race([work, interrupted]);
-      } finally {
-        stdin.off("data", listener);
-        stdin.pause();
-        stdin.setRawMode(false);
-        stdin.off("error", isGone);
-      }
+      return await hearing(
+        (typed) => {
+          if (typed.includes("\u0003")) {
+            process.stdout.write("\n");
+            resolve(undefined);
+          }
+        },
+        () => Promise.race([work, interrupted]),
+      );
     },
+    toTheEnd: (work) => hearing(() => {}, work),
     async unseen(work) {
       if (!interactive || process.platform === "win32") {
         return await work();
@@ -104,6 +94,29 @@ export function processTerminal(): Terminal {
       };
     },
   };
+
+  /** Runs `work` while whatever is typed goes to `listener` and nowhere else. */
+  async function hearing<T>(listener: (typed: Buffer | string) => void, work: () => Promise<T>): Promise<T> {
+    const { stdin } = process;
+    if (!interactive) {
+      return await work();
+    }
+    // A terminal that is gone is an error here on Linux. One that nobody hears would end monad in the middle of the work.
+    const isGone = (): void => {};
+    stdin.on("error", isGone);
+    // Without this the terminal itself shows what is typed. Ctrl-C is then a character too.
+    stdin.setRawMode(true);
+    stdin.on("data", listener);
+    stdin.resume();
+    try {
+      return await work();
+    } finally {
+      stdin.off("data", listener);
+      stdin.pause();
+      stdin.setRawMode(false);
+      stdin.off("error", isGone);
+    }
+  }
 
   /** The system's own program for the settings of a terminal. Bun can only turn all of them off, Ctrl-C included. */
   function stty(words: string): string {
