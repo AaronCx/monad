@@ -74,8 +74,8 @@ public final class UsageModel {
     /// What came for one span, each by the id of the computer.
     private struct Round {
         let span: Span
-        /// All have answered or failed.
-        var isOver = false
+        /// Those that were asked and have not answered yet.
+        var asked: Set<String> = []
         var answers: [String: Answer] = [:]
         var problems: [String: String] = [:]
     }
@@ -128,7 +128,10 @@ public final class UsageModel {
 
     // MARK: Loading
 
-    public var isLoading: Bool { current?.isOver != true }
+    public var isLoading: Bool {
+        guard let current else { return true }
+        return app.machines.contains { current.asked.contains($0.id) }
+    }
     public var state: State {
         if answers.contains(where: { !$0.usage.entries.isEmpty }) { return .sums }
         return isLoading ? .loading : answers.isEmpty ? .missing : .nothing
@@ -137,25 +140,32 @@ public final class UsageModel {
     /// All computers at once, and each stands there as soon as it has answered. What was there for the same span stays until then.
     public func load() async {
         let (question, span, now) = (order.ask(), span, now)
-        if current == nil { round = Round(span: span) } else { round?.isOver = false }
+        var round = current ?? Round(span: span)
+        round.asked = Set(app.machines.map(\.id))
+        self.round = round
         await withTaskGroup(of: Void.self) { group in
             for machine in app.machines { group.addTask { await self.read(machine, span, now, for: question) } }
         }
-        if counts(question) { round?.isOver = true }
     }
 
     /// Not when somebody asked again meanwhile, and not when this load was ended: then nobody refused anything, and whoever ended it asks anew.
     private func counts(_ question: Int) -> Bool { !Task.isCancelled && order.isNewest(question) }
 
     private func read(_ machine: MachineModel, _ span: Span, _ now: Date, for question: Int) async {
+        // The page can be open before the computer has said what it can.
+        let failure = machine.info == nil ? await machine.askForOffer() : nil
+        guard counts(question) else { return }
+        if let failure { return put(nil, machine.words(for: failure), of: machine) }
+        // Each for itself: when the one is slow or fails, the other one stands there all the same.
+        async let plan: Void = readPlan(of: machine, for: question)
+        await readUsage(of: machine, span, now, for: question)
+        await plan
+    }
+
+    private func readUsage(of machine: MachineModel, _ span: Span, _ now: Date, for question: Int) async {
         do throws(MachineFailure) {
-            // The page can be open before the computer has said what it can.
-            if machine.info == nil, let failure = await machine.askForOffer() { throw failure }
-            guard counts(question) else { return }
-            async let plan: Void = readPlan(of: machine, for: question)
             let answer = machine.info?.supportsUsage == true ? try await ask(machine, span, now, for: question) : nil
             if counts(question) { put(answer, nil, of: machine) }
-            await plan
         } catch {
             // Also what it said before goes, or an old number would be in a new sum.
             if counts(question) { put(nil, machine.words(for: error), of: machine) }
@@ -163,6 +173,7 @@ public final class UsageModel {
     }
 
     private func put(_ answer: Answer?, _ problem: String?, of machine: MachineModel) {
+        round?.asked.remove(machine.id)
         round?.answers[machine.id] = answer
         round?.problems[machine.id] = problem
         if let answer { zones[machine.id] = answer.zone }
