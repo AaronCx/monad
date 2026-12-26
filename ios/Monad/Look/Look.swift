@@ -151,6 +151,8 @@ struct Marble: View {
                 .position(
                     x: space.size.width / 2 + reach * 0.7 * (CGFloat(seed / 360 % 7) / 3 - 1), y: space.size.height / 2 + reach * 0.7 * (CGFloat(seed / 2520 % 7) / 3 - 1))
                 .onAppear { isOn = flows }
+                // In a ring it is there before it has something to show.
+                .onChange(of: flows) { if flows { isOn = true } }
         }
         .accessibilityHidden(true)
     }
@@ -182,13 +184,15 @@ struct StateRing: View {
         let width = unit * 0.145
         ZStack {
             Circle().inset(by: width / 2).stroke(Look.track, lineWidth: width)
-            if let context, activity != .off {
-                Group { if contrast == .increased { Look.ink } else { Marble(name: name, flows: activity == .working, enlarged: 6) } }
-                    .mask {
-                        Circle().inset(by: width / 2).trim(from: 0, to: min(1, max(0.04, context)))
-                            .stroke(style: StrokeStyle(lineWidth: width, lineCap: .round)).rotationEffect(.degrees(-90))
-                    }
-            }
+            // The image is there also when nothing of it shows: one that comes or goes within the button of a bar changes the button.
+            let share = activity == .off ? nil : context
+            Marble(name: name, flows: activity == .working && share != nil && contrast != .increased, enlarged: 6)
+                .overlay { if contrast == .increased { Look.ink } }
+                .mask {
+                    Circle().inset(by: width / 2).trim(from: 0, to: min(1, max(0.04, share ?? 0)))
+                        .stroke(style: StrokeStyle(lineWidth: width, lineCap: .round)).rotationEffect(.degrees(-90))
+                }
+                .opacity(share == nil ? 0 : 1)
             switch activity {
             case .idle, .off: EmptyView()
             case .working:
