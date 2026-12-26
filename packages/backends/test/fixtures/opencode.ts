@@ -42,6 +42,8 @@ export interface OpencodeBench {
   user: string;
   repo: string;
   model: FakeChat;
+  /** The end of each opencode that monad ended: done once none of its processes runs any more. */
+  endings: Array<Promise<void>>;
   /** What opencode or a command wanted of any other computer. It got nothing. */
   outside: string[];
   env: Record<string, string | undefined>;
@@ -97,8 +99,10 @@ export function opencodeBench(): OpencodeBench {
     },
   });
   const monads: CodexMonad[] = [];
+  const endings: Array<Promise<void>> = [];
   return {
     root,
+    endings,
     state,
     user,
     repo,
@@ -128,7 +132,17 @@ export function opencodeBench(): OpencodeBench {
         stderr: "ignore",
         ...options,
       });
-      const monad = monadWith({ root, repo }, backend, { idleEndMs, db });
+      const noted: typeof backend = async (...given) => {
+        const made = await backend(...given);
+        const close = made.close.bind(made);
+        made.close = () => {
+          const ending = close();
+          endings.push(ending.catch(() => {}));
+          return ending;
+        };
+        return made;
+      };
+      const monad = monadWith({ root, repo }, noted, { idleEndMs, db });
       monads.push(monad);
       return monad;
     },
@@ -206,6 +220,8 @@ export class OpencodeChat {
    */
   async turn(answers: NextAnswer[], answer: Answer | ((card: QuestionCard, params: RequestPermissionRequest) => Answer | Promise<Answer>) = "no", text = "go"): Promise<OpencodeTurn> {
     const { bench, monad, id } = this;
+    // One that monad ended goes on for a moment, and can ask the model once more: it would get the first of these answers.
+    await Promise.all(bench.endings);
     bench.model.next.splice(0, Number.POSITIVE_INFINITY, ...answers);
     const [requests, told] = [bench.model.requests.length, monad.told(id).length];
     const asked: QuestionCard[] = [];
