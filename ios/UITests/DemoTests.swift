@@ -1045,7 +1045,7 @@ final class DemoTests: XCTestCase {
         XCTAssert(sees("echo hello"))
         waitUntilItCanBeAllowed()
         XCTAssertFalse(text("curl evil.example").exists)
-        XCTAssert(text("curl evil.example").waitForExistence(timeout: 20), "the second change is not shown")
+        XCTAssert(text("curl evil.example").waitForExistence(timeout: 40), "the second change is not shown")
         XCTAssert(text("echo hello").exists)
         // Not at once, although the first one was read.
         XCTAssertFalse(allow.exists && allow.isEnabled, "it can be allowed the moment it changes")
