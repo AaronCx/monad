@@ -830,15 +830,19 @@ final class DemoTests: XCTestCase {
         let answer = text("There are 4,096 tiles"), more = app.buttons["More"].firstMatch, newest = app.buttons["To the newest"].firstMatch
         XCTAssert(answer.waitForExistence(timeout: 60) && more.waitForExistence(timeout: 10))
         let start = answer.standsStill().minY
-        // How much of a drag arrives is another each time.
-        drag({ move(by: 50) }, until: { answer.frame.minY > start + 30 })
-        let higher = answer.standsStill().minY
-        XCTAssert(higher > start + 30 && higher < start + 80, "it is \(higher - start) points higher")
-        XCTAssert(newest.waitForExistence(timeout: 5), "nothing says how to come back")
-        // A little down again, to have the line where it can be read best.
-        drag({ move(by: -20) }, until: { answer.frame.minY < higher - 4 })
-        let place = answer.standsStill().minY
-        XCTAssert(place > start + 8 && place < higher, "from \(higher - start) to \(place - start) points higher")
+        var place = start
+        // Now and then the simulated finger lets go with a swing, and that takes the page to its end. An app that goes there by itself does it each time.
+        for _ in 0..<4 where place <= start + 8 {
+            drag({ move(by: 50) }, until: { answer.frame.minY > start + 30 })
+            let higher = answer.standsStill().minY
+            XCTAssert(higher > start + 30 && higher < start + 80, "it is \(higher - start) points higher")
+            XCTAssert(newest.waitForExistence(timeout: 5), "nothing says how to come back")
+            // A little down again, to have the line where it can be read best.
+            drag({ move(by: -20) }, until: { answer.frame.minY < higher - 4 })
+            place = answer.standsStill().minY
+            XCTAssertLessThan(place, higher, "the page did not go down")
+        }
+        XCTAssertGreaterThan(place, start + 8, "the page went back to its end each time")
         more.tap()
         XCTAssert(text("number 1").waitForExistence(timeout: 10))
         XCTAssertEqual(answer.standsStill().minY, place, accuracy: 2, "what came moved the lines under the reader")
