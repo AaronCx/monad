@@ -1259,7 +1259,9 @@ extension MachineStore {
         try await eventually("said of both") { screen.talk.heldNotice?.hasPrefix("2 messages") == true }
         await screen.line.letGo()
         for one in sending { await one.value }
-        #expect(screen.states == [.queued, .queued])
+        // It was red once in some thousand runs, and nobody could tell why.
+        let asked = await screen.host.requests.suffix(14)
+        #expect(screen.states == [.queued, .queued], "\(screen.states), \(screen.talk.heldNotice ?? "no hold is known"), \(asked)")
         #expect(try await queue(of: screen) == ["held", "The outline", "one", "two"])
         await screen.end()
     }
