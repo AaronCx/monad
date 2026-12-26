@@ -21,7 +21,8 @@ public final class Lock {
     /// What the app switcher shows is a picture of the app, so the conversations are covered before it is taken. Unless nobody wants the question, also
     /// until the app is on screen for the first time.
     public private(set) var isCovered = true
-    /// It was in front since its start. On the way there, a cover that was not up from the beginning would only flash.
+    /// It was in front since its start. On the way there, a cover that was not up from the beginning would only flash. That is safe because nothing private
+    /// is read before the app is in front: `AppModel` loads only then.
     private var wasHere = false
     private var leftAt: ContinuousClock.Instant?
     private var isAsking = false
