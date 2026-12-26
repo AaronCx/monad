@@ -36,14 +36,7 @@ final class FolderTests: XCTestCase {
         XCTAssert(element("folder.path").wait(for: \.label, toEqual: path, timeout: 15), "it is not the page of \(path)")
     }
 
-    /// On a folded phone the buttons of the bar are in a strip beside the camera.
-    private func back() {
-        for name in ["BackButton", "Back"] where app.buttons[name].firstMatch.exists && app.buttons[name].firstMatch.isHittable {
-            app.buttons[name].firstMatch.tap()
-            return
-        }
-        XCTFail("no way back")
-    }
+    private func back() { app.goBack() }
 
     private var place: XCUIElement { app.buttons["start.place"].firstMatch }
 
@@ -89,6 +82,32 @@ final class FolderTests: XCTestCase {
         element("session.details").tap()
         XCTAssert(app.navigationBars["Session"].firstMatch.waitForExistence(timeout: 10))
         XCTAssert(app.staticTexts["Folder"].firstMatch.waitForExistence(timeout: 5) && app.staticTexts["lighthouse"].firstMatch.exists, "the session is somewhere else")
+    }
+
+    /// With the keyboard still there, whichever way one leaves the page. The next one is without it, and the sheet can be closed.
+    func testTheSearchGoesWithTheFolderThatIsUsed() { leaveTheSearch { press("Use clients/lighthouse") } }
+    func testTheSearchGoesWithTheWayBack() {
+        leaveTheSearch {
+            for _ in 0..<4 where app.buttons["BackButton"].firstMatch.exists || app.buttons["Back"].firstMatch.exists {
+                back()
+                Thread.sleep(forTimeInterval: 1)
+            }
+        }
+    }
+
+    private func leaveTheSearch(by leave: () -> Void) {
+        openTheSheet()
+        press("Other folder", above: place)
+        for name in ["code", "clients", "lighthouse"] { press(name) }
+        let search = app.searchFields.firstMatch
+        XCTAssert(search.waitForExistence(timeout: 10))
+        app.write("TIDE", in: search)
+        XCTAssert(app.buttons["tide-tables"].firstMatch.waitForExistence(timeout: 10) && app.keyboards.firstMatch.exists)
+        leave()
+        XCTAssert(place.waitForExistence(timeout: 10), "the sheet did not come")
+        XCTAssert(search.waitForNonExistence(timeout: 10), "the search came along")
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "the keyboard stays")
+        XCTAssert(app.buttons["Close"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10), "the sheet cannot be closed")
     }
 
     /// The next sheet begins there, also after another folder was used.

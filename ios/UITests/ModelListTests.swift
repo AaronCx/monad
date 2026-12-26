@@ -79,6 +79,28 @@ final class ModelListTests: XCTestCase {
         XCTAssert(wanted.wait(for: \.isSelected, toEqual: true, timeout: 10), "the tap did not count")
     }
 
+    /// Whoever looks for a model taps what was found, or goes back, with the keyboard still there. iOS kept the search open then: its field and the
+    /// keyboard came along to the sheet, over the button that closes it.
+    func testTheSearchGoesWithItsPageInANewSession() { leaveTheSearch(of: "94-opencode-models", by: { $0.tap() }) }
+    func testTheSearchGoesWithTheWayBackInANewSession() { leaveTheSearch(of: "94-opencode-models", by: { _ in self.app.goBack() }) }
+    func testTheSearchGoesWithItsPageInAChat() { leaveTheSearch(of: "87-opencode-chat-models", by: { $0.tap() }) }
+    func testTheSearchGoesWithTheWayBackInAChat() { leaveTheSearch(of: "87-opencode-chat-models", by: { _ in self.app.goBack() }) }
+
+    private func leaveTheSearch(of picture: String, by leave: (XCUIElement) -> Void) {
+        app.launchArguments = ["-gallery", picture]
+        app.launch()
+        let search = app.searchFields.firstMatch, found = row("Claude Haiku 4.5 (Anthropic)"), all = app.buttons["All 15 models"].firstMatch
+        XCTAssert(row("Claude Opus 5.6 (Anthropic)").waitForExistence(timeout: 60))
+        if all.waitForExistence(timeout: 2) { all.tap() }
+        XCTAssert(search.waitForExistence(timeout: 10), "the page did not come")
+        app.write("haiku 4.5 anthropic", in: search)
+        XCTAssert(found.waitForExistence(timeout: 10) && app.keyboards.firstMatch.exists, "nothing was found, or the keyboard is gone")
+        leave(found)
+        XCTAssert(search.waitForNonExistence(timeout: 10), "the search came along")
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "the keyboard stays")
+        XCTAssert(app.buttons["Close"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10), "the sheet cannot be closed")
+    }
+
     func testARowIsNeverSeenWithoutItsProvider() {
         let marked = open(), title = app.staticTexts["pc, on another computer"].firstMatch
         XCTAssertEqual(marked.label, "qwen3.8-coder-30b, pc, on another computer")
