@@ -82,7 +82,8 @@ import Testing
         let stage = try await Stage(studio, tower, phone: "America/New_York"), usage = stage.usage
         await usage.load()
         #expect(usage.days == (10...17).map { "2026-12-\($0)" } && usage.perDay.map(\.sum.tokens) == [1, 0, 0, 0, 0, 0, 6, 8])
-        #expect(usage.elsewhere == "The days are those where Tower is.")
+        // The other one has those of the phone.
+        #expect(usage.elsewhere == "For Tower the days are those where it is.")
         stage.addsUp()
         usage.chosenDay = "2026-12-16"
         #expect(usage.total.tokens == 6)
@@ -92,6 +93,7 @@ import Testing
         let far = try await Stage(studio, tower, at: "2026-12-16T10:30:00Z", phone: "Pacific/Pago_Pago")
         await far.usage.load()
         #expect(far.usage.days.last == "2026-12-17" && far.usage.elsewhere == "The days are those where Studio and Tower are.")
+        #expect(UsageWords.partlyElsewhere(["Studio", "Tower"]) == "For Studio and Tower the days are those where they are.")
         await far.app.end()
     }
 

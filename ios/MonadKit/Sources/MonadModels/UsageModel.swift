@@ -129,7 +129,8 @@ public final class UsageModel {
     /// Whose days they are, where not the phone's.
     public var elsewhere: String? {
         let here = Self.today(in: zone, at: now)
-        return words(UsageWords.elsewhere, of: answers.filter { $0.days.last != here }.map(\.machine))
+        let far = answers.filter { $0.days.last != here }.map(\.machine)
+        return words(far.count == answers.count ? UsageWords.elsewhere : UsageWords.partlyElsewhere, of: far)
     }
 
     // MARK: Loading
