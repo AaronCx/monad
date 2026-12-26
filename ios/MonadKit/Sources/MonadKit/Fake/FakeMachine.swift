@@ -152,6 +152,7 @@ public actor FakeMachine: Transport {
     /// for somebody at the computer.
     private var unsent: [String: (seq: Int64, message: Waiting?)] = [:]
     private var queueCapabilities = ["prompt-v1", "queue-signatures-v1"]
+    private var usageCapabilities = ["usage-v1", "changes-v1"]
     private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
     /// How the next messages end without the agent.
     private var ends: [Unreached] = []
@@ -201,7 +202,8 @@ public actor FakeMachine: Transport {
     /// What came with those of them that went through the door, out of the seal. Without a name where a test answers in its place.
     public private(set) var bodies: [(request: String, body: Data)] = []
     public var usage: JSONValue = ["timeZone": "Europe/Lisbon", "entries": [], "projects": [:], "sessions": [:]]
-    public var limits: JSONValue = ["windows": []]
+    /// Nil is a computer without limits-v1, as all of them are.
+    public var limits: JSONValue?
     public var projects: [Project] = []
 
     /// `address`: the name that Tailscale has for it, when that is another one.
@@ -336,6 +338,7 @@ public actor FakeMachine: Transport {
         return parts.count == kind.count && zip(parts, kind).allSatisfy { $0 == $1 || $1 == "*" }
     }
 
+    /// With `limits` it is a computer that has limits-v1.
     public func set(projects: [Project], usage: JSONValue? = nil, limits: JSONValue? = nil) {
         if projects != self.projects { foldersChanged() }
         self.projects = projects
@@ -562,6 +565,9 @@ public actor FakeMachine: Transport {
 
     /// An older computer offers fewer: "prompt-v1" alone, or none of them.
     public func set(queueCapabilities: [String]) { self.queueCapabilities = queueCapabilities }
+
+    /// An older computer has fewer of "usage-v1" and "changes-v1", or none.
+    public func set(usageCapabilities: [String]) { self.usageCapabilities = usageCapabilities }
 
     /// Holds what waits in a session, for a reason that no request of a phone makes. `asking`: not everything asks there, and the first message was
     /// not signed for that. `switching`: its mode is being switched at the computer. `message`: the session was stopped before its first message was
@@ -1023,8 +1029,8 @@ public actor FakeMachine: Transport {
         switch (method, path.first ?? "", path.count) {
         case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
         case ("GET", "machine", 1):
-            let capabilities = ["sessions", "usage", "changes"] + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities + harnesses.capabilities
-                + (folders == nil ? [] : ["folders-v1"])
+            let capabilities = ["sessions"] + usageCapabilities + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities + harnesses.capabilities
+                + (folders == nil ? [] : ["folders-v1"]) + (limits == nil ? [] : ["limits-v1"])
             defer { harnesses.look() }
             return (
                 200,
@@ -1047,8 +1053,8 @@ public actor FakeMachine: Transport {
             // Each list has new numbers. The older ones are still good.
             for index in questions.indices { questions[index].nonce = nonce(for: questions[index].key) }
             return (200, ["questions": value(questions)])
-        case ("GET", "usage", 1): return (200, usage)
-        case ("GET", "limits", 1): return (200, limits)
+        case ("GET", "usage", 1): return usageCapabilities.contains("usage-v1") ? (200, usage) : nothing
+        case ("GET", "limits", 1): return limits.map { (200, $0) } ?? nothing
         case ("POST", "search", 1):
             // The words are not in the target, which is not sealed.
             guard let fields = body.object, let words = fields["q"]?.string, Set(fields.keys).isSubset(of: ["q", "limit"]) else { return Self.invalid }
@@ -1268,6 +1274,7 @@ public actor FakeMachine: Transport {
                 // A number that was refused is used up too, and has no answer of its own.
                 if let nonce = asking.approval?.nonce, said.0 != 401 { replies[nonce] = (asking, said) }
                 return said
+            case ("GET", "changes", _) where !usageCapabilities.contains("changes-v1"): return nothing
             case ("GET", "changes", 3): return (200, ["version": "1", "files": .array(changes(of: id).map { ["path": .string($0.path), "status": $0.old == nil ? "added" : "modified", "added": .integer(Int64(LineDiff($0, onCard: false).added)), "removed": .integer(Int64(LineDiff($0, onCard: false).removed))] })])
             case ("GET", "changes", 4):
                 let all = changes(of: id)

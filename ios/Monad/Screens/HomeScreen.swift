@@ -30,7 +30,7 @@ struct HomeScreen: View {
                 Button("Mixed sessions", systemImage: "arrow.triangle.branch") { sheet = .mixed }
                     .labelStyle(.titleAndIcon)
             }
-            if app.machines.contains(where: { $0.info?.capabilities.contains("usage") == true }) {
+            if app.machines.contains(where: { $0.info?.supportsUsage == true }) {
                 ToolbarItem(placement: .topBarTrailing) { Button("Usage", systemImage: "chart.bar") { sheet = .usage } }
             }
             ToolbarItem(placement: .topBarTrailing) { Button("Settings", systemImage: "gearshape") { sheet = .settings } }
