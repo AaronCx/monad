@@ -147,6 +147,10 @@ function processAlive(pid: number): boolean {
 /** Workspace-free sessions. Only the dedicated app routes can read a device's own mixed sessions. */
 export class MixedSessions {
   private readonly active = new Map<SessionId, { seq: number; device?: string; abort: AbortController; done: Promise<MixedTurnResult> }>();
+  /** How many turns run. */
+  get turns(): number {
+    return this.active.size;
+  }
   private readonly approvals = new Map<string, {
     sessionId: SessionId;
     digest: string;

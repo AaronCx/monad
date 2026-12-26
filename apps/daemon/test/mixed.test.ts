@@ -23,7 +23,7 @@ import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-o
 import { startFakeLmStudio } from "../../../packages/backends/test/fixtures/fake-servers.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { createControlHandler } from "../src/control.ts";
-import { DAEMON_MAIN, waitFor } from "./helpers.ts";
+import { bootDaemon, DAEMON_MAIN, endDaemon, waitFor } from "./helpers.ts";
 
 const GATEWAY_KEY = "synthetic-gateway-key";
 const HOSTED_KEY = "synthetic-hosted-key";
@@ -112,7 +112,7 @@ beforeEach(() => {
   reply = () => result(DRAFT);
   sessions = open();
   handle = createControlHandler({
-    manager, mixed: () => sessions, mixedDestinations: () => resolver.list(), mixedUnavailable: () => resolver.unavailable(), version: "test", startedAt: new Date(), requestShutdown: () => {},
+    manager, mixed: () => sessions, mixedTurns: () => sessions.turns, mixedDestinations: () => resolver.list(), mixedUnavailable: () => resolver.unavailable(), version: "test", startedAt: new Date(), requestShutdown: () => {},
   });
 });
 
@@ -767,12 +767,15 @@ test("cancellation retains the write claim until the first call settles and canc
     expect((await turn(id, review)).status).toBe(409);
     await expect(another.turn(id, review)).rejects.toThrow("busy");
     expect(() => another.cancel(id)).toThrow("another runner");
+    // `monad daemon install` asks this before it stops monadd.
+    expect((await control("GET", "/v1/status")).body.mixedTurns).toBe(1);
     expect((await control("POST", `/v1/mixed/${id}/cancel`)).status).toBe(200);
     expect(abort?.aborted).toBe(true);
     expect((await turn(id, review)).status).toBe(409);
     await expect(another.turn(id, review)).rejects.toThrow("busy");
     paused.resolve(result("late answer"));
     const complete = await running;
+    expect((await control("GET", "/v1/status")).body.mixedTurns).toBe(0);
     expect(complete.body).toMatchObject({ stopReason: "cancelled" });
     expect(complete.body.text).toBeUndefined();
     expect((await turn(id, { ...review, shareTurn: complete.body.turnId })).status).toBe(400);
@@ -1839,4 +1842,30 @@ test("a device check failing before dispatch cancels without sending or exposing
   await waitFor(() => sessions.appEvents(id, "phone").session.status === "idle", "the aborted turn");
   expect(sessions.appEvents(id, "phone").events.at(-1)?.payload).toMatchObject({ stopReason: "cancelled" });
   expect(requests).toHaveLength(0);
+});
+
+test("monadd says how many mixed turns run, which `monad daemon install` asks before it stops monadd", async () => {
+  const asked = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<Response>();
+  using server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { asked.resolve(); return answer.promise; } });
+  writeConfig({ mixedModels: { local: `native:openai-compatible/local-fixture@http://127.0.0.1:${server.port}/v1` } });
+  const daemon = await bootDaemon(dir);
+  const send = (path: string, body?: unknown): Promise<any> => fetch(`http://127.0.0.1:${daemon.port}/v1/${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }).then((response) => response.json());
+  try {
+    expect((await send("status")).mixedTurns).toBe(0);
+    const { id } = await send("mixed", {});
+    const running = send(`mixed/${id}/turn`, draft);
+    await asked.promise;
+    expect((await send("status")).mixedTurns).toBe(1);
+    answer.resolve(result(DRAFT));
+    await running;
+    expect((await send("status")).mixedTurns).toBe(0);
+  } finally {
+    answer.resolve(result(DRAFT));
+    await endDaemon(daemon);
+  }
 });

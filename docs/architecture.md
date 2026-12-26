@@ -281,7 +281,7 @@ every request:
 - `/acp`: the ACP agent side over the SDK's Streamable HTTP transport. Methods served:
   `initialize` (advertises `loadSession` and `sessionCapabilities.list`), `session/new`,
   `session/load`, `session/list`, `session/prompt`, `session/cancel`.
-- `/v1/*`: the control API, plain JSON. `GET /v1/sessions` and `GET /v1/status`; `POST
+- `/v1/*`: the control API, plain JSON. `GET /v1/sessions` and `GET /v1/status` (with the number of mixed turns that run); `POST
   /v1/review` (the review playbook, streamed as ndjson) and `POST /v1/sessions/<id>/mode`; and
   `POST /v1/shutdown`, which answers `202 {"shuttingDown":true}` and then runs the daemon's one
   graceful shutdown (cancel in-flight turns, which resolves held permission requests as
@@ -387,7 +387,7 @@ too long in silence, so the length of each request to it is known before it goes
 (`packages/backends/src/native/found.ts`, `apps/daemon/src/harnesses.ts`; decision record 0017, "Servers that are found"). On POSIX the file is refused when another
 user owns it or can write it, or can read it while it holds a key. A key also comes from
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`, which win over the
-file; monadd has the environment of the CLI that first started it. A key goes only to the base
+file; monadd has the environment of the CLI that first started it, or next to none where launchd starts it (decision record 0022). A key goes only to the base
 URL it is configured for, never over plain http off loopback, never through a proxy in the clear,
 and never after a redirect. Decision record 0011 has the rules.
 
@@ -402,7 +402,8 @@ whole command line such as `bun fake-gh.ts`. `MONAD_GH_BIN` and `MONAD_BUN_BIN` 
 value that names an existing file as that one path, so theirs can contain a space;
 `MONAD_BACKEND_CMD` and `MONAD_DAEMON_BIN` cannot name such a path, and no command line can
 hold a path that contains a space. `MONAD_TAILSCALE_BIN` swaps the `tailscale` that `monad device
-expose` and `unexpose` run, the same way as `MONAD_GH_BIN` (tests point it at a fake). `MONAD_APP_TEST=1`
+expose` and `unexpose` run, the same way as `MONAD_GH_BIN` (tests point it at a fake), and `MONAD_LAUNCHCTL_BIN` the `launchctl` that
+`monad daemon install`, `uninstall` and `start` run on a Mac (tests give their job a name of its own; decision record 0022). `MONAD_APP_TEST=1`
 is the app door's test mode (below), `MONAD_IDLE_END_MS` shortens the 30 minutes after which an idle vendor
 process ends, and `MONAD_CHECKOUT_LIMIT_MS` the ten minutes that git has for the files of a session's own copy. `MONAD_SANDBOX` is a gate, not an override: `monad exec
 --policy sandbox` needs it set to `1`, and monadd refuses to start when it is set at all. With

@@ -53,8 +53,20 @@ R3. Decision record 0014 has the design of the door and the keys.
 | A phone starts a session with Codex | `app/codex-phone` | built on the computer's side (step 8), its own pull request: see below. The app offers it where the computer's list has it. What a command prints is there when it ends, not while it runs |
 | What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app knows `noEndsAnswer` and `part`, and uses neither `modes`, `readsUnasked` nor `notice` yet |
 | 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has a screen for it with demo data, and does not ask a computer yet |
+| 6b, monadd starts by itself on a Mac | `feat/daemon-install` | built, its own pull request: see below. Tried with the real launchd, not with a real restart |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7 to 10 | | not started |
+
+## monadd starts by itself
+
+`monad daemon install` on a Mac: monadd starts when its person signs in, and again after a crash, as a job of launchd. `monad daemon uninstall` takes
+it back, `monad daemon status` says which it is, and a monadd that somebody stopped stays off. Decision record 0022 has the rules, what a job of launchd does not
+get, and what macOS asks because of it.
+
+- The brief's sentence for it: after monadd is ended by force the app is back without a hand. That holds with the job.
+- Attacked by a reader with the real launchd: a stop in the seconds after a crash, a monadd that hangs, monad moved to another folder and two installs at the
+  same time went wrong, and each has a test now. The finished programs were tried on a second Mac over SSH.
+- Not tried: a real sign-in after a restart. Not there: Windows (milestone 8) and Linux.
 
 ## What the sessions used
 

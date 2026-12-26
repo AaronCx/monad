@@ -36,6 +36,8 @@ export const DaemonStatusSchema = z.object({
   startedAt: z.iso.datetime(),
   uptimeMs: z.number().int().nonnegative(),
   activeBackends: z.array(ActiveBackendSchema),
+  /** The mixed turns that run, whoever began them: the list of mixed sessions has none of a phone's. Absent in an older monadd. */
+  mixedTurns: z.int().nonnegative().optional(),
 });
 export type DaemonStatus = z.infer<typeof DaemonStatusSchema>;
 

@@ -12,6 +12,7 @@ import {
   type SessionMode,
   type SessionRecord,
 } from "@aaroncx/protocol";
+import { goneFromJob, hasJob, startJob, unloadJob } from "./launchd.ts";
 
 /**
  * Daemon discovery and lifecycle for the CLI. The daemon writes
@@ -127,7 +128,7 @@ export async function setSessionMode(
  * Where monadd serves. Every request to it carries the daemon token, which opens every session, so this throws when
  * a proxy would get them. Call it where nothing takes the error for a monadd that does not answer.
  */
-function daemonUrl(port: number): string {
+export function daemonUrl(port = DEFAULT_PORT): string {
   const url = `http://127.0.0.1:${port}`;
   refuseProxy(url);
   return url;
@@ -186,7 +187,32 @@ async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Spawns monadd detached and waits until it serves /v1/status. */
+/** Waits until a monadd that starts serves /v1/status. `ended` gives why the one that is meant no longer can, and `pid` which it is. */
+export async function waitForDaemon(ended: () => string | undefined = () => undefined, pid?: number): Promise<DaemonHandle> {
+  const log = join(monadStateDir(), "monadd.log");
+  const deadline = Date.now() + START_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const info = readDaemonInfo();
+    const token = readToken();
+    if (info && token && (pid === undefined ? pidAlive(info.pid) : info.pid === pid)) {
+      const url = daemonUrl(info.port);
+      if (await fetchStatus(url, token)) {
+        return { url, token, info };
+      }
+    }
+    const reason = ended();
+    if (reason !== undefined) {
+      throw new Error(`monadd ${reason} during startup; see ${log}`);
+    }
+    await sleep(100);
+  }
+  throw new Error(`monadd did not come up within ${START_TIMEOUT_MS / 1000}s; see ${log}`);
+}
+
+/**
+ * Starts monadd and waits until it serves: by launchd where it has the job (`monad daemon install`), so that it comes back
+ * after a crash, otherwise detached from this process.
+ */
 export async function startDaemon(port = DEFAULT_PORT): Promise<DaemonHandle> {
   daemonUrl(port); // Starts no monadd that this process could not talk to.
   const stateDir = monadStateDir();
@@ -197,6 +223,14 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<DaemonHandle> {
     rmSync(daemonInfoPath(), { force: true });
   }
 
+  if (port === DEFAULT_PORT && !process.env[DAEMON_BIN_ENV] && hasJob()) {
+    const gone = goneFromJob();
+    if (gone !== undefined) {
+      console.error(`monad: monadd does not start by itself any more, because ${gone} is gone. Run monad daemon install again.`);
+    } else if (await startJob()) {
+      return await waitForDaemon();
+    }
+  }
   const command = resolveDaemonCommand();
   const logFd = openSync(join(stateDir, "monadd.log"), "a");
   // detached puts monadd (and the vendor agents it spawns) in its own
@@ -223,25 +257,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<DaemonHandle> {
     exited = code ?? -1;
   });
   exited ??= proc.exitCode ?? (proc.signalCode === null ? null : -1); // Bun sends no "exit" for one that was over before spawn returned (exec-file.ts).
-
-  const deadline = Date.now() + START_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const info = readDaemonInfo();
-    const token = readToken();
-    if (info && info.pid === proc.pid && token) {
-      const url = daemonUrl(info.port);
-      if (await fetchStatus(url, token)) {
-        return { url, token, info };
-      }
-    }
-    if (exited !== null) {
-      throw new Error(
-        `monadd exited with code ${exited} during startup; see ${join(stateDir, "monadd.log")}`,
-      );
-    }
-    await sleep(100);
-  }
-  throw new Error(`monadd did not come up within ${START_TIMEOUT_MS / 1000}s; see ${join(stateDir, "monadd.log")}`);
+  return await waitForDaemon(() => (exited === null ? undefined : `exited with code ${exited}`), proc.pid);
 }
 
 /** Returns a live daemon handle, starting monadd when necessary. */
@@ -348,6 +364,13 @@ async function forceStop(pid: number, reason: string, exitTimeoutMs: number): Pr
   }
   removeDiscoveryFiles(pid);
   return { outcome: "forced", pid, reason };
+}
+
+/** `monad daemon stop`: launchd would start again what only ended, so the job goes first. */
+export async function stopForGood(): Promise<StopResult> {
+  const hadJob = hasJob() && (await unloadJob());
+  const result = await stopDaemon();
+  return hadJob && result.outcome === "not_running" ? { outcome: "stopped" } : result;
 }
 
 /**

@@ -89,7 +89,8 @@ describe("started in a directory with a bunfig.toml and a .env", () => {
     expect(source.stdout).toContain(`monadd process ${process.pid} exists`);
 
     expect(run([build("cli", "monad"), ...args])).toEqual({
-      stdout: "monadd is not running",
+      // Only a Mac has the job that starts monadd, and the made-up HOME has none.
+      stdout: `${process.platform === "darwin" ? "starts by itself: no (monad daemon install)\n" : ""}monadd is not running`,
       preloaded: false,
     });
   }, 120_000);

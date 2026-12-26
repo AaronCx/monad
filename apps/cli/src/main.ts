@@ -26,11 +26,12 @@ import {
   readDaemonInfo,
   setSessionMode,
   startDaemon,
-  stopDaemon,
+  stopForGood,
 } from "./daemon.ts";
 import { cmdDevice } from "./device.ts";
 import { cmdGc } from "./gc.ts";
 import { cmdHarness } from "./harness.ts";
+import { hasJob, loadedJob, startsByItself } from "./launchd.ts";
 import { cmdMixed } from "./mixed.ts";
 import { cmdPermissions } from "./permissions.ts";
 import { cmdProject } from "./project.ts";
@@ -71,6 +72,8 @@ function usage(): string {
     "                                   on another computer",
     "  model remove <name>[/<model>]    take it out again",
     "  daemon start|stop|status         manage monadd",
+    "  daemon install|uninstall         whether monadd starts by itself when you sign in",
+    "                                   to this Mac, and again after a crash",
     "  device pair [--name <text>]      pair a phone: it scans a code, you type here",
     "                                   the six digits it shows",
     "  device list                      the paired phones",
@@ -326,13 +329,16 @@ async function cmdDaemon(argv: string[]): Promise<void> {
       }
       const handle = await startDaemon();
       console.log(`monadd started (pid ${handle.info.pid}, port ${handle.info.port})`);
+      if (hasJob() && (await loadedJob())?.pid === handle.info.pid) {
+        (await import("./autostart.ts")).leftOut().forEach((line) => console.log(line));
+      }
       return;
     }
     case "stop": {
-      const result = await stopDaemon();
+      const result = await stopForGood();
       switch (result.outcome) {
         case "stopped":
-          console.log("monadd stopped");
+          console.log(hasJob() ? "monadd stopped, until you sign in to this Mac again or a monad command needs it" : "monadd stopped");
           break;
         case "forced":
           console.log(
@@ -347,6 +353,9 @@ async function cmdDaemon(argv: string[]): Promise<void> {
     }
     case "status": {
       const info = readDaemonInfo();
+      if (process.platform === "darwin") {
+        console.log(`starts by itself: ${await startsByItself(info && pidAlive(info.pid) ? info.pid : undefined)}`);
+      }
       if (!info || !pidAlive(info.pid)) {
         console.log("monadd is not running");
         return;
@@ -372,8 +381,14 @@ async function cmdDaemon(argv: string[]): Promise<void> {
       }
       return;
     }
+    case "install":
+    case "uninstall": {
+      const lines = await (await import("./autostart.ts"))[sub]();
+      console.log(lines.join("\n"));
+      return;
+    }
     default:
-      fail("daemon needs one of: start, stop, status");
+      fail("daemon needs one of: start, stop, status, install, uninstall");
   }
 }
 
