@@ -29,13 +29,17 @@ public final class UsageModel {
         public var isUnknown: Bool { turns > 0 && unknownTurns == turns && tokens == 0 }
 
         static func += (sum: inout Sum, more: Sum) {
-            sum.input += more.input
-            sum.output += more.output
-            sum.cached += more.cached
-            sum.turns += more.turns
-            sum.unknownTurns += more.unknownTurns
-            sum.partialTurns += more.partialTurns
+            sum.input = held(sum.input + more.input)
+            sum.output = held(sum.output + more.output)
+            sum.cached = held(sum.cached + more.cached)
+            sum.turns = held(sum.turns + more.turns)
+            sum.unknownTurns = held(sum.unknownTurns + more.unknownTurns)
+            sum.partialTurns = held(sum.partialTurns + more.partialTurns)
         }
+
+        /// Between nothing and the largest number that a computer can say. Only one that is out of order says others or comes to more, and a sum past
+        /// the end of its type would end the app.
+        fileprivate static func held<Number: FixedWidthInteger>(_ number: Number) -> Number { min(max(number, 0), 9_007_199_254_740_991) }
     }
 
     public struct Part: Identifiable, Equatable, Sendable {
@@ -269,6 +273,7 @@ public final class UsageModel {
 extension UsageModel.Sum {
     fileprivate init(_ tokens: TokenCount) {
         self.init(
-            input: tokens.input, output: tokens.output, cached: tokens.cached, turns: tokens.turns, unknownTurns: tokens.unknownTurns, partialTurns: tokens.partialTurns ?? 0)
+            input: Self.held(tokens.input), output: Self.held(tokens.output), cached: Self.held(tokens.cached), turns: Self.held(tokens.turns),
+            unknownTurns: Self.held(tokens.unknownTurns), partialTurns: Self.held(tokens.partialTurns ?? 0))
     }
 }
