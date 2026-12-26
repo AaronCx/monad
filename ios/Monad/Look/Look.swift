@@ -119,6 +119,10 @@ private struct ComesBack: ViewModifier {
 }
 
 extension View {
+    /// A pull at the top reads anew. iOS 27.1 can end the task of a pull as soon as the page is drawn anew, a few hundredths of a second after it began, and
+    /// nothing came of it then. So the reading has a task of its own, and only the sign of iOS waits for it.
+    func readsAnewWhenPulled(_ read: @escaping @MainActor () async -> Void) -> some View { refreshable { await Task { await read() }.value } }
+
     /// Every sheet is closed in the same way. `isOff`: something is under way that would go on without it.
     func closeButton(isOff: Bool = false) -> some View { modifier(CloseButton(isOff: isOff)) }
 

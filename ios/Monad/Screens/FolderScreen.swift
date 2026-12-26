@@ -128,7 +128,7 @@ private struct LevelScreen: View {
         .scrollPosition($position)
         .scrollDismissesKeyboard(.immediately)
         .choosesOnlyByTaps()
-        .refreshable { await folder.again() }
+        .readsAnewWhenPulled { await folder.again() }
         .background { Look.page.ignoresSafeArea() }
         // Without the bar below, which covers what scrolls under it.
         .measuresVisibleArea()

@@ -927,6 +927,39 @@ import Testing
         await screen.end()
     }
 
+    /// iOS can end the task of a pull while the sheet is still there. Whoever pulled waits for the rows all the same.
+    @Test func aPullThatIosEndsStillShowsWhatWasFound() async throws {
+        let screen = try await S(S.settings() + [Self.asked]), gate = Gate()
+        await screen.host.look(finds: S.settings() + [Self.found])
+        await screen.line.after("GET machine") { await gate.wait() }
+        let pull = Task { await screen.talk.lookAgain() }
+        try await eventually("asked") { await gate.isWaitedFor }
+        pull.cancel()
+        await gate.open()
+        await pull.value
+        try await eventually("a moment") { screen.pauses.waiting == [2] }
+        screen.pauses.end(2)
+        try await eventually("its model") { screen.rows.last == Self.isFound }
+        #expect(screen.talk.optionsProblem == nil)
+        await screen.end()
+    }
+
+    /// The sheet can go before the first answer is there.
+    @Test func aSheetThatIsGoneIsNotLookedAtAgain() async throws {
+        let screen = try await S(S.settings() + [Self.asked]), gate = Gate()
+        await screen.line.after("GET machine") { await gate.wait() }
+        let pull = Task { await screen.talk.lookAgain() }
+        try await eventually("asked") { await gate.isWaitedFor }
+        let looks = await screen.count("GET /machine")
+        screen.talk.forgetOptionsProblem()
+        await gate.open()
+        await pull.value
+        try await screen.rests()
+        #expect(screen.pauses.waiting.isEmpty)
+        #expect(await screen.count("GET /machine") == looks)
+        await screen.end()
+    }
+
     /// Another pull begins the moment anew, and the sheet that goes ends it.
     @Test func thereIsOneSecondLookAndOnlyWhileTheSheetIsThere() async throws {
         let screen = try await S(S.settings() + [Self.asked])
