@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { basename, dirname, join, normalize } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import type {
   PermissionOption,
   RequestPermissionRequest,
@@ -943,7 +943,7 @@ const MONAD_CHECKS_TOOL_PREFIX = `mcp__${MONAD_CHECKS_SERVER_NAME}__`;
  * after the prefix must be one of these: a name monad does not serve is not
  * monad's tool, whoever is claiming it.
  */
-const MONAD_CHECKS_TOOL_NAMES = new Set(["run_checks", "list_checks", "check_config"]);
+const MONAD_CHECKS_TOOL_NAMES = new Set(["run_checks", "list_checks", "check_config", "show_diff"]);
 
 /**
  * Tool call kinds an MCP call can arrive as. The adapter gives every
@@ -959,10 +959,12 @@ const MONAD_CHECKS_TOOL_NAMES = new Set(["run_checks", "list_checks", "check_con
 const MCP_TOOL_CALL_KINDS = new Set(["other", "fetch"]);
 /** What the policy of a session in review or fix mode says of a request. */
 function verdictOf(params: RequestPermissionRequest, context: PolicySessionContext) {
+  const native = context.backendKind === "native";
   return context.mode === "review"
-    ? decideReviewPermission(params)
+    ? decideReviewPermission(params, { worktree: context.cwd, native })
     : decideFixPermission(params, {
         worktree: context.cwd,
+        native,
         // Frozen on the record at fix-mode entry, never recomputed from
         // the worktree the agent is editing (decision record 0009).
         // All three fields default to the denying answer.
@@ -1184,7 +1186,11 @@ function lessTrusted(first: PolicyVerdict, second: PolicyVerdict): PolicyVerdict
 
 /**
  * The review policy verdict for one request. Total: review never forwards.
- * Allowed: read, search, think, and any monad-checks tool. Everything else
+ * Allowed: think, any monad-checks tool, and a read or search inside the
+ * review's folder (staysInside), which without `context` is none. This is all
+ * that keeps a stranger's pull request from having any file of the computer
+ * read into a report that --post publishes: a review has the vendor ask about
+ * every read and search (vendorSessionMeta). Everything else
  * is rejected, with a message naming what was blocked so the transcript
  * shows it. A missing kind (absent, or one the SDK's schema did not
  * recognize and replaced with undefined) takes the default branch, the
@@ -1193,20 +1199,86 @@ function lessTrusted(first: PolicyVerdict, second: PolicyVerdict): PolicyVerdict
  * The request's own kind is a floor: the answer is never more trusting than
  * the one that kind gets.
  */
-export function decideReviewPermission(params: RequestPermissionRequest): PolicyVerdict {
+export function decideReviewPermission(
+  params: RequestPermissionRequest,
+  context?: ReadContext,
+): PolicyVerdict {
   if (isMonadChecksTool(params)) {
     return { kind: "allow" };
   }
   return lessTrusted(
-    reviewVerdictFor(decisionKind(params) ?? "other", params),
-    reviewVerdictFor(params.toolCall?.kind ?? "other", params),
+    reviewVerdictFor(decisionKind(params) ?? "other", params, context),
+    reviewVerdictFor(params.toolCall?.kind ?? "other", params, context),
   );
 }
 
-function reviewVerdictFor(kind: string, params: RequestPermissionRequest): PolicyVerdict {
+/** What a read or search is judged by. */
+type ReadContext = Pick<FixPolicyContext, "worktree" | "containment" | "native">;
+
+/**
+ * Whether all that a read or search names is surely inside `worktree`, as the
+ * OS will resolve it, and spelled as the vendor opens it: what an edit in fix
+ * mode has to be. One that names no place is not. monad's own read_file opens
+ * the very path that it names, however that is spelled.
+ */
+function staysInside(params: RequestPermissionRequest, { worktree, containment, native }: ReadContext): boolean {
+  const located = (params.toolCall?.locations ?? []).map(({ path }) => path);
+  const searched = searchedBy(params);
+  const paths = [...located, ...(searched ?? [])];
+  return (
+    paths.length > 0 &&
+    paths.every(
+      (path) =>
+        componentsInside(worktree, path, { ...containment, base: worktree }) !== undefined &&
+        (native || vendorOpensAsWritten(path, containment, searched !== undefined)),
+    )
+  );
+}
+
+/**
+ * The folders that a call of Claude Code's Grep or Glob searches, by its own
+ * input, because the adapter's `locations` leave them out: measured on 0.119.2,
+ * a Grep in another folder has none. Undefined for every other call, and "",
+ * which is inside of nothing, for what cannot be judged. The vendor offers the
+ * two only where a session has no shell. It follows no link below the folder,
+ * and a Grep's `glob` only leaves files out. A Glob's pattern can be an absolute
+ * one, which begins in the folder before its first wildcard, of which the
+ * vendor knows four: a "(" is a letter of a name.
+ */
+function searchedBy(params: RequestPermissionRequest): string[] | undefined {
+  const name = permissionToolNameTrusted(params);
+  if (name !== "Grep" && name !== "Glob") {
+    return undefined;
+  }
+  const input = params.toolCall?.rawInput;
+  const { path = "", pattern } = isRecord(input) ? input : {};
+  if (typeof path !== "string" || typeof pattern !== "string") {
+    return [""];
+  }
+  const folders = [path === "" ? "." : path];
+  if (name === "Glob" && /(^|[\\/])\.\.([\\/]|$)/.test(pattern)) {
+    folders.push("");
+  } else if (name === "Glob" && isAbsolute(pattern)) {
+    const plain = pattern.split(/[*?[{]/, 1)[0] ?? "";
+    folders.push(plain.slice(0, Math.max(plain.lastIndexOf("/"), plain.lastIndexOf("\\")) + 1));
+  }
+  return folders;
+}
+
+function reviewVerdictFor(
+  kind: string,
+  params: RequestPermissionRequest,
+  context: ReadContext | undefined,
+): PolicyVerdict {
   switch (kind) {
     case "read":
     case "search":
+      return context !== undefined && staysInside(params, context)
+        ? { kind: "allow" }
+        : {
+            kind: "reject",
+            message: `a review reads only inside its own folder; ${kind} outside it was blocked by policy:review`,
+          };
     case "think":
       return { kind: "allow" };
     case "edit":
@@ -1222,7 +1294,7 @@ function reviewVerdictFor(kind: string, params: RequestPermissionRequest): Polic
         kind: "reject",
         message:
           "execute is blocked in review mode; the monad-checks tools (run_checks) are the " +
-          "sanctioned way to run lint, typecheck, build, and test. If you need something " +
+          "only way to run what may run here. If you need something " +
           "else, say so in your review instead of running it.",
       };
     case "switch_mode":
@@ -1280,6 +1352,8 @@ export interface FixPolicyContext {
    * with (containment.ts). The real ones when absent; tests inject win32.
    */
   containment?: ContainmentHost;
+  /** Whether the session is monad's own loop and not a vendor's agent. */
+  native?: boolean;
   /**
    * The session's trust level (decision record 0009). Unless it is
    * "trusted", every execute request goes to a human, whatever execAllowlist
@@ -1817,8 +1891,9 @@ function matchesAllowlist(command: string, allowlist: string[]): boolean {
 }
 
 /**
- * The fix policy verdict for one request. Allowed: read, search, think,
- * monad-checks tools, and edit/delete/move whose every location surely
+ * The fix policy verdict for one request. Allowed: think, monad-checks
+ * tools, a read or search inside the worktree (staysInside; any other
+ * forwards), and edit/delete/move whose every location surely
  * resolves inside the worktree as the OS will resolve it (containment.ts;
  * one it cannot place is rejected) and is spelled in the one form the
  * vendor's file tool opens as written (vendorOpensAsWritten: absolute,
@@ -1862,6 +1937,7 @@ function fixVerdictFor(
   switch (kind) {
     case "read":
     case "search":
+      return staysInside(params, context) ? { kind: "allow" } : { kind: "forward" };
     case "think":
       return { kind: "allow" };
     case "edit":

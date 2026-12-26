@@ -86,12 +86,12 @@ describe("read_file", () => {
     }
   });
 
-  test("outside, or through a link that leaves, asks a human in interactive", async () => {
+  test("outside, or through a link that leaves, asks a human, and is refused in a review", async () => {
     const session = prepared();
     for (const path of [join(session.outside, "b.txt"), join("link", "b.txt")]) {
       for (const mode of MODES) {
         const { by, ok } = await run(session, mode, "read_file", { path });
-        expect([by, ok]).toEqual([mode === "interactive" ? "human" : `policy:${mode}`, true]);
+        expect([by, ok]).toEqual(mode === "review" ? ["policy:review", false] : ["human", true]);
       }
     }
   });
@@ -133,7 +133,7 @@ describe("the checks", () => {
     const session = prepared();
     session.ctx.checks = async (name) => ({ ok: true, text: `${name} ran` });
     for (const mode of MODES) {
-      for (const name of ["run_checks", "list_checks", "check_config"]) {
+      for (const name of ["run_checks", "list_checks", "check_config", "show_diff"]) {
         const by = mode !== "review" && name === "run_checks" ? "human" : `policy:${mode}`;
         expect(await run(session, mode, name, {})).toMatchObject({ by, text: `${name} ran` });
       }

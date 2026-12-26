@@ -3,7 +3,7 @@ import { z } from "zod";
 import { capOutput } from "../output.ts";
 import type { NativeTool, ToolResult } from "./index.ts";
 
-type ChecksToolName = "run_checks" | "list_checks" | "check_config";
+type ChecksToolName = "run_checks" | "list_checks" | "check_config" | "show_diff";
 
 /** Runs one tool of the session's monad-checks server. */
 export type ChecksCaller = (
@@ -47,6 +47,15 @@ export const CHECKS_TOOLS = [
   ),
   checksTool("list_checks", "List every check with its enabled flag, severity and profile.", z.object({})),
   checksTool("check_config", "Show the checks configuration in effect and where it comes from.", z.object({})),
+  checksTool(
+    "show_diff",
+    "Show what this session's diff changes, as git prints it: of a pull request all that it changes, " +
+      "otherwise the commits of the branch against the default branch, without what is not committed. A long one comes in parts.",
+    z.object({
+      file: z.string().optional().describe("Only this file, by its path from the root of the repository"),
+      from: z.number().int().min(0).optional().describe("Go on at this byte, as the part before says"),
+    }),
+  ),
 ];
 
 const Reply = z.object({

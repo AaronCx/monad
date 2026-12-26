@@ -205,8 +205,8 @@ and every mode allows such a call with its allow_once option ahead of the mode's
    not an object or has no string `type`) counts as malformed, and malformed means no name. The
    title is never read. An absent `_meta.claudeCode.toolName` is not itself a failure; every MCP
    request in the probe carried it.
-3. The name is `mcp__monad-checks__` followed by a tool monad serves: `run_checks`, `list_checks`
-   or `check_config`.
+3. The name is `mcp__monad-checks__` followed by a tool monad serves: `run_checks`, `list_checks`,
+   `check_config` or, since 2026-12-25, `show_diff`.
 4. `toolCall._meta.claudeCode.mcpServer` is an object with `name` exactly `monad-checks` and
    `source` exactly `dynamic`. Absent means no.
 

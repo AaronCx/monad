@@ -108,11 +108,92 @@ function humanAnswering(optionId: string): { client: PermissionClient; asked: nu
   return state;
 }
 
+const fixIn = (worktree: string) => ({ worktree, trust: "trusted" as const, execAllowlist: [] });
+
 describe("decideReviewPermission", () => {
-  test("allows read, search, think", () => {
-    for (const kind of ["read", "search", "think"] as const) {
-      expect(decideReviewPermission(request({ kind }))).toEqual({ kind: "allow" });
+  test("allows think, and a read or search that surely stays in the review's folder", () => {
+    const root = temporary("monad-review-reads-");
+    const [worktree, outside] = [join(root, "wt"), join(root, "outside")] as [string, string];
+    for (const folder of [worktree, outside]) {
+      mkdirSync(folder);
+      writeFileSync(join(folder, "a.txt"), "a");
     }
+    // As the vendor names a link: where it is, and where it leads.
+    symlinkSync(outside, join(worktree, "out"), "junction");
+    const at = (...paths: string[]) => paths.map((path) => ({ path }));
+    const verdicts = (kind: "read" | "search", locations?: Array<{ path: string }>, context: { worktree: string } | undefined = { worktree }) => [
+      decideReviewPermission(request({ kind, locations }), context).kind,
+      decideFixPermission(request({ kind, locations }), fixIn(worktree)).kind,
+    ];
+    for (const kind of ["read", "search"] as const) {
+      for (const inside of [at(join(worktree, "a.txt")), at(worktree), at(join(worktree, "not-there.txt"), join(worktree, "a.txt"))]) {
+        expect(verdicts(kind, inside)).toEqual(["allow", "allow"]);
+      }
+      const others = [
+        at(join(outside, "a.txt")),
+        at(join(worktree, "a.txt"), join(outside, "a.txt")),
+        at(join(worktree, "..", "outside", "a.txt")),
+        at(join(worktree, "out", "a.txt")),
+        at(`${worktree}-2`),
+        at("~/a.txt"),
+        at("a.txt"), // From where the vendor stands, which monad does not know.
+        at(`${join(worktree, "a.txt")} `),
+        [],
+        undefined,
+      ];
+      for (const locations of others) {
+        expect([locations, ...verdicts(kind, locations)]).toEqual([locations, "reject", "forward"]);
+      }
+      expect(decideReviewPermission(request({ kind, locations: at(join(worktree, "a.txt")) })).kind).toBe("reject"); // Of no folder.
+    }
+    expect(decideReviewPermission(request({ kind: "think" }))).toEqual({ kind: "allow" });
+  });
+
+  test("judges the folder that Claude Code's Grep and Glob search by their own input, which the locations leave out", () => {
+    const worktree = temporary("monad-review-");
+    const outside = temporary("monad-outside-");
+    mkdirSync(join(worktree, "src"));
+    symlinkSync(outside, join(worktree, "out"), "junction");
+    const verdict = (name: string, input: unknown, locations?: Array<{ path: string }>) => {
+      const params = request({ kind: "search", name, rawInput: input, locations });
+      return [decideReviewPermission(params, { worktree }).kind, decideFixPermission(params, fixIn(worktree)).kind];
+    };
+    const pattern = "a";
+    for (const name of ["Grep", "Glob"]) {
+      for (const path of [undefined, "", ".", "src", "src/not-there", worktree, join(worktree, "src")]) {
+        expect([name, path, ...verdict(name, { pattern, path })]).toEqual([name, path, "allow", "allow"]);
+      }
+      const others = [outside, join("..", "x"), join("src", "..", "..", "x"), "out", join(worktree, "out"), "~", "~/x", " src", "src ", "\u200bsrc", "/", `${worktree}-2`, 7, null, ["src"]];
+      for (const path of others) {
+        expect([name, path, ...verdict(name, { pattern, path })]).toEqual([name, path, "reject", "forward"]);
+      }
+      // An input that is not theirs, and a place that the adapter does name.
+      expect([undefined, "a", {}, { pattern: 7 }].map((input) => verdict(name, input)[0])).toEqual(["reject", "reject", "reject", "reject"]);
+      expect(verdict(name, { pattern }, [{ path: outside }])[0]).toBe("reject");
+    }
+    // Of another tool the input says nothing.
+    expect(verdict("Search", { pattern, path: "src" })[0]).toBe("reject");
+  });
+
+  test("and the folder that an absolute pattern of Glob begins in", () => {
+    const worktree = temporary("monad-review-");
+    const outside = temporary("monad-outside-");
+    const glob = (pattern: string) => decideReviewPermission(request({ kind: "search", name: "Glob", rawInput: { pattern } }), { worktree }).kind;
+    for (const pattern of ["**/*.ts", "src/*", "{a,b}/..c", "a..b/*", join(worktree, "*.ts"), join(worktree, "src", "{a,b}", "*")]) {
+      expect([pattern, glob(pattern)]).toEqual([pattern, "allow"]);
+    }
+    for (const pattern of [join(outside, "*"), `${outside}{,x}/*`, `${worktree}{-2,}/*`, "../*", "src/../../*", `${worktree}/*/../../*`, "/*", "/{etc,x}/*"]) {
+      expect([pattern, glob(pattern)]).toEqual([pattern, "reject"]);
+    }
+    // A pull request can name a link like that, and the vendor takes the bracket for a letter.
+    symlinkSync(outside, join(worktree, "l(1)"), "junction");
+    expect(glob(join(worktree, "l(1)", "*"))).toBe("reject");
+    // Its length is the model's choice, and monadd does nothing else meanwhile.
+    const began = performance.now();
+    expect(glob(`${worktree}/${".".repeat(400_000)}/x*`)).toBe("reject");
+    expect(performance.now() - began).toBeLessThan(5_000);
+    // A Grep's pattern is text.
+    expect(decideReviewPermission(request({ kind: "search", name: "Grep", rawInput: { pattern: "/../" } }), { worktree }).kind).toBe("allow");
   });
 
   test("allows any monad-checks tool regardless of kind", () => {
@@ -401,8 +482,10 @@ describe("the frozen exec allowlist (finding 3)", () => {
         decideFixPermission(request({ name: "Bash", kind: "execute", rawInput: { command } }), context),
       ).toEqual({ kind: "forward" });
     }
-    // Reads and in-worktree edits are untouched by the rule.
-    expect(decideFixPermission(request({ kind: "read" }), context)).toEqual({ kind: "allow" });
+    // In-worktree reads and edits are untouched by the rule.
+    for (const kind of ["read", "edit"] as const) {
+      expect(decideFixPermission(request({ kind, locations: [{ path: join(worktree, "package.json") }] }), context)).toEqual({ kind: "allow" });
+    }
   });
 
   test("isExecAllowlistInput matches the manifest and every lockfile by basename", () => {
@@ -584,15 +667,17 @@ describe("ModeAwarePermissionPolicy", () => {
   });
 
   test("review: allows a read and a monad-checks call without asking anyone", async () => {
-    const { policy, resolved } = makeModePolicy({ mode: "review", cwd: "/tmp" });
+    const cwd = temporary("monad-review-");
+    const { policy, resolved } = makeModePolicy({ mode: "review", cwd });
     const askedClient: PermissionClient = {
       requestPermission: () => Promise.reject(new Error("must not be asked")),
     };
-    const read = await policy.request(SESSION_ID, request({ kind: "read" }), askedClient);
-    expect(read.outcome).toEqual({ outcome: "selected", optionId: "allow" });
+    const readOf = (path: string) => policy.request(SESSION_ID, request({ kind: "read", locations: [{ path }] }), askedClient);
+    expect((await readOf(join(cwd, "a.ts"))).outcome).toEqual({ outcome: "selected", optionId: "allow" });
+    expect((await readOf(join(cwd, "..", "a.ts"))).outcome).toEqual({ outcome: "selected", optionId: "reject" });
     const checks = await policy.request(SESSION_ID, checksToolRequest(), askedClient);
     expect(checks.outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
-    expect(resolved.map((entry) => entry.meta.by)).toEqual(["policy:review", "policy:review"]);
+    expect(resolved.map((entry) => entry.meta.by)).toEqual(["policy:review", "policy:review", "policy:review"]);
   });
 
   /** What a run of the checks would start, and the commands that a person has allowed. */
@@ -651,11 +736,11 @@ describe("ModeAwarePermissionPolicy", () => {
       const { policy, resolved } = makeModePolicy({ mode: "interactive", cwd: "/tmp" }, undefined, checks);
       const run = await policy.request(SESSION_ID, runChecks(), NEVER_ASKED);
       expect(run.outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
-      for (const tool of ["list_checks", "check_config"]) {
+      for (const tool of ["list_checks", "check_config", "show_diff"]) {
         const other = await policy.request(SESSION_ID, mcpToolRequest({ tool }), NEVER_ASKED);
         expect(other.outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
       }
-      expect(resolved.map(({ meta }) => meta.by)).toEqual(Array(3).fill("policy:interactive"));
+      expect(resolved.map(({ meta }) => meta.by)).toEqual(Array(4).fill("policy:interactive"));
       expect([checks.asked.length, checks.allowed]).toEqual([1, []]);
     }
   });
@@ -1239,7 +1324,7 @@ describe("monad-checks recognition", () => {
   });
 
   test("every served suffix is a monad tool", () => {
-    for (const tool of ["run_checks", "list_checks", "check_config"]) {
+    for (const tool of ["run_checks", "list_checks", "check_config", "show_diff"]) {
       expect(isMonadChecksTool(mcpToolRequest({ tool }))).toBe(true);
     }
   });
@@ -1570,18 +1655,19 @@ describe("the trusted tool name outranks a contradicting kind", () => {
     });
     expect(decideFixPermission(writeRequest(worktree), fixContext)).toEqual({ kind: "allow" });
     const read = withToolCall(writeRequest(worktree), { name: "Read", kind: "read" });
-    expect(decideReviewPermission(read)).toEqual({ kind: "allow" });
+    expect(decideReviewPermission(read, fixContext)).toEqual({ kind: "allow" });
     expect(decideFixPermission(read, fixContext)).toEqual({ kind: "allow" });
   });
 
   test("a request with no trusted name keeps today's kind-only answer", () => {
     // No name claim at all: no toolCall.name, no _meta, no rule target (a
     // real 0.70.0 request carries a rule target, so it is not this shape).
-    // Unchanged: a read label is allowed in review and fix, exactly as
-    // before the name was read.
+    // Unchanged: a read label is allowed in review and fix where it stays in
+    // the folder, exactly as before the name was read.
     for (const kind of ["read", "search", "think"] as const) {
-      expect(decideReviewPermission(request({ kind }))).toEqual({ kind: "allow" });
-      expect(decideFixPermission(request({ kind }), fixContext)).toEqual({ kind: "allow" });
+      const inside = request({ kind, locations: [{ path: join(worktree, "a.ts") }] });
+      expect(decideReviewPermission(inside, fixContext)).toEqual({ kind: "allow" });
+      expect(decideFixPermission(inside, fixContext)).toEqual({ kind: "allow" });
     }
     expect(decideReviewPermission(request({ kind: "switch_mode" })).kind).toBe("reject");
   });

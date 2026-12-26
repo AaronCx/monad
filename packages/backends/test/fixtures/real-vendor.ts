@@ -127,7 +127,7 @@ function sse(events: Array<{ type: string; [field: string]: unknown }>): Respons
 
 /**
  * A model API that makes `calls`, one per request of the vendor's main loop
- * (a request that offers the Bash tool), and then ends the turn with "ok".
+ * (a request that offers a shell, or files to read as in a review), and then ends the turn with "ok".
  */
 export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
   const results: string[] = [];
@@ -179,7 +179,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
         stop_sequence: null,
         usage: { input_tokens: 1, output_tokens: 1 },
       };
-      const mainLoop = (body.tools ?? []).some((tool) => tool.name === "Bash");
+      const mainLoop = (body.tools ?? []).some(({ name }) => name === "Bash" || name === "Read");
       if (mainLoop) {
         asked.push({ model: body.model, effort: body.output_config?.effort });
       }

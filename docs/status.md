@@ -55,6 +55,28 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
+## A review reads only the pull request's folder
+
+Built 2026-12-25 on `fix/review-reads`, from `70458f01`. A review of a stranger's pull request asks nobody, and what the model writes there can be
+published with `--post`. monad's rule said yes to every read, and Claude Code ran many commands with no question, so a text in a
+pull request could have nearly any file of the computer read into that report. Measured with the real Claude Code and a made-up
+model. Record 0007, "What a review can read", has the rules, the measurements and what is left.
+
+- Claude Code has no shell in a review, and three tools of its own: to read, to search and to list files. monad judges every call, and refuses
+  what is not surely inside the review's folder, also behind a link.
+- `show_diff` is new in monad-checks. It shows what the pull request changes, for Claude Code and for monad's own loop, which could not see it before.
+- A linter and a type checker no longer run on a stranger's code where a model reads what they say. The pull request's configuration could have them
+  quote any file, before the model had done anything. This needed `tsc`, `biome` or `ruff` installed for the whole computer. `monad checks --untrusted`
+  runs them as before.
+- What Claude Code remembers about the repository is no longer told in a review, nor the user's own `CLAUDE.md` in one that is not trusted.
+- In fix mode a read outside the folder that Claude Code asks about goes to a person. Until now monad allowed it.
+
+A first version of this did not hold: an agent that had not written it went around it with one short command, and found that it could remove a link
+of the user's. It was thrown away. The tests that said "a review runs the commands that look" and "reads are allowed anywhere" say the new rules
+now, and each new one also shows what happened without the rule. A second look at the new rules, by one agent that read them and one that attacked
+them, found the linter, a link with a bracket in its name, and that Claude Code tells the model the address of the account. The last one is
+open: `--post` publishes a report before anybody has read it (record 0007, "What is left").
+
 ## A first evening with it, looked through before it happens
 
 Built 2026-12-25 on `fix/first-evening`, from `1e44ff86`. Seven agents that had not written any of it read and ran the whole as its owner would on the first evening: put a new build in place, publish the door, pair,
@@ -3476,8 +3498,8 @@ Most are written up in decision record 0011, "Left open".
 
 - **A stream held open after `data: [DONE]`** ends a complete step as `timeout` with `null` tokens
   (review finding C7). Unit 5's proxy must close its response after `[DONE]`.
-- **Review and fix reads reach any path** except monad's state directory and device files, for both
-  backends, and `monad review --post` publishes the report.
+- Closed 2026-12-25: review and fix reads reached any path except monad's state directory and device files, for both
+  backends, and `monad review --post` publishes the report. See "A review reads only the pull request's folder".
 - **Windows:** nothing is reaped after a crash, a finished call's leftovers are not killed, and no
   native code has run on a real Windows PC.
 - **One monadd per `MONAD_HOME`, by convention only.** Nothing refuses a second one on another port.
@@ -3763,7 +3785,7 @@ these docs: `untrusted-tool-resolution.test.ts` 29 pass, 1 skip, 0 fail, and `no
 | On Windows a DLL loaded by name is looked for in the worktree, and whether a Bun shim's own search for node honours NoDefaultCurrentDirectoryInExePath is unknown (both not measured); volta's Windows shims are copies in a directory named `bin`, which the shim rule misses (inferred) | not measured on Windows | owner decision 2; R2 hardening for volta |
 | A bun older than 1.2.15 (or 1.3.3 for `.env`) that a wrapper starts, a compiled program that a wrapper or a Windows Bun shim starts, and an absolute interpreter in a `#!` line have only BUN_OPTIONS against them (inferred) | the tool's own file and its node are checked; what a wrapper starts is not | owner decision 2, else R2 hardening |
 | The checkout's top is found by its `.git` entry, so GIT_DIR with GIT_WORK_TREE, or a run inside an initialized submodule, is bounded lower (inferred) | review worktrees and normal clones have the entry | R2 hardening |
-| The review playbook appends "dependencies were not installed for this untrusted PR ..." to the summary of a skipped lint or typecheck, which misstates why it skipped | the table cell shows the skip's own reason | a later checks unit |
+| The review playbook appends "dependencies were not installed for this untrusted PR ..." to the summary of a skipped lint or typecheck, which misstates why it skipped | the table cell shows the skip's own reason | gone 2026-12-25: neither runs in an untrusted review |
 
 ### Limits that remain
 
@@ -3783,7 +3805,8 @@ these docs: `untrusted-tool-resolution.test.ts` 29 pass, 1 skip, 0 fail, and `no
 ### Owner decisions
 
 1. **Untrusted lint and typecheck skip on a machine without biome, tsc or ruff installed
-   globally.** Install them globally (outside any repository, on monadd's PATH), or later a
+   globally.** (Since 2026-12-25 this is about `monad checks --untrusted` alone: in reviews and sessions neither runs on
+   untrusted code, wherever a tool is installed.) Install them globally (outside any repository, on monadd's PATH), or later a
    toolchain monad owns, such as pinned `@biomejs/biome` and `typescript` under the monad state
    directory, searched explicitly instead of monadd's PATH. Until then they skip on the development
    Mac.
@@ -5203,9 +5226,8 @@ None.
   with `contextWindow` equal to the server's context size. A loopback server needs no file:
   `monad run --backend native:openai-compatible/<model>@http://127.0.0.1:8080/v1`.
 - Decide, when Unit 5 has numbers, whether fix mode should auto-allow allowlisted native shell
-  commands (decision 0011 says what such a change must do), whether review sessions should
-  confine reads to the worktree (both backends), and whether the model should learn why a
-  policy refused a call. Each is a security change with its own verify pass.
+  commands (decision 0011 says what such a change must do), and whether the model should learn why a
+  policy refused a call. (That review sessions confine reads to the worktree was built on 2026-12-25.) Each is a security change with its own verify pass.
 - **Unit 3's owner decisions** (the Unit 3 section has them in full). First: untrusted lint and
   typecheck are skipped on a machine without biome, tsc or ruff installed globally, this Mac
   included; install them globally, or choose a toolchain monad owns later. Second: whether

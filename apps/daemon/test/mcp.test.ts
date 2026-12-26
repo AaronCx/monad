@@ -211,7 +211,7 @@ describe("monad-checks injection on session/new", () => {
 });
 
 describe("/mcp/<sessionId> behind the session's mount token", () => {
-  test("tools/list answers with the three checks tools", async () => {
+  test("tools/list answers with the four checks tools", async () => {
     const { status, json } = await mcpPost(
       daemon,
       sessionId,
@@ -221,7 +221,7 @@ describe("/mcp/<sessionId> behind the session's mount token", () => {
     expect(status).toBe(200);
     const result = (json as { result: { tools: Array<{ name: string }> } }).result;
     const names = result.tools.map((tool) => tool.name).sort();
-    expect(names).toEqual(["check_config", "list_checks", "run_checks"]);
+    expect(names).toEqual(["check_config", "list_checks", "run_checks", "show_diff"]);
   });
 
   test("requests without the bearer get 401", async () => {

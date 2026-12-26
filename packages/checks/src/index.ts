@@ -20,6 +20,7 @@ export {
   formatMetaFooter,
   defaultProfileFor,
   CHECK_ORDER,
+  READS_ANY_FILE_REASON,
   UNTRUSTED_SKIP_REASON,
 } from "./pipeline";
 export type { PipelineInput, PipelineOptions } from "./pipeline";

@@ -39,7 +39,7 @@ It is:
 - a loop for API-key providers and self-hosted servers: `openai-compatible` (llama.cpp
   `llama-server`, LM Studio, vLLM), since 2026-12-23 `ollama` through its own interface ("Ollama", below), `anthropic` and
   `openai` (which interface: "The paid providers", below);
-- four tools of its own (`shell`, `read_file`, `edit_file`, `write_file`) plus the three
+- four tools of its own (`shell`, `read_file`, `edit_file`, `write_file`) plus the four
   `monad-checks` tools in sessions monadd serves;
 - a short system prompt, `packages/backends/src/native/prompt.md`, compiled into the binary, and a shorter one for a model
   without tools, `talk-prompt.md` (record 0017, "Models that only talk");
@@ -416,9 +416,9 @@ fake server (`packages/backends/test/fixtures/fake-ollama.ts`) does with a size,
   allowlist applies to the vendor's tool named `Bash` only (decision 0009). A later change may
   extend it to the native `shell`, which runs exactly the `rawInput.command` the policy judged; it
   must make the trusted name depend on the session's backend and pass the verify pass.
-- The native `run_checks`, `list_checks` and `check_config` are recognized by the policy only when
+- The native `run_checks`, `list_checks`, `check_config` and `show_diff` are recognized by the policy only when
   the record says the session is native, the request has no `_meta` and no legacy rule target, the
-  kind is `other`, and the name is one of the three. A model-supplied tool name never produces a
+  kind is `other`, and the name is one of the four. A model-supplied tool name never produces a
   request: an unknown name is an invalid call, answered without asking. Since 2026-12-22 a recognized
   `run_checks` that would start a command of the repository asks a person in an interactive session,
   as a vendor's does (decision 0007).
@@ -788,9 +788,9 @@ calibration request, and the checks tools in `monad exec`.
 - A server or proxy that sends the whole answer and `data: [DONE]` but keeps the connection open makes
   the step wait until the deadline or the silence limit, so a complete answer ends as `timeout` with
   `null` tokens. Unit 5's proxy must close its response after `[DONE]`.
-- Review and fix reads reach any path but monad's state directory and device files, for both
-  backends, and `monad review --post` publishes the report. Confining reads in review is its own
-  security change.
+- Closed 2026-12-25: review and fix reads reached any path but monad's state directory and device files, for both
+  backends. A review reads in its own folder only, and in fix mode a read elsewhere goes to a person, one of the
+  log of a background command too, as in an interactive session. Record 0007, "What a review can read".
 - Returning the policy's reason to the model, a native backend for `monad review`, and fix-mode
   auto-allow of native allowlisted commands are later changes, each with a verify pass.
 - After a restart or a change of the model, a tokenizer denser than 0.25 tokens per character can make the first request

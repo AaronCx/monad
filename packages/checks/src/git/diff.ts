@@ -173,12 +173,7 @@ function chunkPath(chunk: string): string | undefined {
 export function splitPatchByFile(diffOutput: string): Map<string, string> {
   const map = new Map<string, string>();
   const claimedTwice = new Set<string>();
-  const header = "diff --git ";
-  // Split right after an LF, keeping it on the chunk it ends.
-  for (const chunk of diffOutput.split(/(?<=\n)(?=diff --git )/)) {
-    if (!chunk.startsWith(header)) {
-      continue;
-    }
+  for (const chunk of chunksOf(diffOutput)) {
     const filePath = chunkPath(chunk);
     if (filePath === undefined || claimedTwice.has(filePath)) {
       continue;
@@ -191,6 +186,16 @@ export function splitPatchByFile(diffOutput: string): Map<string, string> {
     map.set(filePath, chunk);
   }
   return map;
+}
+
+/** The files' chunks of `git diff` output, split right after an LF, which stays on the chunk it ends. */
+function chunksOf(diffOutput: string): string[] {
+  return diffOutput.split(/(?<=\n)(?=diff --git )/).filter((chunk) => chunk.startsWith("diff --git "));
+}
+
+/** All that `git diff` output says of one path, to be read: of a type change the deletion and the addition. */
+export function patchOf(diffOutput: string, path: string): string | undefined {
+  return chunksOf(diffOutput).filter((chunk) => chunkPath(chunk) === path).join("") || undefined;
 }
 
 /** git's own test for binary content: a NUL in the first 8000 bytes. */
@@ -303,6 +308,11 @@ export async function getStagedDiff(cwd: string): Promise<ChangedFile[]> {
   });
 }
 
+/** What `git diff` prints for two commits. It reads git's objects only: no file of the working directory, and no link's target. */
+export function patchBetween(baseSha: string, headSha: string, cwd: string): Promise<string> {
+  return runGit([...DIFF, ...PATCH, baseSha, headSha, "--"], cwd);
+}
+
 /**
  * Changed files between two commits. The caller computes the merge base when
  * base-branch semantics are wanted; this function diffs exactly baseSha..headSha.
@@ -316,7 +326,7 @@ export async function diffBetween(
 ): Promise<ChangedFile[]> {
   const [rawOutput, diffOutput] = await Promise.all([
     runGit([...DIFF, ...RAW, baseSha, headSha, "--"], cwd),
-    runGit([...DIFF, ...PATCH, baseSha, headSha, "--"], cwd),
+    patchBetween(baseSha, headSha, cwd),
   ]);
 
   const entries = parseRaw(rawOutput);

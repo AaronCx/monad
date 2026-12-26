@@ -1,5 +1,4 @@
 /// <reference path="./md.d.ts" />
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
@@ -48,7 +47,7 @@ import defaultPromptTemplate from "./review-prompt.md" with { type: "text" };
  * 2. checks: diff base..head, run the configured checks with the review
  *    profile, store the full CheckRunResults. An untrusted PR's config is
  *    read from the base sha and stripped of every executing field, and its
- *    build and test never run; the checks event records which it was.
+ *    lint, typecheck, build and test never run; the checks event records which it was.
  * 3. session_created: vendor session in the worktree, mode review (vendor
  *    plan mode layered by the backend per decision 0007), monad-checks
  *    injected by the daemon's backend factory.
@@ -182,27 +181,6 @@ function countPatchLines(patch: string): { added: number; removed: number } {
     }
   }
   return { added, removed };
-}
-
-/**
- * The honest half of decision record 0009's install trade: an untrusted PR
- * gets no `bun install`, so `lint` and `typecheck` ran against a tree with no
- * node_modules. They still run, because a detected linter whose command line
- * monad chose can still say something useful, but whatever they said has to
- * carry the caveat rather than read like a verdict on the PR's code.
- */
-export const NO_DEPS_NOTE =
-  "dependencies were not installed for this untrusted PR, so this result may reflect the " +
-  "missing toolchain rather than the code";
-
-function noteUninstalledToolchain(results: CheckRunResults): void {
-  for (const check of results.checks) {
-    if (check.type !== "lint" && check.type !== "typecheck") {
-      continue;
-    }
-    check.summary = check.summary ? `${check.summary} (${NO_DEPS_NOTE})` : NO_DEPS_NOTE;
-    check.details = { ...check.details, dependenciesInstalled: false };
-  }
 }
 
 /** Caps one untrusted string, naming the truncation so the model sees it. */
@@ -385,8 +363,7 @@ export async function runReviewPlaybook(
   try {
     // Decision record 0009. A trusted review reads the worktree, as M2 did.
     // An untrusted review reads the PR BASE, which is the last state a repo
-    // maintainer approved, and then drops every field that decides what runs
-    // so lint and typecheck fall back to the detected toolchain.
+    // maintainer approved, and then drops every field that decides what runs.
     const loaded =
       trust === "trusted"
         ? await loadConfig(worktree)
@@ -449,14 +426,8 @@ export async function runReviewPlaybook(
       config,
       profile,
       trust,
+      forModel: true,
     });
-    if (
-      trust === "untrusted" &&
-      install.installStrategy === "none" &&
-      existsSync(join(worktree, "package.json"))
-    ) {
-      noteUninstalledToolchain(results);
-    }
     mustBeOpen();
     // configSource is on the event, not inside CheckRunResults, so the
     // transcript says which rules judged this PR and where they came from.

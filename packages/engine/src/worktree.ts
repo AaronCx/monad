@@ -309,9 +309,7 @@ export interface InstallWorktreeDepsInput {
 }
 
 /** Printed when an untrusted worktree is left uninstalled. */
-export const UNTRUSTED_INSTALL_SKIPPED =
-  "untrusted PR: dependencies were not installed, so lint and typecheck are limited to what " +
-  "runs without node_modules";
+export const UNTRUSTED_INSTALL_SKIPPED = "untrusted PR: dependencies were not installed";
 
 /** Printed when --install overrides that. */
 export const UNTRUSTED_INSTALL_FORCED =

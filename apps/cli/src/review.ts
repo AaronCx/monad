@@ -365,8 +365,8 @@ export async function cmdReview(argv: string[]): Promise<void> {
     renderer.line(
       renderer.dim(
         flags.install
-          ? "untrusted: build and test will not run; --install will run this PR's lifecycle scripts"
-          : "untrusted: no dependency install, and build and test will not run",
+          ? "untrusted: lint, typecheck, build and test will not run; --install will run this PR's lifecycle scripts"
+          : "untrusted: no dependency install, and lint, typecheck, build and test will not run",
       ),
     );
   }

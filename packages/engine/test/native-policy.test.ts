@@ -173,7 +173,7 @@ describe("native monad-checks calls", () => {
   test("allowed without asking, but for a run in an interactive or a fix session, which can start commands", async () => {
     const { cwd } = makeDirs();
     for (const mode of MODES) {
-      for (const tool of ["run_checks", "list_checks", "check_config"]) {
+      for (const tool of ["run_checks", "list_checks", "check_config", "show_diff"]) {
         const asks = mode !== "review" && tool === "run_checks";
         expect(await decide(nativeChecks(tool), context(mode, cwd, "native"))).toMatchObject(
           asks ? { decision: "forward", by: "human" } : { decision: "allow", by: `policy:${mode}` },
@@ -229,12 +229,25 @@ describe("native monad-checks calls", () => {
 });
 
 describe("native tools in review and fix", () => {
-  test("review: reads are allowed anywhere, shell and edits are rejected", async () => {
+  // A Mac or Linux keeps a name as it was given, and read_file opens the path that it names.
+  test("a folder's name in letters that Claude Code would write anew keeps nothing out", async () => {
+    const { cwd, outside } = makeDirs();
+    const folder = join(cwd, "Pru\u0308fung");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "a.txt"), "x\n");
+    const at = (path: string, mode: SessionMode, backendKind?: "native") => decide(nativeRead(path), { cwd: folder, mode, backendKind });
+    for (const mode of ["review", "fix"] as const) {
+      expect(await at(join(folder, "a.txt"), mode, "native")).toMatchObject({ decision: "allow", by: `policy:${mode}` });
+      expect((await at(join(outside, "secret.txt"), mode, "native")).decision).toBe(mode === "review" ? "reject" : "forward");
+      expect((await at(join(folder, "a.txt"), mode)).decision).not.toBe("allow");
+    }
+  });
+
+  test("review: a read inside is allowed, one outside, the shell and edits are rejected", async () => {
     const { cwd, outside } = makeDirs();
     const review = context("review", cwd, "native");
-    for (const path of [join(cwd, "src", "a.ts"), join(outside, "secret.txt")]) {
-      expect(await decide(nativeRead(path), review)).toMatchObject({ decision: "allow", by: "policy:review" });
-    }
+    expect(await decide(nativeRead(join(cwd, "src", "a.ts")), review)).toMatchObject({ decision: "allow", by: "policy:review" });
+    expect(await decide(nativeRead(join(outside, "secret.txt")), review)).toMatchObject({ decision: "reject", by: "policy:review" });
     const shell = await decide(nativeShell("git status"), review);
     expect(shell.decision).toBe("reject");
     expect(shell.message).toContain("run_checks");
@@ -256,10 +269,11 @@ describe("native tools in review and fix", () => {
     }
   });
 
-  test("fix: reads anywhere and edits inside are allowed, edits outside or of .git are not", async () => {
+  test("fix: reads and edits inside are allowed, a read outside is a person's, edits outside or of .git are rejected", async () => {
     const { cwd, outside } = makeDirs();
     const fix = context("fix", cwd, "native");
-    expect((await decide(nativeRead(join(outside, "secret.txt")), fix)).decision).toBe("allow");
+    expect((await decide(nativeRead(join(cwd, "src", "a.ts")), fix)).decision).toBe("allow");
+    expect((await decide(nativeRead(join(outside, "secret.txt")), fix)).decision).toBe("forward");
     expect((await decide(nativeWrite(join(cwd, "src", "new.ts")), fix)).decision).toBe("allow");
     expect((await decide(nativeWrite(join(outside, "new.ts")), fix)).decision).toBe("reject");
     expect((await decide(nativeWrite(join(cwd, ".git", "config")), fix)).decision).toBe("reject");

@@ -298,7 +298,7 @@ RULE policy.ts, decisionKind and lessTrusted:
 ### Read-only shell commands the vendor runs without asking
 
 (Since 2026-12-22 only in a review; see "Interactive and fix sessions ask first" below. With 0.119.2 a few
-less: "Re-verified 2026-12-23".)
+less: "Re-verified 2026-12-23". Since 2026-12-25 not in a review either, which has no shell: "What a review can read".)
 
 MEASURED: in `default` mode `echo hi` ran with no permission request (probe S4b,
 s4b-default-mode.jsonl:50), while `touch shell-probe.txt && ls -la shell-probe.txt` and `touch`
@@ -433,8 +433,7 @@ What it costs:
   while a turn runs.
 
 A review has of these the settings against plugins, hooks, the project's settings and `@` in a message, and
-the ask rules but for Bash: its policy refuses every command that asks, so it would lose `git diff` and
-`git log`. The rest is under "A review" below.
+the ask rules. The rest is under "A review" below.
 
 ### What a project brings
 
@@ -472,8 +471,8 @@ always). Two things of the project's still count:
   what is committed into a copy, and many people leave `.claude` out of it, so for a copy monad reads
   the registered folder's two files as well. The vendor takes a path like `./.env` or `**/.env` from the
   session's folder, so in a copy it says nothing of the registered folder's own `.env`, which is not
-  committed and lies there only. MEASURED: the vendor then asks before it reads that one, and in a fix
-  session monad's policy says yes to every read by itself. So each such rule is sent twice, as it is and
+  committed and lies there only. MEASURED: the vendor then asks before it reads that one, where the rule means
+  a no. (Until 2026-12-25 a fix session's policy said yes to every read by itself.) So each such rule is sent twice, as it is and
   with the registered folder in front (`inBoth`), and the vendor then refuses the same files in both. A
   rule of the user's own settings is not. MEASURED: with such a path it holds in the copy alone, and one
   with `//` or `~/` wherever it says. Only the settings of the session's own folder count, not those of
@@ -773,9 +772,9 @@ them in `managedSettings.permissions` (`refusingRules`), where they held. A path
 counts from the settings file's folder there and from the session's folder here, so monad writes it anew.
 When the file cannot be read, no review starts, and the message names the file.
 
-MEASURED with both: `ls`, `git log`, `git diff`, `git status`, `grep` and `cat a | head` still ran with no
-question; a deny rule still refused; `touch` and `npm test` did not run, with an allow rule and with the
-user's sandbox setting.
+MEASURED with both: a deny rule still refused; `touch` and `npm test` did not run, with an allow rule and with
+the user's sandbox setting. (Until 2026-12-25 `ls`, `git log`, `git diff`, `git status`, `grep` and `cat a | head`
+ran with no question. Now there is no shell: "What a review can read" below.)
 
 RULE vendorSessionMeta: no hook runs in a review either, the user's own included (`disableAllHooks`). Until
 2026-12-23 theirs did, and this record said that `touch` and `npm test` did not run with a PermissionRequest
@@ -791,18 +790,99 @@ as well, and the vendor has no setting for this kind of hook alone (READ, the SD
 
 The tools that act by themselves act in a review too. MEASURED on a trusted pull request: SendMessage told
 another session of the user's to run a command, which that session's own allow rule let it do, and
-EnterWorktree made a worktree in the user's checkout. RULE: VENDOR_ASKS but for Bash goes with the user's
+EnterWorktree made a worktree in the user's checkout. RULE: VENDOR_ASKS goes with the user's
 ask rules in `managedSettings.permissions`, and the review's policy refuses what asks. An Agent call it
 would allow, so a trusted review starts without Agent, EnterWorktree and Workflow, as an untrusted one
-does (WORKTREE_MAKERS).
+does (WORKTREE_MAKERS). Since 2026-12-25 a review has none of these tools; the rules stay as a second lock.
 
 What it costs: a review reads no web page, also not one that an allow rule for WebFetch let it read or
-that the vendor knows; no review has the Agent tool, so only a skill of the user's own with
-`context: fork` starts a helper agent there, whose calls go through the review's policy like all others;
-a file that the vendor's plan mode writes for its plan is refused too; on Windows PowerShell asks there,
-so it can look at nothing (not measured); a rule of the user's that changes while the review is open
+that the vendor knows; it has no helper agent and no skill; the vendor's plan mode can write no file for
+its plan; a rule of the user's that changes while the review is open
 counts from its next start; and a hook of the user's that forbids something forbids nothing there, nor does
 `/goal` work. Such a guard belongs in the user's deny rules, which count in a review.
+
+### What a review can read (2026-12-25)
+
+A review has a stranger's text before the model and nobody to ask, and `--post` publishes what the model
+writes. So whatever the model can see there, that text can have it write down. Until now this was nearly every
+file of the computer. MEASURED on 2.1.355 with the options of a review of an untrusted pull request:
+
+- The vendor asks about a Read only outside the session's folder, and decideReviewPermission said yes to every
+  Read: by an absolute path, a relative one, `~`, and through a link that the pull request brings.
+- A shell needs no question for much of the rest. `grep -R x .`, `cat */key.txt` and `head -c 100 l*.txt` follow a
+  committed link. Without any link: `echo ../../../../.ssh/* | xargs head`, `git blame --ignore-revs-file <file> a.txt`
+  (the file's first line), `git config --get http.extraheader`, `docker inspect`, `ps`.
+- Nor does Read, below a folder that the user's settings name in `additionalDirectories`, and in the vendor's own
+  store in `~/.claude`: `projects` (the memory of a repository, what commands printed in other sessions), `tasks`,
+  `teams`, `agent-memory`. And the memory of the repository and the user's `CLAUDE.md` were before the model
+  from the start.
+
+A first try asked about seven commands and took committed links that lead out off the disk. An agent that had not
+written it got around the one with `xargs` in minutes, and had the other remove a link of the user's own outside
+the folder, on a disk that takes `docs` and `Docs` for one name. What the vendor runs unasked is the vendor's list,
+and it grows. So there is no list of what is bad any more, but one of what is there:
+
+1. RULE vendorSessionMeta, `tools`: a review has Read, Grep and Glob, and the tools of monad-checks. No shell. MEASURED:
+   nothing else is offered but a placeholder that does nothing, and a call of Bash is an error. After a switch from fix the
+   vendor still lists its other tools to the model, and every call of one is an error. A tool that a new version brings stays
+   out by itself.
+2. RULE vendorSessionMeta, ask rules for all three: monad's policy judges each read and search. The vendor's own idea
+   of what is inside counts for nothing.
+3. RULE decideReviewPermission: allowed is what is surely inside the review's folder (staysInside: the containment of
+   an edit in fix mode, and the one spelling that the vendor opens as written). For Grep and Glob the adapter's
+   `locations` leave out most folders, so the policy reads the call's `path`, and the start of an absolute Glob
+   pattern (searchedBy). In that pattern `*`, `?`, `[` and `{` end the folder's name and nothing else does (MEASURED), so a
+   link called `l(1)` is judged as one. A test fails when one of the two gets a new parameter. Neither follows a link below the
+   folder that it searches (MEASURED). In fix mode what is not inside and what the vendor asks about goes to a person.
+   monad's own `read_file` opens the path that it names, so for a native session the spelling does not count.
+4. RULE vendorSessionMeta: `autoMemoryEnabled: false` in every review, and CLAUDE_CODE_DISABLE_CLAUDE_MDS in one of
+   an untrusted pull request. In a trusted one the user's `CLAUDE.md` still counts.
+5. `show_diff`, a tool of monad-checks, in place of `git diff`: the session's own diff, all of it or one file, in parts
+   of at most 15,000 bytes. It names no commit and reads git's objects only, so a link shows where it leads, and nothing of
+   what is there. It says so where git calls a file binary, because a `.gitattributes` of the pull request decides that.
+6. RULE runChecks, `forModel`: on untrusted code no linter and no type checker runs where a model gets what it says. Their
+   configuration is the pull request's. MEASURED with TypeScript 5.9.3 and Biome 1.9.4 on monadd's PATH: a committed link and
+   a `tsconfig.json` that names it had `tsc` print the values of an outside file, and an `extends` in `biome.json` its lines,
+   before the model had called anything. Line numbers alone would be enough to spell such a file out, so no message is
+   passed on at all. Record 0009 had listed this as a residual since Unit 3.
+7. RULE vendorSessionMeta: in a session that begins as a review `outputStyle` and `language` have no value of the user's
+   where the pull request is untrusted, and `agent` has none in any. MEASURED: the agent that the user's settings name there brought its whole prompt, and its `tools`
+   line took Grep, Glob and every tool of monad-checks away.
+8. RULE resolveConfig (packages/checks/src/mcp.ts): the configuration of an untrusted session comes from the base of its
+   diff, without one from the last commit, and without that it is the defaults. MEASURED before: in a folder with no default
+   branch a `.monad.yml` that was a link to a file of credentials had the complaint about it quote their values. `monad
+   review` always has a base.
+
+A native session asks monad about every command and every read anyway, and the policy refuses the commands. It had no
+way to see the diff until now.
+
+What it costs: no `git log` and no `git blame`, so a review sees no commit message and no history; in a review of the
+user's own folder (`--mode review`) `show_diff` shows what is committed and says so, but not what is only changed; a search
+that names a folder with `..` in it is refused, also where it stays inside; the vendor puts a very large search result in a
+file of its own, which the review cannot open, and so the answer of a `run_checks` with hundreds of findings; two entries
+in the log for each read; no lint and no type check of a stranger's code; and nobody can give the review of an
+untrusted pull request instructions of their own, because `review.prompt` does not count there either (decision 0009). In a
+review of the user's own folder (`--mode review`) all of this holds too.
+
+What is left:
+
+- What the vendor tells the model by itself about the computer and the account: the folder's path, with the user's name in
+  it, the system, the names of the user's `additionalDirectories`, and, with a Claude login, the address of the account
+  (MEASURED; with an API key it is not there, and no switch for it was found). A stranger's text can ask for these in the
+  report, and `--post` publishes that before anybody has read it. OPEN, for the owner: that `--post` shows the report of an
+  untrusted pull request and asks first. Nothing may post one by itself before this is closed.
+- A trusted review runs the checks of the pull request's own files (decision 0009), and what they run can read anything.
+- A session that is switched to a review keeps its conversation: what a person let it read in fix mode stays before the
+  model (MEASURED, for the vendor and for a native session), and so do the user's `CLAUDE.md`, output style, language and
+  the agent of their settings. Where that agent has a `tools` line, the review has only the tools in it.
+- In a native session with the mode `review` the answer to a `read_file` through a link tells whether there is a file at its
+  end: "Permission denied" or "monad cannot tell where it leads". `monad review` is no native session.
+- A pull request can hide files from Grep with an `.ignore` of its own. Glob, Read and `show_diff` still show them.
+- `show_diff` makes the whole diff anew for each call, and one of more than 64 MiB cannot be shown, as no check can run on it.
+
+A fix session is not closed in this way, because a person sees its commands before they run: there the
+vendor reads without a question where an allow rule of the user's says so, in the folders of their `additionalDirectories`
+and in its own store (MEASURED), and the model is told what the vendor remembers and the user's `CLAUDE.md`.
 
 ### The question in a terminal
 
@@ -869,10 +949,8 @@ Residuals:
 - Tools that the vendor offers only after its own servers said so were never offered to the fake model,
   also not with a made-up login, so nothing about them is measured. The test has their names.
 - The user's own settings still count: an `env` or a login helper there does what the user wrote.
-- In a review and in fix mode the policy says yes to a read wherever the file is (READ policy.ts,
-  decideReviewPermission and decideFixPermission), so the model can still be talked into reading a file
-  outside the worktree, with a decision on record and no person asked. It cannot send what it read by a
-  web page or a command that asks.
+- Closed 2026-12-25: in a review and in fix mode the policy said yes to a read wherever the file is. See "What a review
+  can read".
 - After EnterWorktree, and for a helper agent or one of a workflow, a command can run in a git worktree
   below the session's folder. The vendor does not say which of the two it is, so the card of a phone
   names both (decision record 0014).
@@ -895,7 +973,7 @@ What those tests hold monad to is still true of the pinned vendor, but for the f
 | What is different | What it means here |
 |---|---|
 | Before it asks about a Write, the adapter opens the file and puts its text into the question | monad takes it out again (record 0014, "What the agent says about itself"). And the question comes later, so in a review a hook that says yes was faster more often: no hook runs there any more ("A review" above). See the limit below |
-| A command that looks now asks where it has a variable, a bracket or a here-document in it: `cat "$PWD/a.txt"`, `echo $HOME`, `ls src/[a-z]*`, `grep -c x src/[id].ts`, `[ -f a.txt ] && echo y`, `cat <<'X'` | a review refuses it, and lost it with that. MEASURED: 7 of the 49 commands that were tried, and the old version ran each of the 7. `ls src/*`, a pattern in quotes, a pipe, and `git` with `status`, `log`, `diff`, `show`, `blame` and `grep` run as before. The review's prompt asks for no command at all, so it stays as it is. In every other session each command asks anyway |
+| A command that looks now asks where it has a variable, a bracket or a here-document in it: `cat "$PWD/a.txt"`, `echo $HOME`, `ls src/[a-z]*`, `grep -c x src/[id].ts`, `[ -f a.txt ] && echo y`, `cat <<'X'` | a review refuses it, and lost it with that. MEASURED: 7 of the 49 commands that were tried, and the old version ran each of the 7. `ls src/*`, a pattern in quotes, a pipe, and `git` with `status`, `log`, `diff`, `show`, `blame` and `grep` run as before. (Since 2026-12-25 a review has no shell.) In every other session each command asks anyway |
 | ExitPlanMode with the plan in its input, and in no file, is an error. The old version asked "Approve Plan" | nobody is asked, and a review stays in plan mode. In a review there is never such a file, because its policy refuses it. With no plan in the input both versions ask, with the same choices, and the no ends the turn |
 | The models are Opus 5.6 and Sonnet 5.6, also where nobody chose one, in place of 5.5 | for these two Claude's own instructions lost the sentence that says to confirm first what is hard to reverse or reaches others. MEASURED, with a login and with a key; Haiku and Fable still get it. Sonnet is told in its place to go ahead with a loss that cannot be undone only once the user has acknowledged it. No rule of monad's stood on that sentence. It counts most where nothing asks (record 0018) |
 | The tool DesignSync is offered no more, not even to a user who is logged in | it stays in VENDOR_ASKS as a precaution |

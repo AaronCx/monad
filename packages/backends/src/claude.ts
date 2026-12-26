@@ -220,12 +220,12 @@ export function instructionsLedOut(cwd: string): string | undefined {
 }
 
 /**
- * The vendor's tools that ask monad before each call in an interactive and in
- * a fix session, and all but Bash in a review, as its permission rules name
- * them (decision record 0007): what runs a command, changes a file, reaches a
- * program that is not the vendor's or sends something out. An ask rule wins
- * over every allow rule of the user's, and over what the vendor takes for
- * harmless (`ls`, `git status`).
+ * The vendor's tools that ask monad before each call, as its permission rules
+ * name them (decision record 0007): what runs a command, changes a file,
+ * reaches a program that is not the vendor's or sends something out. An ask
+ * rule wins over every allow rule of the user's, and over what the vendor takes
+ * for harmless (`ls`, `git status`). A review is offered none of them but those
+ * of monad-checks (REVIEW_TOOLS).
  *
  * Beyond the plain ones, measured on 2.1.355 to act with no question:
  * - EnterWorktree and Agent make a worktree in the user's checkout, Agent also
@@ -289,6 +289,16 @@ export const VENDOR_ASKS: readonly string[] = [
   "ShareOnboardingGuide",
   "memory_write",
 ];
+
+/**
+ * The vendor's own tools that a review has (decision record 0007): they read and
+ * search files. A list of what is there, not of what is not, so a tool that a
+ * new version brings stays out by itself.
+ */
+export const REVIEW_TOOLS = ["Read", "Grep", "Glob"] as const;
+
+/** An output style that nobody has. The vendor then takes its own, where "default" could be a file of the user's. */
+const NO_STYLE = "monad: none of the user's";
 
 /**
  * What the vendor refuses in every session: its skill `loop`, by both names. It
@@ -390,9 +400,8 @@ function userRules(env: Record<string, string | undefined>): RefusingRules {
 /**
  * A rule of a registered folder, for its copy: as it is, which the vendor takes
  * from the copy, and where its path is a relative one once more as it is meant
- * in the folder itself. The vendor asks before it reads there, but the policy
- * of a fix session says yes to every read, and what is not committed, a `.env`
- * say, is there only.
+ * in the folder itself. What is not committed, a `.env` say, is there only,
+ * and what the rule denies is to be refused, not asked about.
  */
 function inBoth(folder: string, rule: string): string[] {
   const [, tool, path = ""] = FILE_RULE.exec(rule) ?? [];
@@ -543,13 +552,24 @@ function changesIn(folder: string, home: string, cwd: string): string {
  *   user's own hooks run, also not one that forbids something, nor does `/goal`,
  *   which is built on them. The adapter's own callbacks still do.
  * - In every mode, VENDOR_DENIES.
+ * - In a review, `tools`: the model gets REVIEW_TOOLS and those of monad-checks,
+ *   and no others. No shell: the vendor runs a command that it takes for reading
+ *   with no question, and some of those print any file of the computer.
+ *   Each of the three has an ask rule, so that monad's policy judges every read.
+ *   By itself the vendor asks nothing about a folder that the user's settings
+ *   add, nor about its own store in ~/.claude (measured on 2.1.355).
+ * - In a review, `autoMemoryEnabled` off, which would put the user's notes on
+ *   the repository before the model. In one of a stranger's pull request
+ *   CLAUDE_CODE_DISABLE_CLAUDE_MDS keeps the user's own CLAUDE.md out too, and
+ *   `outputStyle` and `language` what their settings say to every session: what
+ *   the model knows, that pull request can have it write into the report.
+ *   `agent` is off in every review: the agent that the user's settings name for
+ *   each session brings its own prompt, and its `tools` take the review's away.
  * - In a review, `managedSettings.allowManagedPermissionRulesOnly`: no allow
- *   rule of the user's counts there, nor the allowed-tools of a command or skill
- *   of theirs, which would run the code of a stranger's pull request. It takes
+ *   rule of the user's counts there, nor the allowed-tools of a command of
+ *   theirs, which would run the code of a stranger's pull request. It takes
  *   every other rule below that tier away as well, so the ask rules stand there
- *   too, beside the user's own (refusingRules). Bash is not among them: the
- *   review's policy refuses every command that asks, so it would lose the ones
- *   that only look.
+ *   too, beside the user's own (refusingRules).
  * - In every mode, no plugin. One can bring a language server, which the
  *   vendor starts after an edit with no word to monad, and which can run code
  *   of the repository (TypeScript's runs the `tsserver.js` it finds there). No
@@ -609,8 +629,16 @@ export function vendorSessionMeta(
     options.disallowedTools = [...WORKTREE_MAKERS];
   }
   if (session.mode === "review") {
+    options.tools = [...REVIEW_TOOLS];
+    settings.autoMemoryEnabled = false;
+    settings.agent = "";
+    if (session.trust !== "trusted") {
+      env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1";
+      settings.outputStyle = NO_STYLE;
+      settings.language = "";
+    }
     managedSettings.allowManagedPermissionRulesOnly = true;
-    permissions.ask = [...rules.ask, ...VENDOR_ASKS.filter((rule) => rule !== "Bash")];
+    permissions.ask = [...rules.ask, ...VENDOR_ASKS, ...REVIEW_TOOLS];
   } else {
     settings.permissions = { ask: decides ? [...VENDOR_ASKS.filter((rule) => !VENDOR_DECIDES.includes(rule)), ...STILL_ASKS] : [...VENDOR_ASKS] };
     settings.sandbox = { autoAllowBashIfSandboxed: false };
@@ -910,11 +938,11 @@ export function defaultChildEnv(
  * Its PATH comes first as well, then monadd's own: the child's may hold no git
  * where the user's shell, which the vendor starts, has one.
  *
- * Only the environment can do this. In a review Claude Code runs the git it
- * classifies as read-only (`git status`) with no permission request, so
- * monad's policy never sees it, and git runs hooks and an fsmonitor on that
- * too. The settings also hold for what a human approves: a `git commit` in an
- * untrusted session runs no hook, the user's own included.
+ * Only the environment can do this. Claude Code starts git by itself with no
+ * permission request, so monad's policy never sees it, and git runs hooks and
+ * an fsmonitor on a `git status` too. The settings also hold for what a human
+ * approves: a `git commit` in an untrusted session runs no hook, the user's own
+ * included.
  *
  * They hold only for git that keeps this environment. Claude Code's own git
  * for the status in its system prompt puts a GIT_CONFIG_COUNT of its own in

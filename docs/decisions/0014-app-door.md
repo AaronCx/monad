@@ -2403,8 +2403,8 @@ solve" there.
   there would be. But since 2026-12-22 the vendor loads the user's settings only there, as in every session (decision
   record 0007), and of the project's its `CLAUDE.md`, its rules and what its settings deny or ask about. The same goes
   for a copy of the folder. So whoever registers a repository of somebody else's takes that person's text for their own:
-  the model is told to follow it, also in a fix session in a copy, which reads every file of the user's account without a
-  question. The cost of the rest: no skills, agents or commands of the project's in these sessions, and no MCP server
+  the model is told to follow it, also in a fix session in a copy, which until 2026-12-25 read every file of the user's
+  account without a question, and now asks a person outside the copy (record 0007). The cost of the rest: no skills, agents or commands of the project's in these sessions, and no MCP server
   but monad's own. An interactive session of the computer's in that folder has the user's own of the scope `user` as
   well (decision record 0009). Which session a phone started is what `app_starts` says, so all this holds for older ones
   too, from their next start on.

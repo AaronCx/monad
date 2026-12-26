@@ -57,6 +57,14 @@ export interface PipelineOptions {
    * `build` and `test` never execute, whatever the profile or `only` says.
    */
   trust?: TrustLevel;
+  /**
+   * Whether a model reads what the checks say, or a report publishes it. An
+   * untrusted run then starts no linter and no type checker: their
+   * configuration is the pull request's, which can have them read any file of
+   * the computer, and their messages quote it (decision record 0007). Only
+   * `monad checks`, whose reader is the person who started it, leaves it out.
+   */
+  forModel?: boolean;
   /** How the checks start a program (shown.ts). runCommand when absent. */
   run?: CommandRunner;
 }
@@ -66,13 +74,27 @@ const UNTRUSTED_BLOCKED: ReadonlyArray<keyof PipelineConfig["checks"]> = ["build
 
 export const UNTRUSTED_SKIP_REASON = "untrusted PR: build and test do not run";
 
+/** Those that start a tool with the configuration of the repository, which says what the tool reads. */
+const READS_ANY_FILE: ReadonlyArray<keyof PipelineConfig["checks"]> = ["lint", "typecheck"];
+
+export const READS_ANY_FILE_REASON =
+  "untrusted PR: its configuration could have the tool read any file of this computer and quote it here";
+
+const BLOCKED_TITLES: Partial<Record<keyof PipelineConfig["checks"], string>> = {
+  build: "Build Verifier",
+  test: "Test Runner",
+  lint: "Lint & Type Check",
+  typecheck: "Type Check",
+};
+
 function untrustedSkipResult(key: keyof PipelineConfig["checks"]): CheckResult {
+  const reason = READS_ANY_FILE.includes(key) ? READS_ANY_FILE_REASON : UNTRUSTED_SKIP_REASON;
   return {
     type: key as CheckResult["type"],
     status: "pass",
-    title: key === "build" ? "Build Verifier" : "Test Runner",
-    summary: UNTRUSTED_SKIP_REASON,
-    details: { skipped: true, reason: UNTRUSTED_SKIP_REASON },
+    title: BLOCKED_TITLES[key] ?? key,
+    summary: reason,
+    details: { skipped: true, reason },
   };
 }
 
@@ -206,7 +228,7 @@ async function buildCheckEntries(
 
   const runEntry = async (entry: CheckEntry, priorResults: CheckResult[] = []): Promise<CheckResult> => {
     const start = performance.now();
-    if (untrusted && UNTRUSTED_BLOCKED.includes(entry.key)) {
+    if (untrusted && (UNTRUSTED_BLOCKED.includes(entry.key) || (opts.forModel === true && READS_ANY_FILE.includes(entry.key)))) {
       // The entry function is never called, so no configured or detected
       // command from the PR's own tree can execute.
       return { ...untrustedSkipResult(entry.key), duration_ms: 0 };
