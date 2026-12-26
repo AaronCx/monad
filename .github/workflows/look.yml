@@ -24,7 +24,9 @@ jobs:
         include:
           - { part: conversations, ui: "-only-testing:MonadUITests/DemoTests" }
           - { part: starts and models, ui: "-only-testing:MonadUITests/StartTests -only-testing:MonadUITests/FolderTests -only-testing:MonadUITests/ModelListTests -only-testing:MonadUITests/SwitchTests -only-testing:MonadUITests/AgreementTests -only-testing:MonadUITests/ScrollTests" }
-          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests -skip-testing:MonadUITests/StartTests -skip-testing:MonadUITests/FolderTests -skip-testing:MonadUITests/ModelListTests -skip-testing:MonadUITests/SwitchTests -skip-testing:MonadUITests/AgreementTests -skip-testing:MonadUITests/ScrollTests -skip-testing:MonadUITests/RealComputerTests" }
+          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests -skip-testing:MonadUITests/StartTests -skip-testing:MonadUITests/FolderTests -skip-testing:MonadUITests/ModelListTests -skip-testing:MonadUITests/SwitchTests -skip-testing:MonadUITests/AgreementTests -skip-testing:MonadUITests/ScrollTests -skip-testing:MonadUITests/RealComputerTests -skip-testing:MonadUITests/MeasureTests" }
+          - { part: as before, old: true, ui: "-only-testing:MonadUITests/PhoneIntegrationTests/testAButtonWithARingIsAsLargeAsItLooks -only-testing:MonadUITests/MeasureTests" }
+          - { part: where a finger opens it, ui: "-only-testing:MonadUITests/MeasureTests" }
           - { part: pictures }
     name: ${{ matrix.part }}
     runs-on: xcode-27
@@ -34,6 +36,13 @@ jobs:
         working-directory: ios
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The ring as it was
+        if: matrix.old
+        working-directory: .
+        run: |
+          git fetch -q --depth 1 origin 620bcfb53f0b99d5fc9601137b3a91c9097bb70c
+          git checkout FETCH_HEAD -- ios/Monad/Look/Look.swift ios/Monad/Screens/ChatScreen.swift
+          git status --short
       - name: Select Xcode 27.1 (27A9275)
         run: |
           app=/Applications/Xcode_27.1.app
