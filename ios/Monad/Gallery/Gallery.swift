@@ -66,7 +66,7 @@ enum Gallery {
     static var shots: [Shot] {
         let screens = [
             Shot("01-home") { RootView(app: $0.app) },
-            Shot("02-chat-asks") { busy in pushed { ChatScreen(talk: busy.upload, opened: busy.edits) } },
+            upload("02-chat-asks", isOpen: true) { busy in pushed { ChatScreen(talk: busy.upload) } },
             Shot("03-chat-answer") { busy in pushed { ChatScreen(talk: busy.demo.talk("map")) } },
             Shot("04-needs-you", size: tall(1100)) { busy in NavigationStack { NeedsYouScreen(app: busy.app) { _ in } } },
             Shot("05-long-command") { busy in pushed { ChatScreen(talk: busy.demo.talk("clean")) } },
@@ -78,9 +78,9 @@ enum Gallery {
                 await demo.app.becomeActive()
                 return Stage(view: AnyView(RootView(app: demo.app)))
             }),
-            Shot("13-unfolded-asks", size: unfolded) { RootView(app: $0.app, selection: $0.demo.selection("upload")) },
+            upload("13-unfolded-asks", size: unfolded) { RootView(app: $0.app, selection: $0.demo.selection("upload")) },
             Shot("14-unfolded-answer", size: unfolded) { RootView(app: $0.app, selection: $0.demo.selection("map")) },
-            Shot("15-large-text", type: .accessibility2) { busy in pushed { ChatScreen(talk: busy.upload) } },
+            upload("15-large-text", type: .accessibility2) { busy in pushed { ChatScreen(talk: busy.upload) } },
             Shot("16-large-text-home", type: .accessibility1) { RootView(app: $0.app) },
             Shot("17-settings") { busy in NavigationStack { SettingsScreen(app: busy.app) {} } },
             Shot("18-session") { busy in NavigationStack { SessionScreen(talk: busy.upload) {} } },
@@ -91,6 +91,8 @@ enum Gallery {
         ]
         let notices = [
             notice("10-unreachable", isAway: true) { await $0.studio.set(isReachable: false) },
+            Shot("72-chat-not-connected") { try await notConnected() },
+            Shot("72-chat-loses-the-line") { try await notConnected(isTapped: true) },
             notice("31-notice-login") { await $0.studio.set(login: "somebody@example.com") },
             notice("32-notice-somebody-else") { await $0.studio.set(standIn: .somebodyElse) },
             notice("33-notice-no-monadd") { await $0.studio.set(standIn: .tailscale) },
@@ -135,8 +137,19 @@ enum Gallery {
             },
         ]
         let steps = PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) } + FolderPicture.allCases.flatMap { pictures(of: $0) }
-        let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots)
-        return (screens + notices + models + messages + steps + pages).sorted { $0.name < $1.name }
+        let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots) + PrintStep.allCases.flatMap(\.shots)
+        let agents = OpencodePicture.allCases.flatMap(\.shots) + CardStep.allCases.flatMap(\.shots)
+        return (screens + notices + models + messages + steps + pages + agents).sorted { $0.name < $1.name }
+    }
+
+    /// Of the conversation that several pictures share, with its edits open or closed.
+    private static func upload(
+        _ name: String, size: CGSize = folded, type: DynamicTypeSize = .large, isOpen: Bool = false, @ViewBuilder _ view: @escaping @MainActor (Busy) -> some View
+    ) -> Shot {
+        Shot(name, size: size, type: type, stage: {
+            let busy = await busy.value
+            return Stage(view: AnyView(view(busy)), act: { busy.upload.opened = isOpen ? busy.edits : [] })
+        })
     }
 
     private static func pictures(of step: StartStep) -> [Shot] {
@@ -146,6 +159,7 @@ enum Gallery {
         // As much as the phone shows at once, and the whole page.
         case .large: [shot("", folded, .accessibility3), shot("-whole", tall(2600), .accessibility3)]
         case .providers: [shot("", tall(1700))]
+        case .codex, .codexOff, .choose: [shot("", tall(1180)), shot("-folded", folded), shot("-large", tall(2600), .accessibility3)]
         default: [shot("", tall(1180))]
         }
     }
@@ -196,6 +210,29 @@ enum Gallery {
             guard isSaid else { throw NotReached(name: name) }
             return Stage(view: AnyView(RootView(app: demo.app)))
         })
+    }
+
+    /// A conversation with a way up to its first line, and no computer.
+    /// `isTapped`: the line is there until a tap on "Cut the line", and again after the next one.
+    private static func notConnected(isTapped: Bool = false) async throws -> Stage {
+        let demo = Demo(pace: .milliseconds(1), patience: .milliseconds(50))
+        await demo.start(only: ["Studio"])
+        let session = await demo.studio.tell("Count to forty", turns: [("Count to forty.", [.say((1...40).map { "\($0)." }.joined(separator: "\n\n"))])])
+        guard let talk = demo.app.machines.first?.conversation(session) else { throw NotReached(name: "72") }
+        await talk.open()
+        _ = await Demo.comes { talk.items.count == 2 && talk.link == .live }
+        var isThere = true
+        func cut() async {
+            isThere.toggle()
+            await demo.studio.set(isReachable: isThere)
+            if !isThere { await demo.studio.hangUp() }
+        }
+        if isTapped {
+            return Stage(view: AnyView(pushed { ChatScreen(talk: talk) }.overlay(alignment: .bottom) { ForTests(name: "Cut the line", tapped: cut) }))
+        }
+        await cut()
+        guard await Demo.comes({ if case .lost = talk.link { !talk.isWorthSaying } else { false } }) else { throw NotReached(name: "72") }
+        return Stage(view: AnyView(pushed { ChatScreen(talk: talk) }))
     }
 
     private static func notTaken(_ demo: Demo, _ talk: ConversationModel) async -> Bool {
@@ -325,7 +362,7 @@ enum Gallery {
                 let isWide = shot.size.width > 600
                 let stage = try await shot.stage()
                 // A window beside the app's own is not told that the app is in front.
-                let host = UIHostingController(rootView: stage.view.environment(\.scenePhase, .active))
+                let host = UIHostingController(rootView: stage.view.environment(\.scenePhase, .active).environment(\.isPicture, true))
                 let window = UIWindow(windowScene: scene)
                 window.frame = CGRect(origin: .zero, size: shot.size)
                 window.overrideUserInterfaceStyle = style

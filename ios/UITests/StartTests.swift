@@ -97,6 +97,103 @@ final class StartTests: XCTestCase {
         XCTAssertFalse(notNow.exists)
     }
 
+    /// Three of them have room beside each other. Their row is as wide as they are, rounded, and a hair less put the last one over the
+    /// words below.
+    func testTheAgentsStandInOneRow() {
+        app.launchArguments = ["-gallery", "39-new-session-codex"]
+        app.launch()
+        let agents = ["Claude Code", "Codex", "monad"].map { app.buttons[$0].firstMatch }
+        XCTAssert(agents[2].waitForExistence(timeout: 60), "the sheet did not come")
+        XCTAssertLessThan(agents.map(\.frame.width).reduce(0, +) + 40, app.textViews.firstMatch.exists ? app.textViews.firstMatch.frame.width : app.frame.width, "they have no room here")
+        for agent in agents { XCTAssertEqual(agent.frame.minY, agents[0].frame.minY, accuracy: 1, "\(agent.label) is in another line") }
+        XCTAssertLessThanOrEqual(agents[2].frame.midY, app.staticTexts["The program that runs the session."].firstMatch.frame.minY, "one is over the words")
+        picture("the agents")
+    }
+
+    /// The model says who gets the chat, so the app marks none, and what it says stands above "Start".
+    func testOpencodeAsksForAModel() {
+        app.launchArguments = ["-gallery", "90-opencode-picked"]
+        app.launch()
+        let list = app.buttons["All 184 models"].firstMatch
+        XCTAssert(list.waitForExistence(timeout: 60), "the sheet did not come")
+        // From the one that the app had chosen, too.
+        press("Claude Code")
+        XCTAssert(start.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        press("opencode")
+        XCTAssert(list.waitForExistence(timeout: 10) && app.buttons["opencode"].firstMatch.isSelected)
+        XCTAssert(app.staticTexts["No model is chosen yet."].firstMatch.exists && start.exists && !start.isEnabled && !next.exists, "something can be started")
+        press("All 184 models")
+        let wanted = app.buttons["GPT-6.2 Sol (ChatGPT)"].firstMatch
+        XCTAssert(wanted.waitForExistence(timeout: 10) && !wanted.isSelected, "one is marked")
+        press("GPT-6.2 Sol (ChatGPT)")
+        XCTAssert(start.wait(for: \.isEnabled, toEqual: true, timeout: 15) && !next.exists, "all of the sentence has room")
+        // It is the title above the model too.
+        XCTAssert(wanted.isSelected && isRightAbovePlace("OpenAI gets this whole chat. It counts toward your ChatGPT plan."), "nothing says who gets the chat")
+        picture("the sentence stands above the place")
+    }
+
+    /// It went off while its models were looked at, so all of them are gone at once. The page says why, and so does the sheet below it.
+    func testThePageSaysWhyItsModelsAreGone() {
+        app.launchArguments = ["-gallery", "97-opencode-off-models"]
+        app.launch()
+        let why = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'monad harness login opencode'")).firstMatch
+        XCTAssert(why.waitForExistence(timeout: 60) && why.isHittable && !place.exists, "the page is empty")
+        picture("the page")
+        // On a folded phone the button is in a strip beside the camera.
+        let back = ["BackButton", "Back"].map { app.buttons[$0].firstMatch }.first { $0.exists && $0.isHittable }
+        XCTAssertNotNil(back, "no way back")
+        back?.tap()
+        XCTAssert(place.waitForExistence(timeout: 10) && why.waitForExistence(timeout: 10), "the sheet does not say it")
+        XCTAssert(start.exists && !start.isEnabled && !app.staticTexts["No model is chosen yet."].exists, "it asks for a model that is not there")
+        picture("the sheet")
+    }
+
+    /// All of it. Where it has too little room it scrolls, and then its beginning is above the upper edge of that.
+    private func isRightAbovePlace(_ sentence: String) -> Bool {
+        let named = NSPredicate(format: "label == %@", sentence)
+        return app.staticTexts.matching(named).allElementsBoundByIndex.contains { said in
+            said.isHittable && (-1...20).contains(place.frame.minY - said.frame.maxY)
+                && app.scrollViews.containing(named).allElementsBoundByIndex.allSatisfy { $0.frame.minY <= said.frame.minY + 1 }
+        }
+    }
+
+    /// With large letters, a refusal above it and the keyboard up, the sentence may not fit above the button, and at the largest letters it does not even
+    /// alone.
+    func testWhatHasNoRoomIsReadFirst() {
+        let sentence = "OpenRouter gets this whole chat and passes it on to whoever runs the model. You pay by use, with the key on the computer."
+        for (letters, writes) in [("UICTContentSizeCategoryXXXL", true), ("UICTContentSizeCategoryAccessibilityXXXL", false)] {
+            app.launchArguments = ["-gallery", "92-opencode-chosen-next", "-UIPreferredContentSizeCategoryName", letters]
+            app.launch()
+            XCTAssert(place.waitForExistence(timeout: 60), "the sheet did not come")
+            if writes {
+                app.write(" Look at the tiles, too.", in: app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch)
+                XCTAssert(app.keyboards.firstMatch.exists)
+                XCTAssertLessThanOrEqual((next.exists ? next : start).frame.maxY, app.keyboards.firstMatch.frame.minY + 1, "the keyboard covers the button")
+            }
+            picture("\(letters): the sheet")
+            // Where there is room for it with the keyboard up, it needs no page: then all of it has to stand right above the place.
+            if writes, !next.exists {
+                XCTAssert(start.isEnabled && isRightAbovePlace(sentence), "it would start unread")
+                continue
+            }
+            XCTAssert(next.wait(for: \.isEnabled, toEqual: true, timeout: 15) && !start.exists, "it would start unread")
+            XCTAssert(place.isHittable && place.frame.maxY <= next.frame.minY + 1, "nothing says where it starts")
+            next.tap()
+            XCTAssert(notNow.waitForExistence(timeout: 15), "the page did not come")
+            let whole = app.staticTexts.matching(NSPredicate(format: "label == %@", sentence)).firstMatch
+            XCTAssert(whole.exists && whole.frame.minX >= 0 && whole.frame.maxX <= app.frame.maxX, "the sentence is cut")
+            let readOn = app.buttons["Read on"].firstMatch
+            for _ in 0..<20 where !start.exists {
+                // It can have turned into "Start" since the last look.
+                if readOn.exists { readOn.tap() }
+                Thread.sleep(forTimeInterval: 0.6)
+            }
+            XCTAssert(start.wait(for: \.isEnabled, toEqual: true, timeout: 15), "all of it was on screen")
+            for button in [notNow, start] { XCTAssert(button.isHittable && app.frame.contains(button.frame), "a button is cut") }
+            picture("\(letters): it was read")
+        }
+    }
+
     /// Folded, the keyboard leaves room for little more than the text.
     func testAScrollMakesRoomForTheChoices() {
         openTheSheet()

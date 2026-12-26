@@ -93,7 +93,7 @@ import Testing
     }
 
     @Test(arguments: [
-        (SessionSummary.Mode.interactive, true, "The agent can read everything in its folder without asking, so each message needs your fingerprint."),
+        (SessionSummary.Mode.interactive, true, "Some agents read everything in a folder like this without asking, so each message needs your fingerprint."),
         (.interactive, false, nil), (.interactive, nil, nil), (.fix, true, nil), (.fix, nil, nil),
     ] as [(SessionSummary.Mode, Bool?, String?)])
     func theSheetOfTheSessionSaysWhatTheFingerIsFor(mode: SessionSummary.Mode, signs: Bool?, why: String?) async throws {
@@ -167,14 +167,14 @@ import Testing
     @Test func whatWaitedForItsTurnIsNotSignedThere() async throws {
         let screen = try await open(signs: true), request = Gate()
         await screen.line.before("POST prompt") { await request.wait() }
-        async let first: Void = screen.send("a")
+        let first = Task { await screen.send("a") }
         try await eventually("confirmed, and on its way") { await request.isWaitedFor }
-        async let second: Void = screen.send("b")
+        let second = Task { await screen.send("b") }
         try await eventually("it waits for the other one") { screen.states == [.sending, .waiting(isUnsure: false)] }
         await screen.host.set(permissions: .skip, of: screen.session)
         try await eventually("the news") { screen.talk.summary?.permissions == .skip }
         await request.open()
-        _ = await (first, second)
+        _ = await (first.value, second.value)
         #expect(screen.states.count == 2 && screen.states.last == .failed("Nothing asks here" + Self.how))
         #expect(screen.asked.reasons.count == 1)
         #expect(await screen.prompts().isEmpty)
@@ -258,12 +258,12 @@ import Testing
         await screen.host.set(signsMessages: true, of: screen.session)
         let answer = Gate()
         await screen.line.after("POST prompt") { await answer.wait() }
-        async let first: Void = screen.send("a")
+        let first = Task { await screen.send("a") }
         try await eventually("refused, and its answer is on its way") { await answer.isWaitedFor }
-        async let second: Void = screen.send("b")
+        let second = Task { await screen.send("b") }
         try await eventually("it waits for the other one") { screen.states == [.sending, .waiting(isUnsure: false)] }
         await answer.open()
-        _ = await (first, second)
+        _ = await (first.value, second.value)
         #expect(screen.asked.reasons.isEmpty)
         #expect(await screen.prompts().isEmpty)
         #expect(screen.states == [.failed("This message must be signed: the session changes files by itself, or works in a folder that is not a repository."), .failed(Self.notYet)])
@@ -288,11 +288,11 @@ import Testing
         await screen.host.set(permissions: .skip, of: screen.session)
         let (answer, read) = (Gate(), Gate())
         await screen.line.after("POST prompt") { await answer.wait() }
-        async let first: Void = screen.send("a")
+        let first = Task { await screen.send("a") }
         try await eventually("refused, and its answer is on its way") { await answer.isWaitedFor }
-        async let second: Void = screen.send("b")
+        let second = Task { await screen.send("b") }
         try await eventually("it waits for the other one") { screen.states.count == 2 }
-        async let third: Void = screen.send("c")
+        let third = Task { await screen.send("c") }
         try await eventually("so does the next") { screen.states == [.sending, .waiting(isUnsure: false), .waiting(isUnsure: false)] }
         await screen.line.before("GET \(screen.session)") { await read.wait() }
         if isCovered { talk.cover(true, on: Self.here) }
@@ -302,7 +302,7 @@ import Testing
         await talk.takeBack(try #require(talk.outbox.last).id)
         #expect(talk.draft == "c")
         await read.open()
-        _ = await (first, second, third)
+        _ = await (first.value, second.value, third.value)
         #expect(screen.states.count == 2 && screen.states.last == .failed("Nothing asks here" + Self.how) && screen.app.notice == nil)
         #expect(screen.asked.reasons.isEmpty && talk.draft == "c")
         #expect(await screen.count("POST /sessions/\(screen.session)/prompt") == 1)
@@ -334,12 +334,12 @@ import Testing
         let (app, talk) = (screen.app, screen.talk)
         let answer = Gate()
         await screen.line.before("POST prompt") { await answer.wait() }
-        async let first: Void = screen.send("a")
+        let first = Task { await screen.send("a") }
         try await eventually("confirmed, and on its way") { await answer.isWaitedFor }
-        async let second: Void = screen.send("b")
+        let second = Task { await screen.send("b") }
         try await eventually("it waits for the other one") { screen.states == [.sending, .waiting(isUnsure: false)] }
         let sent = try #require(talk.outbox.last)
-        async let third: Void = screen.send("c")
+        let third = Task { await screen.send("c") }
         try await eventually("both wait") { screen.states.count == 3 }
         let other = talk.machine.conversation(await screen.host.tell("Another"))
         switch elsewhere {
@@ -354,7 +354,7 @@ import Testing
             await app.becomeActive()
         }
         await answer.open()
-        _ = await (first, second, third)
+        _ = await (first.value, second.value, third.value)
         #expect(screen.asked.reasons.count == 1)
         #expect(screen.states.suffix(2) == [.failed(Self.notYet), .failed(Self.notYet)])
         #expect(talk.machine.notice == Self.notice && app.notice == Self.notice)
@@ -388,16 +388,16 @@ import Testing
         let talk = screen.talk
         let answer = Gate()
         await screen.line.before("POST prompt") { await answer.wait() }
-        async let first: Void = screen.send("a")
+        let first = Task { await screen.send("a") }
         try await eventually("confirmed, and on its way") { await answer.isWaitedFor }
-        async let second: Void = screen.send("b")
+        let second = Task { await screen.send("b") }
         try await eventually("it waits for the other one") { screen.states.count == 2 }
-        async let third: Void = screen.send("c")
+        let third = Task { await screen.send("c") }
         try await eventually("both wait") { screen.states.count == 3 }
         await screen.line.before("POST challenge") { await talk.close() }
         await screen.line.before("POST challenge") { await talk.open() }
         await answer.open()
-        _ = await (first, second, third)
+        _ = await (first.value, second.value, third.value)
         #expect(screen.asked.reasons.count == 1 && screen.states.suffix(2) == [.failed(Self.notYet), .failed(Self.notYet)])
         #expect(await screen.prompts() == ["a"])
         await screen.line.forget()
@@ -691,14 +691,14 @@ import Testing
         await screen.host.withhold("event")
         let answer = Gate()
         await screen.line.after("POST prompt") { await answer.wait() }
-        async let first: Void = screen.send("a")
+        let first = Task { await screen.send("a") }
         try await eventually("it is there, and its answer is on its way") { await answer.isWaitedFor }
-        async let second: Void = screen.send("b")
+        let second = Task { await screen.send("b") }
         try await eventually("it waits for the other one") { screen.states.last == .waiting(isUnsure: false) }
         if isClosed { try await close(screen) } else { await screen.host.set(isWritable: false, of: screen.session) }
         try await eventually("the news of it") { !screen.talk.canSend }
         await answer.open()
-        _ = await (first, second)
+        _ = await (first.value, second.value)
         #expect(screen.asked.reasons.count == 1 && screen.states.last == .failed(isClosed ? Self.closed : Self.readOnly))
         #expect(await screen.count("POST /challenge") == 1)
         #expect(await screen.prompts() == ["a"])
@@ -715,14 +715,14 @@ import Testing
         let sent = try #require(talk.outbox.first)
         let answer = Gate()
         await screen.line.after("POST prompt") { await answer.wait() }
-        async let other: Void = screen.send("a")
+        let other = Task { await screen.send("a") }
         try await eventually("its answer is on its way") { await answer.isWaitedFor }
-        async let again: Void = talk.sendAgain(sent.id)
+        let again = Task { await talk.sendAgain(sent.id) }
         try await eventually("it waits for the other one") { screen.states.first == .waiting(isUnsure: true) }
         await screen.host.set(isWritable: false, of: screen.session)
         try await eventually("the news of it") { !talk.canSend }
         await answer.open()
-        _ = await (other, again)
+        _ = await (other.value, again.value)
         #expect(screen.asked.reasons.count == 3 && screen.states.first == .sent)
         #expect(await screen.prompts() == ["b", "a"])
         await screen.end()

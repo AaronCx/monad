@@ -3,9 +3,9 @@ import Testing
 
 @testable import MonadKit
 
-/// A made-up session, with everything that can make two ways of reading it differ: work that ends turns later, plans and
-/// turns that a page cuts, turns that just stop, another model in the middle of a reply, a message that goes out twice
-/// because the first time its model was refused or nobody sent it.
+/// A made-up session, with everything that can make two ways of reading it differ: work that ends turns later, commands that
+/// print while they run, plans and turns that a page cuts, turns that just stop, another model in the middle of a reply, a
+/// message that goes out twice because the first time its model was refused or nobody sent it.
 private struct Story {
     var events: [LogEvent] = []
     /// Where a page can begin: at a prompt, or within a turn between two messages.
@@ -35,6 +35,7 @@ private struct Story {
                         update(["sessionUpdate": "agent_message_chunk", "messageId": .string(name), "content": ["type": "text", "text": .string(" \(word)")]])
                         // Something from before ends while the agent speaks.
                         if chance(4), let old = calls.randomElement(using: &dice) { end(old) }
+                        if chance(6), let old = calls.randomElement(using: &dice) { print(old) }
                         if chance(9) { update(["sessionUpdate": "plan", "entries": [["content": .string("\(name) \(word)"), "status": "completed"]]]) }
                         // Somebody chooses another model.
                         if chance(9) { add(.optionsChanged, ["backend": "claude-acp", "model": .string(name)]) }
@@ -43,7 +44,20 @@ private struct Story {
                     calls.append(name)
                     update(["sessionUpdate": "tool_call", "toolCallId": .string(name), "title": .string("call \(name)"), "status": "in_progress"])
                     if chance(2) { ask(about: name) }
+                    for _ in 0..<Int.random(in: 0...4, using: &dice) {
+                        if chance(4) { cuts.append(events.count) }
+                        print(name)
+                    }
                     if !chance(3) { end(name) }
+                    // Its id is taken for another one, once it is over.
+                    if chance(6) {
+                        update(["sessionUpdate": "tool_call_update", "toolCallId": .string(name), "status": chance(2) ? "completed" : "failed"])
+                        update(["sessionUpdate": "tool_call", "toolCallId": .string(name), "title": .string("again \(name)"), "status": "in_progress"])
+                        for _ in 0..<Int.random(in: 0...2, using: &dice) {
+                            if chance(4) { cuts.append(events.count) }
+                            print(name)
+                        }
+                    }
                 case 6:
                     update(["sessionUpdate": "plan", "entries": [["content": .string(name), "status": "pending"]]])
                 case 7:
@@ -77,7 +91,10 @@ private struct Story {
             case 2: add(.turnEnded, ["stopReason": "cancelled"])
             default: add(.turnEnded, ["stopReason": "end_turn"])
             }
-            if chance(3), let old = calls.randomElement(using: &dice) { end(old) }
+            if chance(3), let old = calls.randomElement(using: &dice) {
+                if chance(2) { print(old) }
+                end(old)
+            }
         }
     }
 
@@ -92,6 +109,9 @@ private struct Story {
     }
 
     private mutating func update(_ update: JSONValue) { add(.update, ["update": update]) }
+
+    /// Now and then it is the computer's note that no more comes before the end.
+    private mutating func print(_ call: String) { add(.update, prints(0, call, " \(seq)", isNote: chance(6)).payload) }
 
     private mutating func end(_ call: String) {
         var fields: [String: JSONValue] = ["sessionUpdate": "tool_call_update", "toolCallId": .string(call)]
@@ -142,7 +162,10 @@ private struct Story {
                 if start > 0, head == story.events.count || Bool.random(using: &dice) {
                     let next = ([0] + story.cuts).filter { $0 < start }.randomElement(using: &dice)!
                     let older = try await store.prepend(story.page(next..<start), to: "s")
-                    for position in older.gone { screen[position] = nil }
+                    for (position, now) in older.gone {
+                        #expect(older.rows.contains { $0.position == now && $0.key == screen[position]?.key })
+                        screen[position] = nil
+                    }
                     for row in older.rows { screen[row.position] = row }
                     start = next
                 } else {
@@ -247,12 +270,12 @@ private struct Story {
         #expect(rows[1].content == .agent(text: "one two", messageId: "m1"))
         #expect(rows[2].call?.isContinued == true)
         let older = try await store.prepend(EventPage(events: first, isFirst: true), to: "s")
-        #expect((older.rows.map(\.position), older.gone) == ([1, 2], [6]))
+        #expect((older.rows.map(\.position), older.gone) == ([1, 2], [6: 2]))
         #expect(older.rows[1].call?.title == "bun run dev")
         #expect(older.rows[1].call?.status == .completed)
         #expect(try await store.rows(of: "s") == build(first + [asks(4, "more"), says(5, "one "), calls(6, "t", ["status": "completed"], isNew: false), says(7, "two")]))
         var window = TranscriptWindow(newest: rows)
-        window.extend(withOlder: older.rows, insteadOf: older.gone)
+        window.extend(withOlder: older.rows, insteadOf: Set(older.gone.keys))
         #expect(window.rows.map(\.position) == [1, 2, 4, 5])
     }
 }

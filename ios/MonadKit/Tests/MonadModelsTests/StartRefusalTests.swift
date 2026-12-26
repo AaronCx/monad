@@ -58,6 +58,85 @@ import Testing
         await stage.app.end()
     }
 
+    /// What the person can change.
+    enum Part: CaseIterable { case text, folder, copy, model, mode }
+    nonisolated private static let notTheText: [Part] = [.folder, .copy, .model, .mode]
+
+    /// What only one agent does not take says nothing of another one, and what a fix may not says nothing of a session that asks. Neither has to do
+    /// with the folder. Why nothing started can lie in all of them. A command that an agent does not take is in the text.
+    @Test(arguments: [
+        (502, "start_failed", notTheText), (409, "project_rules_unreadable", notTheText), (400, "mode_refused", [.model, .mode]), (400, "command_refused", [.text, .model, .mode]),
+    ]) func aRefusalGoesWithWhatItIsAbout(status: Int, code: String, about: [Part]) async throws {
+        let stage = try await Stage()
+        let new = await stage.sheet()
+        for part in Part.allCases {
+            await stage.host.refuse("POST /sessions", status, code)
+            #expect(await new.start() == nil)
+            let said = try #require(new.problem)
+            // The same one once more is no other one.
+            new.text = String(new.text)
+            new.model = new.model
+            new.choose(try #require(new.place))
+            #expect(new.problem == said)
+            switch part {
+            case .text: new.text += " now"
+            case .folder: new.choose(.project(FolderStage.harbor))
+            case .copy: new.inItsOwnCopy.toggle()
+            case .model: new.model = new.models.last { $0.backend != new.model?.backend }
+            case .mode: new.isFix.toggle()
+            }
+            #expect(new.problem == (about.contains(part) ? nil : said) && new.canStart, "\(part)")
+        }
+        await stage.app.end()
+    }
+
+    /// In the computer's words. Whoever did what they say must not read them any more.
+    @Test func pickAnotherFolder() async throws {
+        let stage = try await Stage()
+        let new = await stage.sheet()
+        let said = "This folder holds monad's own files or lies among them, and a command in it could change what makes Codex ask. So monad does not start Codex here. Pick another folder."
+        await stage.host.set(backends: [Entry.claude(), Entry.codex()])
+        await stage.machine.refresh()
+        new.choose(harness: "codex")
+        await stage.host.set(startFails: said)
+        #expect(await new.start() == nil && new.problem == said)
+        new.choose(Self.loglens)
+        #expect(new.problem == nil && new.canStart)
+        #expect(await new.start() != nil)
+        await stage.app.end()
+    }
+
+    /// Why an agent did not start is not in the list, so it stays where that has something to say too.
+    @Test func whyItDidNotStartStaysBesideTheList() async throws {
+        let stage = try await Stage()
+        let new = await stage.sheet()
+        await stage.host.refuse("POST /sessions", 502, "start_failed")
+        #expect(await new.start() == nil)
+        let said = try #require(new.problem)
+        await stage.host.set(backends: [Entry.claude("unreachable", nil, hint: "Claude Code does not start.")])
+        await stage.machine.refresh()
+        #expect(new.modelNotice == "Claude Code does not start." && new.problem == said)
+        await stage.app.end()
+    }
+
+    /// The hint of a computer can end with what one types there. What the app adds begins on a line of its own, and nothing is put to the command.
+    @Test func aCommandKeepsItsEnd() async throws {
+        let stage = try await Stage()
+        await stage.host.set(backends: [Entry.claude(), Entry.codex()])
+        await stage.machine.refresh()
+        let new = await stage.sheet()
+        new.choose(harness: "codex")
+        await stage.line.after("POST sessions") { throw URLError(.networkConnectionLost) }
+        #expect(await new.start() == nil)
+        new.text = "Look at the tests"
+        await stage.host.look(finds: [Entry.claude(), Entry.codexIsOff])
+        #expect(await new.start() == nil)
+        #expect(
+            new.problem == "Codex is not signed in. On the computer run: monad harness login codex\n"
+                + "An earlier try may have started a session. Check the list of sessions.")
+        await stage.app.end()
+    }
+
     /// What the phone had heard of the folder before the refusal.
     enum Heard: CaseIterable, Sendable { case onAPage, inTheLists, inListsThatCameMeanwhile }
 
@@ -173,7 +252,7 @@ import Testing
         let session = try #require(await new.start()).summary.id
         #expect(stage.read.reasons == ["Start a session in \u{201C}github/loglens\u{201D} on Studio"])
         let talk = stage.machine.conversation(session)
-        let notice = "This folder is no repository, so the agent can read everything in it without asking."
+        let notice = "This folder is no repository. Some agents read everything in it without asking."
         #expect(talk.folderNotice == notice && talk.isSigned && talk.whySigned != nil)
         await talk.open()
         try await eventually("the first answer") { talk.link == .live && !talk.isWorking && talk.items.count == 2 }

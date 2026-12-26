@@ -93,7 +93,7 @@ final class RealComputerTests: XCTestCase {
         XCTAssert(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText(link)
-        app.alerts.firstMatch.buttons["Continue"].tap()
+        app.tapInTheAlert("Continue")
 
         let shown = element("pair.six")
         if !shown.waitForExistence(timeout: 60) { picture("no digits") }

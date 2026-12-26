@@ -1,0 +1,960 @@
+{
+  "note": "How a phone starts a session with Codex (decision record 0020, \"On a phone\"), from a monadd that has it in the list of GET /app/v1/machine; machine-examples.json has that entry in each of its states. Nothing here needs a capability of its own: whether a computer offers Codex says the entry. monadd's test sends the requests in this order to a real monadd with the pinned Codex behind it, and compares each answer; the app's are to read them. The last two are of a Codex that is not ready: no session was made, and the same request can be sent again as it is, once that is mended. `offers` are the permissions of the entry. `cards` are the questions about what the model wanted (`item`), as the text in `card` of a question. `log` is the part of a session's log about `command`, without the updates that say nothing of it. The event with `_meta.terminal_output_delta` came while the command ran: its `data` goes behind what was there before. The end has all of it as `content`, also what came first, which Codex says only then, and takes the place of the pieces. `again` is a command that got a yes and failed in Codex's sandbox: a second question about the same call, whose card says so (`cards`), and one end. Codex never says what the first run printed. `no` is the end of an answer in which a person said no to a change of files, as `noEndsAnswer` on its card says: the log tells it with an error event that has `notice`, because nothing failed. In `noWithNote` a note came with that no. It goes out by itself, so nobody is told to write.",
+  "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+  "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+  "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+  "areaId": "8c2f4e6a-1b3d-4c5e-9f70-1a2b3c4d5e6f",
+  "number": "Zk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE",
+  "folder": "/Users/somebody/app",
+  "offers": [
+    { "id": "ask", "offered": true },
+    {
+      "id": "auto",
+      "offered": false,
+      "reason": "harness_cannot",
+      "message": "This agent has no judge that could decide by itself. Only Claude Code has one."
+    },
+    {
+      "id": "skip",
+      "offered": false,
+      "reason": "harness_cannot",
+      "message": "With Codex every session asks before each command and each change. That cannot be turned off yet."
+    }
+  ],
+  "requests": [
+    {
+      "name": "a start in a project, with a model and an effort",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-000000000001", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n0fc2fbcc23374541babf2b34d6af25787d66e7b4947e382ebfc7726d45e57ee3",
+      "status": 200,
+      "answer": {
+        "id": "01b5c0de-7a10-7c22-8e44-6f1a2b3c4d5e",
+        "title": "Mend the test that fails",
+        "project": { "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12", "name": "App" },
+        "backend": "codex-acp",
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Mend the test that fails",
+        "context": null,
+        "createdAt": "2026-12-24T11:37:51.606Z",
+        "lastActiveAt": "2026-12-24T11:37:52.270Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 5
+      }
+    },
+    {
+      "name": "the same once more, after its answer",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-000000000001", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n0fc2fbcc23374541babf2b34d6af25787d66e7b4947e382ebfc7726d45e57ee3",
+      "status": 200,
+      "answer": {
+        "id": "01b5c0de-7a10-7c22-8e44-6f1a2b3c4d5e",
+        "title": "Mend the test that fails",
+        "project": { "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12", "name": "App" },
+        "backend": "codex-acp",
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "idle",
+        "openQuestions": 0,
+        "lastLine": "done",
+        "context": { "used": 2, "size": 475000 },
+        "createdAt": "2026-12-24T11:37:51.606Z",
+        "lastActiveAt": "2026-12-24T11:37:52.352Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 11
+      }
+    },
+    {
+      "name": "another start under the id of that one",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-000000000001", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nf725ee7aa242dc7d27dcc51e871263d35f2689822997336e0f11513eed026b42",
+      "status": 409,
+      "answer": {
+        "error": {
+          "code": "prompt_id_reused",
+          "message": "This message id was already used for something else.",
+          "sessionId": "01b5c0de-7a10-7c22-8e44-6f1a2b3c4d5e"
+        }
+      }
+    },
+    {
+      "name": "a start in a copy of the project",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": true,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-000000000002", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nf76c6f99f8dd5c5a8f4c398f1c656e0bce08e8c311e4d30028e8f7e0f9d80741",
+      "status": 200,
+      "answer": {
+        "id": "01b5c0de-a2c4-7d18-b7f2-0a1b2c3d4e5f",
+        "title": "Mend the test that fails",
+        "project": { "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12", "name": "App" },
+        "backend": "codex-acp",
+        "model": null,
+        "effort": null,
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Mend the test that fails",
+        "context": null,
+        "createdAt": "2026-12-24T11:37:52.458Z",
+        "lastActiveAt": "2026-12-24T11:37:52.974Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 13
+      }
+    },
+    {
+      "name": "a start in a folder that the person picked",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "folder": { "areaId": "8c2f4e6a-1b3d-4c5e-9f70-1a2b3c4d5e6f", "path": ["notes"] },
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-000000000003", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n6d23a2498e7a426da117f05838126a5ac0195a22ee8f1da3f603c336ee217d15",
+      "status": 200,
+      "answer": {
+        "id": "01b5c0de-c9e1-7b36-8a50-1b2c3d4e5f60",
+        "title": "Mend the test that fails",
+        "project": { "id": "e82626c6-ead4-4324-b490-dc55e3785649", "name": "notes" },
+        "folder": { "areaId": "8c2f4e6a-1b3d-4c5e-9f70-1a2b3c4d5e6f", "path": ["notes"] },
+        "picked": true,
+        "backend": "codex-acp",
+        "model": null,
+        "effort": null,
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Mend the test that fails",
+        "context": null,
+        "createdAt": "2026-12-24T11:37:52.997Z",
+        "lastActiveAt": "2026-12-24T11:37:53.473Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": true,
+        "lastSeq": 22
+      }
+    },
+    {
+      "name": "a plain chat",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-000000000004", "text": "What is a monad?" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n9286f71299cebf68212279b4f663aac3b3d364e72f090dea12cc439163de4920",
+      "status": 200,
+      "answer": {
+        "id": "01b5c0de-f07d-7e91-93ab-2c3d4e5f6071",
+        "title": "What is a monad?",
+        "project": null,
+        "backend": "codex-acp",
+        "model": null,
+        "effort": null,
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "What is a monad?",
+        "context": null,
+        "createdAt": "2026-12-24T11:37:53.496Z",
+        "lastActiveAt": "2026-12-24T11:37:53.993Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 31
+      }
+    },
+    {
+      "name": "a review",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "review",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-000000000005", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n80734b0cef02e0aa9f78a4c21c120d6c5f2d793f5126a4c553aaf527600be44a",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "mode_refused",
+          "message": "Codex is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp."
+        }
+      }
+    },
+    {
+      "name": "a fix",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "fix",
+        "ownCopy": true,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-000000000006", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nb687003a10d59882a8b29443668afa6b8d59453c9e6d83caa95c89dc2198596a",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "mode_refused",
+          "message": "Codex is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp."
+        }
+      }
+    },
+    {
+      "name": "a model of another agent",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "opus",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-000000000007", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nf013d32e0ad1ac4190dcbeb37c13efc6f710969ff1b6cd50e1e8be71e98bc6b4",
+      "status": 400,
+      "answer": { "error": { "code": "model_unavailable", "message": "That model is not offered here." } }
+    },
+    {
+      "name": "an effort that the model does not have",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "gpt-6.2-sol",
+        "effort": "turbo",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-000000000008", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n9fc4c7d84f1706780b8eb95814faa79b2433211fd515f9b855d3110fa086c2e4",
+      "status": 400,
+      "answer": { "error": { "code": "effort_unavailable", "message": "That effort is not offered for this model." } }
+    },
+    {
+      "name": "an effort that no model has, and no model",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "effort": "turbo",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-00000000000d", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n31aac26ecd2b936b1413b4274b4921fc079fecccae4b46a1dd5a46e75917317c",
+      "status": 400,
+      "answer": { "error": { "code": "effort_unavailable", "message": "That effort is not offered for this model." } }
+    },
+    {
+      "name": "a command of Codex's own terminal",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-000000000009", "text": "/logout" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n8e7babf371b77f571d18386ba49a609a2f08c2f0b842fe76ca686d8af2a8617d",
+      "status": 400,
+      "answer": { "error": { "code": "command_refused", "message": "This command works only in Codex's own terminal." } }
+    },
+    {
+      "name": "a start in which nothing is to ask",
+      "method": "POST",
+      "target": "/app/v1/sessions?permissions=skip",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-00000000000a", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions?permissions=skip\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n25859af3c75e5737dbc583f9698cdd8f1e27162423973fe850eda900e8c69365",
+      "status": 403,
+      "answer": {
+        "error": {
+          "code": "permissions_refused",
+          "message": "With Codex every session asks before each command and each change. That cannot be turned off yet.",
+          "reason": "harness_cannot"
+        }
+      }
+    },
+    {
+      "name": "another agent for a chat with Codex",
+      "method": "PUT",
+      "target": "/app/v1/sessions/01b5c0de-7a10-7c22-8e44-6f1a2b3c4d5e/options",
+      "signed": false,
+      "body": { "backend": "claude-acp" },
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "model_unavailable",
+          "message": "A chat stays with the agent that it began with. For another agent start a new chat."
+        }
+      }
+    },
+    {
+      "name": "another agent for a chat with Codex, with an agreement",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b5c0de-7a10-7c22-8e44-6f1a2b3c4d5e/provider",
+      "signed": true,
+      "body": {
+        "backend": "native:ollama/qwen3:8b",
+        "ask": "The model server ollama on Mac mini gets this whole chat.",
+        "mark": "7c353269a6fdfb25"
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b5c0de-7a10-7c22-8e44-6f1a2b3c4d5e/provider\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nf3902df0b737a33eaa94fe52bfaeb159e1adb49dcabc31ffb46890b8afb7c0f0",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "model_unavailable",
+          "message": "A chat stays with the agent that it began with. For another agent start a new chat."
+        }
+      }
+    },
+    {
+      "name": "a chat with Claude",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "claude-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-00000000000b", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n42a952e32deb97f4860fd17633d906111243c8ec55ae6f323b56054fade70070",
+      "status": 200,
+      "answer": {
+        "id": "01b5c0df-13b2-7a55-9c06-2d3e4f5a6b7c",
+        "title": "Mend the test that fails",
+        "project": { "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12", "name": "App" },
+        "backend": "claude-acp",
+        "model": null,
+        "effort": null,
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Mend the test that fails",
+        "context": null,
+        "createdAt": "2026-12-24T11:37:54.109Z",
+        "lastActiveAt": "2026-12-24T11:37:54.244Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 41
+      }
+    },
+    {
+      "name": "Codex for that chat",
+      "method": "PUT",
+      "target": "/app/v1/sessions/01b5c0df-13b2-7a55-9c06-2d3e4f5a6b7c/options",
+      "signed": false,
+      "body": { "backend": "codex-acp" },
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "model_unavailable",
+          "message": "A chat stays with the agent that it began with. For another agent start a new chat."
+        }
+      }
+    },
+    {
+      "name": "a Codex that does not start, which no look had seen",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-00000000000e", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n86338c9643daa6ceb64bda71d68f3d845a98658ac467865232cea83e4f1f1db7",
+      "status": 502,
+      "answer": {
+        "error": {
+          "code": "start_failed",
+          "message": "An organization or this computer has rules of its own for Codex. They could let it act without a question. So monad does not go on with it."
+        }
+      }
+    },
+    {
+      "name": "nobody is signed in",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-00000000000c", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\ndc20c1bf41e3f5b5ba4fae9bb22e68bac51a7ac26b5d0c2384800c869549a7c6",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "backend_unavailable",
+          "message": "Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)"
+        }
+      }
+    },
+    {
+      "name": "monad does not start Codex the way the computer is set up",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-00000000000c", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\ndc20c1bf41e3f5b5ba4fae9bb22e68bac51a7ac26b5d0c2384800c869549a7c6",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "backend_unavailable",
+          "message": "monad does not start Codex the way this computer is set up. For the reason run there: monad harness"
+        }
+      }
+    }
+  ],
+  "cards": [
+    {
+      "name": "a command",
+      "item": ["command", "touch new.txt"],
+      "card": {
+        "title": "touch new.txt",
+        "tool": "exec_command",
+        "kind": "execute",
+        "command": "touch new.txt",
+        "folder": "/Users/somebody/app",
+        "reason": "With a yes Codex may also run this outside its sandbox, where it can do all that you can on this computer, the network included.",
+        "choices": [
+          { "id": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+          { "id": "decline", "name": "No, continue without running it", "kind": "reject_once" }
+        ]
+      }
+    },
+    {
+      "name": "a new file, and a change in another",
+      "item": ["patch", "*** Add File: added.txt", "+hello", "*** Update File: text.txt", "@@", "-one", "+1"],
+      "card": {
+        "title": "Add added.txt, Change text.txt",
+        "tool": "apply_patch",
+        "kind": "edit",
+        "folder": "/Users/somebody/app",
+        "changes": [
+          { "path": "/Users/somebody/app/added.txt", "new": "hello\n" },
+          { "path": "/Users/somebody/app/text.txt", "old": "one\ntwo\n", "new": "1\ntwo\n" }
+        ],
+        "paths": ["/Users/somebody/app/added.txt", "/Users/somebody/app/text.txt"],
+        "choices": [
+          { "id": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+          { "id": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once" }
+        ],
+        "noEndsAnswer": true
+      }
+    },
+    {
+      "name": "two places in a longer file, one of which only gets a line",
+      "item": ["patch", "*** Update File: long.txt", "@@", " two", "+two and a half", " three", "@@", "-eight", "+8"],
+      "card": {
+        "title": "Change long.txt",
+        "tool": "apply_patch",
+        "kind": "edit",
+        "folder": "/Users/somebody/app",
+        "changes": [
+          { "path": "/Users/somebody/app/long.txt", "old": "two\nthree\n", "new": "two\ntwo and a half\nthree\n", "part": true },
+          { "path": "/Users/somebody/app/long.txt", "old": "seven\neight\nnine\n", "new": "seven\n8\nnine\n", "part": true }
+        ],
+        "paths": ["/Users/somebody/app/long.txt"],
+        "choices": [
+          { "id": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+          { "id": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once" }
+        ],
+        "noEndsAnswer": true
+      }
+    },
+    {
+      "name": "a file goes, and one gets another name",
+      "item": ["patch", "*** Delete File: old.txt", "*** Update File: text.txt", "*** Move to: moved.txt", "@@", "-two", "+2"],
+      "card": {
+        "title": "Delete old.txt, Move text.txt to moved.txt and change it",
+        "tool": "apply_patch",
+        "kind": "edit",
+        "command": "Delete old.txt\nMove text.txt to moved.txt and change it",
+        "folder": "/Users/somebody/app",
+        "changes": [
+          { "path": "/Users/somebody/app/old.txt", "old": "one\ntwo\n", "new": "" },
+          { "path": "/Users/somebody/app/moved.txt", "old": "1\ntwo\n", "new": "1\n2\n" }
+        ],
+        "paths": ["/Users/somebody/app/old.txt", "/Users/somebody/app/text.txt", "/Users/somebody/app/moved.txt"],
+        "choices": [
+          { "id": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+          { "id": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once" }
+        ],
+        "noEndsAnswer": true
+      }
+    }
+  ],
+  "command": "echo zero; sleep 1; echo one; sleep 3; echo two",
+  "log": [
+    {
+      "seq": 75,
+      "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T11:37:55.645Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "update": {
+          "toolCallId": "call_8_0",
+          "title": "echo zero; sleep 1; echo one; sleep 3; echo two",
+          "kind": "execute",
+          "status": "in_progress",
+          "content": [{ "terminalId": "call_8_0", "type": "terminal" }],
+          "rawInput": { "command": "/bin/zsh -lc 'echo zero; sleep 1; echo one; sleep 3; echo two'", "cwd": "/Users/somebody/app" },
+          "_meta": { "terminal_info": { "cwd": "/Users/somebody/app", "terminal_id": "call_8_0" } },
+          "sessionUpdate": "tool_call"
+        }
+      }
+    },
+    {
+      "seq": 77,
+      "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T11:37:55.647Z",
+      "kind": "permission_requested",
+      "payload": {
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "toolCall": {
+          "toolCallId": "call_8_0",
+          "kind": "execute",
+          "status": "pending",
+          "title": "echo zero; sleep 1; echo one; sleep 3; echo two",
+          "rawInput": {
+            "command": "echo zero; sleep 1; echo one; sleep 3; echo two",
+            "cwd": "/Users/somebody/app",
+            "description": "With a yes Codex may also run this outside its sandbox, where it can do all that you can on this computer, the network included."
+          },
+          "name": "exec_command"
+        },
+        "options": [
+          { "optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+          { "optionId": "decline", "name": "No, continue without running it", "kind": "reject_once" }
+        ],
+        "_meta": { "monad.sh/questionKey": "25298777-81a9-44bd-92ee-554aba7b137f" }
+      }
+    },
+    {
+      "seq": 78,
+      "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T11:37:55.681Z",
+      "kind": "permission_resolved",
+      "payload": {
+        "outcome": { "outcome": "selected", "optionId": "allow_once" },
+        "by": "Pocket",
+        "requestSeq": 77,
+        "optionId": "allow_once",
+        "toolCallId": "call_8_0",
+        "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+      }
+    },
+    {
+      "seq": 80,
+      "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T11:37:57.854Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_8_0",
+          "_meta": { "terminal_output_delta": { "data": "one\n", "terminal_id": "call_8_0" } }
+        }
+      }
+    },
+    {
+      "seq": 81,
+      "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T11:37:59.984Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "update": {
+          "title": "echo zero; sleep 1; echo one; sleep 3; echo two",
+          "toolCallId": "call_8_0",
+          "status": "completed",
+          "name": "exec_command",
+          "_meta": { "terminal_exit": { "exit_code": 0, "signal": null, "terminal_id": "call_8_0" } },
+          "sessionUpdate": "tool_call_update",
+          "content": [{ "type": "content", "content": { "type": "text", "text": "zero\none\ntwo\n" } }]
+        }
+      }
+    }
+  ],
+  "again": {
+    "command": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+    "cards": [
+      {
+        "title": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+        "tool": "exec_command",
+        "kind": "execute",
+        "command": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+        "folder": "/Users/somebody/app",
+        "reason": "With a yes Codex may also run this outside its sandbox, where it can do all that you can on this computer, the network included.",
+        "choices": [
+          { "id": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+          { "id": "decline", "name": "No, continue without running it", "kind": "reject_once" }
+        ]
+      },
+      {
+        "title": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+        "tool": "exec_command",
+        "kind": "execute",
+        "command": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+        "folder": "/Users/somebody/app",
+        "reason": "Codex ran this in its sandbox after your yes, and there it failed. With another yes it runs again, outside the sandbox, where it can do all that you can on this computer, the network included.",
+        "choices": [
+          { "id": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+          { "id": "decline", "name": "No, continue without running it", "kind": "reject_once" }
+        ]
+      }
+    ],
+    "log": [
+      {
+        "seq": 51,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:19.020Z",
+        "kind": "update",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "update": {
+            "toolCallId": "call_7_0",
+            "title": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+            "kind": "execute",
+            "status": "in_progress",
+            "content": [{ "terminalId": "call_7_0", "type": "terminal" }],
+            "rawInput": { "command": "/bin/zsh -lc 'echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done'", "cwd": "/Users/somebody/app" },
+            "_meta": { "terminal_info": { "cwd": "/Users/somebody/app", "terminal_id": "call_7_0" } },
+            "sessionUpdate": "tool_call"
+          }
+        }
+      },
+      {
+        "seq": 53,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:19.023Z",
+        "kind": "permission_requested",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "toolCall": {
+            "toolCallId": "call_7_0",
+            "kind": "execute",
+            "status": "pending",
+            "title": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+            "rawInput": {
+              "command": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+              "cwd": "/Users/somebody/app",
+              "description": "With a yes Codex may also run this outside its sandbox, where it can do all that you can on this computer, the network included."
+            },
+            "name": "exec_command"
+          },
+          "options": [
+            { "optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+            { "optionId": "decline", "name": "No, continue without running it", "kind": "reject_once" }
+          ],
+          "_meta": { "monad.sh/questionKey": "3d7583f4-3d7c-4bdc-be0a-8b795f80c6fe" }
+        }
+      },
+      {
+        "seq": 54,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:19.037Z",
+        "kind": "permission_resolved",
+        "payload": {
+          "outcome": { "outcome": "selected", "optionId": "allow_once" },
+          "by": "Pocket",
+          "requestSeq": 53,
+          "optionId": "allow_once",
+          "toolCallId": "call_7_0",
+          "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+        }
+      },
+      {
+        "seq": 57,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:19.095Z",
+        "kind": "permission_requested",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "toolCall": {
+            "toolCallId": "call_7_0",
+            "kind": "execute",
+            "status": "pending",
+            "title": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+            "rawInput": {
+              "command": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+              "cwd": "/Users/somebody/app",
+              "description": "Codex ran this in its sandbox after your yes, and there it failed. With another yes it runs again, outside the sandbox, where it can do all that you can on this computer, the network included."
+            },
+            "name": "exec_command"
+          },
+          "options": [
+            { "optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+            { "optionId": "decline", "name": "No, continue without running it", "kind": "reject_once" }
+          ],
+          "_meta": { "monad.sh/questionKey": "8c31a272-0f9c-41b5-848a-5ee7d5a5f3a4" }
+        }
+      },
+      {
+        "seq": 58,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:19.135Z",
+        "kind": "permission_resolved",
+        "payload": {
+          "outcome": { "outcome": "selected", "optionId": "allow_once" },
+          "by": "Pocket",
+          "requestSeq": 57,
+          "optionId": "allow_once",
+          "toolCallId": "call_7_0",
+          "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+        }
+      },
+      {
+        "seq": 60,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:20.151Z",
+        "kind": "update",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_7_0",
+            "_meta": { "terminal_output_delta": { "data": "trying\nmade\n", "terminal_id": "call_7_0" } }
+          }
+        }
+      },
+      {
+        "seq": 61,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.306Z",
+        "kind": "update",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "update": {
+            "title": "echo trying; touch ../made.txt || exit 1; echo made; sleep 3; echo done",
+            "toolCallId": "call_7_0",
+            "status": "completed",
+            "name": "exec_command",
+            "_meta": { "terminal_exit": { "exit_code": 0, "signal": null, "terminal_id": "call_7_0" } },
+            "sessionUpdate": "tool_call_update",
+            "content": [{ "type": "content", "content": { "type": "text", "text": "trying\nmade\ndone\n" } }]
+          }
+        }
+      }
+    ]
+  },
+  "no": {
+    "item": ["patch", "*** Add File: never.txt", "+never"],
+    "log": [
+      {
+        "seq": 63,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.324Z",
+        "kind": "update",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "update": {
+            "toolCallId": "call_8_0",
+            "title": "Editing files",
+            "kind": "edit",
+            "status": "in_progress",
+            "content": [{ "path": "/Users/somebody/app/never.txt", "oldText": null, "newText": "never\n", "_meta": { "kind": "add" }, "type": "diff" }],
+            "locations": [{ "path": "/Users/somebody/app/never.txt" }],
+            "sessionUpdate": "tool_call"
+          }
+        }
+      },
+      {
+        "seq": 65,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.327Z",
+        "kind": "permission_requested",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "toolCall": {
+            "toolCallId": "call_8_0",
+            "kind": "edit",
+            "status": "pending",
+            "title": "Add never.txt",
+            "locations": [{ "path": "/Users/somebody/app/never.txt" }],
+            "name": "apply_patch",
+            "content": [{ "path": "/Users/somebody/app/never.txt", "oldText": null, "newText": "never\n", "_meta": { "kind": "add" }, "type": "diff" }]
+          },
+          "options": [
+            { "optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once" },
+            { "optionId": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once" }
+          ],
+          "_meta": { "monad.sh/noEndsAnswer": true, "monad.sh/questionKey": "1130c909-6502-440a-a01d-099a2b6420f0" }
+        }
+      },
+      {
+        "seq": 66,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.370Z",
+        "kind": "permission_resolved",
+        "payload": {
+          "outcome": { "outcome": "selected", "optionId": "cancel" },
+          "by": "Pocket",
+          "requestSeq": 65,
+          "optionId": "cancel",
+          "toolCallId": "call_8_0",
+          "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+        }
+      },
+      {
+        "seq": 70,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.379Z",
+        "kind": "error",
+        "payload": {
+          "message": "A no to a change ends Codex's answer. Write a message to go on: what waits goes out then too.",
+          "notice": true
+        }
+      },
+      {
+        "seq": 71,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.379Z",
+        "kind": "turn_ended",
+        "payload": {
+          "stopReason": "cancelled"
+        }
+      }
+    ]
+  },
+  "noWithNote": {
+    "note": "Put it into text.txt instead",
+    "log": [
+      {
+        "seq": 81,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.473Z",
+        "kind": "error",
+        "payload": {
+          "message": "A no to a change ends Codex's answer.",
+          "notice": true
+        }
+      },
+      {
+        "seq": 82,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.474Z",
+        "kind": "turn_ended",
+        "payload": {
+          "stopReason": "cancelled"
+        }
+      },
+      {
+        "seq": 83,
+        "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "ts": "2026-12-25T00:42:22.475Z",
+        "kind": "prompt",
+        "payload": {
+          "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+          "prompt": [{ "type": "text", "text": "Put it into text.txt instead" }],
+          "_meta": { "monad.sh/promptId": "note-63e3d225-e5c3-4993-92f5-c64fbecdf1ec", "monad.sh/device": "01a2828f-ee81-7000-82f0-a9a7b63225db" }
+        }
+      }
+    ]
+  }
+}

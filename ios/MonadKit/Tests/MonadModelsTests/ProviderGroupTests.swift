@@ -157,16 +157,31 @@ import Testing
 
     // MARK: Chats that have no such list
 
-    /// The line leads somewhere only where monad has a model that can be chosen.
+    /// The line leads somewhere only where another agent can be chosen.
     @Test func aChatOnClaudeCode() throws {
         func note(_ providers: [Provider]?, _ capabilities: [String] = Self.capabilities) throws -> String? {
             let offer = try Self.offer("claude-acp", Self.info(providers, capabilities: capabilities))
             #expect(offer.groups.map(\.title) == [nil] && offer.groups[0].items.map(\.backend) == ["claude-acp"])
             return offer.modelsNote
         }
-        #expect(try note([Self.pc]) == "Claude Code runs only these. For another model start a session on monad.")
+        #expect(try note([Self.pc]) == "Claude Code runs only these. For another agent start a new session.")
         #expect(try note([Provider("studio", ["gemma"], address: "here", isHere: true, isRunning: false)]) == nil && note([]) == nil && note(nil) == nil)
         #expect(try note([Self.pc], ["harness-v1", "options-v1"]) == nil)
+    }
+
+    /// Any other one, and not only monad's own loop.
+    @Test func whereAnotherAgentIs() throws {
+        func codex(_ state: String = "ready") -> JSONValue {
+            ["id": "codex-acp", "name": "Codex", "state": .string(state), "harness": ["id": "codex", "name": "Codex"], "models": [Entry.model("gpt-6.2-sol", "6.2 Sol")]]
+        }
+        func note(on backend: String, _ entries: JSONValue...) throws -> String? { try Self.offer(backend, machineInfo(entries, capabilities: Self.capabilities)).modelsNote }
+        let words = "Codex runs only these. For another agent start a new session."
+        #expect(try note(on: "codex-acp", codex(), Entry.claude()) == words && note(on: "codex-acp", Entry.loop("qwen"), codex()) == words)
+        #expect(try note(on: "codex-acp", codex(), Entry.noModel, Entry.claude("not_signed_in", nil), Entry.loop("qwen")) == words)
+        #expect(try note(on: "claude-acp", Entry.claude(), codex()) == "Claude Code runs only these. For another agent start a new session.")
+        // It is the only one, or no other can be chosen.
+        #expect(try note(on: "codex-acp", codex()) == nil && note(on: "codex-acp", codex(), Entry.noModel, Entry.claude("not_signed_in", nil)) == nil)
+        #expect(try note(on: "claude-acp", Entry.claude(), codex("not_signed_in")) == nil)
     }
 
     @Test func aChatWithAnAddressOfItsOwn() throws {
@@ -205,5 +220,51 @@ import Testing
     /// The name that the app has for the computer, where two are called the same.
     @Test func theTitleHasTheNameThatTheAppHas() throws {
         #expect(try ModelOffer(Self.info([Self.studio]), on: "Studio (one)").harnesses[1].groups.map(\.title) == ["On Studio (one)"])
+    }
+
+    // MARK: Where the model says it
+
+    private static func routed(_ id: String, _ price: String) -> JSONValue {
+        Entry.model("openrouter/\(id)", id, description: .string("OpenRouter gets this whole chat and passes it on to whoever runs the model. \(price)"))
+    }
+
+    /// Once over all models that it holds for, in the words of the computer. One company can have several, for it does not take the same for each.
+    @Test func oneGroupForEachSentence() throws {
+        let models = [
+            Entry.opus, Entry.gpt(), Self.routed("qwen/qwen4-max", "You pay by use, with the key on the computer."), Self.routed("z/glm-6", "It has no price there now."),
+            Entry.model("openai/gpt-5.5", "GPT-5.5", description: .string(Entry.plan)), Entry.model("acme/one", "One"), Entry.model("plain", "Plain"),
+            Entry.model("acme/two", "Two", description: ""), Entry.model("evil/x", "X", description: "Nobody\u{200B} gets it."), Entry.model("copy/y", "Y", description: .string(Entry.plan)),
+        ]
+        let offer = try ModelOffer(machineInfo([Entry.claude(), Entry.opencode("ready", models)]))
+        let groups = offer.harnesses[1].groups
+        #expect(
+            groups.map { "\($0.title ?? "-") | \($0.items.map(\.name).joined(separator: ", "))" } == [
+                "\(Entry.byUse) | Claude Opus 5.6 (Anthropic)", "\(Entry.plan) | GPT-6.2 Sol (ChatGPT), GPT-5.5",
+                "OpenRouter gets this whole chat and passes it on to whoever runs the model. You pay by use, with the key on the computer. | qwen/qwen4-max",
+                "OpenRouter gets this whole chat and passes it on to whoever runs the model. It has no price there now. | z/glm-6",
+                // What the computer does not say of a model is not made up for it.
+                "acme | One, Two", "Nobody\\u{200B} gets it. | X",
+                // Another one that says the same is another one all the same.
+                "\(Entry.plan) | Y", "- | Plain",
+            ])
+        #expect(Set(groups.map(\.id)).count == groups.count && groups.allSatisfy(\.off.isEmpty))
+        #expect(offer.harnesses[0].groups.map(\.title) == [nil])
+        // The row has it only for VoiceOver, once, and behind the name.
+        let opus = groups[0].items[0]
+        #expect(opus.note == Entry.byUse && opus.noteInRow == nil)
+        #expect(ModelWords.spoken(opus, under: groups[0].title, isMarked: false) == "Claude Opus 5.6 (Anthropic), \(Entry.byUse)")
+        // Of any other model what the vendor says stays in its row.
+        let haiku = ModelItem(ModelChoice(id: "haiku", name: "Haiku", description: "Fastest"), on: "claude-acp")
+        #expect(haiku.noteInRow == "Fastest" && ModelWords.spoken(haiku, under: nil, isMarked: false) == "Haiku, Fastest")
+    }
+
+    /// Of several entries one is off. Why stands below the others, under nobody's sentence.
+    @Test func whatIsOffStandsUnderNoSentence() throws {
+        let off = Entry.opencode("unreachable", hint: "It does not start.")
+        let offer = try ModelOffer(machineInfo([Entry.claude(), Entry.opencode(), off]))
+        #expect(offer.harnesses[1].groups.map(\.title) == [Entry.byUse, Entry.plan, nil] && offer.harnesses[1].groups.map(\.off.count) == [0, 0, 1])
+        #expect(offer.harnesses[1].off.map(\.hint) == ["It does not start."] && offer.harnesses[1].state == .ready)
+        let alone = try ModelOffer(machineInfo([Entry.claude(), off]))
+        #expect(alone.harnesses[1].state == .off && alone.harnesses[1].groups.isEmpty && alone.harnesses[1].off.map(\.hint) == ["It does not start."])
     }
 }

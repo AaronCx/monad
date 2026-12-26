@@ -12,6 +12,9 @@ struct NewSessionScreen: View {
     @State private var height: CGFloat = 0
     @State private var isScrolling = false
     @State private var position = ScrollPosition(idType: String.self)
+    /// Which line on who gets the chat was measured above the button, and what of it was on screen.
+    @State private var measured: (line: String, seen: Seen) = ("", Seen())
+    @State private var settling: Task<Void, Never>?
     private static let folders = "folders"
     /// VoiceOver is on this harness, or somewhere in the models and efforts.
     @AccessibilityFocusState private var heardHarness: String?
@@ -43,7 +46,7 @@ struct NewSessionScreen: View {
                 if let place = new.place, place.picked == nil {
                     Titled("Permissions") {
                         VStack(spacing: 0) {
-                            mode("Ask me", "The computer’s permission rules apply. Its questions come to this phone and to the computer.", isOn: !new.isFix) { new.isFix = false }
+                            mode("Ask me", "The computer decides when it has to ask. Its questions come to this phone and to the computer.", isOn: !new.isFix) { new.isFix = false }
                             if place.project != nil {
                                 Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large)
                                 mode("Fix by itself", "It can change files in its own copy without asking. Other questions come to this phone and to the computer.", isOn: new.isFix) { new.isFix = true }
@@ -81,12 +84,15 @@ struct NewSessionScreen: View {
         .disabled(new.isBusy)
         .background { Look.page.ignoresSafeArea() }
         .bottomBar { foot }
+        .measuresVisibleArea()
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onChange(of: new.placeNotice, initial: true) { announce(new.placeNotice) }
         // What is left of a refusal once another model is chosen was heard with it.
         .onChange(of: new.problem) { before, now in if let now, before?.hasSuffix(now) != true { announce(new.problem) } }
         .onChange(of: new.modelNotice) { announce(new.isNoticeKnown ? nil : new.modelNotice) }
+        .onChange(of: new.pickedNotice) { announce(new.pickedNotice) }
         .onChange(of: new.effortNotice) { announce(new.effortNotice) }
+        .onChange(of: new.modelLine) { announce(new.spokenChange) }
         .onChange(of: new.keyNotice) { announce(new.keyNotice) }
         .onChange(of: new.machine?.absence) { announce(new.machine?.absence) }
         .navigationTitle("New session")
@@ -129,11 +135,11 @@ struct NewSessionScreen: View {
             if offer.showsHarnesses { Flow { ForEach(offer.harnesses) { chip($0) } } }
             if offer.noneWorks {
                 ProblemLine(text: ModelWords.noneWorks(computer)).padding(.horizontal, Look.Gap.hair)
-                ForEach(offer.harnesses) { why($0.name, reasons($0)) }
-            } else if let one = offer.harnesses.first(where: { $0.id == new.explained }) {
-                why(one.name, reasons(one))
+                ForEach(offer.harnesses) { why($0.name, new.reasons($0)) }
+            } else if !new.explained.isEmpty {
+                ForEach(new.explained) { why($0.name, new.reasons($0)) }
             } else {
-                QuietLine(text: ModelWords.whatAHarnessIs)
+                QuietLine(text: new.harness == nil ? ModelWords.chooseAHarness : ModelWords.whatAHarnessIs)
             }
         }
     }
@@ -142,7 +148,7 @@ struct NewSessionScreen: View {
         Button {
             touched()
             new.choose(harness: harness.id)
-            if harness.state == .off { announce(reasons(harness).joined(separator: " ")) }
+            if harness.state == .off { announce(new.reasons(harness).joined(separator: " ")) } else if new.isModelMissing { announce(ModelWords.chooseAModel) }
         } label: {
             Chip(text: Exact.shown(harness.name), isOn: harness.id == new.harness, isOff: harness.state == .off)
         }
@@ -169,7 +175,9 @@ struct NewSessionScreen: View {
                 touched()
             }
         ) {
-            if let words = new.whoGetsIt {
+            if new.isModelMissing {
+                QuietLine(text: ModelWords.chooseAModel)
+            } else if let words = new.whoGetsIt {
                 QuietLine(text: words)
             } else if let name = new.runsOn {
                 Text(verbatim: "\(computer) · \(name)").font(.fact).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
@@ -177,6 +185,8 @@ struct NewSessionScreen: View {
             }
             if new.isUnchecked { QuietLine(text: ModelWords.unchecked(computer)) }
             if let notice = new.instructionsNotice { QuietLine(text: notice) }
+            // They can end with a command, to be typed at the computer.
+            ForEach(new.hintsOnSheet, id: \.self) { QuietLine(text: $0).textSelection(.enabled) }
             if let all = new.allModels { ChoiceRow(name: all, symbol: "list.bullet", opens: true) { new.trail = [.models] }.card() }
         }
     }
@@ -191,13 +201,6 @@ struct NewSessionScreen: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func reason(_ off: ModelOffer.Off) -> String { off.hint.map(Exact.shown) ?? ModelWords.notAvailable(computer) }
-
-    /// Each with its name, where that does not stand above them already: an older computer names no harness.
-    private func reasons(_ harness: ModelOffer.Harness) -> [String] {
-        harness.off.map { harness.off.count > 1 || harness.name.isEmpty ? "\(Exact.shown($0.name)): \(reason($0))" : reason($0) }
-    }
-
     // MARK: Below
 
     private var foot: some View {
@@ -205,9 +208,13 @@ struct NewSessionScreen: View {
             // The place comes last: what is new above it moves neither that nor "Start", and both have to be on screen at the tap.
             VStack(spacing: Look.Gap.small) {
                 notices
+                if let line = new.modelLine { LineToRead(text: line, isQuiet: new.isModelMissing) }
                 PlaceLine(new: new) { withAnimation { position.scrollTo(id: Self.folders, anchor: .top) } }
             }
             .scrolls(above: max(60, height * 0.5), isEndFirst: true)
+            .saysWhatIsSeen { [line = new.modelLine] in look($0, at: line) }
+            // Another one is measured too where it has the same place.
+            .id(new.modelLine)
             Button {
                 // The keyboard would cover the page.
                 isWriting = false
@@ -234,6 +241,21 @@ struct NewSessionScreen: View {
         if let problem = new.problem { ProblemLine(text: problem) }
         whyNot
         if let notice = new.effortNotice { QuietLine(text: notice) }
+        // Right above what it is about.
+        if let notice = new.changeNotice { ProblemLine(text: notice) }
+    }
+
+    private func look(_ sight: Sight, at line: String?) {
+        guard let line else { return }
+        if measured.line != line { measured = (line, Seen()) }
+        measured.seen.look(sight, inline: true, fade: 0)
+        settling?.cancel()
+        if measured.seen.reading.isComplete { return new.saw(measured.seen.reading, ofLine: line) }
+        // While the keyboard comes or goes, its room and the line are measured one after the other. A tap on "Start" would open the page then.
+        settling = Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            if !Task.isCancelled { new.saw(measured.seen.reading, ofLine: line) }
+        }
     }
 
     /// Why nothing can be started now.
@@ -271,5 +293,20 @@ struct NewSessionScreen: View {
             .padding(Look.Gap.large).contentShape(.rect)
         }
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// Who gets the chat, right above the place. It has to be on screen before anybody is asked for a finger.
+private struct LineToRead: View {
+    var text: String
+    /// No model is chosen, so it says nobody.
+    var isQuiet: Bool
+    @Environment(\.fadesAbove) private var fadesAbove
+
+    var body: some View {
+        Text(verbatim: text).font(.footnote).foregroundStyle(isQuiet ? Look.quiet : Look.ink).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Look.Gap.hair).frame(maxWidth: .infinity, alignment: .leading)
+            // What is pale at the edge was not seen.
+            .background { Color.clear.isToBeRead().padding(.top, fadesAbove ? -Look.fade : 0) }
     }
 }

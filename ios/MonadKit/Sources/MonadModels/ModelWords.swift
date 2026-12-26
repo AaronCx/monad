@@ -5,12 +5,14 @@ public enum ModelWords {
     public static let harness = "Harness"
     /// For those who do not know the word.
     public static let whatAHarnessIs = "The program that runs the session."
+    /// The app chose none.
+    public static let chooseAHarness = "\(whatAHarnessIs) Choose one."
     public static let model = "Model"
     public static let effort = "Effort"
     /// The vendor's own, for which none is sent at a start.
     public static let defaultEffort = "Default"
     /// The computer names the others by a word of its own, as "high".
-    public static func name(ofEffort effort: String) -> String { Exact.shown(effort).capitalized }
+    public static func name(ofEffort effort: String) -> String { effort == "xhigh" ? "Extra high" : Exact.shown(effort).capitalized }
 
     public static func asking(_ machine: String) -> String { "Asking \(machine)" }
     /// Nobody looked yet, or a look gave no clear answer.
@@ -28,6 +30,12 @@ public enum ModelWords {
 
     // MARK: Who gets a chat
 
+    /// At the models, where none is marked.
+    public static let chooseAModel = "Choose a model. It decides who gets this chat."
+    /// Above the button that starts, where else stands who gets the chat.
+    static let noModelYet = "No model is chosen yet."
+    /// Of a model that says it itself, in the computer's words.
+    static func whoGetsIt(_ model: ModelItem, _ machine: String) -> String { model.note.map(Exact.shown) ?? "\(machine) does not say who gets this chat." }
     /// Above the models of a provider. `isAlone`: no other one is on the computer itself.
     static func title(_ provider: MachineInfo.Provider, on machine: String, isAlone: Bool) -> String {
         guard provider.here, isAlone else { return Exact.shown(provider.inWords(on: machine)) }
@@ -43,13 +51,11 @@ public enum ModelWords {
     }
     /// A row to VoiceOver, which does not see the title above it. `title` is that of its group.
     public static func spoken(_ item: ModelItem, under title: String?, isMarked: Bool) -> String {
-        [Exact.shown(item.name), title, item.note.map(Exact.shown), isMarked ? "selected" : nil].compactMap(\.self).joined(separator: ", ")
+        [Exact.shown(item.name), title, item.noteInRow.map(Exact.shown), isMarked ? "selected" : nil].compactMap(\.self).joined(separator: ", ")
     }
     static func chosen(_ model: String, under title: String?) -> String { "\(Exact.shown(model)) is chosen\(title.map { ", \($0)" } ?? "")" }
     static let keepsItsModel = "This session keeps its model."
-    static func runsOnlyThese(_ harness: String, other: String) -> String {
-        "\(Exact.shown(harness)) runs only these. For another model start a session on \(Exact.shown(other))."
-    }
+    static func runsOnlyThese(_ harness: String) -> String { "\(Exact.shown(harness)) runs only these. For another agent start a new session." }
 
     // MARK: Where the model of a session is chosen
 
@@ -96,6 +102,11 @@ public enum ModelWords {
 
     /// Leads to a list for which the sheet has no room.
     public static func all(_ models: Int) -> String { "All \(models) models" }
+    /// In the field above that list.
+    public static let search = "Search models"
+    static let noHit = "No model with these words."
+    /// Those that a search finds.
+    static func models(_ count: Int) -> String { count == 1 ? "1 model" : "\(count) models" }
     public static let next = "Next"
     public static let start = "Start"
     /// The sentence can read as before: perhaps only the address is another one.

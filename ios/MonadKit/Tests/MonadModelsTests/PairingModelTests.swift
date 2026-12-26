@@ -1022,7 +1022,7 @@ private struct After: Transport {
         let before = await between.count("POST /pair")
         try await eventually("it goes on") { await between.count("POST /pair") > before }
         await app.becomeInactive()
-        // The one that was on its way can still come, however slow this Mac is. Otherwise there is one every 20 ms.
+        // The one that was on its way can still come, however slow this Mac is. As long as it asks there is one every few milliseconds.
         let asked = await between.count("POST /pair")
         try await Task.sleep(for: .milliseconds(200))
         #expect(await between.count("POST /pair") <= asked + 1)

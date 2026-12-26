@@ -33,6 +33,8 @@ public struct LineDiff: Hashable, Sendable {
     private let isPart: Bool
     /// A part of a file that goes and has nothing in its place.
     private let isGone: Bool
+    /// A part with no text before and after: the file is written with what it already has.
+    private let isSame: Bool
     public private(set) var added = 0
     public private(set) var removed = 0
     /// Every line end gets a carriage return, or every one loses it, and no line here shows that. Never on a card.
@@ -63,7 +65,8 @@ public struct LineDiff: Hashable, Sendable {
         let (olds, news) = (Self.lines(old ?? ""), Self.lines(new))
         let isPart = onCard && (isOnePlace || !isWhole && !olds.isEmpty)
         self.isPart = isPart
-        isGone = isPart && isOldKnown && news.isEmpty
+        isSame = isPart && isOldKnown && olds.isEmpty && news.isEmpty
+        isGone = isPart && isOldKnown && news.isEmpty && !isSame
         // A carriage return before a line feed is a character of its line like others: after a backslash it makes two commands
         // of one. Only in a conversation is it left out, where every line has it and keeps it.
         let (was, will) = (Set(olds.map(\.end)), Set(news.map(\.end)))
@@ -124,6 +127,7 @@ public struct LineDiff: Hashable, Sendable {
 
     /// For a card, above the lines. An empty old text is a known one.
     public var aboutOldText: String? {
+        if isSame { return "No line of this file changes." }
         // With `./old` and its line end for nothing, the line `rm -rf ./old` takes the next one, and that can be `~/work`. And
         // where the first line stays, it can be the end of a comment.
         let part = isPart ? "This can be a part of longer lines. What is before and after it in the file is not shown." : nil
