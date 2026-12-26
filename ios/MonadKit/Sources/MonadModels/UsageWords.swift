@@ -32,6 +32,8 @@ public enum UsageWords {
     private static func count(_ count: Int) -> String { count.formatted(.number.locale(Locale(identifier: "en_US"))) }
     private static func turns(_ turns: Int) -> String { turns == 1 ? "1 turn" : "\(count(turns)) turns" }
 
+    public static let nothing = "Nothing was used in this time."
+
     // MARK: Parts
 
     static let noProject = "No project"
@@ -46,6 +48,12 @@ public enum UsageWords {
 
     /// Where today is another day than on this phone.
     static func elsewhere(_ machines: [String]) -> String { "The days are those where \(names(machines)) \(machines.count == 1 ? "is" : "are")." }
+
+    static func older(_ machines: [String]) -> String {
+        machines.count == 1 ? "\(names(machines)) does not say what was used. Its monad is older." : "\(names(machines)) do not say what was used. Their monad is older."
+    }
+    static func planless(_ machines: [String]) -> String { "How much of the plan is used could not be read on \(names(machines))." }
+    static let uncounted = "Mixed sessions are not counted here."
 
     private static func names(_ machines: [String]) -> String { machines.formatted(.list(type: .and).locale(Locale(identifier: "en"))) }
 }
