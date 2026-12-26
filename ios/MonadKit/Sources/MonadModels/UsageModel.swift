@@ -74,8 +74,9 @@ public final class UsageModel {
         for machine in app.machines {
             do {
                 found.append((machine.name, try await machine.client.usage(from: days.first ?? "", to: days.last ?? "")))
-                plans.append((machine.name, try await machine.client.limits()))
             } catch { failed.append(machine.words(for: error)) }
+            // Nobody has these yet, and a no to them says nothing about what was used.
+            if let plan = try? await machine.client.limits() { plans.append((machine.name, plan)) }
         }
         entries = found.map { (machine: $0, usage: $1) }
         // Two computers with the same plan say the same; the newer one counts.

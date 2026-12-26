@@ -138,7 +138,7 @@ final class Demo {
         sessions["photos"] = await attic.tell("Import old photos", project: "shoebox", model: "sonnet", context: 0.33, lastLine: "1,204 files sorted by year", at: Self.ago(90))
         await studio.set(
             projects: [DemoFolders.atlas, DemoFolders.harbor],
-            usage: Self.usage, limits: Self.limits)
+            usage: Self.usage)
         await DemoFolders.fill(studio)
         if UserDefaults.standard.bool(forKey: "waitingDemo") {
             let waiting = await studio.tell("Waiting in fix mode", mode: .fix, pinned: true)

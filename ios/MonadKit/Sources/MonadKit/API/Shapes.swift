@@ -110,6 +110,12 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public var supportsModes: Bool { capabilities.contains("modes-v1") && supportsDetails }
     /// It can name areas, whose folders a phone looks into and starts sessions in.
     public var supportsFolders: Bool { capabilities.contains("folders-v1") }
+    /// It says what its sessions used, by day.
+    public var supportsUsage: Bool { capabilities.contains("usage-v1") }
+    /// It says what a session changed in its folder.
+    public var supportsChanges: Bool { capabilities.contains("changes-v1") }
+    /// It says how much of a plan is used. No computer does yet.
+    public var supportsLimits: Bool { capabilities.contains("limits-v1") }
 
     /// What a model is called. A session has only its id, and the same id can be another model at another backend.
     public func model(_ id: String?, of backend: String) -> String? {
