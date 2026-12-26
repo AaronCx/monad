@@ -44,6 +44,36 @@ import Testing
         await stage.app.end()
     }
 
+    /// The other way round, and the no came first. It ended the question for the limits, and nobody said that they were missing.
+    @Test func usageThatFailsTakesNothingFromTheLimits() async throws {
+        let studio = await computer(limits: Self.limits)
+        let stage = try await Stage(studio), usage = stage.usage
+        await studio.refuse("GET /usage", 500, "internal")
+        let gate = await stage.line.hold("studio limits")
+        let load = Task { await usage.load() }
+        try await eventually("the no") { !usage.problems.isEmpty }
+        await gate.open()
+        await load.value
+        #expect(usage.problems == ["The computer says internal."] && usage.limits.map(\.machine) == ["Studio"] && usage.planProblem == nil)
+        await stage.app.end()
+    }
+
+    /// What was used is all there, so nothing says that a computer still has to answer.
+    @Test func slowLimitsHoldUpNothingOfTheRest() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(projects: [], limits: Self.limits)
+        let stage = try await Stage(studio), usage = stage.usage
+        let gate = await stage.line.hold("studio limits")
+        let load = Task { await usage.load() }
+        try await eventually("the answer") { usage.state == .nothing }
+        #expect(!usage.isLoading && usage.limits.isEmpty)
+        #expect(await gate.isWaitedFor)
+        await gate.open()
+        await load.value
+        #expect(usage.limits.count == 1 && usage.planProblem == nil)
+        await stage.app.end()
+    }
+
     // MARK: Several computers
 
     @Test func oneThatRefusesTakesNothingFromTheOther() async throws {
@@ -172,6 +202,22 @@ import Testing
         await studio.set(isReachable: true)
         await usage.load()
         #expect(!usage.isLoading && usage.total.tokens == 5 && usage.problems.isEmpty)
+        await stage.app.end()
+    }
+
+    /// Somebody pulls. What is there stays until the new answer comes, and one can see that it is asked for.
+    @Test func theSameSpanReadAnewIsLoading() async throws {
+        let studio = await computer()
+        let stage = try await Stage(studio), usage = stage.usage
+        await usage.load()
+        await studio.set(projects: [], usage: Stage.answer([Stage.entry("2026-12-16", input: 9)]))
+        let gate = await stage.line.hold("studio")
+        let again = Task { await usage.load() }
+        try await eventually("the question") { await gate.isWaitedFor }
+        #expect(usage.isLoading && usage.state == .sums && usage.total.tokens == 5)
+        await gate.open()
+        await again.value
+        #expect(!usage.isLoading && usage.total.tokens == 9)
         await stage.app.end()
     }
 

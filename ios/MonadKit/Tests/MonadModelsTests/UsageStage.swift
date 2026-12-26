@@ -5,7 +5,7 @@ import Testing
 
 @testable import MonadModels
 
-/// Between a phone and its computers. It knows for which days each was asked what was used, and can keep the answer to that back.
+/// Between a phone and its computers. It knows for which days each was asked what was used, and can keep the answer to that back, and its limits.
 actor UsageLine: Transport {
     private let network: FakeNetwork
     /// "studio 2026-12-10 2026-12-16", in the order in which they were asked.
@@ -25,14 +25,15 @@ actor UsageLine: Transport {
     func after(_ later: @escaping @Sendable (_ asked: Int) async -> Void) { self.later = later }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        guard let url = request.url, url.lastPathComponent == "usage" else { return try await network.send(request) }
+        guard let url = request.url, ["usage", "limits"].contains(url.lastPathComponent) else { return try await network.send(request) }
         let days = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let question = ([url.host()?.split(separator: ".").first.map(String.init)] + ["from", "to"].map { name in days.first { $0.name == name }?.value })
-            .map { $0 ?? "?" }.joined(separator: " ")
-        asked.append(question)
+        let isUsage = url.lastPathComponent == "usage"
+        let rest = isUsage ? ["from", "to"].map { name in days.first { $0.name == name }?.value } : ["limits"]
+        let question = ([url.host()?.split(separator: ".").first.map(String.init)] + rest).map { $0 ?? "?" }.joined(separator: " ")
+        if isUsage { asked.append(question) }
         let count = asked.count
         let answer = try await network.send(request)
-        await later(count)
+        if isUsage { await later(count) }
         if let gate = gates.first(where: { question.contains($0.question) })?.gate { await gate.wait() }
         return answer
     }
