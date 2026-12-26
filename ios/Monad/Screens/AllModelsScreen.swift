@@ -17,6 +17,8 @@ struct AllModelsScreen<Offer: OffersModels>: View {
     var choose: (ModelItem) -> Void
     @State private var isScrolling = false
     @State private var isHeard = false
+    /// The field of the search is in use.
+    @State private var isSearching = false
 
     var body: some View {
         ScrollView {
@@ -24,7 +26,12 @@ struct AllModelsScreen<Offer: OffersModels>: View {
                 // They can end with a command, to be typed at the computer.
                 ForEach(hints, id: \.self) { QuietLine(text: $0).textSelection(.enabled) }
                 ModelList(
-                    computer: Exact.shown(machine?.name ?? ""), groups: offer.groupsOnPage, marked: offer.markedModel, canChoose: canChoose, choose: choose,
+                    computer: Exact.shown(machine?.name ?? ""), groups: offer.groupsOnPage, marked: offer.markedModel, canChoose: canChoose,
+                    choose: { model in
+                        // First, or iOS brings the field and the keyboard back on a sheet that gets lower with it, where they lie over its Close.
+                        isSearching = false
+                        choose(model)
+                    },
                     lookAgain: { Task { await offer.lookAgain() } },
                     heard: { isInside in
                         isHeard = isInside
@@ -52,7 +59,7 @@ struct AllModelsScreen<Offer: OffersModels>: View {
         // Once more inside the search, as on the page of a folder.
         .titleAtTheLeft()
         // Always there, as in front of any long list. The return key only hides the keyboard: whoever looks for a model has not chosen it yet.
-        .searchable(text: $offer.modelSearch, placement: .navigationBarDrawer(displayMode: .always), prompt: ModelWords.search)
+        .searchable(text: $offer.modelSearch, isPresented: $isSearching, placement: .navigationBarDrawer(displayMode: .always), prompt: ModelWords.search)
         // iOS would make other words of "qwen" and "glm".
         .autocorrectionDisabled()
         .navigationTitle(harness.map(Exact.shown) ?? ModelWords.model).navigationBarTitleDisplayMode(.inline)
