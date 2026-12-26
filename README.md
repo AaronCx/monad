@@ -838,7 +838,8 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
   model in a chat and stopped an answer. The models were pretend ones, `monadd` was in its test mode, and the keys were in
   software. No turn of a mixed session was among that, and of fix mode only single requests, by the app's code without its
   screens. Once, on 2026-12-25, most of it also went through a real `tailscale serve`. Changes, usage and limits have demo
-  screens, and the host has no routes for them yet.
+  screens. The host counts the tokens of each session and has a route for them, which the app does not ask yet. It has none
+  for changes and limits.
   Until a real phone has answered a permission question, handle those on the computer.
   The [approval card guide](ios/README.md#reading-a-permission-card) explains how a card
   distinguishes invisible characters from literal escapes. Stopping a turn can leave later messages queued.
@@ -888,8 +889,8 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 ### What's next
 
 - Improve the native loop, one measured change at a time. Gemini support over ACP is planned.
-- Pair a real iPhone through Tailscale and answer permission questions from it, before the app is distributed. File
-  changes and usage on the phone need support on the host. Wake-on-LAN and notifications
+- Pair a real iPhone through Tailscale and answer permission questions from it, before the app is distributed. Token counts
+  come next, and file changes and plan limits need support on the host. Wake-on-LAN and notifications
   are planned.
 - **R3** covers desktop and web clients over ACP. **R5** covers GitHub-triggered reviews, Check
   Runs and review comments through a GitHub App.

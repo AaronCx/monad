@@ -52,8 +52,27 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8, the next row |
 | A phone starts a session with Codex | `app/codex-phone` | built on the computer's side (step 8), its own pull request: see below. The app offers it where the computer's list has it. What a command prints is there when it ends, not while it runs |
 | What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app knows `noEndsAnswer` and `part`, and uses neither `modes`, `readsUnasked` nor `notice` yet |
-| 5 | | not started, but for the change of the model, above: usage and file changes need host support |
+| 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has a screen for it with demo data, and does not ask a computer yet |
+| 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7 to 10 | | not started |
+
+## What the sessions used
+
+Built 2026-12-26 on `feat/usage-kept`, from `0074b070`. Until now monad threw away what an answer said of its tokens. Record 0014, "What
+the sessions used", has the rules.
+
+- The event that ends a turn keeps what it ran on and what it used, for Claude Code by model with its helpers. Every way a turn can end has it: an
+  answer, an error, a stop, the end of monadd in the middle. A turn in which a monadd died has an end in its log now when somebody stops it, closes
+  the session or goes on with it at another monadd. It had none.
+- `GET /app/v1/usage` gives a phone the tokens by day, backend, model and session. What nobody said is a turn that is not known, and never 0. A
+  count that is too low, or can be, says so.
+- Sessions from before are in it as turns that are not known: the log never had their counts. A turn of then that ended with an error is not in it.
+- opencode no longer sends a long conversation once more after an answer, to have a shorter one ready. It said so nowhere, and it cost as much as the
+  conversation is long. A person waits for the shortening now when there is no more room.
+- Tried with the pinned Claude Code, Codex and opencode against made-up servers, not with an account. The design was read by somebody else first, and
+  the code attacked by two readers, with a third and a fourth who tried to refute what they found, and a fifth who read the mends. Work that Claude Code did by itself had been
+  counted twice in one order of its messages and never in another; a turn whose monadd had died was lost when another one went on with the session.
+- Not there: costs, a row in the phone's app, and a command for the computer.
 
 ## A review reads only the pull request's folder
 

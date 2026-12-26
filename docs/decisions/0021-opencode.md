@@ -173,6 +173,10 @@ changes has `part` where monad left lines of the file out.
 
 Text and pictures. opencode would open a link or a file in a message by itself, without a question, so monad refuses those.
 
+opencode shortens a conversation by itself when it has no more room, inside a turn. It would also do that ahead of time, after an answer: it sends the whole
+conversation once more, says so nowhere, and may never use the result. monad has this off (`compaction.background`), so that opencode
+asks a model nothing outside of a turn (record 0014, "What the sessions used").
+
 A message that begins with the word `/compact` is opencode's command to shorten the conversation. opencode drops all else that is in such a message and
 says nothing. So monad sends it only where it stands alone, and otherwise says why it does not. No other word is a command: opencode's own list has
 only this one, and the settings turn off those of a project.
