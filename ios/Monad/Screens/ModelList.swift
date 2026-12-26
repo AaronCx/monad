@@ -226,7 +226,7 @@ private struct ChoosesOnlyByTaps: ViewModifier {
 /// whole drag in one go, when the finger is gone.
 @MainActor final class Finger {
     /// Of each finger on the page: another one can rest there while one taps.
-    private var starts: [ObjectIdentifier: CGFloat] = [:]
+    private var starts: [ObjectIdentifier: CGPoint] = [:]
     private var dragging: Set<ObjectIdentifier> = []
     /// When one went that had moved the page.
     private var left: ContinuousClock.Instant?
@@ -234,12 +234,13 @@ private struct ChoosesOnlyByTaps: ViewModifier {
     /// One moves the page, or did a moment ago. What is chosen without a finger, by a voice or a keyboard, is no drag.
     var isDragging: Bool { !dragging.isEmpty || left.map { .now - $0 < .seconds(1) } ?? false }
 
-    fileprivate func comes(_ touch: UITouch) { (starts[ObjectIdentifier(touch)], left) = (touch.location(in: nil).y, nil) }
+    fileprivate func comes(_ touch: UITouch) { (starts[ObjectIdentifier(touch)], left) = (touch.location(in: nil), nil) }
 
-    /// As far as iOS lets one move before the page does. `event` has the places between, where it says several in one go.
+    /// As far as iOS lets one move before the page does, to whichever side. `event` has the places between, where it says several in one go.
     fileprivate func moves(_ touch: UITouch, _ event: UIEvent) {
         guard let start = starts[ObjectIdentifier(touch)] else { return }
-        if ((event.coalescedTouches(for: touch) ?? []) + [touch]).contains(where: { abs($0.location(in: nil).y - start) > 10 }) { dragging.insert(ObjectIdentifier(touch)) }
+        let places = ((event.coalescedTouches(for: touch) ?? []) + [touch]).map { $0.location(in: nil) }
+        if places.contains(where: { hypot($0.x - start.x, $0.y - start.y) > 10 }) { dragging.insert(ObjectIdentifier(touch)) }
     }
 
     fileprivate func goes(_ touch: UITouch) {

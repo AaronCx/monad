@@ -11,6 +11,9 @@ private final class Server: @unchecked Sendable {
     private let lock = NSLock()
     private var heads: [String] = []
     private var connections: [NWConnection] = []
+    private var lines: [Int] = []
+    /// The connection that each request came on, by the order in which they were opened.
+    var cameOn: [Int] { lock.withLock { lines } }
     /// One for each connection that the other side closed.
     let closings: AsyncStream<Void>
     private let closed: AsyncStream<Void>.Continuation
@@ -54,7 +57,10 @@ private final class Server: @unchecked Sendable {
                 return
             }
             let head = String(decoding: data, as: UTF8.self)
-            lock.withLock { heads.append(head) }
+            lock.withLock {
+                heads.append(head)
+                lines.append(connections.firstIndex { $0 === connection } ?? -1)
+            }
             let path = String(head.split(separator: " ").dropFirst().first ?? "")
             if let bodyTaken {
                 connection.receive(minimumIncompleteLength: bodyTaken, maximumLength: bodyTaken) { [self] _, _, _, _ in answer(path, connection) }
@@ -535,9 +541,12 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         defer { server.stop() }
         let base = try await server.start()
         func ask(_ path: String, _ patience: TimeInterval) async -> (any Error)? {
-            let transport = NetworkTransport(patience: patience)
+            let transport = NetworkTransport(patience: patience), first = transport.session
             defer { transport.close() }
-            do { _ = try await transport.send(URLRequest(url: base.appending(path: path))) } catch { return error }
+            do { _ = try await transport.send(URLRequest(url: base.appending(path: path))) } catch {
+                #expect(transport.session !== first, "the next one goes out on the dead connection")
+                return error
+            }
             return nil
         }
         // On a busy machine the head can need longer than that.
@@ -706,6 +715,151 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         try await reading.value
         for await _ in server.closings { break }
         for try await _ in body { Issue.record("something came") }
+        transport.close()
+    }
+
+    // MARK: A connection that went silent
+
+    /// URLSession puts all that goes to one computer on one connection of HTTP/2, also when that is dead. It speaks HTTP/2 only behind a
+    /// certificate that the system trusts, so this looks at what the app does about it: nothing goes out on a connection from before.
+    @Test(.timeLimit(.minutes(1))) func afterASilenceNothingGoesOutOnAConnectionFromBefore() async throws {
+        let waiting = Mutex<[NWConnection]>([])
+        let server = try Server { path, connection in
+            let answer = "HTTP/1.1 \(path == "/no" ? "401 No" : "200 OK")\r\n\(signed)Content-Length: 2\r\n\r\nhi"
+            switch path {
+            case "/silent": break
+            // Two at the same time need two connections, and both are kept.
+            case "/pair":
+                let pair = waiting.withLock { $0.append(connection); return $0 }
+                if pair.count == 2 { for one in pair { send(answer, one) } }
+            default: send(answer, connection)
+            }
+        }
+        defer { server.stop() }
+        let base = try await server.start()
+        let transport = NetworkTransport(patience: 5)
+        @Sendable func ask(_ path: String) async throws { _ = try await transport.send(URLRequest(url: base.appending(path: path))) }
+        let first = transport.session
+        // A refusal, a computer that takes no connection, and a stream that is left early say nothing against the connection.
+        try await ask("no")
+        let nowhere = URLRequest(url: try #require(URL(string: "http://127.0.0.1:1")))
+        await #expect(throws: URLError.self) { try await transport.send(nowhere) }
+        let leaving = Task { _ = try await transport.open(URLRequest(url: base.appending(path: "silent"))) }
+        try await eventually("asked") { server.requests.count == 2 }
+        leaving.cancel()
+        _ = await leaving.result
+        #expect(transport.session === first)
+
+        async let one: Void = ask("pair")
+        async let other: Void = ask("pair")
+        _ = try await (one, other)
+        let before = Set(server.cameOn)
+        // This takes one of the two, and the other one is free.
+        let error = await #expect(throws: URLError.self) { try await ask("silent") }
+        #expect(error?.code == .timedOut)
+        #expect(transport.session !== first)
+        try await ask("again")
+        let last = try #require(server.cameOn.last)
+        #expect(!before.contains(last))
+        // Nothing is kept: the one that was left, the one that was silent, and the free one, which goes with its session.
+        var closings = server.closings.makeAsyncIterator()
+        let start = ContinuousClock.now
+        for _ in 0..<3 { _ = await closings.next() }
+        // By itself URLSession closes a free one too, after 25 seconds. The session around it would stay for good.
+        #expect(start.duration(to: .now) < .seconds(15))
+        transport.close()
+    }
+
+    /// Each session that nobody ends stays for as long as the app runs.
+    @Test(.timeLimit(.minutes(1))) func aComputerThatIsGoneGetsNoNewConnection() async throws {
+        let server = try Server { _, _ in }
+        defer { server.stop() }
+        let base = try await server.start()
+        let transport = NetworkTransport(silence: .zero), first = transport.session
+        let leaving = Task { _ = try await transport.open(URLRequest(url: base.appending(path: "silent"))) }
+        try await eventually("asked") { server.requests.count == 1 }
+        transport.close()
+        leaving.cancel()
+        _ = await leaving.result
+        #expect(transport.session === first)
+    }
+
+    /// monadd gives a sign of life every 15 seconds, and `ReconnectingStream` waits for 20 at least before it leaves.
+    @Test func aStreamCountsAsSilentBeforeAnybodyLeavesItForThat() {
+        let silence = NetworkTransport().silence
+        #expect(silence > .seconds(15) && silence < .seconds(20))
+    }
+
+    /// A message can be on its way there, and an agent can take long before it answers.
+    @Test(.timeLimit(.minutes(1))) func whatStillRunsOnTheOldConnectionGoesOn() async throws {
+        let streams = Mutex<[NWConnection]>([])
+        let server = try Server { path, connection in
+            guard path == "/stream" else { return }
+            streams.withLock { $0.append(connection) }
+            send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\none", connection)
+        }
+        defer { server.stop() }
+        let base = try await server.start()
+        let (silent, stream) = (URLRequest(url: base.appending(path: "silent")), URLRequest(url: base.appending(path: "stream")))
+        // Whoever leaves a stream here leaves a silent one.
+        let transport = NetworkTransport(patience: 0.5, silence: .zero)
+        let first = transport.session
+        let (_, body) = try await transport.open(stream)
+        var parts = body.makeAsyncIterator()
+        let one = try await parts.next()
+        #expect(one == Data("one".utf8))
+        await #expect(throws: URLError.self) { try await transport.send(silent) }
+        let second = transport.session
+        #expect(second !== first)
+        for connection in streams.withLock({ $0 }) { send("two", connection) }
+        let two = try await parts.next()
+        #expect(two == Data("two".utf8))
+        // That the old connection goes silent as well says nothing against the new one.
+        let reading = Task { for try await _ in body {} }
+        try await Task.sleep(for: .milliseconds(50))
+        reading.cancel()
+        _ = await reading.result
+        #expect(transport.session === second)
+        // The end of it all also ends what runs on one from before.
+        let (_, rest) = try await transport.open(stream)
+        await #expect(throws: URLError.self) { try await transport.send(silent) }
+        #expect(transport.session !== second)
+        transport.close()
+        await #expect(throws: URLError.self) { for try await _ in rest {} }
+    }
+
+    /// `ReconnectingStream` leaves a stream that went silent like anybody who leaves one. Only the time tells the two apart.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aStreamThatWentSilentIsOpenedOnAnotherConnection(hasBegun: Bool) async throws {
+        let streams = Mutex(0)
+        let server = try Server { path, connection in
+            guard path == "/stream" else { return }
+            let isFirst = streams.withLock { $0 += 1; return $0 == 1 }
+            if hasBegun || !isFirst { send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: keepalive\n\n", connection) }
+        }
+        defer { server.stop() }
+        let base = try await server.start()
+        let transport = NetworkTransport(silence: .milliseconds(200))
+        let first = transport.session
+        // Any other answer can take long, so whoever does not wait for it says nothing against the connection.
+        let leaving = Task { _ = try await transport.send(URLRequest(url: base.appending(path: "slow"))) }
+        try await eventually("asked") { server.requests.count == 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        leaving.cancel()
+        _ = await leaving.result
+        #expect(transport.session === first)
+
+        let request = URLRequest(url: base.appending(path: "stream"))
+        let stream = ReconnectingStream(after: nil, clock: ContinuousClock(), silence: .seconds(2)) { _ in
+            let (_, body) = try await transport.open(request)
+            return AsyncThrowingStream<StreamPart, any Error> {
+                var parts = body.makeAsyncIterator()
+                return try await parts.next() == nil ? nil : .proven
+            }
+        }
+        await stream.start()
+        try await eventually("another stream") { streams.withLock { $0 } >= 2 }
+        #expect(transport.session !== first)
+        await stream.stop()
         transport.close()
     }
 

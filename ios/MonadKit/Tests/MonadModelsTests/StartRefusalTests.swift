@@ -253,7 +253,7 @@ import Testing
         #expect(stage.read.reasons == ["Start a session in \u{201C}github/loglens\u{201D} on Studio"])
         let talk = stage.machine.conversation(session)
         let notice = "This folder is no repository. Some agents read everything in it without asking."
-        #expect(talk.folderNotice == notice && talk.isSigned && talk.whySigned != nil)
+        try await eventually("said in the conversation") { talk.folderNotice == notice && talk.isSigned && talk.whySigned != nil }
         await talk.open()
         try await eventually("the first answer") { talk.link == .live && !talk.isWorking && talk.items.count == 2 }
         // Another phone writes there. That tells this person nothing.
@@ -289,6 +289,27 @@ import Testing
         let item = try #require(await new.start())
         #expect(stage.machine.conversation(item.summary.id).folderNotice != nil)
         #expect(try await stage.machine.client.sessions().sessions.count == 1)
+        await stage.app.end()
+    }
+
+    /// The agent can be done before the answer to the start is here, and then no news come that would correct what that says.
+    @Test func whatTheNewsSaidOfItIsNewerThanTheAnswer() async throws {
+        let stage = try await Stage()
+        await stage.app.becomeActive()
+        // What is read while it connects can be ahead of the news, and they would go over all of it once more.
+        try await eventually("all of it is read") { stage.machine.reach == .online && stage.machine.knowsQuestions }
+        let new = await stage.sheet()
+        new.choose(.chat)
+        await stage.line.after("POST sessions") {
+            // It rests for a moment before it begins too.
+            try await eventually("it is done") {
+                guard let heard = await stage.machine.sessions.first, let last = await stage.host.log(of: heard.id).last else { return false }
+                return last.kind == .turnEnded && heard.lastSeq == last.seq && heard.state == .idle
+            }
+        }
+        let item = try #require(await new.start())
+        #expect(item.summary.state == .idle && stage.machine.sessions.map(\.state) == [.idle])
+        #expect(!stage.machine.conversation(item.summary.id).isWorking)
         await stage.app.end()
     }
 

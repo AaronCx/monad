@@ -1,6 +1,11 @@
 import MonadKit
 import SwiftUI
 
+extension EnvironmentValues {
+    /// On a card, how large its letters are. A text that iOS might not draw in them shows its beginning there, and the card says so and offers no yes.
+    @Entry var cardLetters: Exact.Letters?
+}
+
 /// A text that is allowed or denied, or a line of one, so that two different ones never look the same: every blank is a dot and
 /// every tab an arrow, also where a row ends, and what can be taken for something else is written out. The layout adds nothing
 /// to it, no hyphen either. Words of the app can stand before and after it, and before it some that are only heard.
@@ -13,6 +18,7 @@ struct ExactText: View {
     var signs: Int
     /// For how many letters fit in a row.
     @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 13
+    @Environment(\.cardLetters) private var letters
 
     init(_ text: String, before: String = "", after: String = "", heard: String = "", of signs: Int? = nil) {
         self.text = text
@@ -25,15 +31,16 @@ struct ExactText: View {
     static func signs(in lines: [String]) -> Int { lines.reduce(0) { $0 + $1.utf8.count { $0 == 0x20 || $0 == 0x09 } } }
 
     var body: some View {
+        let text = letters.map { Exact.beginning(text, in: $0) } ?? text
         // An empty line is as high as others. A blank in it would have its dot.
-        Text(text.isEmpty && before.isEmpty ? AttributedString(" ") : drawing)
+        Text(text.isEmpty && before.isEmpty ? AttributedString(" ") : drawing(text))
             // No language: in any other a long word gets hyphens, and nobody could tell them from those of the text.
             .typesettingLanguage(Locale.Language(identifier: "zxx"))
             .accessibilityLabel(Text(verbatim: heard + before + Exact.item(text) + after))
             .speechAlwaysIncludesPunctuation()
     }
 
-    private var drawing: AttributedString {
+    private func drawing(_ text: String) -> AttributedString {
         // The narrowest card has room for so many letters.
         let room = max(3, Int(260 / size))
         // Each change of colour costs more time than the words around it. With thousands of them a card would take seconds to

@@ -189,7 +189,7 @@ actor Between: Transport {
         for _ in 0..<40 { await between.next("GET /stream", .says(status, Between.html)) }
         await app.becomeActive()
         try await eventually("off") { if case .off(_, .noMonadd) = machine.reach { true } else { false } }
-        #expect(Words.of(.noMonadd, machine.name) == "Studio is on, but monadd does not answer there.")
+        #expect(Words.of(.noMonadd, machine.name) == "Studio is on, but monadd does not answer there. Run \"monad daemon start\" on the computer.")
         try await eventually("tried again until it answers") { machine.reach == .online }
         // What monadd itself says stays what it is.
         await between.next("GET /projects", .computer(status, Between.refusal("mixed_unavailable")))
@@ -274,6 +274,8 @@ actor Between: Transport {
         let talk = machine.conversation(session)
         await talk.open()
         try await eventually("the original conversation loads from the computer") { talk.link == .live && talk.items.count == 2 }
+        // The last thing that it asks for, or that could be counted below.
+        try await eventually("what it can run on was asked for") { await studio.requests.contains { $0.hasSuffix("/options") } }
         await talk.close()
         await app.becomeInactive()
 
@@ -340,6 +342,8 @@ actor Between: Transport {
         let talk = machine.conversation(session)
         await talk.open()
         try await eventually("live") { talk.link == .live && talk.items.count == 2 && talk.canSend }
+        // The last thing that it asks for, or that could be counted below.
+        try await eventually("what it can run on was asked for") { await studio.requests.contains { $0.hasSuffix("/options") } }
         // It says so once, and would take the phone again after that. Only so can a request be seen here that must not go out.
         await studio.refuse("POST /sessions/*/prompt", 401, "device_revoked")
         talk.draft = "one"

@@ -116,6 +116,14 @@ public final class MachineModel: Identifiable {
     var openedUnasked: Set<String> = []
     /// Those of them where VoiceOver has said so.
     @ObservationIgnored var saidUnasked: Set<String> = []
+    /// What the list says of each session with a message that did not get through. It goes with the last of them: sent again, taken back, or found in
+    /// the conversation after all.
+    private var undelivered: [String: String] = [:]
+    /// Only a change counts, or the list would be drawn anew with every message.
+    func say(undelivered words: String?, in session: String) { if undelivered[session] != words { undelivered[session] = words } }
+
+    /// The sessions with a Stop that came to nothing.
+    @ObservationIgnored var unstopped: [String: ConversationModel.Unstopped] = [:]
 
     private let pairedClient: MachineClient
     /// Requests, including stream reconnects, belong to one uninterrupted pairing.
@@ -262,6 +270,13 @@ public final class MachineModel: Identifiable {
     }
 
     private func run() async {
+        // Nobody has opened a conversation yet that would say it. The app can have ended while a message was on its way. Whoever has one open knows it
+        // better than the disk.
+        if sessions.isEmpty, let kept = try? await store.outboxes() {
+            for (session, data) in kept where conversations[session]?.model == nil {
+                say(undelivered: ConversationModel.undelivered(in: data, on: name), in: session)
+            }
+        }
         if sessions.isEmpty, let known = try? await store.sessions() { sessions = known.filter { !$0.archived } }
         guard !Task.isCancelled, reach != .unpaired, !ended else { return }
         let stream = ReconnectingStream(after: nil, clock: ContinuousClock(), backoff: environment.backoff) { [weak self, client] _ in
@@ -443,9 +458,10 @@ public final class MachineModel: Identifiable {
             for (session, conversation) in conversations where conversation.model != nil && !page.sessions.contains(where: { $0.id == session }) {
                 Task { await find(session, again: true) }
             }
+            // Ahead of the sessions: in one that another program closed, only a question tells of the turn that goes on there.
+            questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
             page.sessions.forEach { put($0) }
             drop(gone)
-            questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
             knowsQuestions = true
             unreadableQuestions = list?.unreadable ?? []
             // Without its stream nothing would come after this, so then it is not said to be online.
@@ -662,6 +678,7 @@ public final class MachineModel: Identifiable {
         var all = sessions.filter { $0.id != summary.id }
         if !summary.archived { all.append(summary) }
         sessions = sorted(all)
+        conversations[summary.id]?.model?.forgetStop()
     }
 
     /// News can have come after a reply was written. So only what was asked for is taken from it, unless it is newer. It is saved
@@ -901,7 +918,9 @@ public final class MachineModel: Identifiable {
     func model(of session: SessionSummary) -> String? { info?.model(session.model, of: session.backend) ?? session.model }
 
     func item(_ session: SessionSummary) -> SessionItem {
-        SessionItem(summary: session, model: model(of: session), machineId: id, computerKeys: computerKeys, machine: name, isReachable: reach.isHopeful)
+        SessionItem(
+            summary: session, model: model(of: session), machineId: id, computerKeys: computerKeys, machine: name, isReachable: reach.isHopeful,
+            undelivered: undelivered[session.id])
     }
 
     /// What a session is has to be known before anything is sent to it. The news say it of one that is on the list, and nothing
@@ -922,7 +941,10 @@ public final class MachineModel: Identifiable {
             // Two can be under way, and the earlier answer can come last.
             guard found.lastSeq >= summary(of: session)?.lastSeq ?? 0 else { return found }
             others[session] = found
-            guard isListed else { return found }
+            guard isListed else {
+                conversations[session]?.model?.forgetStop()
+                return found
+            }
             put(found, asked: asked)
             try? await store.save([found])
             return found
@@ -971,8 +993,9 @@ public final class MachineModel: Identifiable {
     ) async -> Result<SessionSummary, MachineFailure> {
         do {
             let summary = try await client.start(new, reason: reason, isOneTry: isOneTry, mayAsk: mayAsk, onSending: onSending)
-            put(summary)
-            return .success(summary)
+            // The agent can be done by now, and the news have said so already.
+            await accept(summary) { _ in }
+            return .success(self.summary(of: summary.id) ?? summary)
         } catch {
             return .failure(error)
         }

@@ -827,6 +827,48 @@ private actor BadLine: Transport {
         return sent
     }
 
+    /// Another phone stopped the turn while this one was away, and the news of that come while the computer is asked. Where messages are signed,
+    /// taking one back starts no other, so that is no reason to leave it there. `isSwitched`: they are not signed any more by then.
+    @Test(arguments: [false, true]) func inFixModeNewsOfAHoldDoNotKeepAMessageThere(isSwitched: Bool) async throws {
+        let screen = try await open(mode: .fix)
+        let talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        let key = SoftwareKey()
+        let other = try #require(MachineClient(await screen.host.device(named: "Other", key: key), key: key, transport: screen.host))
+        _ = try await other.send(NewPrompt(text: "of the other phone"), to: screen.session, reason: "Send")
+        await screen.line.lose(.reply)
+        await send("mine", in: talk)
+        let sent = try #require(talk.outbox.last).id
+        await screen.host.withhold("queue")
+        _ = try await other.cancel(screen.session)
+        await screen.host.set(isReachable: false)
+        await talk.takeBack(sent)
+        #expect(talk.takenNotice == Self.warning && talk.heldNotice == nil)
+        await screen.host.hold("/sessions/\(screen.session)")
+        await screen.host.set(isReachable: true)
+        try await eventually("the computer is asked") { await screen.host.isHolding }
+        await screen.host.withhold(nil)
+        await screen.host.hold(queueOf: screen.session, for: .message)
+        try await eventually("the news of it") { talk.heldNotice != nil }
+        if isSwitched {
+            await screen.host.set(mode: .interactive, of: screen.session)
+            try await eventually("the new mode") { !talk.isSigned }
+        }
+        await screen.host.letGo()
+        if isSwitched {
+            // Whatever it does with the answer is done after this.
+            await talk.machine.refresh()
+            try await eventually("the lists are here again") { talk.machine.knowsQuestions && talk.machine.reach == .online }
+        } else {
+            try await eventually("nothing left to warn of") { talk.takenNotice == nil }
+        }
+        #expect(await screen.count("DELETE /sessions/\(screen.session)/queue/\(sent)") == (isSwitched ? 0 : 1))
+        #expect(await screen.prompts() == ["first"] && (talk.takenNotice != nil) == isSwitched)
+        await talk.close()
+        await screen.app.end()
+    }
+
     /// Without an answer nobody knows whether taking one back would start the others, so it waits for the next connection.
     @Test(arguments: [BadLine.Gap.queue, .session]) private func whatWasStoppedStaysSoWhenTheComputerDoesNotSayWhatWaits(gap: BadLine.Gap) async throws {
         let screen = try await open()
