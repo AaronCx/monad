@@ -51,7 +51,12 @@ import Testing
         let stage = try await Stage(studio, tower), usage = stage.usage
         await studio.refuse("GET /usage", 500, "internal")
         await usage.load()
-        #expect(usage.total.tokens == 70 && usage.machines.map(\.name) == ["Tower"] && usage.problems == ["The computer says internal."] && !usage.isLoading)
+        #expect(usage.total.tokens == 70 && usage.machines.map(\.name) == ["Tower"] && !usage.isLoading)
+        // With several the line says which one is missing in the sum.
+        #expect(usage.problems == ["Studio: The computer says internal."])
+        for machine in [studio, tower] { await machine.refuse("GET /usage", 500, "internal") }
+        await usage.load()
+        #expect(usage.problems == ["Studio: The computer says internal.", "Tower: The computer says internal."] && usage.state == .missing)
         await usage.load()
         #expect(usage.total.tokens == 75 && usage.problems.isEmpty)
         // What it said before is not today's sum any more either.

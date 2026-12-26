@@ -196,8 +196,13 @@ public final class UsageModel {
 
     // MARK: What the sums lack
 
-    /// Of each computer that did not say what was used, though it can. It is in no sum.
-    public var problems: [String] { app.machines.compactMap { current?.problems[$0.id] } }
+    /// Of each computer that did not say what was used, though it can. It is in no sum, so with several the words say which one it is.
+    public var problems: [String] {
+        app.machines.compactMap { machine in
+            guard let problem = current?.problems[machine.id] else { return nil }
+            return app.machines.count == 1 || problem.contains(machine.name) ? problem : "\(machine.name): \(problem)"
+        }
+    }
     /// Those that cannot say it. They are not asked.
     public var older: String? { words(UsageWords.older, of: app.machines.filter { $0.info?.supportsUsage == false }) }
     public var planProblem: String? { words(UsageWords.planless, of: app.machines.filter { planless.contains($0.id) }) }
