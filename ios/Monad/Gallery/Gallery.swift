@@ -447,6 +447,7 @@ private struct ShotScreen: View {
             Text(problem)
         } else if let stage {
             stage.view.task { await attempt(stage.act) }
+                .onAppear { Swings.counts() }.onScrollPhaseChange { Swings.hears($1) }
         } else {
             ProgressView().task { await attempt { stage = try await shot.stage() } }
         }
