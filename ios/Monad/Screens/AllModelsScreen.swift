@@ -45,7 +45,7 @@ struct AllModelsScreen<Offer: OffersModels>: View {
         .onChange(of: isScrolling) { offer.scrolled(stays: stays) }
         // Nobody says any more that VoiceOver has left the rows.
         .onDisappear { offer.touched(stays: false) }
-        .refreshable { await offer.lookAgain() }
+        .readsAnewWhenPulled { await offer.lookAgain() }
         .background { Look.page.ignoresSafeArea() }
         .bottomBar(isShown: machine?.absence != nil) { if let absence = machine?.absence { QuietLine(text: absence) } }
         .onChange(of: offer.hitsNotice) { announce(offer.hitsNotice) }
