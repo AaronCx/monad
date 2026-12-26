@@ -49,6 +49,15 @@ extension XCUIApplication {
         field.typeText(text)
     }
 
+    /// On a folded phone the buttons of the bar are in a strip beside the camera.
+    func goBack() {
+        // Behind a sheet there is the one of the page below it, too.
+        for name in ["BackButton", "Back"] {
+            if let button = buttons.matching(identifier: name).allElementsBoundByIndex.first(where: \.isHittable) { return button.tap() }
+        }
+        XCTFail("no way back")
+    }
+
     /// Typing makes iOS take its keyboard away, mostly for a second or two and at times for good, and an alert goes down and up again with it. A tap goes to
     /// where the button was at the look before it.
     func tapInTheAlert(_ name: String) {
