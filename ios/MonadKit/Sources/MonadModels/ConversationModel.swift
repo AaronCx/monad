@@ -1930,13 +1930,16 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// over when the answer is there. As when the sheet opens, the lists are read once more a moment later.
     public func lookAgain() async {
         choosing.end()
-        await readLists()
-        guard canChangeProvider, !Task.isCancelled else { return }
         secondLook?.cancel()
+        let first = Task { await readLists() }
+        // It is there from the start, so that the sheet can end it also while the first one still waits for its answer.
         secondLook = Task { [weak self, machine] in
+            await first.value
+            guard !Task.isCancelled, self?.canChangeProvider == true else { return }
             await machine.pause(.seconds(2))
             if !Task.isCancelled { await self?.readLists() }
         }
+        await first.value
     }
 
     /// The person is choosing, as `NewSessionModel.touched` has it. While there are no rows yet, none can move away.
