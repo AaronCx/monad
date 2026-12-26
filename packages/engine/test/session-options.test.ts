@@ -1036,7 +1036,8 @@ describe("another provider (decision record 0017)", () => {
       // One message, one turn, and nothing that an app would have to explain.
       expect([ran(monad), errorsOf(monad, id), waiting(monad, id)]).toEqual([[`say p1: ${PAID}`], [], { held: false, prompts: [] }]);
       expect(monad.store.replay(id).map(({ kind }) => kind)).toEqual(["session_created", "prompt", "options_changed", "options_changed", "turn_ended"]);
-      expect(monad.store.replay(id).at(-1)?.payload).toEqual({ stopReason: "end_turn" });
+      // The provider that has answered it, not the one that the chat had as it was sent.
+      expect(monad.store.replay(id).at(-1)?.payload).toEqual({ stopReason: "end_turn", turn: { backend: PAID, model: "claude-x" } });
     });
 
     test("goes there too while its backend still starts, and what waits behind it as well", async () => {

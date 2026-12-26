@@ -13,6 +13,9 @@ import { Projects } from "../src/projects.ts";
 import { type BackendHooks, CannotDecideError, type SessionBackend, SessionManager, SessionWriteError, type SubmittedPrompt } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
 
+/** The end of an answer that was stopped, and nobody said what it had used. */
+const STOPPED = { stopReason: "cancelled", turn: { backend: "claude-acp" } };
+
 /**
  * The sessions in which the vendor decides by itself (decision record 0018): which can be one, that a vendor does it only in the
  * answer to a message that was signed for it, and every end of it. What the pinned Claude Code then does is in
@@ -489,7 +492,7 @@ describe("a vendor that cannot", () => {
         to: "ask", by: "monad", reason: "harness",
         message: "Claude Code did not decide by itself in the way that monad counts on. This session asks again. What Claude was doing was stopped. Commands that it has started can go on.",
       });
-      expect(s.log("turn_ended")).toEqual([{ stopReason: "cancelled" }]);
+      expect(s.log("turn_ended")).toEqual([STOPPED]);
       expect(s.log("error")).toEqual([]);
     });
   }
@@ -508,7 +511,7 @@ describe("the end of it", () => {
       from: "auto", to: "ask", by: "Other", deviceId: "other", reason: "person",
       message: "From now on this session asks. What Claude was doing was stopped. Commands that it has started can go on.",
     });
-    expect(s.log("turn_ended")).toEqual([{ stopReason: "cancelled" }]);
+    expect(s.log("turn_ended")).toEqual([STOPPED]);
   });
 
   test("a question that is open then is settled by who did it", async () => {
@@ -561,7 +564,7 @@ describe("the end of it", () => {
     backend.obeys = false;
     s.manager.askAgain(s.id);
     await s.idle();
-    expect([backend.cancels, backend.closed, s.log("turn_ended"), s.log("error")]).toEqual([1, true, [{ stopReason: "cancelled" }], []]);
+    expect([backend.cancels, backend.closed, s.log("turn_ended"), s.log("error")]).toEqual([1, true, [STOPPED], []]);
   });
 
   test("before its message has left, the message goes to a vendor that asks", async () => {
@@ -621,7 +624,7 @@ describe("the end of it", () => {
       }
       await s.idle();
       expect([when, backend.closed, s.log("turn_ended"), s.log("error"), s.log("permissions_changed").length]).toEqual([
-        when, true, [{ stopReason: "cancelled" }], [{ message: SENDER_MAY_NOT, notice: true }], 1,
+        when, true, [STOPPED], [{ message: SENDER_MAY_NOT, notice: true }], 1,
       ]);
       // What the other one chose holds for its own messages.
       s.manager.recheckPermissions();
@@ -668,7 +671,7 @@ describe("the end of it", () => {
         backend.update({ sessionUpdate: "tool_call", toolCallId: "a", title: "t" });
       }
       await s.idle();
-      expect([what, backend.closed, s.log("turn_ended"), s.log("error")]).toEqual([what, true, [{ stopReason: "cancelled" }], []]);
+      expect([what, backend.closed, s.log("turn_ended"), s.log("error")]).toEqual([what, true, [STOPPED], []]);
     }
   });
 

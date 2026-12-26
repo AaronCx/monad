@@ -58,7 +58,7 @@ test("a silent one ends the turn after about five seconds: the message stays, an
   expect(took).toBeLessThan(9000);
   expect(tried).toEqual([{ host: "192.0.2.7", port: 8080 }]);
   expect([requests.mock.calls.length, fake.requests.length - before]).toEqual([0, 0]);
-  expect(run.log().filter(({ kind }) => kind === "error").map(({ payload }) => payload)).toEqual([{ message: SILENT }]);
+  expect(run.log().filter(({ kind }) => kind === "error").map(({ payload }) => payload)).toEqual([{ message: SILENT, turn: { backend: "native:pc/qwen", model: "qwen" } }]);
   // It was woken: the next message goes there, with the one before it.
   becomes = "open";
   await run.prompt("two");

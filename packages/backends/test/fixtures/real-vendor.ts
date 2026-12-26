@@ -116,6 +116,11 @@ export interface FakeModelApi {
   sent: string[];
   /** What the judge says of every call, where the vendor asks for its word. */
   judge: Judge;
+  /**
+   * What the server counts for each request of the main loop, as it says it. Nothing for the others: the vendor asks for a title
+   * beside a turn, and that request ends in this turn or in the next.
+   */
+  used: Record<string, number>;
   stop(): void;
 }
 
@@ -136,7 +141,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
   const sent: string[] = [];
   const answered = new Set<string>();
   let next = 0;
-  const judged = { judge: "agrees" as Judge };
+  const judged = { judge: "agrees" as Judge, used: { input_tokens: 1, output_tokens: 1 } as Record<string, number> };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -177,9 +182,13 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
         content: [] as unknown[],
         stop_reason: null,
         stop_sequence: null,
-        usage: { input_tokens: 1, output_tokens: 1 },
+        usage: { input_tokens: 0, output_tokens: 0 } as Record<string, number>,
       };
       const mainLoop = (body.tools ?? []).some(({ name }) => name === "Bash" || name === "Read");
+      if (mainLoop) {
+        message.usage = judged.used;
+      }
+      const usage = { output_tokens: message.usage.output_tokens };
       if (mainLoop) {
         asked.push({ model: body.model, effort: body.output_config?.effort });
       }
@@ -194,7 +203,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
           { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
           { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
           { type: "content_block_stop", index: 0 },
-          { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } },
+          { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage },
           { type: "message_stop" },
         ]);
       }
@@ -213,7 +222,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
           delta: { type: "input_json_delta", partial_json: JSON.stringify(call.input) },
         },
         { type: "content_block_stop", index: 0 },
-        { type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null, ...verdict }, usage: { output_tokens: 1 } },
+        { type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null, ...verdict }, usage },
         { type: "message_stop" },
       ]);
     },

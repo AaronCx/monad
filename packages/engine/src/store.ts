@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  type ErrorPayload,
   type EventKind,
   type EventRecord,
   EventRecordSchema,
@@ -18,6 +19,7 @@ import {
   type SessionStatus,
   StoredSessionRecordSchema,
   type TitleSource,
+  type Turn,
 } from "@aaroncx/protocol";
 import { addColumn } from "./columns.ts";
 import {
@@ -35,6 +37,7 @@ import { PIECE_KEY, pieceOf, PRINTED_META_KEY, stillRuns, withPrinted } from "./
 import { eventPaths, RepoResolver } from "./repos.ts";
 import { type LockState, RunnerLock } from "./runner-lock.ts";
 import { type LogSummary, SUMMARY_VERSION, SummaryTracker, type TurnOutcome } from "./summary.ts";
+import { ENDS_A_TURN, type LoggedPrompt, ranOn } from "./usage.ts";
 import { WritingTables } from "./writing-tables.ts";
 
 /** An ordinary session's status and the exact write that claimed it, read together. */
@@ -56,8 +59,9 @@ export interface PermissionsRow extends Runner {
 
 /** What a session's turns run on: what a person chose, or the vendor's own where the model or effort is absent. */
 export type RunOptions = Pick<SessionRecord, "backend" | "model" | "effort">;
+const RunOptionsSchema = SessionRecordSchema.pick({ backend: true, model: true, effort: true });
 
-export type RunEnd = "recovery" | "abandonedCancel" | "localCancel";
+export type RunEnd = "recovery" | "abandoned" | "localCancel";
 
 // Recheck the exact claim even when the old and new runners have the same pid.
 const SAME_RUN = `id = $id AND status = $status AND runner_pid IS $pid
@@ -287,13 +291,16 @@ const LISTING_SELECT = `SELECT s.id, s.backend, s.mode, s.status, s.title, s.cre
   FROM sessions s LEFT JOIN session_summary m ON m.session_id = s.id`;
 
 function rowToLogged(row: EventRow): LoggedEvent {
-  let payload: unknown;
+  return { seq: row.seq, sessionId: row.session_id, ts: row.ts, kind: row.kind, payload: jsonOf(row.payload) };
+}
+
+/** Undefined for a text that is no JSON. */
+function jsonOf(text: string | null): unknown {
   try {
-    payload = JSON.parse(row.payload);
+    return JSON.parse(text ?? "");
   } catch {
-    payload = undefined;
+    return undefined;
   }
-  return { seq: row.seq, sessionId: row.session_id, ts: row.ts, kind: row.kind, payload };
 }
 
 function rowToSummary(row: {
@@ -471,6 +478,7 @@ export class SessionStore {
         END;
       `);
       if (dbPath && dbPath !== ":memory:") this.runnerLock = new RunnerLock(options.runnerRoot ?? dirname(dbPath));
+      this.indexTurnEnds();
     }
     if (this.indexed) {
       try {
@@ -565,6 +573,22 @@ export class SessionStore {
     ];
     for (const [column, type] of columns) {
       addColumn(this.db, "sessions", `${column} ${type}`);
+    }
+  }
+
+  /**
+   * Once for a file, so that the usage of some days reads no other part of the log (turnEnds). It is not among the tables above,
+   * because their check does not wait for another writer once they are there. Without it the same is read, only slowly.
+   */
+  private indexTurnEnds(): void {
+    if (this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_turn_ends'").get()) {
+      return;
+    }
+    try {
+      // One statement, with nothing behind it: Bun's exec does not say that one failed which another follows.
+      this.db.exec(`CREATE INDEX IF NOT EXISTS idx_turn_ends ON events(ts) WHERE ${ENDS_A_TURN}`);
+    } catch (error) {
+      console.error(`monadd: the index for the usage of the sessions could not be made: ${error instanceof Error ? error.message : error}`);
     }
   }
 
@@ -1277,6 +1301,38 @@ export class SessionStore {
       .map((row) => this.whole(rowToLogged(row)));
   }
 
+  /** The events of every session that can say that something used tokens (ENDS_A_TURN), from one moment to before another, oldest first. */
+  turnEnds(from: Date, until: Date): LoggedEvent[] {
+    return this.db
+      .query<EventRow, { from: string; until: string }>(
+        `SELECT seq, session_id, ts, kind, payload FROM events
+         WHERE ${ENDS_A_TURN} AND ts >= $from AND ts < $until ORDER BY ts, seq`,
+      )
+      .all({ from: from.toISOString(), until: until.toISOString() })
+      .map(rowToLogged);
+  }
+
+  /** The prompts of a session, oldest first, each with what it was to run on as it went into the log (OptionsChangedPayload). */
+  promptsRunOn(sessionId: SessionId): LoggedPrompt[] {
+    const rows = this.db
+      .query<{ seq: number; kind: string; payload: string | null }, { sessionId: string }>(
+        `SELECT seq, kind, CASE kind WHEN 'prompt' THEN NULL ELSE payload END AS payload FROM events
+         WHERE session_id = $sessionId AND kind IN ('session_created', 'options_changed', 'prompt') ORDER BY seq`,
+      )
+      .all({ sessionId });
+    let runsOn: RunOptions = { backend: this.listing(sessionId)?.backend ?? "" };
+    const prompts: LoggedPrompt[] = [];
+    for (const { seq, kind, payload } of rows) {
+      if (kind === "prompt") {
+        prompts.push({ seq, runsOn });
+        continue;
+      }
+      const { data } = RunOptionsSchema.safeParse(jsonOf(payload));
+      runsOn = data ?? runsOn;
+    }
+    return prompts;
+  }
+
   /** The number of a session's newest event, 0 for none. */
   newestSeq(sessionId: SessionId): number {
     return this.trackers.get(sessionId)?.seq ?? this.lastSeq(sessionId);
@@ -1340,16 +1396,37 @@ export class SessionStore {
       // A local cancel held the queue before waiting on the vendor. A person can have released it since.
       const held = reason !== "localCancel" && this.writing.queueLength(id) > 0 && !this.writing.held(id);
       if (held) this.writing.setHeld(id, true);
-      const event = reason === "recovery" ? this.append(id, "error", {
-        message: "monad stopped while this session was working, so its turn did not finish",
-        interrupted: run.status,
-      }) : undefined;
+      // A turn that runs in this monadd says itself how it ended.
+      const unended = reason === "localCancel" ? {} : this.unendedTurn(id);
+      let event: EventRecord | undefined;
+      if (reason === "recovery") {
+        event = this.append(id, "error", {
+          message: "monad stopped while this session was working, so its turn did not finish",
+          ...unended,
+          interrupted: run.status,
+        });
+      } else if (unended.turn) {
+        event = this.append(id, "turn_ended", { stopReason: "cancelled", ...unended });
+      }
       return { held, event };
     }).immediate();
     if (result) {
       this.forgetRunner(run);
     }
     return result;
+  }
+
+  /**
+   * The turn that nothing in the log has ended yet, for the event that ends it now. Nobody knows what it used, nor whether its message
+   * had left. A monadd that stopped between the end of a turn and the end of its claim leaves none.
+   */
+  private unendedTurn(id: SessionId): { turn?: Turn } {
+    const last = this.promptsRunOn(id).at(-1);
+    const isOver = this.replayKinds(id, ["turn_ended", "error"]).some(({ seq, kind, payload }) => {
+      const { turn, notSent } = (payload ?? {}) as ErrorPayload;
+      return last !== undefined && seq > last.seq && (kind === "turn_ended" || turn !== undefined || notSent === last.seq);
+    });
+    return last === undefined || isOver ? {} : { turn: ranOn(last.runsOn) };
   }
 
   /** Removes the lock files of another monadd that is gone, once nothing here names them any more. */

@@ -141,3 +141,9 @@ export const QuestionSettledNotificationSchema = z.looseObject({
   message: z.string().optional(),
 });
 export type QuestionSettledNotification = z.infer<typeof QuestionSettledNotificationSchema>;
+
+/**
+ * _meta key of a prompt's answer by monad's own loop, beside its `usage`: true when a step of the turn is not in that, because it was
+ * stopped or failed before its server said what it used, or because its server did not say it.
+ */
+export const USAGE_PARTIAL_META_KEY = "monad.sh/usagePartial";

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BackendIdSchema } from "./backend.ts";
+import { BackendIdSchema, StoredBackendIdSchema } from "./backend.ts";
 import { PermissionsSchema, SessionIdSchema, TimestampSchema } from "./session.ts";
 
 /**
@@ -24,8 +24,8 @@ import { PermissionsSchema, SessionIdSchema, TimestampSchema } from "./session.t
  * - worktree_ready: review playbook step 1 (WorktreeReadyPayload)
  * - checks: review playbook step 2, the full CheckRunResults
  * - review_report: the parsed ReviewReport, or { structured: false, raw }
- * - turn_ended: { stopReason, notSent?, becomes? }
- * - error: { message, notSent?, becomes?, ...context }
+ * - turn_ended: { stopReason, turn?, notSent?, becomes? }
+ * - error: { message, turn?, notSent?, becomes?, ...context }; one with `turn` ended a turn in place of turn_ended
  * - options_changed: what runs from the next prompt on, and who chose it (OptionsChangedPayload)
  * - permissions_changed: who says yes from here on, who chose it, and why (PermissionsChangedPayload)
  * - mixed_cancelled: null, invalidates pending mixed previews across daemons
@@ -145,9 +145,43 @@ const becomes = UnsentSchema.optional();
 export const HeldForSchema = z.enum(["message", "choice", "asking", "switch"]);
 export type HeldFor = z.infer<typeof HeldForSchema>;
 
+const tokenCount = z.int().nonnegative();
+
+/**
+ * What one model used in a turn. `input` is all that went in, and `cached` (read from a cache) and `cacheWrite` (written to one) are
+ * parts of it. `output` is all that came out, thinking included. So input and output together are the whole.
+ */
+export const TurnTokensSchema = z.object({
+  /** As the vendor names it. Absent where nobody said. */
+  model: z.string().optional(),
+  input: tokenCount,
+  cached: tokenCount,
+  cacheWrite: tokenCount,
+  output: tokenCount,
+});
+export type TurnTokens = z.infer<typeof TurnTokensSchema>;
+
+/**
+ * In the event that ends a turn whose message was let out, and in no other: never beside `notSent`. So of an `error` it says that this
+ * one ended a turn. Logs from before usage-v1 do not have it.
+ */
+export const TurnSchema = z.object({
+  /** What the message went out on, whatever the session has since. */
+  backend: StoredBackendIdSchema,
+  /** The model chosen for it; for a native session its backend's. Absent for the vendor's own. */
+  model: z.string().optional(),
+  /** One row per model, the largest first. Absent is "not known", which is never the same as none. */
+  tokens: z.array(TurnTokensSchema).min(1).optional(),
+  /** The turn used more than `tokens` says, or can have. */
+  partial: z.literal(true).optional(),
+});
+export type Turn = z.infer<typeof TurnSchema>;
+const turn = TurnSchema.optional();
+
 /** Payload of a turn_ended event. */
 export const TurnEndedPayloadSchema = z.object({
   stopReason: z.string(),
+  turn,
   notSent,
   becomes,
 });
@@ -203,6 +237,7 @@ export type PermissionsChangedPayload = z.infer<typeof PermissionsChangedPayload
  */
 export const ErrorPayloadSchema = z.looseObject({
   message: z.string(),
+  turn,
   notSent,
   becomes,
   heldFor: HeldForSchema.optional(),

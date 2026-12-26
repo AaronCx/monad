@@ -1456,7 +1456,9 @@ describe("over HTTP, against a local server", () => {
     await run.manager.shutdown();
     await turnOver(run);
     expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
-    expect(run.log().at(-1)?.payload).toEqual({ stopReason: "cancelled" });
+    // What the first step used, and that this is not all.
+    const tokens = [{ model: "org/m", input: 50, cached: 0, cacheWrite: 0, output: 5 }];
+    expect(run.log().at(-1)?.payload).toMatchObject({ stopReason: "cancelled", turn: { model: "org/m", tokens, partial: true } });
   });
 
   // The provider passes a line that it cannot read on as an error, and reads on.

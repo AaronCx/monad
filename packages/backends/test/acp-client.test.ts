@@ -156,7 +156,7 @@ describe("AcpClientBackend against the fake agent", () => {
       toolCallId: "call_1",
       status: "completed",
     });
-    expect(events.at(-1)?.payload).toEqual({ stopReason: "end_turn" });
+    expect(events.at(-1)?.payload).toEqual({ stopReason: "end_turn", turn: { backend: "claude-acp" } }); // It does not say what it used.
   });
 
   test("fans out identical ordered events to two subscribers", async () => {

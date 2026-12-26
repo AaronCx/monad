@@ -160,6 +160,8 @@ export function opencodeSettings({ gate, trialServer, provider, connect = [], te
     formatter: false,
     lsp: false,
     warming: false,
+    // Otherwise it can send the whole conversation once more after an answer, to have a shorter one ready. Nobody would hear of that.
+    compaction: { background: false },
     shell: gate,
     model: `${TRIAL_PROVIDER}/${TRIAL_MODELS[0]}`,
     agents: { title: { disabled: true } },
