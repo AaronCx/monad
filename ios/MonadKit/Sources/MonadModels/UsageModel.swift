@@ -110,13 +110,14 @@ public final class UsageModel {
     /// Those of the computers that answered, the oldest first. They are more than the span has where today is not the same day everywhere.
     public var days: [String] { answers.isEmpty ? days(of: span, in: zone, at: now) : Set(answers.flatMap(\.days)).sorted() }
 
-    /// As a computer names them. Its today is the last one.
+    /// As a computer names them. Its today is the last one, and only for that one its zone counts: where the clocks change, a day can lack the very
+    /// hour that it is now, and going back by it would give the next day twice.
     private func days(of span: Span, in zone: TimeZone, at now: Date) -> [String] {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = zone
-        let name = Date.ISO8601FormatStyle(timeZone: zone).year().month().day()
-        return (0..<span.days).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: now)?.formatted(name) }
+        let name = Date.ISO8601FormatStyle().year().month().day()
+        guard let today = try? name.parse(Self.today(in: zone, at: now)) else { return [] }
+        return (0..<span.days).reversed().map { (today - Double($0) * 86_400).formatted(name) }
     }
+    private static func today(in zone: TimeZone, at now: Date) -> String { now.formatted(Date.ISO8601FormatStyle(timeZone: zone).year().month().day()) }
 
     /// Whose days they are, where not the phone's.
     public var elsewhere: String? { words(UsageWords.elsewhere, of: answers.filter(\.isElsewhere).map(\.machine)) }

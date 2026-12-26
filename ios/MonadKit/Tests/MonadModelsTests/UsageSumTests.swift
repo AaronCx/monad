@@ -117,6 +117,24 @@ import Testing
         }
     }
 
+    /// On 28 March 2026 there is no hour after eleven in the evening in Nuuk. Whoever looked at that time of another day had the 29th twice instead.
+    @Test func aDayThatLacksTheHourOfNowIsADay() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let entries = [Stage.entry("2026-03-28", input: 1_000), Stage.entry("2026-03-29", input: 20), Stage.entry("2026-03-31", input: 3)]
+        await studio.set(projects: [], usage: Stage.answer(entries, in: "America/Nuuk"))
+        let stage = try await Stage(studio, at: "2026-04-01T00:30:00Z", phone: "America/Nuuk"), usage = stage.usage
+        await usage.load()
+        #expect(usage.days == (25...31).map { "2026-03-\($0)" } && usage.total.tokens == 1_023)
+        stage.addsUp()
+        // The first of the seven was not even asked for.
+        stage.clock.set("2026-04-04T00:30:00Z")
+        await usage.load()
+        #expect(await stage.line.asked.last == "studio 2026-03-28 2026-04-03")
+        #expect(usage.days.first == "2026-03-28" && usage.days.count == 7 && usage.total.tokens == 1_023)
+        stage.addsUp()
+        await stage.app.end()
+    }
+
     // MARK: Sums
 
     @Test func theWordsOfAnAmount() {
