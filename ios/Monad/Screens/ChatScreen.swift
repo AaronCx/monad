@@ -151,7 +151,7 @@ struct ChatScreen: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Changes", systemImage: "plus.forwardslash.minus") { sheet = .changes } }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { sheet = .session } label: { StateRing(activity, context: (talk.context ?? talk.summary?.context)?.share, name: talk.session, size: 24) }
+                Button { sheet = .session } label: { StateRing(activity, context: (talk.context ?? talk.summary?.context)?.share, name: talk.session, size: 24, isInBar: true) }
                     .accessibilityHint("Shows the session")
                     .accessibilityIdentifier("session.details")
             }

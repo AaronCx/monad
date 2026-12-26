@@ -151,7 +151,7 @@ struct Marble: View {
                 .position(
                     x: space.size.width / 2 + reach * 0.7 * (CGFloat(seed / 360 % 7) / 3 - 1), y: space.size.height / 2 + reach * 0.7 * (CGFloat(seed / 2520 % 7) / 3 - 1))
                 .onAppear { isOn = flows }
-                // In a ring it is there before it has something to show.
+                // In a ring it is there before it has something to show, or before work begins.
                 .onChange(of: flows) { if flows { isOn = true } }
         }
         .accessibilityHidden(true)
@@ -167,16 +167,20 @@ struct StateRing: View {
     /// 0 to 1, or nil when it is not known.
     var context: Double?
     var name: String
+    /// iOS takes the image for that of the button there, and one that comes or goes changes the button. So it is there also when nothing of it
+    /// shows. In any other button an image of which nothing shows only makes the button larger than it looks.
+    var isInBar: Bool
     @ScaledMetric private var unit: CGFloat
     @Environment(\.accessibilityReduceMotion) private var isStill
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var scheme
     @State private var isOut = false
 
-    init(_ activity: Activity, context: Double? = nil, name: String = "", size: CGFloat = 28) {
+    init(_ activity: Activity, context: Double? = nil, name: String = "", size: CGFloat = 28, isInBar: Bool = false) {
         self.activity = activity
         self.context = context
         self.name = name
+        self.isInBar = isInBar
         _unit = ScaledMetric(wrappedValue: size, relativeTo: .body)
     }
 
@@ -184,15 +188,16 @@ struct StateRing: View {
         let width = unit * 0.145
         ZStack {
             Circle().inset(by: width / 2).stroke(Look.track, lineWidth: width)
-            // The image is there also when nothing of it shows: one that comes or goes within the button of a bar changes the button.
             let share = activity == .off ? nil : context
-            Marble(name: name, flows: activity == .working && share != nil && contrast != .increased, enlarged: 6)
-                .overlay { if contrast == .increased { Look.ink } }
-                .mask {
-                    Circle().inset(by: width / 2).trim(from: 0, to: min(1, max(0.04, share ?? 0)))
-                        .stroke(style: StrokeStyle(lineWidth: width, lineCap: .round)).rotationEffect(.degrees(-90))
-                }
-                .opacity(share == nil ? 0 : 1)
+            if share != nil || isInBar {
+                Marble(name: name, flows: activity == .working && share != nil && contrast != .increased, enlarged: 6)
+                    .overlay { if contrast == .increased { Look.ink } }
+                    .mask {
+                        Circle().inset(by: width / 2).trim(from: 0, to: min(1, max(0.04, share ?? 0)))
+                            .stroke(style: StrokeStyle(lineWidth: width, lineCap: .round)).rotationEffect(.degrees(-90))
+                    }
+                    .opacity(share == nil ? 0 : 1)
+            }
             switch activity {
             case .idle, .off: EmptyView()
             case .working:

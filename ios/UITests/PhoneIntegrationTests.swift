@@ -166,6 +166,38 @@ final class PhoneIntegrationTests: XCTestCase {
         XCTAssertEqual(ring.standsStill().midX, changes.standsStill().midX, accuracy: 1, "the ring stands somewhere else")
     }
 
+    /// An image of which nothing shows made both more than three times as high, from beyond the edge of the screen on: VoiceOver stood somewhere else,
+    /// and a tap in the middle of the first one met what is above it.
+    func testAButtonWithARingIsAsLargeAsItLooks() {
+        start()
+        checkItsSize(app.buttons.matching(NSPredicate(format: "label CONTAINS 'question waits for you'")).firstMatch)
+        checkItsSize(openTheStrip())
+    }
+
+    /// With the keyboard the question has no room in the conversation.
+    private func openTheStrip() -> XCUIElement {
+        open(upload)
+        let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+        // On a slow Mac the page is still on its way in, and a tap on it is lost. The keyboard does not always come with the first one either.
+        XCTAssert(app.buttons["Deny"].firstMatch.waitForExistence(timeout: 20) && field.waitForExistence(timeout: 10))
+        field.standsStill()
+        for _ in 0..<3 {
+            field.tap()
+            if app.keyboards.firstMatch.waitForExistence(timeout: 8) { break }
+        }
+        let strip = app.buttons["strip"].firstMatch
+        XCTAssert(strip.waitForExistence(timeout: 20), "no keyboard, or the question has room, so this shows nothing")
+        strip.standsStill()
+        return strip
+    }
+
+    private func checkItsSize(_ button: XCUIElement) {
+        XCTAssert(button.waitForExistence(timeout: 10))
+        let (all, words) = (button.standsStill(), button.staticTexts.firstMatch.frame)
+        XCTAssert(app.frame.contains(all), "\(button.label) is at \(all)")
+        XCTAssertLessThan(all.height, words.height + 40, "\(button.label) is at \(all), and its words are at \(words)")
+    }
+
     /// The button at the end cuts the line, or brings it back.
     private func openTheRing(of picture: String) -> (ring: XCUIElement, changes: XCUIElement, line: XCUIElement) {
         app.launchArguments = ["-gallery", picture]
