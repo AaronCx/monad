@@ -131,6 +131,25 @@ import Testing
         await none.app.end()
     }
 
+    /// Its monad is made newer while the page is open. The line about it goes, and then something has to say that the sum lacks this one.
+    @Test func aComputerThatCanSayItNowIsStillToCome() async throws {
+        let (studio, tower) = (await computer(), await computer("Tower", today: 70))
+        await tower.set(usageCapabilities: [])
+        let stage = try await Stage(studio, tower), usage = stage.usage
+        await usage.load()
+        let before = usage.occasion
+        #expect(usage.older != nil && !usage.isLoading && usage.total.tokens == 5)
+        await tower.set(usageCapabilities: ["usage-v1", "changes-v1"])
+        for machine in stage.app.machines { await machine.refresh() }
+        #expect(usage.older == nil && usage.isLoading && usage.total.tokens == 5)
+        // That is what the screen asks anew by. The answer itself is no reason, or it would ask without end.
+        let after = usage.occasion
+        #expect(after != before)
+        await usage.load()
+        #expect(usage.total.tokens == 75 && !usage.isLoading && usage.occasion == after)
+        await stage.app.end()
+    }
+
     /// The page can be open before a computer has said what it can. Then nobody says that it is older, and nobody leaves it out in silence.
     @Test func whatAComputerCanIsAskedFirstWhereItIsNotKnown() async throws {
         let (studio, tower, attic) = (await computer(limits: Self.limits), await computer("Tower"), await computer("Attic"))
@@ -218,6 +237,67 @@ import Testing
         await gate.open()
         await again.value
         #expect(!usage.isLoading && usage.total.tokens == 9)
+        await stage.app.end()
+    }
+
+    // MARK: Another day
+
+    /// The page was open over midnight. What stands under "Tokens today" was used yesterday, and one computer is slower than the other.
+    @Test(arguments: UsageModel.Span.allCases) func whatWasUsedYesterdayIsNotOfToday(span: UsageModel.Span) async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let entries = [Stage.entry("2026-12-16", input: 1_000), Stage.entry("2026-12-17", input: 7)]
+        for machine in [studio, tower] { await machine.set(projects: [], usage: Stage.answer(entries)) }
+        let stage = try await Stage(studio, tower, at: "2026-12-16T23:50:00Z"), usage = stage.usage
+        usage.span = span
+        await usage.load()
+        #expect(!usage.isLoading && usage.total.tokens == 2_000)
+        stage.clock.set("2026-12-17T08:00:00Z")
+        // Nobody has asked for these days yet.
+        #expect(usage.isLoading && usage.state == .loading && usage.total.tokens == 0 && usage.days.last == "2026-12-17")
+        let gate = await stage.line.hold("tower")
+        let load = Task { await usage.load() }
+        try await eventually("the first one") { usage.state == .sums && usage.total.tokens != 2_000 }
+        #expect(await gate.isWaitedFor)
+        #expect(usage.isLoading && usage.total.tokens == (span == .day ? 7 : 1_007) && usage.days.count == span.days)
+        stage.addsUp()
+        await gate.open()
+        await load.value
+        #expect(!usage.isLoading && usage.total.tokens == (span == .day ? 14 : 2_014) && usage.days.count == span.days)
+        stage.addsUp()
+        await stage.app.end()
+    }
+
+    /// Nobody pulls at midnight, so the page finds by itself that a day begins: here, or in New York, where the computer is.
+    @Test(arguments: [
+        ("2026-12-16T23:58:20Z", "2026-12-16T23:59:00Z", "2026-12-17T00:00:00Z", "2026-12-17T00:01:00Z", true),
+        ("2026-12-17T04:58:20Z", "2026-12-17T04:59:00Z", "2026-12-17T05:00:00Z", "2026-12-17T05:01:00Z", false),
+    ])
+    func thePageAsksAnewWhenADayBegins(time: String, last: String, midnight: String, later: String, isHere: Bool) async throws {
+        let (studio, pauses) = (FakeMachine(name: "Studio"), Pauses())
+        await studio.set(projects: [], usage: Stage.answer([Stage.entry("2026-12-16", input: 5)], in: "America/New_York"))
+        let stage = try await Stage(studio, at: time, pauses: pauses), usage = stage.usage
+        await usage.load()
+        let before = usage.occasion
+        #expect(usage.total.tokens == 5 && (usage.elsewhere == nil) == isHere)
+        let watch = Task { await usage.watch() }
+        try await eventually("until the next minute") { pauses.waiting == [40] }
+        stage.clock.set(last)
+        pauses.end(40)
+        try await eventually("the minute after it") { pauses.waiting == [60] }
+        #expect(usage.occasion == before && usage.total.tokens == 5)
+        stage.clock.set(midnight)
+        pauses.end(60)
+        try await eventually("a day begins") { usage.occasion != before }
+        // Midnight here is not midnight there: then the numbers are still right, and the days are another matter.
+        #expect(usage.total.tokens == (isHere ? 5 : 0) && usage.isLoading == !isHere && (usage.elsewhere == nil) == !isHere)
+        let after = usage.occasion
+        try await eventually("the minute after that") { pauses.waiting == [60] }
+        stage.clock.set(later)
+        pauses.end(60)
+        try await eventually("one more") { pauses.waiting == [60] }
+        #expect(usage.occasion == after)
+        watch.cancel()
+        await watch.value
         await stage.app.end()
     }
 

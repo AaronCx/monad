@@ -7,6 +7,7 @@ import SwiftUI
 struct UsageScreen: View {
     @State var usage: UsageModel
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         ScrollView {
@@ -31,7 +32,9 @@ struct UsageScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .closeButton()
         .readsAnewWhenPulled { await usage.load() }
-        .task(id: usage.span) { await usage.load() }
+        // Also when the app is back: a day can have begun meanwhile, and a load that was cut off by leaving says nothing.
+        .task(id: phase == .active ? usage.occasion : nil) { if phase == .active { await usage.load() } }
+        .task(id: phase == .active) { if phase == .active { await usage.watch() } }
     }
 
     private func plan(_ limits: Limits) -> some View {
