@@ -49,8 +49,12 @@ public enum UsageWords {
 
     // MARK: Computers
 
-    /// Where today is another day than on this phone.
+    /// Where today is another day than on this phone, at every computer that answered.
     static func elsewhere(_ machines: [String]) -> String { "The days are those where \(names(machines)) \(machines.count == 1 ? "is" : "are")." }
+    /// The same where another computer has the days of this phone.
+    static func partlyElsewhere(_ machines: [String]) -> String {
+        "For \(names(machines)) the days are those where \(machines.count == 1 ? "it is" : "they are")."
+    }
 
     static func older(_ machines: [String]) -> String {
         machines.count == 1 ? "\(names(machines)) does not say what was used. Its monad is older." : "\(names(machines)) do not say what was used. Their monad is older."
