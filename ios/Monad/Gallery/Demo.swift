@@ -339,12 +339,15 @@ struct DemoScreen: View {
 
     init() {
         let demo = Demo(pace: .milliseconds(UserDefaults.standard.bool(forKey: "quick") ? 5 : 45))
+        // Not "locks": that was the name of the setting itself, and the app would start behind its lock.
+        if UserDefaults.standard.bool(forKey: "asksWho") { _ = demo.app.lock.set(true) }
         _demo = State(initialValue: demo)
         _terminal = State(initialValue: UserDefaults.standard.bool(forKey: "pairs") ? DemoTerminal(demo.shed) : nil)
     }
 
     var body: some View {
         RootView(app: demo.app)
+            .modifier(Locked(lock: demo.app.lock, phase: phase))
             .environment(\.demoTerminal, terminal)
             .overlay(alignment: .topLeading) { if UserDefaults.standard.bool(forKey: "counts") { DrawnCounts() } }
             // The UI tests wait for this: what arrives after it would move the list under their finger.

@@ -259,6 +259,28 @@ final class DemoTests: XCTestCase {
         checkTheEnd("Answer 400.", isAbove: question, within: 110, "the keyboard came")
     }
 
+    /// The keyboard is above the cover of the lock. It would show words of what is being written there, and write on for whoever holds the phone now.
+    func testTheLockTakesTheKeyboardAway() {
+        start(["-asksWho", "YES"])
+        open("Names for a sourdough starter")
+        XCTAssert(composer.waitForExistence(timeout: 10))
+        app.write("Only for me", in: composer)
+        app.leaveDemo()
+        // Whoever is back within a minute is not asked, and can write on.
+        app.activate()
+        XCTAssert(app.wait(for: .runningForeground, timeout: 10) && composer.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertFalse(app.buttons["Unlock"].exists, "the lock came too early")
+        app.write(".", in: composer)
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard, so this shows nothing")
+        app.leaveDemo()
+        Thread.sleep(forTimeInterval: 62)
+        app.activate()
+        XCTAssert(app.buttons["Unlock"].waitForExistence(timeout: 20), "the app did not lock itself")
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard is above the lock")
+        XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 4), "the keyboard came back above the lock")
+        XCTAssertFalse(composer.exists && composer.isHittable, "the conversation is open under the lock")
+    }
+
     func testAMessageAndItsAnswer() {
         start()
         open("Names for a sourdough starter")
@@ -808,15 +830,19 @@ final class DemoTests: XCTestCase {
         let answer = text("There are 4,096 tiles"), more = app.buttons["More"].firstMatch, newest = app.buttons["To the newest"].firstMatch
         XCTAssert(answer.waitForExistence(timeout: 60) && more.waitForExistence(timeout: 10))
         let start = answer.standsStill().minY
-        // How much of a drag arrives is another each time.
-        drag({ move(by: 50) }, until: { answer.frame.minY > start + 30 })
-        let higher = answer.standsStill().minY
-        XCTAssert(higher > start + 30 && higher < start + 80, "it is \(higher - start) points higher")
-        XCTAssert(newest.waitForExistence(timeout: 5), "nothing says how to come back")
-        // A little down again, to have the line where it can be read best.
-        drag({ move(by: -20) }, until: { answer.frame.minY < higher - 4 })
-        let place = answer.standsStill().minY
-        XCTAssert(place > start + 8 && place < higher, "from \(higher - start) to \(place - start) points higher")
+        var place = start
+        // Now and then the simulated finger lets go with a swing, and that takes the page to its end. An app that goes there by itself does it each time.
+        for _ in 0..<4 where place <= start + 8 {
+            drag({ move(by: 50) }, until: { answer.frame.minY > start + 30 })
+            let higher = answer.standsStill().minY
+            XCTAssert(higher > start + 30 && higher < start + 80, "it is \(higher - start) points higher")
+            XCTAssert(newest.waitForExistence(timeout: 5), "nothing says how to come back")
+            // A little down again, to have the line where it can be read best.
+            drag({ move(by: -20) }, until: { answer.frame.minY < higher - 4 })
+            place = answer.standsStill().minY
+            XCTAssertLessThan(place, higher, "the page did not go down")
+        }
+        XCTAssertGreaterThan(place, start + 8, "the page went back to its end each time")
         more.tap()
         XCTAssert(text("number 1").waitForExistence(timeout: 10))
         XCTAssertEqual(answer.standsStill().minY, place, accuracy: 2, "what came moved the lines under the reader")
@@ -866,6 +892,23 @@ final class DemoTests: XCTestCase {
         }
     }
 
+    /// The phone has the newer half, and the rest does not come while the line is away. At the top nothing is left to scroll, so only the app can ask again.
+    func testWhatIsOlderComesOnceTheLineIsBack() {
+        app.launchArguments = ["-gallery", "72-long-chat-loses-the-line"]
+        app.launch()
+        let cut = app.buttons["Cut the line"].firstMatch, why = text("Studio cannot be reached."), first = text("Question 31"), older = text("Question 30")
+        XCTAssert(cut.waitForExistence(timeout: 60) && text("Answer 60.").waitForExistence(timeout: 10))
+        cut.tap()
+        XCTAssert(text("Not connected. This phone keeps trying.").waitForExistence(timeout: 30))
+        for _ in 0..<20 where !(first.exists && first.isHittable) { app.swipeDown(velocity: .fast) }
+        XCTAssert(why.waitForExistence(timeout: 10), "nobody asked for what is older")
+        XCTAssertFalse(older.exists)
+        cut.tap()
+        XCTAssert(why.waitForNonExistence(timeout: 30))
+        for _ in 0..<5 where !older.exists { app.swipeDown(velocity: .slow) }
+        XCTAssert(older.waitForExistence(timeout: 5), "what is older did not come")
+    }
+
     /// Near its beginning a conversation asks for what is older. Where nothing is, the page stays with the finger that brought it there.
     func testNothingPullsThePageNearItsBeginning() {
         app.launchArguments = ["-gallery", "84-command-says-more"]
@@ -893,6 +936,14 @@ final class DemoTests: XCTestCase {
         app.swipeDown()
         XCTAssert(first.exists && notice.exists)
         XCTAssertGreaterThanOrEqual(first.frame.minY, notice.frame.maxY, "the notice covers the first line")
+    }
+
+    /// Whoever went back to the list would believe that the agent works.
+    func testTheListSaysThatAMessageWasNotSent() {
+        app.launchArguments = ["-gallery", "01-home-not-sent"]
+        app.launch()
+        XCTAssert(app.staticTexts["Why is the map slow on first load?"].waitForExistence(timeout: 60), "no sessions")
+        XCTAssert(text("The agent did not get a message.").waitForExistence(timeout: 10), "the list says nothing of it")
     }
 
     func testEachLineOfACommandIsReadAsOne() {

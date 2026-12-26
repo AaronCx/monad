@@ -276,6 +276,7 @@ struct SessionRow: View {
                 if let line = item.line, !line.isEmpty {
                     Text(verbatim: Exact.quotedProse(line)).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(2)
                 }
+                if let undelivered = item.undelivered { ProblemLine(text: undelivered) }
                 Text(verbatim: facts).font(.caption.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
             }
         }

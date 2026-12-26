@@ -276,6 +276,29 @@ final class RealComputerTests: XCTestCase {
         XCTAssertNil(ended, "the command went on")
     }
 
+    /// Two thousand lines in a step that is opened leave the answer below it in sight, also when somebody drags in them. They came whole, so
+    /// the last one is among them.
+    func testAStepWithManyLines() async throws {
+        try await begin()
+        try await computer("next", ["agent": "claude-acp", "command": "seq 1 2000 | tee many.txt"])
+        try await start("Claude Code", "Count, please.")
+        try await readTheQuestion(about: "many.txt").tap()
+        try await wait("the lines") { try await self.file("many.txt")?.hasSuffix("\n1999\n2000\n") == true }
+        try await rest()
+        let answer = app.staticTexts["ok"].firstMatch
+        XCTAssert(answer.waitForExistence(timeout: 30), "no answer")
+        press(app.buttons.containing(NSPredicate(format: "label CONTAINS 'many.txt'")).firstMatch, "the step")
+        let isOpen = text("1999").waitForExistence(timeout: 30)
+        picture("the open step")
+        XCTAssert(isOpen, "the step does not show its last lines")
+        XCTAssert(answer.exists && answer.isHittable, "the answer went out of sight")
+        let place = answer.frame.minY
+        text("1999").swipeDown()
+        try await Task.sleep(for: .seconds(2))
+        picture("after a drag in the step")
+        XCTAssertEqual(answer.frame.minY, place, accuracy: 2, "the conversation moved with the step")
+    }
+
     // MARK: What gets lost
 
     /// The app is ended while a question waits, and the question is there again.

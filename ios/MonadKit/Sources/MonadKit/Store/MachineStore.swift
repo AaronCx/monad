@@ -119,6 +119,12 @@ public actor MachineStore {
     public func outbox(for session: String) throws -> Data? {
         try onAnyDisk { try $0.query("SELECT body FROM outbox WHERE session = ?", .text(session)) { $0.blob(0) }.first }
     }
+    /// The same of every session that has some.
+    public func outboxes() throws -> [String: Data] {
+        try onAnyDisk { db in
+            try Dictionary(uniqueKeysWithValues: db.query("SELECT session, body FROM outbox") { ($0.text(0), $0.blob(1)) })
+        }
+    }
 
     /// What is in the field and what left it, together or not at all: a text that moves from one to the other is always in one of them.
     public func save(draft: String, outbox: Data?, for session: String) throws {

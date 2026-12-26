@@ -8,7 +8,7 @@ import UIKit
 extension AppEnvironment {
     /// The phone as it is: the Keychain, the Secure Enclave and the network.
     @MainActor static func phone() -> AppEnvironment {
-        let phone = AppEnvironment(
+        var phone = AppEnvironment(
             secrets: Keychain(), folder: URL.applicationSupportDirectory.appending(path: "computers"),
             transport: {
                 #if DEBUG
@@ -39,6 +39,7 @@ extension AppEnvironment {
                 return ((key as? AskingKey)?.key as? SecureEnclaveKey)?.handle ?? Data()
                 #endif
             }, phoneName: UIDevice.current.name)
+        phone.mayOpen = { await Lock.mayOpen() }
         #if DEBUG && targetEnvironment(simulator)
         return phone.withRequestKeysInSoftware()
         #else

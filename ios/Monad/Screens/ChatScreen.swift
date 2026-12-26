@@ -122,7 +122,7 @@ struct ChatScreen: View {
         .id(beginning)
         // Only for someone who went up: while a conversation opens, its top is near for a moment, and what is loaded then takes
         // the place of its end.
-        .task(id: Top(isNear: isNearTop && (!isFollowing || isShort), first: talk.items.first?.id)) {
+        .task(id: Top(isNear: isNearTop && (!isFollowing || isShort), first: talk.items.first?.id, retries: talk.olderRetries)) {
             if isNearTop, !isFollowing || isShort, talk.items.first != nil { await loadOlder() }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -201,6 +201,7 @@ struct ChatScreen: View {
     private struct Top: Equatable {
         var isNear: Bool
         var first: Int64?
+        var retries: Int
     }
 
     /// What is on screen stays where it is, and the older rows are above it.
@@ -350,6 +351,7 @@ struct ChatScreen: View {
                         _ = await talk.machine.answer(item, yes: yes)
                     }
                     .id(item.id)
+                    .choosesOnlyByTaps()
                     if talk.questions.count > 1 { Text("\(talk.questions.count - 1) more after this one").font(.caption).foregroundStyle(Look.quiet) }
                 }
                 QuestionStrip(count: talk.questions.count) {

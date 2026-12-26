@@ -8,7 +8,6 @@ struct SettingsScreen: View {
     @State private var icon = AppIcon.current
     @State private var removing: MachineModel?
     @State private var problem: String?
-    @AppStorage(Lock.setting) private var locks = false
 
     var body: some View {
         ScrollView {
@@ -43,7 +42,7 @@ struct SettingsScreen: View {
                     .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading).padding(Look.Gap.large).card()
                 }
                 section("Privacy") {
-                    Toggle(isOn: Binding(get: { locks }, set: { locks = $0 && Lock.canAsk; problem = $0 && !Lock.canAsk ? "This phone has no passcode, so it cannot ask who you are." : nil })) {
+                    Toggle(isOn: Binding(get: { app.lock.isOn == true }, set: { problem = $0 && !Lock.canAsk ? "This phone has no passcode, so it cannot ask who you are." : app.lock.set($0) })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Ask for Face ID or Touch ID when the app opens").foregroundStyle(Look.ink)
                             Text("Allowing something on a computer asks for it every time, also without this.").font(.footnote).foregroundStyle(Look.quiet)

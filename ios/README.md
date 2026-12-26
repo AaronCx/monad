@@ -58,8 +58,11 @@ the pairing is done, also drafts and messages that were not sent. Nothing of it 
 
 **Once it is paired,** the phone says of a computer that
 
-- it cannot be reached: it is off or asleep, or Tailscale is off here or there;
-- `monadd` does not answer there: the computer is on, and `monadd` is not running or listens for no phone now;
+- it cannot be reached: it is off or asleep, Tailscale is off here or there, or its address was taken back with
+  `monad device unexpose`;
+- `monadd` does not answer there: the computer is on, and `monadd` is not running or listens for no phone now. After
+  a restart of the computer nothing starts it by itself. Run `monad daemon start` there: that changes nothing about
+  the pairing. If it does not help, this phone may have been taken off the list there: pair it again;
 - something else answers at its address: whoever it was could not show that it is your computer, and nothing
   that it said is believed or shown. If monad was set up anew there, pair the phone again;
 - it removed this phone: the computer said so itself and signed it. That is final. You can still read what is
@@ -73,6 +76,12 @@ tries again. Where it cannot know whether something that you sent arrived, it sa
 phone that is paired, `monadd` stops listening for phones. That phone hears that it was removed only when it asks
 something at that moment, as it can with the app open. Otherwise it says that the computer cannot be reached, or
 that `monadd` does not answer there.
+
+**Deleting the app does not end a pairing.** iOS keeps the Keychain of an app that is deleted. After a new install
+the computers are there again, and the app asks who you are if it did before. Drafts and messages that were not sent
+are gone. To end a pairing, remove the computer in **Settings** before you delete the app, or run
+`monad device revoke` on the computer. On a new iPhone neither the computers nor that question are there: pair again,
+and switch the question on again.
 
 ## Ordinary coding sessions
 
@@ -93,6 +102,7 @@ Archiving only takes a session off the list. Its agent goes on, an open question
 answer, and what you typed and did not send stays on the phone. The search finds the session again.
 
 Check the conversation before retrying an uncertain send.
+Older messages that did not load while the computer was away are asked for again when it is back.
 The demo includes permission cards, changes, usage, plan limits and in-session model controls.
 The host has the routes for permission questions and for the model of a session. In a test the app's code
 answered some questions of a real `monadd`, with a stand-in for the agent; no iPhone has yet. The routes for
@@ -247,6 +257,10 @@ Messages of one conversation go out one after the other. One that still waits on
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
 it stays there and goes out only when you tap **Again**.
 
+A message that did not get through is also said in the list, at its session: **The agent did not get a message.** or
+**Not sure whether a message arrived.** That stays, also after a new start of the app, until you send the message again
+or take it back, or until the open conversation shows that it arrived.
+
 **Stop** also keeps back what waits on the phone, because sent later it would start again what you stopped.
 Each of these messages stays in the conversation and goes out only when you tap **Again**. It says that it
 was not sent, or that an earlier try may have arrived. Only a message whose request is out goes on, because
@@ -254,6 +268,10 @@ it can be on the computer already. One that still needs your confirmation, or wa
 taken back, is not out. When the turn was stopped elsewhere, or failed, the phone keeps back a message
 whose turn comes, if it knows by then that the messages on the computer are on hold. After a stop it also
 asks for nothing more that was taken back, because that can let them go on too.
+
+When a **Stop** did not get through, the conversation says so until that turn is over, or until you tap **Stop**
+again or do something else there, also when the connection is back, and when you leave the conversation and come back.
+The phone does not send the stop again by itself.
 
 The words that go with a no do not wait in this line. They go out with the no, ahead of messages that still
 wait on the phone, because a no must never wait behind a message.
@@ -459,7 +477,7 @@ each tool, with neutral names and paths.
   needs to find the phone's two keys again. Of a pairing that is under way: the link with its secret, when it was read,
   the random number of each side, how often the four digits were entered, the door, and the same for the two keys. That
   goes when the pairing is done or the code ended. Of codes that ended, the last 100: a hash of the link and when it
-  was read.
+  was read. And that the app asks who you are when it opens, if it does.
 - Requests use HTTPS on a port Tailscale Funnel cannot use, to a host in `ts.net`, and follow no redirects. No
   answer is cached, and no cookie or password is kept. Only a Debug build takes another host, or connects to a
   `monadd` in test mode on the same device.

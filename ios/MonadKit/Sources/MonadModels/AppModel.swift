@@ -12,6 +12,8 @@ public struct SessionItem: Identifiable, Equatable, Sendable {
     let computerKeys: String
     public var machine: String
     public var isReachable: Bool
+    /// That a message there did not get through, in words. Which one and why stands in the conversation.
+    public var undelivered: String?
 
     public var id: String { "\(machineId) \(summary.id)" }
     /// What was said last, without the marks of Markdown.
@@ -50,6 +52,7 @@ public final class AppModel {
     public private(set) var isLoaded = false
 
     public let environment: AppEnvironment
+    public let lock: Lock
     /// Adding a computer. There is one, whoever looks at it.
     @ObservationIgnored public private(set) lazy var pairing = PairingModel(self)
     /// Called with the id of a computer right before it goes: somebody took it off this phone, or one with other keys takes its place. What
@@ -64,6 +67,7 @@ public final class AppModel {
 
     public init(_ environment: AppEnvironment) {
         self.environment = environment
+        lock = Lock(environment)
     }
 
     /// Reads the Keychain. It cannot be read while the phone is locked, and then nothing is thrown away.
