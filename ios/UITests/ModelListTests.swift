@@ -58,7 +58,7 @@ final class ModelListTests: XCTestCase {
         for (one, name) in [(search, "the search"), (first, "a row")] { XCTAssertGreaterThanOrEqual(one.frame.height, 44 - 0.001, "\(name) is hard to tap") }
 
         // However far down the page is, what is found is read from its top.
-        for _ in 0..<3 { app.scrollOn() }
+        for _ in 0..<8 where first.frame.minY >= search.frame.maxY { app.scrollOn() }
         XCTAssertLessThan(first.frame.minY, search.frame.maxY, "the page did not move")
         app.write("claude", in: search)
         XCTAssert(wanted.exists && first.frame.minY >= search.frame.maxY, "what was found begins above the page")
