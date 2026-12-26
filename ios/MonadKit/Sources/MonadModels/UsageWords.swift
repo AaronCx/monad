@@ -5,16 +5,19 @@ import MonadKit
 public enum UsageWords {
     // MARK: Numbers
 
-    public static func amount(_ tokens: Int64) -> String {
-        tokens.formatted(.number.notation(.compactName).precision(.significantDigits(1...3)).locale(Locale(identifier: "en_US")))
+    /// `atLeast`: never more than it is, where the nearest one of three digits can be.
+    public static func amount(_ tokens: Int64, atLeast: Bool = false) -> String {
+        let style = IntegerFormatStyle<Int64>.number.notation(.compactName).precision(.significantDigits(1...3)).locale(Locale(identifier: "en_US"))
+        return tokens.formatted(atLeast ? style.rounded(rule: .down) : style)
     }
     /// Of a sum, wherever it stands: what nobody said is not nothing.
     public static func amount(_ sum: UsageModel.Sum) -> String {
-        sum.isUnknown ? "Not known" : sum.isAtLeast ? "At least \(amount(sum.tokens))" : amount(sum.tokens)
+        sum.isUnknown ? "Not known" : sum.isAtLeast ? "At least \(amount(sum.tokens, atLeast: true))" : amount(sum.tokens)
     }
-    /// Below the large number. Nil where there is nothing to divide.
+    /// Below the large number, and rounded as that one is. Nil where there is nothing to divide.
     public static func inAndOut(_ sum: UsageModel.Sum) -> String? {
-        sum.isUnknown ? nil : "\(amount(sum.input)) read, of them \(amount(sum.cached)) from the cache. \(amount(sum.output)) written."
+        func words(_ tokens: Int64) -> String { amount(tokens, atLeast: sum.isAtLeast) }
+        return sum.isUnknown ? nil : "\(words(sum.input)) read, of them \(words(sum.cached)) from the cache. \(words(sum.output)) written."
     }
 
     /// Why a sum is less than what was used, or can be. Empty where it is all.
