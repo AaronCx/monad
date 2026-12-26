@@ -298,7 +298,9 @@ public final class UsageModel {
     public var total: Sum { parts({ _, _ in "" }, named: { _, _ in "" }).first?.sum ?? Sum() }
     /// Where nobody named the model, the program stands for it.
     public var models: [Part] {
-        parts({ entry, answer in entry.model.map { "model \($0)" } ?? "harness \(harness(entry, answer))" }, named: { Exact.shown($0.model ?? harness($0, $1)) })
+        parts({ entry, answer in entry.model.map { "model \($0)" } ?? "harness \(harness(entry, answer))" }) { entry, answer in
+            Exact.shown(answer.machine.info?.model(entry.model, of: entry.backend) ?? entry.model ?? harness(entry, answer))
+        }
     }
     public var harnesses: [Part] { parts(harness, named: { Exact.shown(harness($0, $1)) }) }
     public var projects: [Part] {

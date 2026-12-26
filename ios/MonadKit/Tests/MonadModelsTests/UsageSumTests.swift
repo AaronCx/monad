@@ -184,7 +184,7 @@ import Testing
         #expect(usage.total == Sum(input: 1_044_000, output: 200_000, cached: 900_000, turns: 6, unknownTurns: 2, partialTurns: 1))
         func words(_ parts: [UsageModel.Part]) -> [String] { parts.map { "\($0.name): \(UsageWords.amount($0.sum))" } }
         #expect(UsageWords.amount(usage.total) == "At least 1.24M")
-        #expect(words(usage.models) == ["opus: At least 1.2M", "haiku: 40K", "qwen: Not known"])
+        #expect(words(usage.models) == ["Opus 5.5: At least 1.2M", "haiku: 40K", "qwen: Not known"])
         #expect(words(usage.projects) == ["atlas: At least 1.24M", "No project: At least 4K"])
         #expect(words(usage.perDay).suffix(3) == ["2026-12-14: At least 1.24M", "2026-12-15: Not known", "2026-12-16: 4K"] && words(usage.perDay).first == "2026-12-10: 0")
         usage.chosenDay = "2026-12-15"
@@ -253,7 +253,7 @@ import Testing
         await stage.app.end()
     }
 
-    /// The program has the name that it has everywhere, also where the list does not have this model any more.
+    /// The program and the model have the names that they have everywhere. Where the list does not have this model any more, only its id is known.
     @Test func whatRanIt() async throws {
         let studio = FakeMachine(name: "Studio")
         await studio.set(
@@ -266,7 +266,7 @@ import Testing
         await usage.load()
         let loop = try #require(stage.app.machines.first?.info?.harness(of: "native:openai-compatible/qwen")?.name)
         #expect(usage.harnesses.map(\.name) == ["Claude Code", loop, "later-acp"] && usage.harnesses.map(\.sum.tokens) == [1_000, 90, 8])
-        #expect(usage.models.map(\.name) == ["Claude Code", "opus", "gemma", "later-acp"])
+        #expect(usage.models.map(\.name) == ["Claude Code", "Opus 5.5", "gemma", "later-acp"])
         await stage.app.end()
     }
 
