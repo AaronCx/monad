@@ -14,6 +14,43 @@ import Testing
         return try #require(MachineClient(await machine.device(named: "Duo", key: key), key: key, transport: machine))
     }
 
+    // MARK: What it says
+
+    /// An answer as the contract has it. A helper has no turn of its own, and what nobody said is left out.
+    @Test func theAnswerOfTheContractIsRead() throws {
+        let text = #"""
+            {"timeZone": "Europe/Lisbon", "projects": {"p1": "atlas"}, "sessions": {"3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01": "Warm the tile cache"}, "entries": [
+              {"day": "2026-12-25", "backend": "claude-acp", "model": "claude-opus-5-5", "projectId": "p1", "sessionId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01",
+               "tokens": {"input": 1115, "cached": 1000, "output": 70, "turns": 3, "unknownTurns": 1, "partialTurns": 2}},
+              {"day": "2026-12-25", "backend": "claude-acp", "model": "claude-haiku-5", "projectId": "p1", "sessionId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01",
+               "tokens": {"input": 200, "cached": 0, "output": 9, "turns": 0, "unknownTurns": 0}},
+              {"day": "2026-12-26", "backend": "native:openai-compatible/qwen", "sessionId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a02",
+               "tokens": {"input": 0, "cached": 0, "output": 0, "turns": 1, "unknownTurns": 1}}]}
+            """#
+        let usage = try JSONText.read(Usage.self, from: Data(text.utf8))
+        #expect(usage.timeZone == "Europe/Lisbon" && usage.projects == ["p1": "atlas"] && usage.sessions.values.sorted() == ["Warm the tile cache"])
+        #expect(usage.entries.map(\.day) == ["2026-12-25", "2026-12-25", "2026-12-26"] && usage.entries.map(\.model) == ["claude-opus-5-5", "claude-haiku-5", nil])
+        #expect(usage.entries.map(\.projectId) == ["p1", "p1", nil] && usage.entries.map(\.backend).last == "native:openai-compatible/qwen")
+        #expect(usage.entries.map(\.tokens.input) == [1115, 200, 0] && usage.entries.map(\.tokens.cached) == [1000, 0, 0] && usage.entries.map(\.tokens.output) == [70, 9, 0])
+        #expect(usage.entries.map(\.tokens.turns) == [3, 0, 1] && usage.entries.map(\.tokens.unknownTurns) == [1, 0, 1] && usage.entries.map(\.tokens.partialTurns) == [2, nil, nil])
+    }
+
+    /// Whole days, both included and 31 at most, and nothing of any other.
+    @Test func theStandInAnswersForTheDaysThatItWasAskedFor() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let entries = ["2026-11-25", "2026-11-26", "2026-12-26", "2026-12-27"].map { day -> JSONValue in
+            ["day": .string(day), "backend": "x", "sessionId": "s", "tokens": ["input": 1, "cached": 0, "output": 0, "turns": 1, "unknownTurns": 0]]
+        }
+        await studio.set(projects: [], usage: ["timeZone": "GMT", "entries": .array(entries), "projects": [:], "sessions": [:]])
+        let client = try await phone(studio)
+        #expect(try await client.usage(from: "2026-11-26", to: "2026-12-26").entries.map(\.day) == ["2026-11-26", "2026-12-26"])
+        for (from, to) in [("2026-11-25", "2026-12-26"), ("2026-12-26", "2026-12-25"), ("2026-12-32", "2026-12-33"), ("yesterday", "today"), ("2026-12-26", "")] {
+            await #expect(throws: MachineFailure.refused(status: 400, code: "invalid_request", message: "The request is not valid."), "\(from) \(to)") {
+                try await client.usage(from: from, to: to)
+            }
+        }
+    }
+
     // MARK: Who says it
 
     @Test func eachIsAskedForByItsWholeName() {

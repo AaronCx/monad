@@ -2099,31 +2099,25 @@ private struct SlowKey: DeviceKey {
     /// The computer names the registered folders. One that was picked on a phone is there all the same, so nobody says that it is gone.
     @Test func aFolderWithoutANameIsNotCalledGone() async throws {
         let studio = FakeMachine(name: "Studio")
-        await studio.set(projects: [], usage: ["timeZone": "Europe/Lisbon", "projects": [:], "sessions": [:], "entries": [entry("2026-12-16", "opus", "q", 100, nil)]])
-        let app = try await app(with: studio)
-        let usage = UsageModel(app)
-        await usage.load()
-        #expect(usage.projects.map(\.name) == ["A folder that is not registered"])
-        await app.end()
+        await studio.set(projects: [], usage: ["timeZone": "Europe/Lisbon", "projects": [:], "sessions": [:], "entries": [entry("2026-12-16", "opus", "q", 100)]])
+        let stage = try await UsageStage(studio)
+        await stage.usage.load()
+        #expect(stage.usage.projects.map(\.name) == ["A folder that is not registered"])
+        await stage.app.end()
     }
 
-    private func entry(_ day: String, _ model: String, _ project: String?, _ input: Int64, _ cost: Double?) -> JSONValue {
-        var fields: [String: JSONValue] = ["day": .string(day), "backend": "x", "model": .string(model), "sessionId": "s"]
-        fields["projectId"] = project.map(JSONValue.string)
-        var tokens: [String: JSONValue] = ["input": .integer(input), "output": 10, "cached": 5, "turns": 1, "unknownTurns": cost == nil ? 1 : 0]
-        tokens["estimatedCost"] = cost.map(JSONValue.number)
-        fields["tokens"] = .object(tokens)
-        return .object(fields)
+    private func entry(_ day: String, _ model: String, _ project: String?, _ input: Int64, isUnknown: Bool = false) -> JSONValue {
+        UsageStage.entry(day, model, backend: "x", project: project, input: input, cached: 5, output: 10, unknown: isUnknown ? 1 : 0)
     }
 
     @Test func totalsAndPartsAgree() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
         await studio.set(
             projects: [],
-            usage: ["timeZone": "Europe/Lisbon", "projects": ["p": "atlas"], "sessions": [:], "entries": [entry("2026-12-15", "opus", "p", 100, 0.5), entry("2026-12-16", "opus", nil, 50, 0.25)]],
+            usage: ["timeZone": "Europe/Lisbon", "projects": ["p": "atlas"], "sessions": [:], "entries": [entry("2026-12-15", "opus", "p", 100), entry("2026-12-16", "opus", nil, 50)]],
             limits: ["windows": [["id": "five_hour", "name": "5 hours", "usedPercent": .number(62.5)]], "readAt": "2026-12-16T09:00:00Z"])
         await tower.set(
-            projects: [], usage: ["timeZone": "Europe/Lisbon", "projects": ["p": "shoebox"], "sessions": [:], "entries": [entry("2026-12-16", "qwen", "p", 1000, nil)]])
+            projects: [], usage: ["timeZone": "Europe/Lisbon", "projects": ["p": "shoebox"], "sessions": [:], "entries": [entry("2026-12-16", "qwen", "p", 1000, isUnknown: true)]])
         let app = try await app(with: studio, tower)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt
@@ -2137,12 +2131,11 @@ private struct SlowKey: DeviceKey {
         let usage = UsageModel(dated, calendar: calendar)
         await usage.load()
         #expect(usage.problems.isEmpty)
-        #expect(usage.total == UsageModel.Sum(input: 1150, output: 30, cached: 15, turns: 3, unknownTurns: 1, cost: 0.75))
+        #expect(usage.total == UsageModel.Sum(input: 1150, output: 30, cached: 15, turns: 3, unknownTurns: 1))
         for parts in [usage.models, usage.projects, usage.machines, usage.perDay] { #expect(parts.reduce(0) { $0 + $1.sum.tokens } == usage.total.tokens) }
         #expect(usage.models.map(\.name) == ["qwen", "opus"])
         // Two projects with the same id on two computers are two.
         #expect(usage.projects.map(\.name) == ["shoebox", "atlas", "No project"])
-        #expect(usage.models.last?.sum.cost == 0.75 && usage.models.first?.sum.cost == nil)
         #expect(usage.perDay.map(\.id).suffix(2) == ["2026-12-15", "2026-12-16"] && usage.perDay.count == 7)
         usage.chosenDay = "2026-12-15"
         #expect(usage.total.tokens == 110)
