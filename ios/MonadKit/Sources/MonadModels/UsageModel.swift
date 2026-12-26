@@ -46,6 +46,16 @@ public final class UsageModel {
         public var note: String?
     }
 
+    /// What there is to show.
+    public enum State: Sendable {
+        case loading
+        case sums
+        /// All that answered said that nothing was used.
+        case nothing
+        /// No computer answered. Why not stands in the problems.
+        case missing
+    }
+
     /// What one computer said, and for which days it was asked.
     private struct Answer {
         let machine: MachineModel
@@ -57,16 +67,30 @@ public final class UsageModel {
         let isElsewhere: Bool
     }
 
+    /// What came for one span, each by the id of the computer.
+    private struct Round {
+        let span: Span
+        /// All have answered or failed.
+        var isOver = false
+        var answers: [String: Answer] = [:]
+        var problems: [String: String] = [:]
+    }
+
     public var span = Span.week {
-        // What is there is of the other one.
-        didSet { if span != oldValue { (chosenDay, answers) = (nil, []) } }
+        didSet { if span != oldValue { chosenDay = nil } }
     }
     /// One day of the span, or all of them.
     public var chosenDay: String?
-    public private(set) var limits: [(machine: String, limits: Limits)] = []
-    public private(set) var problems: [String] = []
-    public private(set) var isLoading = false
-    private var answers: [Answer] = []
+    private var round: Round?
+    /// Nil until somebody asked for the span on screen. What came for another one never stands under its name.
+    private var current: Round? { round?.span == span ? round : nil }
+    /// In the order of the computers.
+    private var answers: [Answer] { app.machines.compactMap { current?.answers[$0.id] } }
+    /// Of each computer that has them, for whatever span. They are of now.
+    private var plans: [String: Limits] = [:]
+    /// The computers whose limits did not come.
+    private var planless: Set<String> = []
+    @ObservationIgnored private var order = AnswerOrder()
     /// Of each computer, as it said last.
     @ObservationIgnored private var zones: [String: TimeZone] = [:]
     private let app: AppModel
@@ -95,47 +119,92 @@ public final class UsageModel {
     }
 
     /// Whose days they are, where not the phone's.
-    public var elsewhere: String? {
-        let some = answers.filter(\.isElsewhere).map(\.machine.name)
-        return some.isEmpty ? nil : UsageWords.elsewhere(some)
-    }
+    public var elsewhere: String? { words(UsageWords.elsewhere, of: answers.filter(\.isElsewhere).map(\.machine)) }
 
     // MARK: Loading
 
+    public var isLoading: Bool { current?.isOver != true }
+    public var state: State {
+        if answers.contains(where: { !$0.usage.entries.isEmpty }) { return .sums }
+        return isLoading ? .loading : answers.isEmpty ? .missing : .nothing
+    }
+
+    /// All computers at once, and each stands there as soon as it has answered. What was there for the same span stays until then.
     public func load() async {
-        isLoading = true
-        defer { isLoading = false }
-        let (span, now) = (span, now)
-        var (found, plans, failed): ([Answer], [(String, Limits)], [String]) = ([], [], [])
-        for machine in app.machines {
-            do {
-                let answer = try await ask(machine, span, now)
-                zones[machine.id] = answer.zone
-                found.append(answer)
-            } catch { failed.append(machine.words(for: error)) }
-            // Nobody has these yet, and a no to them says nothing about what was used.
-            if let plan = try? await machine.client.limits() { plans.append((machine.name, plan)) }
+        let (question, span, now) = (order.ask(), span, now)
+        if current == nil { round = Round(span: span) } else { round?.isOver = false }
+        await withTaskGroup(of: Void.self) { group in
+            for machine in app.machines { group.addTask { await self.read(machine, span, now, for: question) } }
         }
-        answers = found
-        // Two computers with the same plan say the same; the newer one counts.
-        limits = plans.filter { !$0.1.windows.isEmpty }.sorted { ($0.1.readAt ?? "") > ($1.1.readAt ?? "") }.map { (machine: $0, limits: $1) }
-        problems = failed
+        if counts(question) { round?.isOver = true }
+    }
+
+    /// Not when somebody asked again meanwhile, and not when this load was ended: then nobody refused anything, and whoever ended it asks anew.
+    private func counts(_ question: Int) -> Bool { !Task.isCancelled && order.isNewest(question) }
+
+    private func read(_ machine: MachineModel, _ span: Span, _ now: Date, for question: Int) async {
+        do throws(MachineFailure) {
+            // The page can be open before the computer has said what it can.
+            if machine.info == nil, let failure = await machine.askForOffer() { throw failure }
+            guard counts(question) else { return }
+            async let plan: Void = readPlan(of: machine, for: question)
+            let answer = machine.info?.supportsUsage == true ? try await ask(machine, span, now, for: question) : nil
+            if counts(question) { put(answer, nil, of: machine) }
+            await plan
+        } catch {
+            // Also what it said before goes, or an old number would be in a new sum.
+            if counts(question) { put(nil, machine.words(for: error), of: machine) }
+        }
+    }
+
+    private func put(_ answer: Answer?, _ problem: String?, of machine: MachineModel) {
+        round?.answers[machine.id] = answer
+        round?.problems[machine.id] = problem
+        if let answer { zones[machine.id] = answer.zone }
+        if let day = chosenDay, !days.contains(day) { chosenDay = nil }
     }
 
     /// Which day it is there is certain only by the answer. When that names another one it is asked once more, and then what comes counts: a
     /// computer that names a new zone each time would be asked without end.
-    private func ask(_ machine: MachineModel, _ span: Span, _ now: Date) async throws(MachineFailure) -> Answer {
+    private func ask(_ machine: MachineModel, _ span: Span, _ now: Date, for question: Int) async throws(MachineFailure) -> Answer {
         func usage(_ days: [String]) async throws(MachineFailure) -> Usage { try await machine.client.usage(from: days.first ?? "", to: days.last ?? "") }
         func named(_ usage: Usage) -> TimeZone { TimeZone(identifier: usage.timeZone) ?? zone }
         var days = days(of: span, in: zones[machine.id] ?? zone, at: now)
         var said = try await usage(days)
         let own = self.days(of: span, in: named(said), at: now)
-        if own != days {
+        if own != days, counts(question) {
             days = own
             said = try await usage(own)
         }
         return Answer(machine: machine, usage: said, days: days, zone: named(said), isElsewhere: days.last != self.days(of: span, in: zone, at: now).last)
     }
+
+    /// A no to this says nothing about what was used, so it is no problem of the sums.
+    private func readPlan(of machine: MachineModel, for question: Int) async {
+        guard machine.info?.supportsLimits == true else { return }
+        let plan = try? await machine.client.limits()
+        guard counts(question) else { return }
+        plans[machine.id] = plan
+        if plan == nil { planless.insert(machine.id) } else { planless.remove(machine.id) }
+    }
+
+    /// Two computers with the same plan say the same. The newest is the first.
+    public var limits: [(machine: String, limits: Limits)] {
+        app.machines.compactMap { machine in plans[machine.id].map { (machine: machine.name, limits: $0) } }
+            .filter { !$0.limits.windows.isEmpty }.sorted { ($0.limits.readAt ?? "") > ($1.limits.readAt ?? "") }
+    }
+
+    // MARK: What the sums lack
+
+    /// Of each computer that did not say what was used, though it can. It is in no sum.
+    public var problems: [String] { app.machines.compactMap { current?.problems[$0.id] } }
+    /// Those that cannot say it. They are not asked.
+    public var older: String? { words(UsageWords.older, of: app.machines.filter { $0.info?.supportsUsage == false }) }
+    public var planProblem: String? { words(UsageWords.planless, of: app.machines.filter { planless.contains($0.id) }) }
+    /// A computer never says anything of these here.
+    public var uncounted: String? { app.machines.contains { $0.info?.supportsMixedSessions == true } ? UsageWords.uncounted : nil }
+
+    private func words(_ words: ([String]) -> String, of machines: [MachineModel]) -> String? { machines.isEmpty ? nil : words(machines.map(\.name)) }
 
     // MARK: Sums
 
