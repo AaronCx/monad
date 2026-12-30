@@ -103,7 +103,7 @@ const REFUSALS: Record<PermissionsRefusal, string> = {
   not_trusted: "This session always asks: monad does not know whose code is in its folder.",
   not_registered: "This is only possible in a folder that is registered on the computer: monad project add <folder>.",
   allow_on_computer: "The computer does not allow this phone that yet. Type there once: monad permissions allow",
-  harness_cannot: "This agent has no judge that could decide by itself. Only Claude Code has one.",
+  harness_cannot: "Only Claude Code can decide by itself in monad so far.",
   model_cannot: "This model has no automatic mode in Claude Code. Choose another one.",
   changed_address: "This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one.",
   version_too_old: "The Claude Code that runs here is no version of which monad knows that it can decide by itself.",

@@ -209,7 +209,7 @@ is made. What the session is comes first, and the phone last, so that nobody is 
 | `own_copy` | a copy that monad made | A session in a copy that monad made always asks. This is only possible in the project's own folder. |
 | `picked_folder` | a folder of an area | A session in a folder that was picked on a phone always asks. This is only possible in a folder that is registered on the computer. |
 | `not_trusted` | any other that is not `trusted` | This session always asks: monad does not know whose code is in its folder. |
-| `harness_cannot` | `auto` with anything but Claude Code | This agent has no judge that could decide by itself. Only Claude Code has one. |
+| `harness_cannot` | `auto` with anything but Claude Code | Only Claude Code can decide by itself in monad so far. |
 | `harness_cannot` | `skip` with Codex (record 0020), and with opencode (0021) under its name | With Codex every session asks before each command and each change. That cannot be turned off yet. |
 | `changed_address` | `auto`, see above | This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one. |
 | `version_too_old` | `auto`, see above | The Claude Code that runs here is no version of which monad knows that it can decide by itself. |

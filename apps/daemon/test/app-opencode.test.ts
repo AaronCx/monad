@@ -50,7 +50,7 @@ test("the machine's list has it with who gets a chat on each model, and what the
   });
   expect(permissions).toEqual([
     { id: "ask", offered: true },
-    { id: "auto", offered: false, reason: "harness_cannot", message: "This agent has no judge that could decide by itself. Only Claude Code has one." },
+    { id: "auto", offered: false, reason: "harness_cannot", message: "Only Claude Code can decide by itself in monad so far." },
     { id: "skip", offered: false, reason: "harness_cannot", message: "With opencode every session asks before each command and each change. That cannot be turned off yet." },
   ]);
 });

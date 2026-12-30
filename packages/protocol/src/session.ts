@@ -33,8 +33,8 @@ export type Unasked = Exclude<Permissions, "ask">;
 
 /**
  * Why a session goes on asking although somebody wanted it to stop that (decision record 0018). The last four (auto-v1) are
- * said of `auto` alone: its harness has no judge, its model none of the harness's, the harness may talk to another address
- * than its vendor's, or runs in a version of which monad does not know that it can.
+ * said of `auto` alone: its harness cannot decide by itself in monad, its model cannot do that, the harness may talk to
+ * another address than its vendor's, or runs in a version of which monad does not know that it can.
  */
 export const PermissionsRefusalSchema = z.enum([
   "not_available",

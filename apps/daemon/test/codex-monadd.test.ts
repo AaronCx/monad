@@ -91,7 +91,7 @@ test("a message from the phone goes to Codex, a command of Codex's own does not,
   const auto =
     process.platform === "win32"
       ? { reason: "not_available", message: "The mode in which the agent decides by itself is not available yet." }
-      : { reason: "harness_cannot", message: "This agent has no judge that could decide by itself. Only Claude Code has one." };
+      : { reason: "harness_cannot", message: "Only Claude Code can decide by itself in monad so far." };
   expect(options.permissions).toEqual([
     { id: "ask", offered: true },
     { id: "auto", offered: false, ...auto },

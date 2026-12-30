@@ -255,13 +255,13 @@ describe("what can leave asking", () => {
     const said = PermissionsRefusalSchema.options.map((reason) => new PermissionsRefusedError(reason, "skip").message);
     expect(new Set(said).size).toBe(said.length);
     expect([new PermissionsRefusedError("harness_cannot", "auto").message, new PermissionsRefusedError("harness_cannot", "skip").message]).toEqual([
-      "This agent has no judge that could decide by itself. Only Claude Code has one.",
+      "Only Claude Code can decide by itself in monad so far.",
       "With Codex every session asks before each command and each change. That cannot be turned off yet.",
     ]);
     expect(new PermissionsRefusedError("harness_cannot", "skip", "opencode-acp").message).toBe(
       "With opencode every session asks before each command and each change. That cannot be turned off yet.",
     );
-    expect(new PermissionsRefusedError("harness_cannot", "auto", "opencode-acp").message).toBe("This agent has no judge that could decide by itself. Only Claude Code has one.");
+    expect(new PermissionsRefusedError("harness_cannot", "auto", "opencode-acp").message).toBe("Only Claude Code can decide by itself in monad so far.");
     // One ends with the command to type, without a stop behind it.
     expect(said.filter((sentence) => !/^[A-Z].*(\.|: monad permissions allow skip)$/.test(sentence))).toEqual([]);
   });
