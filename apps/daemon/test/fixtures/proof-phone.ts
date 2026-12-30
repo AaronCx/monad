@@ -1,5 +1,6 @@
 import { generateKeyPairSync, type KeyObject, randomBytes } from "node:crypto";
 import { connect, type Socket } from "node:net";
+import { connect as connectTls } from "node:tls";
 import {
   ANSWER_HEADER,
   ANSWER_MAX_BYTES,
@@ -55,6 +56,9 @@ import {
  * It speaks HTTP over node:net and not node:http: a node:http client in the process of a node:http server now and then
  * mixes up the names of headers (Bun 1.3.10), and fetch rewrites targets, joins doubled headers, and can neither stop in
  * the middle of a body nor stop reading. A monadd accepts its software keys only in test mode (MONAD_APP_TEST=1).
+ *
+ * At an https URL it is at the door for the home network (decision record 0023), and sends nothing before the certificate
+ * there has the key that it knows from the pairing.
  */
 
 /** What of an answer does not fit: the four checks of 0014, in their order. */
@@ -339,9 +343,30 @@ export class Connection {
   private sent = false;
   private done = false;
   private usedAt = 0;
+  /** At the door for the home network: settles once its key was compared. */
+  private readonly pinned: Promise<void> | undefined;
 
-  constructor(url: URL) {
-    this.socket = connect(Number(url.port), url.hostname);
+  constructor(url: URL, signKey?: string) {
+    const port = Number(url.port);
+    if (url.protocol === "https:") {
+      const socket = connectTls({ port, host: url.hostname, rejectUnauthorized: false });
+      this.socket = socket;
+      this.pinned = new Promise((resolve, reject) => {
+        socket.once("secureConnect", () => {
+          const spki = socket.getPeerX509Certificate()?.publicKey.export({ format: "der", type: "spki" });
+          if (spki && toBase64Url(spki.subarray(-65)) === signKey) {
+            resolve();
+          } else {
+            socket.destroy();
+            reject(new Error("no answer: the certificate has another key"));
+          }
+        });
+        socket.once("close", () => reject(this.failure ?? new Error("no answer: the connection ended before one came")));
+      });
+      this.pinned.catch(() => {});
+    } else {
+      this.socket = connect(port, url.hostname);
+    }
     this.socket.on("data", (bytes: Buffer) => this.answer?.feed(bytes));
     this.socket.on("error", (error) => {
       this.failure = error;
@@ -351,6 +376,9 @@ export class Connection {
 
   /** Sends a request; resolves with its answer once the head is there. */
   async ask({ method, bytes }: Pick<PreparedRequest, "method" | "bytes">, hold?: DeliverOptions["hold"]): Promise<WireAnswer> {
+    if (this.pinned) {
+      await this.pinned;
+    }
     const answer = new WireAnswer(method);
     this.answer = answer;
     this.done = false;
@@ -650,6 +678,11 @@ export class TestPhone {
     });
   }
 
+  /** The same phone at the door for the home network, which it calls by its address there. Nothing adds a login on that way. */
+  atHome(port: number): TestPhone {
+    return Object.assign(this.at(`https://127.0.0.1:${port}`), { host: `127.0.0.1:${port}`, login: null });
+  }
+
   // ------------------------------------------------------------ requests
 
   /** The approval key's signature, over the body before it is sealed. */
@@ -763,7 +796,7 @@ export class TestPhone {
       }
       kept.close();
     }
-    return new Connection(this.baseUrl);
+    return new Connection(this.baseUrl, this.link?.signKey);
   }
 
   /** An answer that is no stream: read whole, and then checked. */

@@ -36,7 +36,8 @@ Four decisions frame this record. Each is expensive to change later.
   the routes a phone may use, and that `tailscale serve` publishes over HTTPS inside the tailnet. The master
   listener stays on loopback with everything else and is never published. A route that does not exist on the
   door cannot be reached through it, whatever a check gets wrong, and the daemon token never leaves the
-  computer.
+  computer. Since 2026-12-30 the person can also open a TLS door for the home network in front of the same routes
+  (record 0023).
 - **D3. Two keys per phone and computer, and no token.** The phone makes them for one pairing: a request key, which
   signs every request, and an approval key (D4). The computer stores their public halves, so monad's database holds
   nothing that opens a door. The computer has two keys of its own, which the phone learns from the pairing's code: with
@@ -2191,7 +2192,8 @@ the link has the keys.
   door is open ("What it does not solve" has the last phone).
 - **One door.** A proof only says that a monadd with this key answered. A second listener with the same routes would be
   a second place to hold and to pass on to. So app routes are on the app listener and nowhere else, and a test holds the
-  master listener to that.
+  master listener to that. The door for the home network (record 0023) leads to a server of its own with the same
+  table, the same checks and the same memory of what ran.
 
 **What it costs** monadd on the development Mac: about 40 microseconds to check a proof, 32 for the shared secret, 25 to
 seal and sign an answer, and 21 ms for an answer of 32 MiB.

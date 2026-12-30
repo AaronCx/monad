@@ -1,0 +1,101 @@
+# 0023: A door for the home network
+
+Date: 2026-12-30
+Status: accepted. The computer's side is built. The app does not use it yet.
+Context: a phone reaches a computer only through Tailscale (record 0014). Its owner wants to reach a session over the Wi-Fi at home without that. Record
+0014 bound both listeners to loopback, and said "one door", because a second one with the same routes is a second place to hold.
+
+## Question
+
+What may listen in the network of a house, where anybody who is in it can knock, and how does it stay one door?
+
+## Decision
+
+A TLS 1.3 listener on port 7333 in front of the app's routes, off until the person at the computer opens it. It has the computer's own sign key in its
+certificate. The phone knows that key from the pairing and compares nothing else, so nobody in between can read, change or answer anything, and no name, no
+authority and no public log has a part in it. The master listener stays as it is: on loopback, and never published.
+
+**A paired phone needs no new pairing**, and what it signs is the same on every way: the address of `app.json`, which is Tailscale's, stands in it as
+before, wherever the phone connects to.
+
+### One door with two ways in
+
+The listener takes part in nothing. It passes bytes on to a second app server on a free port of 127.0.0.1, with the routes, the filters and every check of
+record 0014 (`apps/daemon/src/app/direct.ts`, `door.ts`). **Both app servers have one memory:** the numbers of the requests that ran, the one-time numbers for the approval key,
+the count of failures and the connections of each phone. With one for each, a request that ran on one way could be sent again on the other, and would run
+twice. So a `POST` that came home and is repeated over Tailscale is `request_repeated`, and a yes is one yes, whichever way it took.
+
+What the server behind the door reads in another way (`guard.ts`):
+
+- **The Host** is an IPv4 address, a name in `.local`, or one word, with any port. A name with another dot in it is somebody's in the public DNS, who
+  could lead a web page here with it. On Tailscale's way it is still exactly the saved address.
+- **Tailscale's login** says nothing there, because its sender wrote it himself. A phone that paired over this door has none, and then none is compared
+  when it comes over Tailscale later. One that paired over Tailscale is refused there with another login, as before.
+- A browser's headers and Funnel's are refused on both.
+
+### Who gets through
+
+Before this, what a stranger sent was read by Tailscale's program first. Bun's HTTP parser hung for good on five bytes once (record 0014, 1.3.10). So monadd's
+HTTP server hears of nobody at this door who has not said something that only a phone of this computer knows:
+
+1. An address outside `10/8`, `172.16/12`, `192.168/16`, `169.254/16` and `127/8` is cut before a byte is read. IPv4 only: a home's IPv6 addresses are
+   public ones.
+2. TLS 1.3, or nothing.
+3. The first request's head has to be there within ten seconds of the connection, and has 16 KiB at most.
+4. `Monad-Device` in it names a device or a pairing that this computer knows. Everybody else gets the same bare 401. That is a knock and no proof: the
+   proof is checked behind it, as always. A phone that was removed still gets that far, so that it hears so in a signed answer.
+5. At most 64 connections wait that have not come so far. Above that the oldest goes of the address that has the most of them, so a flood pushes out only its own.
+
+Then the two are joined. A connection on which nothing moves ends after five minutes and a quarter, which is how long the app server waits for a phone that takes nothing of an answer.
+A stream has a sign of life every 15 seconds.
+
+### When it is open
+
+`"home": true` in `app.json` switches it on. It is open only while the app listener is (a phone is paired, or pairs), and shut with it. Switching it off cuts what came through it at once,
+and leaves the connections over Tailscale alone. A port that is taken is logged once and tried again every 30 seconds, and the rest goes on.
+
+An older monadd does not know `home` and refuses the whole file, so that phones reach nothing. Switch it off before you go back to one.
+
+### One key for two things
+
+The key that signs answers now makes a certificate and signs in TLS as well. No signature can serve as another: every text that monad signs is of
+printable letters and line feeds. What a TLS 1.3 server signs has a zero byte behind its first words (RFC 8446, 4.4.3), what a TLS 1.2 server signs, which Bun would do here too, has
+the byte 3 at its 65th place (RFC 8422, 5.4), and a certificate begins with the bytes 30 82. A key of its own would have to reach the phones that are paired already.
+
+## What gets worse
+
+- **A lost phone.** Until now taking the phone out of the tailnet, from any browser, shut it out of every computer at once. Where this door is open, that shuts only Tailscale's
+  way. What shuts the phone out on every way is `monad device revoke`, on each computer. A finder needs the unlocked phone, and to be in the same network. Marked as lost at Apple it is locked, and a locked phone signs
+  nothing.
+- **Others in the network see that something answers** on the port, also in a cafe where the computer is. They learn nothing of what is said. They can recognise the
+  computer in another network, because its key is always the same.
+- **A flood from the phone's own address**, or from many made-up ones, can take the phone's place among those that wait. A connection that stands is not touched, and Tailscale's way is another.
+
+## Measured
+
+On Bun 1.3.14, macOS:
+
+- `connection` comes before the handshake, with the TLS socket itself. A time limit for one who says nothing can start there; `handshakeTimeout` did nothing.
+- `minVersion: "TLSv1.3"` alone lets TLS 1.2 in, and `secureConnection` comes for plain rubbish too. What the connection speaks is right once the first bytes are there, so it is asked then. Bun's
+  own client always speaks 1.3 whatever it is told, so curl is the one that tries 1.2 in the test.
+- Joined by `pipe`, 32 MiB arrive whole both ways. A TLS connection joined to another TLS connection broke 6 of 6 such transfers in the study, which is why nothing behind the door is TLS.
+- **What Bun gets wrong.** Where the server behind the door closes a connection behind a large answer, the joined connection can lose the end of that answer (3 of 30 tries with 32 MiB), or never say
+  that it is over. While the connection stays, nothing was lost. monad's app server closes one only behind a short answer, and an answer that is not whole counts as none for the phone. A connection
+  whose end is not told goes with the limit for quiet ones, and five seconds after the door closed.
+
+## Considered
+
+- **Plain HTTP at home**, because the bodies are sealed: the addresses, the sessions' ids and the device's id would be open, and with them the knock.
+- **The routes behind a TLS server of Bun's own**, without the join: strangers' bytes would reach the HTTP parser.
+- **A certificate of the phone** instead of the knock. It is stronger, but the key is in the Secure Enclave, and a phone that pairs has none that is known. To be looked at again if this
+  door ever has to stand in the internet.
+- **Tailscale's own address without `tailscale serve`:** `100.64/10` is also what mobile and cable providers use inside.
+- **Binding the addresses of the house one by one:** they change with the network, and the door would have to follow.
+
+## Tests
+
+- `apps/daemon/test/direct-door.test.ts`: the listener by itself, with a server behind it that counts. The certificate, the addresses as a table, strangers of seven kinds and none of them behind the door, TLS 1.2, silence, long heads, a
+  flood, a database that cannot answer, 32 MiB both ways, a slow reader, each end, quiet connections, and a door that closes.
+- `apps/daemon/test/app-home.test.ts`: both ways into one app door with the test phone. A request, a yes, the streams and the failures counted once over both; the filters; every route and none of the master's; when the door is open and where it
+  listens; and what a revocation and switching off cut.
+- No test listens on port 7333 or on an address of a network. No iPhone has used the door, and whether a firewall lets a monadd that starts by itself listen was not tried, on no system.

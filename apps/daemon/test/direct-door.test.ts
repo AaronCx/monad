@@ -1,0 +1,317 @@
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { createHash, generateKeyPairSync, randomBytes, X509Certificate } from "node:crypto";
+import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
+import { publicKeyOf, toBase64Url } from "@aaroncx/protocol";
+import { ownCertificate } from "../src/app/certificate.ts";
+import { createDirectDoor, type DirectDoorOptions, HEAD_MAX_BYTES, isHomeAddress, WAITING_MOST } from "../src/app/direct.ts";
+import { LAST_READ_MS } from "../src/app/http.ts";
+import { type TlsClient, tlsClient } from "./fixtures/tls-client.ts";
+import { waitFor } from "./helpers.ts";
+
+/**
+ * The door for the home network by itself (decision record 0023), in front of a server that only counts and says what the
+ * test wants: who gets through it, what a stranger hears, how long he may stay, and that every byte of the others arrives.
+ * It listens on 127.0.0.1 here. With monad's own app server behind it: app-home.test.ts.
+ */
+
+setDefaultTimeout(60_000);
+
+const KNOWN = crypto.randomUUID();
+const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+
+let cleanups: Array<() => Promise<unknown> | unknown> = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    await cleanup();
+  }
+  cleanups = [];
+});
+
+/** A door, and behind it a server that hands each connection to `serve`. */
+async function openDoor(serve: (socket: Socket) => void, options: Partial<DirectDoorOptions> = {}) {
+  const behind: Socket[] = [];
+  const app: Server = createServer((socket) => {
+    behind.push(socket);
+    socket.on("error", () => {});
+    serve(socket);
+  });
+  await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => new Promise((resolve) => app.close(resolve)));
+  const door = createDirectDoor({ signPrivateKey: privateKey, appPort: (app.address() as AddressInfo).port, knows: (id) => id === KNOWN, ...options });
+  const port = await door.listen(0, "127.0.0.1");
+  cleanups.push(() => door.close());
+  return { door, port, behind };
+}
+
+function client(port: number, first?: string | Uint8Array): TlsClient {
+  const made = tlsClient(port, first);
+  cleanups.push(() => made.socket.destroy());
+  return made;
+}
+
+const knock = (id: string, more = "") => `GET / HTTP/1.1\r\nHost: 192.168.50.20:7333\r\nMonad-Device: ${id}\r\n${more}\r\n`;
+const STRANGER = "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+
+describe("the certificate", () => {
+  test("has the sign key that the pairing's code shows, and is signed with it", () => {
+    const certificate = new X509Certificate(ownCertificate(privateKey));
+    const spki = certificate.publicKey.export({ format: "der", type: "spki" });
+    expect(toBase64Url(spki.subarray(-65))).toBe(publicKeyOf(privateKey));
+    expect(certificate.verify(certificate.publicKey)).toBe(true);
+    // It names nobody, and a clock that is wrong does not end it.
+    expect({ subject: certificate.subject, issuer: certificate.issuer, to: certificate.validTo }).toEqual({
+      subject: "CN=monad",
+      issuer: "CN=monad",
+      to: "Dec 31 23:59:59 9999 GMT",
+    });
+  });
+});
+
+describe("who may knock", () => {
+  test("only an address of a network at home or at work, or of this computer", () => {
+    for (const address of ["10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.0.1", "192.168.0.1", "169.254.1.1", "127.0.0.1"]) {
+      expect({ address, home: isHomeAddress(address) }).toEqual({ address, home: true });
+    }
+    for (const address of ["9.255.255.255", "11.0.0.1", "172.15.0.1", "172.32.0.1", "192.167.0.1", "192.169.0.1", "169.253.0.1", "100.64.0.1", "8.8.8.8", "0.0.0.0", "::1", "fe80::1", "", undefined]) {
+      expect({ address, home: isHomeAddress(address) }).toEqual({ address, home: false });
+    }
+  });
+
+  test("anybody else is cut before the handshake", async () => {
+    let from = "100.64.0.1";
+    const { port, behind } = await openDoor((socket) => socket.end("yes"), { addressOf: () => from });
+    const stranger = client(port, knock(KNOWN));
+    await waitFor(() => stranger.over, "the end");
+    expect({ secure: stranger.secure, size: stranger.size, behind: behind.length }).toEqual({ secure: false, size: 0, behind: 0 });
+    from = "192.168.50.30";
+    const phone = client(port, knock(KNOWN));
+    await waitFor(() => phone.over, "the answer");
+    expect(phone.text).toBe("yes");
+  });
+});
+
+describe("a stranger", () => {
+  test("gets one bare 401 whatever he asks, and the server behind the door never hears of him", async () => {
+    const { port, behind } = await openDoor((socket) => socket.end("yes"));
+    const asks = [
+      "GET / HTTP/1.1\r\n\r\n",
+      knock(crypto.randomUUID()),
+      knock(KNOWN.toUpperCase()),
+      knock(`${KNOWN}0`),
+      `GET /${KNOWN} HTTP/1.1\r\nX-Monad-Device: ${KNOWN}\r\n\r\n`,
+      // The id comes behind the head, where it is the body's.
+      `POST / HTTP/1.1\r\nContent-Length: 60\r\n\r\nMonad-Device: ${KNOWN}\r\n\r\n`,
+      // What a browser asks before it sends a header of its own.
+      "OPTIONS /app/v1/machine HTTP/1.1\r\nOrigin: https://evil.example\r\nAccess-Control-Request-Headers: monad-device\r\n\r\n",
+    ];
+    for (const ask of asks) {
+      const stranger = client(port, ask);
+      await waitFor(() => stranger.over, "the end");
+      expect({ ask, text: stranger.text }).toEqual({ ask, text: STRANGER });
+    }
+    expect(behind).toHaveLength(0);
+    // The door stands, and lets the phone in.
+    const phone = client(port, knock(KNOWN));
+    await waitFor(() => phone.over, "the answer");
+    expect({ text: phone.text, behind: behind.length }).toEqual({ text: "yes", behind: 1 });
+  });
+
+  test("who does not speak TLS gets nothing", async () => {
+    const { port, behind } = await openDoor((socket) => socket.end("yes"));
+    const plain = connect(port, "127.0.0.1");
+    let got = "";
+    plain.on("data", (bytes) => {
+      got += bytes.toString("latin1");
+    });
+    plain.on("error", () => {});
+    const over = new Promise<void>((resolve) => plain.once("close", () => resolve()));
+    plain.write(knock(KNOWN));
+    await over;
+    expect(got).not.toContain("HTTP");
+    expect(behind).toHaveLength(0);
+  });
+
+  test("who speaks an older TLS than 1.3 gets nothing, not even with an id that is known", async () => {
+    // Bun's own client does not do as it is told and speaks 1.3 all the same, so it would prove nothing here.
+    const { port, behind } = await openDoor((socket) => socket.end("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n"));
+    const args = ["-q", "-s", "-k", "--noproxy", "*", "--tls-max", "1.2", "-H", `Monad-Device: ${KNOWN}`, "-w", "%{http_code} %{time_appconnect}"];
+    const curl = Bun.spawn(["curl", ...args, `https://127.0.0.1:${port}/`], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const [status, handshake] = (await new Response(curl.stdout).text()).split(" ");
+    await curl.exited;
+    expect({ status, handshake: Number(handshake) > 0, behind: behind.length }).toEqual({ status: "000", handshake: true, behind: 0 });
+  });
+
+  test("who says nothing, or never ends his head, is cut when the time is over", async () => {
+    const { port, behind } = await openDoor((socket) => socket.end("yes"), { headTimeoutMs: 500 });
+    // One that never begins with TLS, and one that says nothing behind the handshake.
+    const silent = connect(port, "127.0.0.1");
+    silent.on("error", () => {});
+    const over = new Promise<void>((resolve) => silent.once("close", () => resolve()));
+    const quiet = client(port);
+    const half = client(port, knock(KNOWN).slice(0, -2));
+    const more = setInterval(() => half.socket.write("X-More: 1\r\n"), 50);
+    cleanups.push(() => clearInterval(more));
+    await Promise.all([over, waitFor(() => quiet.over && half.over, "the ends", 10_000)]);
+    clearInterval(more);
+    expect({ quiet: quiet.size, half: half.size, behind: behind.length }).toEqual({ quiet: 0, half: 0, behind: 0 });
+  });
+
+  test("a head that is too long is cut without an answer, and one that is just not is read", async () => {
+    const { port, behind } = await openDoor((socket) => socket.end("yes"));
+    const line = (length: number) => `X-Long: ${"x".repeat(length)}\r\n`;
+    const room = HEAD_MAX_BYTES - knock(KNOWN).length - line(0).length + 4;
+    for (const [ask, text] of [
+      [knock(KNOWN, line(room)), "yes"],
+      [knock(KNOWN, line(room + 1)), ""],
+      [knock(KNOWN).slice(0, -2) + "x".repeat(HEAD_MAX_BYTES), ""],
+    ] as const) {
+      const one = client(port, ask);
+      await waitFor(() => one.over, "the end");
+      expect({ length: ask.length, text: one.text }).toEqual({ length: ask.length, text });
+    }
+    expect(behind).toHaveLength(1);
+  });
+
+  test("a flood from one address pushes out only its own, and a phone that waits beside it is served", async () => {
+    let from = "192.168.50.66";
+    const { port } = await openDoor((socket) => socket.end("yes"), { addressOf: () => from });
+    const flood = async (count: number): Promise<TlsClient[]> => {
+      const made = Array.from({ length: count }, () => client(port));
+      await waitFor(() => made.every(({ secure, over }) => secure || over), "the flood");
+      return made;
+    };
+    const first = await flood(WAITING_MOST - 1);
+    expect(first.some(({ over }) => over)).toBe(false);
+    from = "192.168.50.20";
+    const phone = client(port);
+    await waitFor(() => phone.secure, "the phone");
+    from = "192.168.50.66";
+    const rest = await flood(100);
+    await waitFor(() => first.every(({ over }) => over), "the oldest of the flood to go");
+    // As many wait as may, and the phone is the oldest of them.
+    expect(rest.filter(({ over }) => !over)).toHaveLength(WAITING_MOST - 1);
+    expect(phone.over).toBe(false);
+    phone.socket.write(knock(KNOWN));
+    await waitFor(() => phone.over, "the answer");
+    expect(phone.text).toBe("yes");
+  });
+
+  test("when nobody can say whether an id is known, the one who asked is cut and the door goes on", async () => {
+    let broken = true;
+    const { port, behind } = await openDoor((socket) => socket.end("yes"), {
+      knows: () => {
+        if (broken) {
+          throw new Error("database is locked");
+        }
+        return true;
+      },
+    });
+    const one = client(port, knock(KNOWN));
+    await waitFor(() => one.over, "the end");
+    expect({ size: one.size, behind: behind.length }).toEqual({ size: 0, behind: 0 });
+    broken = false;
+    const next = client(port, knock(KNOWN));
+    await waitFor(() => next.over, "the answer");
+    expect(next.text).toBe("yes");
+  });
+});
+
+describe("behind the knock", () => {
+  test("32 MiB arrive whole both ways, those that came with the head too", async () => {
+    // Bun loses bytes between two TLS connections, and only so many show it.
+    const bytes = randomBytes(32 * 1024 * 1024);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const head = Buffer.from(knock(KNOWN));
+    const up = createHash("sha256");
+    let came = 0;
+    const { port } = await openDoor((socket) => {
+      socket.on("data", (part: Buffer) => {
+        const body = part.subarray(Math.max(0, head.length - came));
+        came += part.length;
+        up.update(body);
+        if (came === head.length + bytes.length) {
+          socket.write(bytes);
+        }
+      });
+    });
+    const phone = client(port);
+    const down = createHash("sha256");
+    phone.socket.on("data", (part: Buffer) => down.update(part));
+    phone.socket.write(Buffer.concat([head, bytes]));
+    await waitFor(() => phone.size >= bytes.length, "both ways", 50_000);
+    expect({ came, up: up.digest("hex"), size: phone.size, down: down.digest("hex") }).toEqual({ came: head.length + bytes.length, up: sha, size: bytes.length, down: sha });
+  });
+
+  test("a phone that stops reading for a while gets the whole of each answer on its connection", async () => {
+    const size = 8 * 1024 * 1024;
+    const { port, behind } = await openDoor((socket) => socket.on("data", () => socket.write(Buffer.alloc(size, "x"))));
+    const phone = client(port);
+    await waitFor(() => phone.secure, "the handshake");
+    for (let answer = 1; answer <= 10; answer += 1) {
+      phone.socket.pause();
+      phone.socket.write(knock(KNOWN));
+      await Bun.sleep(100);
+      expect(phone.size).toBeLessThan(answer * size);
+      phone.socket.resume();
+      await waitFor(() => phone.size >= answer * size, "the answer", 10_000);
+    }
+    expect({ size: phone.size, over: phone.over, behind: behind.length }).toEqual({ size: 10 * size, over: false, behind: 1 });
+  });
+
+  test("when one side goes, the other hears it", async () => {
+    const closed: Socket[] = [];
+    const { port, behind } = await openDoor((socket) => socket.on("close", () => closed.push(socket)));
+    const [leaves, stays] = [client(port, knock(KNOWN)), client(port, knock(KNOWN))];
+    await waitFor(() => behind.length === 2, "both connections");
+    leaves.socket.destroy();
+    await waitFor(() => closed.length === 1, "the server to hear of it");
+    expect(stays.over).toBe(false);
+    for (const socket of behind) {
+      socket.destroy();
+    }
+    await waitFor(() => stays.over, "the phone to hear of it", 5_000);
+  });
+
+  test("a connection on which nothing moves ends, and one that has a sign of life stays", async () => {
+    let count = 0;
+    let closed = 0;
+    const { port, behind } = await openDoor(
+      (socket) => {
+        count += 1;
+        const signs = count === 1 ? setInterval(() => socket.write(":\n"), 100) : undefined;
+        socket.on("close", () => {
+          clearInterval(signs);
+          closed += 1;
+        });
+      },
+      { quietMs: 2_000 },
+    );
+    const lives = client(port, knock(KNOWN));
+    await waitFor(() => behind.length === 1, "the first connection");
+    const quiet = client(port, knock(KNOWN));
+    await waitFor(() => quiet.over && closed === 1, "the quiet one to end", 10_000);
+    await Bun.sleep(2_000);
+    expect(lives.over).toBe(false);
+  });
+
+  test("a door that closes lets nobody in any more, and what the app server says last still arrives", async () => {
+    const { door, port, behind } = await openDoor(() => {});
+    const phone = client(port, knock(KNOWN));
+    await waitFor(() => behind.length === 1, "the first phone");
+    const other = client(port, knock(KNOWN));
+    const waits = client(port);
+    await waitFor(() => behind.length === 2 && waits.secure, "all three");
+    door.close();
+    const since = performance.now();
+    behind[0]?.end("the last words");
+    await waitFor(() => waits.over && phone.over, "the ends", 3_000);
+    expect(phone.text).toBe("the last words");
+    const late = client(port, knock(KNOWN));
+    await waitFor(() => late.over, "the refusal");
+    expect({ late: late.secure, other: other.over }).toEqual({ late: false, other: false });
+    // Nobody ended this one, so the door does.
+    await waitFor(() => other.over, "the last one", LAST_READ_MS + 5_000);
+    expect(performance.now() - since).toBeGreaterThan(LAST_READ_MS - 100);
+  });
+});

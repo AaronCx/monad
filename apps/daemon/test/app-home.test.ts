@@ -1,0 +1,413 @@
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { Server as HttpServer } from "node:http";
+import { type AddressInfo, connect, createServer, Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { appKeysPath, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import { HOME_DOOR_PORT, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionSummarySchema } from "@aaroncx/protocol";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
+import { LAST_READ_MS } from "../src/app/http.ts";
+import { APP_ROUTES } from "../src/app/routes.ts";
+import { type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/proof-phone.ts";
+import { tlsClient } from "./fixtures/tls-client.ts";
+import { waitFor } from "./helpers.ts";
+
+/**
+ * The door for the home network with monad's own app server behind it (decision record 0023), beside the listener that
+ * `tailscale serve` publishes: one book for both, what each takes of a request's headers, when the door is open, and what
+ * ends a phone's connections there. It listens on 127.0.0.1 in every test. Who gets through it at all is in
+ * direct-door.test.ts.
+ */
+
+setDefaultTimeout(60_000);
+
+const HOST = "machine.example.ts.net:7443";
+const LOGIN = "phone-owner@example.com";
+
+let cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    await cleanup();
+  }
+  cleanups = [];
+});
+
+function tempHome(home = true): string {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-home-")));
+  cleanups.push(() => removeDir(dir));
+  setHome(dir, home);
+  return dir;
+}
+
+const machineIds = new Map<string, string>();
+/** What stands in app.json, as the command writes it. */
+function setHome(dir: string, home: boolean): void {
+  const machineId = machineIds.get(dir) ?? crypto.randomUUID();
+  machineIds.set(dir, machineId);
+  writeAppConfig({ machineId, address: `https://${HOST}`, ...(home ? { home } : {}) }, join(dir, "app.json"));
+}
+
+function openDoor(dir: string, options: Partial<AppDoorOptions> = {}) {
+  const env = { ...process.env, MONAD_HOME: dir };
+  const store = new SessionStore({ dbPath: join(dir, "monad.db") });
+  const manager = new SessionManager({
+    store,
+    env,
+    idleEndMs: 0,
+    createBackend: () => ({
+      prompt: async (_, beforeSend) => {
+        beforeSend();
+        return { stopReason: "end_turn" };
+      },
+      cancel: async () => {},
+      close: async () => {},
+    }),
+  });
+  const lines: string[] = [];
+  const door = new AppDoor({
+    manager,
+    store,
+    env,
+    dbPath: join(dir, "monad.db"),
+    configPath: join(dir, "app.json"),
+    port: 0,
+    homeHost: "127.0.0.1",
+    homePort: 0,
+    testMode: false,
+    version: "0.0.0-test",
+    keepaliveMs: 60_000,
+    machineFeedIntervalMs: 20,
+    log: (line) => lines.push(line),
+    ...options,
+  });
+  cleanups.push(async () => {
+    await door.close();
+    await manager.shutdown();
+    store.close();
+  });
+  return { dir, door, store, manager, lines };
+}
+
+async function openPairing(door: AppDoor): Promise<{ id: string; link: ProofPairingLink; port: number }> {
+  const answer = await door.openPairing();
+  expect(answer.status).toBe(201);
+  const { id, link, appPort } = answer.body as OpenPairingResponse;
+  return { id, link: parseProofPairingLink(link) as ProofPairingLink, port: appPort };
+}
+
+/** Pairs a phone the whole way, over the listener behind Tailscale unless `at` names another place. */
+async function pairedPhone(door: AppDoor, name = "Pocket", at = (phone: TestPhone) => phone): Promise<TestPhone> {
+  const { id, link, port } = await openPairing(door);
+  const phone = at(new TestPhone({ baseUrl: `http://127.0.0.1:${port}`, name, keyKind: "secure-enclave", login: LOGIN, host: HOST }));
+  expect((await phone.pair(link)).status).toBe(200);
+  expect((await phone.collect()).json).toEqual({ status: "waiting" });
+  expect(door.pairings.confirm(id, phone.digits()).ok).toBe(true);
+  expect((await phone.collect()).json).toEqual({ status: "paired", deviceId: phone.deviceId });
+  return phone;
+}
+
+/** A door with the way home on, and one phone at both listeners. */
+async function paired(options: Partial<AppDoorOptions> = {}) {
+  const s = openDoor(tempHome(), options);
+  const away = await pairedPhone(s.door);
+  const home = away.atHome(s.door.homePort as number);
+  return { ...s, away, home };
+}
+
+const said = ({ status, json, signed }: PhoneResponse) => ({ status, code: json?.error?.code, signed });
+const refused = (status: number, code: string, signed = true) => ({ status, code, signed });
+
+const accepts = (port: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    const socket = connect(port, "127.0.0.1", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.on("error", () => resolve(false));
+  });
+
+describe("one book for every way", () => {
+  test("a request that ran on one way is refused as repeated on the other, and on its own again", async () => {
+    const { away, home } = await paired();
+    for (const [first, second] of [[home, away], [away, home]] as const) {
+      // Each says the headers of its own way; what the proof covers is the same.
+      const request = first.prepare("POST", "/app/v1/search", { body: { q: "zebra" } });
+      const there = { ...request, bytes: Buffer.from(swapped(request.bytes.toString("latin1"), first, second), "latin1") };
+      expect((await first.deliver(request)).status).toBe(200);
+      expect(said(await second.deliver(there))).toEqual(refused(409, "request_repeated"));
+      expect(said(await first.deliver(request))).toEqual(refused(409, "request_repeated"));
+    }
+  });
+
+  test("one approval starts one session, whichever way its number and the yes took", async () => {
+    const s = await paired();
+    const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-home-project-")));
+    cleanups.push(() => removeDir(folder));
+    mkdirSync(join(folder, ".git"));
+    const { id: projectId } = s.door.projects.add(folder);
+    const start = (id: string) => ({ backend: "claude-acp", mode: "interactive", ownCopy: false, projectId, prompt: { id, text: "Look" } });
+    const [one, two] = [start("p-1"), start("p-2")];
+    // Changing the way costs no second look at the owner's face.
+    const nonce = await s.away.challenge();
+    const started = await s.home.send("POST", "/app/v1/sessions", { body: one, nonce });
+    expect(SessionSummarySchema.parse(started.json).state).toBeDefined();
+    for (const phone of [s.away, s.home]) {
+      expect(said(await phone.send("POST", "/app/v1/sessions", { body: two, nonce }))).toEqual(refused(401, "nonce_refused"));
+    }
+    expect(s.store.listSessions({ archived: false, limit: 10 })).toHaveLength(1);
+  });
+
+  test("the streams of a phone are counted together, and failures too", async () => {
+    const { door, away, home } = await paired();
+    const streams = [await home.openStream(), await away.openStream()];
+    const third = await home.openStream();
+    await streams[0]?.ended; // Two of this kind for a phone: the oldest went for the third.
+    expect(door.streams.count(home.deviceId)).toBe(2);
+    third.close();
+    streams[1]?.close();
+    const wrong: SendOptions = { headers: { "monad-number": "A".repeat(22) }, unsigned: true };
+    for (let index = 0; index < 10; index += 1) {
+      expect((await home.machine(wrong)).status).toBe(401);
+    }
+    expect((await away.machine(wrong)).status).toBe(429);
+    expect((await home.machine()).status).toBe(200);
+  });
+});
+
+/** A request's head as the other way has it: its Host, and Tailscale's login or none. */
+function swapped(text: string, from: TestPhone, to: TestPhone): string {
+  const host = text.replace(`host: ${from.host}\r\n`, `host: ${to.host}\r\n`);
+  const login = `tailscale-user-login: ${LOGIN}\r\n`;
+  return to.login === null ? host.replace(login, "") : host.replace("\r\n", `\r\n${login}`);
+}
+
+describe("what the way home takes of a request", () => {
+  test("Tailscale's login says nothing there, and counts as before on Tailscale's way", async () => {
+    const { away, home } = await paired();
+    const other: SendOptions = { headers: { "tailscale-user-login": "somebody-else@example.com" } };
+    expect((await home.machine(other)).status).toBe(200);
+    expect((await home.machine({ headers: { "tailscale-user-login": [LOGIN, LOGIN] } })).status).toBe(200);
+    expect(said(await away.machine(other))).toEqual(refused(403, "login_refused"));
+  });
+
+  test("an address, a name in .local and one word are its Host, and never a name that others can lead here", async () => {
+    const { home, door } = await paired();
+    const port = door.homePort as number;
+    for (const host of [`192.168.50.20:${port}`, "192.168.50.20", `My-Mac.local:${port}`, `m-0123456789abcdef:${port}`]) {
+      expect({ host, status: (await home.machine({ headers: { host } })).status }).toEqual({ host, status: 200 });
+    }
+    for (const host of [HOST, "evil.example:7333", "192.168.50.20.evil.example:7333", "my-mac.local.evil.example", "a.b.local", "192.168.50.20:7333:1", ""]) {
+      expect({ host, ...said(await home.machine({ headers: { host }, unsigned: true })) }).toEqual({ host, ...refused(421, "host_refused", false) });
+    }
+  });
+
+  test("a browser and Funnel are refused as everywhere, and another address in the proof", async () => {
+    const { home } = await paired();
+    for (const [name, value, code] of [
+      ["origin", "https://evil.example", "browser_refused"],
+      ["sec-fetch-site", "cross-site", "browser_refused"],
+      ["tailscale-funnel-request", "?1", "funnel_refused"],
+    ] as const) {
+      expect({ name, ...said(await home.machine({ headers: { [name]: value }, unsigned: true })) }).toEqual({ name, ...refused(403, code, false) });
+    }
+    const elsewhere: SendOptions = { fields: { address: "https://other.example.ts.net:7443" }, unsigned: true };
+    expect(said(await home.machine(elsewhere))).toEqual(refused(401, "unauthorized", false));
+  });
+
+  test("the routes are the same: each answers signed, and none of the master's is there", async () => {
+    const { home } = await paired();
+    const values: Record<string, string> = { id: Bun.randomUUIDv7(), promptId: "p-1", key: "nobody" };
+    for (const { method, path } of APP_ROUTES) {
+      if (path === "/app/v1/device" || path === "/app/v1/stream") {
+        continue; // The one ends the pairing, the other has a test of its own.
+      }
+      const target = path.replace(/:(\w+)/g, (_, name: string) => values[name] as string);
+      expect({ target, signed: (await home.send(method, target, method === "GET" ? {} : { body: {} })).signed }).toEqual({ target, signed: true });
+    }
+    for (const [method, target] of [["POST", "/v1/app/pairing"], ["GET", "/v1/app/devices"], ["PUT", "/v1/app/ways"], ["GET", "/v1/status"], ["POST", "/v1/shutdown"], ["POST", "/acp"]] as const) {
+      expect({ target, ...said(await home.send(method, target, method === "GET" ? {} : { body: {} })) }).toEqual({ target, ...refused(404, "not_found") });
+    }
+  });
+
+  test("a phone that paired there may come over Tailscale later, and hears of its removal there", async () => {
+    const s = openDoor(tempHome());
+    const home = await pairedPhone(s.door, "At home", (phone) => phone.atHome(s.door.homePort as number));
+    const keeps = await pairedPhone(s.door, "Keeps the door open");
+    expect(s.door.devices.get(home.deviceId as string)?.login).toBeUndefined();
+    const away = Object.assign(home.at(`http://127.0.0.1:${s.door.port}`), { host: HOST, login: LOGIN });
+    expect((await away.machine()).status).toBe(200);
+    s.door.revoke(home.deviceId as string, "computer");
+    // It still gets through the door, or it would take the bare 401 for a stranger's.
+    for (const phone of [home, away]) {
+      expect(said(await phone.machine())).toEqual(refused(401, "device_revoked"));
+    }
+    expect((await keeps.machine()).status).toBe(200);
+  });
+
+  test("the key there is the one in the code, and a stranger counts as nobody's failure", async () => {
+    const { door, home, away } = await paired();
+    const other = home.at(home.baseUrl.href);
+    other.link = { ...(home.link as ProofPairingLink), signKey: (home.link as ProofPairingLink).agreeKey };
+    expect(await other.machine().catch((error: Error) => error.message)).toBe("no answer: the certificate has another key");
+    for (let index = 0; index < 12; index += 1) {
+      const stranger = tlsClient(door.homePort as number, `GET /app/v1/machine HTTP/1.1\r\nMonad-Device: ${crypto.randomUUID()}\r\n\r\n`);
+      cleanups.push(() => {
+        stranger.socket.destroy();
+      });
+      await waitFor(() => stranger.over, "the end");
+      expect(stranger.text).toStartWith("HTTP/1.1 401 ");
+    }
+    expect(door.limiter.retryAfterSeconds()).toBeUndefined();
+    expect((await away.machine()).status).toBe(200);
+  });
+});
+
+describe("when the door is open", () => {
+  test("not unless the person switched it on", async () => {
+    const s = openDoor(tempHome(false));
+    const phone = await pairedPhone(s.door);
+    expect((await phone.machine()).status).toBe(200);
+    expect(s.door.homePort).toBeUndefined();
+    expect(s.lines.join("\n")).not.toContain("home network");
+  });
+
+  test("switched on it takes every address of the computer on its own port, and everything else stays on loopback", async () => {
+    const asked: unknown[][] = [];
+    // The app servers' listen is one of node:http's own in Bun.
+    for (const { prototype } of [Server, HttpServer]) {
+      const listen = prototype.listen as (...args: unknown[]) => Server;
+      const spy = spyOn(prototype, "listen").mockImplementation(function (this: Server, ...args: unknown[]) {
+        asked.push(args.slice(0, 2));
+        // Nothing of a test listens for the network.
+        return listen.call(this, 0, "127.0.0.1", args[2]);
+      } as typeof prototype.listen);
+      cleanups.push(() => spy.mockRestore());
+    }
+    const s = openDoor(tempHome(), { homeHost: undefined, homePort: undefined });
+    await pairedPhone(s.door);
+    expect(asked).toEqual([
+      [0, "127.0.0.1"],
+      [0, "127.0.0.1"],
+      [HOME_DOOR_PORT, "0.0.0.0"],
+    ]);
+  });
+
+  test("only while a phone is paired or pairs", async () => {
+    const s = openDoor(tempHome());
+    await s.door.start();
+    expect(s.door.homePort).toBeUndefined();
+    const { id } = await openPairing(s.door);
+    expect(await accepts(s.door.homePort as number)).toBe(true);
+    s.door.pairings.cancel(id);
+    const phone = await pairedPhone(s.door);
+    const port = s.door.homePort as number;
+    const stream = await phone.atHome(port).openStream();
+    s.door.revoke(phone.deviceId as string, "computer");
+    await stream.ended;
+    s.door.pairings.close(); // What keeps the door open for a minute behind a pairing that ended.
+    await s.door.refresh();
+    await waitFor(() => s.door.port === undefined, "the end of both");
+    expect({ home: s.door.homePort, accepts: await accepts(port) }).toEqual({ home: undefined, accepts: false });
+  });
+
+  test("the last phone hears that it removed itself, behind which the door closes", async () => {
+    const s = openDoor(tempHome());
+    for (let round = 0; round < 20; round += 1) {
+      const phone = await pairedPhone(s.door);
+      s.door.pairings.close(); // What keeps the door open for a minute behind a pairing.
+      const port = s.door.homePort as number;
+      expect((await phone.atHome(port).send("DELETE", "/app/v1/device")).json).toEqual({ removed: true });
+      await waitFor(async () => s.door.homePort === undefined && !(await accepts(port)), "the door to close");
+    }
+  });
+
+  test("a phone finds it again when monadd was started again", async () => {
+    const s = await paired();
+    await s.door.close();
+    const next = openDoor(s.dir);
+    await next.door.start();
+    const phone = s.home.atHome(next.door.homePort as number);
+    expect(said(await phone.machine({ repeat: false }))).toEqual(refused(409, "door_changed"));
+    expect((await phone.machine()).status).toBe(200);
+  });
+
+  test("with other keys of the computer it has another certificate, as the next code says", async () => {
+    const s = await paired();
+    rmSync(appKeysPath({ MONAD_HOME: s.dir }));
+    const next = await pairedPhone(s.door, "Next");
+    const home = next.atHome(s.door.homePort as number);
+    expect((await home.machine()).status).toBe(200);
+    expect(await s.home.atHome(s.door.homePort as number).machine().catch((error: Error) => error.message)).toBe("no answer: the certificate has another key");
+  });
+
+  test("a port that is taken is said once, the rest goes on, and the door opens when the port is free", async () => {
+    const holder = createServer();
+    await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));
+    const { port } = holder.address() as AddressInfo;
+    const s = openDoor(tempHome(), { homePort: port, retryMs: 50 });
+    const phone = await pairedPhone(s.door);
+    expect((await phone.machine()).status).toBe(200);
+    await Bun.sleep(300);
+    expect(s.door.homePort).toBeUndefined();
+    expect(s.lines.filter((line) => line.includes("home network"))).toEqual([
+      `monadd: the door for the home network cannot open: port ${port} is in use by another program; monadd goes on without it`,
+    ]);
+    await new Promise<void>((resolve) => holder.close(() => resolve()));
+    await waitFor(() => s.door.homePort === port, "the door");
+    expect((await phone.atHome(port).machine()).status).toBe(200);
+  });
+
+  test("switched off it cuts what came through it at once, and leaves a stream over Tailscale alone", async () => {
+    const s = await paired();
+    const port = s.door.homePort as number;
+    const [there, here] = [await s.away.openStream(), await s.home.openStream()];
+    const held = s.home.prepare("POST", "/app/v1/search", { body: { q: "zebra" } });
+    const never = Promise.withResolvers<void>();
+    cleanups.push(() => never.resolve());
+    const answer = s.home.deliver(held, { hold: { at: held.headBytes, until: never.promise } }).catch((error: Error) => error.message);
+    await waitFor(() => s.door.connections.count(s.home.deviceId) === 3, "the streams and the request");
+    setHome(s.dir, false);
+    const since = performance.now();
+    await s.door.refresh();
+    await here.ended;
+    expect(await answer).toContain("no answer");
+    expect(performance.now() - since).toBeLessThan(LAST_READ_MS);
+    expect({ home: s.door.homePort, accepts: await accepts(port) }).toEqual({ home: undefined, accepts: false });
+    await waitFor(() => s.door.connections.count(s.home.deviceId) === 1 && s.door.streams.count(s.home.deviceId) === 1, "monadd to forget them");
+    // The other stream hears of what happens after that.
+    const before = there.events.length;
+    await s.manager.create({ cwd: s.dir });
+    await waitFor(() => there.events.length > before, "news on the stream over Tailscale");
+    expect((await s.away.machine()).status).toBe(200);
+  });
+});
+
+describe("a revocation", () => {
+  test("ends the phone's connections on every way, and nobody else's", async () => {
+    const s = await paired();
+    const other = (await pairedPhone(s.door, "Other")).atHome(s.door.homePort as number);
+    const kept = await other.openStream();
+    const streams = [await s.home.openStream(), await s.away.openStream()];
+    // An answer that is out already, on a connection that says nothing more. Its phone reads on, or does not.
+    const get = () => s.home.prepare("GET", "/app/v1/machine").bytes;
+    const [reads, stopped] = [tlsClient(s.door.homePort as number, get()), tlsClient(s.door.homePort as number, get())];
+    cleanups.push(() => {
+      reads.socket.destroy();
+      stopped.socket.destroy();
+    });
+    await waitFor(() => reads.size > 0 && stopped.size > 0, "both answers");
+    stopped.socket.pause();
+    s.door.revoke(s.home.deviceId as string, "computer");
+    await Promise.all(streams.map(({ ended }) => ended));
+    await waitFor(() => reads.over, "the connection to be cut", LAST_READ_MS + 10_000);
+    stopped.socket.resume();
+    await waitFor(() => stopped.over, "the other one", LAST_READ_MS + 10_000);
+    const before = kept.events.length;
+    await s.manager.create({ cwd: s.dir });
+    await waitFor(() => kept.events.length > before, "news on the other phone's stream");
+    expect((await other.machine()).status).toBe(200);
+  });
+});

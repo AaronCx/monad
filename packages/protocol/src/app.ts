@@ -19,6 +19,8 @@ export const SIGNATURE_HEADER = "monad-signature";
 export const TAILSCALE_LOGIN_HEADER = "tailscale-user-login";
 export const TAILSCALE_FUNNEL_HEADER = "tailscale-funnel-request";
 export const APP_DEFAULT_PORT = 7332;
+/** Where the door for the home network listens (decision record 0023). */
+export const HOME_DOOR_PORT = 7333;
 /** The ports Tailscale Funnel can publish. The public address never uses one, so Funnel cannot carry it. */
 export const FUNNEL_PORTS = [443, 8443, 10000] as const;
 /** Phone-facing routes of this version: what GET /app/v1/machine says it can do. */
@@ -374,12 +376,14 @@ export const AppAddressSchema = z.string().refine(
   { error: "expected https://<host>:<port>, with a port other than 443, 8443 and 10000" },
 );
 
-/** $MONAD_HOME/app.json: written by monadd (machine id) and `monad device expose` (address), 0600. */
+/** $MONAD_HOME/app.json: written by monadd (machine id, home) and `monad device expose` (address), 0600. */
 export const AppConfigSchema = z.strictObject({
   machineId: MachineIdSchema,
   address: AppAddressSchema.optional(),
   /** Shown to the phone in place of the host name. */
   name: MachineNameSchema.optional(),
+  /** The door for the home network may open (decision record 0023). Absent is no, and is what an older monadd can read. */
+  home: z.boolean().optional(),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;
 

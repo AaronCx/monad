@@ -447,6 +447,11 @@ message, the queue, the model and effort, another provider, who says yes, cancel
 the answer to one, and since milestone 5 the tokens that the sessions used); nothing of the master listener exists on it, and everything else is 404 for a paired phone and 401 for everybody else. A request to switch protocols
 (Upgrade) or for a tunnel (CONNECT) is cut on both listeners.
 
+Where the person switched it on (`home` in `app.json`, off by default), a phone in the same network gets to these routes without Tailscale (decision record 0023):
+`direct.ts` listens with TLS 1.3 on port 7333 of every IPv4 address, with a certificate that `certificate.ts` makes with the key that signs the answers, and passes the
+connection of whoever names a known device on to a second app server on loopback. It takes only addresses of private networks, and what it does not know never reaches the
+HTTP server. `AppDoor` gives both app servers one memory of the requests that ran, opens this door with the app listener, and shuts it with it.
+
 Phone and computer prove themselves to each other, and there is no token. A phone makes two P-256 keys for each pairing:
 a request key, which signs every request, and an approval key behind the fingerprint, which besides signs what changes
 the computer. monadd has two of its own, made at the first pairing: one signs every answer, the other makes, with a

@@ -1,0 +1,179 @@
+import type { KeyObject } from "node:crypto";
+import { BlockList, connect, isIPv4, type Socket } from "node:net";
+import { createServer, type TLSSocket } from "node:tls";
+import { DEVICE_HEADER } from "@aaroncx/protocol";
+import { ownCertificate } from "./certificate.ts";
+import { ANSWER_STALLED_MS, LAST_READ_MS } from "./http.ts";
+
+/**
+ * The door for the home network (decision record 0023): a TLS 1.3 listener with the certificate of the computer's own
+ * sign key, which only passes bytes on, to an app server on 127.0.0.1 that has every check of record 0014. Anybody in the
+ * network can knock here, so monadd's HTTP server hears of nobody whose first request does not name a device or a
+ * pairing that this computer knows. That is a knock and no proof: the proof is checked behind it, as on every way.
+ */
+
+/** Who may knock: the addresses of a network at home or at work, and this computer itself. */
+const HOME = new BlockList();
+for (const [network, bits] of [["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["169.254.0.0", 16], ["127.0.0.0", 8]] as const) {
+  HOME.addSubnet(network, bits);
+}
+
+export function isHomeAddress(address: string | undefined): address is string {
+  return address !== undefined && isIPv4(address) && HOME.check(address);
+}
+
+/** So many may wait here of whom nobody knows yet who they are. */
+export const WAITING_MOST = 64;
+/** The first request's head must be here by then, counted from the first byte of the connection, and be no larger. */
+export const HEAD_TIMEOUT_MS = 10_000;
+export const HEAD_MAX_BYTES = 16 * 1024;
+/** What everybody hears whom this computer does not know, whatever he asked. */
+const STRANGER = "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+const HEAD_END = "\r\n\r\n";
+const DEVICE_LINE = new RegExp(`^${DEVICE_HEADER}: ([0-9a-f-]{36})\\r$`, "im");
+
+export interface DirectDoorOptions {
+  /** The computer's sign key. */
+  signPrivateKey: KeyObject;
+  /** The port on 127.0.0.1 of the app server behind this door. */
+  appPort: number;
+  /** Whether a request may name this id: a device's, a revoked one too, or a pairing's. */
+  knows: (id: string) => boolean;
+  /** For tests: the times, and what address a connection comes from. */
+  headTimeoutMs?: number;
+  /**
+   * A connection on which nothing moves for so long ends. The app server waits as long for a phone that takes nothing of
+   * its answer, and a stream has a sign of life every 15 seconds.
+   */
+  quietMs?: number;
+  addressOf?: (socket: Socket) => string | undefined;
+}
+
+export interface DirectDoor {
+  /** Resolves with the port. */
+  listen(port: number, host: string): Promise<number>;
+  /**
+   * Lets nobody in any more. Who is through is cut by the end of the app server, whose last answers may still be on their
+   * way here, or shortly after it.
+   */
+  close(): void;
+}
+
+export function createDirectDoor(options: DirectDoorOptions): DirectDoor {
+  const { signPrivateKey, appPort, knows, headTimeoutMs = HEAD_TIMEOUT_MS, quietMs = ANSWER_STALLED_MS } = options;
+  const addressOf = options.addressOf ?? (({ remoteAddress }) => remoteAddress);
+  const open = new Set<TLSSocket>();
+  /** Those of whom nobody knows yet who they are, the oldest first, and where each comes from. */
+  const waiting = new Map<TLSSocket, string>();
+
+  /** Above the limit the oldest goes of the address that has the most here: a flood pushes out only its own. */
+  function makeRoom(): void {
+    if (waiting.size <= WAITING_MOST) {
+      return;
+    }
+    const counts = new Map<string, number>();
+    for (const address of waiting.values()) {
+      counts.set(address, (counts.get(address) ?? 0) + 1);
+    }
+    const most = Math.max(...counts.values());
+    const [oldest] = [...waiting].find(([, address]) => counts.get(address) === most) ?? [];
+    if (oldest) {
+      waiting.delete(oldest);
+      oldest.destroy();
+    }
+  }
+
+  function receive(phone: TLSSocket): void {
+    phone.on("error", () => {});
+    const address = addressOf(phone);
+    if (!isHomeAddress(address)) {
+      phone.destroy();
+      return;
+    }
+    open.add(phone);
+    waiting.set(phone, address);
+    // Bun ends no connection of its own accord whose other side never begins with TLS (1.3.14, handshakeTimeout too).
+    const timer = setTimeout(() => phone.destroy(), headTimeoutMs);
+    phone.on("close", () => {
+      clearTimeout(timer);
+      waiting.delete(phone);
+      open.delete(phone);
+    });
+    let head: Buffer = Buffer.alloc(0);
+    const read = (bytes: Buffer): void => {
+      head = Buffer.concat([head, bytes]);
+      const end = head.indexOf(HEAD_END);
+      // Bun lets TLS 1.2 in whatever the server is told, and says which one it is only now.
+      if (phone.getProtocol() !== "TLSv1.3" || (end === -1 ? head.length : end) > HEAD_MAX_BYTES) {
+        phone.destroy();
+        return;
+      }
+      if (end === -1) {
+        return;
+      }
+      phone.off("data", read);
+      const id = DEVICE_LINE.exec(head.toString("latin1", 0, end + HEAD_END.length))?.[1];
+      let known = false;
+      try {
+        known = id !== undefined && knows(id);
+      } catch {
+        // The database cannot say it now, and nobody would catch this here.
+        phone.destroy();
+        return;
+      }
+      if (!known) {
+        phone.end(STRANGER);
+        return;
+      }
+      clearTimeout(timer);
+      waiting.delete(phone);
+      const app = connect(appPort, "127.0.0.1");
+      app.write(head);
+      join(phone, app, quietMs);
+    };
+    phone.on("data", read);
+    makeRoom();
+  }
+
+  const server = createServer({
+    key: signPrivateKey.export({ format: "pem", type: "pkcs8" }),
+    cert: ownCertificate(signPrivateKey),
+    minVersion: "TLSv1.3",
+  });
+  // Before the handshake. In Bun it is the TLS socket already, whose "data" is what the phone wrote.
+  server.on("connection", (socket) => receive(socket as TLSSocket));
+
+  return {
+    listen(port, host) {
+      return new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(port, host, () => {
+          server.off("error", reject);
+          resolve((server.address() as { port: number }).port);
+        });
+      });
+    },
+    close() {
+      server.close();
+      for (const phone of waiting.keys()) {
+        phone.destroy();
+      }
+      // Bun does not always say that the app server's side is gone where a phone reads nothing (1.3.14).
+      setTimeout(() => {
+        for (const phone of open) {
+          phone.destroy();
+        }
+      }, LAST_READ_MS).unref();
+    },
+  };
+}
+
+/** Carries bytes both ways until one side ends, or until nothing moved for `quietMs`. */
+function join(phone: TLSSocket, app: Socket, quietMs: number): void {
+  for (const [from, to] of [[phone, app], [app, phone]] as const) {
+    from.on("error", () => {});
+    from.on("close", () => to.destroy());
+    from.setTimeout(quietMs, () => from.destroy());
+    from.pipe(to);
+  }
+}

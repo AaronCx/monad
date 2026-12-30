@@ -353,6 +353,8 @@ const door = new AppDoor({
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,
+  // A test's door for the home network is in no network, and not where a real monadd has its own.
+  ...(testMode && { homeHost: "127.0.0.1", homePort: 0 }),
   version: VERSION,
   onListening: (appPort) => {
     writeDaemonInfo(appPort);
