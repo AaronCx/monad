@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { type AppKeys, cutProtocolSwitches, type DeviceRecord } from "@aaroncx/engine";
+import { type AppKeys, cutProtocolSwitches, type DeviceRecord, withOwnPort } from "@aaroncx/engine";
 import {
   type AppConfig,
   type AppErrorCode,
@@ -456,7 +456,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
 
   return {
     listen(port: number): Promise<number> {
-      return new Promise((resolve, reject) => {
+      return withOwnPort(() => new Promise((resolve, reject) => {
         server.once("error", reject);
         server.listen(port, "127.0.0.1", () => {
           server.off("error", reject);
@@ -468,7 +468,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
           boundPort = address.port;
           resolve(address.port);
         });
-      });
+      }));
     },
     close(): Promise<void> {
       return new Promise((resolve) => {

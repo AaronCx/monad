@@ -2,6 +2,7 @@ import type { KeyObject } from "node:crypto";
 import { BlockList, connect, isIPv4, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import { createServer, type TLSSocket } from "node:tls";
+import { withOwnPort } from "@aaroncx/engine";
 import { DEVICE_HEADER } from "@aaroncx/protocol";
 import { ownCertificate } from "./certificate.ts";
 import { ANSWER_STALLED_MS, LAST_READ_MS } from "./http.ts";
@@ -175,13 +176,13 @@ export function createDirectDoor(options: DirectDoorOptions): DirectDoor {
 
   return {
     listen(port, host) {
-      return new Promise((resolve, reject) => {
+      return withOwnPort(() => new Promise((resolve, reject) => {
         server.once("error", reject);
         server.listen(port, host, () => {
           server.off("error", reject);
           resolve((server.address() as { port: number }).port);
         });
-      });
+      }));
     },
     close() {
       server.close();

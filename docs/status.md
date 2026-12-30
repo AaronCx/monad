@@ -56,7 +56,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has a screen for it with demo data, and does not ask a computer yet |
 | 6b, monadd starts by itself on a Mac | `feat/daemon-install` | built, its own pull request: see below. Tried with the real launchd, not with a real restart |
 | Workflows of Claude Code, and ultracode | `feat/ultracode` | built on the computer's side, its own pull request: see below. The app needs nothing for it |
-| A door for the home network | `feat/home-door` | built on the computer's side (`ways-v1`), in two pull requests: see below. The app does not use it yet, and no iPhone has tried it |
+| A door for the home network | `feat/home-door` | built on the computer's side (`ways-v1`), its own pull request: see below. The app does not use it yet, and no iPhone has tried it |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7 to 10 | | not started |
 
@@ -84,8 +84,9 @@ Tailscale: TLS 1.3 on port 7333, with the key that the phone has from the pairin
 
 - Both ways share one memory of the requests that ran. Without that a request could run once on each.
 - `ways` in the machine's answer tells the phone where the door is, and `ways-examples.json` is for the app's tests. The app comes next: a transport that takes the first way with the right key.
-- Not tried: an iPhone, the question of iOS about the local network, a firewall, and a real network at all. The tests stay on loopback. Windows neither, where an agent that starts while the door is open
-  may keep its port after it was closed (record 0023, "Tests").
+- Not tried: an iPhone, the question of iOS about the local network, a firewall, and a real network at all. The tests stay on loopback. On Windows only CI has run it.
+- On Windows an agent no longer keeps a port that monadd closed (record 0023, "Tests"). Not tried: a monadd that is killed there while a client is connected and an agent lives on. The agent may hold
+  that connection, and the next monadd then finds its port in use.
 
 ## monadd starts by itself
 

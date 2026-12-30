@@ -32,6 +32,7 @@ import {
 } from "@agentclientprotocol/sdk/experimental/server";
 import { checkBearer } from "../auth.ts";
 import { cutProtocolSwitches, loopbackRequestRefusal } from "../http-guard.ts";
+import { withOwnPort } from "../own-ports.ts";
 
 // Client-side transport, re-exported for the CLI and tests so they never
 // touch the experimental paths directly.
@@ -256,7 +257,7 @@ export function createAcpHttpServer(
 
   return {
     listen(port: number, host = "127.0.0.1") {
-      return new Promise((resolve, reject) => {
+      return withOwnPort(() => new Promise((resolve, reject) => {
         nodeServer.once("error", reject);
         nodeServer.listen(port, host, () => {
           nodeServer.removeListener("error", reject);
@@ -268,7 +269,7 @@ export function createAcpHttpServer(
           boundPort = address.port;
           resolve({ port: address.port, host: address.address });
         });
-      });
+      }));
     },
     async close() {
       serverClosed = true;

@@ -124,7 +124,8 @@ On Bun 1.3.14, macOS:
 - `apps/daemon/test/app-home.test.ts`: both ways into one app door with the test phone. A request, a yes, the streams and the failures counted once over both; the filters; every route and none of the master's; when the door is open and where it
   listens; what a phone is told when the network changes; what a port that is taken leaves behind; and what a revocation and switching off cut.
 - `apps/daemon/test/app-door.test.ts` switches it at a real monadd, and `apps/cli/test/device-home.test.ts` runs the commands against one.
-- **Windows was not tried.** A program that Bun starts there takes over what its parent listens on at that moment (1.3.14, seen on 2026-12-23 with another server). So an agent that starts while the
-  door is open may keep port 7333 when the door is switched off: who connects then is not refused, but hears nothing, and to open it again may fail with a port in use, until that agent ends. The
-  test in `app-home.test.ts` that starts a program while the door is open asks for the opposite on every system. It passes on macOS and Linux.
+- **On Windows an agent kept the port.** Bun marks a listener there as something that programs inherit (1.3.14, measured on 2026-12-30 for `node:net`, `node:tls`, `node:http` and `Bun.serve`). An agent
+  that had started while the door was open held port 7333 when it was switched off: who connected then heard nothing, and to open it again failed with a port in use, until that agent ended.
+  `packages/engine/src/own-ports.ts` takes the mark away as each of monadd's three ports opens, but not on Windows for ARM, where Bun cannot ask for it. The test in `app-home.test.ts` that starts a
+  program while the door is open, and `own-ports.test.ts` for the master listener, are red on Windows without it.
 - No test listens on port 7333 or on an address of a network. No iPhone has used the door, and whether a firewall lets a monadd that starts by itself listen was not tried, on no system.
