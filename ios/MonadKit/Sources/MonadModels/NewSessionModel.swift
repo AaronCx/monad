@@ -700,20 +700,7 @@ public final class NewSessionModel: OffersModels {
             onSending: { self.isSent = $0 })
         switch answer {
         case .success(let summary): return began(summary, named, new.prompt.id, on: machine)
-        case .failure(.startedBefore(let session)):
-            // It has this message, so that goes nowhere else.
-            await machine.find(session, again: true)
-            if let summary = machine.summary(of: session) {
-                let item = began(summary, named, new.prompt.id, on: machine)
-                // Whoever starts it under "Ask me" wants to be asked there, and may put the phone away now.
-                if named.word == .ask, let asking = machine.asking(in: session), asking.isFree {
-                    machine.startNotices[session] = AskingWords.earlierTry(asking.word)
-                    machine.askAgain(session)
-                }
-                return item
-            }
-            mayHaveBegun(new.prompt.id, named.word)
-            backToTheSheet("\(machine.words(for: .startedBefore(session: session))) Check the list of sessions.")
+        case .failure(.startedBefore(let session)): return await startedBefore(session, named, new.prompt.id, on: machine)
         case .failure(let failure): await failed(failure, named, new.prompt.id, on: machine)
         }
         return nil
@@ -724,6 +711,33 @@ public final class NewSessionModel: OffersModels {
         unsure[id] = nil
         if named.place.picked?.repository == true, summary.needsSignature { machine.startNotices[summary.id] = FolderWords.noRepository(named.readsUnasked) }
         return machine.item(summary)
+    }
+
+    /// An earlier try with this id made a session, for another word. It is the one that was meant, if the message is in it: where the agent did not start, or
+    /// monadd ended, the computer names it too, and nothing will ever run there.
+    private func startedBefore(_ session: String, _ named: NamedPlace, _ id: String, on machine: MachineModel) async -> SessionItem? {
+        let first = unsure[id] ?? .ask, isMadeToAsk = named.word == .ask && first != .ask
+        // Whoever starts it under "Ask me" wants to be asked there, and may put the phone away now. It needs nothing that is read of the session.
+        if isMadeToAsk { machine.askAgain(session) }
+        await machine.find(session, again: true)
+        switch await machine.look(for: id, in: session) {
+        case .isThere:
+            guard let summary = machine.summary(of: session) else { break }
+            // Of several tries in doubt only the session knows which one it was.
+            if isMadeToAsk { machine.startNotices[session] = AskingWords.earlierTry(machine.asking(in: session).flatMap { $0.isFree ? $0.word : nil } ?? first) }
+            return began(summary, named, id, on: machine)
+        case .isNotThere(let why):
+            (attempt, unsure[id]) = (nil, nil)
+            // As when it refuses the start itself, what it offers can be another by now.
+            isDue = true
+            (page, outcome) = (nil, Outcome(words: withEarlier(AskingWords.withoutTheMessage(on: machine.name, why)), about: .start))
+            return nil
+        case .unknown: break
+        }
+        mayHaveBegun(id, .ask)
+        let there = first == .ask ? nil : AskingWords.startedBefore(first, isMadeToAsk: isMadeToAsk)
+        backToTheSheet([machine.words(for: .startedBefore(session: session)), there, "Check the list of sessions."].compactMap(\.self).joined(separator: " "))
+        return nil
     }
 
     private func mayHaveBegun(_ id: String, _ word: SessionSummary.Permissions) { unsure[id] = word == .ask ? unsure[id] ?? .ask : word }

@@ -198,7 +198,7 @@ public actor FakeMachine: Transport {
     public private(set) var isReachable = true
     /// Method and path of everything that was asked.
     public private(set) var requests: [String] = []
-    /// What came with those of them that went through the door, out of the seal.
+    /// What came with those of them that went through the door, out of the seal. Without a name where a test answers in its place.
     public private(set) var bodies: [(request: String, body: Data)] = []
     public var usage: JSONValue = ["timeZone": "Europe/Lisbon", "entries": [], "projects": [:], "sessions": [:]]
     public var limits: JSONValue = ["windows": []]
@@ -310,7 +310,9 @@ public actor FakeMachine: Transport {
     public func answer(_ request: URLRequest, _ status: Int, _ body: Data) -> (Data, HTTPURLResponse) {
         switch door.admit(request, now: now, sender) {
         case .refused(let data, let head): return (data, head)
-        case .admitted(let asked, _): return door.answer(asked, status: status, body: body)
+        case .admitted(let asked, let sent):
+            bodies.append(("", sent))
+            return door.answer(asked, status: status, body: body)
         }
     }
 
@@ -680,6 +682,10 @@ public actor FakeMachine: Transport {
 
     /// The next agent that is no loop does not start, for this reason. Its session is there, and is closed.
     public func set(startFails message: String?) { harnesses.startFails = message }
+
+    /// monadd ends as the next session is written down and its first message is not. It is there again at once, and a session asks after that.
+    public func endBeforeTheMessage() { endsBeforeTheMessage = true }
+    private var endsBeforeTheMessage = false
 
     /// A server takes its time. Whoever names a model that the list does not have waits from now on until the look is over, in monadd for 2 s at
     /// most. Everybody else gets an answer meanwhile.
@@ -1066,6 +1072,10 @@ public actor FakeMachine: Transport {
                 if let start = starts[key] {
                     guard start.body == asking.data, start.word == word else { return reused(for: start.session) }
                     if let refusal = start.refusal { return (refusal.status, refusal.body) }
+                    // One that never went in goes in now.
+                    if promptReceipts[start.session]?[first] == nil {
+                        self.start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: start.session, isSigned: true, for: word, by: device)
+                    }
                     return (200, summary(start.session))
                 }
                 let (named, isCopy, isFix) = (body["projectId"]?.string, body["ownCopy"] == true, body["mode"] == "fix")
@@ -1117,6 +1127,11 @@ public actor FakeMachine: Transport {
                     append(.error, ["message": .string(message)], to: id)
                     close(id, by: device)
                     return (refusal.status, refusal.body)
+                }
+                if endsBeforeTheMessage {
+                    endsBeforeTheMessage = false
+                    askAgain(id, .restart)
+                    return (500, Self.refusal("internal", "Something went wrong on the computer."))
                 }
                 start(NewPrompt(id: first, text: text), in: id, isSigned: true, for: word, by: device)
                 return (200, summary(id))

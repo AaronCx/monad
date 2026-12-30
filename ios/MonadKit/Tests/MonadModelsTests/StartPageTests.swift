@@ -29,11 +29,16 @@ private actor Known: Transport {
     func begin() async { session = await host.tell("Look at the build") }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        if !isReadable, request.url?.lastPathComponent == session { throw URLError(.cannotConnectToHost) }
+        if !isReadable, !session.isEmpty, request.url?.path().contains(session) == true { throw URLError(.cannotConnectToHost) }
         guard request.httpMethod == "POST", request.url?.path() == "/app/v1/sessions" else { return try await host.send(request) }
         starts += 1
         let body = #"{"error":{"code":"prompt_id_reused","message":"This message id was already used for something else.","sessionId":"\#(session)"}}"#
-        return await host.answer(request, 409, Data(body.utf8))
+        let answer = await host.answer(request, 409, Data(body.utf8))
+        // It has it, as it says: there the message waits for its turn.
+        if let sent = await host.bodies.last?.body, let new = try? JSONDecoder().decode(NewSession.self, from: sent) {
+            await host.setQueueSample(in: session, signatures: true, held: false, rows: [(new.prompt.id, new.prompt.text, false)])
+        }
+        return answer
     }
 
     func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { try await host.open(request) }

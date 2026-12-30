@@ -363,6 +363,15 @@ public enum AskingWords {
             case .skip: ", so that nothing asks"
             default: ""
             }
-        return "An earlier try had started this session\(how). It is made to ask you now."
+        return "An earlier try had started this session\(how). \(isMadeToAsk)"
+    }
+    private static let isMadeToAsk = "It is made to ask you now."
+
+    /// The same on the sheet, of one that could not be read just then.
+    static func startedBefore(_ word: SessionSummary.Permissions, isMadeToAsk: Bool) -> String { isMadeToAsk ? "\(there(word)) \(Self.isMadeToAsk)" : there(word) }
+
+    /// The session of an earlier try is there, and nothing will run in it. The computer's words come last, because they can end with a command.
+    static func withoutTheMessage(on machine: String, _ why: String?) -> String {
+        "An earlier try made a session on \(machine), but your message is not in it. Start it once more.\(why.map { "\n\(machine) said there: \(Exact.shown($0))" } ?? "")"
     }
 }

@@ -1041,6 +1041,25 @@ public final class MachineModel: Identifiable {
         return nil
     }
 
+    /// What a session has of a message. `why`: what the computer wrote there as it closed the session without it.
+    enum Look: Equatable { case isThere, isNotThere(why: String?), unknown }
+
+    /// First the queue and then the log, because what leaves the queue goes there.
+    func look(for message: String, in session: String) async -> Look {
+        guard let queue = try? await client.queue(in: session, signatures: false) else { return .unknown }
+        if queue.prompts.contains(where: { $0.id == message }) { return .isThere }
+        var before: Int64?, isClosed = false, why: String?
+        while let page = try? await client.events(of: session, before: before) {
+            if page.events.contains(where: { $0.kind == .prompt && MessageLog.id(of: $0) == message }) { return .isThere }
+            isClosed = isClosed || page.events.contains { $0.kind == .closed }
+            why = why ?? page.events.last { $0.kind == .error }?.payload["message"]?.string
+            if page.isFirst { return .isNotThere(why: isClosed ? why : nil) }
+            guard let first = page.start, first < before ?? .max else { break }
+            before = first
+        }
+        return .unknown
+    }
+
     // MARK: Who says yes
 
     /// The newest change of it in the log of each session, of those that were read here.
@@ -1128,7 +1147,9 @@ public final class MachineModel: Identifiable {
     public func askAgain(_ session: String) {
         guard !ended, reach != .unpaired else { return }
         if wishes[session] == nil {
-            wishes[session] = Wish(after: newest(of: session), since: now, countsNews: !lostChoices.contains(session))
+            // The first news of a session of which nothing is known can be of before it was free.
+            let isKnown = summary(of: session) != nil
+            wishes[session] = Wish(after: newest(of: session), since: now, countsNews: isKnown && !lostChoices.contains(session))
         } else { wishes[session]?.since = now }
         pauses[session]?.cancel()
         goOnAsking(session)

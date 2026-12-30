@@ -391,6 +391,8 @@ import Testing
         if hasArrived { await stage.line.after("POST sessions", times: 2, lost) } else { await stage.line.before("POST sessions", times: 2, lost) }
         #expect(await new.start() == nil)
         await stage.line.forget()
+        // Its log can go on for pages by now, and the message is on the first one.
+        await stage.host.cutPages(to: 1)
         let doubt =
             switch words.first {
             case .auto: "Not sure whether it started. If it did, Claude decides there. Check the list of sessions."
@@ -412,6 +414,79 @@ import Testing
             #expect(await stage.asked("POST /sessions/\(item.summary.id)/ask-again") == 0 && talk.startNotice == nil)
             #expect(try await (sessions(stage).first?.permissions ?? .ask) == made)
         }
+        await stage.app.end()
+    }
+
+    /// The first try came to nothing at the computer, and its answer got lost. The computer names its session all the same, because another word is another
+    /// request there. The message is not in that one, so it stays on the sheet, and the next start is a new one.
+    @Test(arguments: [(Word.auto, Word.ask), (.auto, .skip), (.skip, .ask), (.skip, .auto), (.ask, .auto), (.ask, .skip)], [true, false])
+    func aTryThatCameToNothingKeepsTheMessage(words: (first: Word, then: Word), isClosed: Bool) async throws {
+        let (stage, new) = try await open()
+        stage.machine.start()
+        try await eventually("online") { stage.machine.reach == .online }
+        if words.first != .ask { try await choose(words.first, on: new) }
+        if isClosed {
+            await stage.host.set(startFails: "Claude Code did not start.")
+            await stage.line.after("POST sessions", times: 2) { throw URLError(.networkConnectionLost) }
+        } else { await stage.host.endBeforeTheMessage() }
+        #expect(await new.start() == nil)
+        await stage.line.forget()
+        if words.then == .ask { new.askMe() } else { try await choose(words.then, on: new) }
+
+        #expect(await new.start() == nil)
+        let said = "An earlier try made a session on Studio, but your message is not in it. Start it once more."
+        #expect(new.problem == (isClosed ? "\(said)\nStudio said there: Claude Code did not start." : said))
+        #expect(new.text == "Look at the build" && new.word == words.then && new.canStart)
+        let item = try #require(await new.start())
+        #expect((item.summary.permissions ?? .ask) == words.then && item.summary.state != .closed && new.problem == nil)
+        #expect(await stage.host.log(of: item.summary.id).count { $0.kind == .prompt } == 1)
+        #expect(try await sessions(stage).count == 2)
+        #expect(Set(try await stage.starts.map(\.prompt.id)).count == 2)
+        await stage.app.end()
+    }
+
+    /// Somebody stopped it before its message was with the agent. It waits there then, and is not lost.
+    @Test func aMessageThatWaitsThereIsInTheSession() async throws {
+        let (stage, new) = try await open()
+        try await choose(.skip, on: new)
+        await stage.host.endBeforeTheMessage()
+        #expect(await new.start() == nil)
+        let made = try #require(try await sessions(stage).first).id, message = try #require(try await stage.starts.first).prompt
+        await stage.host.setQueueSample(in: made, signatures: true, held: true, rows: [(message.id, message.text, false)])
+        new.askMe()
+        #expect(await new.start()?.summary.id == made)
+        #expect(try await sessions(stage).count == 1)
+        await stage.app.end()
+    }
+
+    /// Nothing can be read of the session just then, which is no wonder on such a line. The computer has named it, and to have it ask needs no more.
+    @Test(arguments: [(Word.auto, Word.ask), (.skip, .ask), (.skip, .auto)]) func itIsMadeToAskAlsoWhereNothingCanBeReadOfIt(words: (first: Word, then: Word)) async throws {
+        let (stage, new) = try await open()
+        stage.machine.start()
+        try await eventually("online") { stage.machine.reach == .online }
+        try await choose(words.first, on: new)
+        await stage.host.withhold("session", "event")
+        let lost: Line.Event = { throw URLError(.networkConnectionLost) }, late = Gate()
+        await stage.line.after("POST sessions", times: 2, lost)
+        #expect(await new.start() == nil)
+        await stage.line.forget()
+        let made = try #require(try await sessions(stage).first).id
+        await stage.line.before("GET \(made)", times: .max, lost)
+        await stage.line.before("POST ask-again") { await late.wait() }
+        if words.then == .ask { new.askMe() } else { try await choose(words.then, on: new) }
+
+        #expect(await new.start() == nil)
+        let there = "\(Self.there(words.first))\(words.then == .ask ? " It is made to ask you now." : "")"
+        #expect(new.problem == "Studio got this message before and made a session for it. Nothing new was started. \(there) Check the list of sessions.")
+        #expect(new.text == "Look at the build" && (stage.machine.wishes[made] != nil) == (words.then == .ask))
+        await late.open()
+        if words.then == .ask { try await eventually("it asks") { await stage.host.summary(of: made)?.permissions == .ask && stage.machine.wishes.isEmpty } }
+        // The same start finds it as soon as it can be read.
+        await stage.line.forget()
+        #expect(await new.start()?.summary.id == made)
+        #expect(stage.machine.conversation(made).startNotice?.hasSuffix("It is made to ask you now.") == (words.then == .ask ? true : nil))
+        #expect(try await sessions(stage).count == 1)
+        #expect(try await (sessions(stage).first?.permissions ?? .ask) == (words.then == .ask ? .ask : words.first))
         await stage.app.end()
     }
 
