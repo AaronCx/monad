@@ -53,7 +53,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8, the next row |
 | A phone starts a session with Codex | `app/codex-phone` | built on the computer's side (step 8), its own pull request: see below. The app offers it where the computer's list has it. What a command prints is there when it ends, not while it runs |
 | What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app knows `noEndsAnswer` and `part`, and uses neither `modes`, `readsUnasked` nor `notice` yet |
-| 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app's page asks for it on `usage-1`: tried with a stand-in for the computer, not with a real monadd |
+| 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has the page: tried with a stand-in for the computer, not with a real monadd |
 | 6b, monadd starts by itself on a Mac | `feat/daemon-install` | built, its own pull request: see below. Tried with the real launchd, not with a real restart |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7 to 10 | | not started |

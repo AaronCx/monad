@@ -67,7 +67,7 @@ import Testing
         let load = Task { await usage.load() }
         try await eventually("the answer") { usage.state == .nothing }
         #expect(!usage.isLoading && usage.limits.isEmpty)
-        #expect(await gate.isWaitedFor)
+        try await eventually("the slow one is asked") { await gate.isWaitedFor }
         await gate.open()
         await load.value
         #expect(usage.limits.count == 1 && usage.planProblem == nil)
@@ -102,7 +102,7 @@ import Testing
         let gate = await stage.line.hold("studio")
         let load = Task { await usage.load() }
         try await eventually("the other one is there") { usage.total.tokens == 70 }
-        #expect(await gate.isWaitedFor)
+        try await eventually("the slow one is asked") { await gate.isWaitedFor }
         #expect(usage.isLoading && usage.state == .sums && usage.problems.isEmpty)
         await gate.open()
         await load.value
@@ -257,7 +257,8 @@ import Testing
         let gate = await stage.line.hold("tower")
         let load = Task { await usage.load() }
         try await eventually("the first one") { usage.state == .sums && usage.total.tokens != 2_000 }
-        #expect(await gate.isWaitedFor)
+        // On a busy Mac the first one has answered before this one was asked at all.
+        try await eventually("the slow one is asked") { await gate.isWaitedFor }
         #expect(usage.isLoading && usage.total.tokens == (span == .day ? 7 : 1_007) && usage.days.count == span.days)
         stage.addsUp()
         await gate.open()
