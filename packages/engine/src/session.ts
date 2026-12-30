@@ -2366,13 +2366,18 @@ export class SessionManager {
         goesOn.resolve();
       }
     };
+    const isStopped = () => session.cancelled === true || this.shuttingDown;
     try {
       session.letGo();
       await Promise.race([unfinished, goesOn.promise]);
+    } catch (error) {
+      if (!isStopped()) {
+        throw error; // Otherwise the vendor went away because it was ended.
+      }
     } finally {
       session.letGo = undefined;
     }
-    return session.cancelled || this.shuttingDown ? { ...response, stopReason: "cancelled" } : response;
+    return isStopped() ? { ...response, stopReason: "cancelled" } : response;
   }
 
   /**

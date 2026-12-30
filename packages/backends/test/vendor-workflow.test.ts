@@ -281,6 +281,19 @@ describe("what ends a workflow ends the answer", () => {
     });
   }
 
+  vendorTest("the close of the session", async () => {
+    const session = await chat(place, [workflow(HELPER), waiting()]);
+    try {
+      session.submit("one");
+      await session.until(runs);
+      await Bun.sleep(300);
+      await session.manager().close(session.id, PHONE);
+      expect([session.story().at(-1), session.errors()]).toEqual(["ends cancelled", []]);
+    } finally {
+      await session.close();
+    }
+  });
+
   vendorTest("the end of monadd, and the next one can go on", async () => {
     const calls = [workflow(HELPER), waiting()];
     const session = await chat(place, calls);
@@ -289,7 +302,7 @@ describe("what ends a workflow ends the answer", () => {
       await session.until(runs);
       await Bun.sleep(300);
       await session.again();
-      expect([session.manager().get(session.id)?.status, session.story().at(-1)]).toEqual(["idle", expect.stringMatching(/^(ends cancelled|error )/)]);
+      expect([session.manager().get(session.id)?.status, session.story().at(-1), session.errors()]).toEqual(["idle", "ends cancelled", []]);
       go();
       await session.send("two");
       expect([session.story().at(-1), made()]).toEqual(["ends end_turn", []]);

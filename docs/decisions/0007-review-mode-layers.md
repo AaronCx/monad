@@ -1026,7 +1026,8 @@ workflow with the turn, what the agents want to do is answered as in any turn, a
   (SIGINT) `session/status` still says `open`, a Stop reaches nothing, and every message fails. So as long as a workflow runs monad has
   the adapter set an option that there is not, once a second. That changes nothing, and it is refused for the option (-32602) only while Claude Code
   is there. After any other refusal monad ends the adapter.
-- **When monadd ends,** the turn is cancelled as any other, and the next one takes nothing of the workflow up by itself.
+- **When monadd ends, or somebody closes the session,** the turn is cancelled, with no word of that error. The next monadd takes nothing of
+  the workflow up by itself.
 - **The tokens** of the agents are in no answer, so those of the turn are said to be too few (`partial`, record 0014).
 
 What this does not cover:

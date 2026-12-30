@@ -40,7 +40,7 @@ async function working({ skip = false }: { skip?: boolean } = {}) {
       },
       unfinished: () => (isWorking ? work.promise : undefined),
       cancel: async () => void cancels.push(prompts.length),
-      close: async () => {},
+      close: async () => work.reject(new Error("its program ended")),
     }),
   });
   manager.judgePermissions(() => ({ registered: true, allowed: true }));
@@ -173,6 +173,20 @@ test("a Stop ends it with what the vendor works on, and never before: what someb
   expect([cancels, prompts, manager.inTurn(id), ends()]).toEqual([[1], ["one"], true, []]);
   await done();
   expect([prompts, ends()]).toEqual([["one", "two"], ["cancelled"]]);
+});
+
+test("a Stop, a close and the end of monadd leave no error of the program that ends with them", async () => {
+  for (const end of ["cancel", "close", "shutdown"] as const) {
+    const { manager, id, answer, gone, ends } = await working();
+    await answer();
+    if (end === "shutdown") {
+      await manager.shutdown();
+    } else {
+      await manager[end](id);
+    }
+    await gone(new Error("it is gone"));
+    expect([end, ends()]).toEqual([end, ["cancelled"]]);
+  }
 });
 
 test("the end of monadd is no good end of it, though what the vendor worked on is over first", async () => {
