@@ -20,7 +20,7 @@ public final class NewSessionModel: OffersModels {
             (place, doubt, known, held, order, isSilent, trail) = (nil, nil, nil, nil, [], false, [])
             (star, keptStar, knowsStar, pickerLists, heard) = (nil, nil, false, nil, nil)
             let lost = agreedWord?.word
-            (page, wordPage, agreedWord, refusedWords) = (nil, nil, nil, [:])
+            (page, wordPage, agreedWord, refusedWords, lastLook) = (nil, nil, nil, [:], nil)
             (picked, taken, modelSearch) = (nil, [:], "")
             model = nil
             choosing.end()
@@ -159,6 +159,7 @@ public final class NewSessionModel: OffersModels {
     var lostWord: SessionSummary.Permissions?
     /// What the computer said to a start with each of them. It can be about what else was chosen, so it goes with that.
     var refusedWords: [SessionSummary.Permissions: String] = [:]
+    public internal(set) var lastLook: LastLook?
     @ObservationIgnored let wordOpen: OpenPage
     /// What `wordPage` is about. It stays when the page is gone, because the screen of it goes a moment later.
     public internal(set) var wordOnPage: SessionSummary.Permissions?

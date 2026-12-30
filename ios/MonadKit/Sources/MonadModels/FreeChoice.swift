@@ -59,10 +59,29 @@ public struct FreeChoice: Identifiable, Equatable, Sendable {
         return offer.id
     }
 
+    /// What one more look has shown at this row, for whoever does not see it.
+    static func shown(at word: SessionSummary.Permissions, before: String?, in rows: [Self]) -> String {
+        guard let row = rows.first(where: { $0.id == word }) else { return AskingWords.notPossible }
+        guard let why = row.why else { return AskingWords.canBeChosen(word) }
+        return why == before ? AskingWords.nothingChanged : why
+    }
+
     /// Whether one of them could be had there in a folder that is registered.
     static func isSomewhere(_ offers: [PermissionOffer]?) -> Bool {
         (offers ?? []).contains { offer in
             [.auto, .skip].contains(offer.id) && (offer.offered || offer.reason.map { !["not_available", "harness_cannot"].contains($0) } == true)
         }
     }
+}
+
+/// The last tap on "Look again", and what came of it.
+public struct LastLook: Equatable, Sendable {
+    let row: SessionSummary.Permissions
+    /// Why it was off at the tap.
+    let why: String?
+    /// Nil while the computer is asked.
+    public internal(set) var words: String?
+
+    /// With another reason there it is a look of before.
+    public func isAt(_ choice: FreeChoice) -> Bool { row == choice.id && why == choice.why }
 }

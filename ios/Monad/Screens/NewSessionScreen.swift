@@ -56,8 +56,7 @@ struct NewSessionScreen: View {
                                 ) { new.isFix = true }
                             }
                             FreeChoiceRows(
-                                choices: new.freeChoices, marked: new.word, choose: { new.openPage(for: $0) }, lookAgain: { Task { await new.lookAgainWhoCan() } },
-                                switchOffCopy: { new.inItsOwnCopy = false })
+                                choices: new.freeChoices, marked: new.word, look: new.lastLook, choose: { new.openPage(for: $0) }, lookAgain: lookAgain, switchOffCopy: switchOffCopy)
                         }
                         .card()
                         alwaysAsks
@@ -253,6 +252,18 @@ struct NewSessionScreen: View {
             .buttonStyle(MainButton()).disabled(!new.canStart)
             .accessibilityLabel(Text(verbatim: new.needsPage ? ModelWords.next : ModelWords.start)).accessibilityValue(new.isBusy ? "In progress" : "")
         }
+    }
+
+    /// What these two change is seen at once. Heard it is only where somebody says it.
+    private func lookAgain(at word: SessionSummary.Permissions) {
+        Task {
+            let words = await new.lookAgainWhoCan(word)
+            announce(words)
+        }
+    }
+    private func switchOffCopy() {
+        new.inItsOwnCopy = false
+        announce(AskingWords.copyIsOff)
     }
 
     private func start() { Task { if let item = await new.start() { open(item.id) } } }

@@ -147,6 +147,21 @@ import Testing
         await room.end()
     }
 
+    /// Each tap on it has an answer, as at a start. Whoever closes the rows leaves it behind.
+    @Test func oneMoreLookSaysWhatCameOfIt() async throws {
+        let room = try await room(allows: [.auto]), talk = room.talk
+        #expect(await talk.lookAgainWhoCan(.skip) == "Nothing has changed.")
+        #expect(try talk.lastLook?.isAt(#require(talk.freeChoices.last)) == true && talk.lastLook?.words == "Nothing has changed.")
+        await room.line.before("GET options") { throw URLError(.timedOut) }
+        #expect(await talk.lookAgainWhoCan(.skip) == "Studio did not answer.")
+        await room.line.forget()
+        await room.host.allow(.skip, on: talk.deviceId)
+        #expect(await talk.lookAgainWhoCan(.skip) == "\u{201C}Nothing asks\u{201D} can be chosen now.")
+        talk.showsWhoDecides = false
+        #expect(talk.lastLook == nil)
+        await room.end()
+    }
+
     /// A question that is open between two answers is no answer that runs.
     @Test func whileAnAnswerRunsNothingCanBeChosen() async throws {
         let room = try await room(), talk = room.talk

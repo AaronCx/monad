@@ -74,9 +74,55 @@ import Testing
         ])
         await stage.host.allow(.skip, on: stage.machine.client.deviceId)
         let looks = await stage.asked("GET /machine")
-        await new.lookAgainWhoCan()
+        await new.lookAgainWhoCan(.skip)
         #expect(why(.skip, new) == Self.inACopy)
         #expect(await stage.asked("GET /machine") == looks + 1)
+        await stage.app.end()
+    }
+
+    /// Each tap on it has an answer, also where everything stays as it was, and that stands at the row for as long as its reason.
+    @Test func oneMoreLookSaysWhatCameOfIt() async throws {
+        let other = FakeMachine(name: "Laptop")
+        let (stage, new) = try await open(allows: [.auto], others: [other])
+        #expect(new.lastLook == nil)
+        #expect(await new.lookAgainWhoCan(.skip) == "Nothing has changed.")
+        let row = try #require(new.freeChoices.last)
+        #expect(new.lastLook?.words == "Nothing has changed." && new.lastLook?.isAt(row) == true && new.lastLook?.isAt(new.freeChoices[0]) == false)
+        // Another reason is an answer by itself. It is said aloud, and nothing old stands under it.
+        new.inItsOwnCopy = true
+        await stage.host.allow(.skip, on: stage.machine.client.deviceId)
+        #expect(await new.lookAgainWhoCan(.skip) == Self.inACopy)
+        #expect(try new.lastLook?.isAt(#require(new.freeChoices.last)) == false)
+        new.inItsOwnCopy = false
+        await stage.host.forbid(.skip, on: stage.machine.client.deviceId)
+        #expect(await new.lookAgainWhoCan(.skip) == Self.notAllowed(.skip))
+        await stage.host.allow(.skip, on: stage.machine.client.deviceId)
+        #expect(await new.lookAgainWhoCan(.skip) == "\u{201C}Nothing asks\u{201D} can be chosen now.")
+        // On another computer it says nothing.
+        #expect(new.lastLook != nil)
+        new.machine = stage.app.machines.last
+        #expect(new.lastLook == nil && new.machine?.name == "Laptop")
+        await stage.app.end()
+    }
+
+    /// The tap shows that it is under way, and a second one adds nothing. What the computer said to a start is forgotten only once it has said something newer.
+    @Test func oneMoreLookWithoutAnAnswerSaysSo() async throws {
+        let (stage, new) = try await open(), late = Gate()
+        try await choose(.skip, on: new)
+        await stage.host.refuse("POST /sessions", 403, "permissions_refused")
+        #expect(await new.start() == nil)
+        let said = try #require(why(.skip, new))
+        await stage.line.before("GET machine", times: .max) {
+            await late.wait()
+            throw URLError(.timedOut)
+        }
+        let look = Task { await new.lookAgainWhoCan(.skip) }
+        try await eventually("it is under way") { await late.isWaitedFor }
+        #expect(try new.lastLook?.isAt(#require(new.freeChoices.last)) == true && new.lastLook?.words == nil)
+        #expect(await new.lookAgainWhoCan(.skip) == nil)
+        await late.open()
+        #expect(await look.value == "Studio did not answer.")
+        #expect(new.lastLook?.words == "Studio did not answer." && why(.skip, new) == said)
         await stage.app.end()
     }
 
@@ -338,7 +384,7 @@ import Testing
         #expect(new.wordNotice == nil && new.canStart)
 
         // Each of these forgets it.
-        await new.lookAgainWhoCan()
+        await new.lookAgainWhoCan(.skip)
         #expect(why(.skip, new) == nil && new.problem == nil)
         for forget in [{ new.model = new.models.last { $0.backend == "claude-acp" } }, { new.choose(.project(Stage.harbor)) }] {
             try await choose(.skip, on: new)

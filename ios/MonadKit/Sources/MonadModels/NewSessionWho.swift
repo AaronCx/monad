@@ -49,12 +49,19 @@ extension NewSessionModel {
         (self.agreedWord, lostWord) = (nil, agreedWord.word)
     }
 
-    /// The person can have allowed it at the computer just now, and no news say that.
-    public func lookAgainWhoCan() async {
-        guard !isBusy, let machine else { return }
-        refusedWords = [:]
+    /// The person can have allowed it at the computer just now, and no news say that. Gives what is to be said aloud of it.
+    @discardableResult
+    public func lookAgainWhoCan(_ word: SessionSummary.Permissions) async -> String? {
+        guard !isBusy, let machine, lastLook == nil || lastLook?.words != nil else { return nil }
+        let before = freeChoices.first { $0.id == word }?.why
         forget(.word)
-        _ = await machine.readOffer()
+        lastLook = LastLook(row: word, why: before)
+        let isAnswered = await machine.readOffer()
+        guard self.machine === machine else { return nil }
+        if isAnswered { refusedWords = [:] }
+        let words = isAnswered ? FreeChoice.shown(at: word, before: before, in: freeChoices) : FolderWords.noAnswer(machine.name)
+        lastLook?.words = words
+        return words
     }
 
     // MARK: The page before it

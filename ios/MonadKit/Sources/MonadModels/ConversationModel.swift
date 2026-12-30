@@ -612,7 +612,7 @@ public final class ConversationModel: Identifiable, OffersModels {
     public var showsWhoDecides: Bool {
         get { isWhoOpen && asking?.isFree != true || wordPage != nil }
         set {
-            if newValue != isWhoOpen { wordOutcome = nil }
+            if newValue != isWhoOpen { (wordOutcome, lastLook) = (nil, nil) }
             isWhoOpen = newValue
         }
     }
@@ -658,16 +658,28 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// In the place of the yes, where this phone cannot give one.
     public var whyNoWord: String? { machine.isKeyGone ? AskingWords.noKey : nil }
 
-    /// The person can have allowed it at the computer just now, and no news say that.
-    public func lookAgainWhoCan() async {
+    /// The person can have allowed it at the computer just now, and no news say that. Gives what is to be said aloud of it. Without `word` there is no row
+    /// yet.
+    @discardableResult
+    public func lookAgainWhoCan(_ word: SessionSummary.Permissions? = nil) async -> String? {
+        guard lastLook == nil || lastLook?.words != nil else { return nil }
+        let before = freeChoices.first { $0.id == word }?.why
         wordOutcome = nil
-        await readWhoCan()
+        lastLook = word.map { LastLook(row: $0, why: before) }
+        let isAnswered = await readWhoCan()
+        let words = isAnswered ? word.map { FreeChoice.shown(at: $0, before: before, in: freeChoices) } : FolderWords.noAnswer(machine.name)
+        lastLook?.words = words
+        return words
     }
+    public private(set) var lastLook: LastLook?
     /// What this phone may choose here, and which of the messages that wait were signed for it. When the rows are there, and that is also after the page.
-    public func readWhoCan() async {
-        await loadOptions()
-        guard machine.heldMessages(in: session) > 0, let queue = try? await machine.client.queue(in: session, signatures: true) else { return }
+    /// Whether the computer said the first.
+    @discardableResult
+    public func readWhoCan() async -> Bool {
+        let isAnswered = await askForOptions()
+        guard machine.heldMessages(in: session) > 0, let queue = try? await machine.client.queue(in: session, signatures: true) else { return isAnswered }
         signedFor = Dictionary(queue.prompts.compactMap { one in one.permissions.map { (one.id, $0) } }) { $1 }
+        return isAnswered
     }
     @ObservationIgnored private var signedFor: [String: SessionSummary.Permissions] = [:]
 
@@ -2335,10 +2347,16 @@ public final class ConversationModel: Identifiable, OffersModels {
     public func scrolled(stays: Bool) { if !stays, choosing.frozen != nil { touched() } }
 
     /// The person can ask for it too, where nothing came.
-    public func loadOptions() async {
-        guard canChoose else { return }
-        // The answer could be from before the change that is under way, and nobody would know.
-        if isChoosing { isReadDue = true } else { await readOptions() }
+    public func loadOptions() async { await askForOptions() }
+
+    /// Whether an answer came, or comes with the change that is under way.
+    @discardableResult
+    private func askForOptions() async -> Bool {
+        guard canChoose else { return false }
+        guard isChoosing else { return await readOptions() }
+        // The answer could be from before that change, and nobody would know.
+        isReadDue = true
+        return true
     }
 
     /// Whether an answer came.

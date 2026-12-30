@@ -227,12 +227,16 @@ public enum AskingWords {
     static let notPossible = "Not possible here."
     static let notInACopy = "Only in the project\u{2019}s own folder, not in a copy."
     public static let switchOffTheCopy = "Switch off the copy"
+    /// To VoiceOver, because the button is gone then, and the switch is further down.
+    public static let copyIsOff = "The copy is off. The session works in the project\u{2019}s own folder."
     static let notWithFix = "\u{201C}Fix by itself\u{201D} works in a copy. Choose \u{201C}Ask me\u{201D} first."
     static let whileAnswering = "Only between two answers. Wait until this one is done, or stop it."
     static func waitsForAsking(_ machine: String) -> String { "Wait until \(machine) has said that this session asks." }
     /// Whoever looks for it in a chat or in a picked folder.
     static let onlyWhereRegistered = "A session here always asks. \u{201C}Nothing asks\u{201D} is only possible in a folder that is registered on the computer."
     public static let lookAgain = "Look again"
+    static let nothingChanged = "Nothing has changed."
+    static func canBeChosen(_ word: SessionSummary.Permissions) -> String { "\u{201C}\(name(word))\u{201D} can be chosen now." }
     /// The computer goes on offering it for such a model, and it would end the same way.
     static let modelCannot = "The model that it runs on could not do this. Choose another model first."
 

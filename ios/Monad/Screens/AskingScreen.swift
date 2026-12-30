@@ -16,7 +16,7 @@ struct AskingScreen: View {
                     // Mostly it is so already. Where nobody knows it for sure, as after a choice that got no answer, a tap makes sure.
                     WhoRow(name: AskingWords.askMe, detail: AskingWords.howAskingIs, isOn: talk.surelyAsks) { if !talk.surelyAsks { talk.askAgain() } }
                         .accessibilityIdentifier("who.ask")
-                    FreeChoiceRows(choices: talk.freeChoices, canChoose: talk.canChooseWho, choose: { talk.openPage(for: $0) }, lookAgain: { Task { await talk.lookAgainWhoCan() } })
+                    FreeChoiceRows(choices: talk.freeChoices, look: talk.lastLook, choose: { talk.openPage(for: $0) }, lookAgain: lookAgain)
                 }
                 .card()
                 if talk.freeChoices.isEmpty {
@@ -24,7 +24,7 @@ struct AskingScreen: View {
                         UnderWayLine(text: ModelWords.asking(Exact.shown(talk.machine.name)))
                     } else if let problem = talk.optionsProblem {
                         ProblemLine(text: problem)
-                        Button(AskingWords.lookAgain) { Task { await talk.lookAgainWhoCan() } }.buttonStyle(OnlyByTap(style: QuietButton()))
+                        Button(AskingWords.lookAgain) { lookAgain() }.buttonStyle(OnlyByTap(style: QuietButton()))
                     }
                 }
             }
@@ -43,6 +43,14 @@ struct AskingScreen: View {
                 saw: { talk.saw($0, of: $1) }, notNow: { talk.leaveWordPage() }, agree: { Task { await talk.agreeToWord() } }) {}
         }
         .task { await talk.readWhoCan() }
+    }
+
+    /// The answer can take a row or its reason away, and that is heard only where somebody says it.
+    private func lookAgain(at word: SessionSummary.Permissions? = nil) {
+        Task {
+            let words = await talk.lookAgainWhoCan(word)
+            announce(words)
+        }
     }
 
     private var askMe: some View {

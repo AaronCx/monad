@@ -33,10 +33,9 @@ struct WhoRow: View {
 struct FreeChoiceRows: View {
     var choices: [FreeChoice]
     var marked: SessionSummary.Permissions?
-    /// Whether anything can be tapped there now.
-    var canChoose = true
+    var look: LastLook?
     var choose: (SessionSummary.Permissions) -> Void
-    var lookAgain: () -> Void
+    var lookAgain: (SessionSummary.Permissions) -> Void
     var switchOffCopy: () -> Void = {}
 
     var body: some View {
@@ -49,7 +48,7 @@ struct FreeChoiceRows: View {
                     name: AskingWords.name(choice.id), detail: AskingWords.sentence(choice.id), more: [choice.says, choice.note].compactMap(\.self),
                     isOn: marked == choice.id
                 ) { choose(choice.id) }
-                .disabled(!canChoose).accessibilityIdentifier(Self.name(choice.id))
+                .accessibilityHint("Opens").accessibilityIdentifier(Self.name(choice.id))
             }
         }
     }
@@ -59,7 +58,8 @@ struct FreeChoiceRows: View {
 
     /// It is no button, so that the reason can be copied: the computer can name a command in it.
     private func off(_ choice: FreeChoice, _ why: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let last = look.flatMap { $0.isAt(choice) ? $0 : nil }
+        return VStack(alignment: .leading, spacing: 2) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: AskingWords.name(choice.id)).font(.body)
                 ForEach([AskingWords.sentence(choice.id), choice.says].compactMap(\.self), id: \.self) { Text(verbatim: $0) }
@@ -68,17 +68,22 @@ struct FreeChoiceRows: View {
             Text(verbatim: why).foregroundStyle(Look.ink).textSelection(.enabled).padding(.top, Look.Gap.hair)
                 .accessibilityIdentifier("\(Self.name(choice.id)).why")
             if choice.canSwitchOffCopy { small(AskingWords.switchOffTheCopy, "nocopy", choice, switchOffCopy) }
-            if choice.canLookAgain { small(AskingWords.lookAgain, "again", choice, lookAgain) }
+            if choice.canLookAgain { small(AskingWords.lookAgain, "again", choice, isBusy: last != nil && last?.words == nil) { lookAgain(choice.id) } }
+            if let words = last?.words { Text(verbatim: words).foregroundStyle(Look.quiet).accessibilityIdentifier("\(Self.name(choice.id)).looked") }
         }
         .font(.footnote).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-        .padding([.horizontal, .top], Look.Gap.large).padding(.bottom, choice.canSwitchOffCopy || choice.canLookAgain ? Look.Gap.hair : Look.Gap.large)
+        .padding([.horizontal, .top], Look.Gap.large).padding(.bottom, last?.words == nil && (choice.canSwitchOffCopy || choice.canLookAgain) ? Look.Gap.hair : Look.Gap.large)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func small(_ words: String, _ id: String, _ choice: FreeChoice, _ act: @escaping () -> Void) -> some View {
+    private func small(_ words: String, _ id: String, _ choice: FreeChoice, isBusy: Bool = false, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Text(verbatim: words).fontWeight(.semibold).foregroundStyle(Look.act).frame(minHeight: 44).contentShape(.rect)
+            HStack(spacing: Look.Gap.small) {
+                Text(verbatim: words).fontWeight(.semibold).foregroundStyle(isBusy ? Look.quiet : Look.act)
+                if isBusy { ProgressView().controlSize(.small).accessibilityHidden(true) }
+            }
+            .frame(minHeight: 44).contentShape(.rect)
         }
-        .accessibilityIdentifier("\(Self.name(choice.id)).\(id)")
+        .disabled(isBusy).accessibilityLabel(Text(verbatim: words)).accessibilityValue(isBusy ? "In progress" : "").accessibilityIdentifier("\(Self.name(choice.id)).\(id)")
     }
 }
