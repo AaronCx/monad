@@ -592,6 +592,9 @@ takes its port while it is not running, gets the next message of a chat that is 
 A server that is off, asleep on another computer, or too busy to answer ends the turn after a few seconds with a sentence that says so. The
 message stays in the chat, and no other model gets it by itself.
 
+**Claude Code on your own model.** A model with tools that holds at least 49,152 tokens is also in the list as "Local model": Claude Code does the work there, with your model in the place of Claude, and your plan is not used.
+At the computer: `monad run --backend claude-local:ollama/<model>`. Below 65,536 tokens monad's own loop is the better choice, and nobody has shown that Claude Code does better with the same model ([decision record 0025](docs/decisions/0025-claude-code-on-a-local-model.md)).
+
 ### Changing the model in the middle of a chat
 
 A chat on monad's own loop can go on with any model in the list, a local or a paid one, and come back:
