@@ -29,8 +29,9 @@ extension XCUIApplication {
     }
 
     /// Takes a page of the folded phone on, above the keyboard and what stands on that. Where there is none, the field of a search can be that high.
-    func scrollOn() {
-        let isWriting = keyboards.firstMatch.exists, start = isWriting ? 0.31 : 0.45
+    /// `edge`: what begins there does not move with the page.
+    func scrollOn(above edge: CGFloat = .infinity) {
+        let isWriting = keyboards.firstMatch.exists, start = isWriting ? 0.31 : min(0.45, (edge - 30) / frame.height)
         let end = coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start - 0.21))
         // It leaves nothing in motion. A page that goes on by itself takes the row on to the upper edge, where a tap is for the system.
         coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start)).press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)

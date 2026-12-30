@@ -27,9 +27,15 @@ final class ChoosingTests: XCTestCase {
     /// Goes on to it, or back where something above it has become shorter. With the largest letters the page is long, and a row can be higher than what is
     /// seen of it: its beginning has to be there.
     private func reach(_ wanted: XCUIElement, _ name: String) {
+        // The lines above "Start" stay where they are, and with the largest letters they begin high up.
+        var edge: CGFloat { [app.buttons["start.who"].firstMatch, place].first { $0.exists && $0.isHittable }?.frame.minY ?? app.frame.maxY }
         var isThere: Bool { wanted.exists && wanted.isHittable && wanted.frame.minY < (place.exists && place.isHittable ? place.frame.minY - 22 : app.frame.maxY - 40) }
-        for _ in 0..<80 where !isThere { if wanted.exists, wanted.frame.maxY < app.frame.minY + 100 { app.swipeDown(velocity: .slow) } else { app.scrollOn() } }
-        XCTAssert(isThere, "\(name) is out of reach")
+        // Each look takes a second on a slow Mac, so there is none after the one that found it.
+        for _ in 0..<80 {
+            if isThere { return }
+            if wanted.exists, wanted.frame.maxY < app.frame.minY + 100 { app.swipeDown(velocity: .slow) } else { app.scrollOn(above: edge) }
+        }
+        XCTFail("\(name) is out of reach")
     }
 
     private func press(_ id: String) {
@@ -40,7 +46,8 @@ final class ChoosingTests: XCTestCase {
     }
 
     private func readToTheEnd(_ name: String) {
-        for _ in 0..<40 where !yes(name).exists {
+        for _ in 0..<40 {
+            if yes(name).exists { break }
             // It can have turned into the other one since the last look.
             if readOn.exists { readOn.tap() }
             Thread.sleep(forTimeInterval: 0.6)
@@ -50,18 +57,23 @@ final class ChoosingTests: XCTestCase {
 
     // MARK: At a start
 
+    /// The line above "Start" leads to the rows, or nobody would look so far below. The keyboard goes with the first finger that moves something, also where
+    /// that is one of the lines above "Start": with the largest letters there is little else.
+    private func followTheLine() {
+        app.scrollOn()
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "the keyboard stays")
+        let line = app.buttons["start.who"].firstMatch
+        XCTAssert(line.waitForExistence(timeout: 10) && line.isHittable, "nothing says that it asks")
+        line.tap()
+    }
+
     /// Found, read, chosen and started, and the conversation says who decides there.
     private func startWithoutQuestions(_ more: [String] = []) {
         openTheSheet("138-who-from-the-list", more)
+        followTheLine()
+        // With the largest letters the first row alone is higher than what is seen of it.
+        if more.isEmpty { XCTAssert(element("who.ask").wait(for: \.isHittable, toEqual: true, timeout: 10), "the line does not lead to the rows") }
         // As the sheet opens a copy is on, so it is no button yet. The one in the row switches that off and chooses nothing.
-        if more.isEmpty {
-            // The line above "Start" leads there, or nobody would look so far below. The keyboard goes with the first finger that moves the page.
-            app.swipeUp(velocity: .slow)
-            let line = app.buttons["start.who"].firstMatch
-            XCTAssert(line.waitForExistence(timeout: 10), "nothing says that it asks")
-            line.tap()
-            XCTAssert(element("who.ask").wait(for: \.isHittable, toEqual: true, timeout: 10), "the line does not lead to the rows")
-        }
         reach(element("who.skip"), "the row")
         XCTAssertFalse(app.buttons["who.skip"].firstMatch.exists, "it can be tapped in a copy")
         press("who.skip.nocopy")
@@ -100,6 +112,7 @@ final class ChoosingTests: XCTestCase {
     /// Lines that break elsewhere were not read. Folding does the same, and nothing here can fold a phone.
     func testTurningLeavesThePageOpenAndUnread() throws {
         openTheSheet("138-who-from-the-list", largest)
+        followTheLine()
         reach(element("who.auto"), "the row")
         press("who.auto.nocopy")
         press("who.auto")
@@ -147,7 +160,10 @@ final class ChoosingTests: XCTestCase {
         XCTAssert(app.navigationBars["Session"].firstMatch.waitForExistence(timeout: 10))
         // This sheet has the lower half of the screen, so it is pulled up as in the other tests of it. A drag from above it would move nothing.
         let permissions = app.buttons["session.permissions"].firstMatch
-        for _ in 0..<6 where !(permissions.exists && permissions.isHittable) || permissions.frame.maxY > app.frame.maxY - 60 { app.swipeUp(velocity: .slow) }
+        for _ in 0..<6 {
+            if permissions.exists, permissions.isHittable, permissions.frame.maxY <= app.frame.maxY - 60 { break }
+            app.swipeUp(velocity: .slow)
+        }
         press("session.permissions")
         XCTAssert(app.buttons["who.ask"].firstMatch.waitForExistence(timeout: 10) && app.buttons["who.ask"].firstMatch.isSelected, "it does not say that the session asks")
         XCTAssert(app.buttons["who.auto"].firstMatch.waitForExistence(timeout: 15), "it is not offered")

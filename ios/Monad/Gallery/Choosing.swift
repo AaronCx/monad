@@ -107,6 +107,8 @@ enum ChoosingPicture: String, CaseIterable {
     private func inASession(_ demo: Demo, _ isUnfolded: Bool) async throws -> Gallery.Stage {
         let studio = demo.studio
         let session = await studio.tell("Mend the tests that fail", project: "harbor-api", context: 0.12, turns: [("Which tests fail?", [.say("Two of 14: the one for retries, and the one for names.")])])
+        // Nobody told the phone of it.
+        await demo.app.machines[0].refresh()
         let talk = demo.app.machines[0].conversation(session)
         try await reach { talk.summary != nil }
         if self == .conversation { return Gallery.Stage(view: AnyView(Gallery.pushed { ChatScreen(talk: talk) }), act: { try await reach { talk.link == .live && talk.canChooseWho } }) }
