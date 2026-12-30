@@ -39,6 +39,7 @@ import { changedSince, plannedCommands, type ProjectState, projectState, type Re
 import {
   DECIDED_BY_META_KEY,
   deviceLabel,
+  modelInId,
   PROMPT_DEVICE_META_KEY,
   PROMPT_ID_META_KEY,
   parseBackendId,
@@ -55,7 +56,7 @@ import {
   lexicalPath,
   resolvePhysicalPath,
 } from "./containment.ts";
-import { onlyTalks, whyNoSession, whyNotThisModel } from "./gated-harness.ts";
+import { isClaudeCode, onlyTalks, whyNoSession, whyNotThisModel } from "./gated-harness.ts";
 import { monadStateDir } from "./paths.ts";
 import {
   asksAgain,
@@ -1677,7 +1678,7 @@ export class SessionManager {
       }
       const why = this.whyItAsks(record, now, prompt.deviceId);
       if (why !== undefined) {
-        throw new PermissionsRefusedError(why, now);
+        throw new PermissionsRefusedError(why, now, record.backend);
       }
     }
     if (named) {
@@ -1887,7 +1888,7 @@ export class SessionManager {
     }
     const why = this.whyItAsks(record, to, by.deviceId);
     if (why !== undefined) {
-      throw new PermissionsRefusedError(why, to);
+      throw new PermissionsRefusedError(why, to, record.backend);
     }
     const was = this.store.permissionsRow(id);
     if (was?.permissions === to && this.store.ownsRun(was, this.pid)) {
@@ -2585,8 +2586,7 @@ export class SessionManager {
       throw new SessionOptionError("model", whyNot);
     }
     const same = isDeepStrictEqual(runOptions(record), { model: undefined, effort: undefined, ...options });
-    const is = parseBackendId(options.backend);
-    const model = is?.kind === "native" ? is.model : options.model;
+    const model = modelInId(options.backend) ?? options.model;
     const payload: OptionsChangedPayload = {
       backend: options.backend,
       ...(model === undefined ? {} : { model }),
@@ -2624,8 +2624,9 @@ export class SessionManager {
   private moveTo(record: SessionRecord, backend: string, agreement?: Receiver): { agreed: Array<[string, string]>; isNew: boolean } | undefined {
     const [was, is] = [parseBackendId(record.backend), parseBackendId(backend)];
     const [from, to] = [providerName(record.backend), providerName(backend)];
-    const moves = this.receiverOf !== undefined && from !== undefined && to !== undefined && from !== to;
-    if (is === undefined || (!moves && !isDeepStrictEqual({ ...was, model: "" }, { ...is, model: "" }))) {
+    const inLoop = was?.kind === "native" && is?.kind === "native"; // Anything else keeps the model that its id names, too.
+    const moves = inLoop && this.receiverOf !== undefined && from !== undefined && to !== undefined && from !== to;
+    if (is === undefined || (!moves && !isDeepStrictEqual(inLoop ? { ...was, model: "" } : was, inLoop ? { ...is, model: "" } : is))) {
       throw new Error(`session ${record.id} stays on its harness and provider: ${record.backend} cannot become ${backend}`);
     }
     const receiver = this.receiverOf?.(backend);
@@ -3783,7 +3784,7 @@ function endOf(session: LiveSession, answer?: PromptResponse): { turn: Turn } | 
   if (!session.sent || !session.sentOn) {
     return notSentOf(session);
   }
-  const lacksSome = session.shortened || (session.justLoaded && parseBackendId(session.sentOn.backend)?.kind === "claude-acp");
+  const lacksSome = session.shortened || (session.justLoaded && isClaudeCode(session.sentOn.backend));
   const turn = turnOf(session.sentOn, answer, lacksSome);
   session.justLoaded &&= turn.tokens === undefined;
   return { turn };
@@ -3831,10 +3832,10 @@ function withDecider(params: SessionNotification, asked: Set<string> | undefined
   return { ...params, update: { ...update, _meta: decided ? { ...meta, [DECIDED_BY_META_KEY]: "claude" } : meta } };
 }
 
-/** The provider of an id of monad's own loop whose address is the settings' to say. */
+/** The provider of an id of monad's own loop, or of Claude Code on a local model, whose address is the settings' to say. */
 function providerName(backend: string): string | undefined {
   const spec = parseBackendId(backend);
-  return spec?.kind === "native" && spec.baseURL === undefined ? spec.provider : undefined;
+  return spec?.kind === "claude-local" || (spec?.kind === "native" && spec.baseURL === undefined) ? spec.provider : undefined;
 }
 
 function runOptions({ backend, model, effort }: SessionRecord): RunOptions {

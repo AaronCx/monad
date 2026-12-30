@@ -1,12 +1,20 @@
 import type { ContentBlock, SessionNotification } from "@agentclientprotocol/sdk";
 import { parseBackendId } from "@aaroncx/protocol";
+import { isClaudeCode } from "./gated-harness.ts";
 
 /** What a person is told of a message that monad does not send to the session's backend. */
 export function commandRefusal(backend: string | undefined): string {
-  return `This command works only in ${kindOf(backend) === "codex-acp" ? "Codex" : "Claude"}'s own terminal.`;
+  if (isLocal(backend)) {
+    return "This command is not there with a local model.";
+  }
+  return `This command works only in ${isCodex(backend) ? "Codex" : "Claude"}'s own terminal.`;
 }
 
-const kindOf = (backend = "claude-acp") => parseBackendId(backend)?.kind;
+const isCodex = (backend = "") => parseBackendId(backend)?.kind === "codex-acp";
+const isLocal = (backend = "") => parseBackendId(backend)?.kind === "claude-local";
+
+/** With a local model these say what it cost, which Claude Code makes up (decision record 0025). */
+const PRICES: readonly string[] = ["usage", "cost", "stats"];
 
 /**
  * The commands that act by themselves when a message to Claude begins with one: no tool is called, so monad would not
@@ -73,19 +81,19 @@ const MCP_PROMPT = /^\S+\s+\(MCP\)/i;
  * `/mcp__server__name`, which nothing lists.
  */
 export function refusesCommand(backend: string | undefined, prompt: readonly ContentBlock[]): boolean {
-  const kind = kindOf(backend);
-  if (kind !== "claude-acp" && kind !== "codex-acp") {
+  const codex = isCodex(backend);
+  if (!codex && !isClaudeCode(backend ?? "claude-acp")) {
     return false;
   }
   return prompt.some((block) => {
     const text =
       block.type === "text" ? block.text : block.type === "resource_link" ? block.uri : block.type === "resource" ? block.resource.uri : "";
-    const [, word = ""] = (kind === "codex-acp" ? CODEX_COMMAND : COMMAND).exec(text) ?? [];
+    const [, word = ""] = (codex ? CODEX_COMMAND : COMMAND).exec(text) ?? [];
     const name = word.replace(/\p{C}/gu, "").toLowerCase();
-    if (kind === "codex-acp") {
+    if (codex) {
       return REFUSED_CODEX_COMMANDS.includes(name);
     }
-    return REFUSED_COMMANDS.includes(name) || /^mcp(:|__)/.test(name) || (word !== "" && MCP_PROMPT.test(text.slice(text.indexOf("/") + 1)));
+    return REFUSED_COMMANDS.includes(name) || (isLocal(backend) && PRICES.includes(name)) || /^mcp(:|__)/.test(name) || (word !== "" && MCP_PROMPT.test(text.slice(text.indexOf("/") + 1)));
   });
 }
 

@@ -6,6 +6,7 @@ import {
   containmentOf,
   daemonInfoPath,
   daemonPidPath,
+  deriveClaudeDoorToken,
   deriveMountToken,
   ensureAuthToken,
   isPicked,
@@ -28,6 +29,7 @@ import {
   createBackendFactory,
   createCodexBackend,
   createClaudeBackend,
+  createClaudeLocalBackend,
   createOpencodeBackend,
   HARNESSES,
   lookAtHarness,
@@ -40,6 +42,7 @@ import {
   runOpencodeGate,
 } from "@aaroncx/backends";
 import {
+  createClaudeDoor,
   createMixedResolver,
   createNativeBackend,
   httpChecksCaller,
@@ -49,15 +52,16 @@ import {
   providersNotes,
   reapNativeLeftovers,
 } from "@aaroncx/backends/native";
-import { APP_DEFAULT_PORT, type DaemonInfo } from "@aaroncx/protocol";
+import { APP_DEFAULT_PORT, type DaemonInfo, modelInId, parseBackendId } from "@aaroncx/protocol";
 import { createDaemonAgentFactory } from "./acp-agent.ts";
 import { AppDoor } from "./app/door.ts";
 import { createAppMixedRoutes } from "./app/mixed.ts";
 import { createAppControlRoute } from "./app/master.ts";
 import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
 import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
+import { createClaudeDoorRoute, isClaudeDoorPath } from "./claude-door.ts";
 import { createControlHandler } from "./control.ts";
-import { type GatedKind, Harnesses, receiverOf, unlisted } from "./harnesses.ts";
+import { type GatedKind, Harnesses, inOwnLoop, receiverOf, unlisted } from "./harnesses.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
 import { createProjectControlRoute } from "./project-control.ts";
 
@@ -264,6 +268,16 @@ const noticed =
     }
   };
 const lookAtOpencode = opencodeLooks(opencodeTest);
+/** The same for both ways to run Claude Code. */
+const claudeOptions = {
+  logDir,
+  startedByPhone: (id: string) => store.writing.startedByPhone(id),
+  copiedFrom: (id: string) => store.writing.copiedFrom(id),
+  isChat: (id: string) => store.writing.origin(id)?.kind === "chat",
+};
+const computer = () => ({ machine: door.machineName(), secret: token });
+/** Who gets a chat on this backend now. */
+const receiver = (backend: string) => receiverOf(backend, process.env, computer());
 // MONAD_IDLE_END_MS shortens the 30 minutes after which an idle vendor process ends, for tests (decision record 0014).
 const idleEndEnv = Number(process.env.MONAD_IDLE_END_MS ?? "");
 const manager: SessionManager = new SessionManager({
@@ -272,13 +286,16 @@ const manager: SessionManager = new SessionManager({
   createBackend: createBackendFactory({
     // MONAD_BACKEND_CMD (read per backend start) overrides the vendor command
     // for tests; CLAUDE_AGENT_LOGS makes the adapter log under $MONAD_HOME.
-    claude: createClaudeBackend({
-      logDir,
-      checksMcp,
-      startedByPhone: (id) => store.writing.startedByPhone(id),
-      copiedFrom: (id) => store.writing.copiedFrom(id),
-      isChat: (id) => store.writing.origin(id)?.kind === "chat",
-      commandEnvFile: join(stateDir, "claude-command-env.sh"),
+    claude: createClaudeBackend({ ...claudeOptions, checksMcp, commandEnvFile: join(stateDir, "claude-command-env.sh") }),
+    claudeLocal: createClaudeLocalBackend({
+      ...claudeOptions,
+      commandEnvFile: join(stateDir, "claude-local-command-env.sh"),
+      localModel: async ({ id, backend }) => ({
+        ...(await harnesses.forClaude(backend, computer())),
+        model: modelInId(backend) as string,
+        address: `http://127.0.0.1:${bound.port}/claude/${id}`,
+        token: deriveClaudeDoorToken(token, id),
+      }),
     }),
     codex: noticed("codex-acp", createCodexBackend(codexTest)),
     opencode: noticed("opencode-acp", createOpencodeBackend({ ...opencodeTest, testProviders, onTold: () => harnesses.offersOther("opencode-acp") })),
@@ -293,7 +310,7 @@ const manager: SessionManager = new SessionManager({
       },
     }),
   }),
-  receiverOf: (backend) => receiverOf(backend, process.env, { machine: door.machineName(), secret: token }),
+  receiverOf: receiver,
 });
 
 const startedAt = new Date();
@@ -305,8 +322,22 @@ const startedAt = new Date();
 const sseGraceEnv = Number(process.env.MONAD_SSE_GRACE_MS ?? "");
 // Non-ACP paths: /mcp/<sessionId> first (per-session checks MCP mounts,
 // which authenticate themselves against that session's mount token and
-// refuse the daemon token), then the authenticated /v1/* control API.
+// refuse the daemon token), /claude/<sessionId> in the same way (the local
+// model of a session's Claude Code), then the authenticated /v1/* control API.
 const mcpRoute = createMcpRoute({ manager, daemonToken: token });
+const claudeDoorRoute = createClaudeDoorRoute({
+  daemonToken: token,
+  chatOf(id) {
+    const { backend = "", status } = manager.get(id) ?? {};
+    const spec = parseBackendId(backend);
+    if (spec?.kind !== "claude-local" || status === "closed") {
+      return undefined;
+    }
+    const mark = receiver(backend)?.mark;
+    return { backend: inOwnLoop(backend), isAgreed: mark !== undefined && mark === store.agreed(id).get(spec.provider) };
+  },
+  answer: createClaudeDoor(),
+});
 const harnesses = new Harnesses({
   // In the state directory, which is no project: the vendor reads the settings of the folder it starts in.
   lookAtClaude: (signal) => lookAtHarness(HARNESSES["claude-acp"], { cwd: stateDir, signal }),
@@ -360,7 +391,7 @@ const door = new AppDoor({
     writeDaemonInfo(appPort);
     if (appPort !== undefined) {
       // Asked before the first phone does, whose answer does not wait for it.
-      harnesses.list({ machine: door.machineName(), secret: token });
+      harnesses.list(computer());
     }
   },
 });
@@ -405,7 +436,7 @@ const controlHandler = createControlHandler({
   mixedTurns: () => mixed?.sessions.turns ?? 0,
   mixedDestinations: mixedResolver.list,
   mixedUnavailable: mixedResolver.unavailable,
-  harnesses: () => harnesses.look({ machine: door.machineName(), secret: token }),
+  harnesses: () => harnesses.look(computer()),
   askAgain: (id) => door.askAgain(id),
   version: VERSION,
   startedAt,
@@ -420,11 +451,11 @@ const whyNotReady = async (backend: string, model?: string): Promise<string | un
   (await harnesses.whyNotReady(backend)) ?? (backend === "opencode-acp" && model !== undefined ? lookAtOpencode.whyNotOn(model) : undefined);
 const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: VERSION, whyNotReady }), {
   authToken: token,
-  // The mount route does its own bearer check; the blanket daemon-token
-  // check must not run in front of it (decision record 0009).
-  selfAuthenticated: isMcpMountPath,
+  // These two do their own bearer check; the blanket daemon-token
+  // check must not run in front of them (decision records 0009 and 0025).
+  selfAuthenticated: (path) => isMcpMountPath(path) || isClaudeDoorPath(path),
   fallback: (req, res) => {
-    if (mcpRoute(req, res) || appControlRoute(req, res) || projectRoute(req, res)) {
+    if (mcpRoute(req, res) || claudeDoorRoute(req, res) || appControlRoute(req, res) || projectRoute(req, res)) {
       return;
     }
     controlHandler(req, res);

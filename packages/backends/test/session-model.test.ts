@@ -423,6 +423,7 @@ describe("a native session", () => {
     };
     const factory = createBackendFactory({
       claude: notThisOne,
+      claudeLocal: notThisOne,
       codex: notThisOne,
       opencode: notThisOne,
       native: () => {

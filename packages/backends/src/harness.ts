@@ -1,5 +1,6 @@
 import type { BackendSpec, BackendState, HarnessState, ModelChoice, SessionMode } from "@aaroncx/protocol";
 import { CLAUDE_HARNESS, defaultChildEnv } from "./claude.ts";
+import { CLAUDE_LOCAL_HARNESS } from "./claude-local.ts";
 import { CODEX_HARNESS } from "./codex/harness.ts";
 import { OPENCODE_HARNESS } from "./opencode/harness.ts";
 
@@ -66,6 +67,7 @@ export const HARNESSES = {
   "claude-acp": CLAUDE_HARNESS,
   "codex-acp": CODEX_HARNESS,
   "opencode-acp": OPENCODE_HARNESS,
+  "claude-local": CLAUDE_LOCAL_HARNESS,
   // The policy answers for a read that is surely inside the folder (engine/policy.ts).
   native: { id: "monad", name: "monad", readsUnasked: true },
 } satisfies Record<BackendSpec["kind"], Harness>;

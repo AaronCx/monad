@@ -20,6 +20,7 @@ import {
   ERROR_NOTIFICATION_METHOD,
   type ErrorPayload,
   type EventRecord,
+  modelInId,
   MODEL_META_KEY,
   ModelIdSchema,
   parseBackendId,
@@ -274,8 +275,8 @@ function requestedModel(meta: Record<string, unknown> | null | undefined, backen
     return undefined;
   }
   const { data: model } = ModelIdSchema.safeParse(meta[MODEL_META_KEY]);
-  if (model === undefined || parseBackendId(backend ?? "claude-acp")?.kind === "native") {
-    throw RequestError.invalidParams(undefined, `_meta["${MODEL_META_KEY}"]: ${model === undefined ? "a model's id is expected" : "the id of a native backend names its model"}`);
+  if (model === undefined || modelInId(backend ?? "") !== undefined) {
+    throw RequestError.invalidParams(undefined, `_meta["${MODEL_META_KEY}"]: ${model === undefined ? "a model's id is expected" : "the id of this backend names its model"}`);
   }
   return model;
 }

@@ -28,8 +28,8 @@ interface Bench {
 }
 
 /**
- * A real monadd with a pinned program behind monad's gate, a model server on loopback, a made-up sign-in and a paired phone:
- * src/main.ts under bun with a MONAD_HOME of its own.
+ * A real monadd with a pinned program behind monad's gate, or with Claude Code on a local model, a model server on loopback, a made-up
+ * sign-in and a paired phone: src/main.ts under bun with a MONAD_HOME of its own.
  */
 export class GatedMonadd<B extends Bench> {
   /** Where every program of this monadd puts what it needs for a while. */
@@ -42,7 +42,7 @@ export class GatedMonadd<B extends Bench> {
 
   /** `more`: of monadd's environment. */
   constructor(
-    readonly backend: "claude-acp" | "codex-acp" | "opencode-acp",
+    readonly backend: "claude-acp" | "codex-acp" | "opencode-acp" | `claude-local:${string}`,
     readonly bench: B,
     readonly more: Record<string, string>,
   ) {

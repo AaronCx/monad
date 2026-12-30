@@ -21,7 +21,7 @@ function dispatching() {
   };
   const store = new SessionStore({ dbPath: ":memory:" });
   stores.push(store);
-  const createBackend = createBackendFactory({ claude: named("claude"), codex: named("codex"), opencode: named("opencode"), native: named("native") });
+  const createBackend = createBackendFactory({ claude: named("claude"), claudeLocal: named("claude-local"), codex: named("codex"), opencode: named("opencode"), native: named("native") });
   return { started, store, manager: new SessionManager({ store, createBackend }) };
 }
 
@@ -29,11 +29,13 @@ test("the id on the record chooses the backend", async () => {
   const { started, manager } = dispatching();
   const cwd = process.cwd();
   await manager.create({ cwd });
+  await manager.create({ cwd, backend: "claude-local:ollama/qwen3:8b" });
   await manager.create({ cwd, backend: "codex-acp" });
   await manager.create({ cwd, backend: "opencode-acp", model: "anthropic/claude-x" });
   await manager.create({ cwd, backend: "native:openai-compatible/org/m@http://127.0.0.1:8080/v1" });
   expect(started).toEqual([
     "claude: claude-acp",
+    "claude-local: claude-local:ollama/qwen3:8b",
     "codex: codex-acp",
     "opencode: opencode-acp",
     "native: native:openai-compatible/org/m@http://127.0.0.1:8080/v1",
@@ -52,15 +54,15 @@ test("shutdown reaches a backend of each kind that is still starting", async () 
     });
   const store = new SessionStore({ dbPath: ":memory:" });
   stores.push(store);
-  const createBackend = createBackendFactory({ claude: hanging("claude"), codex: hanging("codex"), opencode: hanging("opencode"), native: hanging("native") });
+  const createBackend = createBackendFactory({ claude: hanging("claude"), claudeLocal: hanging("claude-local"), codex: hanging("codex"), opencode: hanging("opencode"), native: hanging("native") });
   const manager = new SessionManager({ store, createBackend });
   const cwd = process.cwd();
-  const starts = [{}, { backend: "codex-acp" }, { backend: "opencode-acp", model: "xai/grok-x" }, { backend: "native:openai-compatible/m@http://127.0.0.1:8080/v1" }].map((more) =>
+  const starts = [{}, { backend: "claude-local:ollama/qwen3:8b" }, { backend: "codex-acp" }, { backend: "opencode-acp", model: "xai/grok-x" }, { backend: "native:openai-compatible/m@http://127.0.0.1:8080/v1" }].map((more) =>
     manager.create({ cwd, ...more }).catch(() => {}),
   );
   await manager.shutdown();
   await Promise.all(starts);
-  expect(stopped.sort()).toEqual(["claude", "codex", "native", "opencode"]);
+  expect(stopped.sort()).toEqual(["claude", "claude-local", "codex", "native", "opencode"]);
 });
 
 test("an id this monad does not know fails its own session only, and says so", async () => {
@@ -82,8 +84,8 @@ test("no other id starts anything, least of all Claude under the name of another
     started.push(name);
     throw new Error("started");
   };
-  const create = createBackendFactory({ claude: starts("claude"), codex: starts("codex"), opencode: starts("opencode"), native: starts("native") });
-  for (const backend of ["Codex-acp", "codex-acp ", "codex", "opencode", "OpenCode-acp", "claude", "Claude-acp", "claude-acp ", "native", "native:", "toString", ""]) {
+  const create = createBackendFactory({ claude: starts("claude"), claudeLocal: starts("claude-local"), codex: starts("codex"), opencode: starts("opencode"), native: starts("native") });
+  for (const backend of ["Codex-acp", "codex-acp ", "codex", "opencode", "OpenCode-acp", "claude", "Claude-acp", "claude-acp ", "claude-local", "Claude-local:ollama/m", "native", "native:", "toString", ""]) {
     const record = { id: "s", backend } as unknown as SessionRecord;
     expect(() => create(record, {} as never, new AbortController().signal)).toThrow(
       `session s names backend "${backend}", which this monad cannot run`,

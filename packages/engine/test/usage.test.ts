@@ -315,6 +315,18 @@ describe("the end of a turn", () => {
     expect(next.turns(id).map((turn) => [turn?.tokens?.[0]?.input, turn?.partial])).toEqual([[1, undefined], [undefined, undefined], [2, true], [3, undefined]]);
   });
 
+  test("it counts like that with a local model in its place, too", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = monad(dbPath);
+    const { id } = await first.manager.create({ cwd: "/tmp/repo", backend: "claude-local:ollama/qwen3:8b" });
+    first.backends[0]?.hooks.setAgentSessionId("the vendor's own");
+    await first.say(id, claude(["qwen3:8b", 1, 0, 0, 1]));
+    first.close();
+    const next = monad(dbPath);
+    await next.say(id, claude(["qwen3:8b", 2, 0, 0, 1]));
+    expect(next.turns(id).map((turn) => [turn?.tokens?.[0]?.input, turn?.partial])).toEqual([[1, undefined], [2, true]]);
+  });
+
   test("a conversation that was not there any more, so that a new one began, is counted whole", async () => {
     const dbPath = join(newDir(), "monad.db");
     const first = monad(dbPath);

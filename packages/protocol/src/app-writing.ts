@@ -331,7 +331,7 @@ export type ModelProvider = z.infer<typeof ModelProviderSchema>;
  */
 export const MachineBackendSchema = z.strictObject({
   /**
-   * As a session names it: "claude-acp", "opencode-acp", "native:openai-compatible/qwen". Two that no session can name say what is
+   * As a session names it: "claude-acp", "opencode-acp", "claude-local:ollama/qwen3:8b", "native:openai-compatible/qwen". Two that no session can name say what is
    * wrong with the loop's settings: "native:openai", with a provider alone, that models of it cannot run, and "native"
    * what is wrong with them as a whole, no model among them for one.
    */
