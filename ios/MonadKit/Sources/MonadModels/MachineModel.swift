@@ -1109,7 +1109,11 @@ public final class MachineModel: Identifiable {
     func lastChange(in session: String) -> Int64 { changes[session]?.seq ?? 0 }
 
     private func heardWhoSaysYes(in session: String, wasFree: Bool) {
-        guard let asking = asking(in: session), !asking.isFree else { return }
+        guard let asking = asking(in: session) else { return }
+        if asking.isFree {
+            conversations[session]?.model?.rowsAreOver()
+            return
+        }
         // Not once more: each try makes the open numbers of all phones void.
         if let wish = wishes[session], wish.countsNews, newest(of: session) > wish.after { endWish(session) }
         // What is being read now has the numbers of after that, or the news of it are applied once more when it is there.

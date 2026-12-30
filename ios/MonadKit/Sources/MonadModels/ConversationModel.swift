@@ -607,6 +607,8 @@ public final class ConversationModel: Identifiable, OffersModels {
         }
     }
     private var isWhoOpen = false
+    /// Somebody chose, here or on another phone. When the session asks again, they are not there by themselves.
+    func rowsAreOver() { showsWhoDecides = false }
     /// In the computer's order, by its last answer.
     public var freeChoices: [FreeChoice] {
         guard machine.info?.supportsModes == true else { return [] }
@@ -727,7 +729,11 @@ public final class ConversationModel: Identifiable, OffersModels {
         (wordPage, wordOutcome, isWhoOpen) = (nil, nil, false)
         wordsChosen += 1
     }
-    private func backToTheRows(_ words: String?) { (wordPage, wordOutcome) = (nil, words) }
+    /// They are open under the page. News that came while the choice was under way can have closed them.
+    private func backToTheRows(_ words: String?) {
+        if wordPage != nil { isWhoOpen = asking?.isFree != true }
+        (wordPage, wordOutcome) = (nil, words)
+    }
 
     // MARK: Said aloud
 

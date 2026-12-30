@@ -91,6 +91,22 @@ import Testing
         await room.end()
     }
 
+    /// They are not there again an hour later, over whatever the person does then.
+    @Test(arguments: [true, false]) func whatSomebodyElseChoosesEndsThemForGood(isUnderTheFinger: Bool) async throws {
+        let room = try await room(), talk = room.talk
+        if isUnderTheFinger {
+            room.asked.meanwhile = { try? await room.choose(.auto) }
+            await room.host.refuse(Self.route, 409, "permissions_changed")
+            try await read(.skip, in: room)
+            await talk.agreeToWord()
+        } else { try await room.choose(.auto) }
+        try await eventually("closed") { room.word == .auto && !talk.showsWhoDecides && talk.wordPage == nil }
+        await room.host.end(room.session, for: .hour)
+        try await room.asks()
+        #expect(!talk.showsWhoDecides)
+        await room.end()
+    }
+
     /// A question that is open between two answers is no answer that runs.
     @Test func whileAnAnswerRunsNothingCanBeChosen() async throws {
         let room = try await room(), talk = room.talk
