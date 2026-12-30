@@ -32,6 +32,8 @@ struct UsageScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .closeButton()
         .readsAnewWhenPulled { await usage.load() }
+        // All below it is another one then.
+        .onChange(of: usage.chosenDay) { if usage.state == .sums { announce("\(title): \(UsageWords.amount(usage.total))") } }
         // Also when the app is back: a day can have begun meanwhile, and a load that was cut off by leaving says nothing.
         .task(id: phase == .active ? usage.occasion : nil) { if phase == .active { await usage.load() } }
         .task(id: phase == .active) { if phase == .active { await usage.watch() } }
@@ -71,13 +73,12 @@ struct UsageScreen: View {
                 let sum = usage.total
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(usage.chosenDay.map { "Tokens on \(short($0))" } ?? (usage.span == .day ? "Tokens today" : "Tokens in \(usage.span.rawValue)"))
-                            .font(.subheadline).foregroundStyle(Look.quiet)
+                        Text(title).font(.subheadline).foregroundStyle(Look.quiet)
                         Spacer(minLength: 0)
                         // One computer is there, and another one still has to answer.
                         if usage.isLoading, state == .sums { ProgressView().controlSize(.small) }
                         // As high as the words beside it, so that the bars stay where they are when it comes.
-                        if usage.chosenDay != nil { Button { usage.chosenDay = nil } label: { Chip(text: "All days") }.buttonStyle(.plain).padding(.vertical, -Chip.reach) }
+                        if !type.isAccessibilitySize { allDays.padding(.vertical, -Chip.reach) }
                     }
                     if state == .sums {
                         Text(verbatim: UsageWords.amount(sum)).font(.system(.largeTitle, weight: .semibold)).foregroundStyle(Look.ink)
@@ -89,6 +90,8 @@ struct UsageScreen: View {
                 case .nothing: Text(UsageWords.nothing).foregroundStyle(Look.ink)
                 case .sums:
                     chart
+                    // Very large letters leave no room for it beside the words above.
+                    if type.isAccessibilitySize { allDays }
                     ForEach(UsageWords.gaps(sum), id: \.self, content: quiet)
                 case .missing: EmptyView()
                 }
@@ -96,6 +99,12 @@ struct UsageScreen: View {
             }
             .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
         }
+    }
+
+    private var title: String { usage.chosenDay.map { "Tokens on \(short($0))" } ?? (usage.span == .day ? "Tokens today" : "Tokens in \(usage.span.rawValue)") }
+
+    @ViewBuilder private var allDays: some View {
+        if usage.chosenDay != nil { Button { usage.chosenDay = nil } label: { Chip(text: UsageWords.allDays) }.buttonStyle(.plain) }
     }
 
     /// Inside a card, where a line begins at its edge.
@@ -116,10 +125,14 @@ struct UsageScreen: View {
                     .annotation(position: .top, spacing: 3, overflowResolution: .init(x: .fit(to: .chart))) {
                         if day.sum.tokens == most { Text(verbatim: UsageWords.amount(day.sum)).font(.caption2).foregroundStyle(Look.quiet).fixedSize() }
                     }
-                    .accessibilityLabel(short(day.id)).accessibilityValue(UsageWords.amount(day.sum))
+                    // A bar cannot say that it is a button. What lies over it does.
+                    .accessibilityHidden(true)
             }
-            // The selection of iOS is over when the finger leaves, and then nobody can read the lists of that day.
-            .chartGesture { chart in SpatialTapGesture().onEnded { usage.tapped(chart.value(atX: $0.location.x)) } }
+            .chartOverlay { chart in
+                GeometryReader { space in
+                    if let plot = chart.plotFrame.map({ space[$0] }) { toChoose(days, width: plot.width).padding(.leading, plot.minX).padding(.top, plot.minY) }
+                }
+            }
             .chartYAxis {
                 AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
                     AxisGridLine().foregroundStyle(Look.line)
@@ -135,6 +148,23 @@ struct UsageScreen: View {
             // Seven names of days stand beside each other. What the bars say is above in letters of any size, for a day after a tap on it.
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
+    }
+
+    /// Over the bars and the names below them. The selection of iOS is over when the finger leaves, and then nobody can read the lists of that day.
+    private func toChoose(_ days: [UsageModel.Part], width: CGFloat) -> some View {
+        // Thirty bars are narrower than a finger, so one can also hold and move on to the right one.
+        let slide = LongPressGesture(minimumDuration: 0.2).sequenced(before: DragGesture(minimumDistance: 0)).onChanged {
+            if case .second(true, let finger?) = $0, let day = usage.day(at: finger.location.x / width), day != usage.chosenDay { usage.chosenDay = day }
+        }
+        return HStack(spacing: 0) {
+            ForEach(days) { day in
+                Color.clear.accessibilityElement().accessibilityLabel(short(day.id)).accessibilityValue(UsageWords.amount(day.sum))
+                    .accessibilityHint(UsageWords.onlyThisDay).accessibilityAddTraits(usage.chosenDay == day.id ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { usage.tapped(day.id) }
+            }
+        }
+        .frame(width: width).contentShape(.rect)
+        .gesture(slide.exclusively(before: SpatialTapGesture().onEnded { usage.tapped(usage.day(at: $0.location.x / width)) }))
     }
 
     @ViewBuilder private func parts(_ title: LocalizedStringKey, _ parts: [UsageModel.Part]) -> some View {

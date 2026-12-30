@@ -14,9 +14,10 @@ public enum UsageWords {
     public static func amount(_ sum: UsageModel.Sum) -> String {
         sum.isUnknown ? "Not known" : sum.isAtLeast ? "At least \(amount(sum.tokens, atLeast: true))" : amount(sum.tokens)
     }
-    /// Below the large number, and rounded as that one is. Nil where there is nothing to divide.
+    /// Below the large number, and rounded as that one is. Nil where there is nothing to divide. A day without anything is only there once it was chosen.
     public static func inAndOut(_ sum: UsageModel.Sum) -> String? {
         func words(_ tokens: Int64) -> String { amount(tokens, atLeast: sum.isAtLeast) }
+        if sum == UsageModel.Sum() { return nothingThatDay }
         return sum.isUnknown ? nil : "\(words(sum.input)) read, of them \(words(sum.cached)) from the cache. \(words(sum.output)) written."
     }
 
@@ -36,6 +37,10 @@ public enum UsageWords {
     private static func turns(_ turns: Int) -> String { turns == 1 ? "1 turn" : "\(count(turns)) turns" }
 
     public static let nothing = "Nothing was used in this time."
+    public static let nothingThatDay = "Nothing was used on this day."
+    public static let allDays = "All days"
+    /// For VoiceOver.
+    public static let onlyThisDay = "Shows only this day."
 
     // MARK: Parts
 

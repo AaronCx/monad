@@ -86,6 +86,8 @@ enum UsagePicture: String, CaseIterable {
     case zones = "08-usage-two-zones"
     case limits = "08-usage-limits"
     case loading = "08-usage-loading"
+    /// All of it is of one day, on which nobody used the other computer.
+    case day = "08-usage-one-day"
 
     var shots: [Gallery.Shot] {
         func shot(_ end: String, _ size: CGSize, _ type: DynamicTypeSize = .large) -> Gallery.Shot { Gallery.Shot(rawValue + end, size: size, type: type) { try await stage() } }
@@ -96,6 +98,7 @@ enum UsagePicture: String, CaseIterable {
         case .usual: [page, shot("-folded", Gallery.folded), shot("-unfolded", Gallery.unfolded)] + large
         case .unknown, .limits: [page] + large
         case .zones: [page]
+        case .day: [page, large[0]]
         case .nothing, .failed, .loading: [shot("", self == .failed ? Gallery.tall(2100) : Gallery.folded)]
         }
     }
@@ -108,7 +111,7 @@ enum UsagePicture: String, CaseIterable {
         }
         var here = Calendar(identifier: .gregorian)
         switch self {
-        case .usual: break
+        case .usual, .day: break
         case .unknown:
             var works = DemoUsage.studio
             works[0].said = .less
@@ -132,13 +135,14 @@ enum UsagePicture: String, CaseIterable {
         let usage = UsageModel(demo.app, calendar: here)
         return Gallery.Stage(view: AnyView(NavigationStack { UsageScreen(usage: usage) })) {
             guard await Demo.comes({ isReached(usage) }) else { throw Gallery.NotReached(name: rawValue) }
+            if self == .day { usage.tapped(usage.days.first) }
         }
     }
 
     /// The other one that is there would be a wrong picture.
     private func isReached(_ usage: UsageModel) -> Bool {
         switch self {
-        case .usual: usage.state == .sums && !usage.isLoading && usage.problems.isEmpty && usage.elsewhere == nil && usage.machines.count == 2
+        case .usual, .day: usage.state == .sums && !usage.isLoading && usage.problems.isEmpty && usage.elsewhere == nil && usage.machines.count == 2
         case .unknown: !usage.isLoading && usage.total.isAtLeast && usage.models.contains(where: \.sum.isUnknown) && usage.older != nil
         case .nothing: usage.state == .nothing
         case .failed: usage.state == .sums && !usage.isLoading && usage.problems.count == 1
