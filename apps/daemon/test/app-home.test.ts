@@ -240,8 +240,8 @@ describe("what the way home takes of a request", () => {
     const away = Object.assign(home.at(`http://127.0.0.1:${s.door.port}`), { host: HOST, login: LOGIN });
     expect((await away.machine()).status).toBe(200);
     s.door.revoke(home.deviceId as string, "computer");
-    // It still gets through the door, or it would take the bare 401 for a stranger's.
-    for (const phone of [home, away]) {
+    // It still gets through the door, or it would take the bare 401 for a stranger's. On a new connection: the door asks once for each.
+    for (const phone of [home.atHome(s.door.homePort as number), away]) {
       expect(said(await phone.machine())).toEqual(refused(401, "device_revoked"));
     }
     expect((await keeps.machine()).status).toBe(200);
@@ -307,7 +307,6 @@ describe("when the door is open", () => {
     const stream = await phone.atHome(port).openStream();
     s.door.revoke(phone.deviceId as string, "computer");
     await stream.ended;
-    s.door.pairings.close(); // What keeps the door open for a minute behind a pairing that ended.
     await s.door.refresh();
     await waitFor(() => s.door.port === undefined, "the end of both");
     expect({ home: s.door.homePort, accepts: await accepts(port) }).toEqual({ home: undefined, accepts: false });
@@ -317,7 +316,6 @@ describe("when the door is open", () => {
     const s = openDoor(tempHome());
     for (let round = 0; round < 20; round += 1) {
       const phone = await pairedPhone(s.door);
-      s.door.pairings.close(); // What keeps the door open for a minute behind a pairing.
       const port = s.door.homePort as number;
       expect((await phone.atHome(port).send("DELETE", "/app/v1/device")).json).toEqual({ removed: true });
       await waitFor(async () => s.door.homePort === undefined && !(await accepts(port)), "the door to close");

@@ -24,9 +24,10 @@ export function isHomeAddress(address: string | undefined): address is string {
 
 /** So many may wait here of whom nobody knows yet who they are. */
 export const WAITING_MOST = 64;
-/** The first request's head must be here by then, counted from the first byte of the connection, and be no larger. */
+/** The first request's head must be here by then, counted from when somebody connected, and be no larger. */
 export const HEAD_TIMEOUT_MS = 10_000;
 export const HEAD_MAX_BYTES = 16 * 1024;
+
 /** What everybody hears whom this computer does not know, whatever he asked. */
 const STRANGER = "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
 const HEAD_END = "\r\n\r\n";

@@ -56,8 +56,6 @@ export interface AppDoorOptions {
   homeHost?: string;
   /** Its port, HOME_DOOR_PORT by default; 0 picks a free one. */
   homePort?: number;
-  /** For tests: how long a connection may take there before its first request is there. */
-  homeHeadTimeoutMs?: number;
   testMode: boolean;
   version: string;
   keepaliveMs?: number;
@@ -548,14 +546,13 @@ export class AppDoor {
   }
 
   private async openHome(opening: Opening): Promise<void> {
-    const { homeHost = "0.0.0.0", homePort = HOME_DOOR_PORT, homeHeadTimeoutMs } = this.options;
+    const { homeHost = "0.0.0.0", homePort = HOME_DOOR_PORT } = this.options;
     const server = this.appServer(opening, true);
     try {
       const direct = createDirectDoor({
         signPrivateKey: opening.keys.signPrivateKey,
         appPort: await server.listen(0),
         knows: (id) => this.devices.byRequestId(id) !== undefined || this.pairings.knows(id),
-        headTimeoutMs: homeHeadTimeoutMs,
       });
       const port = await direct.listen(homePort, homeHost);
       this.home = {

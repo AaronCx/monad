@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, randomBytes, X509Certificate } from "n
 import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
 import { publicKeyOf, toBase64Url } from "@aaroncx/protocol";
 import { ownCertificate } from "../src/app/certificate.ts";
-import { createDirectDoor, type DirectDoorOptions, HEAD_MAX_BYTES, isHomeAddress, WAITING_MOST } from "../src/app/direct.ts";
+import { createDirectDoor, type DirectDoorOptions, HEAD_MAX_BYTES, HEAD_TIMEOUT_MS, isHomeAddress, WAITING_MOST } from "../src/app/direct.ts";
 import { LAST_READ_MS } from "../src/app/http.ts";
 import { type TlsClient, tlsClient } from "./fixtures/tls-client.ts";
 import { waitFor } from "./helpers.ts";
@@ -208,7 +208,8 @@ describe("a stranger", () => {
       },
     });
     const one = client(port, knock(KNOWN));
-    await waitFor(() => one.over, "the end");
+    // At once, and not when the time for the first request is over.
+    await waitFor(() => one.over, "the end", HEAD_TIMEOUT_MS / 2);
     expect({ size: one.size, behind: behind.length }).toEqual({ size: 0, behind: 0 });
     broken = false;
     const next = client(port, knock(KNOWN));
@@ -261,7 +262,13 @@ describe("behind the knock", () => {
 
   test("when one side goes, the other hears it", async () => {
     const closed: Socket[] = [];
-    const { port, behind } = await openDoor((socket) => socket.on("close", () => closed.push(socket)));
+    const seen: Socket[] = [];
+    const { port, behind } = await openDoor((socket) => socket.on("close", () => closed.push(socket)), {
+      addressOf: (socket) => {
+        seen.push(socket);
+        return "127.0.0.1";
+      },
+    });
     const [leaves, stays] = [client(port, knock(KNOWN)), client(port, knock(KNOWN))];
     await waitFor(() => behind.length === 2, "both connections");
     leaves.socket.destroy();
@@ -271,6 +278,12 @@ describe("behind the knock", () => {
       socket.destroy();
     }
     await waitFor(() => stays.over, "the phone to hear of it", 5_000);
+    // Also of one that breaks while it is not read, because the server takes nothing: Bun has no "end" for that.
+    const breaks = client(port, knock(KNOWN));
+    await waitFor(() => behind.length === 3, "one more");
+    seen[2]?.pause();
+    seen[2]?.destroy();
+    await waitFor(() => closed.length === 3 && breaks.over, "the server to hear of the break", 5_000);
   });
 
   test("a connection on which nothing moves ends, and one that has a sign of life stays", async () => {
@@ -285,7 +298,8 @@ describe("behind the knock", () => {
           closed += 1;
         });
       },
-      { quietMs: 2_000 },
+      // The limit for the first request is over long before that, and says nothing to who got through.
+      { quietMs: 2_000, headTimeoutMs: 1_000 },
     );
     const lives = client(port, knock(KNOWN));
     await waitFor(() => behind.length === 1, "the first connection");
