@@ -478,6 +478,12 @@ export interface BackendHooks {
    */
   wordsFollow?(): boolean;
   /**
+   * Whether monad would say yes by itself to a question of this moment, because nothing asks (decision record 0018). For a backend
+   * that has to do something else then than ask. Never for a yes of its own: it asks as ever, and monad's yes is in the log.
+   * True only in an answer, from the moment in which its message left. Optional, and "no" where it is absent.
+   */
+  nothingAsks?(): boolean;
+  /**
    * The vendor switched the session, on its own, to a mode the session's
    * monad mode does not allow (`reportedModeId` is the vendor's id), for
    * example after a human approved a plan with an option that moves to auto.
@@ -3626,6 +3632,7 @@ export class SessionManager {
           this.appendAndPublish(id, "error", payload);
         }),
         wordsFollow: () => !isOver(session) && this.wordsFollow(session),
+        nothingAsks: () => !isOver(session) && this.answersItself(id) !== undefined,
         onNoJudgement: whileOpen(() => {
           if (deciding) {
             this.endPermissions(id, "harness");

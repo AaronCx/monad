@@ -389,6 +389,56 @@ describe("while nothing asks", () => {
     running.end();
   });
 
+  test("a backend hears beforehand whether monad would say yes, by the same rule", async () => {
+    const s = await setup();
+    const [other, third] = [s.pair("Other"), s.pair("Third")];
+    s.devices.allow("skip", [other.id, third.id]);
+    /** What the backend hears, and what becomes of a question at that moment. */
+    const both = async () => [s.backend.hooks.nothingAsks?.(), await soon(s.backend.ask("touch x"))];
+    const [YES_BOTH, NO_BOTH] = [[true, YES], [false, NONE]];
+    expect(await both()).toEqual(NO_BOTH);
+    const early: unknown[] = [];
+    s.backend.beforeIt = async () => void early.push(await both());
+    const running = await s.turn();
+    expect([early, await both()]).toEqual([[NO_BOTH], YES_BOTH]);
+    // Stopped, and not over yet.
+    s.backend.onCancel = async () => void early.push(await both());
+    await s.manager.cancel(s.id);
+    expect(early.at(-1)).toEqual(NO_BOTH);
+    running.end("cancelled");
+    await idle(s);
+    // The phone whose message it is loses the right. The session itself is another phone's choice.
+    const next = await s.turn({ deviceId: other.id });
+    expect(await both()).toEqual(YES_BOTH);
+    s.devices.revoke(other.id, "computer");
+    expect(await both()).toEqual(NO_BOTH);
+    next.end();
+    await idle(s);
+    const last = await s.turn({ deviceId: third.id });
+    s.manager.askAgain(s.id);
+    expect(await both()).toEqual(NO_BOTH);
+    last.end();
+    await idle(s);
+    // Signed for asking, whatever the session's row says by then.
+    const asking = await s.turn({ permissions: "ask" });
+    s.store.setPermissions(s.id, s.store.permissionsRow(s.id), { permissions: "skip", deviceId: s.phone.id, pid: process.pid });
+    expect(await both()).toEqual(NO_BOTH);
+    asking.end();
+    await idle(s);
+    // The vendor of a session that was closed hears nothing of what holds once that is open again.
+    await s.manager.close(s.id);
+    const opened = s.manager.prompt(s.id, { sessionId: s.id, prompt: [{ type: "text", text: "from an editor" }] });
+    const another = () => s.backends.get(s.id) as Backend;
+    await until(() => another() !== s.backend && another().turns.length === 1, "the turn that opens it again");
+    another().turns[0]?.end();
+    await opened;
+    s.manager.setPermissions(s.id, "skip", s.by1);
+    s.manager.submit(s.id, s.message());
+    await until(() => another().turns.length === 2, "the turn of the new one");
+    expect([another().hooks.nothingAsks?.(), s.backend.hooks.nothingAsks?.()]).toEqual([true, false]);
+    another().turns[1]?.end();
+  });
+
   test("a question without a yes for once is cancelled, never answered for good", async () => {
     const { turn, backend, resolved } = await setup();
     const running = await turn();
@@ -1324,7 +1374,8 @@ describe("a monadd that starts", () => {
     const second = open(s.at, { pid: 5151, processAlive: (pid) => pid === 4242 });
     second.manager.submit(s.id, s.message());
     await until(() => (second.backends.get(s.id)?.turns.length ?? 0) === 1, "its turn");
-    expect(await soon((second.backends.get(s.id) as Backend).ask("touch x"))).toBe(NONE);
+    const backend = second.backends.get(s.id) as Backend;
+    expect([backend.hooks.nothingAsks?.(), await soon(backend.ask("touch x"))]).toEqual([false, NONE]);
     second.backends.get(s.id)?.turns[0]?.end();
   });
 });
