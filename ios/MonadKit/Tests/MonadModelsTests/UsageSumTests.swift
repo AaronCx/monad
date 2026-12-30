@@ -235,6 +235,17 @@ import Testing
         #expect(usage.chosenDay == "2026-12-16")
         usage.tapped("2026-12-16")
         #expect(usage.chosenDay == nil && usage.total.tokens == 9)
+        // A day of the span on which nothing happened.
+        usage.tapped("2026-12-12")
+        #expect(usage.total == UsageModel.Sum() && UsageWords.inAndOut(usage.total) == "Nothing was used on this day.")
+    }
+
+    @Test func aFingerIsOverTheDayBelowIt() async throws {
+        let usage = try await Stage(FakeMachine(name: "Studio", address: "studio")).usage
+        // Seven of them, each as wide as the others, and beside them the nearest one.
+        let places: [(Double, String)] = [(0, "10"), (0.14, "10"), (0.15, "11"), (0.5, "13"), (0.86, "16"), (1, "16"), (1.4, "16"), (-0.2, "10"), (1e300, "16")]
+        for (share, day) in places { #expect(usage.day(at: share) == "2026-12-\(day)", "\(share)") }
+        for nowhere in [Double.nan, .infinity] { #expect(usage.day(at: nowhere) == nil) }
     }
 
     /// Whatever there is, every list has all of it. Two computers of one name have the same ids here, and those are of two folders and two sessions.

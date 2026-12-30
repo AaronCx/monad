@@ -91,6 +91,12 @@ public final class UsageModel {
         guard let day, days.contains(day) else { return }
         chosenDay = day == chosenDay ? nil : day
     }
+    /// The one below a finger, which is `share` of the way from the first to the last. Beside them the nearest one counts.
+    public func day(at share: Double) -> String? {
+        let days = days
+        guard !days.isEmpty, share.isFinite else { return nil }
+        return days[Int(min(max(share, 0) * Double(days.count), Double(days.count - 1)))]
+    }
     private var round: Round?
     /// Nil until somebody asked for the span on screen. What came for another one never stands under its name.
     private var current: Round? { round?.span == span ? round : nil }
