@@ -129,6 +129,104 @@ struct AskingExamples: Decodable {
         #expect(counter.requests.isEmpty && key.reasons.isEmpty)
     }
 
+    // MARK: Choosing it
+
+    /// What the app says before the word, and what it wrote into the address and signed.
+    private static func sent(_ counter: Counter) throws -> (request: URLRequest, target: String, body: Data) {
+        let request = try #require(counter.requests.last), url = try #require(request.url)
+        return (request, url.path() + (url.query().map { "?\($0)" } ?? ""), try #require(request.httpBody))
+    }
+
+    private static func start(_ body: JSONValue?) throws -> NewSession {
+        try #require(body.map { NewSession(
+            projectId: $0["projectId"]?.string, backend: $0["backend"]?.string ?? "",
+            prompt: NewPrompt(id: $0["prompt"]?["id"]?.string ?? "", text: $0["prompt"]?["text"]?.string ?? "")) })
+    }
+
+    /// One number, one finger, and the word in the address that is signed: byte for byte what monadd was tested with.
+    @Test(arguments: words) func aStartIsSignedForItsWord(word: SessionSummary.Permissions) async throws {
+        let examples = try AskingExamples.read(word), example = try #require(examples.requests.first)
+        #expect(example.target == "/app/v1/sessions?permissions=\(word.rawValue)" && example.signed)
+        let answer = String(decoding: try JSONEncoder().encode(example.answer), as: UTF8.self)
+        let counter = Counter((200, #"{"nonce":"\#(examples.number)"}"#), (200, answer)), key = ReadingKey()
+        let phone = try #require(MachineClient(counter.credentials, key: key, transport: counter))
+        let summary = try await phone.start(Self.start(example.body), word: word, reason: "Start")
+        #expect(summary.permissions == word && summary.permissionsBy == Self.pocket && key.reasons == ["Start"] && counter.requests.count == 2)
+        let sent = try Self.sent(counter)
+        #expect(sent.request.httpMethod == "POST" && sent.target == example.target)
+        #expect(sent.request.value(forHTTPHeaderField: ProofHeader.approvalSignature.rawValue) != nil)
+        let fields = SignedRequestFields(method: "POST", target: sent.target, machineId: examples.machineId, subjectId: examples.deviceId, nonce: examples.number, body: sent.body)
+        #expect(fields.text == example.signedText)
+    }
+
+    @Test(arguments: words) func aSessionStopsAskingWithOneSignedRequest(word: SessionSummary.Permissions) async throws {
+        let examples = try AskingExamples.read(word)
+        let example = try #require(examples.requests.first { $0.target.hasSuffix("/asking?permissions=\(word.rawValue)") && $0.status == 200 })
+        let answer = String(decoding: try JSONEncoder().encode(example.answer), as: UTF8.self)
+        let counter = Counter((200, #"{"nonce":"\#(examples.number)"}"#), (200, answer)), key = ReadingKey()
+        let phone = try #require(MachineClient(counter.credentials, key: key, transport: counter))
+        let summary = try await phone.choose(word, whoDecidesIn: #require(example.answer["id"]?.string), reason: "Let it")
+        #expect(try summary == Self.read(example.answer) && key.reasons == ["Let it"] && counter.requests.count == 2)
+        let sent = try Self.sent(counter)
+        #expect(sent.request.httpMethod == "POST" && sent.target == example.target && sent.body == Data("{}".utf8))
+        let fields = SignedRequestFields(method: "POST", target: sent.target, machineId: examples.machineId, subjectId: examples.deviceId, nonce: examples.number, body: sent.body)
+        #expect(fields.text == example.signedText)
+    }
+
+    /// What a person signs is for one word. That the session is to ask needs no word there, and another one this app does not know.
+    @Test func noOtherWordGoesOut() async throws {
+        let example = try #require(AskingExamples.read(.skip).requests.first), number = #"{"nonce":"\#(try AskingExamples.read(.skip).number)"}"#
+        let counter = Counter((200, number), (500, "")), key = ReadingKey()
+        let phone = try #require(MachineClient(counter.credentials, key: key, transport: counter))
+        for word in ["ask", "later"].map(SessionSummary.Permissions.init(rawValue:)) {
+            await #expect(throws: MachineFailure.self) { try await phone.choose(word, whoDecidesIn: "s", reason: "Let it") }
+            if word != .ask { await #expect(throws: MachineFailure.self) { try await phone.start(Self.start(example.body), word: word, reason: "Start") } }
+        }
+        #expect(counter.requests.isEmpty && key.reasons.isEmpty)
+        await #expect(throws: MachineFailure.self) { try await phone.start(Self.start(example.body), reason: "Start") }
+        #expect(try Self.sent(counter).target == "/app/v1/sessions")
+    }
+
+    /// The number can be gone because somebody had a session ask again. Then nobody confirms the same words once more by themselves.
+    @Test(arguments: words) func noSecondFingerIsAskedForAChoice(word: SessionSummary.Permissions) async throws {
+        let example = try #require(AskingExamples.read(word).requests.first)
+        let refusal = #"{"error":{"code":"nonce_refused","message":"Too late."}}"#, number = #"{"nonce":"\#(try AskingExamples.read(word).number)"}"#
+        for isStart in [true, false] {
+            let counter = Counter((200, number), (401, refusal), (200, number), (200, "{}")), key = ReadingKey()
+            let phone = try #require(MachineClient(counter.credentials, key: key, transport: counter))
+            await #expect(throws: MachineFailure.refused(status: 401, code: "nonce_refused", message: "Too late.")) {
+                if isStart { _ = try await phone.start(Self.start(example.body), word: word, reason: "x") } else { _ = try await phone.choose(word, whoDecidesIn: "s", reason: "x") }
+            }
+            #expect(key.reasons.count == 1 && counter.requests.count == 2)
+        }
+    }
+
+    /// Whoever turned to something else meanwhile is asked for no finger, and nothing goes out.
+    @Test(arguments: words) func nobodyIsAskedForAChoiceThatIsNoneAnyMore(word: SessionSummary.Permissions) async throws {
+        let counter = Counter((200, #"{"nonce":"\#(try AskingExamples.read(word).number)"}"#)), key = ReadingKey()
+        let phone = try #require(MachineClient(counter.credentials, key: key, transport: counter))
+        await #expect(throws: MachineFailure.notAsked) { try await phone.choose(word, whoDecidesIn: "s", reason: "x", mayAsk: { false }) }
+        #expect(key.reasons.isEmpty && counter.requests.count == 1)
+    }
+
+    /// The same is said of each backend of the computer. One that says it in another way is there all the same.
+    @Test(arguments: words) func aBackendSaysWhatThisPhoneMayChoose(word: SessionSummary.Permissions) throws {
+        func read(_ list: JSONValue?) throws -> MachineInfo.Backend {
+            var fields: [String: JSONValue] = ["id": "claude-acp", "name": "Claude", "state": "ready"]
+            fields["permissions"] = list
+            return try JSONDecoder().decode(MachineInfo.Backend.self, from: JSONEncoder().encode(JSONValue.object(fields)))
+        }
+        for (name, list) in try AskingExamples.read(word).offers {
+            let offers = try #require(read(list).permissions)
+            #expect(offers.map(\.id) == [.ask, .auto, .skip] && offers.map(\.offered) == list.array?.map { $0["offered"] == true }, "\(name)")
+            #expect(offers.map(\.message) == list.array?.map { $0["message"]?.string } && offers.map(\.reason) == list.array?.map { $0["reason"]?.string }, "\(name)")
+        }
+        #expect(try read(["all", ["id": "skip"], ["id": "auto", "offered": true]]).permissions?.map(\.id) == [.auto])
+        for odd in ["all", 7, .null, nil] as [JSONValue?] { #expect(try read(odd).permissions == nil && read(odd).canBeChosen) }
+    }
+
+    // MARK: What the options and the queue say
+
     /// Whether this phone may choose a word, and the computer's sentence where it may not.
     @Test(arguments: words) func theOptionsSayWhatThisPhoneMayChoose(word: SessionSummary.Permissions) throws {
         let offers = try AskingExamples.read(word).offers

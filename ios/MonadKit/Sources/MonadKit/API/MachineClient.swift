@@ -334,16 +334,20 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     /// `reason`: what the person confirms, with the folder and the computer. Unless the last call of `onSending` was with true, nothing can have
     /// started, whatever went wrong. `isOneTry`: the person is asked once. A number that is not good any more is then a refusal like any other,
-    /// because what the person read counts for one signature. `mayAsk` as with a message.
+    /// because what the person read counts for one signature. `mayAsk` as with a message. `word`: who is to say yes there. Any other than `ask` is in the
+    /// address, so the signature counts for it alone, and there is one, as with a message.
     public func start(
-        _ session: NewSession, reason: String = "Start a session", isOneTry: Bool = false, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
+        _ session: NewSession, word: SessionSummary.Permissions = .ask, reason: String = "Start a session", isOneTry: Bool = false, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
         onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
     ) async throws(MachineFailure) -> SessionSummary {
+        let isFree = try Self.isFree(word)
         var scoped = self
         scoped.readsReceipt = true
         scoped.mayAsk = mayAsk
         scoped.onSending = onSending
-        return try await scoped.signed("POST", ["sessions"], session, nonce: isOneTry ? try await number() : nil, ifItRan: .again, reason: reason)
+        return try await scoped.signed(
+            "POST", ["sessions"], session, query: ["permissions": isFree ? word.rawValue : nil], nonce: isOneTry || isFree ? try await number() : nil, ifItRan: .again,
+            reason: reason)
     }
 
     /// `reason`: what the phone asks to confirm where each message is signed. Nil: this one is not. `ifCurrent`: asked before the person confirms
@@ -361,7 +365,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         scoped.stillReviewed = ifCurrent
         scoped.mayAsk = mayAsk
         scoped.onSending = onSending
-        let isFree = word != .ask
+        let isFree = try Self.isFree(word)
         guard let reason else {
             if isFree { throw .refused(status: 0, code: "invalid_request", message: "This message has to be signed.") }
             return try await scoped.plain("POST", path, prompt, ifItRan: .again)
@@ -440,6 +444,27 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             "POST", ["sessions", session, "provider"], agreement, nonce: try await number(), ifItRan: .again,
             reason: "Give this whole chat to \(Self.reasonLabel(provider.inWords(on: machine)))")
     }
+
+    /// From here on not a person says yes in a session, but what `word` says: only between two answers, and only after a tap under the page that says
+    /// what that means. There is one signature, for this word in this session. That a session is to ask again is `askAgain`, which needs none.
+    public func choose(
+        _ word: SessionSummary.Permissions, whoDecidesIn session: String, reason: String, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
+        onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
+    ) async throws(MachineFailure) -> SessionSummary {
+        guard try Self.isFree(word) else { throw Self.unknownWord }
+        var scoped = self
+        scoped.mayAsk = mayAsk
+        scoped.onSending = onSending
+        return try await scoped.signed(
+            "POST", ["sessions", session, "asking"], Empty(), query: ["permissions": word.rawValue], nonce: try await number(), ifItRan: .again, reason: reason)
+    }
+
+    /// Whether something else than a person says yes. A word that this app does not know is never sent: nobody could have read what it means.
+    private static func isFree(_ word: SessionSummary.Permissions) throws(MachineFailure) -> Bool {
+        guard [.ask, .auto, .skip].contains(word) else { throw unknownWord }
+        return word != .ask
+    }
+    private static let unknownWord = MachineFailure.refused(status: 0, code: "invalid_request", message: "This app does not know who would say yes then.")
 
     /// Answers a question with one of the choices of its card. "Always" is for the computer, so it is refused here already.
     /// `machine` is its name, for the person who confirms. `onSending` as with a start.

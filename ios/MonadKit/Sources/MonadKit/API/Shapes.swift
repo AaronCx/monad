@@ -67,6 +67,9 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var modes: [String]?
         /// Whether its model reads files in the folder without a question where everything asks. Nil like the modes.
         public var readsUnasked: Bool?
+        /// Who can say yes in a session with it, in a registered folder itself, and for each whether this phone may choose it. Nil from a computer
+        /// without modes-v1.
+        public var permissions: [PermissionOffer]?
 
         /// Whether a session can run on it now. A state that this version does not know speaks against it. Claude Code has a model of its own where none
         /// is named, and opencode takes none by itself. An entry of monad's own loop is a server then. Both have nothing to choose, also while nobody
@@ -136,7 +139,7 @@ extension MachineInfo {
 }
 
 extension MachineInfo.Backend {
-    /// What harness-v1 and providers-v1 brought says more of an entry that is good without it, so in a form that this version does not know it is
+    /// What harness-v1, providers-v1 and modes-v1 brought says more of an entry that is good without it, so in a form that this version does not know it is
     /// missing.
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -146,7 +149,8 @@ extension MachineInfo.Backend {
             hint: try? fields.decodeIfPresent(String.self, forKey: .hint), version: try? fields.decodeIfPresent(String.self, forKey: .version),
             models: try fields.decodeIfPresent([ModelChoice].self, forKey: .models),
             provider: try? fields.decodeIfPresent(MachineInfo.Provider.self, forKey: .provider),
-            modes: try? fields.decodeIfPresent([String].self, forKey: .modes), readsUnasked: try? fields.decodeIfPresent(Bool.self, forKey: .readsUnasked))
+            modes: try? fields.decodeIfPresent([String].self, forKey: .modes), readsUnasked: try? fields.decodeIfPresent(Bool.self, forKey: .readsUnasked),
+            permissions: (try? fields.decodeIfPresent(Lenient<PermissionOffer>.self, forKey: .permissions))?.items)
     }
 }
 

@@ -76,7 +76,10 @@ private func options(
         let examples = try #require(JSONDecoder().decode(JSONValue.self, from: fixture("machine-examples"))["examples"]?.array)
         for backends in examples.compactMap({ $0["answer"]?["backends"]?.array }) + [[["id": "codex-acp", "name": "Codex", "state": "updating", "since": 7]]] {
             await studio.set(backends: backends)
-            #expect(try await client.machine().backends == backends.map { try JSONDecoder().decode(MachineInfo.Backend.self, from: JSONEncoder().encode($0)) })
+            // What this phone may choose is said of each, and these examples have nothing of that.
+            var listed = try #require(try await client.machine().backends)
+            for index in listed.indices { #expect(listed[index].permissions.take()?.map(\.id) == [.ask, .auto, .skip]) }
+            #expect(try listed == backends.map { try JSONDecoder().decode(MachineInfo.Backend.self, from: JSONEncoder().encode($0)) })
         }
     }
 
