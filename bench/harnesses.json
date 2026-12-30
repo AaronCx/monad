@@ -131,5 +131,26 @@
         }
       }
     }
+  },
+  "claude-code": {
+    "version": "2.1.355",
+    "runs_on": "container",
+    "agent": {
+      "name": "claude-code",
+      "model_name": "$model",
+      "skip_model_parsing": true,
+      "base_url": "$root_url",
+      "model_api_key_name": "$api_key_env",
+      "env": {
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "$context_window",
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "$max_output_tokens",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "$model",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "$model",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "$model",
+        "CLAUDE_CODE_SUBAGENT_MODEL": "$model"
+      },
+      "kwargs": { "version": "$version", "disable_web_search": true }
+    }
   }
 }

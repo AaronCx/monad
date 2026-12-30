@@ -162,6 +162,8 @@ export function jobConfig(options: JobOptions): { [key: string]: Json } {
     context_window: model.context_window,
     max_output_tokens: model.max_output_tokens,
     base_url: `http://${host}:${endpoint.port}${endpoint.path}`,
+    // Claude Code puts /v1/messages behind its address by itself.
+    root_url: `http://${host}:${endpoint.port}${endpoint.path.replace(/\/v1$/, "")}`,
     api_key_env: API_KEY_ENV,
     agent_timeout_sec: timeout,
     // No client may give up on a slow answer before the trial itself ends.
@@ -169,6 +171,8 @@ export function jobConfig(options: JobOptions): { [key: string]: Json } {
     request_timeout_ms: timeout * 1000,
     ...(harness.build ? { commit: harness.build.commit, dist_dir: harness.build.dir } : {}),
   }) as { [key: string]: Json };
+  // An environment holds text, also where the value is a number.
+  if (agent.env) agent.env = Object.fromEntries(Object.entries(agent.env).map(([name, value]) => [name, String(value)]));
   return {
     schema_version: 2,
     job_name: options.jobName,

@@ -86,6 +86,27 @@ describe("counting", () => {
     });
   });
 
+  test("adds up the Messages API, streamed and not, whose input leaves out what was cached", async () => {
+    llama.next({ prompt: 500, cached: 100, output: 20 });
+    llama.next({ prompt: 600, cached: 500, output: 30 });
+    await (await post({}, "messages")).json();
+    const stream = await (await post({ stream: true }, "messages")).text();
+    expect(stream).toContain("event: message_stop");
+    expect(await trial.close()).toEqual({
+      requests: 2,
+      input_tokens: 1100,
+      cached_tokens: 600,
+      output_tokens: 50,
+      ...nothingWrong,
+    });
+  });
+
+  test("a stream of the Messages API that breaks off is an outage", async () => {
+    llama.next({ prompt: 500, cached: 0, output: 20, ending: "die" });
+    await (await post({ stream: true }, "messages")).text().catch(() => undefined);
+    expect(await trial.close()).toMatchObject({ requests: 1, server_down: 1, down_at_end: 1 });
+  });
+
   test("passes a stream on as it arrives, not at the end", async () => {
     llama.next({ prompt: 1, cached: 0, output: 1, ending: "hang" });
     const reader = (await post({ stream: true })).body!.getReader();
@@ -468,6 +489,15 @@ describe("the same request for every harness", () => {
       reasoning: { effort: "high" },
       thinking_budget_tokens: 4096,
       max_output_tokens: 8192,
+    });
+    // llama-server reads the effort of the Messages API from chat_template_kwargs, so the file has it there as well.
+    const both = { ...settings, chat_template_kwargs: { reasoning_effort: "high" } };
+    expect(normalize({ ...asked, output_config: { effort: "low" } }, "messages", { ...options, settings: both })).toEqual({
+      model: "m",
+      temperature: 0.6,
+      thinking_budget_tokens: 4096,
+      chat_template_kwargs: { reasoning_effort: "high" },
+      max_tokens: 8192,
     });
     // Whatever name the file uses, a harness's own value of it goes.
     expect(normalize({ custom_knob: 1 }, "chat/completions", { ...options, settings: { custom_knob: 2 } })).toMatchObject({
