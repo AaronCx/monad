@@ -20,6 +20,8 @@ struct NewSessionScreen: View {
     /// VoiceOver is on this harness, or somewhere in the models and efforts.
     @AccessibilityFocusState private var heardHarness: String?
     @State private var isHeardInList = false
+    /// On the first row of who says yes.
+    @AccessibilityFocusState private var isAtWho: Bool
     @FocusState private var isWriting: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var type
@@ -48,7 +50,7 @@ struct NewSessionScreen: View {
                     Titled("Permissions") {
                         VStack(spacing: 0) {
                             WhoRow(name: AskingWords.askMe, detail: AskingWords.howAskingIs, isOn: !new.isFix && new.word == .ask) { new.askMe() }
-                                .accessibilityIdentifier("who.ask")
+                                .accessibilityIdentifier("who.ask").accessibilityFocused($isAtWho)
                             if place.project != nil, new.offersFix {
                                 Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large)
                                 WhoRow(
@@ -260,7 +262,11 @@ struct NewSessionScreen: View {
 
     /// Whoever looks for something else than that finds it by this line: the rows are below the models.
     private func asks(_ line: String) -> some View {
-        Button { withAnimation { position.scrollTo(id: Self.permissions, anchor: .top) } } label: {
+        Button {
+            withAnimation { position.scrollTo(id: Self.permissions, anchor: .top) }
+            // Whoever does not see that the page moved is brought there.
+            isAtWho = true
+        } label: {
             HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
                 if !type.isAccessibilitySize { Image(systemName: "hand.raised").foregroundStyle(Look.quiet) }
                 Text(verbatim: line).foregroundStyle(Look.ink)
@@ -270,8 +276,10 @@ struct NewSessionScreen: View {
             .font(.footnote).padding(.horizontal, Look.Gap.hair).frame(minHeight: 28)
             .contentShape([.interaction, .accessibility], Rectangle().inset(by: -Look.Gap.small))
         }
-        .buttonStyle(ChoiceButton()).accessibilityLabel(Text(verbatim: line))
+        .buttonStyle(ChoiceButton()).accessibilityLabel(Text(verbatim: line)).accessibilityInputLabels([Text(verbatim: AskingWords.change), Text(verbatim: line)])
         .accessibilityHint("Shows who can say yes").accessibilityIdentifier("start.who")
+        // Both lines reach beyond their letters, and a finger on this one should not open the folders.
+        .padding(.bottom, Look.Gap.small)
     }
 
     /// What these two change is seen at once. Heard it is only where somebody says it.
