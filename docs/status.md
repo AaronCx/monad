@@ -2011,8 +2011,8 @@ Limits that remain:
   can draw. A UI test starts such a session with the largest letters, but nobody has looked at these pages from top to bottom in them.
 - That a choice got lost is known only while the app runs. After that the session itself says what holds there. While it runs the
   sentence about it stays until "Ask me" was tapped, also when the lost request can no longer arrive.
-- The page for "Nothing asks" has a sentence about workflows, for Claude Code with the effort `ultracode`. No monadd lists that effort
-  yet, so nobody has seen the sentence.
+- The page for "Nothing asks" has a sentence about workflows, for Claude Code with the effort `ultracode`. The app was never tried with a
+  monadd that lists it.
 - What the page says is compared with what is so by then at the yes, and at a start once more right before the finger. It does not
   change while somebody reads it.
 

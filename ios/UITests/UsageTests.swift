@@ -67,6 +67,17 @@ final class UsageTests: XCTestCase {
         XCTAssert(text("926K").exists)
     }
 
+    /// A finger that moves up at once means the page, also where it comes down on a day.
+    func testThePageMovesUnderAFingerThatBeginsOnTheChart() {
+        open()
+        let sat = day("Sat", "2.04M")
+        XCTAssert(sat.waitForExistence(timeout: 10))
+        let before = sat.frame.minY
+        place(sat, up: 0.9).press(forDuration: 0.01, thenDragTo: place(sat, up: -0.6))
+        XCTAssert(sat.waitForNonExistence(timeout: 1) || sat.frame.minY < before - 50, "the chart holds the page")
+        XCTAssertFalse(text("Tokens on Sat").exists, "a finger that scrolls chose a day")
+    }
+
     func testThePageCanBeReadToItsEndAndClosed() {
         open()
         let end = text("Mixed sessions are not counted here.")

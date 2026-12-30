@@ -82,7 +82,7 @@ struct UsageScreen: View {
                     }
                     if state == .sums {
                         Text(verbatim: UsageWords.amount(sum)).font(.system(.largeTitle, weight: .semibold)).foregroundStyle(Look.ink)
-                        if let words = UsageWords.inAndOut(sum) { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
+                        if let words = usage.inAndOut { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
                     }
                 }
                 switch state {
@@ -130,7 +130,9 @@ struct UsageScreen: View {
             }
             .chartOverlay { chart in
                 GeometryReader { space in
-                    if let plot = chart.plotFrame.map({ space[$0] }) { toChoose(days, width: plot.width).padding(.leading, plot.minX).padding(.top, plot.minY) }
+                    if let plot = chart.plotFrame.map({ space[$0] }) {
+                        toChoose(days, width: plot.width).frame(width: plot.width, height: max(0, space.size.height - plot.minY)).offset(x: plot.minX, y: plot.minY)
+                    }
                 }
             }
             .chartYAxis {
@@ -152,19 +154,18 @@ struct UsageScreen: View {
 
     /// Over the bars and the names below them. The selection of iOS is over when the finger leaves, and then nobody can read the lists of that day.
     private func toChoose(_ days: [UsageModel.Part], width: CGFloat) -> some View {
-        // Thirty bars are narrower than a finger, so one can also hold and move on to the right one.
-        let slide = LongPressGesture(minimumDuration: 0.2).sequenced(before: DragGesture(minimumDistance: 0)).onChanged {
-            if case .second(true, let finger?) = $0, let day = usage.day(at: finger.location.x / width), day != usage.chosenDay { usage.chosenDay = day }
-        }
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             ForEach(days) { day in
+                let isOn = usage.chosenDay == day.id
                 Color.clear.accessibilityElement().accessibilityLabel(short(day.id)).accessibilityValue(UsageWords.amount(day.sum))
-                    .accessibilityHint(UsageWords.onlyThisDay).accessibilityAddTraits(usage.chosenDay == day.id ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityHint(isOn ? UsageWords.allOfThem : UsageWords.onlyThisDay).accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
                     .accessibilityAction { usage.tapped(day.id) }
             }
         }
-        .frame(width: width).contentShape(.rect)
-        .gesture(slide.exclusively(before: SpatialTapGesture().onEnded { usage.tapped(usage.day(at: $0.location.x / width)) }))
+        .contentShape(.rect)
+        .gesture(SpatialTapGesture().onEnded { usage.tapped(usage.day(at: $0.location.x / width)) })
+        // Thirty bars are narrower than a finger, so one can also hold and move on to the right one.
+        .gesture(Hold(move: { usage.held(at: $0.x / width) }, end: { usage.letGo() }))
     }
 
     @ViewBuilder private func parts(_ title: LocalizedStringKey, _ parts: [UsageModel.Part]) -> some View {
@@ -219,5 +220,24 @@ private struct Bar: View {
             }
         }
         .frame(height: height).accessibilityHidden(true)
+    }
+}
+
+/// A finger that stays where it came down and may move after that. A gesture of SwiftUI that begins with a long press takes the tap and the scrolling away
+/// from what is below it, already while nobody knows which one it is.
+private struct Hold: UIGestureRecognizerRepresentable {
+    var move: (CGPoint) -> Void
+    var end: () -> Void
+
+    func makeUIGestureRecognizer(context _: Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = 0.2
+        return recognizer
+    }
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began, .changed: move(context.converter.localLocation)
+        default: end()
+        }
     }
 }

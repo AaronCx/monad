@@ -237,7 +237,38 @@ import Testing
         #expect(usage.chosenDay == nil && usage.total.tokens == 9)
         // A day of the span on which nothing happened.
         usage.tapped("2026-12-12")
-        #expect(usage.total == UsageModel.Sum() && UsageWords.inAndOut(usage.total) == "Nothing was used on this day.")
+        #expect(usage.total == UsageModel.Sum() && usage.inAndOut == "Nothing was used on this day.")
+    }
+
+    /// As long as another computer can still say something else, that is not known.
+    @Test func thatADayWasEmptyIsSaidOnlyWhereAllComputersAnswered() async throws {
+        let one = FakeMachine(name: "Studio", address: "studio"), other = FakeMachine(name: "Tower", address: "tower")
+        let stage = try await Stage(one, other), usage = stage.usage
+        for machine in [one, other] { await machine.set(projects: [], usage: Stage.answer([Stage.entry("2026-12-16", input: 5)])) }
+        await usage.load()
+        usage.tapped("2026-12-12")
+        #expect(usage.problems.isEmpty && usage.total == Sum() && usage.inAndOut == "Nothing was used on this day.")
+        await other.refuse("GET /usage", 500, "internal")
+        await usage.load()
+        #expect(usage.chosenDay == "2026-12-12" && usage.problems.count == 1 && usage.total == Sum() && usage.inAndOut == nil)
+        await stage.app.end()
+    }
+
+    /// Thirty bars are narrower than a finger, and one that taps slowly has held.
+    @Test func aFingerThatStaysTakesTheDayAlong() async throws {
+        let usage = try await Stage(FakeMachine(name: "Studio", address: "studio")).usage
+        func hold(_ shares: Double...) -> String? {
+            for share in shares { usage.held(at: share) }
+            usage.letGo()
+            return usage.chosenDay
+        }
+        #expect(hold(0.5) == "2026-12-13")
+        // On the chosen one it goes back, as a tap does, and only when it was nowhere else.
+        #expect(hold(0.5, 0.51) == nil)
+        #expect(hold(0.5, 0.6, 0.86) == "2026-12-16")
+        #expect(hold(0.86, 0.6, 0.86) == "2026-12-16")
+        #expect(hold(.nan) == "2026-12-16")
+        #expect(hold(0.86) == nil)
     }
 
     @Test func aFingerIsOverTheDayBelowIt() async throws {
