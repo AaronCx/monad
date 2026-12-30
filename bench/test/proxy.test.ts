@@ -490,12 +490,13 @@ describe("the same request for every harness", () => {
       thinking_budget_tokens: 4096,
       max_output_tokens: 8192,
     });
-    // llama-server reads the effort of the Messages API from chat_template_kwargs, so the file has it there as well.
+    // llama-server reads the effort of the Messages API from chat_template_kwargs, so the file has it there as well,
+    // and the budget from Anthropic's own field.
     const both = { ...settings, chat_template_kwargs: { reasoning_effort: "high" } };
     expect(normalize({ ...asked, output_config: { effort: "low" } }, "messages", { ...options, settings: both })).toEqual({
       model: "m",
       temperature: 0.6,
-      thinking_budget_tokens: 4096,
+      thinking: { type: "enabled", budget_tokens: 4096 },
       chat_template_kwargs: { reasoning_effort: "high" },
       max_tokens: 8192,
     });

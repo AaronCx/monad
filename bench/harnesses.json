@@ -150,7 +150,11 @@
         "ANTHROPIC_DEFAULT_HAIKU_MODEL": "$model",
         "CLAUDE_CODE_SUBAGENT_MODEL": "$model"
       },
-      "kwargs": { "version": "$version", "disable_web_search": true }
+      "kwargs": {
+        "version": "$version",
+        "disable_web_search": true,
+        "disallowed_tools": "Task,CronCreate,CronDelete,CronList,EnterWorktree,ExitWorktree,ListAgents,Monitor,NotebookEdit,ReportFindings,ScheduleWakeup,SendMessage,Skill,TaskStop,ToolSearch,Workflow"
+      }
     }
   }
 }

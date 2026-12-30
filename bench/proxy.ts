@@ -133,13 +133,17 @@ export function normalize(
   options: Pick<ProxyOptions, "model" | "settings" | "maxOutputTokens">,
   dropped: string[] = [],
 ): Body {
-  const { reasoning_effort: effort, ...settings } = options.settings;
+  const { reasoning_effort: effort, ...rest } = options.settings;
+  const { thinking_budget_tokens: budget, ...others } = rest;
+  // In the Messages API llama-server takes the budget only in the field that Anthropic has for it.
+  const settings: Body =
+    api === "messages" && budget !== undefined ? { ...others, thinking: { type: "enabled", budget_tokens: budget } } : rest;
   // The Responses API has its own field for the effort. The Messages API has none that llama-server reads: there it is
   // among the settings for the chat template.
   const reasoning: Body =
     effort === undefined || api === "messages" ? {} : api === "responses" ? { reasoning: { effort } } : { reasoning_effort: effort };
   // Set by the proxy: a harness's own value of these goes without a word.
-  const replaced = new Set(["model", ...OUTPUT_LIMITS, ...Object.keys(options.settings), ...Object.keys(reasoning)]);
+  const replaced = new Set(["model", ...OUTPUT_LIMITS, ...Object.keys(options.settings), ...Object.keys(settings), ...Object.keys(reasoning)]);
   const result: Body = {};
   for (const [name, value] of Object.entries(body)) {
     if (!PASSED[api].includes(name)) {

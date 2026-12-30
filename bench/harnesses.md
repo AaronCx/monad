@@ -7,7 +7,8 @@ version's (`src/harbor/agents/`).
 
 Everything under "sends by itself" was measured on 2026-12-13, by running each harness through Harbor on
 the public hello-world task against a scripted endpoint that recorded request fields. No model was
-involved, so the table says what a harness asks for, not how well it works.
+involved, so the table says what a harness asks for, not how well it works. claude-code came later: its row was read off on
+2026-12-30, from a prototype against a made-up server and from a try-out with a real model.
 
 ## What is the same for all
 
@@ -41,6 +42,7 @@ involved, so the table says what a harness asks for, not how well it works.
 | pi | 1.10.0 | `/v1/chat/completions`, streamed with usage | `max_completion_tokens`, `store: false` | 2,400 system, 2,800 tools |
 | mini-swe-agent | 2.4.6 | `/v1/chat/completions`, not streamed | `max_tokens` | 3,100 messages, 230 tools |
 | codex | 0.177.4 | `/v1/responses`, streamed | `parallel_tool_calls: true`, `reasoning.summary: auto`, `store: false`, `include`, `prompt_cache_key`, `client_metadata` | 19,000 messages, 16,700 tools |
+| claude-code | 2.1.355 | `/v1/messages`, streamed | `max_tokens`, `thinking`, `output_config`, `context_management`; whether a sampling value was not recorded | 22,000 bytes in all |
 
 No harness sent a temperature, top_p, top_k, penalty or seed. opencode and pi were also tried with a model
 name containing `qwen`, because some clients pick sampling defaults by name; nothing changed.
@@ -60,6 +62,7 @@ passes on only these fields of a request, as the harness sent them (`PASSED` in 
   `response_format`, `stop`, `store`, `metadata`.
 - `/v1/responses`: `input`, `instructions`, `previous_response_id`, `tools`, `tool_choice`, `parallel_tool_calls`,
   `stream`, `text` with only its `format`, `include`, `store`, `metadata`, `prompt_cache_key`, `client_metadata`.
+- `/v1/messages`: `messages`, `system`, `tools`, `tool_choice`, `stream`, `stop_sequences`, `metadata`.
 
 Any other field is dropped and counted by name, and the report lists the dropped fields per harness. A sampler
 that only llama-server knows, such as `logit_bias`, `grammar` or `dry_multiplier`, cannot reach it from one harness
@@ -135,6 +138,14 @@ server answers 500 to that request and to every later one, because the picture s
 codex gives up. This ended 7 of its 72 trials in the run of 2026-12-16. codex has a setting for it
 (`features.view_image = false`), which has not been tried here yet. A tool call that is cut at the output limit
 does the same: its broken arguments stay in the conversation. That is codex with this server, and is left alone.
+
+**claude-code.** Speaks only the Messages API, which llama-server has as `/v1/messages`. Every model name that it knows by
+itself is set to the one of the run, and the context window and the output limit are told to it, because it does not know the
+model. It gets six tools: Bash, Read, Edit, Write, Glob and Grep. The rest is switched off (`disallowed_tools`), because with
+all of them its first request was 12,145 tokens long, a quarter of the window, and with six it is 4,404. llama-server reads the thinking budget of this API only in
+Anthropic's own field (`thinking`), so the proxy puts it there. **Known fault, to be mended before a run that counts:** its Read
+tool sends a picture as a picture. The server answers 500 to that request and to every later one when the model takes only text, and the
+harness gives up, as codex does. It was tried on part of the dev suite on 2026-12-30, and has no result yet.
 
 ## Who may have to be left out
 
