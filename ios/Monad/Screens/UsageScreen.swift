@@ -165,7 +165,7 @@ struct UsageScreen: View {
         .contentShape(.rect)
         .gesture(SpatialTapGesture().onEnded { usage.tapped(usage.day(at: $0.location.x / width)) })
         // Thirty bars are narrower than a finger, so one can also hold and move on to the right one.
-        .gesture(Hold(move: { usage.held(at: $0.x / width) }, end: { usage.letGo() }))
+        .gesture(Hold(move: { usage.held(at: $0.x / width, moved: $1) }, end: { usage.letGo() }))
     }
 
     @ViewBuilder private func parts(_ title: LocalizedStringKey, _ parts: [UsageModel.Part]) -> some View {
@@ -226,18 +226,28 @@ private struct Bar: View {
 /// A finger that stays where it came down and may move after that. A gesture of SwiftUI that begins with a long press takes the tap and the scrolling away
 /// from what is below it, already while nobody knows which one it is.
 private struct Hold: UIGestureRecognizerRepresentable {
-    var move: (CGPoint) -> Void
+    /// Where it is, and how far from where it came down.
+    var move: (_ place: CGPoint, _ points: Double) -> Void
     var end: () -> Void
 
+    final class Start { var place: CGPoint? }
+
+    func makeCoordinator(converter _: CoordinateSpaceConverter) -> Start { Start() }
     func makeUIGestureRecognizer(context _: Context) -> UILongPressGestureRecognizer {
         let recognizer = UILongPressGestureRecognizer()
-        recognizer.minimumPressDuration = 0.2
+        // Whoever rests a thumb for a moment and then scrolls means the page.
+        recognizer.minimumPressDuration = 0.35
         return recognizer
     }
     func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
         switch recognizer.state {
-        case .began, .changed: move(context.converter.localLocation)
-        default: end()
+        case .began, .changed:
+            let place = context.converter.localLocation, start = context.coordinator.place ?? place
+            context.coordinator.place = start
+            move(place, hypot(place.x - start.x, place.y - start.y))
+        default:
+            context.coordinator.place = nil
+            end()
         }
     }
 }
