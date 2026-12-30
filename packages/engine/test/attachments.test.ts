@@ -148,6 +148,22 @@ describe("the folder of the pictures", () => {
     expect(existsSync(theirs)).toBe(true);
   });
 
+  // On Windows the file would take its whole size on the disk.
+  test.skipIf(!POSIX)("holds two billion bytes for a monadd, and no more", () => {
+    const home = newDir();
+    const { manager } = open(home);
+    const others = join(home, "attachments", "0".repeat(64));
+    manager.attachments.keep(jpeg("one"));
+    writeFileSync(others, "");
+    truncateSync(others, 1_999_998_000); // It has this size and takes no room.
+    age(others, 9);
+    manager.attachments.keep(jpeg("two"));
+    expect(existsSync(others)).toBe(true);
+    manager.attachments.keep(jpeg("three"));
+    expect(existsSync(others)).toBe(false);
+    expect(readdirSync(join(home, "attachments"))).toHaveLength(3);
+  });
+
   test("takes uploads of several programs at once", async () => {
     const folder = newDir();
     const script = `
