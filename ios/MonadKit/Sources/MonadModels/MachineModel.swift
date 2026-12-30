@@ -122,11 +122,11 @@ public final class MachineModel: Identifiable {
     public var isMac: Bool { info?.platform == "darwin" }
     @ObservationIgnored private var infoOrder = AnswerOrder()
     public private(set) var hasMore = false
-    /// Sessions that began in a folder that was no repository any more, though the person had read that it was one, and in which they wrote
-    /// nothing since. Only while the app runs.
-    var openedUnasked: Set<String> = []
+    /// Of sessions that did not begin as the person had read it on the sheet, and in which they wrote nothing since: in a folder that was no repository
+    /// any more, or without asking, by an earlier try. Only while the app runs.
+    var startNotices: [String: String] = [:]
     /// Those of them where VoiceOver has said so.
-    @ObservationIgnored var saidUnasked: Set<String> = []
+    @ObservationIgnored var saidAtStart: Set<String> = []
     /// What the list says of each session with a message that did not get through. It goes with the last of them: sent again, taken back, or found in
     /// the conversation after all.
     private var undelivered: [String: String] = [:]
@@ -1227,14 +1227,14 @@ public final class MachineModel: Identifiable {
         } catch { return false }
     }
 
-    /// The session, or why not. `reason` is what the person confirms. `onSending` is called when the start itself goes out. `isOneTry` and `mayAsk`
-    /// as with the client.
+    /// The session, or why not. `reason` is what the person confirms. `onSending` is called when the start itself goes out. `word`, `isOneTry` and
+    /// `mayAsk` as with the client.
     public func start(
-        _ new: NewSession, reason: String, isOneTry: Bool = false, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
+        _ new: NewSession, word: SessionSummary.Permissions = .ask, reason: String, isOneTry: Bool = false, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
         onSending: @escaping @MainActor @Sendable (_ isOut: Bool) -> Void
     ) async -> Result<SessionSummary, MachineFailure> {
         do {
-            let summary = try await client.start(new, reason: reason, isOneTry: isOneTry, mayAsk: mayAsk, onSending: onSending)
+            let summary = try await client.start(new, word: word, reason: reason, isOneTry: isOneTry, mayAsk: mayAsk, onSending: onSending)
             // The agent can be done by now, and the news have said so already.
             await accept(summary) { _ in }
             return .success(self.summary(of: summary.id) ?? summary)

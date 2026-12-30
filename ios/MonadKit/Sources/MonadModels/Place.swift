@@ -190,4 +190,9 @@ struct NamedPlace {
     /// Both only in a registered folder.
     var isFix = false
     var isInCopy = false
+    /// Who says yes there. Only in the registered folder itself is it another one than `ask`.
+    var word = SessionSummary.Permissions.ask
+
+    /// In words that are read as one name: the way to it, where its name is that of another one too.
+    var whichOne: String { path ?? name }
 }

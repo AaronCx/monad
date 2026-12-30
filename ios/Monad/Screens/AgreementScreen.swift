@@ -18,6 +18,8 @@ struct AgreementScreen<Above: View>: View {
     var isSigned = true
     /// Whether nothing else keeps a yes from counting now. A start needs its computer.
     var canSayYes = true
+    /// Where `above` has no room for all of it, what stands last there is in sight.
+    var isEndFirst = false
     /// Stands in the place of the yes, where this phone cannot give one.
     var whyNoYes: String?
     /// What of the page is on screen, each time that this changes.
@@ -107,7 +109,7 @@ private struct OnePage<Above: View>: View {
                 if let why = screen.whyNoYes { ProblemLine(text: why) }
             }
             // The buttons have to stay on the screen, and a part of the text above them.
-            .scrolls(above: max(60, height * 0.3))
+            .scrolls(above: max(60, height * 0.3), isEndFirst: screen.isEndFirst)
             ButtonPair {
                 Button(ModelWords.notNow, action: screen.notNow).buttonStyle(QuietButton(tint: isOff ? Look.quiet : Look.ink)).disabled(isOff)
                 if screen.whyNoYes == nil { yes }

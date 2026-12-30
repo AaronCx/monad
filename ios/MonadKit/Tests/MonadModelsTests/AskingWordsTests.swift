@@ -45,6 +45,7 @@ import Testing
             [
                 AskingWords.name(word), AskingWords.sentence(word), AskingWords.yes(word), AskingWords.there(word), AskingWords.doesNotGo(word), AskingWords.mayHaveStarted(word),
                 AskingWords.earlierTry(word), AskingWords.reason(ofAStartIn: "monad", on: "Mac mini", word), AskingWords.reason(ofChoosing: word, title: "Build", folder: "monad", on: "Mac mini"),
+                AskingWords.doesNotGoWithFix(word), AskingWords.reason(ofAStartIn: "code/monad", of: "Private", on: "Mac mini", word),
             ] + moments.flatMap { AskingWords.page(word, in: "monad", on: "Mac mini", $0, hasWorkflows: true) }
         }
         return each + [
@@ -144,7 +145,7 @@ import Testing
             for words in [
                 AskingWords.reason(ofAStartIn: long, on: computer, word), AskingWords.reason(ofChoosing: word, title: long, folder: long, on: computer),
                 AskingWords.reason(ofChoosing: word, title: nil, folder: long, on: computer), AskingWords.reason(ofChoosing: word, title: "Build fix", folder: long, on: computer),
-                AskingWords.reason(ofAStartIn: long, on: "Mac mini", word, with: "Anthropic, paid by use"),
+                AskingWords.reason(ofAStartIn: long, on: "Mac mini", word, with: "Anthropic, paid by use"), AskingWords.reason(ofAStartIn: long, of: long, on: computer, word),
             ] {
                 #expect(words.count < 100 && chosen.allSatisfy(words.contains) && words.contains("\u{201C}ww") && words.contains("...\u{201D}"), "\(words.count) \(words)")
                 #expect(words.contains("on \(computer)") || words.contains("on Mac mini, with \u{201C}Anthropic, paid by use\u{201D}"), "\(words)")

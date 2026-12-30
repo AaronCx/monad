@@ -239,6 +239,8 @@ public enum AskingWords {
     static func there(_ word: SessionSummary.Permissions) -> String { "\(name(word)) there." }
     /// It went back to asking by itself.
     static func doesNotGo(_ word: SessionSummary.Permissions) -> String { "\u{201C}\(name(word))\u{201D} does not go with that. This session asks you." }
+    /// A session that changes files by itself does not ask about everything either.
+    static func doesNotGoWithFix(_ word: SessionSummary.Permissions) -> String { "\u{201C}\(name(word))\u{201D} does not go with \u{201C}Fix by itself\u{201D}." }
 
     // MARK: The page before that
 
@@ -250,12 +252,12 @@ public enum AskingWords {
         case session(hasQuestion: Bool, waiting: Int)
     }
 
-    /// What it is, paragraph by paragraph. `folder` and `machine` as they are shown. `hasWorkflows`: the agent can work on by itself after its answer.
-    /// `says`: what the computer says of this agent.
+    /// What it is, paragraph by paragraph. `folder`, `area` and `machine` as they are shown. `hasWorkflows`: the agent can work on by itself after its
+    /// answer. `says`: what the computer says of this agent.
     static func page(
-        _ word: SessionSummary.Permissions, in folder: String, on machine: String, _ moment: Moment, hasWorkflows: Bool = false, says: String? = nil
+        _ word: SessionSummary.Permissions, in folder: String, of area: String? = nil, on machine: String, _ moment: Moment, hasWorkflows: Bool = false, says: String? = nil
     ) -> [String] {
-        let isStart = moment == .start, place = "\(Exact.quoted(folder)) on \(machine) itself, not in a copy."
+        let isStart = moment == .start, place = "\(Exact.quoted(folder))\(area.map { " of \(Exact.quoted($0))" } ?? "") on \(machine) itself, not in a copy."
         let hour = "\(isStart ? "An hour after the last answer" : "An hour after your choice, or after the last answer,") it asks you again by itself, and also when monad starts again there."
         let what =
             if word == .auto {
@@ -298,11 +300,13 @@ public enum AskingWords {
     /// The question has room for so many letters.
     private static let roomForAll = 99
 
-    /// `folder` and `machine` as they are shown. `whom`: who gets the chat, where that stood on a page of its own.
-    static func reason(ofAStartIn folder: String, on machine: String, _ word: SessionSummary.Permissions, with whom: String? = nil) -> String {
+    /// `folder`, `area` and `machine` as they are shown. `whom`: who gets the chat, where that stood on a page of its own.
+    static func reason(ofAStartIn folder: String, of area: String? = nil, on machine: String, _ word: SessionSummary.Permissions, with whom: String? = nil) -> String {
         let begin = "Start a session in which \(word == .auto ? "Claude decides" : "nothing asks"), in "
-        let end = " on \(machine)\(whom.map { ", with \(Exact.quoted(Exact.item($0)))" } ?? "")"
-        return "\(begin)\(quoted(folder, room: roomForAll - begin.count - end.count))\(end)"
+        let end = " on \(machine)\(whom.map { ", with \(Exact.quoted(Exact.item($0)))" } ?? "")", room = roomForAll - begin.count - end.count
+        // Of two names with a few letters each nobody could tell anything. The page had both.
+        if let area, room >= 24 { return "\(begin)\(quoted(folder, " of ", area, room: room))\(end)" }
+        return "\(begin)\(quoted(folder, room: room))\(end)"
     }
 
     /// Of names that are too long the end goes, first of the title. What is chosen and the computer stay whole.
@@ -313,15 +317,20 @@ public enum AskingWords {
             let session = "a session in "
             return "\(begin)\(session)\(quoted(folder, room: room - session.count))\(end)"
         }
-        let between = ", in ", left = room - between.count
-        let place = quoted(folder, room: max(left / 2, left - title.count - 2))
-        return "\(begin)\(quoted(title, room: left - place.count))\(between)\(place)\(end)"
+        return "\(begin)\(quoted(title, ", in ", folder, room: room))\(end)"
     }
 
     /// A title is words that a person wrote, so its accents and its signs stay as they are.
     private static func inOneLine(_ title: String) -> String {
         let prose = Exact.quotedProse(title.split(whereSeparator: \.isWhitespace).joined(separator: " "))
         return String(prose.unicodeScalars.dropFirst().dropLast())
+    }
+
+    /// Two of them. Of the second one at least half of the room is left.
+    private static func quoted(_ first: String, _ between: String, _ second: String, room: Int) -> String {
+        let left = room - between.count
+        let last = quoted(second, room: max(left / 2, left - first.count - 2))
+        return "\(quoted(first, room: left - last.count))\(between)\(last)"
     }
 
     /// With its quotes in that room, and never without a letter of it.

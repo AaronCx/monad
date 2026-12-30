@@ -441,9 +441,9 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// The number of the newest event in the log that this phone has heard of.
     private var known: Int64 { max(newest, summary?.lastSeq ?? 0) }
 
-    /// Above the composer: the sheet of the start said that the folder is a repository, and it was none any more. The first message was in by
-    /// then. Until the person writes the next one, because whoever does that knows. What stays true of it is `whySigned`.
-    public var folderNotice: String? { machine.openedUnasked.contains(session) ? FolderWords.noRepository(readsUnasked) : nil }
+    /// Above the composer: the session did not begin as the sheet of the start had it. The first message was in by then. Until the person writes the
+    /// next one, because whoever does that knows. What stays true of a folder that was no repository any more is `whySigned`.
+    public var startNotice: String? { machine.startNotices[session] }
 
     /// What to say at a message that is `queued`, instead of only that. Nil when there is no more to say.
     public func note(for one: Outgoing) -> String? {
@@ -733,7 +733,7 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     /// What VoiceOver has to say by itself, once each time that it comes. It is kept here, because the screen is another one after folding.
     private enum Unsaid: Hashable {
-        case problem, taken, folder, notYet
+        case problem, taken, start, notYet
         case message(String)
     }
     @ObservationIgnored private var unsaid: Set<Unsaid> = []
@@ -757,9 +757,9 @@ public final class ConversationModel: Identifiable, OffersModels {
         // then, it is said here.
         for one in outbox where !machine.hasNotice(of: one.id) && unsaid.remove(.message(one.id)) != nil { said.append(one.why.map { "Your message: \($0)" }) }
         if unsaid.remove(.taken) != nil { said.append(takenNotice) }
-        if unsaid.remove(.folder) != nil {
-            said.append(folderNotice)
-            machine.saidUnasked.insert(session)
+        if unsaid.remove(.start) != nil {
+            said.append(startNotice)
+            machine.saidAtStart.insert(session)
         }
         if let hold {
             if saidHold.map(hold.goesOn) != true { said.append(heldNotice) }
@@ -809,10 +809,10 @@ public final class ConversationModel: Identifiable, OffersModels {
         let isFirst = screens == 0
         screens += 1
         if isFirst {
-            // What stands there is read with the rest. Only of the folder the person had read something else right before.
+            // What stands there is read with the rest. Only of how it began the person had read something else right before.
             unsaid = []
             if let hold { saidHold = hold }
-            if folderNotice != nil, !machine.saidUnasked.contains(session) { isNew(.folder) }
+            if startNotice != nil, !machine.saidAtStart.contains(session) { isNew(.start) }
         }
         // On this one nobody has read it yet.
         agreement?.readAnew()
@@ -1215,7 +1215,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         guard !text.isEmpty, canSend else { return }
         // Whoever writes on has read both.
         (problem, outcome) = (nil, nil)
-        machine.openedUnasked.remove(session)
+        machine.startNotices[session] = nil
         let same = taken.first { $0.prompt.text.utf8.elementsEqual(text.utf8) }
         var one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text)
         // Before anything is waited for, or a later one could be faster.

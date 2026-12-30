@@ -19,7 +19,8 @@ public final class NewSessionModel: OffersModels {
             listOrder.drop()
             (place, doubt, known, held, order, isSilent, trail) = (nil, nil, nil, nil, [], false, [])
             (star, keptStar, knowsStar, pickerLists, heard) = (nil, nil, false, nil, nil)
-            page = nil
+            let lost = agreedWord?.word
+            (page, wordPage, agreedWord, refusedWords) = (nil, nil, nil, [:])
             (picked, taken, modelSearch) = (nil, [:], "")
             model = nil
             choosing.end()
@@ -27,6 +28,8 @@ public final class NewSessionModel: OffersModels {
             newRound()
             isFix = false
             inItsOwnCopy = true
+            // One that was lost on the computer before says nothing on this one.
+            lostWord = lost
             loading = UUID()
             outcome = whatStays
             let change = loading
@@ -72,6 +75,7 @@ public final class NewSessionModel: OffersModels {
     /// be made anew (`isOpen`).
     public var model: ModelItem? {
         didSet {
+            defer { dropWord() }
             isOpen = false
             if let model {
                 picked = nil
@@ -81,7 +85,8 @@ public final class NewSessionModel: OffersModels {
             guard model?.id != oldValue?.id else { return }
             // It says who gets a chat on the other one.
             page = nil
-            forget(.choice, .agent, .command, .start)
+            refusedWords = [:]
+            forget(.choice, .agent, .command, .start, .word)
             let before = harness(of: oldValue)
             lastHarness = model.flatMap { shown.harness(of: $0.backend)?.id }
             // It stays only where the new one has it too, and never for another harness.
@@ -128,6 +133,7 @@ public final class NewSessionModel: OffersModels {
             guard newValue != wantsFix || isFixLost else { return }
             (wantsFix, isFixLost) = (newValue, false)
             forget(.agent, .command, .start)
+            dropWord()
         }
     }
     private var wantsFix = false
@@ -140,15 +146,30 @@ public final class NewSessionModel: OffersModels {
     /// For good, or a session would change files by itself after the person has read that it asks.
     private func dropFix() { if wantsFix, !offersFix { (wantsFix, isFixLost) = (false, true) } }
     public var inItsOwnCopy = true {
-        didSet { if inItsOwnCopy != oldValue { forget(.start) } }
+        didSet {
+            guard inItsOwnCopy != oldValue else { return }
+            forget(.start)
+            dropWord()
+        }
     }
+
+    /// Who is to say yes, as long as that holds (`word`).
+    var agreedWord: AgreedWord?
+    /// It did not go with what was chosen since, or with what the computer said.
+    var lostWord: SessionSummary.Permissions?
+    /// What the computer said to a start with each of them. It can be about what else was chosen, so it goes with that.
+    var refusedWords: [SessionSummary.Permissions: String] = [:]
+    @ObservationIgnored let wordOpen: OpenPage
+    /// What `wordPage` is about. It stays when the page is gone, because the screen of it goes a moment later.
+    public internal(set) var wordOnPage: SessionSummary.Permissions?
+
     public private(set) var isBusy = false
 
     /// What came of the last try to start.
-    private struct Outcome {
+    struct Outcome {
         /// `agent`: only what runs it, or how, does not take this start, and the list of the computer says nothing of it. `command`: the same, or it is
-        /// what the text begins with. `start`: the same, or it is for the folder. Only the words of the computer say which.
-        enum About { case choice, agent, command, start, place }
+        /// what the text begins with. `start`: the same, or it is for the folder. Only the words of the computer say which. `word`: who says yes.
+        enum About { case choice, agent, command, start, place, word }
         var words: String
         /// What it is said of. Nil where another model and another place would change nothing about it.
         var about: About?
@@ -168,7 +189,7 @@ public final class NewSessionModel: OffersModels {
     /// Whatever is chosen since, a session of an earlier try can be there.
     private var whatStays: Outcome? { unsure.isEmpty ? nil : Outcome(words: Self.earlier) }
     /// Another one is chosen, which nobody refused.
-    private func forget(_ others: Outcome.About...) { if let about = outcome?.about, others.contains(about) { outcome = whatStays } }
+    func forget(_ others: Outcome.About...) { if let about = outcome?.about, others.contains(about) { outcome = whatStays } }
 
     @ObservationIgnored private let choosing: Shown<ModelOffer>
     @ObservationIgnored private let asking: OpenPage
@@ -186,8 +207,9 @@ public final class NewSessionModel: OffersModels {
     let app: AppModel
     /// Only an identical request on the same pairing can reuse an id after a lost reply.
     private var attempt: (computer: ObjectIdentifier, request: NewSession)?
-    /// The ids of those that may have started a session, although no answer said so. What is written now can be another one.
-    private var unsure: Set<String> = []
+    /// The ids of those that may have started a session, although no answer said so. What is written now can be another one. With who was to say yes
+    /// there, where that was not a person: a later try with the same id does not take that back.
+    private var unsure: [String: SessionSummary.Permissions] = [:]
     /// The start that is under way went out. Before that nothing can have started.
     @ObservationIgnored private var isSent = false
     private static let earlier = "An earlier try may have started a session. Check the list of sessions."
@@ -196,6 +218,7 @@ public final class NewSessionModel: OffersModels {
         self.app = app
         choosing = Shown(pause: app.environment.pause)
         asking = OpenPage(pause: app.environment.pause)
+        wordOpen = OpenPage(pause: app.environment.pause)
         // The sheet awaits the initial load. Only a subsequent computer selection schedules another one.
         selectedMachine = machine ?? app.machines.first { $0.id == app.filter } ?? app.machines.first { $0.reach.isOnline } ?? app.machines.first
     }
@@ -248,6 +271,8 @@ public final class NewSessionModel: OffersModels {
     /// Those of the chosen model beside "Default".
     public var efforts: [String] { efforts(of: model) }
     private func efforts(of model: ModelItem?) -> [String] { model.map { shown.find($0) ?? $0 }?.efforts ?? [] }
+    /// The chosen model by the newest answer, also while the sheet still shows the one before.
+    func hasEffort(_ effort: String) -> Bool { (chosen ?? model)?.efforts.contains(effort) == true }
     /// With one that its model has no more, there has to be a "Default" to tap, or nothing could be started for good.
     public var showsEfforts: Bool { !efforts.isEmpty || effort != nil }
 
@@ -374,6 +399,7 @@ public final class NewSessionModel: OffersModels {
         async let news: Void = readFoldersAtNews()
         async let list: Void = endRefusals()
         async let fix: Void = dropFixWhereItGoes()
+        async let word: Void = dropWordWhereItGoes()
         while !Task.isCancelled {
             let round = Task { await look() }
             self.round = round
@@ -383,6 +409,7 @@ public final class NewSessionModel: OffersModels {
         await news
         await list
         await fix
+        await word
     }
 
     /// The first answer with something in it can also come with everything else that is read of a computer.
@@ -393,6 +420,9 @@ public final class NewSessionModel: OffersModels {
     /// A list can take it away too, and a later one can have it again.
     private func dropFixWhereItGoes() async {
         for await _ in Observations({ self.offersFix }) { dropFix() }
+    }
+    private func dropWordWhereItGoes() async {
+        for await _ in Observations({ self.agreedWord?.word == self.word }) { dropWord() }
     }
 
     /// What a refusal said of the choice goes for good with the notice of the list that has the reason. When that comes once more, it is news.
@@ -439,7 +469,7 @@ public final class NewSessionModel: OffersModels {
     /// For a pull, as `ConversationModel.lookAgain` has it. Nothing is read while a start is under way or the page is open. Nobody has chosen by it, so
     /// the app's own first choice stays open.
     public func lookAgain() async {
-        guard !isBusy, page == nil, let machine else { return }
+        guard !isBusy, !isCovered, let machine else { return }
         isDue = false
         isPull = isScrolling
         choosingEnded()
@@ -454,7 +484,7 @@ public final class NewSessionModel: OffersModels {
         }
     }
     /// Not while the rows have to stay, and nothing beside a start.
-    private var canRead: Bool { frozen == nil && !isBusy && page == nil }
+    private var canRead: Bool { frozen == nil && !isBusy && !isCovered }
 
     public func load() async {
         guard let selected = machine else { return }
@@ -475,7 +505,9 @@ public final class NewSessionModel: OffersModels {
     /// What was wrong with the last place is not said of the next one. And the settings of another folder can offer what these left out.
     func placeChosen(isOther: Bool) {
         forget(.place)
-        if isOther { forget(.choice, .start) }
+        guard isOther else { return }
+        refusedWords = [:]
+        forget(.choice, .start, .word)
     }
 
     /// What came when it was not the moment for it.
@@ -499,6 +531,12 @@ public final class NewSessionModel: OffersModels {
             if newValue == nil { takeHeld() }
             if isEnd { newRound() }
         }
+    }
+    /// That page, or the one of who says yes. What came meanwhile waits for the end of either.
+    var isCovered: Bool { page != nil || wordPage != nil }
+    func uncovered() {
+        takeHeld()
+        newRound()
     }
 
     /// As the computer has it now. By that the sheet says who gets the chat, and the same goes out with the start.
@@ -549,7 +587,7 @@ public final class NewSessionModel: OffersModels {
 
     /// Opens the page. Nothing is sent.
     public func next() {
-        guard canStart, page == nil, needsPage, let machine else { return }
+        guard canStart, !isCovered, needsPage, let machine else { return }
         (page, isOpen) = (whoGetsItNow(on: machine), false)
     }
     /// Nil where nothing can start with what is chosen. Why stands on the sheet then.
@@ -616,14 +654,14 @@ public final class NewSessionModel: OffersModels {
             return nil
         }
         // What stands on the sheet at the tap. The person confirms the words of this one, and the same one is sent.
-        guard canStart, page?.canSign != false, let machine, let model, let named else { return nil }
+        guard canStart, wordPage == nil, page?.canSign != false, let machine, let model, let named else { return nil }
         let provider = page == nil ? entry?.provider : page?.entry?.provider
         // What the person read, on the page or on the sheet, where the model says who gets the chat.
         let read = page?.model ?? decider
         (isBusy, isOpen, outcome) = (true, false, nil)
         // It was read there. At a model without efforts nothing said it, and the start can be in vain.
         if showsEfforts { isEffortLost = false }
-        isFixLost = false
+        (isFixLost, lostWord) = (false, nil)
         page?.isBusy = true
         defer {
             isBusy = false
@@ -642,7 +680,8 @@ public final class NewSessionModel: OffersModels {
             var retry = new
             retry.prompt.id = attempt.request.prompt.id
             // No answer came to it, so it goes out as it was signed. With what is shown by now it would be another one, and be refused.
-            if unsure.contains(retry.prompt.id) { retry.shown = attempt.request.shown }
+            if unsure[retry.prompt.id] != nil { retry.shown = attempt.request.shown }
+            // Who says yes there is not compared. With another one it keeps its id, so that the computer makes one session of it at most.
             if retry == attempt.request, retry.prompt.text.utf8.elementsEqual(attempt.request.prompt.text.utf8) { new = retry }
         }
         attempt = (ObjectIdentifier(machine), new)
@@ -650,20 +689,30 @@ public final class NewSessionModel: OffersModels {
         let isRead: @MainActor @Sendable () -> Bool = {
             // The computer compares a provider with what was shown, and not what a model said.
             if let read, self.decider?.isSaid(as: read) != true { return false }
-            return self.page?.isRead ?? !self.needsPage
+            // And of who says yes there it compares nothing with what was read.
+            return self.word == named.word && self.page?.isRead ?? !self.needsPage
         }
+        let isOneTry = provider != nil || read != nil || named.word != .ask
         let whom = read?.name ?? (page == nil ? nil : provider?.inWords(on: named.machine))
         // What a person read of who gets it counts for one question.
         let answer = await machine.start(
-            new, reason: FolderWords.reason(named, with: whom), isOneTry: provider != nil || read != nil, mayAsk: page == nil && read == nil ? nil : isRead,
+            new, word: named.word, reason: FolderWords.reason(named, with: whom), isOneTry: isOneTry, mayAsk: page == nil && read == nil && named.word == .ask ? nil : isRead,
             onSending: { self.isSent = $0 })
         switch answer {
         case .success(let summary): return began(summary, named, new.prompt.id, on: machine)
         case .failure(.startedBefore(let session)):
             // It has this message, so that goes nowhere else.
             await machine.find(session, again: true)
-            if let summary = machine.summary(of: session) { return began(summary, named, new.prompt.id, on: machine) }
-            unsure.insert(new.prompt.id)
+            if let summary = machine.summary(of: session) {
+                let item = began(summary, named, new.prompt.id, on: machine)
+                // Whoever starts it under "Ask me" wants to be asked there, and may put the phone away now.
+                if named.word == .ask, let asking = machine.asking(in: session), asking.isFree {
+                    machine.startNotices[session] = AskingWords.earlierTry(asking.word)
+                    machine.askAgain(session)
+                }
+                return item
+            }
+            mayHaveBegun(new.prompt.id, named.word)
             backToTheSheet("\(machine.words(for: .startedBefore(session: session))) Check the list of sessions.")
         case .failure(let failure): await failed(failure, named, new.prompt.id, on: machine)
         }
@@ -672,17 +721,25 @@ public final class NewSessionModel: OffersModels {
 
     private func began(_ summary: SessionSummary, _ named: NamedPlace, _ id: String, on machine: MachineModel) -> SessionItem {
         page = nil
-        unsure.remove(id)
-        if named.place.picked?.repository == true, summary.needsSignature { machine.openedUnasked.insert(summary.id) }
+        unsure[id] = nil
+        if named.place.picked?.repository == true, summary.needsSignature { machine.startNotices[summary.id] = FolderWords.noRepository(named.readsUnasked) }
         return machine.item(summary)
     }
 
+    private func mayHaveBegun(_ id: String, _ word: SessionSummary.Permissions) { unsure[id] = word == .ask ? unsure[id] ?? .ask : word }
+
     private func failed(_ failure: MachineFailure, _ named: NamedPlace, _ id: String, on machine: MachineModel) async {
+        // It went while the number was on its way, and the notice says that.
+        if failure == .notAsked, word != named.word {
+            dropWord()
+            return backToTheSheet()
+        }
         let code = if case .refused(_, let code, _) = failure { code } else { "" }
+        let isWordRefused = ["permissions_refused", "permissions_changed"].contains(code)
         // That it was not agreed to is said of what was shown, and never of a start whose message went out.
         let isRecorded = [
             "start_failed", "project_rules_unreadable", "folder_changed", "agreement_needed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed",
-            "queue_full",
+            "queue_full", "permissions_refused", "permissions_changed",
         ].contains(code)
         let isUnsure = failure.mayHaveRun && isSent && !isRecorded
         var about: Outcome.About? =
@@ -691,6 +748,7 @@ public final class NewSessionModel: OffersModels {
             case "mode_refused": .agent
             case "command_refused": .command
             case "start_failed", "project_rules_unreadable": .start
+            case "permissions_refused", "permissions_changed": .word
             default: nil
             }
         // What stands on the sheet was not so any more.
@@ -703,10 +761,15 @@ public final class NewSessionModel: OffersModels {
         if isRecorded {
             // The computer records these refusals against this id. A deliberate new Start can try again.
             attempt = nil
-            unsure.remove(id)
+            unsure[id] = nil
         }
-        if isUnsure { unsure.insert(id) }
-        let words = words(for: failure, machine, isUnsure: isUnsure)
+        if isUnsure { mayHaveBegun(id, named.word) }
+        var words = words(for: failure, machine, inDoubt: isUnsure ? unsure[id] : nil)
+        if isWordRefused, named.word != .ask {
+            // It stands at the row too, for whoever goes there next.
+            let why = machine.words(for: failure)
+            (refusedWords[named.word], agreedWord, words) = (why, nil, withEarlier("\(why)\n\(ModelWords.fixLost)"))
+        }
         // Without an answer the words of the computer have to do.
         if failure.needsAgreement, await machine.readOffer() {
             if page != nil { return showWhoGetsItNow(on: machine) }
@@ -725,17 +788,19 @@ public final class NewSessionModel: OffersModels {
     /// command, and nothing may be put to that.
     private func withEarlier(_ words: String) -> String { unsure.isEmpty ? words : "\(words)\n\(Self.earlier)" }
 
-    /// Whoever reads only that this try failed would start a second session beside one that runs.
-    private func words(for failure: MachineFailure, _ machine: MachineModel, isUnsure: Bool) -> String {
+    /// Whoever reads only that this try failed would start a second session beside one that runs. `inDoubt`: this one may have started one, in which this
+    /// one says yes.
+    private func words(for failure: MachineFailure, _ machine: MachineModel, inDoubt: SessionSummary.Permissions?) -> String {
         let isTooLate = if case .refused(_, "nonce_refused", _) = failure { true } else { false }
-        let isOneTry = entry?.provider != nil || decider != nil
+        // Where something else than the time can be the reason, the other words say both.
+        let isOneTry = (entry?.provider != nil || decider != nil) && word == .ask
         let words = isTooLate && isOneTry ? ModelWords.tooLateToStart : machine.words(for: failure)
         if unsure.isEmpty { return words }
         if case .notConfirmed = failure {
             return "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions."
         }
-        let doubt = isUnsure ? "The session may have started all the same. Check the list of sessions." : Self.earlier
-        if failure.isDoubt { return doubt }
-        return isUnsure ? "\(words)\n\(doubt)" : withEarlier(words)
+        guard let inDoubt else { return failure.isDoubt ? Self.earlier : withEarlier(words) }
+        let doubt = inDoubt == .ask ? "The session may have started all the same. Check the list of sessions." : AskingWords.mayHaveStarted(inDoubt)
+        return failure.isDoubt ? doubt : "\(words)\n\(doubt)"
     }
 }

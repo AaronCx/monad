@@ -325,7 +325,7 @@ struct ChatScreen: View {
                 // While the sheet is open, that says it.
                 if sheet != .model, let problem = talk.choiceProblem { ProblemLine(text: problem).scrolls(above: max(60, room * 0.3)) }
                 if let notice = talk.takenNotice { ProblemLine(text: notice) }
-                if let notice = talk.folderNotice { ProblemLine(text: notice) }
+                if let notice = talk.startNotice { ProblemLine(text: notice) }
                 if let notice = talk.machine.notice { ProblemLine(text: notice) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { linesHeight = $0 }
