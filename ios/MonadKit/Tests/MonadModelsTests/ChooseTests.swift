@@ -498,6 +498,16 @@ import Testing
         await talk.readWhoCan()
         try await eventually("the effort is there, not \(talk.efforts)") { talk.efforts.contains("ultracode") }
         #expect(says())
+        // It is chosen too, and then what it does is said. Where Claude decides there are no workflows, and the computer takes it back.
+        let ends = "Ultracode ends with it. The effort is Extra high then."
+        talk.openPage(for: .auto)
+        #expect(talk.effortNote == nil && talk.wordPage?.paragraphs.contains(ends) == false)
+        talk.leaveWordPage()
+        #expect(await talk.choose(effort: "ultracode"))
+        #expect(talk.markedEffort == "ultracode" && talk.effortNote?.hasPrefix("Claude plans larger tasks as workflows") == true)
+        #expect(talk.effortNote?.hasSuffix("Each workflow asks you before it starts, and so does what its agents do.") == true)
+        talk.openPage(for: .auto)
+        #expect(talk.wordPage?.paragraphs.contains(ends) == true)
         await room.end()
     }
 }

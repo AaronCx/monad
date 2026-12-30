@@ -265,9 +265,10 @@ public enum AskingWords {
     }
 
     /// What it is, paragraph by paragraph. `folder`, `area` and `machine` as they are shown. `hasWorkflows`: the agent can work on by itself after its
-    /// answer. `says`: what the computer says of this agent.
+    /// answer. `endsUltracode`: the session has that effort, and where Claude decides there are no workflows. `says`: what the computer says of this agent.
     static func page(
-        _ word: SessionSummary.Permissions, in folder: String, of area: String? = nil, on machine: String, _ moment: Moment, hasWorkflows: Bool = false, says: String? = nil
+        _ word: SessionSummary.Permissions, in folder: String, of area: String? = nil, on machine: String, _ moment: Moment, hasWorkflows: Bool = false, endsUltracode: Bool = false,
+        says: String? = nil
     ) -> [String] {
         let isStart = moment == .start, place = "\(Exact.quoted(folder))\(area.map { " of \(Exact.quoted($0))" } ?? "") on \(machine) itself, not in a copy."
         let hour = "\(isStart ? "An hour after the last answer" : "An hour after your choice, or after the last answer,") it asks you again by itself, and also when monad starts again there."
@@ -304,7 +305,8 @@ public enum AskingWords {
             ]
         }
         let workflows = "One message can start several workflows, one after the other. Nothing asks until they are over. Stop ends them."
-        return what + (open + [hasWorkflows && word == .skip ? workflows : nil, says]).compactMap(\.self)
+        let effort = "Ultracode ends with it. The effort is \(ModelWords.name(ofEffort: "xhigh")) then."
+        return what + (open + [hasWorkflows && word == .skip ? workflows : nil, endsUltracode && word == .auto ? effort : nil, says]).compactMap(\.self)
     }
 
     // MARK: What the phone asks to confirm for it

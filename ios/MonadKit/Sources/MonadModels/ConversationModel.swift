@@ -695,10 +695,10 @@ public final class ConversationModel: Identifiable, OffersModels {
         guard canChooseWho, let choice = freeChoices.first(where: { $0.id == word }), choice.why == nil, let summary, let folder = summary.project else { return nil }
         let waiting = machine.heldIds(in: session).map { $0.count { signedFor[$0] != word } } ?? machine.heldMessages(in: session)
         // Of what Claude Code can start itself, nothing is asked about before that is over.
-        let hasWorkflows = summary.backend == "claude-acp" && offer?.efforts.contains("ultracode") == true
+        let hasWorkflows = summary.backend == "claude-acp" && offer?.efforts.contains(ModelWords.ultracode) == true
         return AskingWords.page(
             word, in: Exact.name(folder.name, onMac: machine.isMac), on: machine.name, .session(hasQuestion: !questions.isEmpty, waiting: waiting),
-            hasWorkflows: hasWorkflows, says: choice.says)
+            hasWorkflows: hasWorkflows, endsUltracode: isUltracode, says: choice.says)
     }
 
     /// Back to the rows. Nothing was sent, and nothing is remembered.
@@ -2207,6 +2207,9 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// Stands in the place of the efforts.
     public var effortsNote: String? { onSheet.offer?.effortsNote }
     public var showsEfforts: Bool { onSheet.offer?.showsEfforts == true }
+    private var isUltracode: Bool { markedEffort == ModelWords.ultracode && summary?.backend == "claude-acp" }
+    /// Below them: what the marked one does, where its name does not say it.
+    public var effortNote: String? { isUltracode ? ModelWords.howUltracodeIs(asks: asking?.isFree != true) : nil }
     /// Below the models: why there are no others.
     public var modelsNote: String? { onSheet.offer?.modelsNote }
     /// Below them while a turn runs: what a choice counts for.

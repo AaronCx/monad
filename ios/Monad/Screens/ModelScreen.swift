@@ -69,8 +69,8 @@ struct ModelScreen: View {
             computer: Exact.shown(talk.machine.name), groups: talk.groupsOnSheet, marked: talk.markedModel, busy: talk.isChoosing ? tapped : nil,
             canChoose: talk.canChoose && !isChangingUnseen,
             efforts: talk.showsEfforts
-                ? EffortChoice(values: talk.efforts, marked: talk.markedEffort, canBeDefault: talk.canChooseDefault, note: talk.effortsNote) { effort in
-                    tap(.effort(effort)) { await talk.choose(effort: effort) ? [talk.optionsNotice] : [] }
+                ? EffortChoice(values: talk.efforts, marked: talk.markedEffort, canBeDefault: talk.canChooseDefault, note: talk.effortsNote, means: talk.effortNote) { effort in
+                    tap(.effort(effort)) { await talk.choose(effort: effort) ? [talk.effortNote, talk.optionsNotice] : [] }
                 } : nil,
             // The sheet only moves the mark.
             choose: { item in tap(.model(item.id)) { await choose(item) } },
@@ -108,7 +108,7 @@ struct ModelScreen: View {
     }
     private var places: Places {
         Places(
-            groups: talk.groupsOnSheet + talk.groupsOnPage, efforts: talk.efforts, notes: [talk.modelsNote, talk.turnNote, talk.effortsNote], foot: [problem] + notices, isChanging: isChangingUnseen)
+            groups: talk.groupsOnSheet + talk.groupsOnPage, efforts: talk.efforts, notes: [talk.modelsNote, talk.turnNote, talk.effortsNote, talk.effortNote], foot: [problem] + notices, isChanging: isChangingUnseen)
     }
 
     /// A change from before the sheet was closed is under way, and nobody knows here which row that was.

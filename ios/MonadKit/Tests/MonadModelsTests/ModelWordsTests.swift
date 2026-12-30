@@ -130,7 +130,7 @@ import Testing
 
     /// "Xhigh" is no word.
     @Test func howAnEffortIsCalled() {
-        #expect(["low", "xhigh", "max"].map(ModelWords.name(ofEffort:)) == ["Low", "Extra high", "Max"])
+        #expect(["low", "xhigh", "max", "ultracode"].map(ModelWords.name(ofEffort:)) == ["Low", "Extra high", "Max", "Ultracode"])
         #expect(!ModelWords.name(ofEffort: "a\u{202E}b").contains("\u{202E}"))
     }
 

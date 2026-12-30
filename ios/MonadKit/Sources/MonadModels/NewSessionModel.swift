@@ -310,8 +310,18 @@ public final class NewSessionModel: OffersModels {
             guard let off = offer.off(model.backend) else { return ModelWords.gone(name, machine.name) }
             return off.hint.map(Exact.shown) ?? ModelWords.off(name, machine.name)
         }
-        return effortUnavailable ? ModelWords.effortGone(name) : nil
+        return effortUnavailable ? ModelWords.effortGone(name) : whyNoUltracode
     }
+    private var isUltracode: Bool { effort == ModelWords.ultracode && agent?.id == "claude-acp" }
+    /// It needs workflows, and not every session has them. The list of the computer is for all of them.
+    private var whyNoUltracode: String? {
+        guard isUltracode else { return nil }
+        if isFix { return ModelWords.noUltracode("go with \u{201C}Fix by itself\u{201D}") }
+        if word == .auto { return ModelWords.noUltracode("go with \u{201C}\(AskingWords.name(word))\u{201D}") }
+        return place?.picked == nil ? nil : ModelWords.noUltracode("work in a folder that is not registered")
+    }
+    /// Below the efforts: what the chosen one does, where its name does not say it.
+    public var effortNote: String? { isUltracode && whyNoUltracode == nil ? ModelWords.howUltracodeIs(asks: word == .ask) : nil }
 
     /// The refusal of the last try has said it already, and nobody has to hear it twice. What to do is only in a hint, and with Codex and opencode the
     /// refusal has the words of that.
@@ -515,7 +525,7 @@ public final class NewSessionModel: OffersModels {
     private func takeHeld() { if let held { take(held) } }
 
     public var canStart: Bool {
-        guard let machine, app.machine(machine.id) === machine, !machine.isKeyGone, model != nil, !modelUnavailable, !effortUnavailable, named != nil
+        guard let machine, app.machine(machine.id) === machine, !machine.isKeyGone, model != nil, !modelUnavailable, !effortUnavailable, whyNoUltracode == nil, named != nil
         else { return false }
         return !isBusy && machine.reach.isOnline && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
