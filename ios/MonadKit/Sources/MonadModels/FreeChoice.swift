@@ -20,13 +20,16 @@ public struct FreeChoice: Identifiable, Equatable, Sendable {
     }
 
     /// What the person chose here themselves, or what the session does just now.
-    enum InTheWay {
+    enum InTheWay: Equatable {
         case copy, fix, running
+        /// Whatever else there is, in its words.
+        case other(String)
         var words: String {
             switch self {
             case .copy: AskingWords.notInACopy
             case .fix: AskingWords.notWithFix
             case .running: AskingWords.whileAnswering
+            case .other(let words): words
             }
         }
     }

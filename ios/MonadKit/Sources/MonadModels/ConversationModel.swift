@@ -594,8 +594,18 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// Whether somebody else than a person can be chosen here at all. Only where the session surely asks: from one word to the other it goes by way of
     /// that. In fix mode and in a review it is not a person's to choose.
     public var canChooseWho: Bool {
-        guard canChoose, machine.info?.supportsModes == true, wish == nil, let summary else { return false }
-        return asking == Asking(word: .ask, isSure: true) && summary.mode == .interactive && summary.state != .closed && !summary.archived
+        guard canChoose, machine.info?.supportsModes == true, isAskingNow, let summary else { return false }
+        return summary.mode == .interactive && summary.state != .closed && !summary.archived
+    }
+    /// The computer has said so, and nothing is under way that could change it.
+    private var isAskingNow: Bool { wish == nil && asking == Asking(word: .ask, isSure: true) }
+    /// Whether "Ask me" is what holds here. Else a tap on it makes sure.
+    public var surelyAsks: Bool { isAskingNow && !isWordInDoubt }
+    /// Why nothing can be chosen at all just then, in the place of a row that does nothing.
+    private var whyNotNow: String? {
+        if canChooseWho { return nil }
+        if let absence = machine.absence { return absence }
+        return isAskingNow ? AskingWords.notPossible : AskingWords.waitsForAsking(machine.name)
     }
     /// The rows are open. They end with a choice, with the way back, or when somebody else has chosen meanwhile, and not with the sheet, which iOS
     /// closes while the phone is folded.
@@ -612,7 +622,7 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// In the computer's order, by its last answer.
     public var freeChoices: [FreeChoice] {
         guard machine.info?.supportsModes == true else { return [] }
-        var all = FreeChoice.all(options?.permissions, own: isAnswerRunning ? .running : nil)
+        var all = FreeChoice.all(options?.permissions, own: whyNotNow.map { .other($0) } ?? (isAnswerRunning ? .running : nil))
         if couldModelNot, let index = all.firstIndex(where: { $0.id == .auto && $0.why == nil }) { all[index].note = AskingWords.modelCannot }
         return all
     }

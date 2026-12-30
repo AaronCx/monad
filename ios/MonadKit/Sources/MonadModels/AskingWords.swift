@@ -229,6 +229,7 @@ public enum AskingWords {
     public static let switchOffTheCopy = "Switch off the copy"
     static let notWithFix = "\u{201C}Fix by itself\u{201D} works in a copy. Choose \u{201C}Ask me\u{201D} first."
     static let whileAnswering = "Only between two answers. Wait until this one is done, or stop it."
+    static func waitsForAsking(_ machine: String) -> String { "Wait until \(machine) has said that this session asks." }
     /// Whoever looks for it in a chat or in a picked folder.
     static let onlyWhereRegistered = "A session here always asks. \u{201C}Nothing asks\u{201D} is only possible in a folder that is registered on the computer."
     public static let lookAgain = "Look again"

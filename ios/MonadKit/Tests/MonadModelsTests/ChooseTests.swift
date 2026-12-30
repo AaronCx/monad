@@ -91,6 +91,46 @@ import Testing
         await room.end()
     }
 
+    /// Nothing there can be tapped then, so each row says why. "Ask me" is marked only where that is so for sure.
+    @Test func aRowThatIsOffSaysWhatIsInTheWay() async throws {
+        let room = try await room(allows: [.skip]), talk = room.talk, late = Gate()
+        #expect(talk.surelyAsks && talk.freeChoices.map(\.why) == [Self.notAllowed(.auto), nil])
+        await room.line.before("POST ask-again") { await late.wait() }
+        talk.askAgain()
+        // What the computer says of a row goes first.
+        #expect(!talk.surelyAsks && talk.freeChoices.map(\.why) == [Self.notAllowed(.auto), "Wait until Studio has said that this session asks."])
+        await late.open()
+        try await eventually("it asks") { talk.surelyAsks && talk.freeChoices.last?.why == nil }
+        await room.host.set(isReachable: false)
+        room.patience.end()
+        try await eventually("away") { !talk.surelyAsks && room.machine.absence != nil && talk.freeChoices.last?.why == room.machine.absence }
+        #expect(talk.freeChoices.allSatisfy { !$0.canSwitchOffCopy } && talk.freeChoices.last?.canLookAgain == false)
+        await room.host.set(isReachable: true)
+        room.patience.end()
+        try await eventually("back") { talk.surelyAsks && talk.freeChoices.last?.why == nil }
+        await room.end()
+    }
+
+    @Test func inAClosedOneTheyAreNotPossible() async throws {
+        let room = try await room(allows: [.skip]), talk = room.talk
+        await room.host.set(state: .closed, of: room.session)
+        try await eventually("closed") { talk.freeChoices.map(\.why) == [Self.notAllowed(.auto), "Not possible here."] }
+        #expect(talk.surelyAsks)
+        await room.end()
+    }
+
+    /// Nobody knows then whether it asks.
+    @Test func inDoubtItIsNotMarkedAsAsking() async throws {
+        let room = try await room(isPatient: true), talk = room.talk
+        await room.line.before("POST asking") { throw URLError(.networkConnectionLost) }
+        try await read(.skip, in: room)
+        await talk.agreeToWord()
+        #expect(talk.isWordInDoubt && !talk.surelyAsks)
+        talk.askAgain()
+        try await eventually("it does for sure") { talk.surelyAsks && !talk.isWordInDoubt }
+        await room.end()
+    }
+
     /// They are not there again an hour later, over whatever the person does then.
     @Test(arguments: [true, false]) func whatSomebodyElseChoosesEndsThemForGood(isUnderTheFinger: Bool) async throws {
         let room = try await room(), talk = room.talk

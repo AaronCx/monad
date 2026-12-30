@@ -13,8 +13,8 @@ struct AskingScreen: View {
                 if let notice = talk.wordNotice { ProblemLine(text: notice).accessibilityIdentifier("who.notice") }
                 if talk.isWordInDoubt { askMe }
                 VStack(spacing: 0) {
-                    // It is so already. Where nobody knows whether a choice arrived, a tap makes sure, as the button above.
-                    WhoRow(name: AskingWords.askMe, detail: AskingWords.howAskingIs, isOn: true) { if talk.isWordInDoubt { talk.askAgain() } }
+                    // Mostly it is so already. Where nobody knows it for sure, as after a choice that got no answer, a tap makes sure.
+                    WhoRow(name: AskingWords.askMe, detail: AskingWords.howAskingIs, isOn: talk.surelyAsks) { if !talk.surelyAsks { talk.askAgain() } }
                         .accessibilityIdentifier("who.ask")
                     FreeChoiceRows(choices: talk.freeChoices, canChoose: talk.canChooseWho, choose: { talk.openPage(for: $0) }, lookAgain: { Task { await talk.lookAgainWhoCan() } })
                 }
