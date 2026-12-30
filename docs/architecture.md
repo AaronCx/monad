@@ -112,7 +112,9 @@ commit instructions. The vendor's EnterWorktree tool, and an Agent or Workflow a
 permission request, into `.claude/worktrees/` of the user's checkout and on a new branch of the
 user's repository: the pull request's tree written outside its worktree with no human. An untrusted
 session's vendor, and that of every review, is therefore started without those three tools, so it has no
-subagents and no workflows. A shell startup file of the user's that sets `GIT_CONFIG_COUNT`,
+subagents and no workflows. An interactive chat and an interactive session in its own copy do have Workflow: a person is asked
+about each, and before anything is read in the worktree of one of its agents (decision record 0009,
+"Workflows where a person is asked"). A shell startup file of the user's that sets `GIT_CONFIG_COUNT`,
 `XDG_CONFIG_HOME` or `GIT_CONFIG_GLOBAL` changes the settings for every command the vendor's shell
 runs; that is the user's own code, and it is not covered.
 

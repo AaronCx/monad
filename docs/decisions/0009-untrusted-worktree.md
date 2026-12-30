@@ -73,7 +73,7 @@ below.)
 | the lint and typecheck tool | `bunx` for biome, tsc and eslint, the rest by name, with the daemon's environment | only from monad's PATH, reached without passing through the worktree, never `bunx`, with a small environment of its own; skipped, with the reason, where there is none (R1 Unit 3). Since 2026-12-25 only in `monad checks --untrusted`: where a model reads the result, none (decision 0007) |
 | execute requests in fix mode | the frozen allowlist runs alone, for the vendor's `Bash` tool; the rest goes to a human | every one goes to a human |
 | hooks, fsmonitor, embedded bare repositories and the user's filter, diff and merge drivers in the vendor's git | as the user's config says | off |
-| the vendor's own git (the git status in its system prompt; EnterWorktree, Agent and Workflow worktrees) | on | off |
+| the vendor's own git (the git status in its system prompt; EnterWorktree, Agent and Workflow worktrees) | on | off; since 2026-12-30 on for the agents of a workflow in a chat and in a copy, "Workflows where a person is asked" below |
 | hooks, fsmonitor, embedded bare repositories and the user's diff and merge drivers in monad's own git | off | off |
 | filter drivers in monad's own checkout of the pull request | on (Git LFS works) | off (a Git LFS file stays a pointer) |
 | git | any version | 2.38 or later, for an untrusted session both the git first on its vendor's PATH and monadd's own; on an older one the review, the session and the checks run are refused before any git runs |
@@ -594,7 +594,7 @@ else wrote to run code:
 - An untrusted session never auto-allows an execute. Every command its vendor asks to run goes
   to a human, git commands and package scripts alike, whatever allowlist the record holds.
 - An untrusted session's vendor runs git with pinned settings, runs no git of its own at startup,
-  and has no worktree tools.
+  and has no worktree tools. (Since 2026-12-30 a chat and a session in its own copy have Workflow.)
 - monad's own git never runs hooks, the fsmonitor, diff or merge drivers, or an embedded bare
   repository, at any trust. Filter drivers run only in the checkout of a trusted pull request.
 - A trusted session is unchanged, by design. Its worktree already runs code with no human (the
@@ -611,7 +611,7 @@ What it costs: in an untrusted fix session every command the vendor asks about n
 `git add`, `git commit` and `bun run test` included, and with nobody attached each is held. A
 `git commit` a human approves there runs no hook, the user's own included. The vendor's system
 prompt has no git status and no commit instructions, and an untrusted session has no subagents
-and no workflows. An untrusted worktree holds Git LFS files as pointers.
+and no workflows, but for the two kinds under "Workflows where a person is asked". An untrusted worktree holds Git LFS files as pointers.
 
 ### Path containment
 
@@ -816,9 +816,49 @@ that the risky behaviour still happens without the option):
 RULE claude.ts, vendorSessionMeta: an untrusted session's vendor starts with
 `settings.includeGitInstructions: false` and `disallowedTools: ["Agent", "EnterWorktree",
 "Workflow"]`. (Since 2026-12-22 every review does without these three, a trusted one too: decision 0007,
-"A review".) Workflow is disallowed on the vendor's own description of its worktree isolation,
-not on a measurement. The tests pass these options to the binary as flags; through the adapter
+"A review".) Workflow was disallowed on the vendor's own description of its worktree isolation,
+not on a measurement; it is measured since (below). The tests pass these options to the binary as flags; through the adapter
 they were measured by a reviewer, and CI checks them only at the `_meta` level.
+
+### Workflows where a person is asked (2026-12-30)
+
+A session that a phone starts in a copy of its person's folder, and a plain chat, are untrusted too, and so they had no workflows. But no
+stranger's pull request is in them: a copy has a project that the person registered, a chat an empty folder. DECISION: an interactive one of
+these two has the tool Workflow. A person is asked about each workflow, with its whole script, and then about each thing that its agents do.
+Agent and EnterWorktree stay away, since they make a worktree for a call whose card does not say so. A review, fix mode, a pull
+request, a folder that was picked on a phone, and an untrusted session of the computer's have none of the three, as before. RULE claude.ts,
+vendorHasWorkflows.
+
+The project is the person's, but not each line in it is, so these were looked at as doors of a hostile repository. MEASURED with the pinned
+`claude` 2.1.355 through the adapter 0.119.2 and monad's own policy, against a model API on loopback
+(`packages/backends/test/vendor-worktrees.test.ts`, "a workflow where a person is asked"):
+
+- **The person's own files, closed.** A script can ask for a worktree for an agent (`isolation: 'worktree'`). It does not lie in the copy, but
+  in the person's checkout, `<folder>/.claude/worktrees/wf_...`. A `.worktreeinclude` in the repository names files that git ignores, and Claude
+  Code puts those there too: a `.env` of which the copy knew nothing. It asks about no read in the folder where an agent works, so the agent
+  read it with no question. RULE: such a session has the ask rule `Read(//**/.claude/worktrees/**)`, and each read there is asked, also
+  through a link, by another spelling, and in a folder that is itself a worktree of a checkout somewhere else. Commands and changes were asked
+  before too. The project's instructions bring nothing of it to the model: an import of that file in a `CLAUDE.md` finds the copy's.
+- **A link at `.claude/worktrees` or at `.claude`:** Claude Code refuses to make a worktree there.
+- **Workflows and agents that the repository brings:** `.claude/workflows/*.js` and `.claude/agents/*.md` are not found by their names, not from
+  within a script either, because no project settings are loaded, and the allow rules in its `.claude/settings.json` do not count.
+- **git commands of an agent in such a worktree** have monad's settings, as in the copy, and each is asked. No hook of the repository's ran.
+
+What stays open, named here:
+
+- **A script that starts another one by its path.** `workflow({ scriptPath: "/..." })` in a script runs that file, and the card shows only the
+  first script. A script can do nothing but start agents (it has no files, no programs and no network), and those ask like any.
+- **A filter of the person's own.** After an agent in a worktree of its own, Claude Code runs a `git status` there with settings of its own
+  in place of monad's. MEASURED by hand, not in a test, because it depends on the second in which a file was written: the clean filter of
+  the person's global config ran then. One whose command takes its code from the folder it runs in would run the repository's code, with the
+  yes to the workflow and no other. Not closed: Claude Code takes neither `GIT_CONFIG_PARAMETERS` nor `GIT_CONFIG_GLOBAL` over to its own git,
+  and `GIT_ATTR_SOURCE`, which it does, would take the `.gitattributes` from the agent's git as well, line endings included.
+- **What an agent changed in its worktree stays there,** in the person's checkout and on a branch `worktree-wf_...` of theirs. Claude Code
+  removes both only where nothing changed, and monad removes neither. `git status` in that checkout names `.claude/worktrees/`, unless the
+  repository ignores it.
+- Not tried: a script file that changes between the question and the yes, and Windows.
+
+In a chat no agent gets a worktree: its folder is in no repository, and Claude Code says so to the script.
 
 ### What an untrusted run reads
 

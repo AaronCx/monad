@@ -127,6 +127,8 @@ export interface ClaudeBackendOptions {
   startedByPhone?: (sessionId: string) => boolean;
   /** VendorSessionTraits.copiedFrom of a session. Without it none is taken for a copy. */
   copiedFrom?: (sessionId: string) => string | undefined;
+  /** VendorSessionTraits.chat of a session. Without it none is taken for one. */
+  isChat?: (sessionId: string) => boolean;
   /** Where monad keeps commandEnv, in a folder of its own. Without it the commands of a Claude that decides by itself get what monad sets for Claude Code alone. */
   commandEnvFile?: string;
 }
@@ -163,6 +165,8 @@ export interface VendorSessionTraits extends Pick<SessionRecord, "mode" | "trust
    * but the text in it is the person's own project (decision record 0014).
    */
   copiedFrom?: string;
+  /** A chat in a folder that monadd made for it alone, with nothing in it. */
+  chat?: boolean;
   /** Where the project's instructions are not in its folder (instructionsLedOut). They are left out then. */
   ledOut?: string;
 }
@@ -347,6 +351,27 @@ const COMES_LATER = ["ScheduleWakeup", "CronCreate", "Monitor", "Workflow"];
 function decidesItself({ permissions, mode, trust, pr }: VendorSessionTraits): boolean {
   return permissions === "auto" && mode === "interactive" && trust === "trusted" && pr === undefined;
 }
+
+/**
+ * Whether the vendor has its tool Workflow: in a trusted session but for a review, and in a chat of a phone's and a session in its own
+ * copy, while a person is asked there. Not where the vendor decides by itself (COMES_LATER).
+ */
+export function vendorHasWorkflows(session: VendorSessionTraits): boolean {
+  if (session.mode === "review" || decidesItself(session)) {
+    return false;
+  }
+  const isPersonsOwn = session.chat === true || session.copiedFrom !== undefined;
+  return session.trust === "trusted" || (session.mode === "interactive" && session.pr === undefined && isPersonsOwn);
+}
+
+/**
+ * One more question where an untrusted session has workflows. A script can ask for a worktree for an agent, and that lies in the person's
+ * own checkout, not in the session's copy. A `.worktreeinclude` in the repository names files that git ignores, a `.env` say, and the
+ * vendor puts them there too. It asks about no read in the folder in which an agent works. Measured on 2.1.355: with this rule it does, in
+ * any spelling of the path and through a link (vendor-worktrees.test.ts). For every place, since a registered folder can be a worktree
+ * itself, whose checkout is somewhere else.
+ */
+const IN_WORKTREES = "Read(//**/.claude/worktrees/**)";
 
 /** The rules of a settings file of the vendor's that make it refuse or ask more. */
 export interface RefusingRules {
@@ -538,6 +563,7 @@ function changesIn(folder: string, home: string, cwd: string): string {
  *   still gets vendorGitEnv.
  * - For the same sessions, and for every review, `disallowedTools:
  *   WORKTREE_MAKERS`, which the adapter adds to its own list (createSession).
+ *   But Workflow stays where vendorHasWorkflows says so, with IN_WORKTREES.
  * - In every mode but review, settings that make the vendor ask before it acts
  *   (decision record 0007). They are flag-tier, above the user's and the
  *   project's files, so nothing there takes them back, and each closes what
@@ -627,7 +653,7 @@ export function vendorSessionMeta(
     settings.includeGitInstructions = false;
   }
   if (session.trust !== "trusted" || session.mode === "review") {
-    options.disallowedTools = [...WORKTREE_MAKERS];
+    options.disallowedTools = WORKTREE_MAKERS.filter((tool) => tool !== "Workflow" || !vendorHasWorkflows(session));
   }
   if (session.mode === "review") {
     options.tools = [...REVIEW_TOOLS];
@@ -641,7 +667,8 @@ export function vendorSessionMeta(
     managedSettings.allowManagedPermissionRulesOnly = true;
     permissions.ask = [...rules.ask, ...VENDOR_ASKS, ...REVIEW_TOOLS];
   } else {
-    settings.permissions = { ask: decides ? [...VENDOR_ASKS.filter((rule) => !VENDOR_DECIDES.includes(rule)), ...STILL_ASKS] : [...VENDOR_ASKS] };
+    const asks = decides ? [...VENDOR_ASKS.filter((rule) => !VENDOR_DECIDES.includes(rule)), ...STILL_ASKS] : [...VENDOR_ASKS];
+    settings.permissions = { ask: session.trust !== "trusted" && vendorHasWorkflows(session) ? [...asks, IN_WORKTREES] : asks };
     settings.sandbox = { autoAllowBashIfSandboxed: false };
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
@@ -673,10 +700,9 @@ const TOLD_ON = [
  * The vendor tools that an untrusted session, and every review, is started
  * without. Each can run
  * `git worktree add` of the vendor's own with no permission request:
- * EnterWorktree, an Agent call with `isolation: "worktree"`, and (by the
- * vendor's own description of its workflow scripts, not measured) a Workflow
+ * EnterWorktree, an Agent call with `isolation: "worktree"`, and a Workflow
  * agent with that option. Measured on 2.1.355 (adapter 0.119.2) in the
- * vendor's `default` mode, which a fix session uses: the first two made
+ * vendor's `default` mode, which a fix session uses: they made
  * `<the user's checkout>/.claude/worktrees/<name>` holding the pull request's
  * tree, on a new branch of the user's repository, with git settings of the
  * vendor's own that leave the user's global filters on
@@ -685,6 +711,9 @@ const TOLD_ON = [
  * human to ask, and its policy lets a subagent through, whose own file can ask
  * for the worktree where the call does not say so. The cost: no subagents and
  * no workflows in these sessions.
+ *
+ * An interactive chat and an interactive copy have Workflow all the same (vendorHasWorkflows): a person
+ * is asked about each, with its whole script, and the project there is theirs.
  */
 export const WORKTREE_MAKERS = ["Agent", "EnterWorktree", "Workflow"] as const;
 
@@ -1237,6 +1266,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       ...record,
       fromPhone: options.startedByPhone?.(record.id) ?? false,
       copiedFrom: options.copiedFrom?.(record.id),
+      chat: options.isChat?.(record.id),
       ledOut: instructionsLedOut(record.cwd),
     };
     if (traits.ledOut !== undefined && vendorMayLoadProjectInstructions(traits)) {

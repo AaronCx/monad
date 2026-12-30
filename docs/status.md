@@ -55,7 +55,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app knows `noEndsAnswer` and `part`, and uses neither `modes`, `readsUnasked` nor `notice` yet |
 | 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has a screen for it with demo data, and does not ask a computer yet |
 | 6b, monadd starts by itself on a Mac | `feat/daemon-install` | built, its own pull request: see below. Tried with the real launchd, not with a real restart |
-| Workflows of Claude Code, and ultracode | `feat/ultracode` | built on the computer's side, its own pull request: see below. The app needs nothing for the first of it |
+| Workflows of Claude Code, and ultracode | `feat/ultracode` | built on the computer's side, its own pull request: see below. The app needs nothing for the workflows |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7 to 10 | | not started |
 
@@ -66,7 +66,9 @@ Built 2026-12-30 on `feat/ultracode`, from `2934ed95`.
 - **An answer lasts as long as the workflow that it started.** Until now the session said that it rests while the agents of a workflow asked and
   changed files, a Stop reached none of them, and the idle end could end their program. Record 0007, "An answer lasts as long as its
   workflow", has the rules: a message that waits ends the answer at once, and the next one lasts in its place. The tokens are said to be too few.
-- An app needs nothing new for that. The session says `running` for as long as the workflow, and `partial` stands beside the tokens.
+- **A chat and a session in its own copy can start workflows.** Until now only a session in the person's own folder could. Record 0009, "Workflows
+  where a person is asked", has what a hostile repository could do with that, what closes it, and what stays open.
+- An app needs nothing new for either. The session says `running` for as long as the workflow, and `partial` stands beside the tokens.
 
 ## monadd starts by itself
 
