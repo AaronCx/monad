@@ -1,0 +1,331 @@
+import Foundation
+import Synchronization
+
+/// How one computer is connected, for whoever shows it.
+public struct WayNow: Hashable, Sendable {
+    /// The computer named an address at home.
+    public var hasHome = false
+    /// Requests go there now.
+    public var isHome = false
+    /// The person did not allow the local network, or iOS still asks.
+    public var isRefused = false
+    /// An address of the computer is in a network of this phone, and nobody with its key answered there.
+    public var isSilent = false
+    public init() {}
+}
+
+/// Brings the requests of one computer to it by the way that works now (decision record 0023): straight in the network that both are in, or
+/// through Tailscale. Each goes out on one way. What becomes of it is up to whoever asked: nothing is sent again here.
+public final class WaysTransport: Transport {
+    /// Whoever is asked next is asked this much later, and then requests go through Tailscale.
+    static let step = Duration.milliseconds(250)
+    /// They wait longer for the last ones where there may be nothing better: this phone was at home right before, or Tailscale has just failed.
+    static let lastStep = Duration.seconds(1)
+    /// A yes that comes until then still counts.
+    static let limit = Duration.seconds(3)
+
+    private enum Place: Hashable { case tailnet, home(HomeAddress) }
+    /// `unsure`: the next request looks first. `looking`: requests wait. `released`: they go through Tailscale, and the look goes on.
+    private enum Phase { case unsure, looking, released, sure }
+
+    private struct Home {
+        let address: HomeAddress
+        let line: any Transport
+        /// Those of this phone that lead there.
+        var networks: [PhoneNetwork]
+    }
+
+    private struct State {
+        var homes: SavedHomes
+        /// The last one that said yes. It stays until a look has ended, also when requests go through Tailscale meanwhile.
+        var home: Home?
+        var phase = Phase.unsure
+        /// How often it said yes in a row, broke then, and gave no answer in between.
+        var breaks = 0
+        /// Nobody could be reached through Tailscale the last time.
+        var tailnetFailed = false
+        /// The addresses that are in no network of this phone were asked, and nothing has changed since.
+        var hasAskedFar = false
+        /// Which look is the newest, and the networks at its start. What an older one finds does not count.
+        var look = 0
+        var networks: [PhoneNetwork] = []
+        /// Nil once it has ended.
+        var looking: Task<Void, Never>?
+        var waiting: [UUID: AsyncStream<Void>.Continuation] = [:]
+        /// What has to end now, once nobody holds the lock.
+        var ends: [(line: any Transport, what: Cut)] = []
+        var now = WayNow()
+        var isClosed = false
+
+        var place: Place { if now.isHome, let home { .home(home.address) } else { .tailnet } }
+    }
+
+    private let tailnet: any Transport
+    private let signKey: Data
+    private let net: HomeNet
+    /// Something that `now` or `homes` says is different. Whoever hears it reads them then.
+    private let onChange: @Sendable () -> Void
+    private let state: Mutex<State>
+
+    public init(tailnet: any Transport, signKey: Data, homes: SavedHomes, net: HomeNet, onChange: @escaping @Sendable () -> Void = {}) {
+        (self.tailnet, self.signKey, self.net, self.onChange) = (tailnet, signKey, net, onChange)
+        state = Mutex(State(homes: homes))
+        state.withLock { $0.now.hasHome = !homes.addresses.isEmpty }
+        tailnet.onBreak { [weak self] in self?.broke(.tailnet, $0) }
+    }
+
+    public var now: WayNow { state.withLock { $0.now } }
+    public var homes: SavedHomes { state.withLock { $0.homes } }
+
+    // MARK: Requests
+
+    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (place, line) = try await line()
+        let answer = try await line.send(request)
+        heard(answer.1.statusCode, on: place)
+        return answer
+    }
+
+    public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        let (place, line) = try await line()
+        let answer = try await line.open(request)
+        heard(answer.0.statusCode, on: place)
+        // It can have gone out right after the streams of that way were cut, and nobody would find it there.
+        if state.withLock({ $0.place != place }) { throw MachineFailure.moved }
+        return answer
+    }
+
+    /// Where the next request goes. A computer without an address at home costs one look at a lock.
+    private func line() async throws -> (Place, any Transport) {
+        let id = UUID()
+        while true {
+            let (line, wait) = change { state -> ((Place, any Transport)?, AsyncStream<Void>?) in
+                if !state.homes.addresses.isEmpty, state.phase == .unsure, !state.isClosed { begin(&state) }
+                guard state.phase == .looking, !state.isClosed else {
+                    return ((state.place, state.now.isHome ? state.home?.line ?? tailnet : tailnet), nil)
+                }
+                let (stream, out) = AsyncStream<Void>.makeStream()
+                state.waiting[id] = out
+                return (nil, stream)
+            }
+            if let line { return line }
+            if let wait { for await _ in wait {} }
+            if Task.isCancelled {
+                state.withLock { $0.waiting[id] = nil }
+                throw URLError(.cancelled)
+            }
+        }
+    }
+
+    // MARK: Reasons to look
+
+    /// The whole list that the computer gave now.
+    public func set(addresses: [HomeAddress]) {
+        change { state in
+            guard addresses != state.homes.addresses, !state.isClosed else { return }
+            state.homes.addresses = addresses
+            (state.now.hasHome, state.now.isRefused, state.now.isSilent) = (!addresses.isEmpty, false, false)
+            if let home = state.home, !addresses.contains(home.address) { leave(&state, .all) }
+            (state.breaks, state.hasAskedFar) = (0, false)
+            if addresses.isEmpty { rest(&state) } else { begin(&state) }
+        }
+    }
+
+    /// The network changed, the app came to the front, or somebody tapped "Try again".
+    public func lookAgain() {
+        change { state in
+            guard !state.homes.addresses.isEmpty, !state.isClosed else { return }
+            // One that broke twice gets one more try, and not two.
+            (state.tailnetFailed, state.hasAskedFar, state.breaks) = (false, false, min(state.breaks, 1))
+            // iOS can tell of one change many times. While it asks the person, only a new knock is sure to hear the answer.
+            if state.looking != nil, !state.now.isRefused, state.networks == net.networks() { return }
+            begin(&state)
+        }
+    }
+
+    /// The next request looks first. Not at once: nobody may want one.
+    private func broke(_ place: Place, _ how: Break) {
+        state.withLock { state in
+            guard !state.homes.addresses.isEmpty, place == state.place else { return }
+            if place == .tailnet {
+                if how == .notMade { state.tailnetFailed = true }
+            } else {
+                // While somebody looks, the look says more than this.
+                guard state.phase == .sure else { return }
+                state.breaks += 1
+                // Then it is Tailscale's turn, whatever was wrong with that before.
+                if state.breaks > 1 { state.tailnetFailed = false }
+            }
+            if state.phase != .looking { rest(&state) }
+        }
+    }
+
+    private func heard(_ status: Int, on place: Place) {
+        state.withLock { state in
+            guard place == .tailnet else { return state.breaks = 0 }
+            state.tailnetFailed = false
+            // Tailscale answers so for a monadd that is not there, and the door at home can be open again before.
+            if 502...504 ~= status, state.phase == .sure { state.phase = .unsure }
+        }
+    }
+
+    /// Whoever is done with it has to say so: a look keeps it, and while iOS asks the person that one has no end of its own.
+    public func close() {
+        let (line, waiting) = state.withLock { state in
+            state.isClosed = true
+            rest(&state)
+            defer { state.waiting = [:] }
+            return (state.home?.line, state.waiting.values.map(\.self))
+        }
+        line?.close()
+        tailnet.close()
+        waiting.forEach { $0.finish() }
+    }
+
+    // MARK: One look
+
+    /// Changes the state, and then ends what is left behind and tells whoever waits.
+    private func change<Result>(_ change: (inout State) -> Result) -> Result {
+        let (result, ends, waiting, isNew) = state.withLock { state in
+            let before = (state.now, state.homes)
+            let result = change(&state)
+            defer { (state.ends, state.waiting) = ([], state.phase == .looking ? state.waiting : [:]) }
+            return (result, state.ends, state.phase == .looking ? [] : state.waiting.values.map(\.self), before != (state.now, state.homes))
+        }
+        ends.forEach { $0.line.cut($0.what) }
+        waiting.forEach { $0.finish() }
+        if isNew { onChange() }
+        return result
+    }
+
+    /// `streams` where what is under way can still end well.
+    private func leave(_ state: inout State, _ what: Cut) {
+        if let home = state.home { state.ends.append((home.line, what)) }
+        (state.home, state.now.isHome) = (nil, false)
+    }
+
+    private func rest(_ state: inout State) {
+        state.looking?.cancel()
+        (state.look, state.looking, state.phase) = (state.look + 1, nil, .unsure)
+    }
+
+    private func begin(_ state: inout State) {
+        rest(&state)
+        let networks = net.networks()
+        state.networks = networks
+        if let home = state.home, Set(networks).isDisjoint(with: home.networks) { leave(&state, .all) }
+        let homes = networks.isEmpty ? [] : state.homes.addresses
+        let near = homes.filter { home in networks.contains { $0.has(home.host) } }
+        // One that works is asked first, or two good addresses would take turns.
+        var stages = [state.home.map { [$0.address] } ?? [], near]
+        if state.breaks > 1, !state.tailnetFailed {
+            // It says yes and brings no answer.
+            leave(&state, .streams)
+            stages = []
+        } else if state.tailnetFailed {
+            // Whoever asks for a name asks everybody around, and iOS may ask the person. So only where the computer was once found.
+            let isKnown = networks.contains(where: state.homes.networks.contains)
+            if isKnown || !state.hasAskedFar { stages.append(homes.filter { !$0.isName && !near.contains($0) }) }
+            if isKnown { stages.append(homes.filter(\.isName)) }
+            state.hasAskedFar = true
+        }
+        var asked: Set<HomeAddress> = []
+        stages = stages.map { $0.filter { asked.insert($0).inserted } }.filter { !$0.isEmpty }
+        guard !stages.isEmpty else {
+            state.phase = .sure
+            (state.now.isRefused, state.now.isSilent) = (false, false)
+            return
+        }
+        state.phase = .looking
+        let (look, lastStep) = (state.look, state.now.isHome || state.tailnetFailed ? Self.lastStep : Self.step)
+        state.looking = Task { [self] in await self.look(look, stages, networks, isNear: !near.isEmpty, lastStep: lastStep) }
+    }
+
+    private enum News { case yes(HomeAddress), no(HomeAddress), refused(HomeAddress), step(Int), over }
+
+    private func look(_ look: Int, _ stages: [[HomeAddress]], _ networks: [PhoneNetwork], isNear: Bool, lastStep: Duration) async {
+        let (news, out) = AsyncStream<News>.makeStream()
+        await withTaskGroup(of: Void.self) { group in
+            defer { group.cancelAll() }
+            var asked = 0
+            var (open, refused): (Set<HomeAddress>, Set<HomeAddress>) = ([], [])
+            func ask() {
+                for home in stages[asked] {
+                    open.insert(home)
+                    group.addTask { [net, signKey] in
+                        let isThere = await net.knock(home, signKey) { out.yield(.refused(home)) }
+                        out.yield(isThere ? .yes(home) : .no(home))
+                    }
+                }
+                asked += 1
+                group.addTask { [net, asked, pause = asked == stages.count ? lastStep : Self.step] in
+                    if (try? await net.pause(pause)) != nil { out.yield(.step(asked)) }
+                }
+            }
+            ask()
+            group.addTask { [net] in if (try? await net.pause(Self.limit)) != nil { out.yield(.over) } }
+            for await one in news {
+                switch one {
+                case .yes(let home): return found(home, in: networks, look)
+                case .no(let home): (open, refused) = (open.subtracting([home]), refused.subtracting([home]))
+                case .refused(let home): (open, refused) = (open.subtracting([home]), refused.union([home]))
+                case .step(let number) where number == asked && asked < stages.count: ask()
+                case .step(let number) where number == asked: letGo(look)
+                case .step: break
+                // Also when iOS held up this app in between, and nobody has asked the last ones yet: nothing else would end it.
+                case .over: (open, asked) = ([], stages.count)
+                }
+                guard open.isEmpty else { continue }
+                if asked < stages.count {
+                    ask()
+                } else {
+                    nobody(isRefused: !refused.isEmpty, isNear: isNear, look)
+                    // Whoever allows it later is heard at once: iOS lets that knock through then.
+                    if refused.isEmpty { return }
+                }
+            }
+        }
+    }
+
+    private func found(_ address: HomeAddress, in networks: [PhoneNetwork], _ look: Int) {
+        change { state in
+            guard look == state.look else { return }
+            if !state.now.isHome { state.ends.append((tailnet, .streams)) }
+            // For a name and for an address behind a router nobody knows which of them it is.
+            let its = networks.filter { $0.has(address.host) }, here = its.isEmpty ? networks : its
+            if state.home?.address == address {
+                // The knock was a new connection. An old one can be dead without a word.
+                state.home?.line.renew()
+                state.home?.networks = here
+            } else {
+                leave(&state, .streams)
+                let line = net.line(address, signKey)
+                line.onBreak { [weak self] in self?.broke(.home(address), $0) }
+                state.home = Home(address: address, line: line, networks: here)
+            }
+            state.homes.networks = (state.homes.networks.filter { !here.contains($0) } + here).suffix(8)
+            (state.phase, state.looking) = (.sure, nil)
+            (state.now.isHome, state.now.isRefused, state.now.isSilent) = (true, false, false)
+        }
+    }
+
+    private func nobody(isRefused: Bool, isNear: Bool, _ look: Int) {
+        change { state in
+            guard look == state.look else { return }
+            leave(&state, .all)
+            state.phase = .sure
+            if !isRefused { state.looking = nil }
+            (state.now.isRefused, state.now.isSilent) = (isRefused, !isRefused && isNear)
+        }
+    }
+
+    /// Nobody waits any longer. What was asked at home goes on there until the look has ended.
+    private func letGo(_ look: Int) {
+        change { state in
+            guard look == state.look, state.phase == .looking else { return }
+            state.phase = .released
+            if state.now.isHome, let line = state.home?.line { state.ends.append((line, .streams)) }
+            state.now.isHome = false
+        }
+    }
+}
