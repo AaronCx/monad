@@ -148,7 +148,11 @@ public final class WaysTransport: Transport {
         state.withLock { state in
             guard !state.homes.addresses.isEmpty, place == state.place else { return }
             if place == .tailnet {
-                if how == .notMade { state.tailnetFailed = true }
+                if how == .notMade {
+                    // It was so before this look began, which has asked everybody by now. Only a yes to it can help, so the next request waits for that.
+                    if state.tailnetFailed, state.phase == .released { return state.phase = .looking }
+                    state.tailnetFailed = true
+                }
             } else {
                 // While somebody looks, the look says more than this.
                 guard state.phase == .sure else { return }
