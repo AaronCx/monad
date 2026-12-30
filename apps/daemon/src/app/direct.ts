@@ -24,6 +24,8 @@ export function isHomeAddress(address: string | undefined): address is string {
 
 /** So many may wait here of whom nobody knows yet who they are. */
 export const WAITING_MOST = 64;
+/** So many connections may name the same id: more than a phone ever has, and one id alone cannot use up those of the computer. */
+export const JOINED_MOST = 64;
 /** The first request's head must be here by then, counted from when somebody connected, and be no larger. */
 export const HEAD_TIMEOUT_MS = 10_000;
 export const HEAD_MAX_BYTES = 16 * 1024;
@@ -66,6 +68,8 @@ export function createDirectDoor(options: DirectDoorOptions): DirectDoor {
   const open = new Set<TLSSocket>();
   /** Those of whom nobody knows yet who they are, the oldest first, and where each comes from. */
   const waiting = new Map<TLSSocket, string>();
+  /** Those who got through, and the id that each named. */
+  const through = new Map<TLSSocket, string>();
 
   /** Above the limit the oldest goes of the address that has the most here: a flood pushes out only its own. */
   function makeRoom(): void {
@@ -98,6 +102,7 @@ export function createDirectDoor(options: DirectDoorOptions): DirectDoor {
     phone.on("close", () => {
       clearTimeout(timer);
       waiting.delete(phone);
+      through.delete(phone);
       open.delete(phone);
     });
     let head: Buffer = Buffer.alloc(0);
@@ -122,10 +127,15 @@ export function createDirectDoor(options: DirectDoorOptions): DirectDoor {
         phone.destroy();
         return;
       }
-      if (!known) {
+      if (id === undefined || !known) {
         phone.end(STRANGER);
         return;
       }
+      if ([...through.values()].filter((other) => other === id).length >= JOINED_MOST) {
+        phone.destroy();
+        return;
+      }
+      through.set(phone, id);
       clearTimeout(timer);
       waiting.delete(phone);
       const app = connect(appPort, "127.0.0.1");

@@ -45,6 +45,8 @@ HTTP server hears of nobody at this door who has not said something that only a 
 4. `Monad-Device` in it names a device or a pairing that this computer knows. Everybody else gets the same bare 401. That is a knock and no proof: the
    proof is checked behind it, as always. A phone that was removed still gets that far, so that it hears so in a signed answer.
 5. At most 64 connections wait that have not come so far. Above that the oldest goes of the address that has the most of them, so a flood pushes out only its own.
+   Of those that got through, at most 64 may name the same id. Bun ends no quiet connection of the app server's, and a lost phone's id stays known after its removal, so it alone could
+   otherwise use up every connection that the computer can have.
 
 Then the two are joined. A connection on which nothing moves ends after five minutes and a quarter, which is how long the app server waits for a phone that takes nothing of an answer.
 A stream has a sign of life every 15 seconds.
@@ -94,7 +96,7 @@ On Bun 1.3.14, macOS:
 ## Tests
 
 - `apps/daemon/test/direct-door.test.ts`: the listener by itself, with a server behind it that counts. The certificate, the addresses as a table, strangers of seven kinds and none of them behind the door, TLS 1.2, silence, long heads, a
-  flood, a database that cannot answer, 32 MiB both ways, a slow reader, an answer behind which the server closes, each end, quiet connections, and a door that closes.
+  flood, a database that cannot answer, 32 MiB both ways, a slow reader, an answer behind which the server closes, many connections with one id, each end, quiet connections, and a door that closes.
 - `apps/daemon/test/app-home.test.ts`: both ways into one app door with the test phone. A request, a yes, the streams and the failures counted once over both; the filters; every route and none of the master's; when the door is open and where it
   listens; and what a revocation and switching off cut.
 - No test listens on port 7333 or on an address of a network. No iPhone has used the door, and whether a firewall lets a monadd that starts by itself listen was not tried, on no system.

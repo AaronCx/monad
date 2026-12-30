@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, randomBytes, X509Certificate } from "n
 import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
 import { publicKeyOf, toBase64Url } from "@aaroncx/protocol";
 import { ownCertificate } from "../src/app/certificate.ts";
-import { createDirectDoor, type DirectDoorOptions, HEAD_MAX_BYTES, HEAD_TIMEOUT_MS, isHomeAddress, WAITING_MOST } from "../src/app/direct.ts";
+import { createDirectDoor, type DirectDoorOptions, HEAD_MAX_BYTES, HEAD_TIMEOUT_MS, isHomeAddress, JOINED_MOST, WAITING_MOST } from "../src/app/direct.ts";
 import { LAST_READ_MS } from "../src/app/http.ts";
 import { type TlsClient, tlsClient } from "./fixtures/tls-client.ts";
 import { waitFor } from "./helpers.ts";
@@ -290,6 +290,23 @@ describe("behind the knock", () => {
     await waitFor(() => phone.size > 0, "the first bytes");
     phone.socket.pause();
     await waitFor(() => seen[0]?.destroyed === true && behind[0]?.destroyed === true, "the end of both", 10_000);
+  });
+
+  test("one id has so many connections and no more, and nobody else notices", async () => {
+    const other = crypto.randomUUID();
+    const { port, behind } = await openDoor(() => {}, { knows: (id) => id === KNOWN || id === other });
+    const many = Array.from({ length: JOINED_MOST }, () => client(port, knock(KNOWN)));
+    await waitFor(() => behind.length === JOINED_MOST, "as many as may");
+    const more = client(port, knock(KNOWN));
+    await waitFor(() => more.over, "the end of one more");
+    expect({ size: more.size, behind: behind.length, gone: many.some(({ over }) => over) }).toEqual({ size: 0, behind: JOINED_MOST, gone: false });
+    client(port, knock(other));
+    await waitFor(() => behind.length === JOINED_MOST + 1, "another phone");
+    // Where one goes there is room for one.
+    many[0]?.socket.destroy();
+    await waitFor(() => behind.some(({ destroyed }) => destroyed), "the end of the first");
+    client(port, knock(KNOWN));
+    await waitFor(() => behind.length === JOINED_MOST + 2, "the next");
   });
 
   test("when one side goes, the other hears it", async () => {
