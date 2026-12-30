@@ -28,11 +28,8 @@ function standing({ ways, closed }: WaysResponse): string {
     : "The door for the home network is open, but this computer is in no private network now.";
 }
 
-/** The line for `monad device list`. Undefined while nobody switched that door on, and from a monadd that has none. */
-export async function homeLine(control: PairingControl): Promise<string | undefined> {
-  const answer = await control.ways();
-  return answer.ok && answer.ways.home ? standing(answer.ways) : undefined;
-}
+/** The line for `monad device list`, while somebody switched that door on. */
+export const homeLine = (ways: WaysResponse): string[] => (ways.home ? [standing(ways)] : []);
 
 const whyNot = ({ code, error }: Refusal): string =>
   code === "not_found" ? "The running monadd has no door for the home network: it is older than this monad. Run monad daemon stop, then try again." : `${error}.`;

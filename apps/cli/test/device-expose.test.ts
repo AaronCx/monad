@@ -343,7 +343,10 @@ describe("monad device unexpose", () => {
     expect(await unexposeDoor({ tailscale, terminal, configPath })).toBe(0);
     expect(changes()).toEqual([["serve", "--https=7443", "off"]]);
     expect(readAppConfig(configPath)).toEqual({ ...config, withdrawn: true });
-    expect(terminal.output).toContain("that door is still open. monad device unexpose --home closes it.");
+    expect(terminal.output).toContain(
+      "The address stays saved, because paired phones name it on every way.\nThe door for the home network is still open. monad device unexpose --home closes it.\n",
+    );
+    expect(terminal.output).not.toContain("relay");
     expect(terminal.output).toContain("To pair another phone, run monad device expose first.");
     expect(terminal.output).not.toContain("Removed the address");
 
