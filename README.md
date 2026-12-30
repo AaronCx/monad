@@ -205,7 +205,7 @@ each yes is for that one thing.
 - When a file changes while the question waits, monad asks you again after your yes.
 - Some things monad refuses by itself, for example a change that opencode does not show whole. The log says which, and opencode's answer ends.
 
-Reviews, fix mode and mixed sessions stay with what they have, and there is no way to have opencode stop asking. It does not read the `AGENTS.md` of your
+Reviews, fix mode and mixed sessions stay with what they have. You can have [nothing ask](#a-session-in-which-nothing-asks) in a session with opencode. It does not read the `AGENTS.md` of your
 project by itself, has no `run_checks`, and can search the web only with a command. [Decision record 0021](docs/decisions/0021-opencode.md) has the rest.
 
 ## Start a coding session

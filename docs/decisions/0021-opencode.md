@@ -153,7 +153,7 @@ disk itself.
 | Tool | What becomes of it |
 |---|---|
 | `shell` | asks: the command as the title, the real folder, and that opencode has no sandbox. Refused: in the background, with a limit under a second, or with a folder that is not clear |
-| `write`, `edit` | asks: "Add" or "Change" and the difference to what the disk has **now**. Refused without a difference from opencode |
+| `write`, `edit` | asks: "Add" or "Change" and the difference to what the disk has **now**. Refused without a difference from opencode, but for an edit while nothing asks (below) |
 | `patch` | monad reads the patch itself. Asks: every part in words, and every text. Refused where a part is not shown, a file is named twice, or a new or moved file would take the place of one that is there |
 | `read` | passes inside the session's folder. Outside it asks, with the place where a link leads. With an `AGENTS.md` on the way that opencode would give its model it asks also inside, and names it. Refused where that one is a link that leads out of the folder, or where monad cannot read it |
 | `glob`, `grep` | passes inside the session's folder, and asks outside |
@@ -168,6 +168,13 @@ every path: a link that leads to another place by then is another file, although
 `notice` (record 0014). After a person's no it says `A no ends opencode's answer. Write a message to go on: what waits goes out then too.` Where the no
 came with a note, which goes out by itself right after, only the first sentence is there. Every card of opencode's has `noEndsAnswer`, and an entry of its
 changes has `part` where monad left lines of the file out.
+
+**Where nothing asks** (record 0018) opencode asks as ever, and monad says yes to each question that a person would have had. What monad refuses stays refused,
+and that ends the answer there too: a command in the background, a limit under a second, a path with `~`, a patch over a file that is there. One is
+different: **an edit of which opencode shows nothing**. Mostly the text that it is to replace is not there, or is there twice, and models make
+that mistake now and then. Where a person is asked monad refuses it, since nobody could see what the yes is for. Where nothing asks that would only stop the work: so
+there monad says yes to that too, opencode tells its model `Could not find oldString in a.txt` or `Found 2 matches`, changes nothing and goes on. The log has the
+question with the name of the file. Its card says that what it changes is missing, so that no phone could allow it. A write that is not shown stays refused.
 
 ### A message
 
@@ -227,8 +234,8 @@ says so.
 - **Folders with a backslash in their name.** Bun cannot tell where they lie, so monad does not start opencode there.
 - **A proxy of the person's.** opencode is not told of it, as Codex and Claude Code are not.
 - **A real account.** Everything ran against made-up servers on loopback. Nobody has signed in.
-- **An edit whose old text is not there** ends the answer. Models make this mistake now and then, and opencode asks for it without showing
-  anything. monad refuses what is not shown. A later part could tell a mistake that cannot do anything from one that can.
+- **An edit whose old text is not there** ends the answer where a person is asked ("A question"). Models make this mistake now and then, and opencode asks for it
+  without showing anything. A later part could tell a mistake that cannot do anything from one that can.
 
 ## Where opencode is available
 
@@ -245,8 +252,10 @@ ARM. Anywhere else monad says `opencode is not available here: on this kind of c
 ## Picking it
 
 `monad run --backend opencode-acp --model <provider>/<model>` at the computer, and one entry in the list right after Codex (record 0016). It takes Codex's way
-(record 0020) by the same code: only a session that a person talks with, no review, no fix, no mixed session, no pull request, only `ask`. What differs:
+(record 0020) by the same code: only a session that a person talks with, no review, no fix, no mixed session, no pull request. What differs:
 
+- **A phone can choose that nothing asks**, by the rules of record 0018 for every harness, and reads before that that opencode has no sandbox. That opencode decides by itself
+  cannot be chosen: it has no judge.
 - **A start names its model.** opencode takes none by itself, and monad does not take one for anybody. Without one it is refused, before anything is made, as
   monad's own loop has no backend without a model.
 - **At the computer monad looks before it makes a session**, as with a start from a phone, and now for Codex too. A program that would not start left a
@@ -362,8 +371,8 @@ sentence of the session's log, or as 400 `model_unavailable` where it is the mod
 ## Tests
 
 `packages/backends/test/opencode` runs the pinned program against made-up model servers on loopback, with a home of its own, and looks at the
-disk and at what the servers got, not at what opencode says. Both studies' scripts are in it: each action answered with a no and with a
-yes, each form that opencode does not ask about, a repository that wants to act, and every hole of both lists. The compiled monadd is the gate in
+disk and at what the servers got, not at what opencode says. Both studies' scripts are in it: each action answered with a no, with a
+yes and by monad where nothing asks (`opencode-nothing-asks.test.ts` has what is different there), each form that opencode does not ask about, a repository that wants to act, and every hole of both lists. The compiled monadd is the gate in
 `apps/cli/test/compiled-binary.test.ts`.
 
 What came with the second part: `opencode-look.test.ts` (each state, that a look reaches nobody and leaves nothing), `models.test.ts` (the list), `apps/daemon/test/app-opencode.test.ts` (each start and refusal, without

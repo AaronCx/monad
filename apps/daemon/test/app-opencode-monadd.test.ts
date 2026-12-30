@@ -258,6 +258,25 @@ describe.skipIf(NOT_HERE)("opencode from a phone", () => {
     expect(told()).not.toContain("too late");
   });
 
+  test("a start in which nothing asks, once the computer allows the phone that: all of it is done, each in the log, and a start after that asks", async () => {
+    const start = (id: string) => {
+      const body = { projectId: on.projectId, backend: "opencode-acp", mode: "interactive", ownCopy: false, model: CLAUDE, prompt: { id, text: "go" } };
+      return on.phone.challenge().then((nonce) => on.phone.send("POST", "/app/v1/sessions?permissions=skip", { body, nonce }));
+    };
+    expect((await start("free-too-early")).json.error.reason).toBe("allow_on_computer");
+    on.allowSkip();
+    bench.model.next.splice(0, Number.POSITIVE_INFINITY, shell("echo x > free.txt"), shell("echo x > ../free-outside.txt"));
+    const { json } = await start("free");
+    expect(json).toMatchObject({ backend: "opencode-acp", permissions: "skip", signsMessages: true });
+    await ended(json.id);
+    expect([bench.read("work/repo/free.txt"), bench.read("work/free-outside.txt")]).toEqual(["x\n", "x\n"]);
+    const by = (await on.log(json.id)).filter(({ kind }) => kind === "permission_resolved").map(({ payload }) => payload.by);
+    expect(by).toEqual(["policy:skip", "policy:skip"]);
+    const asked = await on.question(await started({ projectId: on.projectId }, shell("echo x > asks.txt")));
+    expect(bench.read("work/repo/asks.txt")).toBeUndefined();
+    await on.answer(asked, "reject");
+  });
+
   test("what opencode cannot have, and a chat that would change its agent, is refused, and nobody hears of it", async () => {
     const id = await started({ projectId: on.projectId });
     await ended(id);

@@ -153,6 +153,7 @@ describe.skipIf(NOT_HERE)("opencode-examples.json", () => {
     expect(cards).toEqual(examples.cards);
     // Letter by letter, as the phone reads and signs them.
     expect(cards.map(({ card }) => JSON.stringify(card))).toEqual(examples.cards.map(({ card }: { card: object }) => JSON.stringify(card)));
+    on.allowSkip();
     expect((await entry())?.permissions?.filter(({ id }) => id !== "auto")).toEqual(examples.offers.filter(({ id }: { id: string }) => id !== "auto"));
 
     const events = await on.log(first);

@@ -32,6 +32,7 @@ import {
   type SessionOrigin,
   type SessionStore,
   SessionWriteError,
+  whereNothingAsks,
   whyItAsks,
   whyNotThisModel,
 } from "@aaroncx/engine";
@@ -140,11 +141,18 @@ function choices(offer: unknown): ModelChoice[] | undefined {
   );
 }
 
-/** What a phone can choose, by the reason why not of the two in which not a person says yes. */
+/** What a phone can choose, by the reason why not of the two in which not a person says yes, and what is different with this backend where it can. */
 function offers(backend: string, whyNot: (to: Unasked) => PermissionsRefusal | undefined): PermissionsOffer[] {
   return PermissionsSchema.options.map((id) => {
-    const reason = id === "ask" ? undefined : whyNot(id);
-    return id === "ask" || reason === undefined ? { id, offered: true } : { id, offered: false, reason, message: new PermissionsRefusedError(reason, id, backend).message };
+    if (id === "ask") {
+      return { id, offered: true };
+    }
+    const reason = whyNot(id);
+    if (reason !== undefined) {
+      return { id, offered: false, reason, message: new PermissionsRefusedError(reason, id).message };
+    }
+    const message = id === "skip" ? whereNothingAsks(backend) : undefined;
+    return { id, offered: true, ...(message === undefined ? {} : { message }) };
   });
 }
 
@@ -331,7 +339,7 @@ export class AppWriting {
       }
       if (row.failed !== undefined) {
         const [, code, more = ""] = /^(\S+) ?(.*)$/s.exec(row.failed) ?? [];
-        const why = more === "" ? undefined : code !== "permissions_refused" ? new Error(more) : permissions !== "ask" ? new PermissionsRefusedError(more as PermissionsRefusal, permissions, body.backend) : undefined;
+        const why = more === "" ? undefined : code !== "permissions_refused" ? new Error(more) : permissions !== "ask" ? new PermissionsRefusedError(more as PermissionsRefusal, permissions) : undefined;
         return no(code as AppErrorCode, why);
       }
       // Its first message is safe to send again: it is in the log already, or a crash came between. One that never
@@ -422,7 +430,7 @@ export class AppWriting {
       });
       if (why !== undefined) {
         this.refused(device, permissions, why);
-        return no("permissions_refused", new PermissionsRefusedError(why, permissions, body.backend));
+        return no("permissions_refused", new PermissionsRefusedError(why, permissions));
       }
     }
     const sessionId = Bun.randomUUIDv7();

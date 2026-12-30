@@ -237,8 +237,11 @@ describe("what can leave asking", () => {
     // Codex asks before everything, and that cannot be turned off (decision record 0020). Before what a person could change.
     expect(whyItAsks("skip", { ...PLAIN, backend: "codex-acp", registered: false, allowed: false })).toBe("harness_cannot");
     expect(whyItAsks("skip", { ...PLAIN, backend: "codex-acp", trust: "untrusted" })).toBe("not_trusted");
-    // opencode too (decision record 0021).
-    expect(whyItAsks("skip", { ...PLAIN, backend: "opencode-acp", registered: false, allowed: false })).toBe("harness_cannot");
+    // opencode can, by the rules of every other one (decision record 0021).
+    for (const [reason, about] of cases.filter(([, { backend }]) => backend === undefined)) {
+      expect([about, whyItAsks("skip", { ...PLAIN, backend: "opencode-acp", ...about })]).toEqual([about, reason]);
+    }
+    expect(whyItAsks("skip", { ...PLAIN, backend: "opencode-acp" })).toBeUndefined();
     // The others are about a judge, which nothing asks here (permissions-auto.test.ts).
     const judge = ["not_available", "harness_cannot", "model_cannot", "changed_address", "version_too_old"];
     expect(new Set([...cases.map(([reason]) => reason as string), ...judge])).toEqual(new Set(PermissionsRefusalSchema.options));
@@ -258,10 +261,6 @@ describe("what can leave asking", () => {
       "Only Claude Code can decide by itself in monad so far.",
       "With Codex every session asks before each command and each change. That cannot be turned off yet.",
     ]);
-    expect(new PermissionsRefusedError("harness_cannot", "skip", "opencode-acp").message).toBe(
-      "With opencode every session asks before each command and each change. That cannot be turned off yet.",
-    );
-    expect(new PermissionsRefusedError("harness_cannot", "auto", "opencode-acp").message).toBe("Only Claude Code can decide by itself in monad so far.");
     // One ends with the command to type, without a stop behind it.
     expect(said.filter((sentence) => !/^[A-Z].*(\.|: monad permissions allow skip)$/.test(sentence))).toEqual([]);
   });

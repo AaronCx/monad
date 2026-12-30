@@ -1657,7 +1657,7 @@ export class SessionManager {
       }
       const why = this.whyItAsks(record, now, prompt.deviceId);
       if (why !== undefined) {
-        throw new PermissionsRefusedError(why, now, record.backend);
+        throw new PermissionsRefusedError(why, now);
       }
     }
     this.endAbandoned(id);
@@ -1861,7 +1861,7 @@ export class SessionManager {
     }
     const why = this.whyItAsks(record, to, by.deviceId);
     if (why !== undefined) {
-      throw new PermissionsRefusedError(why, to, record.backend);
+      throw new PermissionsRefusedError(why, to);
     }
     const was = this.store.permissionsRow(id);
     if (was?.permissions === to && this.store.ownsRun(was, this.pid)) {

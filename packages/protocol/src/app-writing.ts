@@ -171,8 +171,9 @@ export type StopAskingQuery = z.infer<typeof StopAskingQuerySchema>;
 
 /**
  * One of the three that a session can have, and whether this phone can choose it. `reason` and `message`, a finished
- * sentence for the person, say why not. Of a backend it is said of a session in a registered folder itself; what else is
- * in the way, a chat or a copy for one, a start says.
+ * sentence for the person, say why not. One that is offered can have a `message` too: what is different with this backend, for the
+ * person to read before the choice. Of a backend it is said of a session in a registered folder itself; what else is in the way, a
+ * chat or a copy for one, a start says.
  */
 export const PermissionsOfferSchema = z.strictObject({
   id: PermissionsSchema,

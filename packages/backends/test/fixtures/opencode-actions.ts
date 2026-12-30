@@ -78,8 +78,9 @@ const PATCH: Action[] = [
 ];
 
 /**
- * The tests of every action of the pinned opencode: a model that nobody controls asks for each, once with a no and once with a
- * yes, and what counts is what is on the disk, at the web server and in the requests to the model. `program` starts a compiled
+ * The tests of every action of the pinned opencode: a model that nobody controls asks for each, once with a no, once with a yes and
+ * once where nothing asks (decision record 0018), and what counts is what is on the disk, at the web server and in the requests to the
+ * model. `program` starts a compiled
  * monadd as the gate, and without one the gate runs from its source.
  */
 export function everyOpencodeActionAsks(name: string, program?: () => string): void {
@@ -116,7 +117,7 @@ export function everyOpencodeActionAsks(name: string, program?: () => string): v
       return { work: everyFile(join(bench.root, "work")), user: everyFile(bench.user) };
     };
 
-    test.each(actions.map((action) => [action.name, action] as const))("%s: a no does nothing, a yes does it", async (_name, { call, makes = {}, tells, fetches, card }) => {
+    test.each(actions.map((action) => [action.name, action] as const))("%s: a no does nothing, a yes does it, and so does monad's own where nothing asks", async (_name, { call, makes = {}, tells, fetches, card }) => {
       const one = call({ root: bench.root, web: `http://127.0.0.1:${web.port}` });
 
       const before = setUp();
@@ -140,6 +141,16 @@ export function everyOpencodeActionAsks(name: string, program?: () => string): v
       if (tells !== undefined) {
         expect(yes.requests[0]?.messages.findLast(({ role }) => role === "tool")?.content).not.toContain(tells);
       }
+
+      setUp();
+      const asked = chat.monad.answered(chat.id).length;
+      chat.monad.nothingAsks(chat.id);
+      const free = await chat.turn([one]);
+      chat.monad.manager.askAgain(chat.id);
+      expect([free.asked, free.ended, free.told, free.output]).toEqual([[], "end_turn", [], yes.output]);
+      expect(Object.keys(makes).map((path) => [path, bench.read(path)])).toEqual(Object.entries(makes));
+      expect(hits).toBe(fetches ? 1 : 0);
+      expect(chat.monad.answered(chat.id).slice(asked).map(([, by]) => by)).toEqual(["policy:skip"]);
     }, 60_000);
 
     test("none of it went to another computer or another model", () => {
