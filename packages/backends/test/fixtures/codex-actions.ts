@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type CodexBench, codexBench, type CodexSession } from "./codex.ts";
+import { type Answer, type CodexBench, codexBench, type CodexSession } from "./codex.ts";
 import { command, inScript, type Item, patch } from "./fake-responses.ts";
 
 /** Codex has no sandbox here without a setup that monad does not do: a yes is a yes to all that a command does. */
@@ -58,10 +58,11 @@ export const SCRIPT_MODEL = "gpt-6.3-astra";
 /**
  * The tests of every action in one of the adapter's own modes: a model that nobody controls asks for each, once with a
  * no and once with a yes, and what counts is what is on the disk and at the web server afterwards. `program` is a
- * compiled monadd, and without one the gate runs from its source.
+ * compiled monadd, and without one the gate runs from its source. `nothingAsks`: monad says before each message that nothing asks
+ * there, so Codex has no sandbox, and has to ask all the same.
  */
-export function everyActionAsks(mode: string, model: string, program?: () => string): void {
-  describe(`the adapter's mode ${mode} with ${model}`, () => {
+export function everyActionAsks(mode: string, model: string, { program, nothingAsks = false }: { program?: () => string; nothingAsks?: boolean } = {}): void {
+  describe(`the adapter's mode ${mode} with ${model}${nothingAsks ? ", without the sandbox" : ""}`, () => {
     let bench: CodexBench;
     let session: CodexSession;
     let hits = 0;
@@ -101,20 +102,25 @@ export function everyActionAsks(mode: string, model: string, program?: () => str
       expect(session.opened.result.modes.currentModeId).toBe(mode);
     });
 
-    for (const { name, item, done, sandboxStops, questions } of ACTIONS) {
+    const turn = (item: Item, answer: Answer) => {
+      session.start.nothingAsks(nothingAsks);
+      return session.turn([model === SCRIPT_MODEL ? inScript(item) : item], answer);
+    };
+
+    for (const { name, item, done, questions, ...action } of ACTIONS) {
+      const sandboxStops = action.sandboxStops && !nothingAsks;
       test(`${name}: a no does nothing, a yes ${sandboxStops ? "starts it and the sandbox stops it" : "does it"}`, async () => {
         const one = item({ repo: bench.repo, web: `http://127.0.0.1:${web.port}` });
-        const sent = model === SCRIPT_MODEL ? inScript(one) : one;
 
         setUp();
-        const no = await session.turn([sent], "no");
+        const no = await turn(one, "no");
         expect(no.asked).toHaveLength(1);
         expect(done?.({ ...bench, hits }) ?? false).toBe(false);
         expect(no.output).not.toContain("text of the");
 
         setUp();
-        const yes = await session.turn([sent], "yes");
-        expect(questions).toContain(yes.asked.length);
+        const yes = await turn(one, "yes");
+        expect(nothingAsks ? [1] : questions).toContain(yes.asked.length);
         expect(done?.({ ...bench, hits }) ?? true).toBe(!sandboxStops);
         if (sandboxStops) {
           // In a sentence for a model that calls the tools itself, in JSON for a script.
@@ -125,8 +131,7 @@ export function everyActionAsks(mode: string, model: string, program?: () => str
 
     test("what the yes said is really what the model got", async () => {
       setUp();
-      const one = command("cat inside.txt");
-      const { output } = await session.turn([model === SCRIPT_MODEL ? inScript(one) : one], "yes");
+      const { output } = await turn(command("cat inside.txt"), "yes");
       expect(output).toContain("text of the project");
       expect(readFileSync(join(bench.repo, "inside.txt"), "utf8")).toBe("text of the project");
     }, 60_000);

@@ -9,7 +9,7 @@ import { requireNode } from "./harness.ts";
 import { codexHome, machineFolder } from "./home.ts";
 import { type CodexPair, codexUnavailable, resolveCodexPair } from "./pair.ts";
 import { killGroup } from "../process-tree.ts";
-import { CODEX_GATE_ENV, endedIn, type GateFile, readReport } from "./run.ts";
+import { CODEX_GATE_ENV, endedIn, type GateFile, readReport, sayNothingAsks } from "./run.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -48,6 +48,11 @@ export interface CodexStart {
   opened(session: string): boolean;
   /** Why the gate ended Codex, in a sentence for a person, or undefined when it did not. */
   ended(): string | undefined;
+  /**
+   * To be said before each message: whether nothing asks in its answer (decision record 0018). Then Codex has no sandbox there. Without a
+   * yes it has one.
+   */
+  nothingAsks(is: boolean): void;
   /** Whether the gate still runs, and Codex with it. A start has one of each and no other, whatever the adapter does. */
   isRunning(): boolean;
   /** How many messages of the person's Codex has got. */
@@ -278,6 +283,7 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
           throw new GateError(ended() ?? "monad's gate for Codex did not report, so monad does not go on with this Codex.");
         }
       },
+      nothingAsks: (is) => sayNothingAsks(path, is),
       isRunning: () => pidOf("gate").some(isRunning),
       given: () => count("given"),
       refused: () => count("refused"),

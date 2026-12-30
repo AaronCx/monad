@@ -13,7 +13,8 @@ import { TRIAL_PROVIDER, type TrialModel } from "./trial.ts";
  * 1. It lets a fixed list of requests through and refuses every other one, so that nothing runs which has no question:
  *    Codex's own reviews and goals, its shell for the user, its settings, its sign-in.
  * 2. It writes the policy into every start and every turn itself: ask before each command and each change, and ask the
- *    person. What the adapter asks for, its modes above all, counts for nothing.
+ *    person. What the adapter asks for, its modes above all, counts for nothing. Only the sandbox can be off, for one turn, and
+ *    only where monad has said so for that one.
  * 3. Before a conversation starts or goes on, it lets Codex show that it holds the folder for untrusted, that nothing is
  *    on that monad does not know, that the model is offered no tool that monad does not know, and that a command asks.
  * 4. It lets an answer be a yes to one action or a no, and ends Codex when Codex does something without having asked, or
@@ -79,6 +80,8 @@ const TURN = {
   ...ASK,
   sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
 };
+/** The same for a turn in which nothing asks (decision record 0018): Codex asks all the same, and monad says yes. */
+const FREE_TURN = { ...ASK, sandboxPolicy: { type: "dangerFullAccess" } };
 
 export const REFUSED = "monad does not let Codex do this. Nothing was done, and the conversation goes on.";
 const NO_SESSION = "So monad does not go on with it.";
@@ -110,6 +113,8 @@ export interface GateOptions {
   trial: TrialModel;
   /** Why no conversation may start with what is on the disk now, in a sentence for a person, or undefined. */
   strange(): string | undefined;
+  /** Whether nothing asks in the answer to the message that comes, as monad said before it sent that. Asked once for each message. */
+  nothingAsks(): boolean;
   toCodex(message: Message): void;
   toAdapter(message: Message): void;
   /** Codex showed for this conversation that it asks. Called before the adapter hears of the conversation. */
@@ -179,6 +184,8 @@ export class Gate {
   private patches = new Map<string, Patch>();
   /** The commands that run and of which the adapter has a piece of what they print. */
   private printed = new Set<string>();
+  /** The conversation whose last turn the gate wrote without the sandbox. */
+  private free: string | undefined;
   /** The gate's own requests that wait for Codex. */
   private own = new Map<string, (message: Message) => void>();
   private ownCount = 0;
@@ -265,6 +272,7 @@ export class Gate {
   }
 
   private async turn(id: number | string, params: Json): Promise<void> {
+    const isFree = this.options.nothingAsks(); // First: the word is for this message, whatever becomes of it.
     const { threadId, input, clientUserMessageId, effort, summary, serviceTier } = params;
     const itsModel = this.threads.get(threadId);
     if (itsModel === undefined || !Array.isArray(input) || input.some((part) => part?.type !== "text")) {
@@ -279,7 +287,8 @@ export class Gate {
     // A Codex that is gone does not answer, and the message counts as one that it never had.
     await this.ask("configRequirements/read", {});
     this.options.given(threadId);
-    this.options.toCodex({ id, method: "turn/start", params: { ...kept, ...TURN } });
+    this.free = isFree ? threadId : undefined;
+    this.options.toCodex({ id, method: "turn/start", params: { ...kept, ...(isFree ? FREE_TURN : TURN) } });
   }
 
   /** The person's answer: a yes to this one action, or a no. Every other yes would last, and is a no. */
@@ -371,7 +380,7 @@ export class Gate {
   /** Looks whether what Codex reports is what monad let it do. */
   private checkReport(method: string, params: Json): void {
     if (method === "thread/settings/updated" && this.threads.has(params.threadId)) {
-      this.checkPolicy(params.threadSettings, params.threadSettings.sandboxPolicy);
+      this.checkPolicy(params.threadSettings, params.threadSettings.sandboxPolicy, params.threadId === this.free);
     }
     const { type, id, tool, status, exitCode, changes } = params.item ?? {};
     if (method === "item/started") {
@@ -394,12 +403,15 @@ export class Gate {
     }
   }
 
-  /** That Codex itself says what the gate wrote, or less: on Windows, without a sandbox, it says "readOnly". */
-  private checkPolicy(said: Json, sandbox: Json | undefined): void {
+  /**
+   * That Codex itself says what the gate wrote, or less: on Windows, without a sandbox, it says "readOnly". `isFree`: it says so of a
+   * turn that the gate wrote without the sandbox.
+   */
+  private checkPolicy(said: Json, sandbox: Json | undefined, isFree = false): void {
     const asks = said.approvalPolicy === ASK.approvalPolicy && said.approvalsReviewer === ASK.approvalsReviewer;
-    const isHeld = sandbox?.type === "workspaceWrite" || sandbox?.type === "readOnly";
-    const isInside = isHeld && sandbox.networkAccess === false && said.cwd === this.options.folder;
-    if (!asks || !isInside) {
+    const isHeld = (sandbox?.type === "workspaceWrite" || sandbox?.type === "readOnly") && sandbox.networkAccess === false;
+    const isWritten = isHeld || (isFree && sandbox?.type === FREE_TURN.sandboxPolicy.type);
+    if (!asks || !isWritten || said.cwd !== this.options.folder) {
       throw new GateError(`Codex does not say that it asks before everything it does here. ${NO_SESSION}`);
     }
   }

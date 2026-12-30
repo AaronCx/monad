@@ -52,6 +52,8 @@ let ended: string[];
 let refused: number;
 /** The conversations that a message went to, each with how many messages Codex had got from the gate by then. */
 let given: Array<[thread: string, before: number]>;
+/** What monad said of the messages that come, the next one first. Without a word something can ask. */
+let words: boolean[];
 let gate: Gate;
 
 const SANDBOX = { type: "workspaceWrite", writableRoots: [], networkAccess: false };
@@ -72,6 +74,7 @@ beforeEach(() => {
   proved = [];
   ended = [];
   given = [];
+  words = [];
   refused = 0;
   let threads = 0;
   const reply = ({ id, method, params = {} }: Message) => {
@@ -121,6 +124,7 @@ beforeEach(() => {
       },
     } as unknown as TrialModel,
     strange: () => codex.strange,
+    nothingAsks: () => words.shift() ?? false,
     toCodex(message) {
       sent.push(message);
       queueMicrotask(() => reply(message));
@@ -250,6 +254,29 @@ describe("the requests of the adapter's", () => {
         sandboxPolicy: { ...SANDBOX, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
       },
     });
+  });
+
+  test("a turn in which nothing asks has no sandbox and asks all the same, and the next one has its sandbox again", async () => {
+    const threadId = await start();
+    const input = [{ type: "text", text: "go" }];
+    const policies = [];
+    for (const word of [true, false, true]) {
+      words = [word];
+      await ask("turn/start", { threadId, input });
+      const { approvalPolicy, approvalsReviewer, sandboxPolicy } = sent.at(-1)?.params as Json;
+      policies.push([approvalPolicy, approvalsReviewer, sandboxPolicy.type]);
+    }
+    expect(policies).toEqual([["untrusted", "user", "dangerFullAccess"], ["untrusted", "user", "workspaceWrite"], ["untrusted", "user", "dangerFullAccess"]]);
+    // The word was for the message that came, also where that got no turn.
+    words = [true];
+    expect((await ask("turn/start", { threadId: "another", input })).error?.message).toBe(REFUSED);
+    await ask("turn/start", { threadId, input });
+    expect(sent.at(-1)?.params?.sandboxPolicy.type).toBe("workspaceWrite");
+    // What monad tries by itself, before a model that is new, has the sandbox as ever.
+    words = [true];
+    await ask("turn/start", { threadId, input, model: "second" });
+    const trials = sent.filter(({ method, params }) => method === "thread/start" && params?.ephemeral);
+    expect([trials.length, trials.at(-1)?.params?.sandbox, sent.at(-1)?.params?.sandboxPolicy.type]).toEqual([2, "read-only", "dangerFullAccess"]);
   });
 
   test("a message is reported before Codex has it, and one that Codex does not get never", async () => {
@@ -665,6 +692,30 @@ describe("Codex may not go on", () => {
     for (const other of [{ approvalPolicy: "never" }, { approvalsReviewer: "auto_review" }, { sandboxPolicy: { type: "dangerFullAccess" } }, { cwd: root }]) {
       expect(await endedBy(() => report("thread/settings/updated", { threadSettings: { ...threadSettings, ...other } }))).toContain("does not say that it asks");
     }
+  });
+
+  test("when it says that it has no sandbox, but for the turn that the gate wrote so", async () => {
+    const FREE = { approvalPolicy: "untrusted", approvalsReviewer: "user", sandboxPolicy: { type: "dangerFullAccess" }, cwd: folder };
+    const says = (more: Json = {}) => endedBy(() => report("thread/settings/updated", { threadSettings: { ...FREE, ...more } })).catch(() => "goes on");
+    const turn = (...said: boolean[]) => {
+      words = said;
+      return ask("turn/start", { threadId, input: [{ type: "text", text: "go" }] });
+    };
+    const ENDS = expect.stringContaining("does not say that it asks");
+    expect(await says()).toEqual(ENDS);
+    await turn(true);
+    expect([await says(), await says({ sandboxPolicy: SANDBOX })]).toEqual(["goes on", "goes on"]);
+    // It asks the person in the folder there too.
+    for (const other of [{ approvalPolicy: "never" }, { approvalsReviewer: "auto_review" }, { cwd: root }]) {
+      expect(await says(other)).toEqual(ENDS);
+    }
+    // Another conversation did not have that turn, and one that is opened never has it.
+    const other = await start();
+    expect(await endedBy(() => gate.fromCodex({ method: "thread/settings/updated", params: { threadId: other, threadSettings: FREE } }))).toEqual(ENDS);
+    codex.said = { sandbox: { type: "dangerFullAccess" } };
+    expect(await endedBy(() => ask("thread/resume", { threadId, cwd: folder }))).toEqual(ENDS);
+    await turn(false);
+    expect(await says()).toEqual(ENDS);
   });
 });
 

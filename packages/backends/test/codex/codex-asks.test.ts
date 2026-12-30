@@ -2,7 +2,7 @@ import { everyActionAsks, FIRST_MODEL, SCRIPT_MODEL } from "../fixtures/codex-ac
 
 /**
  * Decision record 0019: every command and every change of a file of the pinned Codex asks, whatever mode its adapter
- * is in. The same tests run with a compiled monadd in apps/cli/test/compiled-binary.test.ts.
+ * is in, and also without its sandbox. The same tests run with a compiled monadd in apps/cli/test/compiled-binary.test.ts.
  */
 
 for (const [mode, model] of [
@@ -14,4 +14,7 @@ for (const [mode, model] of [
   ["agent-full-access", SCRIPT_MODEL],
 ] as const) {
   everyActionAsks(mode, model);
+}
+for (const model of [FIRST_MODEL, SCRIPT_MODEL]) {
+  everyActionAsks("agent-full-access", model, { nothingAsks: true });
 }
