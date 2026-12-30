@@ -200,7 +200,7 @@ describe("what the way home takes of a request", () => {
     expect(said(await away.machine(other))).toEqual(refused(403, "login_refused"));
   });
 
-  test("an address, a name in .local and one word are its Host, and never a name that others can lead here", async () => {
+  test("an address, a name in .local and one word are its Host, and never a name of the public DNS", async () => {
     const { home, door } = await paired();
     const port = door.homePort as number;
     for (const host of [`192.168.50.20:${port}`, "192.168.50.20", `My-Mac.local:${port}`, `m-0123456789abcdef:${port}`]) {

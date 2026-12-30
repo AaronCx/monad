@@ -25,7 +25,9 @@ const LOGIN = /^[^\p{Cc}]{1,256}$/u;
 
 /**
  * What a phone calls this computer in the network that both are in: an IPv4 address, a name in ".local", or one word. A
- * name with any other dot in it is somebody's in the public DNS, who can lead a web page here with it.
+ * name with any other dot in it is somebody's in the public DNS, who can lead a web page here with it. Only that is kept
+ * out: for a name in ".local", or one word, somebody in the same network can answer. Against him stand the certificate and
+ * the proof.
  */
 const DIRECT_HOST = /^(?:\d{1,3}(?:\.\d{1,3}){3}|[a-z0-9_-]+(?:\.local)?)(?::\d{1,5})?$/;
 

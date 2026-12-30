@@ -28,7 +28,8 @@ twice. So a `POST` that came home and is repeated over Tailscale is `request_rep
 What the server behind the door reads in another way (`guard.ts`):
 
 - **The Host** is an IPv4 address, a name in `.local`, or one word, with any port. A name with another dot in it is somebody's in the public DNS, who
-  could lead a web page here with it. On Tailscale's way it is still exactly the saved address.
+  could lead a web page here with it. More it does not keep out: for a name in `.local` anybody in the same network can answer, and for one word often its router, so such a one can lead a
+  web page here all the same. Against him stand the certificate, which no browser takes, and the proof. On Tailscale's way it is still exactly the saved address.
 - **Tailscale's login** says nothing there, because its sender wrote it himself. A phone that paired over this door has none, and then none is compared
   when it comes over Tailscale later. One that paired over Tailscale is refused there with another login, as before. So a phone that lost the
   answer to its pairing may ask again on the other way.
