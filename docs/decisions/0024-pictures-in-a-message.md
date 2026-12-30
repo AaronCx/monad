@@ -91,6 +91,7 @@ No code refuses one for that reason: a message can wait while the session goes t
 - **A picture that the model's server refuses ends a chat with opencode or Codex.** monad sees the beginning and the end of a picture, and nothing of what is broken between them or of what a server does not want. Both send
   the whole chat again with every message, so every later answer fails too, and monad cannot take a picture out of it. Nothing says for certain that it was the picture. So where an answer fails in a chat that has one,
   the log says that too: "If it was a picture, start a new chat: this one sends it again with every message." It says so only until the model has answered since the last picture came, because then it takes them. Claude Code takes such a picture out by itself and answers (seen with the pinned version).
+  monad's own loop makes its requests itself, so it sends the message again without pictures (record 0017, "Pictures").
 - opencode looks at each picture before it takes a message. One that it cannot read goes to no model, and the chat goes on: "opencode could not read a picture of this message. Send it without that one."
   Codex hands on one that is cut off or damaged in the middle, and puts words in the place of one of which it can read nothing.
 

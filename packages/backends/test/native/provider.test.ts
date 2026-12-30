@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type QueueVerdict, refuseProxy, type SessionManager } from "@aaroncx/engine";
 import { parseBackendId } from "@aaroncx/protocol";
-import { APICallError, RetryError, streamText } from "ai";
+import { APICallError, RetryError, StreamProviderError, streamText } from "ai";
 import { setMember } from "../../src/native/json-edit.ts";
+import { UnfitServerError } from "../../src/native/ollama.ts";
 import {
   buildNativeModel,
   changeProviders,
@@ -20,6 +21,7 @@ import {
   providerErrorText,
   type ProvidersConfig,
   providersNotes,
+  refusalOf,
   secretKeys,
 } from "../../src/native/provider.ts";
 import { NOT_LOADED, RUNNER_GONE } from "../fixtures/fake-ollama.ts";
@@ -1117,6 +1119,38 @@ describe("what a failed turn says", () => {
       expect(providerErrorText(error, "native:openai/gpt-x")).toBe("Bad Gateway");
     }
     expect(performance.now() - began).toBeLessThan(3000); // Ten seconds for each kind that the words may run across.
+  });
+
+  test("what can be for something in the request, and so may pass without it: never the key, the money, the moment, or no answer at all", () => {
+    const said = (statusCode: number | undefined, message: string, code?: string) =>
+      new APICallError({ message, url, requestBodyValues: {}, statusCode, responseBody: JSON.stringify({ error: { message, type: "invalid_request_error", code } }) });
+    /** One that comes behind a success, as the SDK hands it on. */
+    const inAnswer = (message: string, statusCode?: number, code?: string) => new StreamProviderError({ message, statusCode, data: { message, code } });
+    const again = (error: unknown) => new RetryError({ message: "Failed after 3 attempts", reason: "maxRetriesExceeded", errors: [error] });
+    /** What a server of the owner's meant with it, and what a company did. */
+    const both = (error: unknown) => [false, true].map((isCompany) => [refusalOf(error, isCompany), refusalOf(again(error), isCompany)]);
+    for (const error of [
+      said(400, "Could not process image"), said(404, "No endpoints found that support image input"), said(413, "Too large"), said(422, "Failed to load image"), said(400, "prompt is too long"),
+      said(500, "The image could not be read.", "image_parse_error"), inAnswer("Provider returned error", 400), inAnswer("The image is too large.", undefined, "image_too_large"),
+    ]) {
+      expect([error, both(error)]).toEqual([error, [["sure", "sure"], ["sure", "sure"]]]);
+    }
+    // It says only that it failed: a company is in trouble then, and one on this computer can have met a picture that it cannot read.
+    for (const error of [
+      said(500, "failed to process inputs"), said(500, "Internal server error"), said(500, "llama runner process has terminated: exit status 2"), "failed to process inputs",
+      inAnswer("Engine protocol predict request returned 400: Failed to load image"), inAnswer("Internal server error", 500, "api_error"), inAnswer("Provider disconnected", undefined, "server_error"),
+    ]) {
+      expect([error, both(error)]).toEqual([error, [["maybe", "maybe"], [undefined, undefined]]]);
+    }
+    for (const error of [
+      said(401, "no key"), said(402, "Insufficient funds"), said(400, "Your credit balance is too low"), said(400, "Billing hard limit has been reached."), said(400, "Over", "billing_hard_limit_reached"),
+      said(403, "Your input was flagged"), said(403, "Key limit exceeded (total limit)"), said(400, "Your prompt was flagged", "invalid_prompt"), said(404, "model: claude-x"), said(500, NOT_LOADED),
+      said(408, "Timeout"), said(429, "Rate limit reached for images", "rate_limit_images"), said(502, "Bad Gateway"),
+      said(503, "Loading model"), said(529, "Overloaded"), said(500, "Context size has been exceeded."), said(500, "Model does not exist."), said(undefined, "Cannot connect to API"),
+      inAnswer("Model unloaded by user"), inAnswer("Provider disconnected", 502), new Error("the model server sent nothing for 600 s"), new UnfitServerError("does not have this model."),
+    ]) {
+      expect([error, both(error)]).toEqual([error, [[undefined, undefined], [undefined, undefined]]]);
+    }
   });
 
   test("something that is not an error", () => {

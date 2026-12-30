@@ -248,9 +248,10 @@ describe("messagesFromLog", () => {
     const part = (at: number) => ({ type: "file" as const, mediaType: "image/jpeg", data: `/9j/${at}` });
     const words = (said: string) => ({ type: "text" as const, text: said });
     /** Each picture as its number, but for the ones that are `gone`. */
-    const seen = (events: EventRecord[], gone: number[] = [], leftOut = 0) =>
+    const seen = (events: EventRecord[], gone: number[] = [], leftOut = 0, refused: number[] = []) =>
       messagesFromLog(events, new Set(), SAID_LIMIT, new Secrets(), {
         leftOut,
+        refused: (at) => refused.includes(at),
         read: ({ sha256, name }) => (gone.includes(Number.parseInt(sha256, 16)) ? `gone: ${name}` : part(Number.parseInt(sha256, 16))),
       }).messages;
 
@@ -270,6 +271,7 @@ describe("messagesFromLog", () => {
       const read: string[] = [];
       const { messages, pictures, newPictures } = messagesFromLog(events, new Set(), SAID_LIMIT, new Secrets(), {
         leftOut: 0,
+        refused: () => false,
         read: ({ name }) => {
           read.push(name);
           return part(0);
@@ -279,14 +281,18 @@ describe("messagesFromLog", () => {
       expect(messages[0]).toEqual({ role: "user", content: [words(`${older}\n${older}`), part(0), words("from 1")] });
       expect([pictures, newPictures]).toEqual([[undefined, undefined, ...Array(10).fill(part(0))], 3]);
       // One that got no answer is answered with the next, so its pictures are new as well.
-      expect(messagesFromLog([...events, prompt("again")], new Set(), SAID_LIMIT, new Secrets(), { leftOut: 0, read: () => part(0) }).newPictures).toBe(0);
-      expect(messagesFromLog([...events.slice(0, -1), prompt(picture(13), "again")], new Set(), SAID_LIMIT, new Secrets(), { leftOut: 0, read: () => part(0) }).newPictures).toBe(4);
+      expect(messagesFromLog([...events, prompt("again")], new Set(), SAID_LIMIT, new Secrets(), { leftOut: 0, refused: () => false, read: () => part(0) }).newPictures).toBe(0);
+      expect(messagesFromLog([...events.slice(0, -1), prompt(picture(13), "again")], new Set(), SAID_LIMIT, new Secrets(), { leftOut: 0, refused: () => false, read: () => part(0) }).newPictures).toBe(4);
       // Those that were left out to make room stay out, and count as the first ones.
       expect(seen(events, [], 4).slice(0, 3)).toEqual([
         user(`${older}\n${older}\n${older}\nfrom 1`),
         ok,
         { role: "user", content: [words(older), part(5), part(6), words("from 4")] },
       ] as never);
+      // Those that a server refused say that, before any other reason, and any others beside them are there.
+      const refused = "[A picture was here. The server refused a request with it.]";
+      expect(seen(events, [], 4, [0, 1])[0]).toEqual(user(`${refused}\n${refused}\n${older}\nfrom 1`));
+      expect(seen(events.slice(0, 1), [], 0, [1])[0]).toEqual({ role: "user", content: [part(1), words(refused), part(3), words("from 1")] } as never);
     });
 
     test("one that the computer does not have any more is a sentence among the others", () => {
@@ -305,7 +311,7 @@ describe("messagesFromLog", () => {
 
     test("a key and half an emoji are taken out of the words, and nothing out of a picture", () => {
       const events = [prompt(picture(1), `use ${SECRET} \ud83d`)];
-      const [message] = messagesFromLog(events, new Set(), SAID_LIMIT, new Secrets([SECRET, "/9j/1"]), { leftOut: 0, read: () => part(1) }).messages;
+      const [message] = messagesFromLog(events, new Set(), SAID_LIMIT, new Secrets([SECRET, "/9j/1"]), { leftOut: 0, refused: () => false, read: () => part(1) }).messages;
       expect(message?.content).toEqual([part(1), words("use [redacted] \ufffd")]);
     });
   });

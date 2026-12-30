@@ -4,7 +4,7 @@ import type { Attachment, EventRecord } from "@aaroncx/protocol";
 import type { AssistantModelMessage, FilePart, ModelMessage, TextPart, ToolModelMessage } from "ai";
 import { z } from "zod";
 import { Secrets } from "./output.ts";
-import { MOST_PICTURES, OLDER_PICTURE, type Pictures, UNSEEN_PICTURE } from "./pictures.ts";
+import { MOST_PICTURES, OLDER_PICTURE, type Pictures, REFUSED_PICTURE, UNSEEN_PICTURE } from "./pictures.ts";
 import { NATIVE_TOOLS_BY_ACP_NAME, type ToolResult } from "./tools/index.ts";
 
 export interface HistoryCall {
@@ -256,7 +256,8 @@ export function messagesFromLog(
   const count = (blocks: (string | Attachment)[]) => blocks.filter((block) => typeof block !== "string").length;
   const leftOut = Math.max(pictures?.leftOut ?? 0, count(events.flatMap((event) => blocksOf(event) ?? [])) - MOST_PICTURES);
   const shown = (picture: Attachment): FilePart | string => {
-    const part = !pictures ? UNSEEN_PICTURE : history.pictures.length < leftOut ? OLDER_PICTURE : pictures.read(picture);
+    const at = history.pictures.length;
+    const part = !pictures ? UNSEEN_PICTURE : pictures.refused(at) ? REFUSED_PICTURE : at < leftOut ? OLDER_PICTURE : pictures.read(picture);
     history.pictures.push(typeof part === "string" ? undefined : part);
     return part;
   };

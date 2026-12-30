@@ -5,11 +5,12 @@ import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { attachmentLink } from "@aaroncx/engine";
 import { ATTACHMENT_MAX_BYTES } from "@aaroncx/protocol";
 import { jpeg } from "../../../engine/test/fixtures/jpeg.ts";
+import { CutChatError } from "../../src/native/lm-studio.ts";
 import { PICTURE_TOKENS } from "../../src/native/pictures.ts";
-import { startFakeOllama } from "../fixtures/fake-ollama.ts";
+import { NOT_LOADED, startFakeOllama } from "../fixtures/fake-ollama.ts";
 import { divert, startClaude, startGateway, startOpenAI } from "../fixtures/strict-servers.ts";
 import { cleanUpServers, failed, FILE, LLAMA, LM, llama, lmStudio, on, readme, RESULT, type Run, said, started, VLLM, vllm } from "./model-servers.ts";
-import { call, daemon, errors, finish, type Part, type Request, restart, say, session, type Setup } from "./scripted.ts";
+import { call, daemon, errors, finish, type Part, type Request, restart, say, session, type Setup, shape } from "./scripted.ts";
 
 /** The pictures of a phone in a chat of monad's own loop (decision records 0017 and 0024). */
 
@@ -18,6 +19,7 @@ afterEach(cleanUpServers);
 
 const UNSEEN = "[A picture was here. This model cannot see pictures.]";
 const OLDER = "[An older picture was here. It is not sent again.]";
+const REFUSED = "[A picture was here. The server refused a request with it.]";
 const base64 = (mark: string, size?: number) => jpeg(mark, size).toString("base64");
 
 /** A message with a picture for each mark, as the log of a session has one. */
@@ -120,6 +122,262 @@ test("a chat goes from a model that sees to one that does not, and back, and to 
   }
 });
 
+/** The pictures of each chat that a server was sent. */
+const sentPictures = (server: ReturnType<typeof ollama>) => server.chats().map(({ body }) => body.messages.flatMap(({ images = [] }: Record<string, any>) => images).length);
+/** What monad told the person, and whether it failed. */
+const told = (run: Pick<Run, "log">) => run.log().flatMap(({ kind, payload }) => (kind === "error" ? [`${(payload as { notice?: true }).notice ? "notice" : "error"}: ${(payload as { message: string }).message}`] : []));
+const without = (which: string) => `notice: The model gets this chat without ${which} pictures, because a request with them was refused: `;
+const WITHOUT = without("the new");
+const TOO_LONG = "This chat no longer fits this model. Choose a model with more room.";
+
+describe("a request that the server refuses for a picture goes out again without it, and no message is lost", () => {
+  const refuse = (error: string, status = 400, headers = {}) => Response.json({ error }, { status, headers });
+  /** The SDK waits seconds before it tries again, unless the server says less. */
+  const SOON = { "retry-after-ms": "1" };
+  /** What a request to a scripted model has, and how many pictures. */
+  const partsIn = ({ prompt }: Request) => prompt.flatMap(({ role, content }) => (role === "user" ? content : [])).filter(({ type }) => type === "file").length;
+  const textOf = ({ prompt }: Request) => prompt.map(({ content }) => (typeof content === "string" ? content : (content as { type: string }[]).filter(({ type }) => type !== "file")));
+  const countIn = (messages: Record<string, any>[]) => messages.flatMap(({ images = [] }) => images).length;
+
+  test("one that it cannot read, or does not want: the person hears of it, and once more after a restart of monadd", async () => {
+    const server = ollama();
+    server.state.chat = (messages) => (countIn(messages) > 0 ? refuse("Could not process image") : undefined);
+    const run = await on(SEES, { ollama: server.port });
+    await run.prompt("hello");
+    expect(await send(run, "look", ["a"])).toMatchObject({ stopReason: "end_turn" });
+    expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
+    expect(sentPictures(server)).toEqual([0, 1, 0, 0]);
+    expect(heard(server)[2]).toEqual(user(`${REFUSED}\nlook`));
+    expect(told(run)).toEqual([`${WITHOUT}Could not process image`]);
+    expect(shape(run.log()).filter((kind) => ["prompt", "error", "turn_ended"].includes(kind)).slice(2, 5)).toEqual(["prompt", "error", "turn_ended"]);
+    expect(shape(run.log())[shape(run.log()).indexOf("error") + 1]).toBe("agent_message_chunk"); // In front of the answer.
+
+    await run.manager.shutdown();
+    const next = daemon([], { store: run.store, root: run.root, options: { model: undefined }, env: { MONAD_OLLAMA_PORT: server.port } });
+    const again = await next.manager.prompt(run.id, { sessionId: run.id, prompt: [{ type: "text", text: "still there?" }] });
+    expect([again.stopReason, sentPictures(server).slice(4), told(run).slice(1)]).toEqual(["end_turn", [1, 0], [`${without("the earlier")}Could not process image`]]);
+  });
+
+  test("a server that takes only so many: those of earlier messages go first, so the model sees every new one", async () => {
+    const server = ollama();
+    server.state.chat = (messages) => (countIn(messages) > 2 ? refuse("At most 2 image(s) may be provided in one prompt.") : undefined);
+    const run = await on(SEES, { ollama: server.port });
+    for (const [text, ...marks] of [["one", "a"], ["two", "b"], ["three", "c"], ["words"], ["four", "d"], ["five", "e"], ["six", "f", "g", "h"], ["more words"]] as [string, ...string[]][]) {
+      expect([text, (await send(run, text, marks)).stopReason]).toEqual([text, "end_turn"]);
+    }
+    // The one that was there before the three was not the reason, so it is back in the end.
+    expect(sentPictures(server)).toEqual([1, 2, 3, 1, 1, 2, 3, 1, 4, 3, 0, 1]);
+    expect(told(run)).toEqual(["the earlier", "the earlier", "its"].map((which) => `${without(which)}At most 2 image(s) may be provided in one prompt.`));
+  });
+
+  test("a new one that it cannot read takes those of earlier messages along for one answer, and no longer", async () => {
+    const server = ollama();
+    server.state.chat = (messages) => (JSON.stringify(messages).includes(base64("b")) ? refuse("Could not process image") : undefined);
+    const run = await on(SEES, { ollama: server.port });
+    for (const [text, ...marks] of [["one", "a", "c"], ["two", "b"], ["three"], ["four", "d"]] as [string, ...string[]][]) {
+      expect(await send(run, text, marks)).toMatchObject({ stopReason: "end_turn" });
+    }
+    expect(sentPictures(server)).toEqual([2, 3, 1, 0, 2, 3]);
+    expect(heard(server).filter(({ role }) => role === "user")).toEqual([user("one", base64("a"), base64("c")), user(`${REFUSED}\ntwo`), user("three"), user("four", base64("d"))]);
+    expect(told(run)).toEqual([`${without("its")}Could not process image`]);
+  });
+
+  test("a local server that says 500 of it: only behind the tries that a busy one gets, and for good the second time", async () => {
+    const server = ollama();
+    server.state.chat = (messages) => (countIn(messages) > 0 ? refuse("Failed to create new sequence: failed to process inputs", 500, SOON) : undefined);
+    const run = await on(SEES, { ollama: server.port });
+    for (const [text, ...marks] of [["look", "a"], ["and now?"], ["and then?"]] as [string, ...string[]][]) {
+      expect(await send(run, text, marks)).toMatchObject({ stopReason: "end_turn" });
+    }
+    expect(sentPictures(server)).toEqual([1, 1, 1, 0, 1, 1, 1, 0, 0]);
+    expect(told(run)).toEqual(["the new", "the earlier"].map((which) => `${without(which)}Failed to create new sequence: failed to process inputs`));
+  });
+
+  test("a server that takes only so many and says 500 of more, as one whose memory is full: no message is lost there either", async () => {
+    const server = ollama();
+    server.state.chat = (messages) => (countIn(messages) > 2 ? refuse("model runner has unexpectedly stopped", 500, SOON) : undefined);
+    const run = await on(SEES, { ollama: server.port });
+    for (const [text, ...marks] of [["one", "a"], ["two", "b"], ["three", "c"], ["words"], ["more words"]] as [string, ...string[]][]) {
+      expect(await send(run, text, marks)).toMatchObject({ stopReason: "end_turn" });
+    }
+    expect(sentPictures(server)).toEqual([1, 2, 3, 3, 3, 1, 3, 3, 3, 0, 1]);
+  });
+
+  test("the same where some had gone for want of room, so that the model has counted each but never had them all at once", async () => {
+    const server = ollama();
+    server.state.chat = (messages) => (countIn(messages) > 5 ? refuse("At most 5 image(s) may be provided in one prompt.") : undefined);
+    const run = await on(SEES, { ollama: server.port }, { config: { models: { "ollama/gemma3:4b": { contextWindow: 30_000 } } } });
+    for (const [text, ...marks] of [["one", "a", "b"], ["two", "c", "d", "e", "f"], ["words"], ["more words"]] as [string, ...string[]][]) {
+      expect(await send(run, text, marks)).toMatchObject({ stopReason: "end_turn" });
+    }
+    expect(sentPictures(server)).toEqual([2, 4, 6, 0, 0]);
+  });
+
+  test("a local server that was in trouble for a moment: the next message has them all again, each time", async () => {
+    const server = ollama();
+    let trouble = 0;
+    server.state.chat = () => (trouble-- > 0 ? refuse("Internal server error", 500, SOON) : undefined);
+    const run = await on(SEES, { ollama: server.port });
+    await send(run, "one", ["a"]);
+    for (const [text, mark] of [["two", "b"], ["three", "c"]] as const) {
+      trouble = 3;
+      await send(run, text, [mark]);
+      await run.prompt("and now?");
+    }
+    expect(sentPictures(server)).toEqual([1, 2, 2, 2, 1, 2, 3, 3, 3, 1, 3]);
+    expect(told(run)).toEqual(Array(2).fill(`${without("the earlier")}Internal server error`));
+  });
+
+  test("a refusal that has nothing to do with them leaves them in the chat, and the log says nothing else than the reason", async () => {
+    const server = ollama();
+    const run = await on(SEES, { ollama: server.port });
+    for (const [mark, status, words, requests] of [
+      ["a", 400, "not now", 2], ["b", 401, "not now", 1], ["c", 402, "not now", 1], ["d", 403, "not now", 1], ["e", 429, "not now", 3], ["f", 503, "not now", 3], ["g", 500, NOT_LOADED, 3],
+    ] as const) {
+      const before = server.chats().length;
+      server.state.chat = () => refuse(words, status, SOON);
+      expect(await failed(send(run, "look", [mark]))).toBe(told(run).at(-1)?.replace("error: ", ""));
+      expect([status, server.chats().length - before]).toEqual([status, requests]);
+    }
+    // Neither does a stop before there is an answer without them.
+    server.state.chat = (messages) => (countIn(messages) > 0 ? refuse("not now") : new Response(new ReadableStream({})));
+    const stopped = send(run, "look again", []);
+    while (sentPictures(server).at(-1) !== 0) {
+      await Bun.sleep(5);
+    }
+    await run.manager.cancel(run.id);
+    expect(await stopped).toMatchObject({ stopReason: "cancelled" });
+    server.state.chat = undefined;
+    await run.prompt("and now?");
+    expect([sentPictures(server).at(-1), told(run).length]).toEqual([7, 7]);
+  });
+
+  test("one that the model has had is not the reason, whether its server counts it or not, and an answer without a word counts too", async () => {
+    const no: Part[] = [{ type: "error", error: { message: "Invalid request", code: 400 } }, finish("error", {})];
+    const run = await session([[...call("read_file", { path: "README.md" }), finish("tool-calls", {})], no, [...say("a cat"), finish()], no, no, [finish("stop", {})], [...say("ok"), finish()]], {
+      config: { models: { "openai-compatible/test": { contextWindow: 32_768, seesPictures: true } } },
+    });
+    expect(await failed(send(run, "read it", ["a"]))).toContain("Invalid request");
+    await run.prompt("and now?");
+    expect(await failed(send(run, "again", []))).toContain("Invalid request");
+    expect(run.model.doStreamCalls.map(partsIn)).toEqual([1, 1, 1, 1]);
+    // Beside a new one it can be, as with a server that takes only so many.
+    expect(await send(run, "look", ["b"])).toMatchObject({ stopReason: "end_turn" });
+    await run.prompt("and now?");
+    expect(run.model.doStreamCalls.slice(4).map(partsIn)).toEqual([2, 1, 1]);
+  });
+
+  test("an answer that the server had begun is no refusal, also where no word of it came", async () => {
+    const cut: Part[] = [{ type: "reasoning-start", id: "r" }, { type: "error", error: { message: "Invalid request", code: 400 } }, finish("error", {})];
+    const run = await session([cut, [...say("ok"), finish()]], { config: { models: { "openai-compatible/test": { contextWindow: 32_768, seesPictures: true } } } });
+    expect(await failed(send(run, "look", ["a"]))).toBe("Invalid request");
+    await run.prompt("and now?");
+    expect([run.model.doStreamCalls.map(partsIn), told(run)]).toEqual([[1, 1], ["error: Invalid request"]]);
+  });
+
+  test("where the text is too long, a chat with a picture in each message loses no more of them than one without any", async () => {
+    // A server that holds less than the file says, as one behind a gateway can.
+    const answer = (request: Request) => {
+      const input = Math.ceil(JSON.stringify([textOf(request), request.tools]).length / 4) + 256 * partsIn(request);
+      const refused = { type: "error", error: { message: "the input length exceeds the context length" } } as const;
+      return input > 8000 ? [refused, finish("error", {})] : [...say("w".repeat(3000)), finish("stop", { input, output: 750 })];
+    };
+    const lost = async (marks: (turn: number) => string[]) => {
+      const run = await session(Array(80).fill(answer), { config: { models: { "openai-compatible/test": { contextWindow: 32_768, seesPictures: true } } } });
+      const ends: boolean[] = [];
+      for (let turn = 0; turn < 30; turn += 1) {
+        ends.push(await send(run, `message ${turn}`, marks(turn)).then(() => false, () => true));
+      }
+      return ends.filter(Boolean).length;
+    };
+    const without = await lost(() => []);
+    expect(without).toBeGreaterThan(0);
+    expect(await lost((turn) => [`${turn}`])).toBeLessThanOrEqual(without);
+  });
+
+  test("an answer of LM Studio's to a chat that it cut stays as it is, and the next message goes without them", async () => {
+    const wrote = "w".repeat(8000);
+    const cut = { type: "error", error: new CutChatError("LM Studio read 900 tokens of a chat that has about 5000: it exceeds the context of the model") } as const;
+    const run = await session([[...say(wrote), finish("stop", {})], [...say("what?"), cut, finish("error", {})], [...say("ok"), finish("stop", {})]], {
+      config: { models: { "openai-compatible/test": { contextWindow: 12_000, maxOutputTokens: 1000, seesPictures: true } } },
+    });
+    await run.prompt("one");
+    expect(await failed(send(run, "two", ["a", "b"]))).toBe(TOO_LONG);
+    expect(told(run)).toEqual([`${WITHOUT}${TOO_LONG}`, `error: ${TOO_LONG}`]);
+    await run.prompt("three");
+    expect(run.model.doStreamCalls.map((request) => [partsIn(request), JSON.stringify(request.prompt).includes(wrote)])).toEqual([[0, false], [2, false], [0, true]]);
+  });
+});
+
+describe("a company that is in trouble for a moment has refused no picture", () => {
+  const events = (...sent: object[]) => new Response(sent.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+  const usage = { input_tokens: 3000, output_tokens: 1 };
+  const thought = { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "sealed" };
+  const trouble = { type: "error", error: { type: "api_error", message: "Internal server error" } };
+
+  /** `server` behind something that can answer in its place, as a company's own front does. */
+  function behind(server: { url: string }) {
+    const state = { answers: [] as (() => Response)[], pictures: [] as number[] };
+    const front = started(
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(http) {
+          const body = await http.text();
+          state.pictures.push(body.match(/"data:image\/jpeg|"media_type":"image\/jpeg"/g)?.length ?? 0);
+          return state.answers.shift()?.() ?? (await fetch(`${server.url}${new URL(http.url).pathname}`, { method: "POST", headers: http.headers, body }));
+        },
+      }),
+    );
+    return Object.assign(state, { url: `http://127.0.0.1:${front.port}` });
+  }
+
+  test.each([
+    ["anthropic/claude-x", "https://api.anthropic.com", startClaude, () =>
+      events(
+        { type: "message_start", message: { type: "message", id: "msg_1", role: "assistant", model: "claude-x", content: [], stop_reason: null, usage } },
+        { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } },
+        trouble,
+      )],
+    // Behind the first word that there will be an answer, and before anything of it.
+    ["anthropic/claude-y", "https://api.anthropic.com", startClaude, () =>
+      events({ type: "message_start", message: { type: "message", id: "msg_1", role: "assistant", model: "claude-y", content: [], stop_reason: null, usage } }, trouble)],
+    ["openai/gpt-x", "https://api.openai.com", startOpenAI, () =>
+      events(
+        { type: "response.created", response: { id: "resp_1", object: "response", created_at: 1, model: "gpt-x", output: [] } },
+        { type: "response.output_item.added", output_index: 0, item: thought },
+        { type: "response.output_item.done", output_index: 0, item: thought },
+        { type: "response.failed", sequence_number: 4, response: { id: "resp_1", error: { code: "server_error", message: "Internal server error" }, usage: null } },
+      )],
+    ["openrouter/a/x", "https://openrouter.ai", () => startGateway("openrouter"), () => events({ error: { code: "server_error", message: "Provider disconnected unexpectedly" } })],
+  ] as const)("%s: the message fails, and the next one has them all", async (id, origin, start, begun) => {
+    const front = behind(started(start()));
+    const diverted = divert({ [origin]: front });
+    try {
+      const [provider] = id.split("/") as [string];
+      const config = { providers: { [provider]: { apiKey: "sk-made-up-0123456789" } }, models: { [id]: { seesPictures: true } } };
+      const run = await session([], { backend: `native:${id}`, config, options: { model: undefined } });
+      await send(run, "one", ["a"]);
+      front.answers = [begun];
+      expect(await failed(send(run, "two", ["b"]))).toBe(told(run).at(-1)?.replace("error: ", ""));
+      expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
+      expect(front.pictures).toEqual([1, 2, 2]);
+
+      // After a restart none of them was counted, and the SDK tries three times.
+      await run.manager.shutdown();
+      const next = daemon([], { store: run.store, root: run.root, options: { model: undefined } });
+      const prompt = () => next.manager.prompt(run.id, { sessionId: run.id, prompt: [{ type: "text", text: "still there?" }] });
+      front.answers = Array(3).fill(() => Response.json({ type: "error", error: { type: "api_error", message: "Internal server error" } }, { status: 500, headers: { "retry-after-ms": "1" } }));
+      expect(await failed(prompt())).toBe("Internal server error");
+      expect(await prompt()).toMatchObject({ stopReason: "end_turn" });
+      expect(front.pictures.slice(3)).toEqual([2, 2, 2, 2]);
+      expect(told(run)).toEqual([expect.stringMatching(/^error: (Internal server error|Provider disconnected unexpectedly)$/), "error: Internal server error"]);
+    } finally {
+      diverted.mockRestore();
+    }
+  });
+});
+
 describe("the size of a picture is its own, and none is counted as text", () => {
   test("five of the largest go out at once to a model with little room, and the chat goes on with as many as fit", async () => {
     const server = ollama({ pictureTokens: PICTURE_TOKENS });
@@ -162,12 +420,11 @@ describe("the size of a picture is its own, and none is counted as text", () => 
     expect(heard(server)[0]).toEqual(user("one", base64("a")));
   });
 
-  test("a message that the server refuses as too long for its pictures does not end the chat", async () => {
+  test("a message that the server refuses as too long for its pictures is answered without them", async () => {
     const server = ollama({ pictureTokens: 20_000 });
     const run = await on(SEES, { ollama: server.port });
-    expect(await failed(send(run, "look", ["a", "b"]))).toBe("This chat no longer fits this model. Choose a model with more room.");
-    expect(await run.prompt("then without")).toMatchObject({ stopReason: "end_turn" });
-    expect(heard(server)).toEqual([user(`${OLDER}\n${OLDER}\nlook\n\nthen without`)]);
+    expect(await send(run, "look", ["a", "b"])).toMatchObject({ stopReason: "end_turn" });
+    expect([heard(server), told(run)]).toEqual([[user(`${REFUSED}\n${REFUSED}\nlook`)], [`${WITHOUT}${TOO_LONG}`]]);
   });
 
   test("a refusal for the pictures of a message cuts none of what was said, then and later", async () => {
@@ -178,13 +435,11 @@ describe("the size of a picture is its own, and none is counted as text", () => 
     for (const text of [long, "read it", "read it", "read it"]) {
       await run.prompt(text);
     }
-    const whole = () => [JSON.stringify(heard(server)).includes(`echo: ${long}`), elided(heard(server))];
-    expect(await failed(send(run, "look", ["a", "b", "c", "d", "e"]))).toBe("This chat no longer fits this model. Choose a model with more room.");
-    expect(whole()).toEqual([false, 3]);
-    for (const text of ["then without", "and now?"]) {
-      expect(await run.prompt(text)).toMatchObject({ stopReason: "end_turn" });
-      expect(whole()).toEqual([true, 0]);
-    }
+    const whole = (at: number) => [sentPictures(server).at(at), JSON.stringify(server.chats().at(at)?.body).includes(`echo: ${long}`), elided(server.chats().at(at)?.body)];
+    expect(await send(run, "look", ["a", "b", "c", "d", "e"])).toMatchObject({ stopReason: "end_turn" });
+    expect([whole(-2), whole(-1)]).toEqual([[5, false, 3], [0, true, 0]]);
+    expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
+    expect(whole(-1)).toEqual([0, true, 0]);
   });
 
   test("another model is shown those that one refused, in every later message too", async () => {
@@ -193,7 +448,8 @@ describe("the size of a picture is its own, and none is counted as text", () => 
     const server = ollama({ pictureTokens: 20_000, models: { "gemma3:4b": { context: 32_768, capabilities }, "gemma3:27b": { context: 131_072, capabilities } } });
     const run = await on(small, { ollama: server.port }, { config: { models: { "ollama/gemma3:27b": { contextWindow: 131_072 } } } });
     await run.prompt("hello");
-    expect(await failed(send(run, "look", ["a", "b"]))).toBe("This chat no longer fits this model. Choose a model with more room.");
+    await send(run, "look", ["a", "b"]);
+    expect(sentPictures(server)).toEqual([0, 2, 0]);
     run.manager.setOptions(run.id, { backend: large });
     for (const text of ["and you?", "and now?"]) {
       await run.prompt(text);
@@ -436,8 +692,8 @@ describe("LM Studio, which cuts a chat that is too long without a word", () => {
     const server = lmStudio(seeing(9000));
     const run = await on(LM, { "lm-studio": server.port });
     expect(await send(run, "one", ["a"])).toMatchObject({ stopReason: "end_turn" });
-    expect(await failed(send(run, "two", ["b", "c"]))).toBe("This chat no longer fits this model. Choose a model with more room.");
-    expect(await run.prompt("three")).toMatchObject({ stopReason: "end_turn" });
+    expect(await send(run, "two", ["b", "c"])).toMatchObject({ stopReason: "end_turn" });
+    expect([JSON.stringify(heard(server)).includes("image_url"), told(run)]).toEqual([false, [`${WITHOUT}${TOO_LONG}`]]);
     expect(server.state.cut).toBe(0);
     expect(server.counts().filter(({ body }) => JSON.stringify(body).includes(base64("a").slice(0, 60)))).toEqual([]);
     expect(server.counts().length).toBeGreaterThan(0);

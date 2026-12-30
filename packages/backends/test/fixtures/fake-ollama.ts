@@ -116,7 +116,7 @@ export function startFakeOllama(
     /** Makes another answer to /api/show from the right one, which has no body for a model that is not there. */
     show: undefined as ((shown?: Json) => Response) | undefined,
     /** Another answer to a chat, where it gives one. */
-    chat: undefined as (() => Response | undefined) | undefined,
+    chat: undefined as ((messages: Json[]) => Response | undefined) | undefined,
   };
   let free: Promise<unknown> = Promise.resolve();
   const refuse = (error: string, status = 400) => Response.json({ error }, { status });
@@ -244,7 +244,7 @@ export function startFakeOllama(
           return new Response("Ollama is running");
         case "POST /api/chat":
           await free;
-          return state.chat?.() ?? (await chat(asked));
+          return state.chat?.(asked.body.messages) ?? (await chat(asked));
         default:
           return new Response("404 page not found", { status: 404 });
       }

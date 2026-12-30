@@ -17,12 +17,14 @@ import talkPrompt from "./talk-prompt.md" with { type: "text" };
 import {
   buildNativeModel,
   configuredKeys,
+  isOwnAddress,
   loadProvidersConfig,
   type NativeModel,
   nativeProviderFetch,
   type ProvidersConfig,
   providerErrorDetail,
   providerErrorText,
+  refusalOf,
   secretKeys,
 } from "./provider.ts";
 import type { ChecksCaller } from "./tools/checks.ts";
@@ -190,13 +192,15 @@ export class NativeBackend implements SessionBackend {
       elided: new Set(),
       saidLimit: SAID_LIMIT,
       oldPictures: 0,
-      refusedPictures: 0,
+      refusedPictures: new Set(),
+      doubtedPictures: new Set(),
+      takenPictures: new Set(),
       pictureSizes: new Map(),
     };
   }
 
   /** What a turn asks for and how its failures read, by the backend id. Throws what is wrong with the id or its settings. */
-  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "thinking" | "settings" | "look" | "oneCallEach" | "errorText"> {
+  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "thinking" | "settings" | "look" | "oneCallEach" | "errorText" | "refusalOf"> {
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
       throw new Error(`"${backend}" is not a native backend id`);
@@ -218,6 +222,7 @@ export class NativeBackend implements SessionBackend {
         console.error(`monad native: ${this.secrets.scrub(providerErrorDetail(error, baseURL)).slice(0, 1000)}`);
         return this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500);
       },
+      refusalOf: (error) => refusalOf(error, isOwnAddress(spec.provider, baseURL)),
     };
   }
 
@@ -269,7 +274,7 @@ export class NativeBackend implements SessionBackend {
       return;
     }
     const runsOn = this.modelOf(backend, config);
-    this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, oldPictures: 0, refusedPictures: 0, pictureSizes: new Map(), tokensPerChar: undefined };
+    this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, oldPictures: 0, refusedPictures: new Set(), doubtedPictures: new Set(), takenPictures: new Set(), pictureSizes: new Map(), tokensPerChar: undefined };
     this.backend = backend;
     this.configured = config;
   }

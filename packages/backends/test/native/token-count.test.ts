@@ -170,10 +170,11 @@ test("a picture that the server refused for its size stays out, whatever a later
   const send = (text: string, bytes: number) =>
     run.manager.prompt(run.id, { sessionId: run.id, prompt: [attachmentLink({ ...run.manager.attachments.keep(jpeg(text.slice(0, 1), bytes)), name: "Photo 1.jpg" }), { type: "text", text }] }, run.client);
   await run.prompt("hello");
-  expect(await send("large", 200_000).then(String, String)).toBe(TOO_LONG);
+  expect(await send("large", 200_000)).toMatchObject({ stopReason: "end_turn" });
   // With the size of a picture that nobody counted the chat is near its end, and without it not.
   expect(await send("a".repeat(155_000), 1000)).toMatchObject({ stopReason: "end_turn" });
   expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
+  expect(server.model.doStreamCalls.map((request) => textOf(request).split('"type":"file"').length - 1)).toEqual([0, 1, 0, 1, 1]);
 });
 
 test("a refusal beside pictures that the model has counted is for the text, so the next message finds room", async () => {
