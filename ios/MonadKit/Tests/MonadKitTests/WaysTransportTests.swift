@@ -204,7 +204,7 @@ private final class Place: Sendable {
         }
     }
 
-    /// So many looks that heard a yes at the first address are over, and nobody waits for the time any more. Each had a step and an end.
+    /// So many looks that asked only their first addresses are over, and nobody waits for the time any more. Each had a step and an end.
     func rests(after looks: Int) async throws {
         try await eventually("the end of \(looks) looks") { state.withLock { $0.pauses == (2 * looks, 2 * looks) } }
     }
@@ -336,6 +336,24 @@ extension WaysTransport {
         ways.close()
     }
 
+    /// With Tailscale off there is only home, and a phone that slept or a computer that works hard can need longer than a second for it. Each try would
+    /// begin anew and none would ever get there.
+    @Test func aLateYesIsWaitedForWhereTailscaleReachesNobody() async throws {
+        let place = Place(), ways = place.ways()
+        place.tailnet.from(now: .breaks(.notMade))
+        for step in [250, 1000] {
+            let early = Task { try await ways.ask() }
+            try await place.pass(step, waiting: 2)
+            await #expect(throws: URLError(.cannotConnectToHost)) { try await early.end }
+        }
+        let next = Task { try await ways.ask() }
+        try await place.pass(800, waiting: 1)
+        place.opens(Place.studio)
+        #expect(try await next.end == "192.168.50.20")
+        #expect(place.knocks.count == 2 && place.tailnet.sent.count == 2)
+        ways.close()
+    }
+
     /// iOS can hold up the app in the middle of a look, and then all of its time is over at once, in any order.
     @Test func aLookEndsAlsoWhenThePhoneSleptInIt() async throws {
         for _ in 0..<30 {
@@ -343,6 +361,8 @@ extension WaysTransport {
             place.tailnet.from(now: .breaks(.notMade))
             place.set(Place.studio, .no)
             #expect(await ways.ask(times: 1) == ["-"])
+            // Whoever still waits there would take the time of the next look.
+            try await place.rests(after: 1)
             place.set(Place.studio, nil)
             let asking = Task { await ways.ask(times: 1) }
             try await place.pass(3000, waiting: 2)
