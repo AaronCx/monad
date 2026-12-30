@@ -97,7 +97,7 @@ import Testing
     ]
 
     private nonisolated static let unsigned: [MachineFailure] = [
-        .unreachable("Could not connect to the server."), .timedOut, .busy, .noMonadd, .lineBroke, .lineClosed, .lineTooSlow, .unpaired, .notThrough,
+        .unreachable("Could not connect to the server."), .timedOut, .busy, .noMonadd, .lineBroke, .lineClosed, .lineTooSlow, .moved, .unpaired, .notThrough,
         .stranger(status: 0), .stranger(status: 404), .removed, .locked, .keyGone, .unreadable("not JSON"), .notConfirmed("cancelled"),
         .startedBefore(session: "s1"),
         // This phone refused it itself, and nothing went out.
@@ -128,7 +128,7 @@ import Testing
     private func sentence(_ failure: MachineFailure) -> String {
         switch failure {
         case .noMonadd: "Studio is on, but monadd does not answer there. Run \"monad daemon start\" on the computer."
-        case .lineBroke, .lineClosed, .lineTooSlow: "The answer of Studio did not come through. The connection broke, or it is too slow."
+        case .lineBroke, .lineClosed, .lineTooSlow, .moved: "The answer of Studio did not come through. The connection broke, or it is too slow."
         case .busy: "Studio did not answer in time. It can be busy, or the connection is too slow."
         case .unreachable: "Studio cannot be reached. Is it awake, and is Tailscale on here and there?"
         case .unpaired: "This phone is not paired with Studio any more."
@@ -181,6 +181,32 @@ import Testing
         }
         // The ring of a session has the same words for all of these.
         #expect(Words.nothingComes == "Nothing comes from this computer")
+    }
+
+    /// Where the computer named an address at home, Tailscale is only one of the things that can be wrong. Nothing else that is said speaks of the ways.
+    @Test func whatToLookAtDependsOnTheWays() {
+        func way(home: Bool = true, refused: Bool = false, silent: Bool = false) -> WayNow {
+            var way = WayNow()
+            (way.hasHome, way.isRefused, way.isSilent) = (home, refused, silent)
+            return way
+        }
+        let texts = [
+            (way(home: false), "Is it awake, and is Tailscale on here and there?"),
+            (way(), "Is it awake? If it is, switch Tailscale on here and there."),
+            (way(silent: true), "It did not answer in this network. Is it awake, and does its firewall let monadd take connections? Or switch Tailscale on here and there."),
+            (way(refused: true), "This phone does not let monad use the local network. Allow that in Settings, or switch Tailscale on here and there."),
+        ]
+        for (way, text) in texts {
+            for failure in Self.all {
+                let (trouble, before) = (MachineTrouble(failure, Self.name, way: way), MachineTrouble(failure, Self.name))
+                #expect([trouble.title, trouble.line, trouble.symbol] == [before.title, before.line, before.symbol], "\(failure)")
+                #expect(trouble.text == (failure.isOutOfReach ? text : before.text), "\(failure)")
+                let words = Words.of(failure, Self.name, way: way)
+                #expect(words == (failure.isOutOfReach ? "Studio cannot be reached. \(text)" : Words.of(failure, Self.name)), "\(failure)")
+                // Beside "Try again", where the sentence speaks of it.
+                #expect(trouble.canOpenSettings == (failure.isOutOfReach && way.isRefused) && trouble.canTryAgain == before.canTryAgain, "\(failure)")
+            }
+        }
     }
 
     /// When the only phone is taken off a computer, its door closes, and nobody there can say so any more. A phone that hears nothing of it
