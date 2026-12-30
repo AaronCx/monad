@@ -76,16 +76,16 @@ export function replaceOwnFile(
 
 /**
  * Makes a file of monad's state, 0600, and never touches one that is there: false then, also when another process made
- * it at the same moment. The whole text is on the disk before the file gets its name, so a reader finds all of it or no
+ * it at the same moment. All that it holds is on the disk before the file gets its name, so a reader finds all of it or no
  * file, and a power cut leaves no half of it. The directory must exist.
  */
-export function createOwnFile(path: string, text: string): boolean {
+export function createOwnFile(path: string, content: string | Uint8Array): boolean {
   // Not named after the process, as two containers with one state directory can both be process 7.
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     const fd = openSync(temporary, "wx", 0o600);
     try {
-      writeFileSync(fd, text);
+      writeFileSync(fd, content);
       fsyncSync(fd);
     } finally {
       closeSync(fd);

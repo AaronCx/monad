@@ -5,6 +5,7 @@ export * from "./app-questions.ts";
 export * from "./app-sessions.ts";
 export * from "./app-usage.ts";
 export * from "./app-writing.ts";
+export * from "./attachments.ts";
 export * from "./backend.ts";
 export * from "./control.ts";
 export * from "./display-name.ts";

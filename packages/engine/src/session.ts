@@ -12,6 +12,8 @@ import {
 } from "@agentclientprotocol/sdk";
 import type {
   ActiveBackend,
+  Attachment,
+  AttachmentRef,
   BackendId,
   ErrorPayload,
   EventKind,
@@ -44,6 +46,7 @@ import {
   ULTRACODE,
   ULTRACODE_EFFORT,
 } from "@aaroncx/protocol";
+import { Attachments, attachmentLink } from "./attachments.ts";
 import { checksBinding } from "./checks-binding.ts";
 import {
   type ContainmentHost,
@@ -93,7 +96,7 @@ import {
 import { shortensUnsaid, turnOf } from "./usage.ts";
 import { commandRefusal, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
-import { type QueueEntry, textSha256 } from "./writing-tables.ts";
+import { messageSha256, type QueueEntry } from "./writing-tables.ts";
 
 /**
  * JSON-RPC error code returned when a prompt is already in flight.
@@ -120,6 +123,7 @@ export class SessionWriteError extends Error {
       | "session_closed"
       | "queue_full"
       | "prompt_id_reused"
+      | "attachment_missing"
       | "not_queued"
       | "command_refused"
       | "agreement_needed"
@@ -259,6 +263,8 @@ export interface BackendOffer {
 export interface SubmittedPrompt {
   promptId: string;
   text: string;
+  /** Its pictures (attachments.ts). Absent without any. */
+  attachments?: Attachment[];
   deviceId?: string;
   /**
    * Whether the device signed it. Where messages are signed (SessionManager.signsMessages), only a signed one is a
@@ -835,6 +841,8 @@ export interface AttachResult {
  * goes through here so subscribers always see exactly what the store saw.
  */
 export class SessionManager {
+  /** The pictures that phones sent, for the messages that name them. */
+  readonly attachments: Attachments;
   private readonly store: SessionStore;
   private readonly policy: PermissionPolicy;
   private readonly createBackend: BackendFactory;
@@ -904,6 +912,7 @@ export class SessionManager {
     this.store = options.store;
     this.createBackend = options.createBackend;
     this.env = options.env ?? process.env;
+    this.attachments = new Attachments(join(monadStateDir(this.env), "attachments"));
     this.containment = options.containment;
     this.shutdownStartWaitMs = options.shutdownStartWaitMs ?? SHUTDOWN_START_WAIT_MS;
     this.idleEndMs = options.idleEndMs ?? IDLE_END_MS;
@@ -1623,8 +1632,8 @@ export class SessionManager {
    * A phone's message (decision record 0014): starts a turn when none runs, or waits in the session's queue, at
    * most QUEUE_MAX. Answers at once; the turn's result is in the log. Safe to repeat: a message id that the
    * session has had (sent, waiting or taken back) changes nothing and gives what became of it, also after a
-   * restart, and the same id with another text is refused. A message is a person sending something, so a queue
-   * that waits for one goes on: behind it, starting with its oldest message.
+   * restart, and the same id with another text or other pictures is refused. A message is a person sending something, so a queue
+   * that waits for one goes on: behind it, starting with its oldest message. A new one whose pictures are not all there is refused.
    *
    * Where nothing asks (decision record 0018), only a message that was signed for that is taken, from a phone that may
    * choose it. Words that come with a denial are taken there too, but wait until the session asks (keepsBack), and decide
@@ -1632,14 +1641,14 @@ export class SessionManager {
    *
    * The message that a session was started with waits for a person too when somebody stopped the session since.
    */
-  submit(id: SessionId, submitted: SubmittedPrompt): SubmitResult {
-    const prompt = { ...submitted, permissions: signedFor(submitted) };
+  submit(id: SessionId, { attachments: named, ...submitted }: Omit<SubmittedPrompt, "attachments"> & { attachments?: AttachmentRef[] }): SubmitResult {
+    const prompt: SubmittedPrompt = { ...submitted, permissions: signedFor(submitted) };
     this.mustGet(id);
     const writing = this.store.writing;
     const known = writing.promptRow(id, prompt.promptId);
     if (known) {
-      if (known.textSha256 !== textSha256(prompt.text)) {
-        throw new SessionWriteError("prompt_id_reused", "this message id was used for another text");
+      if (known.textSha256 !== messageSha256(prompt.text, named)) {
+        throw new SessionWriteError("prompt_id_reused", "this message id was used for another text or other pictures");
       }
       return { state: known.state === "sent" ? "started" : known.state };
     }
@@ -1658,6 +1667,12 @@ export class SessionManager {
       const why = this.whyItAsks(record, now, prompt.deviceId);
       if (why !== undefined) {
         throw new PermissionsRefusedError(why, now);
+      }
+    }
+    if (named) {
+      prompt.attachments = this.attachments.take(named);
+      if (prompt.attachments === undefined) {
+        throw new SessionWriteError("attachment_missing", "a picture of the message is not on the computer any more");
       }
     }
     this.endAbandoned(id);
@@ -2302,7 +2317,7 @@ export class SessionManager {
         this.mustBeAgreed(id, runsOn.backend, mark);
         moved = false;
         try {
-          response = await backend.prompt(forVendor(params), beforeSend);
+          response = await backend.prompt(this.forVendor(params), beforeSend);
         } catch (error) {
           if (moved) {
             runsOn = runOptions(this.mustGet(id));
@@ -2377,6 +2392,11 @@ export class SessionManager {
       clearInterval(looks);
       this.finishTurn(id, session, ended);
     }
+  }
+
+  /** What the backend gets of a prompt: the pictures themselves in place of their names, and none of monad's own _meta keys. */
+  private forVendor(params: PromptRequest): PromptRequest {
+    return withoutOwnMeta({ ...params, prompt: this.attachments.forAgent(params.prompt) });
   }
 
   /**
@@ -3804,11 +3824,15 @@ function runOptions({ backend, model, effort }: SessionRecord): RunOptions {
   return { backend, model, effort };
 }
 
-/** The prompt of a phone's message: one text block, and its id and device in _meta (decision record 0014). */
+/**
+ * The prompt of a phone's message: its pictures and one text block, and its id and device in _meta (decision record 0014). The words
+ * come last: Claude Code takes a message for a command only by its last block (0024).
+ */
 function phonePrompt(id: SessionId, prompt: SubmittedPrompt): PromptRequest {
+  const { attachments = [], text } = prompt;
   return {
     sessionId: id,
-    prompt: [{ type: "text", text: prompt.text }],
+    prompt: [...attachments.map(attachmentLink), ...(text === "" && attachments.length > 0 ? [] : [{ type: "text" as const, text }])],
     _meta: {
       [PROMPT_ID_META_KEY]: prompt.promptId,
       ...(prompt.deviceId === undefined ? {} : { [PROMPT_DEVICE_META_KEY]: prompt.deviceId }),
@@ -3816,8 +3840,8 @@ function phonePrompt(id: SessionId, prompt: SubmittedPrompt): PromptRequest {
   };
 }
 
-/** What the backend gets of a prompt: monad's own _meta keys stay in monad's log. */
-function forVendor(params: PromptRequest): PromptRequest {
+/** Without monad's own _meta keys, which stay in monad's log. */
+function withoutOwnMeta(params: PromptRequest): PromptRequest {
   const meta = params._meta;
   if (meta === null || meta === undefined || !(PROMPT_ID_META_KEY in meta || PROMPT_DEVICE_META_KEY in meta)) {
     return params;
