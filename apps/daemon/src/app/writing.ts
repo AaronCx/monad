@@ -142,6 +142,9 @@ function choices(offer: unknown): ModelChoice[] | undefined {
   );
 }
 
+/** What a phone's message says, for the engine. */
+const said = ({ id, text, attachments }: NewPrompt) => ({ promptId: id, text, ...(attachments === undefined ? {} : { attachments }) });
+
 /** What a phone can choose, by the reason why not of the two in which not a person says yes, and what is different with this backend where it can. */
 function offers(backend: string, whyNot: (to: Unasked) => PermissionsRefusal | undefined): PermissionsOffer[] {
   return PermissionsSchema.options.map((id) => {
@@ -356,7 +359,7 @@ export class AppWriting {
         }
       }
       try {
-        this.options.manager.submit(row.sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true, first: true, permissions });
+        this.options.manager.submit(row.sessionId, { ...said(body.prompt), deviceId: device.id, signed: true, first: true, permissions });
       } catch (error) {
         const refusal = this.refusalOf(error, device, permissions, row.sessionId);
         if (refusal.code === "permissions_refused" || refusal.code === "permissions_changed") {
@@ -493,7 +496,7 @@ export class AppWriting {
       return await this.failStart(device, body, sessionId, record?.status === "closed" ? "session_closed" : "folder_changed");
     }
     try {
-      manager.submit(sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true, first: true, permissions });
+      manager.submit(sessionId, { ...said(body.prompt), deviceId: device.id, signed: true, first: true, permissions });
     } catch (error) {
       return await this.failStart(device, body, sessionId, this.refusalOf(error, device, permissions, sessionId));
     }
@@ -521,8 +524,14 @@ export class AppWriting {
     return folder ? projects.pick(folder) : typeof projectId === "string" ? projects.usableById(projectId) : undefined;
   }
 
-  /** What the person saw as they signed a start and what is not so now, as the code that says it; undefined where all of it holds. */
-  private changedSince({ backend, shown }: NewSession, place: ProjectRow | PickedFolder | undefined): AppErrorCode | undefined {
+  /**
+   * What the person saw as they signed a start and what is not so now, as the code that says it; undefined where all of it holds. The
+   * pictures of the first message are a part of it: they are looked for before anything is made, because a refusal later on is kept.
+   */
+  private changedSince({ backend, shown, prompt }: NewSession, place: ProjectRow | PickedFolder | undefined): AppErrorCode | undefined {
+    if (prompt.attachments && !this.options.manager.attachments.take(prompt.attachments)) {
+      return "attachment_missing";
+    }
     if (shown?.folder) {
       // monadd registers no folder but a repository.
       const now = place && ("kind" in place ? { registered: false, repository: place.kind === "repository" } : { registered: true, repository: true });
@@ -644,7 +653,7 @@ export class AppWriting {
     }
     let state: PromptReceipt["state"];
     try {
-      state = manager.submit(id, { promptId: prompt.id, text: prompt.text, deviceId: device.id, signed, permissions }).state;
+      state = manager.submit(id, { ...said(prompt), deviceId: device.id, signed, permissions }).state;
     } catch (error) {
       return this.refusalOf(error, device, permissions, id);
     }
@@ -679,6 +688,7 @@ export class AppWriting {
     const message = (entry: QueueEntry): QueuedPrompt => ({
       id: entry.promptId,
       text: entry.text,
+      ...(entry.attachments === undefined ? {} : { attachments: entry.attachments }),
       queuedAt: entry.queuedAt,
       deviceId: entry.deviceId ?? null,
       ...(entry.withDenial ? { withDenial: true as const } : {}),
@@ -737,7 +747,7 @@ export class AppWriting {
     const seesPictures = models.find(({ id }) => id === model)?.seesPictures ?? entry?.seesPictures;
     return {
       backend: record.backend,
-      models: this.modelsOf(record, own),
+      models,
       ...(model === undefined ? {} : { model }),
       ...(record.effort === undefined ? {} : { effort: record.effort }),
       ...(own.length === 0 ? {} : { own: own.map((entry) => this.forPhone(entry)) }),

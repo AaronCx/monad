@@ -6,8 +6,9 @@ import * as os from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appKeysPath, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
-import { HOME_DOOR_PORT, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionSummarySchema, type WaysResponse } from "@aaroncx/protocol";
+import { ATTACHMENT_MAX_BYTES, HOME_DOOR_PORT, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionSummarySchema, sha256Hex, type WaysResponse } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { jpeg } from "../../../packages/engine/test/fixtures/jpeg.ts";
 import { localName } from "../src/app/computer-name.ts";
 import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
 import { LAST_READ_MS } from "../src/app/http.ts";
@@ -248,6 +249,31 @@ describe("what the way home takes of a request", () => {
     }
     for (const [method, target] of [["POST", "/v1/app/pairing"], ["GET", "/v1/app/devices"], ["PUT", "/v1/app/ways"], ["GET", "/v1/status"], ["POST", "/v1/shutdown"], ["POST", "/acp"]] as const) {
       expect({ target, ...said(await home.send(method, target, method === "GET" ? {} : { body: {} })) }).toEqual({ target, ...refused(404, "not_found") });
+    }
+  });
+
+  test("five pictures of the largest size, one after the other, and all at once, arrive on every way and come back as they were", async () => {
+    const { away, home } = await paired();
+    const pictures = [1, 2, 3, 4, 5].map((at) => jpeg(`picture ${at}`, ATTACHMENT_MAX_BYTES));
+    const send = async (phone: TestPhone, picture: Buffer) => await phone.send("POST", "/app/v1/attachments", { body: picture });
+    const stored = pictures.map((picture) => ({ status: 200, json: { sha256: sha256Hex(picture), kind: "image/jpeg", size: ATTACHMENT_MAX_BYTES }, signed: true }));
+    for (const phone of [away, home]) {
+      const oneByOne: PhoneResponse[] = [];
+      for (const picture of pictures) {
+        oneByOne.push(await send(phone, picture));
+      }
+      expect(oneByOne).toMatchObject(stored);
+      expect(await Promise.all(pictures.map((picture) => send(phone, picture)))).toMatchObject(stored);
+      for (const picture of pictures) {
+        const { status, bytes } = await phone.send("POST", "/app/v1/attachments/read", { body: { sha256: sha256Hex(picture) } });
+        expect([status, bytes.equals(picture)]).toEqual([200, true]);
+      }
+    }
+    // One more byte is too many, and is not read.
+    const larger = { body: jpeg("too large", ATTACHMENT_MAX_BYTES + 1), unsigned: true };
+    for (const phone of [away, home]) {
+      expect(said(await phone.send("POST", "/app/v1/attachments", larger))).toEqual(refused(413, "body_too_large", false));
+      expect((await phone.machine()).status).toBe(200);
     }
   });
 

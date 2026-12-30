@@ -67,6 +67,9 @@ export const APP_CAPABILITIES = [
   "usage-v1",
   // In the machine's answer: the ways to this computer besides the address of the pairing (`ways`, decision record 0023).
   "ways-v1",
+  // Pictures in a message (decision record 0024): sent alone and read again, `attachments` in a message and in one that waits,
+  // and which backends, models and sessions see them (`seesPictures`).
+  "photos-v1",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */

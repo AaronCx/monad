@@ -102,6 +102,16 @@ export class Reply {
     }
   }
 
+  /** Bytes as they are, those of a picture. Only a request whose proof fits gets them. */
+  bytes(status: number, body: Uint8Array): void {
+    if (!this.proven) {
+      throw new Error("a Reply gives bytes only for a request whose proof fits");
+    }
+    if (!this.decided) {
+      sendMade(this.req, this.res, this.made(this.proven, status, body), this.proven.stalledMs);
+    }
+  }
+
   empty(status: number): void {
     if (!this.decided) {
       sendMade(this.req, this.res, this.proven ? this.made(this.proven, status, "") : { status, headers: {}, body: new Uint8Array() });
@@ -222,9 +232,9 @@ export class Reply {
   }
 
   /** Sealed and signed, with a number of its own: a request that came twice gets two answers that share no key. */
-  private made({ fields, exchange, door, signPrivateKey }: Proven, status: number, text: string): MadeAnswer {
+  private made({ fields, exchange, door, signPrivateKey }: Proven, status: number, content: string | Uint8Array): MadeAnswer {
     const answer = { deviceId: fields.deviceId, door: door.id, number: fields.number, answerNumber: newNumber(), status };
-    const plain = Buffer.from(text, "utf8");
+    const plain = typeof content === "string" ? Buffer.from(content, "utf8") : content;
     const body = plain.length === 0 ? plain : sealAnswer(exchange, answer, plain);
     return {
       status,

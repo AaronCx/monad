@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
-import { type BackendHooks, type SessionBackend, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import { Attachments, type BackendHooks, type SessionBackend, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import {
   DeviceIdSchema,
+  MachineResponseSchema,
   type OpenPairingResponse,
   ProjectListSchema,
   PromptReceiptSchema,
@@ -15,11 +16,13 @@ import {
   QueueNewsSchema,
   QueueSchema,
   QueueWithSignaturesSchema,
+  SessionOptionsSchema,
   SessionSummarySchema,
   sha256Hex,
   ULTRACODE,
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { jpeg } from "../../../packages/engine/test/fixtures/jpeg.ts";
 import { AppDoor } from "../src/app/door.ts";
 import { harnessList } from "../src/harnesses.ts";
 import { type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/proof-phone.ts";
@@ -182,7 +185,7 @@ async function signed(phone: TestPhone, method: string, target: string, body: un
   return await phone.send(method, target, { body, nonce: await phone.challenge(), ...options });
 }
 
-const newSession = (prompt: { id: string; text: string }, extra: Record<string, unknown> = {}) => ({
+const newSession = (prompt: { id: string; text: string; attachments?: unknown[] }, extra: Record<string, unknown> = {}) => ({
   backend: "claude-acp",
   mode: "interactive",
   ownCopy: false,
@@ -927,6 +930,130 @@ describe("a waiting message, judged again as it starts", () => {
   });
 });
 
+describe("a message with pictures", () => {
+  const [one, two] = [jpeg("one"), jpeg("two", 2_000)];
+  const named = (bytes: Buffer, name = "Photo 1.jpg") => ({ sha256: sha256Hex(bytes), name });
+  const upload = (phone: TestPhone, body: unknown) => phone.send("POST", "/app/v1/attachments", { body });
+  const image = (bytes: Buffer) => ({ type: "image", mimeType: "image/jpeg", data: bytes.toString("base64") });
+  const said = ({ status, json }: PhoneResponse) => (json?.error ? [status, json.error.code, json.error.message] : [status, json]);
+  const MISSING = [409, "attachment_missing", "A picture of this message is not on the computer any more. Send it again."];
+
+  test("each comes alone, whole and as a JPEG, twice is once, and it can be read again until it is gone", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const stored = { sha256: sha256Hex(one), kind: "image/jpeg", size: 1_000 };
+    expect(said(await upload(phone, one))).toEqual([200, stored]);
+    expect(said(await upload(phone, one))).toEqual([200, stored]);
+    const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), one]);
+    for (const [kind, body] of Object.entries({ png, "cut off": one.subarray(0, 900), "without its start": one.subarray(1), nothing: undefined, text: "\u00ff", json: {} })) {
+      expect([kind, ...said(await upload(phone, body))]).toEqual([kind, 415, "attachment_refused", "monad takes only whole JPEG pictures."]);
+    }
+    expect(readdirSync(join(s.home, "attachments"))).toEqual([sha256Hex(one)]);
+
+    const read = (body: unknown) => phone.send("POST", "/app/v1/attachments/read", { body });
+    const { status, bytes, signed } = await read({ sha256: sha256Hex(one) });
+    expect([status, signed, bytes.equals(one)]).toEqual([200, true, true]);
+    expect(said(await read({ sha256: sha256Hex(two) }))).toEqual([404, "not_found", "There is nothing here."]);
+    expect((await read({ sha256: "../token" })).status).toBe(400);
+    rmSync(join(s.home, "attachments", sha256Hex(one)));
+    expect((await read({ sha256: sha256Hex(one) })).status).toBe(404);
+  });
+
+  test("starts a session, in its own copy too and without words, and the agent gets them before the words", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    await upload(phone, one);
+    await upload(phone, two);
+    const alone = SessionSummarySchema.parse((await start(phone, newSession({ id: "alone", text: "", attachments: [named(one)] }, { projectId: project.id, ownCopy: true }))).json);
+    expect(alone).toMatchObject({ title: null, lastLine: "Photo 1.jpg", state: "running" });
+    expect(git(s.store.get(alone.id)?.cwd as string, "rev-parse", "--abbrev-ref", "HEAD")).toMatch(/^monad\/session-[0-9a-f]{6}$/);
+    const both = await start(phone, newSession({ id: "both", text: "What is this?", attachments: [named(two, " Photo\t2.jpg"), named(one)] }));
+    expect(both.json).toMatchObject({ title: "What is this?", lastLine: "What is this?" });
+    await waitFor(() => s.backends.get(alone.id)?.turns.length === 1 && s.backends.get(both.json.id)?.turns.length === 1, "both turns");
+    expect<unknown>(s.backends.get(alone.id)?.turns[0]?.params.prompt).toEqual([image(one)]);
+    expect<unknown>(s.backends.get(both.json.id)?.turns[0]?.params.prompt).toEqual([image(two), image(one), { type: "text", text: "What is this?" }]);
+    // The log that a phone reads has their names, and nothing of them.
+    const events = (await phone.send("GET", `/app/v1/sessions/${both.json.id}/events?before=end&limit=100`)).json.events;
+    const link = (bytes: Buffer, name: string) => ({ type: "resource_link", uri: `monad-attachment:${sha256Hex(bytes)}`, name, mimeType: "image/jpeg", size: bytes.length });
+    expect(events.find(({ kind }: { kind: string }) => kind === "prompt").payload.prompt).toEqual([link(two, "Photo 2.jpg"), link(one, "Photo 1.jpg"), { type: "text", text: "What is this?" }]);
+    expect(readFileSync(join(s.home, "monad.db")).includes(one.subarray(100, 200).toString("base64").slice(0, 100))).toBe(false);
+  });
+
+  test("a start whose picture is not there makes nothing, and the same start is taken once it is", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    await upload(phone, one);
+    const body = newSession({ id: "start", text: "Look", attachments: [named(one), named(two)] }, { projectId: project.id, ownCopy: true });
+    const nothing = () => [s.manager.list().length, git(project.path, "worktree", "list").split("\n").length];
+    expect([said(await start(phone, body)), nothing()]).toEqual([MISSING, [0, 1]]);
+    // One that goes while git makes the copy, which then goes too.
+    await upload(phone, two);
+    const { take } = Attachments.prototype;
+    let looks = 0;
+    const gone = spyOn(Attachments.prototype, "take").mockImplementation(function (this: Attachments, all) {
+      looks += 1;
+      return looks === 1 ? take.call(this, all) : undefined;
+    });
+    expect([said(await start(phone, body)), nothing(), looks]).toEqual([MISSING, [0, 1], 2]);
+    gone.mockRestore();
+    expect((await start(phone, body)).status).toBe(200);
+    expect(nothing()).toEqual([1, 2]);
+  });
+
+  test("a start whose message a crash kept from its session needs its pictures again, and only then", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    const body = newSession({ id: "crashed", text: "first", attachments: [named(one)] }, { projectId: project.id });
+    const record = s.manager.createRecord({ cwd: project.path });
+    s.store.writing.recordStart({ deviceId: phone.deviceId as string, promptId: "crashed", bodySha256: sha256Hex(JSON.stringify(body)), sessionId: record.id });
+    expect(said(await start(phone, body))).toEqual(MISSING);
+    await upload(phone, one);
+    expect((await start(phone, body)).json).toMatchObject({ id: record.id, state: "running" });
+    rmSync(join(s.home, "attachments"), { recursive: true });
+    expect((await start(phone, body)).json).toMatchObject({ id: record.id });
+    expect(s.store.replayKinds(record.id, ["prompt"])).toHaveLength(1);
+  });
+
+  test("a message waits with them, says so, and is refused where one is gone or its id had others", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    await upload(phone, one);
+    const { id } = (await start(phone, newSession({ id: "first", text: "one" }))).json;
+    const send = async (body: object) => said(await phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body }));
+    const message = { id: "m1", text: "", attachments: [named(one)] };
+    expect(await send(message)).toEqual([200, { id: "m1", state: "queued" }]);
+    expect(await send(message)).toEqual([200, { id: "m1", state: "queued" }]);
+    expect(await send({ ...message, attachments: [named(two)] })).toEqual([409, "prompt_id_reused", "This message id was already used for something else."]);
+    expect(await send({ id: "m2", text: "x", attachments: [named(two)] })).toEqual(MISSING);
+    for (const wrong of [{ id: "m3", text: "" }, { id: "m3", text: "x", attachments: [] }, { id: "m3", text: "x", attachments: [named(one, "a\u202eb")] }, { id: "m3", text: "x", attachments: [named(one), named(one)] }]) {
+      expect((await send(wrong))[0]).toBe(400);
+    }
+    const attachments = [{ ...named(one), kind: "image/jpeg", size: 1_000 }];
+    const queue = `/app/v1/sessions/${id}/queue`;
+    expect(QueueSchema.parse((await phone.send("GET", queue)).json).prompts).toMatchObject([{ id: "m1", text: "", attachments }]);
+    expect(QueueWithSignaturesSchema.parse((await phone.send("GET", `${queue}?signatures=true`)).json).prompts).toMatchObject([{ id: "m1", attachments, signatureRecorded: false }]);
+    expect(await send({ id: "m4", text: "words" })).toEqual([200, { id: "m4", state: "queued" }]);
+    expect((await phone.send("GET", queue)).json.prompts[1]).not.toHaveProperty("attachments");
+    expect((await phone.send("DELETE", `${queue}/m1`)).json.prompts).toMatchObject([{ id: "m4" }]);
+  });
+
+  test("a phone knows of a backend and a session whether they see pictures, as far as monad does", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const { backends = [] } = MachineResponseSchema.parse((await phone.machine()).json);
+    expect(backends.map(({ id, seesPictures }) => [id, seesPictures])).toEqual([["claude-acp", true], ["native:openai-compatible/qwen", undefined], ["native:openai", undefined]]);
+    const optionsOf = async (backend: string) => {
+      const { id } = (await start(phone, newSession({ id: crypto.randomUUID(), text: "hi" }, { backend }))).json;
+      return SessionOptionsSchema.parse((await phone.send("GET", `/app/v1/sessions/${id}/options`)).json);
+    };
+    expect((await optionsOf("claude-acp")).seesPictures).toBe(true);
+    expect(await optionsOf("native:openai-compatible/qwen")).not.toHaveProperty("seesPictures");
+  });
+});
+
 describe("authentication of every new route", () => {
   test("each wrong kind is refused, says nothing, and changes nothing", async () => {
     const s = setup();
@@ -937,10 +1064,13 @@ describe("authentication of every new route", () => {
     await waitFor(() => s.backends.get(id)?.turns.length === 1, "the turn");
     s.manager.submit(id, { promptId: "waits", text: "w", deviceId: phone.deviceId });
     s.store.writing.setCatalog("claude-acp", { models: [{ id: "opus", name: "Opus" }] });
+    s.manager.attachments.keep(jpeg("kept"));
     const routes: Array<[string, string, unknown]> = [
       ["GET", "/app/v1/projects", undefined],
       ["POST", "/app/v1/folders", { areaId: crypto.randomUUID(), path: [] }],
       ["POST", "/app/v1/sessions", newSession({ id: "second", text: "two" }, { projectId: project.id })],
+      ["POST", "/app/v1/attachments", jpeg()],
+      ["POST", "/app/v1/attachments/read", { sha256: sha256Hex(jpeg("kept")) }],
       ["POST", `/app/v1/sessions/${id}/prompt`, { id: "m", text: "x" }],
       ["GET", `/app/v1/sessions/${id}/queue`, undefined],
       ["GET", `/app/v1/sessions/${id}/queue?signatures=true`, undefined],
@@ -1001,6 +1131,7 @@ describe("authentication of every new route", () => {
     }
     // The revocation itself took the device's waiting message back, so that it never runs; the refused requests
     // changed nothing.
+    expect(readdirSync(join(s.home, "attachments"))).toEqual([sha256Hex(jpeg("kept"))]);
     expect(s.manager.queue(id)).toEqual({ held: false, prompts: [] });
     expect(s.store.writing.promptRow(id, "waits")?.state).toBe("withdrawn");
     expect(s.store.get(id)?.status).toBe("running");
