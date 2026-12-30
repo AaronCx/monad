@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { computerName } from "../src/app/computer-name.ts";
+import { computerName, localName } from "../src/app/computer-name.ts";
 
 const mac = (settings: string | undefined, host = "Robins-Mac.local") => computerName({ host, platform: "darwin", settings: () => settings });
 
@@ -28,4 +28,19 @@ test("only a Mac is asked", () => {
 test("this computer has one", () => {
   const name = computerName();
   expect([name.length > 0, name.endsWith(".local"), name.includes("\n")]).toEqual([true, false, false]);
+});
+
+test("in a network without a server for names it is one word and .local", () => {
+  const inNetwork = (settings: string | undefined, host = "Studio.fritz.box") => localName({ host, platform: "darwin", settings: () => settings });
+  expect(inNetwork("Robins-Mac-2\n")).toBe("robins-mac-2.local");
+  expect(inNetwork(undefined)).toBe("studio.local");
+  expect(inNetwork("")).toBe("studio.local");
+  const settings = () => {
+    throw new Error("nobody asks this one");
+  };
+  expect(localName({ host: "ROBIN-PC", platform: "win32", settings })).toBe("robin-pc.local");
+  expect(localName({ host: "box.example.com", platform: "linux", settings })).toBe("box.local");
+  for (const host of ["", ".local", "with space", "snow_man", "\u2603", "x".repeat(64)]) {
+    expect({ host, name: localName({ host, platform: "linux", settings }) }).toEqual({ host, name: undefined });
+  }
 });

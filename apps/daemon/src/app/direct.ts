@@ -1,5 +1,6 @@
 import type { KeyObject } from "node:crypto";
 import { BlockList, connect, isIPv4, type Socket } from "node:net";
+import { networkInterfaces } from "node:os";
 import { createServer, type TLSSocket } from "node:tls";
 import { DEVICE_HEADER } from "@aaroncx/protocol";
 import { ownCertificate } from "./certificate.ts";
@@ -20,6 +21,13 @@ for (const [network, bits] of [["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.
 
 export function isHomeAddress(address: string | undefined): address is string {
   return address !== undefined && isIPv4(address) && HOME.check(address);
+}
+
+/** Where a phone in the same network finds this computer: at its addresses there, and at `name`, for which it has to ask everybody. None without such an address. */
+export function homeHosts(name: string | undefined, interfaces = networkInterfaces()): string[] {
+  const addresses = Object.values(interfaces).flatMap((list) => list ?? []);
+  const here = addresses.filter(({ internal, address }) => !internal && isHomeAddress(address)).map(({ address }) => address);
+  return name === undefined || here.length === 0 ? here : [...here, name];
 }
 
 /** So many may wait here of whom nobody knows yet who they are. */

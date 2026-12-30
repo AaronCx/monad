@@ -62,6 +62,17 @@ An `app.json` that cannot be read now changes nothing here and is read again as 
 
 An older monadd does not know `home` and refuses the whole file, so that phones reach nothing. Switch it off before you go back to one.
 
+### What the phone and the computer hear of it
+
+`GET /app/v1/machine` tells a paired phone, on every way, which ways are open now (capability `ways-v1`):
+`"ways":[{"kind":"home","hosts":["192.168.50.20","studio.local"],"port":7333}]`. `hosts` are the computer's addresses in private networks and, as the last, its name in `.local`: a phone that asks
+for that name asks everybody around it, so it takes the addresses first. The list is whole, and empty where the door is shut or the computer has no such address, so a phone forgets what is no longer in it. A phone leaves out a `kind` that it does not know.
+The answer is signed, so nobody else can send a phone elsewhere. `packages/protocol/src/ways-examples.json` has examples for the app's tests, with a certificate.
+
+At the computer `PUT /v1/app/ways` on the master listener takes `{"home":true}` or `{"home":false}`. monadd writes `app.json` and opens or closes at once, and its answer says how it stands: `ways` as
+above, or in `closed` why the door is not open: `nobody_paired`, or `cannot_open` with the reason. A computer without an address for phones is refused (`no_address`): a request that names none cannot be checked.
+No phone can switch this. A program of the person's can, because it can read the daemon token: that opens a port, and lets nobody in.
+
 ### One key for two things
 
 The key that signs answers now makes a certificate and signs in TLS as well. No signature can serve as another: every text that monad signs is of
@@ -104,7 +115,7 @@ On Bun 1.3.14, macOS:
 - `apps/daemon/test/direct-door.test.ts`: the listener by itself, with a server behind it that counts. The certificate, the addresses as a table, strangers of seven kinds and none of them behind the door, TLS 1.2, silence, long heads, a
   flood, a database that cannot answer, 32 MiB both ways, a slow reader, an answer behind which the server closes, many connections with one id, each end, quiet connections, a door that closes, and the times that hold where nobody names others.
 - `apps/daemon/test/app-home.test.ts`: both ways into one app door with the test phone. A request, a yes, the streams and the failures counted once over both; the filters; every route and none of the master's; when the door is open and where it
-  listens; what a port that is taken leaves behind; and what a revocation and switching off cut.
+  listens; what a phone is told when the network changes; what a port that is taken leaves behind; and what a revocation and switching off cut.
 - **Windows was not tried.** A program that Bun starts there takes over what its parent listens on at that moment (1.3.14, seen on 2026-12-23 with another server). So an agent that starts while the
   door is open may keep port 7333 when the door is switched off: who connects then is not refused, but hears nothing, and to open it again may fail with a port in use, until that agent ends. The
   test in `app-home.test.ts` that starts a program while the door is open asks for the opposite on every system. It passes on macOS and Linux.

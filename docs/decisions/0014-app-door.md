@@ -128,7 +128,7 @@ approval key signs the request too ("Signed requests").
 | `POST /app/v1/pair` | the pairing's secret, in the seal | The phone takes the pairing: id, secret, name, its two public keys, the key's kind, the hash of a random number. Answers a random number of monadd's |
 | `POST /app/v1/pair/token` | pairing | `waiting`, `confirmed` with a nonce once the six digits were typed, `paired` with the device's id once the approval key signed. The name is from the time when the answer was a token |
 | `POST /app/v1/challenge` | device | A nonce for the next signed request |
-| `GET /app/v1/machine` | device | Id, name, platform, monad version, capabilities |
+| `GET /app/v1/machine` | device | Id, name, platform, monad version, capabilities, and the other ways to this computer (`ways-v1`, record 0023) |
 | `GET /app/v1/stream` | device | The machine stream: `hello`, then the sessions and their changes (Reading, below) |
 | `DELETE /app/v1/device` | device | The phone removes itself |
 | `GET /app/v1/sessions` | device | The list of sessions, in pages (milestone 3a) |
@@ -166,13 +166,13 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 | `POST /app/v1/mixed/:id/confirm` | device+signature | Send what a preview showed, once |
 | `POST /app/v1/mixed/:id/cancel` | device+signature | Stop one turn, by its prompt's number |
 
-`GET /app/v1/machine` answers `{id, name, platform, version, capabilities, backends}`: the machine id, the name from
+`GET /app/v1/machine` answers `{id, name, platform, version, capabilities, backends, ways}`: the machine id, the name from
 `app.json` (`monad device pair --name`) or else what the computer is called (on a Mac the name from its settings, since 2026-12-25;
 elsewhere the host name without `.local`), `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`,
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
 `mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1`,
-`providers-v1`, `modes-v1`, `details-v1`, `auto-v1` and `usage-v1`) so that an app can ask an older monadd what it has. Since
+`providers-v1`, `modes-v1`, `details-v1`, `auto-v1`, `usage-v1` and `ways-v1`) so that an app can ask an older monadd what it has. Since
 milestone 3b it also lists the backends it starts sessions with (section "Writing"),
 and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016), and with
 `modes-v1` who can say yes in a session with it, for the phone that asks (record 0018). Nothing
@@ -190,6 +190,7 @@ The master listener's new routes, behind its daemon token and its loopback check
 | `DELETE /v1/app/pairing/:id` | Cancels it. A paired one is a device: revoke that instead |
 | `GET /v1/app/devices` | The devices paired now |
 | `DELETE /v1/app/devices/:id` | Revokes one |
+| `GET /v1/app/ways`, `PUT /v1/app/ways` | Whether the door for the home network may be open, and how it stands. `{"home":true}` or `{"home":false}` switches it (record 0023) |
 | `GET /v1/app/permissions` | The phones that may choose that nothing asks in a session, those that may choose that Claude decides, why nothing can choose the second on this computer, the sessions where either is so, and the path of monadd's database (record 0018). That a phone may is no route |
 | `DELETE /v1/app/permissions/skip`, `/auto` | Takes the one or the other from every phone, and the sessions in which it is so ask again |
 | `POST /v1/sessions/:id/permissions` | `{"permissions":"ask"}`: one session asks again. 403 `phone_only` for the two other words |

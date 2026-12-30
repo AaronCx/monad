@@ -479,7 +479,8 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   phone's six digits on the computer, and `paired` once the approval key signed);
 - `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`. The machine's answer
   has the list of harnesses (capability `harness-v1`, decision record 0016), which `apps/daemon/src/harnesses.ts` keeps:
-  a request gets what was last seen at once, and starts a new look in the background when that is old;
+  a request gets what was last seen at once, and starts a new look in the background when that is old. `ways` in it are the other ways to this
+  computer that are open now (`ways-v1`, decision record 0023);
 - what a phone reads (milestone 3a): `GET /app/v1/sessions?cursor=&limit=&archived=` (summaries, newest activity first,
   at most 100 a page), `GET /app/v1/sessions/<id>` (one summary), `PATCH /app/v1/sessions/<id>` (`title`, `pinned`,
   `archived`), `GET /app/v1/sessions/<id>/events?before=<seq|end>&limit=` (a page, the words of a message joined,
@@ -550,7 +551,8 @@ record 0014 has the rules, "Reading".
 
 The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and `DELETE /v1/app/pairing/<id>`,
 `POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`; when they fit, the answer has the four digits that the person
-types on the phone), `GET /v1/app/devices`, `DELETE /v1/app/devices/<id>`, and since milestone 3b `GET` and
+types on the phone), `GET /v1/app/devices`, `DELETE /v1/app/devices/<id>`, `GET` and `PUT /v1/app/ways` (the door for the home network,
+`{"home":true}`), and since milestone 3b `GET` and
 `POST /v1/projects` and `DELETE /v1/projects/<id>` (`apps/daemon/src/project-control.ts`), for the registered folders and
 the areas, which only the computer calls.
 The schemas of both are in `packages/protocol/src/app.ts`, `app-sessions.ts`, `app-writing.ts` and `app-questions.ts`, the

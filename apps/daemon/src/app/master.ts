@@ -6,10 +6,12 @@ import {
   type DeviceSummary,
   type ForbidResponse,
   type ListDevicesResponse,
+  SetWaysRequestSchema,
   type Unasked,
 } from "@aaroncx/protocol";
 import type { AppDoor, ControlAnswer } from "./door.ts";
 import { BodyError, readBody } from "./http.ts";
+import type { Schema } from "./routes.ts";
 import { APP_BODY_LIMIT_BYTES, APP_REQUEST_TIMEOUT_MS } from "./server.ts";
 
 /**
@@ -20,6 +22,8 @@ import { APP_BODY_LIMIT_BYTES, APP_REQUEST_TIMEOUT_MS } from "./server.ts";
  *
  * And what `monad permissions` calls: which phones may choose that a session does not ask, and that none may (decision record 0018).
  * That a phone may is no route, on purpose. Every program of the person can read the daemon token, and pair itself with it.
+ *
+ * And what `monad device expose --home` calls: whether the door for the home network may be open (decision record 0023).
  */
 
 function send(res: ServerResponse, { status, body }: ControlAnswer): void {
@@ -31,7 +35,8 @@ function refuse(res: ServerResponse, status: number, code: string, error: string
   send(res, { status, body: { error, code } });
 }
 
-async function confirm(door: AppDoor, req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
+/** The body as `schema` has it. Undefined when it is not that, and was refused with what was expected. */
+async function readAs<T>(req: IncomingMessage, res: ServerResponse, schema: Schema<T>, expected: string): Promise<T | undefined> {
   let json: unknown;
   try {
     json = JSON.parse((await readBody(req, APP_BODY_LIMIT_BYTES, APP_REQUEST_TIMEOUT_MS)).toString("utf8"));
@@ -41,14 +46,21 @@ async function confirm(door: AppDoor, req: IncomingMessage, res: ServerResponse,
     } else {
       refuse(res, 400, "invalid_request", "the body is not JSON");
     }
-    return;
+    return undefined;
   }
-  const parsed = ConfirmPairingRequestSchema.safeParse(json);
+  const parsed = schema.safeParse(json);
   if (!parsed.success) {
-    refuse(res, 400, "invalid_request", "expected {\"digits\": \"<six digits>\"}");
+    refuse(res, 400, "invalid_request", `expected ${expected}`);
+  }
+  return parsed.data;
+}
+
+async function confirm(door: AppDoor, req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
+  const asked = await readAs(req, res, ConfirmPairingRequestSchema, "{\"digits\": \"<six digits>\"}");
+  if (!asked) {
     return;
   }
-  const outcome = door.pairings.confirm(id, parsed.data.digits);
+  const outcome = door.pairings.confirm(id, asked.digits);
   if (outcome.ok) {
     const body: ConfirmPairingResponse = { ...outcome.status, done: outcome.done };
     send(res, { status: 200, body });
@@ -120,6 +132,17 @@ async function route(door: AppDoor, req: IncomingMessage, res: ServerResponse, p
       return;
     }
     send(res, { status: 200, body: { removed: true, device: summary(revoked) } });
+    return;
+  }
+  if (pathname === "/v1/app/ways" && method === "GET") {
+    send(res, { status: 200, body: door.waysNow() });
+    return;
+  }
+  if (pathname === "/v1/app/ways" && method === "PUT") {
+    const asked = await readAs(req, res, SetWaysRequestSchema, "{\"home\": true} or {\"home\": false}");
+    if (asked) {
+      send(res, await door.setHome(asked.home));
+    }
     return;
   }
   if (pathname === "/v1/app/permissions" && method === "GET") {

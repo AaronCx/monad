@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { appKeysPath, DeviceStore, ensureAppKeys, readAppConfig, writeAppConfig } from "@aaroncx/engine";
 import {
   type DaemonInfo,
+  HOME_DOOR_PORT,
   type OpenPairingResponse,
   parseProofPairingLink,
   type ProofPairingLink,
@@ -125,6 +126,7 @@ describe("monadd's app door", () => {
     const refused = await master("POST", "/v1/app/pairing");
     expect(refused.status).toBe(409);
     expect(refused.json).toEqual({ code: "no_address", error: expect.stringContaining("monad device expose") });
+    expect(await master("PUT", "/v1/app/ways", { body: { home: true } })).toEqual(refused);
     expect(daemonInfo().appPort).toBeUndefined();
     // What `monad device expose` will do: keep the machine id monadd made, add the address.
     const config = readAppConfig(join(home, "app.json"));
@@ -317,6 +319,30 @@ describe("monadd's app door", () => {
     await waitFor(() => stream.text().includes("event: hello"), "the hello event");
     expect(stream.text()).toContain(`"deviceId":"${first.deviceId}"`);
     stream.close();
+  });
+
+  test("the door for the home network opens when the computer says so, on loopback in test mode, and both ways tell of it", async () => {
+    expect(await master("GET", "/v1/app/ways")).toEqual({ status: 200, json: { home: false, ways: [] } });
+    for (const body of [{}, { home: "yes" }, { home: true, port: 7333 }]) {
+      expect(await master("PUT", "/v1/app/ways", { body })).toMatchObject({ status: 400, json: { code: "invalid_request" } });
+    }
+    const opened = await master("PUT", "/v1/app/ways", { body: { home: true } });
+    const ways = [{ kind: "home", hosts: ["127.0.0.1"], port: expect.any(Number) }];
+    expect(opened).toEqual({ status: 200, json: { home: true, ways } });
+    const { port } = opened.json.ways[0];
+    expect(port).not.toBe(HOME_DOOR_PORT);
+    const atHome = first.atHome(port);
+    for (const one of [first, atHome]) {
+      const { json } = await one.machine();
+      expect({ ways: json.ways, told: json.capabilities.includes("ways-v1") }).toEqual({ ways: opened.json.ways, told: true });
+    }
+    // Once more is the same door.
+    expect(await master("PUT", "/v1/app/ways", { body: { home: true } })).toEqual(opened);
+    const stream = await atHome.openStream();
+    expect(await master("PUT", "/v1/app/ways", { body: { home: false } })).toEqual({ status: 200, json: { home: false, ways: [] } });
+    await stream.ended;
+    expect({ accepts: await accepts(port), file: Object.keys(readAppConfig(join(home, "app.json")) ?? {}) }).toEqual({ accepts: false, file: ["machineId", "address"] });
+    expect((await first.machine()).json.ways).toEqual([]);
   });
 
   test("three wrong digit entries burn a pairing", async () => {

@@ -2,11 +2,13 @@ import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { Server as HttpServer } from "node:http";
 import { type AddressInfo, connect, createServer, Server } from "node:net";
+import * as os from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appKeysPath, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import { HOME_DOOR_PORT, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionSummarySchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { localName } from "../src/app/computer-name.ts";
 import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
 import { LAST_READ_MS } from "../src/app/http.ts";
 import { APP_ROUTES } from "../src/app/routes.ts";
@@ -167,6 +169,16 @@ describe("one book for every way", () => {
     expect(s.store.listSessions({ archived: false, limit: 10 })).toHaveLength(1);
   });
 
+  test("it stays while the door for the home network is closed and opened again", async () => {
+    const { door, home } = await paired();
+    const request = home.prepare("POST", "/app/v1/search", { body: { q: "zebra" } });
+    expect((await home.deliver(request)).status).toBe(200);
+    await door.setHome(false);
+    expect(await home.deliver(request).catch((error: Error) => error.message)).toStartWith("no answer");
+    await door.setHome(true);
+    expect(said(await home.atHome(door.homePort as number).deliver(request))).toEqual(refused(409, "request_repeated"));
+  });
+
   test("the streams of a phone are counted together, and failures too", async () => {
     const { door, away, home } = await paired();
     const streams = [await home.openStream(), await away.openStream()];
@@ -283,6 +295,71 @@ describe("what the way home takes of a request", () => {
     }
     expect(door.limiter.retryAfterSeconds()).toBeUndefined();
     expect((await away.machine()).status).toBe(200);
+  });
+});
+
+describe("what the computer hears of it", () => {
+  test("switched on it opens for the phones that are paired, and otherwise says what it waits for", async () => {
+    const s = openDoor(tempHome(false));
+    expect(s.door.waysNow()).toEqual({ home: false, ways: [] });
+    const waits = { home: true, ways: [], closed: { code: "nobody_paired", error: "no phone is paired" } } as const;
+    expect(await s.door.setHome(true)).toEqual({ status: 200, body: waits });
+    const phone = await pairedPhone(s.door);
+    const ways = [{ kind: "home", hosts: ["127.0.0.1"], port: s.door.homePort as number }] as const;
+    expect<unknown>(s.door.waysNow()).toEqual({ home: true, ways });
+    expect((await phone.machine()).json.ways).toEqual(ways);
+    expect((await phone.atHome(ways[0].port).machine()).json.ways).toEqual(ways);
+    s.door.revoke(phone.deviceId as string, "computer");
+    await s.door.refresh();
+    expect<unknown>(s.door.waysNow()).toEqual(waits);
+  });
+
+  test("a phone is told the addresses that the computer has now, and its name in the network as the last", async () => {
+    const at = (address: string) => [{ address, family: "IPv4" as const, internal: false, netmask: "", mac: "", cidr: null }];
+    const table = spyOn(os, "networkInterfaces").mockReturnValue({ en0: at("192.168.50.20") });
+    cleanups.push(() => table.mockRestore());
+    // The computer's own answers, and nothing of a test listens for the network.
+    const listen = Server.prototype.listen as (...args: unknown[]) => Server;
+    const spy = spyOn(Server.prototype, "listen").mockImplementation(function (this: Server, ...args: unknown[]) {
+      return listen.call(this, args[0], "127.0.0.1", args[2]);
+    } as typeof Server.prototype.listen);
+    cleanups.push(() => spy.mockRestore());
+    const { door, home } = await paired({ homeHost: undefined });
+    const name = localName();
+    const told = async () => (await home.machine()).json.ways;
+    const ways = (...hosts: string[]) => [{ kind: "home", hosts: name === undefined ? hosts : [...hosts, name], port: door.homePort }];
+    expect(await told()).toEqual(ways("192.168.50.20"));
+    // Another network, without anybody asking the door to look.
+    table.mockReturnValue({ en0: at("192.168.178.40"), en1: at("10.0.0.7"), utun3: at("100.101.102.103") });
+    expect(await told()).toEqual(ways("192.168.178.40", "10.0.0.7"));
+    table.mockReturnValue({});
+    expect(await told()).toEqual([]);
+  });
+
+  test("a port that is taken is in its answer, and it tries again at once when it is asked again", async () => {
+    const { port, free } = await holder();
+    const s = openDoor(tempHome(false), { homePort: port });
+    const phone = await pairedPhone(s.door);
+    const closed = { code: "cannot_open", error: `port ${port} is in use by another program` };
+    expect(await s.door.setHome(true)).toEqual({ status: 200, body: { home: true, ways: [], closed } });
+    expect((await phone.machine()).json.ways).toEqual([]);
+    await free();
+    expect(await s.door.setHome(true)).toEqual({ status: 200, body: { home: true, ways: [{ kind: "home", hosts: ["127.0.0.1"], port }] } });
+  });
+
+  test("without an address for phones it stays shut, and a file that monadd cannot read is said", async () => {
+    const dir = tempHome(false);
+    const s = openDoor(dir);
+    const { machineId } = s.door.config() ?? {};
+    writeAppConfig({ machineId: machineId as string }, join(dir, "app.json"));
+    expect(await s.door.setHome(true)).toMatchObject({ status: 409, body: { code: "no_address" } });
+    // Closing needs none.
+    expect(await s.door.setHome(false)).toEqual({ status: 200, body: { home: false, ways: [] } });
+    // One that is only signed any more leads no new phone here.
+    writeAppConfig({ machineId: machineId as string, address: `https://${HOST}`, home: true, withdrawn: true }, join(dir, "app.json"));
+    expect(await s.door.openPairing()).toMatchObject({ status: 409, body: { code: "no_address" } });
+    writeFileSync(join(dir, "app.json"), "{", { mode: 0o600 });
+    expect(await s.door.setHome(false)).toMatchObject({ status: 500, body: { code: "app_config", error: expect.stringContaining("is not valid JSON") } });
   });
 });
 
@@ -447,9 +524,8 @@ describe("when the door is open", () => {
     cleanups.push(() => never.resolve());
     const answer = s.home.deliver(held, { hold: { at: held.headBytes, until: never.promise } }).catch((error: Error) => error.message);
     await waitFor(() => s.door.connections.count(s.home.deviceId) === 3, "the streams and the request");
-    setHome(s.dir, false);
     const since = performance.now();
-    await s.door.refresh();
+    await s.door.setHome(false);
     await here.ended;
     expect(await answer).toContain("no answer");
     expect(performance.now() - since).toBeLessThan(LAST_READ_MS);

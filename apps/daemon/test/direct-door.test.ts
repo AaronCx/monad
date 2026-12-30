@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { createHash, generateKeyPairSync, randomBytes, X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
 import { publicKeyOf, toBase64Url } from "@aaroncx/protocol";
 import { ownCertificate } from "../src/app/certificate.ts";
-import { createDirectDoor, type DirectDoorOptions, HEAD_MAX_BYTES, HEAD_TIMEOUT_MS, isHomeAddress, JOINED_MOST, WAITING_MOST } from "../src/app/direct.ts";
+import { createDirectDoor, type DirectDoorOptions, HEAD_MAX_BYTES, HEAD_TIMEOUT_MS, homeHosts, isHomeAddress, JOINED_MOST, WAITING_MOST } from "../src/app/direct.ts";
 import { ANSWER_STALLED_MS, LAST_READ_MS } from "../src/app/http.ts";
 import { KEEPALIVE_MS } from "../src/app/stream.ts";
 import { type TlsClient, tlsClient } from "./fixtures/tls-client.ts";
@@ -17,6 +18,9 @@ import { waitFor } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
+const examples = JSON.parse(readFileSync(new URL("../../../packages/protocol/src/ways-examples.json", import.meta.url), "utf8")) as {
+  answers: Array<{ answer: { ways: Array<{ hosts: string[] }> } }>;
+};
 const KNOWN = crypto.randomUUID();
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 
@@ -77,6 +81,23 @@ describe("who may knock", () => {
     for (const address of ["9.255.255.255", "11.0.0.1", "172.15.0.1", "172.32.0.1", "192.167.0.1", "192.169.0.1", "169.253.0.1", "100.64.0.1", "8.8.8.8", "0.0.0.0", "::1", "fe80::1", "", undefined]) {
       expect({ address, home: isHomeAddress(address) }).toEqual({ address, home: false });
     }
+  });
+
+  test("and a phone is told the addresses of these, with the name as the last", () => {
+    const at = (address: string, more = {}) => ({ address, family: "IPv4" as const, internal: false, netmask: "", mac: "", cidr: null, ...more });
+    const interfaces = {
+      lo0: [at("127.0.0.1", { internal: true })],
+      en0: [at("fe80::1", { family: "IPv6", scopeid: 1 }), at("192.168.50.20")],
+      en1: [at("10.0.0.7")],
+      utun3: [at("100.101.102.103")],
+      ppp0: [at("203.0.113.7")],
+      gone: undefined,
+    };
+    // As in the example for the app.
+    expect(homeHosts("build-box.local", interfaces)).toEqual(examples.answers[0]?.answer.ways[0]?.hosts as string[]);
+    expect(homeHosts(undefined, interfaces)).toEqual(["192.168.50.20", "10.0.0.7"]);
+    // In no such network its name leads nowhere either.
+    expect(homeHosts("build-box.local", { utun3: interfaces.utun3 })).toEqual([]);
   });
 
   test("anybody else is cut before the handshake", async () => {

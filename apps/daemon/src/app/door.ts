@@ -10,6 +10,7 @@ import {
   Projects,
   readAppConfig,
   readAppKeys,
+  saveAppHome,
   type SessionManager,
   type SessionStore,
 } from "@aaroncx/engine";
@@ -26,11 +27,13 @@ import {
   type SessionId,
   TailnetAddressSchema,
   type Unasked,
+  type Way,
+  type WaysResponse,
 } from "@aaroncx/protocol";
 import { harnessList, type ListedHarness } from "../harnesses.ts";
-import { computerName } from "./computer-name.ts";
+import { computerName, localName } from "./computer-name.ts";
 import { DeviceConnections } from "./connections.ts";
-import { createDirectDoor } from "./direct.ts";
+import { createDirectDoor, homeHosts } from "./direct.ts";
 import { FailureLimiter } from "./limiter.ts";
 import { openLogStream } from "./log-stream.ts";
 import { MachineFeed } from "./machine-feed.ts";
@@ -143,7 +146,7 @@ export class AppDoor {
   private listeningPort: number | undefined;
   private listenError: string | undefined;
   /** The door for the home network, while it is open. */
-  private home: { port: number; close(): Promise<void> } | undefined;
+  private home: { port: number; hosts(): string[]; close(): Promise<void> } | undefined;
   private homeError: string | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private queue: Promise<void> = Promise.resolve();
@@ -209,6 +212,40 @@ export class AppDoor {
     return this.home?.port;
   }
 
+  /** The ways to this computer that are open now, besides its public address (decision record 0023). */
+  ways(): Way[] {
+    const { home } = this;
+    const hosts = home?.hosts() ?? [];
+    return home && hosts.length > 0 ? [{ kind: "home", hosts, port: home.port }] : [];
+  }
+
+  /** GET /v1/app/ways: what the person switched on, and how it stands. */
+  waysNow(): WaysResponse {
+    const ways = this.ways();
+    if (this.home || !this.config()?.home) {
+      return { home: this.home !== undefined, ways };
+    }
+    const closed = this.needed()
+      ? ({ code: "cannot_open", error: this.homeError ?? this.listenError ?? "it is not running" } as const)
+      : ({ code: "nobody_paired", error: "no phone is paired" } as const);
+    return { home: true, ways, closed };
+  }
+
+  /** PUT /v1/app/ways: opens the door for the home network, or closes it with every connection through it. */
+  async setHome(home: boolean): Promise<ControlAnswer> {
+    try {
+      // Every request names that address, also one that comes over the home network.
+      if (home && ensureAppConfig(this.options.configPath).address === undefined) {
+        return NO_ADDRESS;
+      }
+      saveAppHome(home, this.options.configPath);
+    } catch (error) {
+      return refusal(500, "app_config", error instanceof Error ? error.message : String(error));
+    }
+    await this.refresh();
+    return { status: 200, body: this.waysNow() };
+  }
+
   /** At monadd's start: listens when a device is paired already. */
   start(): Promise<void> {
     return this.refresh();
@@ -262,12 +299,8 @@ export class AppDoor {
     } catch (error) {
       return refusal(500, "app_config", error instanceof Error ? error.message : String(error));
     }
-    if (config.address === undefined) {
-      return refusal(
-        409,
-        "no_address",
-        "this computer has no address for the app yet; run `monad device expose` first",
-      );
+    if (config.address === undefined || config.withdrawn) {
+      return NO_ADDRESS;
     }
     if (!this.options.testMode && !TailnetAddressSchema.safeParse(config.address).success) {
       return refusal(
@@ -477,6 +510,7 @@ export class AppDoor {
       version: this.options.version,
       mixedEnabled: this.options.mixed !== undefined,
       machineName: () => this.machineName(),
+      ways: () => this.ways(),
       devices: this.devices,
       pairings: this.pairings,
       nonces: this.nonces,
@@ -551,7 +585,7 @@ export class AppDoor {
   }
 
   private async openHome(opening: Opening): Promise<void> {
-    const { homeHost = "0.0.0.0", homePort = HOME_DOOR_PORT } = this.options;
+    const { homeHost, homePort = HOME_DOOR_PORT } = this.options;
     const server = this.appServer(opening, true);
     try {
       const direct = createDirectDoor({
@@ -559,9 +593,12 @@ export class AppDoor {
         appPort: await server.listen(0),
         knows: (id) => this.devices.byRequestId(id) !== undefined || this.pairings.knows(id),
       });
-      const port = await direct.listen(homePort, homeHost);
+      const port = await direct.listen(homePort, homeHost ?? "0.0.0.0");
+      // Asked for once: on a Mac another program says it.
+      const name = homeHost === undefined ? localName() : undefined;
       this.home = {
         port,
+        hosts: () => (homeHost === undefined ? homeHosts(name) : [homeHost]),
         close: () => {
           direct.close();
           return server.close();
@@ -676,3 +713,5 @@ export class AppDoor {
 function refusal(status: number, code: string, error: string): ControlAnswer {
   return { status, body: { error, code } };
 }
+
+const NO_ADDRESS = refusal(409, "no_address", "this computer has no address for the app yet; run `monad device expose` first");

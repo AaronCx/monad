@@ -336,8 +336,8 @@ describe("what exists on the app listener", () => {
     const phone = await pairedPhone(s);
     const answer = await phone.machine();
     expect(answer.status).toBe(200);
-    expect(Object.keys(answer.json).sort()).toEqual(["backends", "capabilities", "id", "name", "platform", "version"]);
-    expect(answer.json).toMatchObject({ id: s.machineId, platform: process.platform, version: "0.0.0-test" });
+    expect(Object.keys(answer.json).sort()).toEqual(["backends", "capabilities", "id", "name", "platform", "version", "ways"]);
+    expect(answer.json).toMatchObject({ id: s.machineId, platform: process.platform, version: "0.0.0-test", ways: [] });
     expect(answer.json.capabilities).toContain("pair-v1");
     expect(answer.json.capabilities).not.toContain("mixed-v1");
     expect(answer.headers["cache-control"]).toBe("no-store");
