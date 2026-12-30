@@ -65,7 +65,8 @@ Built 2026-12-30 on `feat/ultracode`, from `2934ed95`.
 
 - **An answer lasts as long as the workflow that it started.** Until now the session said that it rests while the agents of a workflow asked and
   changed files, a Stop reached none of them, and the idle end could end their program. Record 0007, "An answer lasts as long as its
-  workflow", has the rules: a message that waits ends the answer at once, and the next one lasts in its place. The tokens are said to be too few.
+  workflow", has the rules: a message ends the answer at once, from the phone or typed at the computer, and the next one lasts in its place. The
+  tokens are said to be too few.
 - **A chat and a session in its own copy can start workflows.** Until now only a session in the person's own folder could. Record 0009, "Workflows
   where a person is asked", has what a hostile repository could do with that, what closes it, and what stays open.
 - **"ultracode" is one more effort** for a Claude model that has it, behind the others: the effort `xhigh`, and Claude Code tells the model to do each larger

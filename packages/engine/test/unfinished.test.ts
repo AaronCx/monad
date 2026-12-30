@@ -206,6 +206,36 @@ test("a Stop ends it with what the vendor works on, and never before: what someb
   expect([prompts, ends()]).toEqual([["one", "two"], ["cancelled"]]);
 });
 
+describe("a prompt from the computer", () => {
+  const typed = (text: string) => ({ sessionId: "", prompt: [{ type: "text" as const, text }] });
+
+  test("ends the answer that only lasts, whatever waits, and the next one lasts in its place", async () => {
+    const { manager, id, answer, submit, gate, prompts, ends, done } = await working();
+    gate({ two: "hold" });
+    submit("two");
+    await answer("refusal");
+    const ended = manager.prompt(id, typed("typed"));
+    await settled();
+    expect([prompts, ends(), manager.inTurn(id)]).toEqual([["one", "typed"], ["refusal"], true]);
+    await answer();
+    expect(ends()).toEqual(["refusal"]);
+    await done();
+    expect(await ended).toEqual({ stopReason: "end_turn" });
+  });
+
+  test("is refused while Claude still answers, and after a Stop until the work is over", async () => {
+    const { manager, id, answer, prompts } = await working();
+    const refused = () => manager.prompt(id, typed("typed")).then(
+      () => "taken",
+      (error: Error) => error.message,
+    );
+    expect(await refused()).toContain("already in flight");
+    await answer();
+    await manager.cancel(id);
+    expect([await refused(), prompts]).toEqual([expect.stringContaining("already in flight"), ["one"]]);
+  });
+});
+
 describe("where nothing asks, what an agent asks while the next message goes out", () => {
   test("waits until that is out, and is answered by its signature", async () => {
     const { manager, id, answer, submit, slow, ask, prompts } = await working({ skip: true });

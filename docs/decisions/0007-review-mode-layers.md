@@ -1015,9 +1015,10 @@ workflow with the turn, what the agents want to do is answered as in any turn, a
   rests as before. The turn waits for the next idle since a workflow was seen, not for the list to be empty: a workflow that fails at
   once is over before the answer is, and its report comes later.
 - **It ends early for a message.** A workflow can take hours, and nobody who writes meanwhile should wait for that. As soon as a message
-  waits that may go out now, or the words that go with a no to an agent, the turn ends and that message is sent. MEASURED: Claude
-  answers it while the workflow goes on, and a question of an agent stays open over it. The next turn lasts in place of the first, since the
-  workflow still runs. After a Stop nothing goes out before the workflow is over.
+  waits that may go out now, or the words that go with a no to an agent, the turn ends and that message is sent. So it does for one that
+  somebody types at the computer. MEASURED: Claude answers it while the workflow goes on, and a question of an agent stays open over it. The next
+  turn lasts in place of the first, since the workflow still runs. That holds once Claude has answered: a message waits for the answer
+  itself, as ever, and for a helper agent in the background (below). After a Stop nothing goes out before the workflow is over.
 - **What an agent asks while the next message goes out** waits until that is out. Claude Code first gets the model and the effort of the
   message, where those are others, and until then nothing says for whom the agents work. MEASURED before: where nothing asks, a person was asked
   then, and the agent waited for them. Where that message is taken back it waits for the one behind it, and with nothing to send a person is
@@ -1036,14 +1037,15 @@ workflow with the turn, what the agents want to do is answered as in any turn, a
 
 What this does not cover:
 
-- A message at the computer (`monad`, an editor) is refused while the workflow runs, as in the middle of any answer. Only a phone's waits
-  in a queue. A Stop there ends the workflow too.
+- An editor that lets nobody write while an answer runs does so for as long as the workflow does, and one that stops the answer for a new message
+  ends the workflow with it. The protocol has no word for an answer that is there and only lasts.
 - A message that ends the turn and then cannot be sent (its model is gone, say) leaves the workflow running between two answers: what its
   agents want to do is then a question, and the next message lasts as long as the workflow again. The turn of one that is taken back just then
   lasts on.
 - A workflow that Claude starts between two answers, because a command of its had ended: a person is asked (record 0018). The turn of the
   next message lasts for it.
-- A helper agent in the background (`Agent` with `run_in_background`) holds no answer, as before.
+- A helper agent in the background (`Agent` with `run_in_background`, only where the session is trusted). There the adapter itself
+  holds the answer back until the helper is over, as before. MEASURED: a message waits for that, also beside a workflow that still runs then.
 
 `packages/backends/test/vendor-workflow.test.ts` holds this against the pinned Claude Code, and `packages/engine/test/unfinished.test.ts` what
 ends such a turn, and what does not, with a made-up one.

@@ -64,8 +64,8 @@ const answer = (question: Question, choiceId: string) =>
     nonce: question.nonce,
   });
 
-/** `monad attach` on a session, from a folder that is not the session's, for as long as `use` runs: what it has on its screen, and lines typed into it. */
-async function attached(id: string, use: (screen: () => string, type: (line: string) => void) => Promise<void>): Promise<void> {
+/** `monad attach` on a session, from a folder that is not the session's, for as long as `use` runs: what it has on its screen, lines typed into it, and their end. */
+async function attached(id: string, use: (screen: () => string, type: (line: string) => void, end: () => void) => Promise<void>): Promise<void> {
   const cli = Bun.spawn([process.execPath, CLI_MAIN, "attach", id], {
     cwd: root,
     env: { ...process.env, MONAD_HOME: home, MONAD_DAEMON_BIN: `${process.execPath} --version` },
@@ -86,6 +86,7 @@ async function attached(id: string, use: (screen: () => string, type: (line: str
         cli.stdin.write(`${line}\n`);
         cli.stdin.flush();
       },
+      () => void cli.stdin.end(),
     );
   } finally {
     cli.kill();
@@ -143,7 +144,7 @@ test("questions that outlive their turn: a line still answers the one on the scr
     type("are you there");
     await waitFor(() => screen().includes("echo: are you there"), "the next turn");
     expect(screen()).toContain("ask_1: allow, ask_2: allow");
-    expect(screen()).not.toContain("a turn is in flight");
+    expect(screen()).not.toContain("in flight");
   });
 });
 
@@ -157,6 +158,34 @@ test("a vendor that ends with two questions open: the command line takes the nex
     await waitFor(() => screen().includes("ACP connection closed"), "the turn's end");
     type("are you there");
     await waitFor(async () => (await events(id)).some(({ payload }) => payload?.prompt?.[0]?.text === "are you there"), "the next message");
-    expect(screen()).not.toContain("a turn is in flight");
+    expect(screen()).not.toContain("in flight");
+  });
+});
+
+test("a line is a message while an answer only lasts for a workflow, whoever began that, and is refused while the agent answers", async () => {
+  const id = await start("fake-agent:workflow");
+  await attached(id, async (screen, type) => {
+    await waitFor(() => screen().includes("echo: fake-agent:workflow"), "the answer to the phone");
+    type("two");
+    await waitFor(() => screen().includes("echo: two"), "the answer to a line behind the phone's message");
+    type("fake-agent:until-cancel");
+    await waitFor(() => screen().includes("working until cancelled"), "the answer to a line behind one from here");
+    const kinds = async () => (await events(id)).filter(({ kind }) => kind === "prompt" || kind === "turn_ended").map(({ kind }) => kind);
+    await waitFor(async () => (await kinds()).length === 5, "two ends and three messages");
+    type("three");
+    await waitFor(() => screen().includes("a prompt is already in flight"), "the refusal");
+    expect(await kinds()).toEqual(["prompt", "turn_ended", "prompt", "turn_ended", "prompt"]);
+  });
+});
+
+test("the end of the input waits for the answer that runs, also behind a line that was refused meanwhile", async () => {
+  const id = await start("hello");
+  await attached(id, async (screen, type, end) => {
+    await waitFor(() => screen().includes("echo: hello"), "the answer to the phone");
+    type("fake-agent:sleep=2000");
+    type("two");
+    await waitFor(() => screen().includes("a prompt is already in flight"), "the refusal");
+    end();
+    await waitFor(() => screen().includes("echo: fake-agent:sleep=2000"), "the answer");
   });
 });

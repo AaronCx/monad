@@ -536,6 +536,7 @@ export type BackendFactory = (
 /** A turn and a mode switch that reopens the backend exclude each other. Only the turn runs a prompt. */
 class PromptLock {
   private owner?: "turn" | "reopen";
+  private freed = Promise.withResolvers<void>();
 
   get held(): boolean {
     return this.owner !== undefined;
@@ -555,6 +556,13 @@ class PromptLock {
 
   release(): void {
     this.owner = undefined;
+    this.freed.resolve();
+    this.freed = Promise.withResolvers();
+  }
+
+  /** Settles with the next release. */
+  get released(): Promise<void> {
+    return this.freed.promise;
   }
 }
 
@@ -671,8 +679,8 @@ interface LiveSession {
   switching?: { to: SessionMode; from?: SessionMode; chose: boolean; undo?: () => void; stopped?: SessionBackend };
   /** The phone's message whose answer runs, and nothing at any other time: by it monad may say yes there (answersItself). */
   message?: SubmittedPrompt;
-  /** While the answer is there and its turn lasts on (outlast): ends the turn where a message that waits may go out now. */
-  letGo?: () => void;
+  /** While the answer is there and its turn lasts on (outlast): ends the turn where a message that waits may go out now, or for a prompt that is here. */
+  letGo?: (isHere?: boolean) => void;
   /**
    * While a message goes out to a vendor that still works on for the one before (outlast), which can take a while where it sets another
    * model: who answers what its agents ask is as for that message, so it waits until that is out, or was not sent. True: until a Stop.
@@ -1560,7 +1568,8 @@ export class SessionManager {
    * Runs one prompt turn. Appends the prompt verbatim, forwards it to the
    * backend, and appends turn_ended with the backend's stopReason. A second
    * prompt while one is in flight fails with a JSON-RPC error: the ACP path
-   * does not queue (a phone's messages do, submit). options.beforeTurnEnded
+   * does not queue (a phone's messages do, submit). But one whose answer is there, and that only lasts as long as a
+   * workflow, ends for it (outlast). options.beforeTurnEnded
    * runs after the backend's turn resolves but before turn_ended is appended;
    * the review playbook uses it to place its review_report event inside the
    * turn (it must never throw). A prompt is a person sending something, so a
@@ -1587,6 +1596,11 @@ export class SessionManager {
       throw new RequestError(INVALID_PARAMS_ERROR_CODE, onlyFromThePhone(id, now), { sessionId: id }); // It has no signature.
     }
     this.endAbandoned(id);
+    if (session.letGo && !session.cancelled) {
+      const { released } = session.promptLock;
+      session.letGo(true);
+      await released;
+    }
     if (!session.promptLock.tryAcquire("turn")) {
       throw new RequestError(
         PROMPT_IN_FLIGHT_ERROR_CODE,
@@ -2361,18 +2375,18 @@ export class SessionManager {
   /**
    * An answer lasts as long as what the vendor still works on for it, a workflow of Claude Code's (decision record 0007): until then the
    * session runs, a Stop ends it, and who says yes is as for the message. It ends before that as soon as something waits that may go
-   * out now, since a workflow can take hours: the next answer lasts in its place, because the vendor is not done yet. So does the turn
-   * of one that was taken back before it was sent. Not after a Stop, which ends the workflow too.
+   * out now, or for a prompt of the computer's, since a workflow can take hours: the next answer lasts in its place, because the vendor is
+   * not done yet. So does the turn of one that was taken back before it was sent. Not after a Stop, which ends the workflow too.
    */
   private async outlast(session: LiveSession, response: PromptResponse, unfinished: Promise<void>): Promise<PromptResponse> {
     const goesOn = Promise.withResolvers<void>();
     if (!this.nextMayGo(session)) {
       this.wentOut(session);
     }
-    session.letGo = () => {
+    session.letGo = (isHere = false) => {
       // As finishTurn has it: after another end only what goes with a no is sent.
       const isGood = response.stopReason === "end_turn" || !session.sent || this.wordsThatWait(session) !== undefined;
-      if (isGood && !session.cancelled && this.nextMayGo(session)) {
+      if (!session.cancelled && (isHere || (isGood && this.nextMayGo(session)))) {
         goesOn.resolve();
       }
     };

@@ -173,6 +173,24 @@ describe("what waits while a workflow runs", () => {
     }
   });
 
+  vendorTest("goes out at once when somebody types it at the computer", async () => {
+    const session = await chat(place, [workflow(HELPER), waiting()]);
+    const typed = (text: string) => session.manager().prompt(session.id, { sessionId: session.id, prompt: [{ type: "text", text }] });
+    try {
+      const first = typed("one");
+      await session.until(runs);
+      await Bun.sleep(300);
+      const second = typed("two");
+      expect(await first).toMatchObject({ stopReason: "end_turn" });
+      await session.until(() => session.story().slice(-2).join() === "message two,says ok");
+      go();
+      expect(await second).toMatchObject({ stopReason: "end_turn" });
+      expect([made(), session.errors()]).toEqual([["by-agent.txt"], []]);
+    } finally {
+      await session.close();
+    }
+  });
+
   // Claude Code gets the effort before the message, and the agents of the workflow ask meanwhile.
   vendorTest("has the agents ask nobody where nothing asks, while the message goes out with another effort", async () => {
     const agents = Array.from({ length: 6 }, () => "() => agent('HELPER')").join(", ");
