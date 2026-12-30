@@ -315,6 +315,8 @@ private struct ConfirmedKey: DeviceKey {
         for _ in 0..<3 {
             before = before.map { $0 + 1 }
             try await eventually("one try") { await asked() == before }
+            // The computer has counted it before the app has read the answer.
+            try await eventually("it says so") { if case .off(_, .refused(_, "too_many_requests", _)) = machine.reach { true } else { false } }
             // The pause without that word is ten milliseconds at most here.
             try await Task.sleep(for: .milliseconds(80))
             #expect(await asked() == before)
