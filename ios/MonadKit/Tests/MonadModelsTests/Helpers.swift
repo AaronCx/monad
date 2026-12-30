@@ -7,7 +7,7 @@ import Testing
 
 func environment(_ machines: [FakeMachine], secrets: FakeSecrets = FakeSecrets(), folder: URL? = nil, phoneName: String = "Duo") -> AppEnvironment {
     var environment = AppEnvironment(
-        secrets: secrets, folder: folder, transport: { FakeNetwork(machines) }, newKey: { SoftwareKey() },
+        secrets: secrets, folder: folder, transport: { FakeLine(behind: FakeNetwork(machines)) }, newKey: { SoftwareKey() },
         key: { try SoftwareKey(rawRepresentation: $0) }, handle: { ($0 as? SoftwareKey)?.rawRepresentation ?? Data() }, phoneName: phoneName)
     var backoff = Backoff()
     (backoff.first, backoff.longest) = (.milliseconds(2), .milliseconds(10))
