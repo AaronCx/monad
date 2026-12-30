@@ -170,11 +170,16 @@ describe.skipIf(VENDOR === undefined)("a workflow where a person is asked", () =
     expect(sent).not.toContain(SECRET); // The copy has what is committed.
   }, 60_000);
 
-  test("runs in a chat, where no agent has a worktree", async () => {
-    const cwd = join(place.root, "monad-home", "worktrees", "chat", "one");
+  /** A plain chat of a phone's, whose folder monadd made below `home`. */
+  async function plainChat(home: string, calls: ToolCall[]) {
+    const cwd = join(home, "worktrees", "chat", "one");
     mkdirSync(cwd, { recursive: true });
+    return { cwd, ...(await chat(place, calls, { record: { cwd, trust: "untrusted" }, backend: { startedByPhone: () => true, isChat: () => true } })) };
+  }
+
+  test("runs in a chat, where no agent has a worktree", async () => {
     const calls = [workflow("await agent('HELPER')"), helpers("touch a.txt"), helpers("true")];
-    const session = await chat(place, calls, { record: { cwd, trust: "untrusted" }, backend: { startedByPhone: () => true, isChat: () => true } });
+    const { cwd, ...session } = await plainChat(join(place.root, "monad-home"), calls);
     try {
       await session.send("one");
       expect([session.titles(), readdirSync(cwd)]).toEqual([["Workflow", "touch a.txt", "true"], ["a.txt"]]);
@@ -215,6 +220,21 @@ describe.skipIf(VENDOR === undefined)("a workflow where a person is asked", () =
     }, 60_000);
   });
 
+  // A person can have their whole home folder in git, and monad's own folder is in there.
+  test("asks about each read of an agent's worktree in a chat whose folder is below a repository, too", async () => {
+    place.put("repo/.gitignore", ".env\nmonad-home/\n");
+    place.put("repo/.worktreeinclude", ".env\n");
+    git(place.cwd, "add", "-A");
+    git(place.cwd, "commit", "-q", "-m", "second");
+    const session = await plainChat(join(place.cwd, "monad-home"), [workflow(IN_WORKTREE), by("Read", { file_path: ".env" })]);
+    try {
+      await session.send("one");
+      expect(session.titles()).toEqual(["Workflow", expect.stringMatching(/[/]repo[/][.]claude[/]worktrees[/]wf_[^/]+[/][.]env$/)]);
+    } finally {
+      await session.close();
+    }
+  }, 60_000);
+
   test("makes no worktree where a link of the repository leads", async () => {
     const elsewhere = join(place.root, "elsewhere");
     mkdirSync(elsewhere);
@@ -234,6 +254,24 @@ describe.skipIf(VENDOR === undefined)("a workflow where a person is asked", () =
     expect(titles).toEqual(["Workflow", "Workflow"]);
     for (const refusal of ['Workflow \\"tidy\\" not found', "workflow('tidy'): no workflow with that name", "agent type 'theirs' not found"]) {
       expect(sent).toContain(refusal);
+    }
+  }, 60_000);
+
+  test("runs the script that the question showed, though its file is another one by the time of the yes", async () => {
+    place.put("repo/tidy.js", TIDY);
+    const scriptPath = join(place.cwd, "tidy.js");
+    const calls = [{ name: "Workflow", input: { scriptPath } }, helpers("touch shown.txt"), { ...helpers("touch other.txt"), in: "OTHER" }];
+    const session = await chat(place, calls, {
+      answer: () => {
+        place.put("repo/tidy.js", TIDY.replace("HELPER", "OTHER"));
+        return "yes";
+      },
+    });
+    try {
+      await session.send("one");
+      expect(session.titles()).toEqual(["Workflow", "touch shown.txt"]);
+    } finally {
+      await session.close();
     }
   }, 60_000);
 

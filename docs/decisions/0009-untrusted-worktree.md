@@ -843,6 +843,7 @@ The project is the person's, but not each line in it is, so these were looked at
 - **Workflows and agents that the repository brings:** `.claude/workflows/*.js` and `.claude/agents/*.md` are not found by their names, not from
   within a script either, because no project settings are loaded, and the allow rules in its `.claude/settings.json` do not count.
 - **git commands of an agent in such a worktree** have monad's settings, as in the copy, and each is asked. No hook of the repository's ran.
+- **A script file that changes between the question and the yes:** what runs is the script that the question showed.
 
 What stays open, named here:
 
@@ -856,9 +857,10 @@ What stays open, named here:
 - **What an agent changed in its worktree stays there,** in the person's checkout and on a branch `worktree-wf_...` of theirs. Claude Code
   removes both only where nothing changed, and monad removes neither. `git status` in that checkout names `.claude/worktrees/`, unless the
   repository ignores it.
-- Not tried: a script file that changes between the question and the yes, and Windows.
+- Not tried: Windows.
 
-In a chat no agent gets a worktree: its folder is in no repository, and Claude Code says so to the script.
+In a chat no agent gets a worktree: its folder is in no repository, and Claude Code says so to the script. But where a folder above monad's own is
+one, as with a home folder that somebody keeps in git, the agent gets it there, ignored files included. The ask rule holds then too.
 
 ### What an untrusted run reads
 

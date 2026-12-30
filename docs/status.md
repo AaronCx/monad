@@ -61,7 +61,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 
 ## Workflows of Claude Code, and ultracode
 
-Built 2026-12-30 on `feat/ultracode`, from `2934ed95`.
+Built 2026-12-30 on `feat/ultracode`, from `e3d89da3`.
 
 - **An answer lasts as long as the workflow that it started.** Until now the session said that it rests while the agents of a workflow asked and
   changed files, a Stop reached none of them, and the idle end could end their program. Record 0007, "An answer lasts as long as its

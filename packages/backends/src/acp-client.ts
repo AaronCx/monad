@@ -825,7 +825,8 @@ export class AcpClientBackend implements SessionBackend {
       ...params,
       sessionId: this.requireVendorSessionId(),
     });
-    // What the agents of a workflow used, and what Claude says of it afterwards, is in no answer.
+    // Without what the agents of a workflow use from here on, and what Claude says of it afterwards. The answer to the next message has it, if
+    // the workflow still runs then or was stopped, and none if it had ended (measured on 0.119.2).
     return this.hadWorkflow ? { ...response, _meta: { ...response._meta, [USAGE_PARTIAL_META_KEY]: true } } : response;
   }
 

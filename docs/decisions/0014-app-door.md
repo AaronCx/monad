@@ -1359,8 +1359,10 @@ monadd was killed, before the harness had answered the stop; and one of a monadd
 - a step of monad's own loop whose server gave no count, or 0, for example because the time was over (`monad.sh/usagePartial` in the answer);
 - a turn in which Codex or opencode shortened the conversation by itself. Their answers leave out what that used, and only an update in
   the turn says that it happened (`shortensUnsaid`);
-- an answer of Claude Code during which a workflow ran: the answer has nothing of its agents (record 0007). What Claude says once the
-  workflow is over is counted as one more turn that is not known, as below;
+- an answer of Claude Code during which a workflow ran (record 0007): the answer has nothing of what the agents used after it was given.
+  What Claude says once the workflow is over is counted as one more turn that is not known, as below. MEASURED: what the agents had used by
+  then is in the answer to the next message, where that ended the turn or came after a Stop. So a small message after a Stop can say many
+  tokens, and nothing says why. The sum counts none twice. After a workflow that ran to its end no answer has them;
 - the first count of Claude Code after it took up a conversation from before: the adapter leaves out helpers and what Claude does on the side.
 
 **Each harness counts in its own way,** and `packages/engine/src/usage.ts` is the only place that knows how. Measured with the pinned

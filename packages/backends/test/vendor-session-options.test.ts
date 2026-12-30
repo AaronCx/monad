@@ -753,6 +753,23 @@ describe("a mode switch that changes the options reopens the vendor session", ()
     });
   }
 
+  for (const [kind, asked, fixing] of [
+    ["chat", withWorkflows(UNTRUSTED_META), UNTRUSTED_META],
+    ["copy", withWorkflows(COPY_META), COPY_META],
+  ] as const) {
+    test(`a ${kind} of a phone's to fix mode, where it has no workflows, and back`, async () => {
+      const cwd = tempDir("monad-vendor-options-");
+      const store = memoryStore();
+      const manager = managerOver(store);
+      const { id } = manager.createRecord({ cwd, mode: "interactive", trust: "untrusted" });
+      noteStart(store, id, cwd, kind === "copy" ? { kind, of: tempDir("monad-vendor-options-") } : { kind });
+      await manager.activate(id);
+      await manager.setMode(id, "fix");
+      await manager.setMode(id, "interactive");
+      expect(recordedOpens(cwd).map(({ method, _meta }) => [method, _meta])).toEqual([["session/new", asked], ["session/load", fixing], ["session/load", asked]]);
+    });
+  }
+
   test("a switch that keeps the options is applied in place", async () => {
     const cwd = tempDir("monad-vendor-options-");
     const store = memoryStore();

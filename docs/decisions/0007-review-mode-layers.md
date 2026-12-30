@@ -184,7 +184,10 @@ These add to the Decision above; they are RULEs unless marked otherwise.
 4. When a mode switch needs other session options. claude.ts, `needsReopenFor`: it compares
    vendorSessionMeta for the new mode with the options the session opened with. They differ for
    every switch to or from a review (since 2026-12-22), and for a trusted session without a pull
-   request that a computer started moving between interactive and fix. SessionManager.setMode then stops that backend and starts a new one through the
+   request that a computer started moving between interactive and fix; since 2026-12-30 also for a chat and a session in
+   its own copy that do that, since they have the tool `Workflow` in the first alone (record 0009). Theirs was a set_mode in place before. What
+   the new way costs them: the switch is refused as long as a workflow runs, and what Claude left running in the background ends with the
+   old process. SessionManager.setMode then stops that backend and starts a new one through the
    factory (a new adapter process, session/load with the new options, then set_mode) while
    holding the prompt lock, so it is refused while a turn runs. Every other switch is a set_mode
    in place, and AcpClientBackend refuses an in-place switch that would need a reopen. A reopen
@@ -1033,7 +1036,8 @@ workflow with the turn, what the agents want to do is answered as in any turn, a
   is there. After any other refusal monad ends the adapter.
 - **When monadd ends, or somebody closes the session,** the turn is cancelled, with no word of that error. The next monadd takes nothing of
   the workflow up by itself.
-- **The tokens** of the agents are in no answer, so those of the turn are said to be too few (`partial`, record 0014).
+- **The tokens** that the agents use after Claude has answered are not in that answer, so those of the turn are said to be too few
+  (`partial`, record 0014, which has where they turn up).
 
 What this does not cover:
 
