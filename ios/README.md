@@ -108,10 +108,11 @@ home its firewall may keep the phone out.
 
 **How the way is chosen.** The phone knocks at the addresses of the computer that are in its own network, and looks
 whether whoever answers has the key of the pairing. Only then do requests go there, and nothing of one is sent
-before that. Without a yes they go through Tailscale after a quarter of a second, or after one second where the phone was
-at home right before. It looks again when the network changes, when the app comes to the front, when
-you tap **Try again**, when the computer names other addresses, and before the request that follows a broken
-connection. Nothing looks by the clock, except **Settings** while it is open.
+before that. Without a yes they go through Tailscale after a quarter of a second, or after one second where the
+phone was at home right before. Once Tailscale has reached nobody either, they wait up to three seconds for a yes.
+The phone looks again when the network changes, when the app comes to the front, when you tap **Try again**, when
+the computer names other addresses, and before the request that follows a broken connection. Nothing looks by the
+clock, except **Settings** while it is open.
 
 The other addresses of the computer are asked only when nobody could be reached through Tailscale. Its name in
 `.local` is asked for only in a network where the phone has found it before, because everybody in a network hears
