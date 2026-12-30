@@ -460,6 +460,9 @@ Where the person switched it on (`home` in `app.json`, off by default), a phone 
 connection of whoever names a known device on to a second app server on loopback. It takes only addresses of private networks, and what it does not know never reaches the
 HTTP server. `AppDoor` gives both app servers one memory of the requests that ran, opens this door with the app listener, and shuts it with it.
 
+Where the person named a relay (`relay` in `app.json`, none by default), a phone gets to them from anywhere, without Tailscale either (record 0023, "The relay"). `relay-line.ts` keeps a line
+to it while a phone is paired, and joins each connection that a phone asks for there to one more TLS door with an app server of its own, on loopback only. The relay is `monad relay`, a program that anybody can run and that cannot read what passes.
+
 Phone and computer prove themselves to each other, and there is no token. A phone makes two P-256 keys for each pairing:
 a request key, which signs every request, and an approval key behind the fingerprint, which besides signs what changes
 the computer. monadd has two of its own, made at the first pairing: one signs every answer, the other makes, with a
@@ -488,7 +491,7 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
 - `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`. The machine's answer
   has the list of harnesses (capability `harness-v1`, decision record 0016), which `apps/daemon/src/harnesses.ts` keeps:
   a request gets what was last seen at once, and starts a new look in the background when that is old. `ways` in it are the other ways to this
-  computer that are open now (`ways-v1`, decision record 0023);
+  computer that are switched on now (`ways-v1`, decision record 0023);
 - what a phone reads (milestone 3a): `GET /app/v1/sessions?cursor=&limit=&archived=` (summaries, newest activity first,
   at most 100 a page), `GET /app/v1/sessions/<id>` (one summary), `PATCH /app/v1/sessions/<id>` (`title`, `pinned`,
   `archived`), `GET /app/v1/sessions/<id>/events?before=<seq|end>&limit=` (a page, the words of a message joined,
@@ -565,7 +568,7 @@ record 0014 has the rules, "Reading".
 The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and `DELETE /v1/app/pairing/<id>`,
 `POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`; when they fit, the answer has the four digits that the person
 types on the phone), `GET /v1/app/devices`, `DELETE /v1/app/devices/<id>`, `GET` and `PUT /v1/app/ways` (the door for the home network,
-`{"home":true}`), and since milestone 3b `GET` and
+`{"home":true}`, and the relay, `{"relay":"<host>:<port>"}`), and since milestone 3b `GET` and
 `POST /v1/projects` and `DELETE /v1/projects/<id>` (`apps/daemon/src/project-control.ts`), for the registered folders and
 the areas, which only the computer calls.
 The schemas of both are in `packages/protocol/src/app.ts`, `app-sessions.ts`, `app-writing.ts` and `app-questions.ts`, the
@@ -609,7 +612,9 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   127.0.0.1 and an address is saved in `app.json`, leaves any other serve alone, and removes the address.
 - `monad device expose --home [--yes]` and `unexpose --home` (`home-door.ts`) open and close the door for the home network through monadd
   (`PUT /v1/app/ways`), which alone can tell whether port 7333 is free. The first says what that means and asks. While that door may be open,
-  `unexpose` keeps the address, because phones sign it on every way.
+  or a relay is on, `unexpose` keeps the address, because phones sign it on every way.
+- `monad device expose --relay <host:port> [--yes]` and `unexpose --relay` (`relay-way.ts`) have monadd call a relay, or none, through the same
+  route. The first says what that means, asks, and prints the `monad relay` line to run on the relay's machine, which has this computer's name in it.
 - `monad device pair [--name <text>]` (`pair.ts`) needs a terminal on stdin and stdout. It opens a
   pairing, draws the link as a QR code (`qr.ts`, byte mode, level L or M; `qr-terminal.ts`, half blocks,
   black on white from the fixed part of the 256-colour palette, 69 columns and 35 lines for a typical link, a
