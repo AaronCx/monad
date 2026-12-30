@@ -1952,26 +1952,33 @@ computer. [The iPhone guide](../ios/README.md#who-says-yes) says what a person s
 
 | Command | Result |
 |---|---|
-| `make test` | 1,960 pass, 0 fail: 767 of the engine (`MonadKit`), 1,193 of what the screens know and do (`MonadModels`) |
+| `make test` | 1,971 pass, 0 fail: 767 of the engine (`MonadKit`), 1,204 of what the screens know and do (`MonadModels`) |
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok |
 | the UI tests and the pictures of the gallery | only compiled. They were not run |
 
 - **The two choices** stand in "Permissions" of a new session and behind the row "Permissions" of one that asks. A row that cannot be
-  tapped says why: the computer's words first, then the copy, then the fix, or that an answer runs. A sentence of the computer beside
-  a choice that it offers is shown in the row and on the page, and is no refusal.
+  tapped says why: the computer's words first, then the copy, then the fix, or that an answer runs, that the computer is away or that
+  it has not said yet that the session asks. A sentence of the computer beside a choice that it offers is shown in the row and on the
+  page, and is no refusal.
 - **A page is read before either**, to its end. At a start its yes signs nothing. The one signature is that of the start, with
   the word in its address. In a session it is that of the choice.
 - **The choice holds for the text that was read, that folder and that program.** With anything else the session asks, at once, and the
   choice does not come back. No new sheet and no new start of the app knows it.
-- **A start that comes again keeps its id with another word too**, so there is one session at most. Where an earlier try made one that
-  does not ask, and this one is made under "Ask me", the app has it ask at once and says so.
+- **A start that comes again keeps its id with another word too**, so there is one session at most as long as nothing else of it
+  changes. Another text, folder, model, effort, copy or fix is another start. Where an earlier try made a session that does not ask,
+  and this one is made under "Ask me", the app has it ask at once, also where it cannot read it just then, and says so.
+- **The computer names the session of the first try also where nothing came of it**: the agent did not start, or monadd ended before
+  the message was in. The app looks for the message there. If it is not there, the text stays on the sheet with the computer's reason.
 - **A choice whose answer got lost** is ended only by the answer to "Ask me": the lost request can still arrive.
 
 Limits that remain:
 
 - No iPhone, no real `monadd` and no real judge: the engine is tested with the recorded requests and answers of monadd
   (`modes-examples.json`, `auto-examples.json`, the same bytes on both sides), and the screens with a stand-in.
-- That a choice got lost is known only while the app runs. After that the session itself says what holds there.
+- That a choice got lost is known only while the app runs. After that the session itself says what holds there. While it runs the
+  sentence about it stays until "Ask me" was tapped, also when the lost request can no longer arrive.
+- The page for "Nothing asks" has a sentence about workflows, for Claude Code with the effort `ultracode`. No monadd lists that effort
+  yet, so nobody has seen the sentence.
 - What the page says is compared with what is so by then at the yes, and at a start once more right before the finger. It does not
   change while somebody reads it.
 
