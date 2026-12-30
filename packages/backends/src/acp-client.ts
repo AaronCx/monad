@@ -148,8 +148,9 @@ const MAY_LAST: unknown[] = ["Read", "Glob", "Grep", "ExitPlanMode"];
 const TOLD_ON_METHOD = "_claude/sdkMessage";
 /** How often it is looked at whether Claude Code is still there while a workflow of its runs. */
 const LOOK_AT_CLAUDE_MS = 1_000;
-/** Whether the adapter has a session. The SDK has no name for it yet among those that are stable. */
-const SESSION_STATUS_METHOD = "session/status";
+/** An option that nothing has. Setting it changes nothing, and says whether Claude Code is there: only then is it the option that is wrong. */
+const NO_OPTION = "monad-is-it-there";
+const INVALID_PARAMS = -32602;
 /** How long a workflow has to end after a Stop (AcpClientBackendOptions.stopWorkflowMs). An answer the adapter itself gives up after as long. */
 const STOP_WORKFLOW_MS = 30_000;
 const WORKFLOW_LOST = "The agent's program ended while a workflow ran. What its agents changed stays. Ask Claude to take the workflow up again.";
@@ -873,16 +874,18 @@ export class AcpClientBackend implements SessionBackend {
   }
 
   /**
-   * Claude Code can end while its adapter goes on, which says so of an answer and otherwise nowhere: it only does not have the session any
-   * more, and a Stop comes to nothing (measured on 0.119.2). So it is asked, and ended too, and the next message starts both again.
+   * Claude Code can end while its adapter goes on, which says so of an answer and otherwise nowhere, and a Stop comes to nothing then
+   * (measured on 0.119.2). `session/status` does not tell: it is still "open" where Claude Code ended without an error. So the adapter is
+   * asked for something that needs Claude Code (NO_OPTION), and ended too, and the next message starts both again.
    */
   private beginWorkflow(): NonNullable<AcpClientBackend["workflow"]> {
     const workflow = Promise.withResolvers<void>();
+    const sessionId = this.requireVendorSessionId();
     const look = setInterval(() => {
-      this.connection.agent.request<{ status?: string }>(SESSION_STATUS_METHOD, { sessionId: this.vendorSessionId }).then(
-        ({ status }) => (status === "open" ? undefined : this.close()),
-        () => {}, // Its own end says the rest.
-      );
+      this.connection.agent.request(methods.agent.session.setConfigOption, { sessionId, configId: NO_OPTION, value: "" }).catch((error) => {
+        const isGone = error instanceof RequestError && error.code !== INVALID_PARAMS;
+        return isGone ? this.close() : undefined; // Of the adapter's own end monad hears otherwise.
+      });
     }, LOOK_AT_CLAUDE_MS);
     look.unref?.();
     const over = () => clearInterval(look);

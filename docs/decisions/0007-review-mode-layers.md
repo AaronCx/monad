@@ -1020,10 +1020,12 @@ workflow with the turn, what the agents want to do is answered as in any turn, a
   workflow still runs. After a Stop nothing goes out before the workflow is over.
 - **A Stop** reaches the workflow through the adapter, which stops each one (READ, and MEASURED: nothing of it goes on). The turn ends as
   Claude Code is idle. One that does not get there within 30 seconds loses its program, as the adapter gives up an answer after as long.
-- **When a program ends.** The turn fails with `The agent's program ended while a workflow ran. What its agents changed stays. Ask Claude
-  to take the workflow up again.`, and what waits is a person's to send. MEASURED: Claude Code can also end while its adapter goes on. Then the
-  adapter drops the session without a word, and says so only of an answer that runs. So monad asks it once a second whether it still has the
-  session (`session/status`) as long as a workflow runs, and ends it where it has not.
+- **When a program ends by itself.** The turn fails with `The agent's program ended while a workflow ran. What its agents changed stays. Ask
+  Claude to take the workflow up again.`, and what waits is a person's to send. MEASURED: Claude Code can also end while its adapter goes on,
+  which says so only of an answer that runs. Where Claude Code was killed the adapter has the session no more; where it ended as if all was well
+  (SIGINT) `session/status` still says `open`, a Stop reaches nothing, and every message fails. So as long as a workflow runs monad has
+  the adapter set an option that there is not, once a second. That changes nothing, and it is refused for the option (-32602) only while Claude Code
+  is there. After any other refusal monad ends the adapter.
 - **When monadd ends,** the turn is cancelled as any other, and the next one takes nothing of the workflow up by itself.
 - **The tokens** of the agents are in no answer, so those of the turn are said to be too few (`partial`, record 0014).
 

@@ -257,8 +257,9 @@ describe("what ends a workflow ends the answer", () => {
     }
   });
 
-  for (const which of ["the adapter", "Claude Code"] as const) {
-    vendorTest(`the end of its program, ${which}, which the log says`, async () => {
+  // At SIGINT Claude Code ends as if all was well, and its adapter goes on having the session.
+  for (const [which, signal] of [["the adapter", "SIGKILL"], ["Claude Code", "SIGKILL"], ["Claude Code", "SIGINT"]] as const) {
+    vendorTest(`the end of its program, ${which} by ${signal}, which the log says`, async () => {
       const session = await chat(place, [workflow(HELPER), waiting()]);
       try {
         session.submit("one");
@@ -267,7 +268,7 @@ describe("what ends a workflow ends the answer", () => {
         // It runs more than once: a short run looks who is signed in.
         const claude = readFileSync(`${place.vendor}.pids`, "utf8").trim().split("\n").map(Number).find(alive) as number;
         const adapter = Number((await Bun.$`ps -o ppid= -p ${claude}`.text()).trim());
-        process.kill(which === "Claude Code" ? claude : adapter, "SIGKILL");
+        process.kill(which === "Claude Code" ? claude : adapter, signal);
         await session.until(() => !session.manager().inTurn(session.id));
         expect(session.errors()).toEqual([expect.stringContaining("while a workflow ran")]);
         expect(session.manager().get(session.id)?.status).toBe("idle");
