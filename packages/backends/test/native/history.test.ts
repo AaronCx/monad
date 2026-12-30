@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
+import { attachmentLink } from "@aaroncx/engine";
 import type { EventRecord } from "@aaroncx/protocol";
 import type { ModelMessage } from "ai";
 import { callsApart, cutSaid, messagesFromLog, requestId, SAID_LIMIT } from "../../src/native/history.ts";
@@ -225,6 +226,19 @@ describe("messagesFromLog", () => {
       user("look:\nfile:///a.ts\nlet a;\n[resource omitted]\n[resource link: file:///c.ts]\n[image omitted]"),
       { role: "assistant", content: [{ type: "text", text: "ok" }] },
       user("(empty message)"),
+    ] as never);
+  });
+
+  test("a picture from a phone becomes a sentence, and a link that only looks like one stays a link", () => {
+    const picture = attachmentLink({ sha256: "0a".repeat(32), name: "Photo 1.jpg", kind: "image/jpeg", size: 1_000 });
+    const link: ContentBlock = { type: "resource_link", uri: "monad-attachment:../key", name: "Photo 2.jpg" };
+    const unseen = "[A picture was here. This model cannot see pictures.]";
+    expect(rebuild(prompt(picture, picture, "What is this?"), text("ok"), prompt(picture), text("ok"), prompt(link))).toEqual([
+      user(`${unseen}\n${unseen}\nWhat is this?`),
+      { role: "assistant", content: [{ type: "text", text: "ok" }] },
+      user(unseen),
+      { role: "assistant", content: [{ type: "text", text: "ok" }] },
+      user("[resource link: monad-attachment:../key]"),
     ] as never);
   });
 

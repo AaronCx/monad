@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { attachmentOf } from "@aaroncx/engine";
 import type { EventRecord } from "@aaroncx/protocol";
 import type { AssistantModelMessage, ModelMessage, ToolModelMessage } from "ai";
 import { z } from "zod";
@@ -154,6 +155,9 @@ export function wordsAlone(messages: ModelMessage[]): ModelMessage[] {
   return words;
 }
 
+/** What stands for a picture from a phone (decision record 0024). */
+const UNSEEN_PICTURE = "[A picture was here. This model cannot see pictures.]";
+
 const type = <T extends string>(value: T) => ({ type: z.literal(value) });
 const Text = z.object({ ...type("text"), text: z.string() });
 const Resource = z.object({ ...type("resource"), resource: z.object({ uri: z.string(), text: z.string() }) });
@@ -161,7 +165,7 @@ const Resource = z.object({ ...type("resource"), resource: z.object({ uri: z.str
 const Block = z.union([
   Text.transform(({ text }) => text),
   Resource.transform(({ resource }) => `${resource.uri}\n${resource.text}`),
-  z.object({ ...type("resource_link"), uri: z.string() }).transform(({ uri }) => `[resource link: ${uri}]`),
+  z.object({ ...type("resource_link"), uri: z.string() }).transform((link) => (attachmentOf(link) ? UNSEEN_PICTURE : `[resource link: ${link.uri}]`)),
   z.object({ type: z.string() }).transform((block) => `[${block.type} omitted]`),
 ]);
 const Prompt = z.object({ prompt: z.array(Block) });
