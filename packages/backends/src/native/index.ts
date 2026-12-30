@@ -32,6 +32,7 @@ import { offeredTools } from "./tools/index.ts";
 import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
 
 export type { TurnStats } from "./loop.ts";
+export { createClaudeDoor } from "./claude-door.ts";
 export { lookAtServer, type ServerLook, type ServerModel } from "./found.ts";
 export { askForModels, type Offer, type OfferedModel } from "./catalog.ts";
 export { removeMember, setMember } from "./json-edit.ts";

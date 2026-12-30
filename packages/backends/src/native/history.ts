@@ -68,7 +68,7 @@ export function cutSaid(message: ModelMessage, limit: number): ModelMessage {
  * The same with a replacement character for every half of a surrogate pair, in names too. A model or a phone that cuts
  * an emoji in two leaves one, JSON writes it as an escape, and strict servers refuse the whole request for it.
  */
-const wellFormed = <T>(value: T): T =>
+export const wellFormed = <T>(value: T): T =>
   JSON.parse(JSON.stringify(value).replace(/\\(?:ud[89a-f]..|.)/g, (code) => (code.length > 2 ? "\\ufffd" : code)));
 
 /** One model step as messages. The loop and the rebuild both use this, so the two cannot differ. */
@@ -209,7 +209,7 @@ const Update = z.discriminatedUnion("sessionUpdate", [
 ]);
 
 /** What stands for the answer that a turn did not come to. Mistral's template wants one between a result and a message. */
-const UNANSWERED = "(The turn ended here.)";
+export const UNANSWERED = "(The turn ended here.)";
 
 const RESTARTED =
   "\n[the session's backend restarted after this call: this process was stopped, and its pid may now belong to another process]";

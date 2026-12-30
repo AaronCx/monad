@@ -46,6 +46,8 @@ export interface Held {
   fits?: "yes" | "no-tools" | "no-chat" | "elsewhere";
   /** What it holds: as it is loaded, or as it would be. */
   context?: number;
+  /** The most that it can be loaded with, where its server says so. */
+  most?: number;
   /** Whether it can be shown pictures. Absent where the server does not say it, or not yet. */
   seesPictures?: boolean;
   isLoaded: boolean;
@@ -135,7 +137,7 @@ function heldByLmStudio({ type, key, loaded_instances: loaded, max_context_lengt
   }
   // The key of a model leads to one of those that are loaded, and nobody says to which.
   const context = loaded.length > 0 ? Math.min(...loaded.map(({ config }) => config.context_length)) : Math.min(max ?? USUAL_SIZE, USUAL_SIZE);
-  return { ...base, fits: capabilities?.trained_for_tool_use === false ? "no-tools" : "yes", context, seesPictures: capabilities?.vision };
+  return { ...base, fits: capabilities?.trained_for_tool_use === false ? "no-tools" : "yes", context, most: max, seesPictures: capabilities?.vision };
 }
 
 /** A build as llama.cpp names one: its number, and what of the source it is. Nothing else in this place is repeated anywhere. */
@@ -527,7 +529,7 @@ async function rest(ms: number, signal: AbortSignal): Promise<void> {
  * itself again, and the one that a chat brought in before. Where it does not fit into the memory, or somebody loads it at the
  * same time, the size is what LM Studio takes by itself.
  */
-async function loadedByLmStudio({ id, context = USUAL_SIZE }: Held, server: OllamaServer, signal: AbortSignal, wanted = USUAL_SIZE): Promise<Held> {
+async function loadedByLmStudio({ id, most }: Held, server: OllamaServer, signal: AbortSignal, wanted = USUAL_SIZE): Promise<Held> {
   let refusal: unknown;
   const load = async (path: string, body: object) => {
     try {
@@ -539,7 +541,7 @@ async function loadedByLmStudio({ id, context = USUAL_SIZE }: Held, server: Olla
       refusal ??= error;
     }
   };
-  await load("/api/v1/chat", { input: "Hi", context_length: wanted === USUAL_SIZE ? context : wanted, max_output_tokens: 1, store: false });
+  await load("/api/v1/chat", { input: "Hi", context_length: Math.min(wanted, most ?? wanted), max_output_tokens: 1, store: false });
   if (/just-in-time/i.test(String((refusal as Error | undefined)?.message))) {
     throw new UnfitServerError("does not load models by itself, as it is set up there. Load this one in LM Studio, or switch Just in Time Model Loading on in its server settings.");
   }
