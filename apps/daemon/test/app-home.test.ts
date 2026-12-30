@@ -247,6 +247,20 @@ describe("what the way home takes of a request", () => {
     expect((await keeps.machine()).status).toBe(200);
   });
 
+  test("a phone that lost the answer to its pairing asks again on the other way", async () => {
+    for (const first of ["home", "away"] as const) {
+      const s = openDoor(tempHome());
+      const { link, port } = await openPairing(s.door);
+      const away = new TestPhone({ baseUrl: `http://127.0.0.1:${port}`, name: "Pocket", keyKind: "secure-enclave", login: LOGIN, host: HOST });
+      const home = away.atHome(s.door.homePort as number);
+      const [one, two] = first === "home" ? [home, away] : [away, home];
+      const { status, json } = await one.pair(link);
+      expect({ first, status }).toEqual({ first, status: 200 });
+      Object.assign(two, { approvalKey: one.approvalKey, requestKey: one.requestKey, reveal: one.reveal, link: one.link, door: one.door });
+      expect({ first, again: (await two.pair(link)).json }).toEqual({ first, again: json });
+    }
+  });
+
   test("the key there is the one in the code, and a stranger counts as nobody's failure", async () => {
     const { door, home, away } = await paired();
     const other = home.at(home.baseUrl.href);

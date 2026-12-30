@@ -30,7 +30,8 @@ What the server behind the door reads in another way (`guard.ts`):
 - **The Host** is an IPv4 address, a name in `.local`, or one word, with any port. A name with another dot in it is somebody's in the public DNS, who
   could lead a web page here with it. On Tailscale's way it is still exactly the saved address.
 - **Tailscale's login** says nothing there, because its sender wrote it himself. A phone that paired over this door has none, and then none is compared
-  when it comes over Tailscale later. One that paired over Tailscale is refused there with another login, as before.
+  when it comes over Tailscale later. One that paired over Tailscale is refused there with another login, as before. So a phone that lost the
+  answer to its pairing may ask again on the other way.
 - A browser's headers and Funnel's are refused on both.
 
 ### Who gets through
