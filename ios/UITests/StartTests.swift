@@ -30,7 +30,10 @@ final class StartTests: XCTestCase {
         let wanted = app.buttons[name].firstMatch
         XCTAssert(wanted.waitForExistence(timeout: 15), name)
         var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (place.exists && place.isHittable ? place.frame.minY - 22 : app.frame.maxY - 40) }
-        for _ in 0..<20 where !isThere { app.scrollOn() }
+        for _ in 0..<20 {
+            if isThere { break }
+            app.scrollOn()
+        }
         XCTAssert(isThere, "\(name) is out of reach")
         XCTAssertGreaterThanOrEqual(wanted.frame.height, 44 - 0.001, "\(name) is hard to tap")
         wanted.tap()
@@ -183,7 +186,8 @@ final class StartTests: XCTestCase {
             let whole = app.staticTexts.matching(NSPredicate(format: "label == %@", sentence)).firstMatch
             XCTAssert(whole.exists && whole.frame.minX >= 0 && whole.frame.maxX <= app.frame.maxX, "the sentence is cut")
             let readOn = app.buttons["Read on"].firstMatch
-            for _ in 0..<20 where !start.exists {
+            for _ in 0..<20 {
+                if start.exists { break }
                 // It can have turned into "Start" since the last look.
                 if readOn.exists { readOn.tap() }
                 Thread.sleep(forTimeInterval: 0.6)
