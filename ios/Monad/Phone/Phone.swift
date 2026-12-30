@@ -40,6 +40,12 @@ extension AppEnvironment {
                 #endif
             }, phoneName: UIDevice.current.name)
         phone.mayOpen = { await Lock.mayOpen() }
+        #if DEBUG
+        // The monadd of a test is on this device, and nobody has to look around for it.
+        if NetworkTransport.loopbackPort() == nil { phone.homeNet = .phone }
+        #else
+        phone.homeNet = .phone
+        #endif
         #if DEBUG && targetEnvironment(simulator)
         return phone.withRequestKeysInSoftware()
         #else

@@ -1311,6 +1311,33 @@ final class DemoTests: XCTestCase {
         }
     }
 
+    /// The phone leaves the house. Only the list of the computers says that Studio is reached in another way now, and a message arrives as at home.
+    func testAMessageArrivesAfterThePhoneLeftHome() {
+        start(["-home", "YES"])
+        func isReached(_ way: String) {
+            app.buttons["Settings"].firstMatch.tap()
+            XCTAssert(app.staticTexts[way].waitForExistence(timeout: 15), "the list of the computers does not say: \(way)")
+            app.buttons["Close"].firstMatch.tap()
+            XCTAssert(app.staticTexts[way].waitForNonExistence(timeout: 10), "the sheet is still there")
+        }
+        isReached("In the same network, without Tailscale")
+        app.buttons["Leave home"].tap()
+        isReached("Through Tailscale")
+        open("Names for a sourdough starter")
+        XCTAssert(composer.waitForExistence(timeout: 10))
+        app.write("Make it shorter", in: composer)
+        app.buttons["Send"].tap()
+        let question = app.buttons.matching(NSPredicate(format: "identifier == 'strip' OR label IN %@", ["Allow once", "Read on"])).firstMatch
+        XCTAssert(question.waitForExistence(timeout: 15), "the agent did not get to its question")
+        // The question can cover the lower half.
+        for _ in 0..<8 where !sent.firstMatch.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4)))
+        }
+        XCTAssertEqual(sent.count, 1, "it stands there more than once, or not at all")
+        XCTAssertFalse(sees("Not connected", timeout: 1))
+    }
+
     func testEverySheetClosesAgain() {
         start()
         for name in ["Usage", "Settings", "New session"] {
