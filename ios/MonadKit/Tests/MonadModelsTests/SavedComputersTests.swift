@@ -188,6 +188,77 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         await app.end()
     }
 
+    // MARK: Where a computer is at home
+
+    private static let homes = SavedHomes(addresses: [HomeAddress(host: "192.168.50.20", port: 7333), HomeAddress(host: "studio.local", port: 7333)])
+
+    /// At home without Tailscale there would be no answer to learn them from. An answer says them each time, and the Keychain is not written for that.
+    @Test func whereItIsAtHomeIsKeptOverAStart() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let store = CountingSecrets()
+        var services = environment([studio])
+        services.secrets = store
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: "Studio", key: key)
+        let phone = try #require(try app.savedComputer(studio.id)).credentials
+        let before = store.written.count
+        for homes in [Self.homes, Self.homes, SavedHomes(), SavedHomes(), Self.homes] { app.remember(homes: homes, of: phone) }
+        #expect(store.written.count == before + 3)
+        // What else is written down leaves them as they are.
+        app.remember(door: "AAAAAAAAAAAAAAAAAAAAAA", name: "Other", of: phone)
+        await app.end()
+        let again = AppModel(services)
+        await again.load()
+        let saved = try #require(try again.savedComputer(studio.id))
+        #expect(again.machines.count == 1 && saved.homes == Self.homes && saved.name == "Other")
+        await again.end()
+    }
+
+    /// Whoever pairs with it again hears from it where it is, and the one that was paired before has no say in it.
+    @Test func aNewPairingBeginsWithoutAHome() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = AppModel(environment([studio]))
+        let (first, second) = (SoftwareKey(), SoftwareKey())
+        let old = await studio.device(named: "Duo", key: first)
+        try await app.add(old, name: "Studio", key: first)
+        app.remember(homes: Self.homes, of: old)
+        #expect(try app.savedComputer(studio.id)?.homes == Self.homes)
+        try await app.add(studio.device(named: "Duo", key: second), name: "Studio", key: second)
+        #expect(try app.savedComputer(studio.id)?.homes == nil)
+        app.remember(homes: Self.homes, of: old)
+        #expect(try app.savedComputer(studio.id)?.homes == nil)
+        await app.end()
+    }
+
+    /// The list of an app from before has none, and one of an app of later can have others. Neither costs a pairing.
+    @Test(arguments: [
+        (nil, nil), ("7", nil), ("null", nil), (#"{"addresses":"x","networks":[7]}"#, SavedHomes()), ("{}", SavedHomes()),
+        (#"{"addresses":[{"host":"10.0.0.4","port":7333}]}"#, SavedHomes(addresses: [HomeAddress(host: "10.0.0.4", port: 7333)])),
+        (#"{"addresses":[{"host":"10.0.0.4","port":7333}],"networks":"x"}"#, SavedHomes(addresses: [HomeAddress(host: "10.0.0.4", port: 7333)])),
+        (#"{"addresses":[{"host":"10.0.0.4","port":99999}],"networks":[]}"#, SavedHomes()),
+    ] as [(String?, SavedHomes?)])
+    func homesInAnotherFormCostNoPairing(kept: String?, read: SavedHomes?) async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let secrets = FakeSecrets()
+        let app = AppModel(environment([studio, tower], secrets: secrets))
+        for machine in [studio, tower] {
+            let key = SoftwareKey()
+            try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key)
+        }
+        await app.end()
+        let data = try #require(try secrets.read("computers"))
+        var list = try #require(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        #expect(list.allSatisfy { $0["homes"] == nil })
+        list[0]["homes"] = try kept.map { try JSONSerialization.jsonObject(with: Data($0.utf8), options: .fragmentsAllowed) }
+        try secrets.write(JSONSerialization.data(withJSONObject: list), as: "computers")
+        let again = AppModel(environment([studio, tower], secrets: secrets))
+        await again.load()
+        #expect(again.machines.map(\.id) == [studio.id, tower.id] && !secrets.has("computers.unreadable"))
+        #expect(try again.savedComputer(studio.id)?.homes == read)
+        await again.end()
+    }
+
     /// The copy of a computer is kept by its id, and that is in every link. An ordinary new pairing takes it over, and one with other keys
     /// can be of somebody else.
     @Test func whatIsKeptOfAComputerIsForTheSameKeysOnly() async throws {
