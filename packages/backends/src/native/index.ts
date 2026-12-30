@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
-import { type BackendHooks, BackendSetupError, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
+import { attachmentLink, type BackendHooks, BackendSetupError, monadStateDir, pictureGone, type RunOptions, type SessionBackend } from "@aaroncx/engine";
 import { parseBackendId, type SessionMode, type SessionRecord, USAGE_PARTIAL_META_KEY } from "@aaroncx/protocol";
 import { type LanguageModelMiddleware, tool, wrapLanguageModel } from "ai";
 import { z } from "zod";
@@ -181,10 +181,17 @@ export class NativeBackend implements SessionBackend {
       keys: this.keys,
       context: (toolCallId) => ({ ...context, toolCallId }),
       onError: hooks.onError,
+      picture: (picture) => {
+        const [block] = hooks.withPictures?.([attachmentLink(picture)]) ?? [];
+        return block?.type === "image" ? { type: "file", mediaType: block.mimeType, data: block.data } : pictureGone(picture);
+      },
       onStats: options.onStats ?? (() => {}),
       ownCalls: new Set(),
       elided: new Set(),
       saidLimit: SAID_LIMIT,
+      oldPictures: 0,
+      refusedPictures: 0,
+      pictureSizes: new Map(),
     };
   }
 
@@ -262,7 +269,7 @@ export class NativeBackend implements SessionBackend {
       return;
     }
     const runsOn = this.modelOf(backend, config);
-    this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, tokensPerChar: undefined };
+    this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, oldPictures: 0, refusedPictures: 0, pictureSizes: new Map(), tokensPerChar: undefined };
     this.backend = backend;
     this.configured = config;
   }

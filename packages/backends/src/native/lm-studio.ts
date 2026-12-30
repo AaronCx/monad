@@ -1,6 +1,7 @@
 import type { APICallError, LanguageModel } from "ai";
 import { z } from "zod";
 import { type OllamaServer, parsed, question } from "./ollama.ts";
+import { PICTURE_TOKENS } from "./pictures.ts";
 
 /**
  * LM Studio leaves messages out of the middle of a chat that is too long, with a status of success, and nothing in a request
@@ -41,6 +42,9 @@ const NUMBER = /request \((\d+) tokens\) exceeds/;
 const Usage = z.object({ usage: z.object({ prompt_tokens: z.int().positive() }) });
 
 const textOf = (part: Part): string => {
+  if (part.type === "file") {
+    return "[picture]"; // It is no text, and has a size of its own (PICTURE_TOKENS).
+  }
   if (part.type === "text" || part.type === "reasoning") {
     return part.text;
   }
@@ -52,11 +56,19 @@ const textsOf = ({ prompt, tools = [] }: Asked) => [
   tools.length > 0 ? JSON.stringify(tools) : "",
   ...prompt.map(({ role, content }) => `${role} ${typeof content === "string" ? content : (content as Part[]).map(textOf).join("\n")}`),
 ];
+/** The pictures of a request by their bytes, and the second of the same ones by its number. */
+const picturesOf = (prompt: Asked["prompt"]): string[] => {
+  const parts = prompt.flatMap(({ content }) => (typeof content === "string" ? [] : (content as Part[])));
+  const hashes = parts.flatMap((part) => (part.type === "file" ? [Bun.hash(JSON.stringify(part.data))] : []));
+  return hashes.map((hash, at) => `${hash} ${hashes.slice(0, at).filter((before) => before === hash).length}`);
+};
 
 /** Keeps for the chat of one model what LM Studio counted. */
 export class ChatCount {
   /** The last request that was answered, and its tokens. */
   private last: { texts: string[]; tokens: number } | undefined;
+  /** The pictures in it, and the most tokens that they took together. */
+  private pictures = { inIt: new Set<string>(), tokens: 0 };
   /** The tokens of so many letters that no chat fits beside them. */
   private letters: { of: string; tokens: number } | undefined;
 
@@ -65,7 +77,7 @@ export class ChatCount {
   /**
    * The longest answer that there is room for, `asked.maxOutputTokens` at most, and what to do with LM Studio's own count of the
    * request. Throws where the chat does not fit. A text has no more tokens than bytes. Where that alone is not enough to know,
-   * LM Studio is asked for the number.
+   * LM Studio is asked for the number. Of a picture that it has not counted yet nobody knows it.
    */
   async roomFor(asked: Asked, model: Loaded, signal: AbortSignal): Promise<{ longest: number; read: (tokens: number) => void }> {
     const { last } = this;
@@ -75,8 +87,11 @@ export class ChatCount {
     const added = goesOn && last ? texts.slice(last.texts.length) : texts;
     const toolSize = goesOn ? 0 : (texts[0] as string).length;
     const template = AROUND_A_MESSAGE * added.length + (goesOn ? 0 : TEMPLATE + PER_TOOL_CHARACTER * toolSize);
+    const newOnes = picturesOf(asked.prompt.slice(goesOn && last ? last.texts.length - 1 : 0));
+    const counted = PICTURE_TOKENS * newOnes.filter((picture) => this.pictures.inIt.has(picture)).length;
+    const pictures = PICTURE_TOKENS * newOnes.length - counted + Math.min(counted, this.pictures.tokens);
     const wanted = asked.maxOutputTokens ?? ENOUGH;
-    const left = (tokens: number) => Math.floor(model.size - before - template - tokens);
+    const left = (tokens: number) => Math.floor(model.size - before - template - pictures - tokens);
     const text = added.join("\n");
     let room = left(Buffer.byteLength(text));
     let known = before;
@@ -94,6 +109,8 @@ export class ChatCount {
         if (tokens < SAME * known) {
           throw new CutChatError(`LM Studio read ${tokens} tokens of a chat that has about ${known}: it exceeds the context of the model as it is loaded now`);
         }
+        const taken = Math.min(pictures, Math.max(0, tokens - SAME * known));
+        this.pictures = { inIt: new Set(picturesOf(asked.prompt)), tokens: taken + (goesOn ? this.pictures.tokens : 0) };
         this.last = { texts, tokens };
       },
     };

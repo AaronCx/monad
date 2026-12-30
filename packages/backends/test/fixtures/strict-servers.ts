@@ -80,7 +80,9 @@ function next(name: string, said: string, results: string[]): { text: string; ca
 function lastTurn(messages: Json[]): [said: string, results: string[]] {
   const at = messages.findLastIndex(({ role }) => role === "user");
   const results = messages.slice(at).filter(({ role }) => role === "tool");
-  return [messages[at]?.content, results.map(({ content }) => content)];
+  const said = messages[at]?.content;
+  const words = Array.isArray(said) ? said.flatMap(({ text }) => text ?? []).join("\n") : said;
+  return [words, results.map(({ content }) => content)];
 }
 
 /** An answer of the OpenAI-compatible form. What a gateway thought comes before it, and its calls can have a mark. */

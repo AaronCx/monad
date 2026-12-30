@@ -6,6 +6,8 @@
  * - A chat that is longer is refused with 400 when `truncate` is false. Otherwise its oldest messages are left out, and
  *   the answer comes with 200 and says nothing of it (`cut` counts them). One before 0.12.6 does not know `truncate`.
  * - Arguments of a call are an object, and a string is refused. A model without tools refuses a request that has any.
+ * - Pictures are beside the text of a message, each a base64. One counts as many tokens as with Gemma, whatever its size
+ *   (`pictureTokens`). A model without `vision` refuses them, which was not measured.
  * - A model with `remote` runs at another company. /api/tags, /api/show and each line of an answer name it, but /api/show not
  *   where the name's tag ends in "cloud": such a question goes on to that company, whose answer has no word of it.
  * - Its first page says that it is an Ollama, which other programs with some of its pages do not (`KOBOLD`).
@@ -49,8 +51,9 @@ export const RUNNER_GONE = "an error was encountered while running the model: un
 /** What it says with status 500 when that program ends each time that it loads the model (seen on a real one). */
 export const NOT_LOADED = "model failed to load, this may be due to resource limitations or an internal error, check ollama server logs for details";
 
-/** The characters of a chat, which are as good a count of its tokens as a fake can have. */
-const charsOf = (...sent: unknown[]) => sent.map((each) => JSON.stringify(each ?? "").length).reduce((a, b) => a + b);
+/** The characters of a chat, which are as good a count of its tokens as a fake can have. A picture has none. */
+const charsOf = (...sent: unknown[]) => sent.map((each) => JSON.stringify(each ?? "", (name, value) => (name === "images" ? undefined : value)).length).reduce((a, b) => a + b);
+const picturesIn = (messages: Json[]) => messages.reduce((sum, { images = [] }) => sum + images.length, 0);
 
 const atLeast = (version: string, least: number[]) => {
   const has = version.split(".").map(Number);
@@ -95,9 +98,9 @@ function answer(messages: Json[]): (Json | undefined)[] {
 
 /** `port`: for one that comes to a place where somebody looks already. */
 export function startFakeOllama(
-  options: { version?: string; key?: string; models?: Record<string, FakeModel>; charsPerToken?: number; port?: number } = {},
+  options: { version?: string; key?: string; models?: Record<string, FakeModel>; charsPerToken?: number; pictureTokens?: number; port?: number } = {},
 ) {
-  const tokensOf = (...sent: unknown[]) => Math.ceil(charsOf(...sent) / (options.charsPerToken ?? 4));
+  const tokensOf = (messages: Json[], tools: unknown) => Math.ceil(charsOf(messages, tools) / (options.charsPerToken ?? 4)) + picturesIn(messages) * (options.pictureTokens ?? 256);
   const requests: OllamaAsked[] = [];
   /** By model, the size that it was last loaded with: what `ollama ps` shows. */
   const loaded: Record<string, number> = {};
@@ -130,6 +133,9 @@ export function startFakeOllama(
     }
     if (tools?.length > 0 && !(found.capabilities ?? ["completion", "tools"]).includes("tools")) {
       return refuse(`registry.ollama.ai/library/${model} does not support tools`);
+    }
+    if (picturesIn(messages) > 0 && !found.capabilities?.includes("vision")) {
+      return refuse("this model is missing data required for image input");
     }
     const size = Math.min(sizes.num_ctx ?? USUAL_CONTEXT, found.context);
     loaded[model] = size;

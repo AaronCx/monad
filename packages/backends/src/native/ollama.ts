@@ -377,11 +377,13 @@ function messagesOf(message: Message): object[] {
       return [{ role: "tool", content, tool_name: toolName, tool_call_id: toolCallId }];
     });
   }
-  const content = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+  const content = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+  // It has them beside the text, whatever their place in it was.
+  const images = message.content.flatMap((part) => (part.type === "file" && part.data.type === "data" ? [part.data.data] : []));
   const tool_calls = message.content.flatMap((part) =>
     part.type === "tool-call" ? [{ id: part.toolCallId, function: { name: part.toolName, arguments: part.input } }] : [],
   );
-  return [{ role: message.role, content, ...(tool_calls.length > 0 ? { tool_calls } : {}) }];
+  return [{ role: message.role, content, ...(images.length > 0 ? { images } : {}), ...(tool_calls.length > 0 ? { tool_calls } : {}) }];
 }
 
 function finishOf({ done_reason: raw, done, prompt_eval_count, eval_count }: Partial<Answer>, calls: number): Finish {

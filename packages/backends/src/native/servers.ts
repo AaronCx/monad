@@ -46,6 +46,8 @@ export interface Held {
   fits?: "yes" | "no-tools" | "no-chat" | "elsewhere";
   /** What it holds: as it is loaded, or as it would be. */
   context?: number;
+  /** Whether it can be shown pictures. Absent where the server does not say it, or not yet. */
+  seesPictures?: boolean;
   isLoaded: boolean;
 }
 
@@ -100,7 +102,7 @@ const LmModel = z.object({
   max_context_length: Size,
   format: z.string().nullish().catch(undefined),
   size_bytes: z.number().catch(0),
-  capabilities: z.object({ trained_for_tool_use: z.boolean().optional() }).optional().catch(undefined),
+  capabilities: z.object({ trained_for_tool_use: z.boolean().optional(), vision: z.boolean().optional() }).optional().catch(undefined),
 });
 
 /**
@@ -133,7 +135,7 @@ function heldByLmStudio({ type, key, loaded_instances: loaded, max_context_lengt
   }
   // The key of a model leads to one of those that are loaded, and nobody says to which.
   const context = loaded.length > 0 ? Math.min(...loaded.map(({ config }) => config.context_length)) : Math.min(max ?? USUAL_SIZE, USUAL_SIZE);
-  return { ...base, fits: capabilities?.trained_for_tool_use === false ? "no-tools" : "yes", context };
+  return { ...base, fits: capabilities?.trained_for_tool_use === false ? "no-tools" : "yes", context, seesPictures: capabilities?.vision };
 }
 
 /** A build as llama.cpp names one: its number, and what of the source it is. Nothing else in this place is repeated anywhere. */
@@ -144,6 +146,7 @@ const Props = z.object({
   role: z.string().optional(),
   default_generation_settings: z.object({ n_ctx: z.int().nonnegative() }),
   chat_template_caps: z.object({ supports_tools: z.boolean().optional() }).optional().catch(undefined),
+  modalities: z.object({ vision: z.boolean() }).optional().catch(undefined),
 });
 const Gguf = z.object({
   id: z.string(),
@@ -175,7 +178,7 @@ function cutsChats(version: string | undefined): boolean {
  * llama-server has its version, its size and what the chat template of its model can do on one page, and says in its list that
  * it is a llama.cpp. `known` is what models of a router said while they were loaded.
  */
-async function llamaCpp(server: OllamaServer, signal: AbortSignal, known: Map<string, Pick<Held, "fits" | "context">>): Promise<Listing | undefined> {
+async function llamaCpp(server: OllamaServer, signal: AbortSignal, known: Known): Promise<Listing | undefined> {
   const page = await ask(server, "/props", signal);
   if (isLoading(page)) {
     return { is: "llama-cpp", held: [], loading: true };
@@ -228,8 +231,9 @@ async function llamaCpp(server: OllamaServer, signal: AbortSignal, known: Map<st
 const isSilent = ({ architecture }: Gguf) => architecture?.output_modalities.includes("text") === false;
 const NO_CHAT = { fits: "no-chat" as const };
 const namesOf = ({ id, aliases }: Gguf) => ({ id, also: aliases, name: /\.gguf$/i.test(id) ? nameOf(`/${id}`) : nameOf(id) });
-const saidBy = ({ chat_template_caps, default_generation_settings: { n_ctx } }: z.infer<typeof Props>) => ({
+const saidBy = ({ chat_template_caps, modalities, default_generation_settings: { n_ctx } }: z.infer<typeof Props>) => ({
   fits: chat_template_caps?.supports_tools === false ? ("no-tools" as const) : ("yes" as const),
+  seesPictures: modalities?.vision,
   ...(n_ctx > 0 ? { context: n_ctx } : {}),
 });
 
@@ -249,7 +253,7 @@ async function vllm(server: OllamaServer, signal: AbortSignal): Promise<Listing 
   return { is: "vllm", held: list.data.map((model) => ({ id: model.id, name: nameOf(model.id), also: [], fits: "yes", context: sizeOf(model), isLoaded: true })) };
 }
 
-export type Known = Map<string, Pick<Held, "fits" | "context">>;
+export type Known = Map<string, Pick<Held, "fits" | "context" | "seesPictures">>;
 
 /** What a server has that is of this kind, or undefined where another program answers. Throws where nobody does in time. */
 export async function listedBy(kind: ServerKind, server: OllamaServer, signal: AbortSignal, known: Known = new Map()): Promise<Listing | undefined> {
@@ -311,6 +315,8 @@ export interface Ready {
   answers: string[];
   size?: number;
   onlyTalks: boolean;
+  /** Undefined where the server does not say it. */
+  seesPictures?: boolean;
 }
 
 export interface Wanted {
@@ -411,11 +417,11 @@ export async function lookForChat(wanted: Wanted, server: OllamaServer, signal: 
       leave();
       return undefined;
     }
-    const { is: kind, held: { id, also, fits, context } } = found;
+    const { is: kind, held: { id, also, fits, context, seesPictures } } = found;
     if (wanted.isForFiles && fits === "no-tools") {
       throw onlyToTalk();
     }
-    return { ready: { kind, id, answers: [id, ...also], size: context, onlyTalks: fits === "no-tools" }, leave };
+    return { ready: { kind, id, answers: [id, ...also], size: context, onlyTalks: fits === "no-tools", seesPictures }, leave };
   } catch (error) {
     void Promise.resolve(loading).then(leave, leave);
     throw error;

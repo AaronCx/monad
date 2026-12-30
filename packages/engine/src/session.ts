@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+  type ContentBlock,
   type PromptRequest,
   type PromptResponse,
   RequestError,
@@ -520,6 +521,11 @@ export interface BackendHooks {
    * model. Optional: absent where there is no session yet.
    */
   replayTurns?(): EventRecord[];
+  /**
+   * Blocks of a prompt in the log with the bytes of their pictures (Attachments.forAgent), for a backend that reads the log
+   * by itself. Every other one gets them in its message. Optional: absent where there are no pictures.
+   */
+  withPictures?(prompt: ContentBlock[]): ContentBlock[];
   /**
    * The mode that the session's vendor was in last, as the log has it, whichever process said it. A backend says it for a vendor
    * that does not (AcpClientBackend.prompt). One that decides by itself lives for one answer, and what the next one is told of the
@@ -3688,6 +3694,7 @@ export class SessionManager {
           const letOut = new Set(this.promptsLetOut(id, events).map(({ seq }) => seq));
           return events.filter(({ kind, seq }) => kind !== "prompt" || letOut.has(seq));
         },
+        withPictures: (prompt) => this.attachments.forAgent(prompt),
         lastVendorMode: () => this.store.lastVendorMode(id),
         noteOffer: whileOpen((offer) => {
           try {
