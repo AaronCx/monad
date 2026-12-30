@@ -839,8 +839,8 @@ describe("test mode", () => {
     expect((await phone.machine()).status).toBe(200);
     // It signs the address of app.json all the same, and not where it connects to.
     expect(said(await phone.machine({ fields: { address: "https://monad-test.example:7443" }, unsigned: true }))).toEqual(unsigned(401, "unauthorized"));
-    // A device paired without a login is refused one later.
-    expect(said(await phone.machine({ headers: { "tailscale-user-login": LOGIN } }))).toEqual(refused(403, "login_refused"));
+    // No login belongs to a device that paired without one, as over the home network, so none is another's.
+    expect((await phone.machine({ headers: { "tailscale-user-login": LOGIN } })).status).toBe(200);
   });
 
   test("without it a software key is refused", async () => {

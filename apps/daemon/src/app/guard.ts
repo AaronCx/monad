@@ -14,6 +14,8 @@ export interface ScreenOptions {
   testMode: boolean;
   /** The port the app listener is bound to. */
   port: number;
+  /** The request came through the door for the home network and not through `tailscale serve` (decision record 0023). */
+  direct?: boolean;
 }
 
 export type Screened = { ok: true; login: string | undefined } | { ok: false; code: AppErrorCode };
@@ -21,11 +23,24 @@ export type Screened = { ok: true; login: string | undefined } | { ok: false; co
 /** A login as Tailscale writes it: no control character, and not absurdly long. */
 const LOGIN = /^[^\p{Cc}]{1,256}$/u;
 
-export function screenAppRequest(rawHeaders: string[], options: ScreenOptions): Screened {
+/**
+ * What a phone calls this computer in the network that both are in: an IPv4 address, a name in ".local", or one word. A
+ * name with any other dot in it is somebody's in the public DNS, who can lead a web page here with it.
+ */
+const DIRECT_HOST = /^(?:\d{1,3}(?:\.\d{1,3}){3}|[a-z0-9_-]+(?:\.local)?)(?::\d{1,5})?$/;
+
+/** Whether the Host is one under which this computer serves phones on this way. Without an address there is none. */
+function hostFits(host: string, { address, testMode, port, direct }: ScreenOptions): boolean {
+  if (address === undefined) {
+    return false;
+  }
   // Exactly the host and port of the saved address: `tailscale serve` passes the phone's Host through unchanged.
+  return direct ? DIRECT_HOST.test(host) : host === new URL(address).host || (testMode && host === `127.0.0.1:${port}`);
+}
+
+export function screenAppRequest(rawHeaders: string[], options: ScreenOptions): Screened {
   const host = singleHeader(rawHeaders, "host")?.toLowerCase();
-  const allowed = options.address === undefined ? [] : [new URL(options.address).host, ...(options.testMode ? [`127.0.0.1:${options.port}`] : [])];
-  if (host === undefined || !allowed.includes(host)) {
+  if (host === undefined || !hostFits(host, options)) {
     return { ok: false, code: "host_refused" };
   }
   if (fromBrowser(rawHeaders)) {
@@ -34,6 +49,10 @@ export function screenAppRequest(rawHeaders: string[], options: ScreenOptions): 
   // Serve marks what came through Funnel, from the public internet, and strips any copy a client sent.
   if (headerCount(rawHeaders, TAILSCALE_FUNNEL_HEADER) > 0) {
     return { ok: false, code: "funnel_refused" };
+  }
+  // No proxy of Tailscale's stands before that door, so a login there is whatever its sender wrote.
+  if (options.direct) {
+    return { ok: true, login: undefined };
   }
   // Serve adds the login of the tailnet user for every request from a tailnet device, and none for Funnel
   // or for tagged devices. Who the login must be is decided later: the one seen at pairing.
