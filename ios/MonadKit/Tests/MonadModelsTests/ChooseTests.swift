@@ -81,6 +81,8 @@ import Testing
         ])
         talk.openPage(for: .skip)
         #expect(talk.wordPage == nil)
+        // The conversation reads them by itself as well, once it is open. That answer is of before too.
+        try await eventually("both reads") { await room.count("GET /sessions/\(room.session)/options") >= 2 }
         await room.host.allow(.skip, on: talk.deviceId)
         await room.machine.refresh()
         #expect(talk.freeChoices.map(\.why) == [Self.notAllowed(.auto), Self.notAllowed(.skip)])
