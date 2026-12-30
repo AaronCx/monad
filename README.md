@@ -730,6 +730,9 @@ it chooses, is in [the app's README](ios/README.md#at-home-and-on-the-go). No iP
 
 [Decision record 0023](docs/decisions/0023-home-door.md) has the design and what it costs.
 
+**From anywhere without Tailscale** is being built. `monad relay --allow <name of a computer>` is the first half of it: a pipe for bytes that you run
+on a small server, where the computer and the phone will meet. It cannot read what passes. `monadd` does not call one yet.
+
 **A lost phone.** Run `monad device revoke <name or id>` on each computer: that shuts it out on every way. Remove it from your tailnet too,
 which shuts it out at once of every computer that has no door for the home network. Mark it as lost at Apple: a locked phone signs nothing.
 

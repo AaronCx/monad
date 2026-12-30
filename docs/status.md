@@ -62,6 +62,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Nothing asks, with opencode too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below. The app has the choice since #117 |
 | Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app shows it in its list and can start it, and has nothing of its own for it |
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app does not use it yet |
+| A relay of one's own | `feat/relay` | `monad relay` is built: the program between a phone and a computer that both call out to. monadd does not call it yet: see below |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7, 8 and 10 | | not started |
 
@@ -171,6 +172,13 @@ opencode asks as ever, and monad says yes and writes it down.
   judge, and Codex has one.
 - Tried with the pinned opencode against a made-up model: every action of the tests with a no, with a yes and with nothing asked; "ask again" and Stop in the middle
   of an answer. Not with a real model, so how often a model asks for an edit that does not fit is not known.
+
+## A relay of one's own
+
+Built 2026-12-30 on `feat/relay`, on top of the door for the home network. `monad relay --allow <name>` is a pipe for bytes on port 7334 that anybody can run, on a small server or at home. A computer calls it, a
+phone calls it, and it joins the two. It cannot read what passes, and it needs neither monadd nor a state directory there. Decision record 0023, "The relay", has what is said on the wire, the limits, and what whoever runs one can see.
+
+- Its tests also ran on Linux, in a container. Not tried: a real server, a router, and an iPhone.
 
 ## monadd starts by itself
 
