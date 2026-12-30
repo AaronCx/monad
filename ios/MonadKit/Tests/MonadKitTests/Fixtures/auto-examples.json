@@ -1,0 +1,416 @@
+{
+  "note": "What auto-v1 adds to modes-v1 (modes-examples.json, whose words hold here too): the vendor decides by itself in a session (decision record 0018). monadd's test sends the requests in this order, from a phone that the computer allows `auto` and not `skip`, and compares each answer; the app's are to read them. `log` is an event of the session's log: a call that ended, about which Claude decided and nobody else. `events` are payloads of permissions_changed: how it begins, then every end of it while an answer runs, then every end of it between two answers. `reasons` are the sentences of permissions_refused that are said of `auto` alone, with the one that names its own word.",
+  "capability": "auto-v1",
+  "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+  "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+  "projectId": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f",
+  "number": "Zk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE",
+  "offers": {
+    "allowed": [
+      {
+        "id": "ask",
+        "offered": true
+      },
+      {
+        "id": "auto",
+        "offered": true
+      },
+      {
+        "id": "skip",
+        "offered": false,
+        "reason": "allow_on_computer",
+        "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip"
+      }
+    ],
+    "notAllowed": [
+      {
+        "id": "ask",
+        "offered": true
+      },
+      {
+        "id": "auto",
+        "offered": false,
+        "reason": "allow_on_computer",
+        "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow auto"
+      },
+      {
+        "id": "skip",
+        "offered": false,
+        "reason": "allow_on_computer",
+        "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip"
+      }
+    ],
+    "changedAddress": [
+      {
+        "id": "ask",
+        "offered": true
+      },
+      {
+        "id": "auto",
+        "offered": false,
+        "reason": "changed_address",
+        "message": "This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one."
+      },
+      {
+        "id": "skip",
+        "offered": false,
+        "reason": "allow_on_computer",
+        "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "name": "a start in which Claude decides by itself",
+      "method": "POST",
+      "target": "/app/v1/sessions?permissions=auto",
+      "signed": true,
+      "body": {
+        "backend": "claude-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f",
+        "prompt": {
+          "id": "6c1d2e3f-9a1b-4c2d-8e3f-1b2c3d4e5f60",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions?permissions=auto\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\ne03decc8288a46111bf3ceb529dc04d953998f0bd95ba5990fbbf232754c664a",
+      "status": 200,
+      "answer": {
+        "id": "01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58",
+        "title": "Mend the test that fails",
+        "project": {
+          "id": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f",
+          "name": "app"
+        },
+        "backend": "claude-acp",
+        "model": null,
+        "effort": null,
+        "mode": "auto",
+        "permissions": "auto",
+        "permissionsBy": {
+          "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+          "name": "Pocket"
+        },
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Mend the test that fails",
+        "context": null,
+        "createdAt": "2026-12-23T16:15:20.614Z",
+        "lastActiveAt": "2026-12-23T16:15:20.621Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": true,
+        "lastSeq": 4
+      }
+    },
+    {
+      "name": "a message while the first one is answered",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58/prompt?permissions=auto",
+      "signed": true,
+      "body": {
+        "id": "7d2e3f40-0b1c-4d2e-9f30-2c3d4e5f6071",
+        "text": "Then look at the docs too"
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58/prompt?permissions=auto\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n32b1d5273fc88a103c3a109025eb7745b98baa7a54a495d0e0bf209120c96ee8",
+      "status": 200,
+      "answer": {
+        "id": "7d2e3f40-0b1c-4d2e-9f30-2c3d4e5f6071",
+        "state": "queued"
+      }
+    },
+    {
+      "name": "a message that was signed for a session in which nothing asks",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58/prompt?permissions=skip",
+      "signed": true,
+      "body": {
+        "id": "for-another-word",
+        "text": "One more thing"
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58/prompt?permissions=skip\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n5617986b3d1d3a0afef3fafa1953394a1d55a44b9bc3d9517e7c6c66c683eaf5",
+      "status": 409,
+      "answer": {
+        "error": {
+          "code": "permissions_changed",
+          "message": "Who says yes in this session has changed. Look at it again, then send the message once more. If the same comes back, have the session ask again. On the computer: monad permissions ask <session>"
+        }
+      }
+    },
+    {
+      "name": "a person is asked again, in the middle of the answer: that is stopped",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58/ask-again",
+      "signed": false,
+      "body": {},
+      "status": 200,
+      "answer": {
+        "id": "01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58",
+        "title": "Mend the test that fails",
+        "project": {
+          "id": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f",
+          "name": "app"
+        },
+        "backend": "claude-acp",
+        "model": null,
+        "effort": null,
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Mend the test that fails",
+        "context": null,
+        "createdAt": "2026-12-23T16:15:20.614Z",
+        "lastActiveAt": "2026-12-23T16:15:20.621Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 7
+      }
+    },
+    {
+      "name": "Claude is to decide again, while the message that waited is answered",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58/asking?permissions=auto",
+      "signed": true,
+      "body": {},
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58/asking?permissions=auto\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": 409,
+      "answer": {
+        "error": {
+          "code": "turn_running",
+          "message": "The agent is still answering. Wait until it is done, or stop it first."
+        }
+      }
+    },
+    {
+      "name": "the same between two answers",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58/asking?permissions=auto",
+      "signed": true,
+      "body": {},
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58/asking?permissions=auto\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": 200,
+      "answer": {
+        "id": "01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58",
+        "title": "Mend the test that fails",
+        "project": {
+          "id": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f",
+          "name": "app"
+        },
+        "backend": "claude-acp",
+        "model": null,
+        "effort": null,
+        "mode": "auto",
+        "permissions": "auto",
+        "permissionsBy": {
+          "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+          "name": "Pocket"
+        },
+        "state": "idle",
+        "openQuestions": 0,
+        "lastLine": "Then look at the docs too",
+        "context": null,
+        "createdAt": "2026-12-23T16:15:20.614Z",
+        "lastActiveAt": "2026-12-23T16:15:20.621Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": true,
+        "lastSeq": 12,
+        "permissionsUntil": "2026-12-23T18:15:20.772Z"
+      }
+    },
+    {
+      "name": "the same from another phone, which the computer does not allow it",
+      "phone": "another",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58/asking?permissions=auto",
+      "signed": true,
+      "body": {},
+      "status": 403,
+      "answer": {
+        "error": {
+          "code": "permissions_refused",
+          "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow auto",
+          "reason": "allow_on_computer"
+        }
+      }
+    },
+    {
+      "name": "nothing is to ask, which the computer does not allow this phone",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58/asking?permissions=skip",
+      "signed": true,
+      "body": {},
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b4a9c2-8e21-7b4f-9d66-3a7f1e2cab58/asking?permissions=skip\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": 403,
+      "answer": {
+        "error": {
+          "code": "permissions_refused",
+          "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip",
+          "reason": "allow_on_computer"
+        }
+      }
+    }
+  ],
+  "log": [
+    {
+      "kind": "update",
+      "payload": {
+        "sessionId": "vendor",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "toolu_01",
+          "status": "completed",
+          "_meta": {
+            "monad.sh/decidedBy": "claude"
+          }
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "from": "ask",
+      "to": "auto",
+      "by": "Pocket",
+      "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+      "reason": "person",
+      "message": "Claude decides by itself in this session from now on, and most things run without a question. The judge is Anthropic's, not monad's: it can be wrong, and it is no sandbox. The judge does not see everything: Claude can change files in the folder and read any file of yours without it, and what your own Claude settings allow runs without it too. Some things are refused, and after several refusals in one answer you are asked. What Claude still runs in the background from before ends with the next message. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "Pocket",
+      "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+      "reason": "person",
+      "message": "From now on this session asks. What Claude was doing was stopped. Commands that it has started can go on."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "monad",
+      "reason": "computer",
+      "message": "The computer does not allow it any more. This session asks again. What Claude was doing was stopped. Commands that it has started can go on."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "human",
+      "reason": "mode",
+      "message": "The mode of this session is being switched. It asks again. What Claude was doing was stopped. Commands that it has started can go on."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "monad",
+      "reason": "model",
+      "message": "This model has no automatic mode in Claude Code. This session asks again. What Claude was doing was stopped. Commands that it has started can go on."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "monad",
+      "reason": "address",
+      "message": "Claude Code may talk to another address than Anthropic's own now. This session asks again. What Claude was doing was stopped. Commands that it has started can go on."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "monad",
+      "reason": "harness",
+      "message": "Claude Code did not decide by itself in the way that monad counts on. This session asks again. What Claude was doing was stopped. Commands that it has started can go on."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "Pocket",
+      "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+      "reason": "person",
+      "message": "From now on this session asks. Commands that it has started can go on."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "monad",
+      "reason": "hour",
+      "message": "No message went out for an hour. This session asks again."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "monad",
+      "reason": "restart",
+      "message": "monad was restarted. This session asks again."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "monad",
+      "reason": "computer",
+      "message": "The computer does not allow it any more. This session asks again. Commands that it has started can go on."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "human",
+      "reason": "mode",
+      "message": "The mode of this session is being switched. It asks again. Commands that it has started can go on."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "monad",
+      "reason": "closed",
+      "message": "This session was closed. When it is opened again, it asks."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "monad",
+      "reason": "model",
+      "message": "This model has no automatic mode in Claude Code. This session asks again."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "monad",
+      "reason": "address",
+      "message": "Claude Code may talk to another address than Anthropic's own now. This session asks again."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "monad",
+      "reason": "harness",
+      "message": "Claude Code did not decide by itself in the way that monad counts on. This session asks again."
+    }
+  ],
+  "reasons": [
+    {
+      "reason": "harness_cannot",
+      "message": "This agent has no judge that could decide by itself. Only Claude Code has one."
+    },
+    {
+      "reason": "model_cannot",
+      "message": "This model has no automatic mode in Claude Code. Choose another one."
+    },
+    {
+      "reason": "changed_address",
+      "message": "This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one."
+    },
+    {
+      "reason": "version_too_old",
+      "message": "The Claude Code that runs here is no version of which monad knows that it can decide by itself."
+    },
+    {
+      "reason": "allow_on_computer",
+      "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow auto"
+    }
+  ]
+}

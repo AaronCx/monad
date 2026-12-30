@@ -164,7 +164,7 @@ struct Courier: Sendable, KeptFromLogs {
 
     /// In bytes, before the seal. The computer refuses more without a signature, so the phone would not know who said it.
     static func largestBody(_ method: String, _ target: String) -> Int {
-        let path = target.split(separator: "/").dropFirst(2)
+        let path = target.prefix { $0 != "?" }.split(separator: "/").dropFirst(2)
         guard method == "POST", let first = path.first else { return 64 << 10 }
         switch (first, path.count, path.dropFirst(2).first) {
         case ("sessions", 1, _), ("sessions", 3, "prompt"), ("sessions", 4, "permissions"): return 2 << 20

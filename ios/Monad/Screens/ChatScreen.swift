@@ -30,8 +30,9 @@ struct ChatScreen: View {
     /// Between the bar above and the keyboard.
     @State private var room: CGFloat = 0
     @State private var composerHeight: CGFloat = 0
-    /// Without the notice above it.
+    /// Without what is above it.
     @State private var fieldHeight: CGFloat = 0
+    @State private var askingHeight: CGFloat = 0
     @State private var linesHeight: CGFloat = 0
     @State private var noting: QuestionItem?
     /// Where "Send" was is "Stop" a moment later, and a second tap would stop what the first one began.
@@ -135,7 +136,7 @@ struct ChatScreen: View {
         .overlay(alignment: .bottomTrailing) { down }
         .bottomBar { foot }
         .measuresVisibleArea(isCovered: sheet != nil || noting != nil) { if abs(room - $0.height) >= 1 { room = $0.height } }
-        .asksForNote($noting) { item, note in Task { await talk.machine.answer(item, yes: false, note: note) } }
+        .asksForNote($noting, goAlone: talk.wordsGoAlone) { item, note in Task { await talk.deny(item, sending: note) } }
         .navigationBarTitleDisplayMode(.inline)
         // What scrolls under the title does not show through it.
         .toolbarBackground(Look.page, for: .navigationBar)
@@ -162,8 +163,12 @@ struct ChatScreen: View {
                 case .changes: ChangesScreen(changes: ChangesModel(talk))
                 case .session: SessionScreen(talk: talk) { self.sheet = .model }
                 case .questions:
-                    QuestionList(items: talk.questions, now: talk.machine.now, notice: talk.machine.notice, isReadOnly: { _ in isReadOnly }, whenDone: { self.sheet = nil }) { item, yes, note in
-                        _ = await talk.machine.answer(item, yes: yes, note: note)
+                    QuestionList(
+                        items: talk.questions, now: talk.machine.now, notice: talk.machine.notice, isReadOnly: { _ in isReadOnly },
+                        canNote: { _ in !talk.wordsGoAlone }, whenDone: { self.sheet = nil }
+                    ) { item, yes, note in
+                        // The session can have gone on without asking while the words were written. They are kept in the conversation then.
+                        if yes { _ = await talk.machine.answer(item, yes: true) } else { await talk.deny(item, sending: note) }
                     }
                     .navigationTitle("Needs you").navigationBarTitleDisplayMode(.inline).closeButton()
                 case .waiting: WaitingMessagesScreen(talk: talk) { self.sheet = .model }.id(ObjectIdentifier(talk)).closeButton()
@@ -318,23 +323,42 @@ struct ChatScreen: View {
             // whole app.
             .onChange(of: talk.newsSoFar, initial: true) { announce(talk.takeNews()) }
             .onChange(of: talk.hold) { announce(talk.takeNews()) }
+            .onChange(of: talk.askingLine == nil ? nil : talk.asking?.word) { announce(talk.spokenAsking) }
             if let item = talk.questions.first, room > 0 { question(item) }
-            if !talk.showsComposer {
-                HStack {
-                    Text(Self.isOnlyRead).font(.footnote).foregroundStyle(Look.quiet)
-                    if canStop { stop }
-                }
-                .padding(.vertical, Look.Gap.small)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
-            } else if hasComposer {
+            // The question gets what this leaves.
+            if hasLowerPart {
                 VStack(spacing: Look.Gap.small) {
-                    if hasRoom, room > 0, let notice = talk.heldNotice { held(notice) }
-                    composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { fieldHeight = $0 }
+                    asking
+                    if !talk.showsComposer {
+                        HStack {
+                            Text(Self.isOnlyRead).font(.footnote).foregroundStyle(Look.quiet)
+                            if canStop { stop }
+                        }
+                        .padding(.vertical, Look.Gap.small)
+                    } else if hasComposer {
+                        if hasRoom, room > 0, let notice = talk.heldNotice { held(notice) }
+                        composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { fieldHeight = $0 }
+                    } else if canStop {
+                        stop
+                    }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
-            } else if canStop {
-                stop.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             }
+        }
+    }
+
+    private var hasLowerPart: Bool { hasComposer || canStop || talk.askingLine != nil }
+
+    /// It gives way to nothing: neither to a question, nor to the keyboard, nor to large letters. There is a time of day in it.
+    @ViewBuilder private var asking: some View {
+        if talk.askingLine != nil {
+            TimelineView(.everyMinute) { _ in
+                if let line = talk.askingLine {
+                    AskingLine(line: line, isShort: isWriting, limit: max(60, room * 0.3), ask: { talk.askAgain() }, showWaiting: { sheet = .waiting })
+                        .task(id: line.isLate ? talk.summary?.permissionsUntil : nil) { await talk.lookAfterItsTime() }
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { askingHeight = $0 }
         }
     }
 
@@ -355,10 +379,10 @@ struct ChatScreen: View {
     /// The card, when all of it has room: between the bar above and what is below it. Otherwise it is opened on its own screen,
     /// because a part of it that nobody sees could be the one that matters.
     private func question(_ item: QuestionItem) -> some View {
-        Capped(height: max(60, room - linesHeight - (hasComposer || canStop ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
+        Capped(height: max(60, room - linesHeight - (hasLowerPart ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
             ViewThatFits(in: .vertical) {
                 VStack(spacing: Look.Gap.small) {
-                    PermissionCard(item: item, isReadOnly: isReadOnly, among: talk.questions.map(\.id), note: { noting = item }) { yes in
+                    PermissionCard(item: item, isReadOnly: isReadOnly, among: talk.questions.map(\.id), note: talk.offersNote ? { noting = item } : nil) { yes in
                         _ = await talk.machine.answer(item, yes: yes)
                     }
                     .id(item.id)
@@ -376,7 +400,7 @@ struct ChatScreen: View {
     /// Before something is sent, because what waits can start with it. It never takes the place of what one writes, and leaves some for the
     /// conversation: with very large letters it scrolls.
     private func held(_ notice: String) -> some View {
-        Capped(height: max(60, (room - linesHeight - fieldHeight) * 2 / 3)) {
+        Capped(height: max(60, (room - linesHeight - fieldHeight - (talk.askingLine == nil ? 0 : askingHeight + Look.Gap.small)) * 2 / 3)) {
             ViewThatFits(in: .vertical) {
                 heldButtons(notice)
                 // "Choose" stays in sight while some lines have room above it.
@@ -426,7 +450,9 @@ struct ChatScreen: View {
             if let why = talk.whyNotSend {
                 Text(why).font(.caption).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
                     .scrolls(above: max(60, room * 0.3), on: Look.raised)
-            } else if talk.isWorking { Text("New messages join the queue").font(.caption).foregroundStyle(Look.quiet) }
+            } else if let what = talk.whatSendingStarts ?? (talk.isWorking ? "New messages join the queue" : nil) {
+                Text(what).font(.caption).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: Look.Gap.small) {
                 if !talk.commands.isEmpty {
                     Button { sheet = .commands } label: { Text(verbatim: "/").font(.title3.monospaced().weight(.medium)).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
@@ -576,6 +602,7 @@ struct SessionScreen: View {
     private let choose: () -> Void
     @State private var title: String
     @State private var problem: String?
+    @State private var isArchiving = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var type
 
@@ -622,15 +649,20 @@ struct SessionScreen: View {
                         fact("Provider", provider)
                         line
                     }
-                    fact(ModelWords.model, Exact.shown(talk.model ?? ""), more: talk.whoGetsIt)
+                    fact(ModelWords.model, Exact.shown(talk.model ?? ""), more: [talk.whoGetsIt].compactMap(\.self))
                     line
-                    fact("Permissions", talk.permissions, more: talk.whySigned)
+                    fact("Permissions", talk.permissions, more: [talk.whoChose, talk.whySigned].compactMap(\.self))
+                    // There is a command in it, for the computer.
+                    if let why = talk.whyNotOffered {
+                        Text(verbatim: why).font(.footnote).foregroundStyle(Look.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            .padding([.horizontal, .bottom], Look.Gap.large).accessibilityIdentifier("session.whynot")
+                    }
                 }
                 .card()
                 if let problem { ProblemLine(text: problem) }
                 VStack(spacing: Look.Gap.small) {
                     Button(talk.summary?.pinned == true ? "Unpin" : "Pin") { act { await talk.machine.mark(talk.session, pinned: talk.summary?.pinned != true) } }
-                    Button("Archive") { act(thenLeave: true) { await talk.machine.mark(talk.session, archived: true) } }
+                    Button("Archive") { if talk.machine.archiveNotice(talk.session) == nil { archive() } else { isArchiving = true } }
                 }
                 .buttonStyle(OnlyByTap(style: QuietButton()))
             }
@@ -639,14 +671,17 @@ struct SessionScreen: View {
         .choosesOnlyByTaps()
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Session").navigationBarTitleDisplayMode(.inline).closeButton()
-        // Who gets the chat and who pays can be another one by now, and no news say that.
+        .asksToArchive($isArchiving, notice: talk.machine.archiveNotice(talk.session), archive: archive)
+        // Who gets the chat, who pays and whether this phone may write there can have changed at the computer, and no news say that.
         .task { await talk.optionsOpened() }
     }
+
+    private func archive() { act(thenLeave: true) { await talk.machine.mark(talk.session, archived: true) } }
 
     private var line: some View { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large) }
 
     /// `more`: what has to be said of it in a sentence.
-    private func fact(_ name: String, _ value: String, more: String? = nil) -> some View {
+    private func fact(_ name: String, _ value: String, more: [String] = []) -> some View {
         // With very large letters two columns would break the words.
         let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Look.Gap.hair)) : AnyLayout(HStackLayout(spacing: Look.Gap.medium))
         return VStack(alignment: .leading, spacing: Look.Gap.small) {
@@ -655,7 +690,7 @@ struct SessionScreen: View {
                 if !type.isAccessibilitySize { Spacer(minLength: 0) }
                 Text(verbatim: value).foregroundStyle(Look.ink).multilineTextAlignment(type.isAccessibilitySize ? .leading : .trailing)
             }
-            if let more { Text(more).font(.footnote).foregroundStyle(Look.quiet) }
+            ForEach(more, id: \.self) { Text($0).font(.footnote).foregroundStyle(Look.quiet) }
         }
         .font(.subheadline).fixedSize(horizontal: false, vertical: true).padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)

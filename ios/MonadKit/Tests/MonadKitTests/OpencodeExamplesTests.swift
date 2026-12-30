@@ -183,7 +183,7 @@ import Testing
         try await eventually("the question") { await !studio.open().isEmpty }
         await studio.answerAtTheComputer(try #require(await studio.open().first).key, yes: false)
         try await eventually("the end") { await studio.log(of: session).last?.kind == .turnEnded }
-        // A newer monadd says that it is no failure. The record is of the one before.
+        // It is no failure, and `said` leaves that out.
         #expect(await studio.log(of: session).filter { $0.kind == .error }.map { $0.payload["notice"] } == [true])
         let made = said(await studio.log(of: session)), recorded = said(try JSONDecoder().decode(Record.self, from: fixture("opencode-examples")).no)
         #expect(made == recorded && recorded.count == 4)

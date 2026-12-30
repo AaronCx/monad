@@ -109,14 +109,21 @@ final class PhoneIntegrationTests: XCTestCase {
             let field = alert.textFields.firstMatch
             XCTAssert(field.waitForExistence(timeout: 10))
             XCTAssertNotEqual(field.value as? String, "Discard this")
-            field.tap()
-            field.typeText(cancel ? "Discard this" : "Run a smaller test")
+            app.write(cancel ? "Discard this" : "Run a smaller test", in: field)
             app.tapInTheAlert(cancel ? "Cancel" : "Deny")
             XCTAssert(alert.waitForNonExistence(timeout: 10))
             if cancel { XCTAssert(deny.waitForExistence(timeout: 10)) }
         }
-        XCTAssert(text("Denied by you").waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["Allow once"].exists)
+        // The words go out only after a no that counted. The answer to them begins at once and asks again, and by then both can be above the screen.
+        let words = text("You: Run a smaller test"), no = text("Denied by you")
+        var (hasWords, hasNo) = (words.waitForExistence(timeout: 15), no.exists)
+        let edge = app.scrollViews["conversation"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.25)).withOffset(CGVector(dx: 6, dy: 0))
+        for _ in 0..<8 where !hasWords || !hasNo {
+            edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 0, dy: 250)), withVelocity: .slow, thenHoldForDuration: 0.1)
+            (hasWords, hasNo) = (hasWords || words.exists, hasNo || no.exists)
+        }
+        XCTAssert(hasWords, "the words did not arrive")
+        XCTAssert(hasNo, "the conversation does not say who said no")
     }
 
     /// The questions go with the connection. What is being typed does not, and it is said that it was not sent.
@@ -131,8 +138,7 @@ final class PhoneIntegrationTests: XCTestCase {
         let alert = app.alerts.firstMatch
         let field = alert.textFields.firstMatch
         XCTAssert(field.waitForExistence(timeout: 10))
-        field.tap()
-        field.typeText("Run a smaller test")
+        app.write("Run a smaller test", in: field)
         // A second until it is gone, and four until the app no longer hopes.
         let end = Date(timeIntervalSinceNow: 10)
         while Date() < end {

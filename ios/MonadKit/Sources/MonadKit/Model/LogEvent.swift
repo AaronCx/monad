@@ -16,6 +16,8 @@ public struct LogEvent: Codable, Hashable, Sendable {
         public static let reviewReport = Kind(rawValue: "review_report")
         public static let turnEnded = Kind(rawValue: "turn_ended")
         public static let optionsChanged = Kind(rawValue: "options_changed")
+        /// Who says yes in the session is another one.
+        public static let permissionsChanged = Kind(rawValue: "permissions_changed")
         public static let error = Kind(rawValue: "error")
         public static let closed = Kind(rawValue: "closed")
         /// The phone's own: an event that it could not read. Its place in the log is known.
@@ -107,6 +109,26 @@ public struct OptionsChanged: Codable, Hashable, Sendable {
     }
 }
 
+/// What a `permissions_changed` event says: who says yes in the session from now on.
+public struct PermissionsChanged: Codable, Hashable, Sendable {
+    public var from: SessionSummary.Permissions
+    public var to: SessionSummary.Permissions
+    /// The name of a device, "human" at the computer, or "monad" where nobody did it.
+    public var by: String
+    public var deviceId: String?
+    /// One word for why, of which there can be more later. The sentence says it.
+    public var reason: String?
+    /// What happened and what becomes of what runs, in the computer's words.
+    public var message: String
+
+    public init?(payload: JSONValue) {
+        guard let from = payload["from"]?.string, let to = payload["to"]?.string, let by = payload["by"]?.string, let message = payload["message"]?.string
+        else { return nil }
+        (self.from, self.to) = (SessionSummary.Permissions(rawValue: from), SessionSummary.Permissions(rawValue: to))
+        (self.by, deviceId, reason, self.message) = (by, payload["deviceId"]?.string, payload["reason"]?.string, message)
+    }
+}
+
 /// What an `error` event says when the vendor did not take the session's model or effort, or its provider cannot be used or nobody agreed to it,
 /// so that a message never reached it. That message is at the front of the queue again, and once it goes on, the log has a second prompt with its
 /// id. An error of any other kind is none of these.
@@ -173,6 +195,8 @@ public enum SessionUpdate: Hashable, Sendable {
     case plan([PlanEntry])
     case usage(ContextUse)
     case commands([SlashCommand])
+    /// The mode that the agent has now, by its own id.
+    case mode(String)
     case other(kind: String)
 
     public init(payload: JSONValue) {
@@ -194,6 +218,7 @@ public enum SessionUpdate: Hashable, Sendable {
             self = .usage(ContextUse(used: update["used"]?.integer ?? 0, size: update["size"]?.integer ?? 0))
         case "available_commands_update":
             self = .commands((update["availableCommands"]?.array ?? []).compactMap(SlashCommand.init))
+        case "current_mode_update" where update["currentModeId"]?.string != nil: self = .mode(update["currentModeId"]?.string ?? "")
         case let kind: self = .other(kind: kind ?? "unknown")
         }
     }
@@ -297,6 +322,8 @@ public struct ToolPatch: Hashable, Sendable {
     public var restIsLater = false
     public var diffs: [FileChange]?
     public var paths: [String]?
+    /// On the end of a call about which neither a person nor monad was asked: who let it run or refused it, as "claude".
+    public var decidedBy: String?
 
     init(_ json: JSONValue) {
         id = json["toolCallId"]?.string ?? ""
@@ -308,6 +335,7 @@ public struct ToolPatch: Hashable, Sendable {
         purpose = json["rawInput"]?["description"]?.string
         paths = json["locations"]?.array?.compactMap { $0["path"]?.string }
         let meta = json["_meta"]
+        decidedBy = meta?["monad.sh/decidedBy"]?.string
         // Only a command has a terminal. Neither a piece nor the end says more than that, and a page can begin with one.
         if kind == nil, ["terminal_info", "terminal_output_delta", "terminal_exit"].contains(where: { meta?[$0] != nil }) { kind = .execute }
         if status == nil, json["content"]?.array == nil {

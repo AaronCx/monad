@@ -142,25 +142,31 @@ import Testing
 
     // MARK: Where not everything asks
 
-    private nonisolated static let how = ", so this app cannot write. On the computer: monad permissions ask <session>"
+    private nonisolated static let how = "This phone can write here once the session asks. Tap Ask me."
+    /// At a message, where it stays also when the session asks again.
+    private nonisolated static let couldNot = "Not sent: when its turn came, this phone could not write here."
 
-    /// The computer takes a message there only signed for that very word, and this version signs none. A finger would be asked for nothing, with
-    /// words that say less than is so.
-    @Test(arguments: [("skip", "Nothing asks here"), ("auto", "The agent decides by itself here"), ("later", "This session may not ask")])
-    func whereNotEverythingAsksNothingIsSigned(value: String, words: String) async throws {
+    /// The computer takes a message there only from a phone that it allows to choose that very word. From any other one a finger would be asked for nothing.
+    @Test(arguments: [
+        ("skip", how, "Nothing asks here, so each message needs your fingerprint."),
+        ("auto", how, "Claude decides by itself here, so each message needs your fingerprint."),
+        ("later", "This app does not know who says yes here, so it cannot send. Tap Ask me.", nil),
+    ] as [(String, String, String?)])
+    func whereThisPhoneMayNotChooseItNothingIsSigned(value: String, words: String, why: String?) async throws {
         let screen = try await open(signs: true)
         let talk = screen.talk
         await screen.host.set(permissions: .init(rawValue: value), of: screen.session)
-        try await eventually("the news") { talk.whyNotSend == words + Self.how }
-        #expect(!talk.canSend && talk.showsComposer && talk.whySigned == words + Self.how)
+        try await eventually("the news") { talk.whyNotSend == words }
+        #expect(!talk.canSend && talk.showsComposer && talk.isSigned && talk.whySigned == why)
         await screen.send("go")
         #expect(talk.draft == "go" && screen.states.isEmpty && screen.asked.reasons.isEmpty)
-        // What waits there goes out by itself, and that is still said.
+        // What waits there goes out by itself, and the line says so.
         await screen.host.setQueueSample(in: screen.session, signatures: true, held: true, rows: [("p", "Go on", true)])
         await screen.host.hold(queueOf: screen.session, for: .asking)
-        try await eventually("it waits") { talk.heldNotice == "1 message waits here until this session asks again." }
+        try await eventually("it waits") { talk.askingLine?.waiting == "1 message waits. It starts when this session asks." }
+        #expect(talk.heldNotice == nil)
         await screen.host.hold(queueOf: screen.session, for: .message)
-        try await eventually("no message can start it") { talk.heldNotice == nil }
+        try await eventually("no message can start it") { talk.askingLine?.waiting == nil && talk.heldNotice == nil }
         await screen.host.set(permissions: .ask, of: screen.session)
         try await eventually("it asks again") { talk.canSend && talk.whyNotSend == nil }
         await screen.end()
@@ -178,7 +184,7 @@ import Testing
         try await eventually("the news") { screen.talk.summary?.permissions == .skip }
         await request.open()
         _ = await (first.value, second.value)
-        #expect(screen.states.count == 2 && screen.states.last == .failed("Nothing asks here" + Self.how))
+        #expect(screen.states.count == 2 && screen.states.last == .failed(Self.couldNot))
         #expect(screen.asked.reasons.count == 1)
         #expect(await screen.prompts().isEmpty)
         await screen.end()
@@ -190,23 +196,23 @@ import Testing
         await screen.host.withhold("session")
         await screen.host.set(permissions: .skip, of: screen.session)
         await screen.send("go")
-        #expect(screen.states.count == 1 && !screen.talk.canSend && screen.talk.whyNotSend == "Nothing asks here" + Self.how)
+        #expect(screen.states.count == 1 && !screen.talk.canSend && screen.talk.whyNotSend == Self.how)
         #expect(await screen.prompts().isEmpty)
         await screen.end()
     }
 
-    /// Nobody tells that phone any more who says yes there, and no command on the computer lets it write again. A closed session is closed for a phone
+    /// Nobody tells that phone any more who says yes there, and that the session asks does not let it write again. A closed session is closed for a phone
     /// that is paired anew too.
     @Test(arguments: [false, true]) func aRemovedPhoneIsToldThatFirst(isClosed: Bool) async throws {
         let screen = try await open(signs: true)
         let talk = screen.talk
         await screen.host.set(permissions: .skip, of: screen.session)
         if isClosed { try await close(screen) }
-        try await eventually("the news") { talk.whyNotSend == (isClosed ? Self.closed : "Nothing asks here" + Self.how) }
+        try await eventually("the news") { talk.whyNotSend == (isClosed ? Self.closed : Self.how) }
         await screen.host.revokeAll()
         try await eventually("removed") { talk.machine.reach == .unpaired }
         #expect(talk.whyNotSend == (isClosed ? Self.closed : "Studio removed this phone. Pair it again to write here."))
-        // The sheet of the session has the command too.
+        // The sheet of the session speaks of messages too.
         #expect(talk.whySigned == nil)
         await screen.end()
     }
@@ -243,7 +249,7 @@ import Testing
         await screen.host.set(signsMessages: true, of: screen.session)
         await screen.send("go")
         let sent = try #require(screen.talk.outbox.first)
-        #expect(sent.state == .failed("This message must be signed: the session changes files by itself, or works in a folder that is not a repository."))
+        #expect(sent.state == .failed(Self.unsigned))
         #expect(screen.asked.reasons.isEmpty && screen.talk.isSigned && screen.talk.canSend)
         #expect(await screen.prompts().isEmpty)
         await screen.talk.sendAgain(sent.id)
@@ -269,7 +275,7 @@ import Testing
         _ = await (first.value, second.value)
         #expect(screen.asked.reasons.isEmpty)
         #expect(await screen.prompts().isEmpty)
-        #expect(screen.states == [.failed("This message must be signed: the session changes files by itself, or works in a folder that is not a repository."), .failed(Self.notYet)])
+        #expect(screen.states == [.failed(Self.unsigned), .failed(Self.notYet)])
         // It is on screen there, so nobody has to be told elsewhere.
         #expect(screen.app.notice == nil)
         for text in ["a", "b"] {
@@ -282,7 +288,7 @@ import Testing
         await screen.end()
     }
 
-    /// What the session is now is read before anything is said of the others, and nothing goes out meanwhile. Where this app cannot write, no finger
+    /// What the session is now is read before anything is said of the others, and nothing goes out meanwhile. Where this phone may not write, no finger
     /// helps them. One of them is taken back while that is read, and is in the field then.
     @Test(arguments: [false, true]) func whatIsBehindItIsNotToldToTryAgainInVain(isCovered: Bool) async throws {
         let screen = try await open()
@@ -306,7 +312,7 @@ import Testing
         #expect(talk.draft == "c")
         await read.open()
         _ = await (first.value, second.value, third.value)
-        #expect(screen.states.count == 2 && screen.states.last == .failed("Nothing asks here" + Self.how) && screen.app.notice == nil)
+        #expect(screen.states.count == 2 && screen.states.last == .failed(Self.couldNot) && screen.app.notice == nil)
         #expect(screen.asked.reasons.isEmpty && talk.draft == "c")
         #expect(await screen.count("POST /sessions/\(screen.session)/prompt") == 1)
         await screen.end()
@@ -317,6 +323,10 @@ import Testing
     /// The screen of the conversation.
     private nonisolated static let here = UUID()
     private nonisolated static let notYet = "Not sent yet, because it needs your fingerprint."
+    /// The computer's.
+    private nonisolated static let unsigned =
+        "This message must be signed: not everything asks a person in this session, or its folder is not a repository. If nothing asks there and this app "
+        + "cannot sign it, have the session ask again. On the computer: monad permissions ask <session>"
     private nonisolated static let notice = "Build fix: a message was not sent yet, because it needs your fingerprint. Open it and tap Again."
     private nonisolated static let unsureNotice =
         "Build fix: not sure whether a message arrived. Trying again needs your fingerprint. Open it and tap Again."
