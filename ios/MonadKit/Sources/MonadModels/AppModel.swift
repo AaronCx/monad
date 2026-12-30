@@ -103,6 +103,7 @@ public final class AppModel {
             self?.nameApart()
             self?.remember(name: machine?.plainName, of: phone)
         }
+        machine.homesChanged = { [weak self] in self?.remember(homes: $0, of: phone) }
         machine.onRefusal = { [weak self, weak machine] in
             guard let self, let machine, self.machine(machine.id) === machine, hits != nil else { return }
             hits?.removeAll { $0.machineId == machine.id }

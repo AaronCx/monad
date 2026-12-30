@@ -6,8 +6,10 @@ public struct AppEnvironment: Sendable {
     public var secrets: any SecretStore
     /// Where the copies of the computers are kept. Without one they are in memory.
     public var folder: URL?
-    /// How requests go to one computer.
+    /// How requests go to one computer through Tailscale.
     public var transport: @Sendable () -> any Transport
+    /// How this phone finds one in the network that both are in.
+    public var homeNet = HomeNet.none
     public var newKey: @Sendable () throws -> any DeviceKey
     /// A key from what was kept of it.
     public var key: @Sendable (_ handle: Data) throws -> any DeviceKey
@@ -81,7 +83,19 @@ struct VoidKey: DeviceKey {
 
 /// What went wrong, for a person.
 public enum Words {
-    static let isItAwake = "Is it awake, and is Tailscale on here and there?"
+    /// What to look at where a computer cannot be reached. Without a home there it can only be Tailscale.
+    static func isItAwake(_ way: WayNow) -> String {
+        if !way.hasHome {
+            "Is it awake, and is Tailscale on here and there?"
+        } else if way.isRefused {
+            "\(notAllowed) Allow that in Settings, or switch Tailscale on here and there."
+        } else if way.isSilent {
+            "It did not answer in this network. Is it awake, and does its firewall let monadd take connections? Or switch Tailscale on here and there."
+        } else {
+            "Is it awake? If it is, switch Tailscale on here and there."
+        }
+    }
+    static let notAllowed = "This phone does not let monad use the local network."
     static let isItBusy = "It can be busy, or the connection is too slow."
     /// Nothing starts monadd by itself after a restart of the computer. Where it runs already, the command says so and changes nothing.
     static let startIt = "Run \"monad daemon start\" on the computer."
@@ -90,12 +104,13 @@ public enum Words {
     public static let nothingComes = "Nothing comes from this computer"
     static let notShown = "Nothing that it says is shown here. If monad was set up anew there, pair this phone again."
 
-    public static func of(_ failure: MachineFailure, _ machine: String) -> String {
+    /// `way`: how the phone tries to reach it, where that is known.
+    public static func of(_ failure: MachineFailure, _ machine: String, way: WayNow = WayNow()) -> String {
         switch failure {
         case .noMonadd: "\(machine) is on, but monadd does not answer there. \(startIt)"
         case _ where failure.isBrokenLine: "The answer of \(machine) did not come through. The connection broke, or it is too slow."
         case .busy: "\(machine) did not answer in time. \(isItBusy)"
-        case .unreachable: "\(machine) cannot be reached. \(isItAwake)"
+        case .unreachable: "\(machine) cannot be reached. \(isItAwake(way))"
         case .notThrough: "That did not get through. It was too large, or the connection is too slow."
         case .stranger: "Something else answers at the address of \(machine). \(notShown)"
         case .removed: "\(machine) removed this phone. You can still read what is saved here."
