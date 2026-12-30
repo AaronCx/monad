@@ -515,6 +515,14 @@ export class AppDoor {
   }
 
   private async apply(): Promise<void> {
+    const config = this.config();
+    // A file that cannot be read now says nothing about the door for the home network: that stays as it is, and lets
+    // nobody in without the address in the file.
+    const unread = this.lastConfigError !== undefined;
+    if (!unread && !config?.home) {
+      // Before all the rest, so that nothing which goes wrong there leaves it open.
+      await this.closeHome();
+    }
     if (!this.server && this.needed()) {
       const keys = this.readKeys();
       // Without keys every phone would be refused. With others than the phones know, none of them is paired any more.
@@ -525,18 +533,15 @@ export class AppDoor {
       await this.stop();
       this.log("monadd: the app listener closed: no pairing is open and no device is paired");
     }
-    await this.applyHome();
+    if (this.opening && unread) {
+      this.tryAgainLater();
+    } else if (this.opening && config?.home && !this.home) {
+      await this.openHome(this.opening);
+    }
   }
 
-  /** Opens the door for the home network beside the app listener when the person switched it on, and closes it when not. */
-  private async applyHome(): Promise<void> {
-    const { home, opening } = this;
-    if (opening && this.config()?.home) {
-      if (!home) {
-        await this.openHome(opening);
-      }
-      return;
-    }
+  private async closeHome(): Promise<void> {
+    const { home } = this;
     this.homeError = undefined;
     if (home) {
       this.home = undefined;

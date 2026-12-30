@@ -55,6 +55,7 @@ A stream has a sign of life every 15 seconds.
 
 `"home": true` in `app.json` switches it on. It is open only while the app listener is (a phone is paired, or pairs), and shut with it. Switching it off cuts what came through it at once,
 and leaves the connections over Tailscale alone. A port that is taken is logged once and tried again every 30 seconds, and the rest goes on.
+An `app.json` that cannot be read now changes nothing here and is read again as often: without the address in it nobody gets in anyway.
 
 An older monadd does not know `home` and refuses the whole file, so that phones reach nothing. Switch it off before you go back to one.
 

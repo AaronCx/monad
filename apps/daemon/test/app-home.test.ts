@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { Server as HttpServer } from "node:http";
 import { type AddressInfo, connect, createServer, Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -320,6 +320,38 @@ describe("when the door is open", () => {
       expect((await phone.atHome(port).send("DELETE", "/app/v1/device")).json).toEqual({ removed: true });
       await waitFor(async () => s.door.homePort === undefined && !(await accepts(port)), "the door to close");
     }
+  });
+
+  test("switched off it closes also when the database says nothing", async () => {
+    const s = await paired();
+    const port = s.door.homePort as number;
+    const spy = spyOn(s.door.devices, "activeCount").mockImplementation(() => {
+      throw new Error("database is locked");
+    });
+    cleanups.push(() => spy.mockRestore());
+    setHome(s.dir, false);
+    await s.door.refresh();
+    expect({ home: s.door.homePort, accepts: await accepts(port) }).toEqual({ home: undefined, accepts: false });
+  });
+
+  test("a file that monadd cannot read now neither closes it nor keeps it shut for good", async () => {
+    const s = openDoor(tempHome(), { retryMs: 50 });
+    const phone = await pairedPhone(s.door);
+    const port = s.door.homePort as number;
+    writeFileSync(join(s.dir, "app.json"), "{", { mode: 0o600 });
+    await s.door.refresh();
+    // Nobody gets in meanwhile, on any way.
+    expect(await phone.atHome(port).machine().catch((error: Error) => error.message)).toContain("unsigned answer: 421");
+    setHome(s.dir, true);
+    expect((await phone.atHome(port).machine()).status).toBe(200);
+    await s.door.close();
+
+    writeFileSync(join(s.dir, "app.json"), "{", { mode: 0o600 });
+    const next = openDoor(s.dir, { retryMs: 50 });
+    await next.door.start();
+    expect(next.door.homePort).toBeUndefined();
+    setHome(s.dir, true);
+    await waitFor(() => next.door.homePort !== undefined, "the door to open", 5_000);
   });
 
   test("a phone finds it again when monadd was started again", async () => {
