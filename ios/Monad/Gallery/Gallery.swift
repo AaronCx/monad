@@ -36,6 +36,8 @@ enum Gallery {
 
     /// Another step in the place of the right one would be a wrong picture, and nobody would see it.
     struct NotReached: Error { var name: String }
+    /// A blank picture is a file like any other. All of them are named, and the rest is there.
+    struct NotDrawn: Error { var names: [String] }
 
     static func tall(_ height: CGFloat) -> CGSize { CGSize(width: folded.width, height: height) }
 
@@ -375,7 +377,7 @@ enum Gallery {
         let folder = URL.documentsDirectory.appending(path: "gallery")
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var count = 0
+        var count = 0, blank: [String] = []
         for shot in shots where shot.name.hasPrefix(start) {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let isWide = shot.size.width > 600
@@ -395,10 +397,12 @@ enum Gallery {
                 try await stage.act()
                 // What it asks for arrives, what is pushed stands still, and bars, scroll positions and fonts settle.
                 try await Task.sleep(for: .milliseconds(2500))
+                // iOS draws nothing that has more than 8192 of the screen's own pixels in a row. Half as large it takes a page twice as high.
+                let part: CGFloat = shot.size.height * window.traitCollection.displayScale > 8192 ? 0.5 : 1, area = CGRect(x: 0, y: 0, width: shot.size.width * part, height: shot.size.height * part)
                 let format = UIGraphicsImageRendererFormat()
-                format.scale = 2
-                let image = UIGraphicsImageRenderer(size: shot.size, format: format).image { _ in
-                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                format.scale = 2 / part
+                let image = UIGraphicsImageRenderer(size: area.size, format: format).image { _ in
+                    if !window.drawHierarchy(in: area, afterScreenUpdates: true) { blank.append(shot.name) }
                 }
                 guard let png = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
                 try png.write(to: folder.appending(path: "\(shot.name)-\(style == .dark ? "dark" : "light").png"))
@@ -408,6 +412,7 @@ enum Gallery {
                 try? Data("\(count) \(shot.name)".utf8).write(to: folder.appending(path: "progress"))
             }
         }
+        guard blank.isEmpty else { throw NotDrawn(names: blank) }
         return count
     }
 }
