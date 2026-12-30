@@ -238,6 +238,8 @@ struct NewSessionScreen: View {
                 PlaceLine(new: new) { withAnimation { position.scrollTo(id: Self.folders, anchor: .top) } }
             }
             .scrolls(above: max(60, height * 0.5), isEndFirst: true)
+            // With the largest letters and the keyboard up nearly all of the sheet is these lines, and nothing else would send the keyboard away.
+            .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { _ in isWriting = false }, isEnabled: isWriting)
             .saysWhatIsSeen { [line = new.modelLine] in look($0, at: line) }
             // Another one is measured too where it has the same place.
             .id(new.modelLine)
