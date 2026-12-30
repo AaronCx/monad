@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { CODEX_GATE_ENV, type CodexStart } from "../../src/index.ts";
 import { type CodexBench, codexBench, makeHostile } from "../fixtures/codex.ts";
 import { type CodexMonad, codexMonad, until } from "../fixtures/codex-monad.ts";
-import { command, patch } from "../fixtures/fake-responses.ts";
+import { command, patch, said } from "../fixtures/fake-responses.ts";
 
 /**
  * A session with the pinned Codex in which nothing asks (decision records 0018 and 0019): Codex asks as ever, monad says yes, and the
@@ -109,6 +109,25 @@ describe.skipIf(process.platform === "win32")("Codex where nothing asks", () => 
     writeFileSync(join(bench.repo, "go"), "");
     await Bun.sleep(300);
     expect([monad.told(id), isThere("repo/ran", "repo/second")]).toEqual([["prompt: go", "turn_ended: cancelled"], [false, false]]);
+  }, LIMIT);
+
+  test("/status says that there is no sandbox while nothing asks, and what the model says about one stays as it is", async () => {
+    const { bench, monad, id } = await setUp();
+    const answerTo = async (text: string) => {
+      const before = monad.updates(id).length;
+      monad.send(id, text);
+      await monad.idle(id);
+      const chunks = monad.updates(id).slice(before).filter(({ sessionUpdate }) => sessionUpdate === "agent_message_chunk");
+      return chunks.map(({ content }) => content.text).join("");
+    };
+    const itsOwn = "**Sandbox:** workspace-write";
+    const free = await answerTo("/status");
+    expect(free).toContain("\n**Sandbox:** off while nothing asks  \n");
+    expect(free).not.toContain("workspace-write");
+    bench.model.next.push(said(itsOwn));
+    expect(await answerTo("go")).toBe(itsOwn);
+    monad.manager.askAgain(id);
+    expect(await answerTo("/status")).toContain(`\n${itsOwn}  \n`);
   }, LIMIT);
 
   test("a message that got no answer leaves its word behind, and monad takes that away before the next one, which asks in its sandbox", async () => {

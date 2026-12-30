@@ -146,6 +146,9 @@ The gate refuses what `/plan`, `/rename`, `/compact`, `/mcp`, `/review`, `/revie
 offered, and typed all the same they get `This command works only in Codex's own terminal.` `/status`, `/skills` and the skills that
 Codex brings along (`$name`) are there.
 
+The adapter answers `/status` by itself, and what it says of the sandbox is that of its own mode, not what the gate writes. Where nothing asks
+that would be untrue, so monad puts `**Sandbox:** off while nothing asks` in the place of that line.
+
 ## The sign-in
 
 `monad harness login codex` runs the pinned Codex's own `login --device-auth` for monad's own home: a link and a code, which a person can finish
@@ -274,7 +277,7 @@ what a phone gets of a command that runs, a second question about one command, a
 ## Tests
 
 `packages/backends/test/codex/calls.test.ts` (the cards), `codex-harness.test.ts` (cards, stop, commands, model and effort through monad's session manager),
-`codex-nothing-asks.test.ts` (an answer in which nothing asks, "ask again" and Stop in the middle of it, and that the next one has its sandbox),
+`codex-nothing-asks.test.ts` (an answer in which nothing asks, "ask again" and Stop in the middle of it, `/status` there, and that the next one has its sandbox),
 `codex-life.test.ts` (a restart, each crash and each hang, a gate that ended Codex, each start that fails, a conversation that is broken or taken), `packages/engine/test/codex-backend.test.ts` (the
 modes, the idle end, the refused commands), `apps/daemon/test/codex-monadd.test.ts` (a real monadd, a phone and a kill of monadd),
 `app-card-codex.test.ts` (its card on a phone), `packages/backends/test/codex/codex-look.test.ts` (each state, and that a look leaves nothing behind),

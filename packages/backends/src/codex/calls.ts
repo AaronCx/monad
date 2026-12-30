@@ -16,6 +16,8 @@ const OUTSIDE = "where it can do all that you can on this computer, the network 
 const MAY_LEAVE = `With a yes Codex may also run this outside its sandbox, ${OUTSIDE}`;
 const TRIED = `Codex ran this in its sandbox after your yes, and there it failed. With another yes it runs again, outside the sandbox, ${OUTSIDE}`;
 const NO_SANDBOX = `Codex runs this without its sandbox, ${OUTSIDE}`;
+/** What the adapter's own answer to `/status` says of the sandbox. It goes by its mode there, which the gate does not. */
+const ITS_SANDBOX = /^\*\*Sandbox:\*\* \S+/m;
 
 type Diff = Extract<ToolCallContent, { type: "diff" }>;
 
@@ -263,6 +265,11 @@ export class CodexCalls {
    */
   update(params: SessionNotification): SessionNotification | undefined {
     const { update } = params;
+    if (this.hasNoSandbox && update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update.messageId == null) {
+      // The adapter's own words: what the model says has an id.
+      const text = update.content.text.replace(ITS_SANDBOX, "**Sandbox:** off while nothing asks");
+      return { ...params, update: { ...update, content: { ...update.content, text } } };
+    }
     if (update.sessionUpdate === "tool_call") {
       const input = (update.rawInput ?? {}) as { command?: unknown; cwd?: unknown };
       this.calls.set(update.toolCallId, {
