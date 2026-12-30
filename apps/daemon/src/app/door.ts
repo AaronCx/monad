@@ -701,6 +701,7 @@ export class AppDoor {
     this.server = undefined;
     this.opening = undefined;
     this.home = undefined;
+    this.homeError = undefined;
     this.listeningPort = undefined;
     this.streams.endAll("closed");
     this.logStreams.endAll("closed");

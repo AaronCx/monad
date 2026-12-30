@@ -6,7 +6,7 @@ import * as os from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appKeysPath, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
-import { HOME_DOOR_PORT, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionSummarySchema } from "@aaroncx/protocol";
+import { HOME_DOOR_PORT, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionSummarySchema, type WaysResponse } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { localName } from "../src/app/computer-name.ts";
 import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
@@ -123,9 +123,9 @@ const said = ({ status, json, signed }: PhoneResponse) => ({ status, code: json?
 const refused = (status: number, code: string, signed = true) => ({ status, code, signed });
 
 /** Another program that has a port. */
-async function holder(): Promise<{ port: number; free(): Promise<void> }> {
+async function holder(at = 0): Promise<{ port: number; free(): Promise<void> }> {
   const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(at, "127.0.0.1", resolve));
   return { port: (server.address() as AddressInfo).port, free: () => new Promise((resolve) => server.close(() => resolve())) };
 }
 
@@ -345,6 +345,23 @@ describe("what the computer hears of it", () => {
     expect((await phone.machine()).json.ways).toEqual([]);
     await free();
     expect(await s.door.setHome(true)).toEqual({ status: 200, body: { home: true, ways: [{ kind: "home", hosts: ["127.0.0.1"], port }] } });
+  });
+
+  test("the reason is that of now: a port that was taken once is not blamed when another one is", async () => {
+    const [home, app] = [await holder(), await holder()];
+    await app.free();
+    const s = openDoor(tempHome(), { homePort: home.port, port: app.port });
+    const phone = await pairedPhone(s.door);
+    const taken = (error: string): WaysResponse => ({ home: true, ways: [], closed: { code: "cannot_open", error } });
+    expect(s.door.waysNow()).toEqual(taken(`port ${home.port} is in use by another program`));
+    s.door.revoke(phone.deviceId as string, "computer");
+    await waitFor(() => s.door.port === undefined, "the end of the app listener");
+    await home.free();
+    const other = await holder(app.port);
+    cleanups.push(other.free);
+    // The pairing that found no app listener is known for another minute, and needs the door that long.
+    expect(await s.door.openPairing()).toMatchObject({ status: 503, body: { code: "app_port_unavailable" } });
+    expect(s.door.waysNow()).toEqual(taken(`port ${app.port} on 127.0.0.1 is in use by another program`));
   });
 
   test("without an address for phones it stays shut, and a file that monadd cannot read is said", async () => {
