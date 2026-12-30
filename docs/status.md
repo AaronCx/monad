@@ -1954,7 +1954,7 @@ computer. [The iPhone guide](../ios/README.md#who-says-yes) says what a person s
 |---|---|
 | `make test` | 1,973 pass, 0 fail: 767 of the engine (`MonadKit`), 1,206 of what the screens know and do (`MonadModels`) |
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok |
-| the UI tests and the pictures of the gallery | only compiled. They were not run |
+| the UI tests and the pictures of the gallery, workflow "Look" on GitHub, a simulated iPhone Duo | 111 pass, 0 fail, 5 skipped: the ones that turn the phone, which that simulator does not do. 16 pictures of the longest pages came out blank: see the limits |
 
 - **The two choices** stand in "Permissions" of a new session, to which "Change" above "Start" leads, and behind the row "Permissions" of one that asks. A row that cannot be
   tapped says why: the computer's words first, then the copy, then the fix, or that an answer runs, that the computer is away or that
@@ -1975,6 +1975,8 @@ Limits that remain:
 
 - No iPhone, no real `monadd` and no real judge: the engine is tested with the recorded requests and answers of monadd
   (`modes-examples.json`, `auto-examples.json`, the same bytes on both sides), and the screens with a stand-in.
+- The 16 blank pictures are those of the whole sheet and of the whole pages with very large letters. They were higher than a simulator
+  can draw. A UI test starts such a session with the largest letters, but nobody has looked at these pages from top to bottom in them.
 - That a choice got lost is known only while the app runs. After that the session itself says what holds there. While it runs the
   sentence about it stays until "Ask me" was tapped, also when the lost request can no longer arrive.
 - The page for "Nothing asks" has a sentence about workflows, for Claude Code with the effort `ultracode`. No monadd lists that effort
