@@ -240,7 +240,10 @@ public enum AskingWords {
     /// The computer goes on offering it for such a model, and it would end the same way.
     static let modelCannot = "The model that it runs on could not do this. Choose another model first."
 
-    /// Above the button that starts it.
+    /// Above the button that starts it, with the way to the rows.
+    static let itAsks = "It asks you."
+    public static let change = "Change"
+    /// The same of the others.
     static func there(_ word: SessionSummary.Permissions) -> String { "\(name(word)) there." }
     /// It went back to asking by itself.
     static func doesNotGo(_ word: SessionSummary.Permissions) -> String { "\u{201C}\(name(word))\u{201D} does not go with that. This session asks you." }

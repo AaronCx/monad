@@ -16,6 +16,7 @@ struct NewSessionScreen: View {
     @State private var measured: (line: String, seen: Seen) = ("", Seen())
     @State private var settling: Task<Void, Never>?
     private static let folders = "folders"
+    private static let permissions = "permissions"
     /// VoiceOver is on this harness, or somewhere in the models and efforts.
     @AccessibilityFocusState private var heardHarness: String?
     @State private var isHeardInList = false
@@ -70,6 +71,7 @@ struct NewSessionScreen: View {
                             .tint(Look.act).padding(Look.Gap.large).card()
                         }
                     }
+                    .id(Self.permissions)
                 } else {
                     alwaysAsks
                 }
@@ -228,6 +230,8 @@ struct NewSessionScreen: View {
             VStack(spacing: Look.Gap.small) {
                 notices
                 if let line = new.modelLine { LineToRead(text: line, isQuiet: new.isModelMissing) }
+                // The keyboard leaves room for little more than the text.
+                if !isWriting, let line = new.asksLine { asks(line) }
                 PlaceLine(new: new) { withAnimation { position.scrollTo(id: Self.folders, anchor: .top) } }
             }
             .scrolls(above: max(60, height * 0.5), isEndFirst: true)
@@ -252,6 +256,22 @@ struct NewSessionScreen: View {
             .buttonStyle(MainButton()).disabled(!new.canStart)
             .accessibilityLabel(Text(verbatim: new.needsPage ? ModelWords.next : ModelWords.start)).accessibilityValue(new.isBusy ? "In progress" : "")
         }
+    }
+
+    /// Whoever looks for something else than that finds it by this line: the rows are below the models.
+    private func asks(_ line: String) -> some View {
+        Button { withAnimation { position.scrollTo(id: Self.permissions, anchor: .top) } } label: {
+            HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
+                if !type.isAccessibilitySize { Image(systemName: "hand.raised").foregroundStyle(Look.quiet) }
+                Text(verbatim: line).foregroundStyle(Look.ink)
+                Text(verbatim: AskingWords.change).fontWeight(.semibold).foregroundStyle(Look.act)
+                Spacer(minLength: 0)
+            }
+            .font(.footnote).padding(.horizontal, Look.Gap.hair).frame(minHeight: 28)
+            .contentShape([.interaction, .accessibility], Rectangle().inset(by: -Look.Gap.small))
+        }
+        .buttonStyle(ChoiceButton()).accessibilityLabel(Text(verbatim: line))
+        .accessibilityHint("Shows who can say yes").accessibilityIdentifier("start.who")
     }
 
     /// What these two change is seen at once. Heard it is only where somebody says it.

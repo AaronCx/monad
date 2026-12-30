@@ -59,6 +59,29 @@ import Testing
         await stage.app.end()
     }
 
+    /// Always on the sheet, right above "Start", because the rows are far below. What else is chosen stands in the line of the place.
+    @Test func thatItAsksStandsWhereOneSeesItAndLeadsToTheRows() async throws {
+        let (stage, new) = try await open(copy: true)
+        #expect(new.asksLine == "It asks you.")
+        new.inItsOwnCopy = false
+        #expect(new.asksLine == "It asks you.")
+        try await choose(.skip, on: new)
+        #expect(new.asksLine == nil && new.placeLine?.hasSuffix(Self.there(.skip)) == true)
+        new.askMe()
+        #expect(new.asksLine == "It asks you.")
+        new.isFix = true
+        #expect(new.asksLine == nil && new.placeLine?.hasSuffix("It changes files by itself.") == true)
+        // Where there is nothing else to choose, it leads nowhere.
+        new.choose(.chat)
+        #expect(new.asksLine == nil)
+        await stage.app.end()
+    }
+    @Test func whereTheComputerDoesNotAllowItTheLineStillLeadsToTheReason() async throws {
+        let (stage, new) = try await open(allows: [])
+        #expect(new.asksLine == "It asks you." && why(.skip, new) == Self.notAllowed(.skip))
+        await stage.app.end()
+    }
+
     /// A new sheet has the copy on. The button in the row does what the switch below it does, and nothing else.
     @Test func theCopyIsInTheWayAndOneTapSwitchesItOff() async throws {
         let (stage, new) = try await open(copy: true)

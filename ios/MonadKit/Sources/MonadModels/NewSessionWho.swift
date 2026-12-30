@@ -27,6 +27,10 @@ extension NewSessionModel {
         return FreeChoice.all(agent?.permissions, own: isFix ? .fix : inItsOwnCopy ? .copy : nil, refused: refusedWords)
     }
 
+    /// Beside the button that starts, where the rows are not in sight. Nil where they have nothing else to choose, and where the line of the place says who
+    /// says yes.
+    public var asksLine: String? { word == .ask && !isFix && !freeChoices.isEmpty ? AskingWords.itAsks : nil }
+
     /// In the place of the rows, for whoever looks for them where a session always asks.
     public var alwaysAsks: String? {
         guard let place, place.project == nil, machine?.info?.supportsModes == true, FreeChoice.isSomewhere(agent?.permissions) else { return nil }

@@ -310,7 +310,8 @@ accepted any more, so a message there comes back and waits for another choice.
 Every new session asks you. Under **Permissions**, on the sheet of a new session, stand two more choices below **Ask me** and
 **Fix by itself**, where the computer has them (`modes-v1`, `auto-v1`): **Claude decides**, only with Claude Code, and
 **Nothing asks**. The [README](../README.md#a-session-in-which-nothing-asks) says what they mean and what they do not
-protect against. In a session that is there, tap the ring, then **Permissions**.
+protect against. **Change** in the line above **Start** leads there. In a session that is there, tap the ring, then
+**Permissions**.
 
 **A row that you cannot tap says why.** First comes what the computer says, such as the command that allows this phone the
 choice. You can copy it, and **Look again** asks the computer once more and says what came of it. Then comes the copy:

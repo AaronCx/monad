@@ -44,7 +44,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is in the row "Models, harnesses and folders in the app" |
 | Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). See below. The app's side is the row "Who says yes, in the app" |
 | Sessions in which Claude decides by itself | #90 | merged 2026-12-24 on the computer's side (`auto-v1`), attacked and settled: see below. Never tried with Anthropic's real judge. The app's side is the row "Who says yes, in the app" |
-| Who says yes, in the app | `choose-1` | on this branch: a session in which not everything asks is seen, written to and made to ask, and the two choices stand at a start and in a session. See below. Never tried on an iPhone or with a real `monadd` |
+| Who says yes, in the app | `feat/phone-choose-who-says-yes` | its own pull request: a session in which not everything asks is seen, written to and made to ask, and the two choices stand at a start and in a session. See below. Never tried on an iPhone or with a real `monadd` |
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses it |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
 | opencode behind a gate | `app/opencode` | the program, its gate, its cards and its conversation are built, attacked by two readers and settled; its own pull request: see below. The next row offers it |
@@ -1952,11 +1952,11 @@ computer. [The iPhone guide](../ios/README.md#who-says-yes) says what a person s
 
 | Command | Result |
 |---|---|
-| `make test` | 1,971 pass, 0 fail: 767 of the engine (`MonadKit`), 1,204 of what the screens know and do (`MonadModels`) |
+| `make test` | 1,973 pass, 0 fail: 767 of the engine (`MonadKit`), 1,206 of what the screens know and do (`MonadModels`) |
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok |
 | the UI tests and the pictures of the gallery | only compiled. They were not run |
 
-- **The two choices** stand in "Permissions" of a new session and behind the row "Permissions" of one that asks. A row that cannot be
+- **The two choices** stand in "Permissions" of a new session, to which "Change" above "Start" leads, and behind the row "Permissions" of one that asks. A row that cannot be
   tapped says why: the computer's words first, then the copy, then the fix, or that an answer runs, that the computer is away or that
   it has not said yet that the session asks. A sentence of the computer beside a choice that it offers is shown in the row and on the
   page, and is no refusal.

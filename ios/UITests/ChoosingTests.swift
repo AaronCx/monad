@@ -54,6 +54,14 @@ final class ChoosingTests: XCTestCase {
     private func startWithoutQuestions(_ more: [String] = []) {
         openTheSheet("138-who-from-the-list", more)
         // As the sheet opens a copy is on, so it is no button yet. The one in the row switches that off and chooses nothing.
+        if more.isEmpty {
+            // The line above "Start" leads there, or nobody would look so far below. The keyboard goes with the first finger that moves the page.
+            app.swipeUp(velocity: .slow)
+            let line = app.buttons["start.who"].firstMatch
+            XCTAssert(line.waitForExistence(timeout: 10), "nothing says that it asks")
+            line.tap()
+            XCTAssert(element("who.ask").wait(for: \.isHittable, toEqual: true, timeout: 10), "the line does not lead to the rows")
+        }
         reach(element("who.skip"), "the row")
         XCTAssertFalse(app.buttons["who.skip"].firstMatch.exists, "it can be tapped in a copy")
         press("who.skip.nocopy")
@@ -68,6 +76,7 @@ final class ChoosingTests: XCTestCase {
         XCTAssert(place.wait(for: \.label, toEqual: "In atlas on Studio. Nothing asks there.", timeout: 10), place.label)
         XCTAssert(app.buttons["who.skip"].firstMatch.isSelected && !app.buttons["who.ask"].firstMatch.isSelected, "the row is not marked")
         XCTAssert(place.isHittable, "it does not stand above the button")
+        XCTAssertFalse(app.buttons["start.who"].firstMatch.exists, "it still says that it asks")
         start.tap()
         XCTAssert(element("asking.who").waitForExistence(timeout: 60), "the session did not open, or does not say it")
         XCTAssertEqual(element("asking.who").label, "Nothing asks")
