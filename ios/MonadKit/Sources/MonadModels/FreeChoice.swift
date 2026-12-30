@@ -12,6 +12,8 @@ public struct FreeChoice: Identifiable, Equatable, Sendable {
     public let canSwitchOffCopy: Bool
     /// What the computer says of it although it offers it: what is different with this agent.
     public let says: String?
+    /// What the app knows to say of it although it can be tapped.
+    public internal(set) var note: String?
 
     init(id: SessionSummary.Permissions, why: String?, canLookAgain: Bool, canSwitchOffCopy: Bool = false, says: String? = nil) {
         (self.id, self.why, self.canLookAgain, self.canSwitchOffCopy, self.says) = (id, why, canLookAgain, canSwitchOffCopy, says)

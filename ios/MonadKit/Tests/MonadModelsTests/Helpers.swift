@@ -92,6 +92,15 @@ struct ReadingKey: DeviceKey {
     try #require(Bool(false), "never: \(what)", sourceLocation: sourceLocation)
 }
 
+extension Reading {
+    /// Of a text that has room on the screen.
+    static var whole: Reading {
+        var reading = Reading()
+        reading.saw(from: 0, to: 100, of: 100)
+        return reading
+    }
+}
+
 extension ConversationModel {
     /// The first message below the conversation. With a place in the array that is not there all tests end, and none of them is named.
     func firstBelow(sourceLocation: SourceLocation = #_sourceLocation) throws -> Outgoing {

@@ -16,14 +16,6 @@ extension NewSessionModel {
     fileprivate func seeLine() { if let modelLine { saw(.whole, ofLine: modelLine) } }
 }
 
-extension Reading {
-    fileprivate static var whole: Reading {
-        var reading = Reading()
-        reading.saw(from: 0, to: 100, of: 100)
-        return reading
-    }
-}
-
 /// Says of each start that this session has its message, and that something else of it is not as it was.
 private actor Known: Transport {
     private let host: FakeMachine

@@ -1046,6 +1046,8 @@ public final class MachineModel: Identifiable {
     /// The newest change of it in the log of each session, of those that were read here.
     private var changes: [String: (seq: Int64, to: SessionSummary.Permissions)] = [:]
     private(set) var wishes: [String: Wish] = [:]
+    /// Sessions for which this phone chose who says yes, and no answer came. It lasts until one of them was made to ask after that.
+    var lostChoices: Set<String> = []
     /// Those that are being asked for, each with the pause before its next try.
     @ObservationIgnored private var askings: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var pauses: [String: Task<Void, Never>] = [:]
@@ -1090,7 +1092,7 @@ public final class MachineModel: Identifiable {
     private func heardWhoSaysYes(in session: String, wasFree: Bool) {
         guard let asking = asking(in: session), !asking.isFree else { return }
         // Not once more: each try makes the open numbers of all phones void.
-        if let wish = wishes[session], newest(of: session) > wish.after { endWish(session) }
+        if let wish = wishes[session], wish.countsNews, newest(of: session) > wish.after { endWish(session) }
         // What is being read now has the numbers of after that, or the news of it are applied once more when it is there.
         if wasFree, refreshing == nil { numbersAreVoid() }
     }
@@ -1125,7 +1127,9 @@ public final class MachineModel: Identifiable {
     /// Has a session ask, and goes on with that until the computer says that it does, for as long as the app is on screen. One more tap is a try at once.
     public func askAgain(_ session: String) {
         guard !ended, reach != .unpaired else { return }
-        if wishes[session] == nil { wishes[session] = Wish(after: newest(of: session), since: now) } else { wishes[session]?.since = now }
+        if wishes[session] == nil {
+            wishes[session] = Wish(after: newest(of: session), since: now, countsNews: !lostChoices.contains(session))
+        } else { wishes[session]?.since = now }
         pauses[session]?.cancel()
         goOnAsking(session)
     }
@@ -1147,7 +1151,10 @@ public final class MachineModel: Identifiable {
                 do throws(MachineFailure) {
                     let reply = try await client.askAgain(in: session)
                     // Somebody can have tapped anew after another change, and this answer is not to that.
-                    if wishes[session]?.after == wish.after { endWish(session) }
+                    if wishes[session]?.after == wish.after {
+                        endWish(session)
+                        lostChoices.remove(session)
+                    }
                     let wasFree = asking(in: session)?.isFree == true
                     await accept(reply) { _ in }
                     // Else the news were first, or this was one try too many, and the numbers are void all the same.
@@ -1172,6 +1179,19 @@ public final class MachineModel: Identifiable {
             }
             askings[session] = nil
         }
+    }
+
+    /// The session as it is after that, or why not. `reason`, `mayAsk` and `onSending` as with a start.
+    func choose(
+        _ word: SessionSummary.Permissions, whoDecidesIn session: String, reason: String, mayAsk: @escaping @MainActor @Sendable () -> Bool,
+        onSending: @escaping @MainActor @Sendable (_ isOut: Bool) -> Void
+    ) async -> Result<SessionSummary, MachineFailure> {
+        do {
+            let reply = try await client.choose(word, whoDecidesIn: session, reason: reason, mayAsk: mayAsk, onSending: onSending)
+            // Somebody can have had it ask again by now, and the news have said so already.
+            await accept(reply) { _ in }
+            return .success(summary(of: session) ?? reply)
+        } catch { return .failure(error) }
     }
 
     /// The same one for as long as someone has it, so that two screens of it are never two connections.

@@ -37,6 +37,8 @@ struct ChatScreen: View {
     @State private var noting: QuestionItem?
     /// Where "Send" was is "Stop" a moment later, and a second tap would stop what the first one began.
     @State private var isJustSent = false
+    /// VoiceOver is on the line that says who decides.
+    @AccessibilityFocusState private var isAtAskingLine: Bool
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.isUnderSomething) private var isUnder
@@ -185,7 +187,15 @@ struct ChatScreen: View {
         }
         // Only the model ends a page. iOS closes its sheet while the phone is folded, and this screen can be a new one that finds it. When the
         // question comes late, and the person has opened something else by then, it waits until that is closed.
-        .comesBack(Binding(get: { isCovered }, set: { if $0, !isCovered { sheet = .model } }), while: hasPage)
+        .comesBack(Binding(get: { isCovered }, set: { if $0, !isCovered { sheet = talk.showsWhoDecides ? .session : .model } }), while: hasPage || talk.showsWhoDecides)
+        // The line says the rest, and whoever does not see it is brought there once the sheet is gone.
+        .onChange(of: talk.wordsChosen) {
+            if sheet == .session { sheet = nil }
+            Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                isAtAskingLine = true
+            }
+        }
         .onChange(of: isWriting) { if isWriting { followAgain() } }
         .onChange(of: talk.choiceProblem) { if sheet != .model { announce(talk.choiceProblem) } }
         // As soon as it begins to go, or what was read there would come here for a moment.
@@ -207,7 +217,7 @@ struct ChatScreen: View {
     private var detents: Set<PresentationDetent> {
         switch sheet {
         case .changes, .questions: [.large]
-        case .model where hasPage: [.large]
+        case .model where hasPage, .session where talk.showsWhoDecides: [.large]
         // Half of a folded phone would end above the efforts.
         case .model where talk.allModels != nil: [.fraction(0.65), .large]
         default: [.medium, .large]
@@ -355,6 +365,7 @@ struct ChatScreen: View {
             TimelineView(.everyMinute) { _ in
                 if let line = talk.askingLine {
                     AskingLine(line: line, isShort: isWriting, limit: max(60, room * 0.3), ask: { talk.askAgain() }, showWaiting: { sheet = .waiting })
+                        .accessibilityFocused($isAtAskingLine)
                         .task(id: line.isLate ? talk.summary?.permissionsUntil : nil) { await talk.lookAfterItsTime() }
                 }
             }
@@ -597,7 +608,7 @@ struct CommandsScreen: View {
 
 /// What a session is, and what can be done with it.
 struct SessionScreen: View {
-    var talk: ConversationModel
+    @Bindable var talk: ConversationModel
     /// Opens where another model or effort is chosen.
     private let choose: () -> Void
     @State private var title: String
@@ -651,7 +662,12 @@ struct SessionScreen: View {
                     }
                     fact(ModelWords.model, Exact.shown(talk.model ?? ""), more: [talk.whoGetsIt].compactMap(\.self))
                     line
-                    fact("Permissions", talk.permissions, more: [talk.whoChose, talk.whySigned].compactMap(\.self))
+                    if talk.canChooseWho {
+                        Button { talk.showsWhoDecides = true } label: { fact("Permissions", talk.permissions, more: [talk.whySigned].compactMap(\.self), opens: true) }
+                            .buttonStyle(ChoiceButton()).accessibilityHint("Opens").accessibilityIdentifier("session.permissions")
+                    } else {
+                        fact("Permissions", talk.permissions, more: [talk.whoChose, talk.whySigned].compactMap(\.self))
+                    }
                     // There is a command in it, for the computer.
                     if let why = talk.whyNotOffered {
                         Text(verbatim: why).font(.footnote).foregroundStyle(Look.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -671,6 +687,7 @@ struct SessionScreen: View {
         .choosesOnlyByTaps()
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Session").navigationBarTitleDisplayMode(.inline).closeButton()
+        .navigationDestination(isPresented: $talk.showsWhoDecides) { AskingScreen(talk: talk) }
         .asksToArchive($isArchiving, notice: talk.machine.archiveNotice(talk.session), archive: archive)
         // Who gets the chat, who pays and whether this phone may write there can have changed at the computer, and no news say that.
         .task { await talk.optionsOpened() }
@@ -680,19 +697,22 @@ struct SessionScreen: View {
 
     private var line: some View { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large) }
 
-    /// `more`: what has to be said of it in a sentence.
-    private func fact(_ name: String, _ value: String, more: [String] = []) -> some View {
+    /// `more`: what has to be said of it in a sentence. `opens`: a tap leads to where it is chosen.
+    private func fact(_ name: String, _ value: String, more: [String] = [], opens: Bool = false) -> some View {
         // With very large letters two columns would break the words.
         let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Look.Gap.hair)) : AnyLayout(HStackLayout(spacing: Look.Gap.medium))
         return VStack(alignment: .leading, spacing: Look.Gap.small) {
             layout {
                 Text(name).foregroundStyle(Look.quiet)
                 if !type.isAccessibilitySize { Spacer(minLength: 0) }
-                Text(verbatim: value).foregroundStyle(Look.ink).multilineTextAlignment(type.isAccessibilitySize ? .leading : .trailing)
+                HStack(spacing: Look.Gap.small) {
+                    Text(verbatim: value).foregroundStyle(Look.ink).multilineTextAlignment(type.isAccessibilitySize ? .leading : .trailing)
+                    if opens { Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Look.quiet).accessibilityHidden(true) }
+                }
             }
             ForEach(more, id: \.self) { Text($0).font(.footnote).foregroundStyle(Look.quiet) }
         }
-        .font(.subheadline).fixedSize(horizontal: false, vertical: true).padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading)
+        .font(.subheadline).fixedSize(horizontal: false, vertical: true).padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
 
