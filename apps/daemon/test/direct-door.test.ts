@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { createHash, generateKeyPairSync, randomBytes, X509Certificate } from "node:crypto";
 import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
 import { publicKeyOf, toBase64Url } from "@aaroncx/protocol";
 import { ownCertificate } from "../src/app/certificate.ts";
 import { createDirectDoor, type DirectDoorOptions, HEAD_MAX_BYTES, HEAD_TIMEOUT_MS, isHomeAddress, JOINED_MOST, WAITING_MOST } from "../src/app/direct.ts";
-import { LAST_READ_MS } from "../src/app/http.ts";
+import { ANSWER_STALLED_MS, LAST_READ_MS } from "../src/app/http.ts";
+import { KEEPALIVE_MS } from "../src/app/stream.ts";
 import { type TlsClient, tlsClient } from "./fixtures/tls-client.ts";
 import { waitFor } from "./helpers.ts";
 
@@ -216,6 +217,24 @@ describe("a stranger", () => {
     await waitFor(() => next.over, "the answer");
     expect(next.text).toBe("yes");
   });
+});
+
+test("a stranger has ten seconds, and a connection on which nothing moves outlasts many signs of life, where nobody says otherwise", async () => {
+  const seen: Socket[] = [];
+  const timers = spyOn(globalThis, "setTimeout");
+  cleanups.push(() => timers.mockRestore());
+  const { port, behind } = await openDoor(() => {}, {
+    addressOf: (socket) => {
+      seen.push(socket);
+      return "127.0.0.1";
+    },
+  });
+  client(port, knock(KNOWN));
+  await waitFor(() => behind.length === 1, "the connection");
+  expect(timers.mock.calls.map(([, ms]) => ms)).toContain(10_000);
+  expect(seen[0]?.timeout).toBe(ANSWER_STALLED_MS);
+  // Of a stream of its own that says nothing else, only these come.
+  expect(ANSWER_STALLED_MS).toBeGreaterThan(10 * KEEPALIVE_MS);
 });
 
 describe("behind the knock", () => {

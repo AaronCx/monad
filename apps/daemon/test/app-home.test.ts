@@ -120,6 +120,13 @@ async function paired(options: Partial<AppDoorOptions> = {}) {
 const said = ({ status, json, signed }: PhoneResponse) => ({ status, code: json?.error?.code, signed });
 const refused = (status: number, code: string, signed = true) => ({ status, code, signed });
 
+/** Another program that has a port. */
+async function holder(): Promise<{ port: number; free(): Promise<void> }> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { port: (server.address() as AddressInfo).port, free: () => new Promise((resolve) => server.close(() => resolve())) };
+}
+
 const accepts = (port: number): Promise<boolean> =>
   new Promise((resolve) => {
     const socket = connect(port, "127.0.0.1", () => {
@@ -388,18 +395,25 @@ describe("when the door is open", () => {
   });
 
   test("a port that is taken is said once, the rest goes on, and the door opens when the port is free", async () => {
-    const holder = createServer();
-    await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));
-    const { port } = holder.address() as AddressInfo;
+    const { port, free } = await holder();
+    const servers = new Set<HttpServer>();
+    const { listen } = HttpServer.prototype;
+    const spy = spyOn(HttpServer.prototype, "listen").mockImplementation(function (this: HttpServer, ...args: unknown[]) {
+      servers.add(this);
+      return Reflect.apply(listen, this, args);
+    } as typeof listen);
+    cleanups.push(() => spy.mockRestore());
     const s = openDoor(tempHome(), { homePort: port, retryMs: 50 });
     const phone = await pairedPhone(s.door);
     expect((await phone.machine()).status).toBe(200);
-    await Bun.sleep(300);
+    await waitFor(() => servers.size > 4, "some tries");
     expect(s.door.homePort).toBeUndefined();
+    // Each try had an app server, and none of them stays behind. One can be at it now.
+    expect([...servers].filter(({ listening }) => listening).length).toBeLessThanOrEqual(2);
     expect(s.lines.filter((line) => line.includes("home network"))).toEqual([
       `monadd: the door for the home network cannot open: port ${port} is in use by another program; monadd goes on without it`,
     ]);
-    await new Promise<void>((resolve) => holder.close(() => resolve()));
+    await free();
     await waitFor(() => s.door.homePort === port, "the door");
     expect((await phone.atHome(port).machine()).status).toBe(200);
   });
