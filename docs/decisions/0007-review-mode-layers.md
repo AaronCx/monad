@@ -1027,7 +1027,8 @@ workflow with the turn, what the agents want to do is answered as in any turn, a
   then, and the agent waited for them. Where that message is taken back it waits for the one behind it, and with nothing to send a person is
   asked.
 - **A Stop** reaches the workflow through the adapter, which stops each one (READ, and MEASURED: nothing of it goes on). The turn ends as
-  Claude Code is idle. One that does not get there within 30 seconds loses its program, as the adapter gives up an answer after as long.
+  Claude Code is idle, and a command that an agent ran is gone some milliseconds later (MEASURED: 38 at most in 120 runs). One that does not get
+  there within 30 seconds loses its program, as the adapter gives up an answer after as long.
 - **When a program ends by itself.** The turn fails with `The agent's program ended while a workflow ran. What its agents changed stays. Ask
   Claude to take the workflow up again.`, and what waits is a person's to send. MEASURED: Claude Code can also end while its adapter goes on,
   which says so only of an answer that runs. Where Claude Code was killed the adapter has the session no more; where it ended as if all was well

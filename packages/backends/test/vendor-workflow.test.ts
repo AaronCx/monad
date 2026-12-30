@@ -27,7 +27,7 @@ afterEach(async () => {
 
 const HELPER = "await agent('HELPER')";
 /** A helper's command that says that it runs, goes on until the test puts `go` there, and then makes `made`. */
-const waiting = (made = "by-agent.txt") => helpers(`touch '${place.marks}/runs'; while [ ! -e '${place.marks}/go' ]; do sleep 0.05; done; touch ${made}`);
+const waiting = (made = "by-agent.txt") => helpers(`echo $$ >> '${place.marks}/pids'; touch '${place.marks}/runs'; while [ ! -e '${place.marks}/go' ]; do sleep 0.05; done; touch ${made}`);
 const runs = () => existsSync(join(place.marks, "runs"));
 const go = () => place.put("marks/go", "");
 /** What an agent of a workflow made. */
@@ -39,6 +39,8 @@ const alive = (pid: number) => {
     return false;
   }
 };
+/** Whether what waited for `go` has ended. After a Stop that is some milliseconds after Claude Code says that it is idle. */
+const gone = () => !readFileSync(join(place.marks, "pids"), "utf8").trim().split("\n").map(Number).some(alive);
 const bash = (command: string, { in: words, ...more }: { in?: string; run_in_background?: boolean } = {}): ToolCall => ({ name: "Bash", input: { command, description: "d", ...more }, in: words });
 
 describe("an answer that started a workflow", () => {
@@ -267,6 +269,7 @@ describe("what ends a workflow ends the answer", () => {
       await session.until(() => !session.manager().inTurn(session.id));
       expect(session.story().at(-1)).toBe("ends cancelled");
       expect(session.manager().queue(session.id)).toMatchObject({ held: true, prompts: [{ promptId: "two" }] });
+      await session.until(gone);
       go();
       const requests = session.api.sent.length;
       await Bun.sleep(1_000);
@@ -281,7 +284,7 @@ describe("what ends a workflow ends the answer", () => {
   });
 
   vendorTest("a Stop while Claude still answers", async () => {
-    const answers = bash(`touch '${place.marks}/answers'; while [ ! -e '${place.marks}/go' ]; do sleep 0.05; done; touch by-claude.txt`, { in: "START" });
+    const answers = bash(`echo $$ >> '${place.marks}/pids'; touch '${place.marks}/answers'; while [ ! -e '${place.marks}/go' ]; do sleep 0.05; done; touch by-claude.txt`, { in: "START" });
     const session = await chat(place, [{ ...workflow(HELPER), in: "START" }, waiting(), answers]);
     try {
       session.submit("START");
@@ -289,6 +292,7 @@ describe("what ends a workflow ends the answer", () => {
       await session.manager().cancel(session.id, PHONE);
       await session.until(() => !session.manager().inTurn(session.id));
       expect(session.story().at(-1)).toBe("ends cancelled");
+      await session.until(gone);
       go();
       await session.send("two");
       expect([session.story().at(-1), made(), session.errors()]).toEqual(["ends end_turn", [], []]);
@@ -343,6 +347,7 @@ describe("what ends a workflow ends the answer", () => {
       await Bun.sleep(300);
       await session.again();
       expect([session.manager().get(session.id)?.status, session.story().at(-1), session.errors()]).toEqual(["idle", "ends cancelled", []]);
+      await session.until(gone);
       go();
       await session.send("two");
       expect([session.story().at(-1), made()]).toEqual(["ends end_turn", []]);
