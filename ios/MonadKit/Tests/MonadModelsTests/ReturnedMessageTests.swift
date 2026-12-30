@@ -423,11 +423,13 @@ extension FakeMachine {
             await screen.send("go")
             try await screen.isShown(["first"], ["go: queued"])
             await host.holdVendor()
+            // With its row the phone would know that it runs, and on a busy Mac that is here before the phone asks the log for it.
+            try await screen.hear(false)
         }
         await host.set(refusedModels: ["opus"])
         await screen.line.after("GET events") {
             try await host.refuseNow(in: session)
-            if isRepeat { try await screen.hear(true) }
+            try await screen.hear(true)
             try await eventually("back") { await screen.isBack }
         }
         if isRepeat {

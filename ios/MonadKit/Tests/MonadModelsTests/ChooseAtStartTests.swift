@@ -37,6 +37,12 @@ import Testing
         return (stage, new)
     }
 
+    /// It was online before that already, so what is waited for is the list of the new connection. One that comes later has the session of the test in it.
+    private func connect(_ stage: FolderStage) async throws {
+        stage.machine.start()
+        try await eventually("its list") { stage.machine.reach == .online && stage.machine.knowsQuestions }
+    }
+
     private func read(_ word: Word, on new: NewSessionModel) async throws {
         new.openPage(for: word)
         new.saw(.whole, ofWord: try #require(new.wordPage).id)
@@ -482,8 +488,7 @@ import Testing
     @Test(arguments: [(Word.auto, Word.ask), (.auto, .auto), (.auto, .skip), (.skip, .ask), (.skip, .auto), (.skip, .skip), (.ask, .auto), (.ask, .skip)], [true, false])
     func aStartInDoubtMakesOneSession(words: (first: Word, then: Word), hasArrived: Bool) async throws {
         let (stage, new) = try await open()
-        stage.machine.start()
-        try await eventually("online") { stage.machine.reach == .online }
+        try await connect(stage)
         if words.first != .ask { try await choose(words.first, on: new) }
         let lost: Line.Event = { throw URLError(.networkConnectionLost) }
         if hasArrived { await stage.line.after("POST sessions", times: 2, lost) } else { await stage.line.before("POST sessions", times: 2, lost) }
@@ -520,8 +525,7 @@ import Testing
     @Test(arguments: [(Word.auto, Word.ask), (.auto, .skip), (.skip, .ask), (.skip, .auto), (.ask, .auto), (.ask, .skip)], [true, false])
     func aTryThatCameToNothingKeepsTheMessage(words: (first: Word, then: Word), isClosed: Bool) async throws {
         let (stage, new) = try await open()
-        stage.machine.start()
-        try await eventually("online") { stage.machine.reach == .online }
+        try await connect(stage)
         if words.first != .ask { try await choose(words.first, on: new) }
         if isClosed {
             await stage.host.set(startFails: "Claude Code did not start.")
@@ -560,8 +564,7 @@ import Testing
     /// Nothing can be read of the session just then, which is no wonder on such a line. The computer has named it, and to have it ask needs no more.
     @Test(arguments: [(Word.auto, Word.ask), (.skip, .ask), (.skip, .auto)]) func itIsMadeToAskAlsoWhereNothingCanBeReadOfIt(words: (first: Word, then: Word)) async throws {
         let (stage, new) = try await open()
-        stage.machine.start()
-        try await eventually("online") { stage.machine.reach == .online }
+        try await connect(stage)
         try await choose(words.first, on: new)
         await stage.host.withhold("session", "event")
         let lost: Line.Event = { throw URLError(.networkConnectionLost) }, late = Gate()
@@ -591,8 +594,7 @@ import Testing
     /// Above the place to write, until this person writes there.
     @Test func whatAnEarlierTryDidIsSaidUntilTheNextMessage() async throws {
         let (stage, new) = try await open()
-        stage.machine.start()
-        try await eventually("online") { stage.machine.reach == .online }
+        try await connect(stage)
         try await choose(.skip, on: new)
         await stage.line.after("POST sessions", times: 2) { throw URLError(.networkConnectionLost) }
         #expect(await new.start() == nil)
