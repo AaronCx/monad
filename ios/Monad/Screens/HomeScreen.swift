@@ -262,6 +262,16 @@ struct MachineNotice: View {
     @ViewBuilder private func buttons(_ trouble: MachineTrouble) -> some View {
         if trouble.canTryAgain { Button("Try again") { Task { await machine.networkChanged() } } }
         if trouble.canPairAgain { Button("Pair again", action: pair) }
+        if trouble.canOpenSettings { OpenSettings() }
+    }
+}
+
+/// Where the phone lets this app into the local network, once somebody has said no to it.
+struct OpenSettings: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button("Open Settings") { if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) } }
     }
 }
 

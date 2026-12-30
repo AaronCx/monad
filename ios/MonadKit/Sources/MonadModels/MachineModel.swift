@@ -546,7 +546,7 @@ public final class MachineModel: Identifiable {
     /// For whoever looks at the line about the way. Nothing else tells that the computer opened its door for the network at home, or that its firewall lets
     /// this phone in now.
     public func lookForWay() async {
-        guard reach == .online else { return }
+        guard isOn, reach == .online else { return }
         if way.isSilent { transport.lookAgain() } else if info?.supportsWays == true, !way.hasHome { _ = await readOffer() }
     }
 
