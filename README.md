@@ -157,7 +157,8 @@ line.
   cannot say yes to it.
 
 A session with Codex is on your paired phone like every other, with its log and its questions, also one that you started at the computer.
-Reviews, fix mode and mixed sessions stay with what they have, and there is no way to have Codex stop asking. Some of Codex's own commands, such as
+Reviews, fix mode and mixed sessions stay with what they have. You can have [nothing ask](#a-session-in-which-nothing-asks) in a session with Codex, and then it
+works without its sandbox too. Some of Codex's own commands, such as
 `/review` and `/compact`, work only in Codex's own terminal, and monad says so. Codex does not read the `AGENTS.md` of your project here, and
 has no `run_checks`. [Decision record 0020](docs/decisions/0020-codex-harness.md) has the rest.
 
@@ -780,6 +781,9 @@ monad permissions forbid skip         # no phone may any more, and the sessions 
   anew, and when the session is closed or switched to a review or to fix mode. Every paired phone can end it
   at any moment, also in the middle of an answer and with no fingerprint, and archiving the session on a phone ends it
   too. When you stop an answer, monad says yes to nothing more of it.
+- **One message can go on for long**, with command after command and no question in between. Stop ends it.
+- **With Codex** the sandbox is off as well, for each answer in which nothing asks: what fails in the sandbox would fail with nobody to hear of
+  it. **opencode** has no sandbox. The few things that monad refuses of either by itself stay refused, and with opencode that ends the answer.
 - What `permissions.deny` of your Claude Code settings refuses stays refused in a session with Claude. It is
   no wall: the agent can reach the same thing another way. monad's own loop does not read those rules.
 

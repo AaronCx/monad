@@ -10,7 +10,7 @@ import { ErrorPayloadSchema, type PermissionsRefusal, PermissionsRefusalSchema, 
 import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 import { checksBinding } from "../src/checks-binding.ts";
 import { DeviceStore } from "../src/devices.ts";
-import { PermissionsRefusedError, permissionsJudge, type WhatAsks, whyItAsks } from "../src/permissions.ts";
+import { PermissionsRefusedError, permissionsJudge, STOPS_ASKING, stopsAsking, type WhatAsks, whyItAsks } from "../src/permissions.ts";
 import { type ChecksPlan, ModeAwarePermissionPolicy, type PermissionPolicyHooks } from "../src/policy.ts";
 import { Projects } from "../src/projects.ts";
 import { type BackendHooks, type SessionBackend, type SessionClient, SessionManager, SessionWriteError, type SubmittedPrompt } from "../src/session.ts";
@@ -234,14 +234,13 @@ describe("what can leave asking", () => {
     }
     // What the session is comes before what the phone may: allowing it on the computer would not help there.
     expect(whyItAsks("skip", { ...PLAIN, origin: "copy", allowed: false })).toBe("own_copy");
-    // Codex asks before everything, and that cannot be turned off (decision record 0020). Before what a person could change.
-    expect(whyItAsks("skip", { ...PLAIN, backend: "codex-acp", registered: false, allowed: false })).toBe("harness_cannot");
-    expect(whyItAsks("skip", { ...PLAIN, backend: "codex-acp", trust: "untrusted" })).toBe("not_trusted");
-    // opencode can, by the rules of every other one (decision record 0021).
-    for (const [reason, about] of cases.filter(([, { backend }]) => backend === undefined)) {
-      expect([about, whyItAsks("skip", { ...PLAIN, backend: "opencode-acp", ...about })]).toEqual([about, reason]);
+    // Codex and opencode too, by the same rules (decision records 0020 and 0021).
+    for (const backend of ["codex-acp", "opencode-acp"]) {
+      for (const [reason, about] of cases.filter(([, more]) => more.backend === undefined)) {
+        expect([backend, about, whyItAsks("skip", { ...PLAIN, backend, ...about })]).toEqual([backend, about, reason]);
+      }
+      expect(whyItAsks("skip", { ...PLAIN, backend })).toBeUndefined();
     }
-    expect(whyItAsks("skip", { ...PLAIN, backend: "opencode-acp" })).toBeUndefined();
     // The others are about a judge, which nothing asks here (permissions-auto.test.ts).
     const judge = ["not_available", "harness_cannot", "model_cannot", "changed_address", "version_too_old"];
     expect(new Set([...cases.map(([reason]) => reason as string), ...judge])).toEqual(new Set(PermissionsRefusalSchema.options));
@@ -257,12 +256,21 @@ describe("what can leave asking", () => {
   test("each reason has a sentence of its own", () => {
     const said = PermissionsRefusalSchema.options.map((reason) => new PermissionsRefusedError(reason, "skip").message);
     expect(new Set(said).size).toBe(said.length);
-    expect([new PermissionsRefusedError("harness_cannot", "auto").message, new PermissionsRefusedError("harness_cannot", "skip").message]).toEqual([
-      "Only Claude Code can decide by itself in monad so far.",
-      "With Codex every session asks before each command and each change. That cannot be turned off yet.",
-    ]);
+    expect(new PermissionsRefusedError("harness_cannot", "auto").message).toBe("Only Claude Code can decide by itself in monad so far.");
     // One ends with the command to type, without a stop behind it.
     expect(said.filter((sentence) => !/^[A-Z].*(\.|: monad permissions allow skip)$/.test(sentence))).toEqual([]);
+  });
+
+  test("as it begins the log says what holds from then on, with Codex also that its sandbox is off", () => {
+    const general =
+      "Nothing asks in this session from now on. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again.";
+    expect(["claude-acp", "native:anthropic/claude-x", "opencode-acp", "codex-acp"].map((backend) => stopsAsking("skip", backend))).toEqual([
+      general,
+      general,
+      general,
+      `${general} Codex then also works without its sandbox: what it runs can do all that you can on this computer, the network included.`,
+    ]);
+    expect(stopsAsking("auto", "claude-acp")).toBe(STOPS_ASKING.auto);
   });
 
   test("real sessions of each kind are refused with their reason, and go on asking", async () => {

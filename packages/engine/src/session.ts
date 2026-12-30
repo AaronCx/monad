@@ -61,7 +61,7 @@ import {
   type PermissionsJudge,
   PermissionsRefusedError,
   SENDER_MAY_NOT,
-  STOPS_ASKING,
+  stopsAsking,
   whyItAsks,
 } from "./permissions.ts";
 import {
@@ -1876,7 +1876,7 @@ export class SessionManager {
       by: deviceLabel(by.name),
       deviceId: by.deviceId,
       reason: "person",
-      message: STOPS_ASKING[to],
+      message: stopsAsking(to, record.backend),
     };
     try {
       this.appendAndPublish(id, "permissions_changed", payload, () => {

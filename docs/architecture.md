@@ -170,13 +170,14 @@ found in the checkout or in `$MONAD_HOME/vendor` and never through the working d
 Decision records 0005, 0007 and 0009.
 
 A session can run with Codex (`codex-acp`, decision record 0020), when a person picks it at the computer or on a phone. It is for sessions that a person
-talks with, and everything asks there. codex-acp starts monad's gate in Codex's place, and the gate
+talks with, and everything asks there until a person has nothing ask. codex-acp starts monad's gate in Codex's place, and the gate
 starts the pinned Codex, in a home folder of monad's own. Every message between the two goes through the gate. It lets a fixed list
 of requests through, writes "ask before everything, and ask the person" into every start and turn, and lets no conversation begin
 before Codex has shown in a trial that it asks in this folder and offers its model nothing that monad does not know. It ends Codex
 when Codex did something without having asked, when it asked about two things under one name, or when monad's own settings for it changed.
 It reports each message that it lets through, so that one that Codex never had stays in the queue. Codex's own git finds no repository.
-`prepareCodexStart` refuses where the tests have not passed, and in a folder that holds monad's state directory. An installed monadd
+Where nothing asks Codex asks all the same and monad says yes, and the gate takes the sandbox away for that one turn: monad says so with a file that the gate uses up.
+`prepareCodexStart` refuses where the tests have not passed, and in a folder that holds monad's state directory or the temp folder. An installed monadd
 is the gate itself when `MONAD_CODEX_GATE` is in its environment. `src/codex/backend.ts` starts it for a session, sends no message before
 the gate has reported, and joins each call with its question, so that a card has the command or the change, the folder, and
 that a yes can count outside Codex's sandbox. It also puts what a command prints into the log in pieces while the command runs; the end

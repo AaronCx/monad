@@ -69,7 +69,7 @@ test("a session from the computer is on the phone with its log and its questions
   expect(sessions.find((session: { id: string }) => session.id === id)).toMatchObject({ backend: "codex-acp", mode: "interactive" });
 });
 
-test("a message from the phone goes to Codex, a command of Codex's own does not, and nobody can have it stop asking", async () => {
+test("a message from the phone goes to Codex, a command of Codex's own does not, and everything asks until somebody chooses otherwise", async () => {
   const terminal = await on.client();
   const id = await on.open(terminal);
   let count = 0;
@@ -95,7 +95,7 @@ test("a message from the phone goes to Codex, a command of Codex's own does not,
   expect(options.permissions).toEqual([
     { id: "ask", offered: true },
     { id: "auto", offered: false, ...auto },
-    { id: "skip", offered: false, reason: "harness_cannot", message: "With Codex every session asks before each command and each change. That cannot be turned off yet." },
+    { id: "skip", offered: false, reason: "allow_on_computer", message: "The computer does not allow this phone that yet. Type there once: monad permissions allow skip" },
   ]);
   const choose = async (body: object) => (await on.phone.send("PUT", `/app/v1/sessions/${id}/options`, { body, nonce: await on.phone.challenge() })).status;
   expect([await choose({ effort: "high" }), await choose({ model: "gpt-6.2-sol" }), await choose({ model: "opus" })]).toEqual([200, 200, 400]);

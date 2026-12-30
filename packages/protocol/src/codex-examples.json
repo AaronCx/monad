@@ -1,5 +1,5 @@
 {
-  "note": "How a phone starts a session with Codex (decision record 0020, \"On a phone\"), from a monadd that has it in the list of GET /app/v1/machine; machine-examples.json has that entry in each of its states. Nothing here needs a capability of its own: whether a computer offers Codex says the entry. monadd's test sends the requests in this order to a real monadd with the pinned Codex behind it, and compares each answer; the app's are to read them. The last two are of a Codex that is not ready: no session was made, and the same request can be sent again as it is, once that is mended. `offers` are the permissions of the entry. `cards` are the questions about what the model wanted (`item`), as the text in `card` of a question. `log` is the part of a session's log about `command`, without the updates that say nothing of it. The event with `_meta.terminal_output_delta` came while the command ran: its `data` goes behind what was there before. The end has all of it as `content`, also what came first, which Codex says only then, and takes the place of the pieces. `again` is a command that got a yes and failed in Codex's sandbox: a second question about the same call, whose card says so (`cards`), and one end. Codex never says what the first run printed. `no` is the end of an answer in which a person said no to a change of files, as `noEndsAnswer` on its card says: the log tells it with an error event that has `notice`, because nothing failed. In `noWithNote` a note came with that no. It goes out by itself, so nobody is told to write.",
+  "note": "How a phone starts a session with Codex (decision record 0020, \"On a phone\"), from a monadd that has it in the list of GET /app/v1/machine; machine-examples.json has that entry in each of its states. Nothing here needs a capability of its own: whether a computer offers Codex says the entry. monadd's test sends the requests in this order to a real monadd with the pinned Codex behind it, and compares each answer; the app's are to read them. The last two are of a Codex that is not ready: no session was made, and the same request can be sent again as it is, once that is mended. `offers` are the permissions of the entry for a phone that the computer allows to have nothing ask: `skip` is offered there and has a `message` all the same, which says what is different with Codex and is for the person to read before the choice. In `requests` the computer does not allow the phone that yet. `cards` are the questions about what the model wanted (`item`), as the text in `card` of a question. `log` is the part of a session's log about `command`, without the updates that say nothing of it. The event with `_meta.terminal_output_delta` came while the command ran: its `data` goes behind what was there before. The end has all of it as `content`, also what came first, which Codex says only then, and takes the place of the pieces. `again` is a command that got a yes and failed in Codex's sandbox: a second question about the same call, whose card says so (`cards`), and one end. Codex never says what the first run printed. `no` is the end of an answer in which a person said no to a change of files, as `noEndsAnswer` on its card says: the log tells it with an error event that has `notice`, because nothing failed. In `noWithNote` a note came with that no. It goes out by itself, so nobody is told to write.",
   "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
   "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
   "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
@@ -16,9 +16,8 @@
     },
     {
       "id": "skip",
-      "offered": false,
-      "reason": "harness_cannot",
-      "message": "With Codex every session asks before each command and each change. That cannot be turned off yet."
+      "offered": true,
+      "message": "Codex then also works without its sandbox: what it runs can do all that you can on this computer, the network included."
     }
   ],
   "requests": [
@@ -356,8 +355,8 @@
       "answer": {
         "error": {
           "code": "permissions_refused",
-          "message": "With Codex every session asks before each command and each change. That cannot be turned off yet.",
-          "reason": "harness_cannot"
+          "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip",
+          "reason": "allow_on_computer"
         }
       }
     },
