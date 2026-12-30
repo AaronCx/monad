@@ -230,6 +230,9 @@ export const P256PublicKeySchema = z
     { error: "expected a P-256 public key in X9.63 uncompressed form, base64url" },
   );
 
+/** A computer's name at a relay (relay.ts): "m-" and the first 32 hex digits of the SHA-256 of its sign key's 65 bytes. */
+export const RelayNameSchema = z.string().regex(/^m-[0-9a-f]{32}$/);
+
 /** Where the phone keeps its private key. "software" is accepted only by a monadd started in test mode. */
 export const KeyKindSchema = z.enum(["secure-enclave", "software"]);
 export type KeyKind = z.infer<typeof KeyKindSchema>;
