@@ -54,6 +54,8 @@ let llama: FakeLlama;
 let docker: FakeDocker;
 let calls: Call[];
 let lines: string[];
+/** Called with each of them. */
+let said: (line: string) => void;
 let free: number;
 /** What is wrong with the network, if anything. */
 let network: string | undefined;
@@ -89,6 +91,7 @@ beforeEach(() => {
   docker = new FakeDocker(["ubuntu:24.04", "someone/else:1"]);
   calls = [];
   lines = [];
+  said = () => {};
   free = 50e9;
   network = undefined;
   checking = () => {};
@@ -289,7 +292,10 @@ function go(setup: Setup = {}) {
         checking();
         return free;
       },
-      log: (line) => lines.push(line),
+      log: (line) => {
+        lines.push(line);
+        said(line);
+      },
       waitMs,
       pausesMs,
       pollMs: 10,
@@ -460,12 +466,13 @@ describe("trials without a valid result", () => {
     rmSync(rowsPath(join(root, "results"), name));
     rmSync(join(root, "jobs"), { recursive: true });
     pausesMs = [60_000];
-    setTimeout(() => stop.abort(), 300);
+    said = (line) => {
+      if (line.startsWith("waiting 1 min")) setTimeout(() => stop.abort(), 20);
+    };
     const started = Date.now();
     expect(await go({ tasks: 1 })).toBe("it was asked to stop");
     expect(Date.now() - started).toBeLessThan(10_000);
     stop = new AbortController();
-    setTimeout(() => stop.abort(), 300);
     calls = [];
     expect(await go({ tasks: 1 })).toBe("it was asked to stop");
     expect(calls).toEqual([]);
