@@ -125,7 +125,7 @@ function choices(offer: unknown): ModelChoice[] | undefined {
   if (!Array.isArray(models)) {
     return undefined;
   }
-  return models.flatMap((model: { id?: unknown; name?: unknown; description?: unknown; efforts?: unknown }) =>
+  return models.flatMap((model: { id?: unknown; name?: unknown; description?: unknown; efforts?: unknown; seesPictures?: unknown }) =>
     typeof model?.id === "string" && typeof model.name === "string"
       ? [
           {
@@ -135,6 +135,7 @@ function choices(offer: unknown): ModelChoice[] | undefined {
             ...(Array.isArray(model.efforts) && model.efforts.every((effort) => typeof effort === "string")
               ? { efforts: model.efforts as string[] }
               : {}),
+            ...(typeof model.seesPictures === "boolean" ? { seesPictures: model.seesPictures } : {}),
           },
         ]
       : [],
@@ -249,9 +250,9 @@ export class AppWriting {
     }));
   }
 
-  private forPhone({ id, name, state, harness, hint, version, provider, models, modes, readsUnasked }: ListedHarness): MachineBackend {
+  private forPhone({ id, name, state, harness, hint, version, provider, models, modes, readsUnasked, seesPictures }: ListedHarness): MachineBackend {
     const known = models ?? choices(this.options.store.writing.catalog(id));
-    return { id, name, state, harness, hint, version, provider, models: known, modes, readsUnasked };
+    return { id, name, state, harness, hint, version, provider, models: known, modes, readsUnasked, seesPictures };
   }
 
   /** GET /app/v1/projects: the registered folders that are usable now, the areas and the last picks, without their paths. */
@@ -731,12 +732,16 @@ export class AppWriting {
     const spec = parseBackendId(record.backend);
     const model = spec?.kind === "native" ? spec.model : record.model;
     const own = this.ownModels(record);
+    const models = this.modelsOf(record, own);
+    const entry = [...own, ...this.options.harnesses()].find(({ id }) => id === record.backend);
+    const seesPictures = models.find(({ id }) => id === model)?.seesPictures ?? entry?.seesPictures;
     return {
       backend: record.backend,
       models: this.modelsOf(record, own),
       ...(model === undefined ? {} : { model }),
       ...(record.effort === undefined ? {} : { effort: record.effort }),
       ...(own.length === 0 ? {} : { own: own.map((entry) => this.forPhone(entry)) }),
+      ...(seesPictures === undefined ? {} : { seesPictures }),
     };
   }
 

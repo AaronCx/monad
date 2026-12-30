@@ -104,7 +104,7 @@ export function harnessList(
   seen: (server: ProviderPlace) => HarnessLook = () => ({ state: "unknown" }),
   gated: Partial<Record<GatedKind, GatedLook>> = {},
 ): ListedHarness[] {
-  const { id, name, readsUnasked } = HARNESSES["claude-acp"];
+  const { id, name, readsUnasked, seesPictures } = HARNESSES["claude-acp"];
   const loop: MachineBackend["harness"] = { id: HARNESSES.native.id, name: HARNESSES.native.name };
   const places = new Map((native.providers ?? []).map((place) => [place.id, place]));
   const provider = (name: string) => {
@@ -112,7 +112,7 @@ export function harnessList(
     return place && { provider: providerOf(place, computer) };
   };
   const asked = new Map((native.servers ?? []).map(({ provider, look }) => [provider, look]));
-  const first: ListedHarness = { id: "claude-acp", name: "Claude", harness: { id, name }, modes: modesToStart("claude-acp"), readsUnasked, ...claude };
+  const first: ListedHarness = { id: "claude-acp", name: "Claude", harness: { id, name }, modes: modesToStart("claude-acp"), readsUnasked, seesPictures, ...claude };
   const list: ListedHarness[] = [first, ...gatedEntries(gated)];
   for (const { id, model, holdsLittle, onlyTalks } of native.models) {
     const place = places.get(providerName(id));

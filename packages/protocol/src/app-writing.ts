@@ -287,6 +287,8 @@ export const ModelChoiceSchema = z.strictObject({
   name: z.string(),
   description: z.string().optional(),
   efforts: z.array(z.string()).optional(),
+  /** photos-v1: whether it sees pictures, where that is not the same for every model of its backend. It counts before the backend's. */
+  seesPictures: z.boolean().optional(),
 });
 export type ModelChoice = z.infer<typeof ModelChoiceSchema>;
 
@@ -365,6 +367,11 @@ export const MachineBackendSchema = z.strictObject({
   readsUnasked: z.boolean().optional(),
   /** modes-v1: who can say yes in a session with it. Absent from an older monadd, where every session asks. */
   permissions: z.array(PermissionsOfferSchema).optional(),
+  /**
+   * photos-v1: whether its models see the pictures of a message. Absent is not known, as with `readsUnasked`, and then a phone offers
+   * no picture. One that comes all the same is no error: a model that cannot see it gets a sentence in its place.
+   */
+  seesPictures: z.boolean().optional(),
 });
 export type MachineBackend = z.infer<typeof MachineBackendSchema>;
 
@@ -386,6 +393,8 @@ export const SessionOptionsSchema = z.strictObject({
   own: z.array(MachineBackendSchema).optional(),
   /** modes-v1: who can say yes in this session, by the choice of this phone. Absent once it is closed. */
   permissions: z.array(PermissionsOfferSchema).optional(),
+  /** photos-v1: whether what its next message runs on sees pictures, where that is known. */
+  seesPictures: z.boolean().optional(),
 });
 export type SessionOptions = z.infer<typeof SessionOptionsSchema>;
 

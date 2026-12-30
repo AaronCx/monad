@@ -82,6 +82,7 @@ describe.skipIf(NOT_HERE)("ready", () => {
       name: expect.stringMatching(/^Claude Opus .+ \(Anthropic\)$/),
       description: "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
       efforts: ["low", "medium", "high", "xhigh", "max", "default"],
+      seesPictures: true,
     });
   }, LIMIT);
 

@@ -114,6 +114,7 @@ test("a phone learns what is wrong, and only the computer learns where", async (
       hint: "Claude Code is not signed in. On the computer run: monad harness",
       modes: ["interactive", "fix"],
       readsUnasked: true,
+      seesPictures: true,
       permissions,
     },
     {

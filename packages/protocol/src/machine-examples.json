@@ -21,7 +21,8 @@
               { "id": "sonnet", "name": "Sonnet" }
             ],
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native",
@@ -50,7 +51,8 @@
             "hint": "Claude Code is not signed in. On the computer run: monad harness",
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -106,7 +108,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "hint": "Claude Code is not set up for monad. On the computer run: monad harness",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native",
@@ -134,7 +137,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -195,7 +199,8 @@
             "hint": "Claude Code does not start. On the computer run: monad harness",
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -232,7 +237,8 @@
             "state": "unknown",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -270,7 +276,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native:anthropic/claude-x",
@@ -384,7 +391,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native:ollama/qwen3:8b",
@@ -439,7 +447,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native:ollama/qwen3:8b",
@@ -543,7 +552,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native:lm-studio/qwen3-0.6b",
@@ -647,7 +657,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native:mini/qwen3:8b",
@@ -736,7 +747,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native:ollama",
@@ -772,7 +784,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "native:ollama",
@@ -808,7 +821,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "codex-acp",
@@ -856,7 +870,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "codex-acp",
@@ -896,7 +911,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "codex-acp",
@@ -935,7 +951,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "codex-acp",
@@ -974,7 +991,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "codex-acp",
@@ -1014,7 +1032,8 @@
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "codex-acp",
@@ -1063,7 +1082,8 @@
             },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "codex-acp",
@@ -1124,7 +1144,8 @@
                   "xhigh",
                   "max",
                   "default"
-                ]
+                ],
+                "seesPictures": true
               },
               {
                 "id": "openai/gpt-6.2-sol",
@@ -1137,19 +1158,22 @@
                   "xhigh",
                   "max",
                   "default"
-                ]
+                ],
+                "seesPictures": true
               },
               {
                 "id": "openrouter/qwen/qwen4-max",
                 "name": "Qwen4 Max (OpenRouter)",
                 "description": "OpenRouter gets this whole chat and passes it on to whoever runs the model. You pay by use, with the key on the computer.",
-                "efforts": []
+                "efforts": [],
+                "seesPictures": false
               },
               {
                 "id": "github-copilot/claude-haiku-4.5",
                 "name": "Claude Haiku 4.5 (GitHub Copilot)",
                 "description": "GitHub gets this whole chat and passes it on to whoever runs the model. It counts toward your Copilot plan.",
-                "efforts": []
+                "efforts": [],
+                "seesPictures": true
               }
             ],
             "modes": ["interactive"],
@@ -1201,7 +1225,8 @@
             },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "opencode-acp",
@@ -1262,7 +1287,8 @@
             },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "opencode-acp",
@@ -1322,7 +1348,8 @@
             },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "opencode-acp",
@@ -1382,7 +1409,8 @@
             },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "opencode-acp",
@@ -1443,7 +1471,8 @@
             },
             "version": "2.1.341",
             "modes": ["interactive", "fix"],
-            "readsUnasked": true
+            "readsUnasked": true,
+            "seesPictures": true
           },
           {
             "id": "opencode-acp",

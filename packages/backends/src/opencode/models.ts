@@ -14,7 +14,7 @@ const ModelSchema = z.object({
   name: z.string(),
   family: z.string().optional(),
   settings: z.object({ baseURL: z.string().optional() }).optional(),
-  capabilities: z.object({ tools: z.boolean(), output: z.array(z.string()) }),
+  capabilities: z.object({ tools: z.boolean(), input: z.array(z.string()).optional(), output: z.array(z.string()) }),
   variants: z.array(z.object({ id: z.string() })),
   time: z.object({ released: z.number() }),
   cost: z.array(z.object({ input: z.number(), output: z.number() })),
@@ -61,11 +61,13 @@ function aboutOf(model: OpencodeModel): string {
 
 function choiceOf(model: OpencodeModel): ModelChoice {
   const efforts = model.variants.map(({ id }) => id).filter((id) => id !== FOR_A_DAY);
+  const { input } = model.capabilities;
   return {
     id: fullName(model),
     name: `${model.name} (${signedInWith(model)})`,
     description: aboutOf(model),
     efforts: efforts.length === 0 ? [] : [...efforts, ITS_OWN],
+    ...(input === undefined ? {} : { seesPictures: input.includes("image") }),
   };
 }
 

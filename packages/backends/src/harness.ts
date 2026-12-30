@@ -10,6 +10,8 @@ export interface Harness {
   name: string;
   /** MachineBackendSchema.readsUnasked: whether its model reads files in the session's folder without a question. */
   readsUnasked: boolean;
+  /** MachineBackendSchema.seesPictures, where it is the same for all of its models. */
+  seesPictures?: boolean;
 }
 
 type Env = Record<string, string | undefined>;

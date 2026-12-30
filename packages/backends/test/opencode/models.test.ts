@@ -50,6 +50,13 @@ test("each says who gets the chat and how it is paid", () => {
   expect(offerOf([model("openai/gpt", 0, chatgpt)]).signedIn).toEqual(["ChatGPT"]);
 });
 
+test("a phone hears whether a model sees pictures, as far as opencode says it", () => {
+  const takes = (...input: string[]) => ({ capabilities: { tools: true, input, output: ["text"] } });
+  const { models } = offerOf([model("openai/sees", 3, takes("text", "image", "pdf")), model("openai/reads", 2, takes("text", "pdf")), model("openai/says-nothing", 1)]);
+  expect(models.map(({ id, seesPictures }) => [id, seesPictures])).toEqual([["openai/sees", true], ["openai/reads", false], ["openai/says-nothing", undefined]]);
+  expect(models[2]).not.toHaveProperty("seesPictures");
+});
+
 test("the efforts are the model's own, the way back to its own among them, and not the one that goes on for a day", () => {
   const variants = (...names: string[]) => ({ variants: names.map((id) => ({ id })) });
   const { models } = offerOf([model("openai/gpt-7", 3, variants("low", "high", "persistent")), model("openai/gpt-6", 2, variants("persistent")), model("openai/gpt-5", 1)]);

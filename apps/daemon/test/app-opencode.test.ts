@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import type { GatedLook } from "@aaroncx/backends";
+import { type GatedLook, OPENCODE_UNKNOWN } from "@aaroncx/backends";
 import { BackendSetupError, NEEDS_MODEL, onlyTalks, STAYS_WITH_PROVIDER } from "@aaroncx/engine";
 import { MachineResponseSchema, type PermissionsOffer, SessionOptionsSchema } from "@aaroncx/protocol";
 import { gatedDoor, LOCAL, refusal } from "./fixtures/gated-door.ts";
@@ -13,8 +13,8 @@ import { waitFor } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
-const CLAUDE = { id: "anthropic/claude-a", name: "Claude A (Anthropic)", description: "Anthropic gets this whole chat.", efforts: ["low", "high", "default"] };
-const OTHER = { id: "anthropic/claude-b", name: "Claude B (Anthropic)", description: "Anthropic gets this whole chat.", efforts: [] };
+const CLAUDE = { id: "anthropic/claude-a", name: "Claude A (Anthropic)", description: "Anthropic gets this whole chat.", efforts: ["low", "high", "default"], seesPictures: true };
+const OTHER = { id: "anthropic/claude-b", name: "Claude B (Anthropic)", description: "Anthropic gets this whole chat.", efforts: [], seesPictures: false };
 const ROUTED = { id: "openrouter/anthropic/claude-a", name: "Claude A (OpenRouter)", description: "OpenRouter gets this whole chat.", efforts: ["low"] };
 const MODELS = [CLAUDE, OTHER, ROUTED];
 const HINT = "OpenRouter has more models than this list.";
@@ -135,6 +135,22 @@ test("a chat has the models of the provider that gets it, and goes to no other o
   // Another model of the same provider's needs nothing, and an effort that it does not have is gone.
   const changed = (await change({ model: OTHER.id })).json;
   expect([changed.model, changed.effort]).toEqual([OTHER.id, undefined]);
+});
+
+test("a chat says whether its model sees pictures, as the list has it, also before a look, and nothing where nobody knows it", async () => {
+  const s = await setup();
+  const { id } = await s.started200({ model: CLAUDE.id });
+  const target = `/app/v1/sessions/${id}/options`;
+  expect((await s.phone.send("GET", target)).json.seesPictures).toBe(true);
+  expect((await s.phone.send("PUT", target, { body: { model: OTHER.id } })).json.seesPictures).toBe(false);
+  const { id: routed } = await s.started200({ model: ROUTED.id });
+  expect((await s.phone.send("GET", `/app/v1/sessions/${routed}/options`)).json).not.toHaveProperty("seesPictures");
+  // Before monadd has looked, it goes by what the look before its start saw.
+  s.seen.listed = OPENCODE_UNKNOWN;
+  s.store.writing.setCatalog("opencode-acp", { models: MODELS });
+  const { backends = [] } = MachineResponseSchema.parse((await s.phone.machine()).json);
+  const entry = backends.find(({ id }) => id === "opencode-acp");
+  expect([entry?.models, entry?.seesPictures]).toEqual([MODELS, undefined]);
 });
 
 test("a chat that was begun at the computer on a model that the list leaves out keeps it, and finds the way back", async () => {

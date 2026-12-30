@@ -113,7 +113,8 @@ async function options(phone: TestPhone, id: string, change?: { model?: string; 
   const target = `/app/v1/sessions/${id}/options`;
   const { status, json } = await (change ? phone.send("PUT", target, { body: change }) : phone.send("GET", target));
   expect(status).toBe(200);
-  const { models, permissions: _permissions, backend: _backend, ...chosen } = SessionOptionsSchema.parse(json);
+  const { models, permissions: _permissions, backend, seesPictures, ...chosen } = SessionOptionsSchema.parse(json);
+  expect(seesPictures).toBe(backend === "claude-acp" ? true : undefined);
   return { models: models.map((model) => model.id), ...chosen };
 }
 
