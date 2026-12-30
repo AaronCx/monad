@@ -26,9 +26,11 @@
 	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<!-- ATS also permits .local and LAN addresses here. The app itself
-		     (ProofForm in MonadKit) takes nothing but https. A Debug build can
-		     be told to connect to this device, where a test's monadd listens. -->
+		<!-- ATS also permits .local and addresses of the network here. That is
+		     for a computer at home, whose certificate MonadKit checks against
+		     the key of the pairing, and for a Debug build that is told to
+		     connect to this device. The app itself (ProofForm in MonadKit)
+		     makes nothing but https. -->
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
@@ -36,6 +38,8 @@
 	<string>Reads the code that your computer shows when you add it. Nothing is recorded.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Confirms that it is you who allows something on your computer.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>So that monad reaches your computers at home without Tailscale. It asks only at the addresses that they gave it.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIApplicationSceneManifest</key>

@@ -103,6 +103,16 @@ enum Gallery {
             notice("35-notice-removed") { await $0.studio.revokeAll() },
             notice("36-notice-key-void", before: { $0.phone.loseApprovalKeys() }),
             notice("37-notice-key-gone") { $0.phone.loseRequestKeys() },
+            ways("140-settings-ways"),
+            ways("141-settings-local-network", isAllowed: false),
+            notice("142-unreachable-home", isAway: true, { await $0.studio.set(isReachable: false) }, before: {
+                await $0.opensDoors()
+                await $0.studio.set(isHomeReachable: false)
+            }),
+            notice("143-unreachable-local-network", isAway: true, { await $0.studio.set(isReachable: false) }, before: {
+                await $0.opensDoors()
+                $0.home.set(isAllowed: false)
+            }),
         ]
         let models = [
             model("44-model-sheet"),
@@ -198,21 +208,38 @@ enum Gallery {
     /// The list of a phone with one computer, from which nothing comes any more. `before`: what is so before the app starts.
     private static func notice(
         _ name: String, isAway: Bool = false, _ change: @escaping @MainActor (Demo) async -> Void = { _ in },
-        before: @escaping @MainActor (Demo) -> Void = { _ in }
+        before: @escaping @MainActor (Demo) async -> Void = { _ in }
     ) -> Shot {
         Shot(name, stage: {
             let demo = Demo(pace: .milliseconds(1), patience: .milliseconds(50))
-            before(demo)
+            await before(demo)
             await demo.start(only: ["Studio"])
             await change(demo)
             await demo.studio.hangUp()
             let isSaid = await Demo.comes {
-                guard let machine = demo.app.machines.first else { return false }
+                // Of one with a door at home it is said by what became of that.
+                guard let machine = demo.app.machines.first, !machine.way.hasHome || machine.way.isSilent || machine.way.isRefused else { return false }
                 // That the line broke is said first, as if nobody answered.
                 return if case .off(_, let why) = machine.reach { why.isOutOfReach == isAway } else { machine.trouble != nil }
             }
             guard isSaid else { throw NotReached(name: name) }
             return Stage(view: AnyView(RootView(app: demo.app)))
+        })
+    }
+
+    /// The computers of somebody whose phone reaches one of them without Tailscale, unless iOS keeps the app out of that network.
+    private static func ways(_ name: String, isAllowed: Bool = true) -> Shot {
+        Shot(name, stage: {
+            let demo = Demo(pace: .milliseconds(1), patience: .milliseconds(50))
+            await demo.opensDoors()
+            demo.home.set(isAllowed: isAllowed)
+            await demo.start()
+            let isSaid = await Demo.comes {
+                guard let studio = demo.app.machines.first, let attic = demo.app.machines.last else { return false }
+                return studio.reach == .online && (isAllowed ? studio.way.isHome : studio.way.isRefused) && attic.trouble != nil
+            }
+            guard isSaid else { throw NotReached(name: name) }
+            return Stage(view: AnyView(NavigationStack { SettingsScreen(app: demo.app) {} }))
         })
     }
 

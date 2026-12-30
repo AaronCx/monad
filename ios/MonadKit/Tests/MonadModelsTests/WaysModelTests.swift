@@ -243,6 +243,17 @@ import Testing
         await here.app.end()
     }
 
+    /// The page stays open when another app comes to the front, and goes on asking until iOS holds this one up.
+    @Test func nobodyLooksWhileTheAppIsAway() async throws {
+        let here = try await phone(with: FakeMachine(name: "Studio"), homes: [])
+        await here.app.becomeInactive()
+        #expect(here.machine.reach == .online)
+        let asked = here.tailnet.sent
+        await here.machine.lookForWay()
+        #expect(here.tailnet.sent == asked)
+        await here.app.end()
+    }
+
     @Test func theLineChangesOnceTheFirewallLetsThePhoneIn() async throws {
         let studio = FakeMachine(name: "Studio")
         await studio.set(isHomeReachable: false)

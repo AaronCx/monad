@@ -81,11 +81,20 @@ struct SettingsScreen: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(machine.name).foregroundStyle(Look.ink)
                 Text(machine.stateLine).font(.footnote).foregroundStyle(Look.quiet)
+                if let line = machine.wayLine {
+                    // It can have a command in it.
+                    Text(line).font(.footnote).foregroundStyle(Look.quiet).textSelection(.enabled)
+                    if machine.way.isRefused { OpenSettings().font(.footnote.weight(.semibold)).foregroundStyle(Look.act) }
+                }
             }
             Spacer(minLength: 0)
             Button("Remove", systemImage: "trash") { removing = machine }.labelStyle(.iconOnly).foregroundStyle(Look.failed).frame(minWidth: 44, minHeight: 44)
         }
         .padding(.horizontal, Look.Gap.medium).padding(.vertical, Look.Gap.small)
+        // Somebody may have run that command just now, and no computer tells of it by itself. A new pairing makes another model of the same computer.
+        .task(id: ObjectIdentifier(machine)) {
+            repeat { await machine.lookForWay() } while (try? await Task.sleep(for: .seconds(5))) != nil
+        }
     }
 
     private func choose(_ one: AppIcon) {
