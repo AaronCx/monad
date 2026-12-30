@@ -341,6 +341,26 @@ import Testing
         await stage.app.end()
     }
 
+    /// The next one offers it too, and its page has the same words. It is another program that would not ask, so the yes was not for it.
+    @Test func anotherHarnessAloneIsEnough() async throws {
+        let (stage, new) = try await open()
+        await stage.host.set(providers: [.init("anthropic", ["claude-x"], hasKey: true)])
+        await stage.machine.refresh()
+        try await choose(.skip, on: new)
+        let model = new.model, harness = new.harness
+        new.openPage(for: .skip)
+        let read = try #require(new.wordPage).paragraphs
+        new.leaveWordPage()
+        new.model = new.models.first { $0.backend == "native:anthropic/claude-x" }
+        #expect(new.harness != harness && new.word == .ask && why(.skip, new) == nil && new.wordNotice == Self.again(.skip))
+        new.openPage(for: .skip)
+        #expect(new.wordPage?.paragraphs == read)
+        new.leaveWordPage()
+        new.model = model
+        #expect(new.word == .ask)
+        await stage.app.end()
+    }
+
     /// What says nothing about who decides changes nothing about it. A model with more to read is another matter.
     @Test func itStaysWithTheRest() async throws {
         let (stage, new) = try await open(backends: [Entry.claude("ready", [Self.opus, Self.sonnet])])
