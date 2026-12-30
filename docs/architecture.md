@@ -594,6 +594,9 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   connection waits for the certificate. The app port is `--app-port`, else the one in `monadd.json`, else
   7332. `monad device unexpose` runs `tailscale serve --https=7443 off` when the port forwards to
   127.0.0.1 and an address is saved in `app.json`, leaves any other serve alone, and removes the address.
+- `monad device expose --home [--yes]` and `unexpose --home` (`home-door.ts`) open and close the door for the home network through monadd
+  (`PUT /v1/app/ways`), which alone can tell whether port 7333 is free. The first says what that means and asks. While that door may be open,
+  `unexpose` keeps the address, because phones sign it on every way.
 - `monad device pair [--name <text>]` (`pair.ts`) needs a terminal on stdin and stdout. It opens a
   pairing, draws the link as a QR code (`qr.ts`, byte mode, level L or M; `qr-terminal.ts`, half blocks,
   black on white from the fixed part of the 256-colour palette, 69 columns and 35 lines for a typical link, a

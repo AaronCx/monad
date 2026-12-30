@@ -148,6 +148,8 @@ describe("what tailscale says", () => {
   test("expose's flags", () => {
     expect(parseExposeFlags([])).toEqual({ yes: false });
     expect(parseExposeFlags(["--yes", "--app-port", "9000"])).toEqual({ yes: true, appPort: 9000 });
+    expect(parseExposeFlags(["--home", "-y"])).toEqual({ yes: true, home: true });
+    expect(() => parseExposeFlags(["--home", "--app-port", "9000"])).toThrow("--app-port is for tailscale serve");
     expect(() => parseExposeFlags(["--app-port", "0"])).toThrow("1 to 65535");
     expect(() => parseExposeFlags(["--app-port", "x"])).toThrow("1 to 65535");
     expect(() => parseExposeFlags(["--public"])).toThrow("unknown flag --public");
@@ -331,6 +333,37 @@ describe("monad device unexpose", () => {
     expect(terminal.output).toContain(`Running: ${shown(tailscale, ["serve", "--https=7443", "off"])}\n`);
     expect(readAppConfig(configPath)).toEqual({ machineId: MACHINE, name: "Desk" });
     expect(portUse(JSON.parse(readFileSync(join(dir, "serve.json"), "utf8")), 7443)).toEqual({ kind: "free" });
+  });
+
+  test("keeps the address while the door for the home network is open: phones name it there too", async () => {
+    serve(OURS);
+    const config = { machineId: MACHINE, address: ADDRESS, home: true };
+    writeAppConfig(config, configPath);
+    const terminal = new FakeTerminal();
+    expect(await unexposeDoor({ tailscale, terminal, configPath })).toBe(0);
+    expect(changes()).toEqual([["serve", "--https=7443", "off"]]);
+    expect(readAppConfig(configPath)).toEqual({ ...config, withdrawn: true });
+    expect(terminal.output).toContain("that door is still open. monad device unexpose --home closes it.");
+    expect(terminal.output).toContain("To pair another phone, run monad device expose first.");
+    expect(terminal.output).not.toContain("Removed the address");
+
+    // What stands at that port from now on may be another program's, and neither command takes it for monad's.
+    serve({ ...OURS, Web: { [`${DNS}:7443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } });
+    rmSync(join(dir, "calls.jsonl"));
+    const again = new FakeTerminal();
+    expect(await unexposeDoor({ tailscale, terminal: again, configPath })).toBe(1);
+    expect(again.output).toContain("monad no longer publishes its door through Tailscale, and tailscale serve forwards port 7443 to http://127.0.0.1:3000.");
+    expect(again.output).toContain("it may be another program's");
+    const publishes = new FakeTerminal();
+    expect(await exposeDoor({ tailscale, terminal: publishes, configPath, yes: true })).toBe(1);
+    expect(publishes.output).toContain("it may be another program's");
+    expect(changes()).toEqual([]);
+    expect(readAppConfig(configPath)).toEqual({ ...config, withdrawn: true });
+
+    // Published again it is monad's again.
+    serve({});
+    expect(await exposeDoor({ tailscale, terminal: new FakeTerminal(), configPath, yes: true })).toBe(0);
+    expect(readAppConfig(configPath)).toEqual(config);
   });
 
   test("leaves a serve that is not monad's alone, and still removes the address", async () => {
