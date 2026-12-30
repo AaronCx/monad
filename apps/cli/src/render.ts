@@ -1,6 +1,6 @@
 import type { ContentBlock, SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
 import { attachmentOf, gatedHarness } from "@aaroncx/engine";
-import { cleanDisplayName, type MonadErrorNotification, type PermissionsNotification, parseBackendId, readableParts } from "@aaroncx/protocol";
+import { cleanDisplayName, type MonadErrorNotification, modelInId, type PermissionsNotification, readableParts } from "@aaroncx/protocol";
 import { allowsColor } from "./terminal.ts";
 
 /**
@@ -125,7 +125,7 @@ export class Renderer {
     this.thoughts = options.thoughts ?? false;
     this.divider = options.divider ?? false;
     const backend = options.backend ?? "";
-    this.agentLabel = parseBackendId(backend)?.kind === "native" ? "agent" : (gatedHarness(backend)?.toLowerCase() ?? "claude");
+    this.agentLabel = modelInId(backend) !== undefined ? "agent" : (gatedHarness(backend)?.toLowerCase() ?? "claude");
     this.useColor = Boolean(process.stdout.isTTY) && allowsColor(process.env);
     this.live = new Promise((resolve) => {
       this.wentLive = resolve;

@@ -45,7 +45,7 @@ export function parseExecFlags(argv: string[], env: Record<string, string | unde
     throw new Error(`exec needs --backend native:<provider>/<model>[@<base url>]: ${error.issues[0]?.message}`);
   }
   if (!backend.startsWith("native:")) {
-    throw new Error("monad exec runs the native loop only; claude-acp sessions run through the daemon (monad run)");
+    throw new Error("monad exec runs the native loop only; every other session runs through the daemon (monad run)");
   }
   const policy = named.get("--policy");
   if (policy !== undefined && policy !== "sandbox") {
