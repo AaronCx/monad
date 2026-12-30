@@ -72,7 +72,7 @@ enum Gallery {
             Shot("04-needs-you", size: tall(1100)) { busy in NavigationStack { NeedsYouScreen(app: busy.app) { _ in } } },
             Shot("05-long-command") { busy in pushed { ChatScreen(talk: busy.demo.talk("clean")) } },
             Shot("06-cut-card") { busy in pushed { ChatScreen(talk: busy.demo.talk("notes")) } },
-            Shot("07-new-session", size: tall(1260)) { busy in NavigationStack { NewSessionScreen(new: busy.idea) { _ in } } },
+            Shot("07-new-session", size: tall(1560)) { busy in NavigationStack { NewSessionScreen(new: busy.idea) { _ in } } },
             Shot("08-usage", size: tall(1400)) { busy in NavigationStack { UsageScreen(usage: UsageModel(busy.app)) } },
             Shot("09-no-computer", stage: {
                 let demo = Demo()
@@ -141,6 +141,7 @@ enum Gallery {
         let steps = PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) } + FolderPicture.allCases.flatMap { pictures(of: $0) }
         let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots) + PrintStep.allCases.flatMap(\.shots)
         let agents = OpencodePicture.allCases.flatMap(\.shots) + OpencodeChat.allCases.flatMap(\.shots) + CardStep.allCases.flatMap(\.shots) + AskingPicture.allCases.flatMap(\.shots)
+            + ChoosingPicture.allCases.flatMap(\.shots)
         return (screens + notices + models + messages + steps + pages + agents).sorted { $0.name < $1.name }
     }
 
@@ -159,10 +160,10 @@ enum Gallery {
         return switch step {
         case .unfolded: [shot("", unfolded)]
         // As much as the phone shows at once, and the whole page.
-        case .large: [shot("", folded, .accessibility3), shot("-whole", tall(2600), .accessibility3)]
-        case .providers: [shot("", tall(1700))]
-        case .codex, .codexOff, .choose: [shot("", tall(1180)), shot("-folded", folded), shot("-large", tall(2600), .accessibility3)]
-        default: [shot("", tall(1180))]
+        case .large: [shot("", folded, .accessibility3), shot("-whole", tall(3600), .accessibility3)]
+        case .providers: [shot("", tall(2000))]
+        case .codex, .codexOff, .choose: [shot("", tall(1480)), shot("-folded", folded), shot("-large", tall(3600), .accessibility3)]
+        default: [shot("", tall(1480))]
         }
     }
 
@@ -170,10 +171,10 @@ enum Gallery {
         func shot(_ end: String, _ size: CGSize, _ type: DynamicTypeSize = .large) -> Shot { Shot(picture.rawValue + end, size: size, type: type) { try await picture.stage() } }
         return switch picture {
         // As much as the phone shows at once, and the whole page.
-        case .star, .picked, .marked, .codex: [shot("", tall(1300)), shot("-folded", folded)]
+        case .star, .picked, .marked, .codex: [shot("", tall(1600)), shot("-folded", folded)]
         // The longest that can stand under a folder.
         case .more: [shot("", tall(1300)), shot("-large", folded, .accessibility3), shot("-large-whole", tall(2600), .accessibility3)]
-        case .looking, .noLists, .nothing: [shot("", tall(1300))]
+        case .looking, .noLists, .nothing: [shot("", tall(1600))]
         case .unfolded: [shot("", unfolded)]
         case .large: [shot("", folded, .accessibility3)]
         case .first, .strange, .deepest: [shot("", folded), shot("-large", folded, .accessibility3)]

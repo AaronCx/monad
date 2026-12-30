@@ -305,6 +305,33 @@ In the Debug simulator, launch with `-demo YES -waitingDemo YES` and open **Wait
 demo enters the background. With `-demo YES -refuses YES` the model of **Names for a sourdough starter** is not
 accepted any more, so a message there comes back and waits for another choice.
 
+## Who says yes
+
+Every new session asks you. Under **Permissions**, on the sheet of a new session, stand two more choices below **Ask me** and
+**Fix by itself**, where the computer has them (`modes-v1`, `auto-v1`): **Claude decides**, only with Claude Code, and
+**Nothing asks**. The [README](../README.md#a-session-in-which-nothing-asks) says what they mean and what they do not
+protect against. In a session that is there, tap the ring, then **Permissions**.
+
+**A row that you cannot tap says why.** First comes what the computer says, such as the command that allows this phone the
+choice. You can copy it, and **Look again** asks the computer once more. Then comes the copy: neither works in one, and
+**Switch off the copy** in the row does that and nothing else. With **Fix by itself** choose **Ask me** first. In a session
+that is there you can choose only between two answers. In a chat and in a folder that is not registered a line says where
+it is possible.
+
+**A tap on a row opens a page and chooses nothing.** The page says what the session can do then, and its last button comes when
+all of it was on screen. At a start that button needs no fingerprint: **Start** asks for it, once, and names what you chose.
+In a session the button on the page does. Above **Start** stands "Claude decides there." or "Nothing asks there."
+
+**The app never keeps the choice.** The next sheet begins with **Ask me**. When you take another computer, folder or
+program, a copy or the fix, or when the computer offers or says something else, the choice is gone too, and the sheet
+says so above **Start**. It does not come back by itself. One session ends with **Ask me**, at any time and with no
+fingerprint. To go from one of the two to the other, tap **Ask me** first.
+
+**When no answer comes to a start** the app does not know whether the session began. Tap **Start** again with the same message:
+the computer makes one session of it, whatever you choose by then. When the first try had made one that does not ask and you
+start again under **Ask me**, the app has it ask at once and says so above the message field. When no answer comes to a
+choice in a session, **Ask me** makes sure that it asks.
+
 ## When a session does not ask
 
 A session can be one in which not everything asks a person. A line above the place to write says so for as
@@ -503,7 +530,8 @@ a new session, and it can run Claude Code, Codex and monad's own loop. With `-pa
 has the terminal of a computer that is not paired below it, to go through a pairing. `-gallery export` renders the
 screen gallery, and with `-only 2` those pictures whose names begin with "2".
 `-gallery 90-opencode-picked` opens a new session on a computer whose opencode has 184 models, and
-`-gallery 112-asking-keyboard` a conversation in which Claude decides.
+`-gallery 112-asking-keyboard` a conversation in which Claude decides. `-gallery 138-who-from-the-list` opens a new session
+on a computer that allows the phone both choices of [who says yes](#who-says-yes).
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that

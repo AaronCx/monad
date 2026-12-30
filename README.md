@@ -624,7 +624,7 @@ It connects to paired computers over HTTPS inside your Tailscale network.
 
 | Where to start | What this source tree supports |
 |---|---|
-| **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer, the program that does the work, its model and [the folder](ios/README.md#the-folder-of-a-session), or **No folder**. Check the permissions before **Start**. Change the model later, in the conversation. Send or queue messages and stop the current turn. |
+| **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer, the program that does the work, its model and [the folder](ios/README.md#the-folder-of-a-session), or **No folder**. Under **Permissions**, choose [who says yes](ios/README.md#who-says-yes) before **Start**: every new session asks you unless you change that. Change the model later, in the conversation. Send or queue messages and stop the current turn. |
 | **Questions** | Read every permission question that waits on a paired computer, and allow it once or deny it, with a reason if you like. Every answer is signed on the phone for the exact text it showed. The first answer counts, at the computer or on a phone, and the others are told whose it was. In a test the app's code answered questions of a real `monadd` with a stand-in for the agent; no iPhone has yet. |
 | **Mixed sessions** | Choose a paired computer and tap **Start mixed session**. Check the destination and role, then enter an instruction for each turn. Review the outgoing text, approve a handoff, follow replies and reported token counts, or stop a specific turn. |
 
@@ -765,9 +765,10 @@ monad permissions forbid skip         # no phone may any more, and the sessions 
 - What `permissions.deny` of your Claude Code settings refuses stays refused in a session with Claude. It is
   no wall: the agent can reach the same thing another way. monad's own loop does not read those rules.
 
-The app has no screen for this yet. It shows "Nothing asks" at such a session, and cannot write to it. If you build a
-client, `GET /app/v1/machine` lists `modes-v1`, and
-[modes-examples.json](packages/protocol/src/modes-examples.json) has each request with its answer.
+In the app it is **Nothing asks** under **Permissions**, on the sheet of a new session and behind the ring of one that is
+there. [Who says yes](ios/README.md#who-says-yes) says how to choose it and what stands in the way. Until the computer
+allows the phone, the row there shows the command to type. If you build a client, `GET /app/v1/machine` lists
+`modes-v1`, and [modes-examples.json](packages/protocol/src/modes-examples.json) has each request with its answer.
 [Decision record 0018](docs/decisions/0018-who-says-yes.md) has the rules, and what they do not protect against.
 
 ### A session in which Claude decides by itself
@@ -813,11 +814,10 @@ every message, only in your own project, and it ends in the same ways. What is d
   judge's word can get lost, so monad refuses and says so. `monad permissions` names the file and the
   setting. When Claude Code turns out not to do it as it said, the session asks again, and its log says why.
 
-The session's log says of each call that you were not asked about that Claude decided it. For a client,
-`GET /app/v1/machine` lists `auto-v1`, and
-[auto-examples.json](packages/protocol/src/auto-examples.json) has the requests. The app has no screen
-for this yet either. So far it was tried with the real Claude Code and a stand-in for the model and the
-judge, never with Anthropic's own.
+The session's log says of each call that you were not asked about that Claude decided it. In the app it is
+**Claude decides**, in the same place as **Nothing asks**. For a client, `GET /app/v1/machine` lists
+`auto-v1`, and [auto-examples.json](packages/protocol/src/auto-examples.json) has the requests. So far it
+was tried with the real Claude Code and a stand-in for the model and the judge, never with Anthropic's own.
 
 ### Inspect a waiting message
 
