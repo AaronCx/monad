@@ -28,7 +28,10 @@ final class FolderTests: XCTestCase {
     private func reach(_ wanted: XCUIElement, _ name: String, above bar: XCUIElement?) {
         XCTAssert(wanted.waitForExistence(timeout: 15), name)
         var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (bar?.exists == true ? bar!.frame.minY - 22 : app.frame.maxY - 40) }
-        for _ in 0..<12 where !isThere { app.scrollOn() }
+        for _ in 0..<12 {
+            if isThere { break }
+            app.scrollOn()
+        }
         XCTAssert(isThere, "\(name) is out of reach")
     }
 
