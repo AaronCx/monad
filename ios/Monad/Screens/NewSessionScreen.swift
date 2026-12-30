@@ -231,9 +231,10 @@ struct NewSessionScreen: View {
             // The place comes last: what is new above it moves neither that nor "Start", and both have to be on screen at the tap.
             VStack(spacing: Look.Gap.small) {
                 notices
-                if let line = new.modelLine { LineToRead(text: line, isQuiet: new.isModelMissing) }
                 // The keyboard leaves room for little more than the text.
                 if !isWriting, let line = new.asksLine { asks(line) }
+                // Nothing stands between who gets the chat and where the session runs.
+                if let line = new.modelLine { LineToRead(text: line, isQuiet: new.isModelMissing) }
                 PlaceLine(new: new) { withAnimation { position.scrollTo(id: Self.folders, anchor: .top) } }
             }
             .scrolls(above: max(60, height * 0.5), isEndFirst: true)
