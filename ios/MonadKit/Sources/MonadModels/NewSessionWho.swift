@@ -34,7 +34,13 @@ extension NewSessionModel {
     }
 
     /// The person had chosen it, and it did not go with something since. It stands until they choose there again or start.
-    public var wordNotice: String? { lostWord.map { isFix ? AskingWords.doesNotGoWithFix($0) : AskingWords.doesNotGo($0) } }
+    public var wordNotice: String? {
+        lostWord.map { word in
+            if isFix { return AskingWords.doesNotGoWithFix(word) }
+            // Of a computer whose folders are not there yet nobody knows it.
+            return place == nil || freeChoices.contains { $0.id == word && $0.why == nil } ? AskingWords.readAgain(word) : AskingWords.doesNotGo(word)
+        }
+    }
 
     /// At any time, with one tap.
     public func askMe() {

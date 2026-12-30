@@ -10,10 +10,14 @@ import Testing
     private typealias Stage = FolderStage
     private nonisolated static let inACopy = "Only in the project\u{2019}s own folder, not in a copy."
     private nonisolated static let withFix = "\u{201C}Fix by itself\u{201D} works in a copy. Choose \u{201C}Ask me\u{201D} first."
-    private nonisolated static let onlyRegistered = "A session here always asks. \u{201C}Nothing asks\u{201D} is only possible in a folder that is registered on the computer."
+    private nonisolated static let onlyRegistered = "\u{201C}Nothing asks\u{201D} is only possible in a folder that is registered on the computer."
     private nonisolated static let checkTheList = "An earlier try may have started a session. Check the list of sessions."
     private nonisolated static func notAllowed(_ word: Word) -> String { "The computer does not allow this phone that yet. Type there once: monad permissions allow \(word.rawValue)" }
     private nonisolated static func goesBack(_ word: Word) -> String { "\u{201C}\(word == .auto ? "Claude decides" : "Nothing asks")\u{201D} does not go with that. This session asks you." }
+    /// Where it could be had, after its page.
+    private nonisolated static func again(_ word: Word) -> String {
+        "\u{201C}\(word == .auto ? "Claude decides" : "Nothing asks")\u{201D} has to be read and chosen again for this. Until then this session asks you."
+    }
     private nonisolated static func there(_ word: Word) -> String { word == .auto ? "Claude decides there." : "Nothing asks there." }
     /// With an effort by which Claude Code starts workflows of its own.
     private nonisolated static let opus = Entry.model("opus", "Opus", ["low", "ultracode"]), sonnet = Entry.model("sonnet", "Sonnet", ["low"])
@@ -303,7 +307,12 @@ import Testing
             await stage.machine.refresh()
         }
         #expect(new.word == .ask)
-        let words = change == .fix ? "\u{201C}\(AskingWords.name(word))\u{201D} does not go with \u{201C}Fix by itself\u{201D}." : Self.goesBack(word)
+        let words =
+            switch change {
+            case .fix: "\u{201C}\(AskingWords.name(word))\u{201D} does not go with \u{201C}Fix by itself\u{201D}."
+            case .folder, .words: Self.again(word)
+            case .computer, .chat, .copy, .harness, .offer: Self.goesBack(word)
+            }
         try await eventually("it is said, not \(new.wordNotice ?? "nothing")") { new.wordNotice == words }
         #expect(new.placeLine?.hasSuffix(Self.there(word)) != true)
         switch change {
@@ -321,7 +330,7 @@ import Testing
         }
         if change == .computer { try await eventually("its folders") { new.place != nil } }
         new.inItsOwnCopy = false
-        #expect(new.word == .ask && why(word, new) == nil)
+        #expect(new.word == .ask && why(word, new) == nil && new.wordNotice == (change == .computer ? nil : Self.again(word)))
         // A start is made with what stands there.
         if change != .computer {
             #expect(await new.start()?.summary.permissions != word)
@@ -352,7 +361,7 @@ import Testing
         new.agreeToWord()
         #expect(new.word == .skip)
         new.model = new.models.first { $0.choice?.id == "opus" }
-        #expect(new.word == .ask && new.wordNotice == Self.goesBack(.skip))
+        #expect(new.word == .ask && new.wordNotice == Self.again(.skip))
         await stage.app.end()
     }
 

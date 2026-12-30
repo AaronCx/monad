@@ -232,8 +232,8 @@ public enum AskingWords {
     static let notWithFix = "\u{201C}Fix by itself\u{201D} works in a copy. Choose \u{201C}Ask me\u{201D} first."
     static let whileAnswering = "Only between two answers. Wait until this one is done, or stop it."
     static func waitsForAsking(_ machine: String) -> String { "Wait until \(machine) has said that this session asks." }
-    /// Whoever looks for it in a chat or in a picked folder.
-    static let onlyWhereRegistered = "A session here always asks. \u{201C}Nothing asks\u{201D} is only possible in a folder that is registered on the computer."
+    /// Whoever looks for it in a chat or in a picked folder. That a session always asks there it does not say: a picked folder can be read unasked.
+    static let onlyWhereRegistered = "\u{201C}Nothing asks\u{201D} is only possible in a folder that is registered on the computer."
     public static let lookAgain = "Look again"
     static let nothingChanged = "Nothing has changed."
     static func canBeChosen(_ word: SessionSummary.Permissions) -> String { "\u{201C}\(name(word))\u{201D} can be chosen now." }
@@ -244,6 +244,10 @@ public enum AskingWords {
     static func there(_ word: SessionSummary.Permissions) -> String { "\(name(word)) there." }
     /// It went back to asking by itself.
     static func doesNotGo(_ word: SessionSummary.Permissions) -> String { "\u{201C}\(name(word))\u{201D} does not go with that. This session asks you." }
+    /// The same where nothing is in its way: it was read for something else.
+    static func readAgain(_ word: SessionSummary.Permissions) -> String {
+        "\u{201C}\(name(word))\u{201D} has to be read and chosen again for this. Until then this session asks you."
+    }
     /// A session that changes files by itself does not ask about everything either.
     static func doesNotGoWithFix(_ word: SessionSummary.Permissions) -> String { "\u{201C}\(name(word))\u{201D} does not go with \u{201C}Fix by itself\u{201D}." }
 
