@@ -573,7 +573,7 @@ public actor FakeMachine: Transport {
         permissions.chosen[session] = (device, inAnHour)
         talks[session]?.summary.permissions = word
         talks[session]?.summary.signsMessages = true
-        tellWhoDecides(session, summary.permissions ?? .ask, word, .person, FakePermissions.begins(word), by: device)
+        tellWhoDecides(session, summary.permissions ?? .ask, word, .person, FakePermissions.begins(word, with: summary.backend), by: device)
         announce(session)
     }
 
@@ -1145,7 +1145,7 @@ public actor FakeMachine: Transport {
                 if word != .ask {
                     var about = about(choice.backend, model: choice.model)
                     (about.mode, about.origin) = (isFix ? .fix : .interactive, isChat ? .chat : isCopy ? .copy : picked != nil ? .picked : nil)
-                    if let reason = permissions.reason(against: word, for: device, about: about) { return FakePermissions.refused(reason, word, on: choice.backend) }
+                    if let reason = permissions.reason(against: word, for: device, about: about) { return FakePermissions.refused(reason, word) }
                 }
                 let id = make(
                     title: nil, project: project?.name ?? picked?.name ?? named, backend: choice.backend, model: choice.model, effort: choice.effort,
@@ -1230,7 +1230,7 @@ public actor FakeMachine: Transport {
                     guard body == [:] else { return Self.invalid }
                     if talk.summary.state == .closed { return (409, Self.refusal("session_closed", "This session is closed.")) }
                     if let reason = permissions.reason(against: word, for: device, about: about(talk.summary)) {
-                        return FakePermissions.refused(reason, word, on: talk.summary.backend)
+                        return FakePermissions.refused(reason, word)
                     }
                     if talk.summary.permissions != word {
                         if turns[id] != nil { return (409, Self.refusal("turn_running", "The agent is still answering. Wait until it is done, or stop it first.")) }

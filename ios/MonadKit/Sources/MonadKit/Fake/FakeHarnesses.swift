@@ -281,7 +281,6 @@ struct FakeHarnesses: Sendable {
     /// Programs behind a gate of monadd's. It looks how they stand before each start, their list holds in every folder, and a chat with one stays there.
     private static let gated = [codex: "Codex", opencode: "opencode"]
     static func isGated(_ backend: String) -> Bool { gated[backend] != nil }
-    static func gatedName(_ backend: String) -> String? { gated[backend] }
     /// Who has a model of opencode's.
     private static func provider(of model: String) -> Substring { model.prefix { $0 != "/" } }
     private static let providers: [Substring: String] = [

@@ -54,7 +54,7 @@ struct ComputerExamples: Decodable {
                 }
             }
         }
-        // Whoever looks for it at Codex finds why not.
+        // Whoever looks for it at Codex on a computer with an older monad finds why not.
         let codex = "With Codex every session asks before each command and each change. That cannot be turned off yet."
         #expect(FreeChoice.all([Self.offer("auto", "harness_cannot", "x"), Self.offer("skip", "harness_cannot", codex)]).map(\.why) == [codex])
     }
