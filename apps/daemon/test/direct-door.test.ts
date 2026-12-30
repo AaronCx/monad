@@ -56,6 +56,17 @@ function client(port: number, first?: string | Uint8Array): TlsClient {
 }
 
 const knock = (id: string, more = "") => `GET / HTTP/1.1\r\nHost: 192.168.50.20:7333\r\nMonad-Device: ${id}\r\n${more}\r\n`;
+/**
+ * Answers when it has read the whole head, as a real server does. One that closes with something unread takes its own answer
+ * back on Windows: the system resets the connection, and the door never sees the "yes".
+ */
+const sayYes = (socket: Socket): void => {
+  let head = "";
+  socket.on("data", (bytes) => {
+    head += bytes.toString("latin1");
+    if (head.includes("\r\n\r\n")) socket.end("yes");
+  });
+};
 const STRANGER = "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
 
 describe("the certificate", () => {
@@ -102,7 +113,7 @@ describe("who may knock", () => {
 
   test("anybody else is cut before the handshake", async () => {
     let from = "100.64.0.1";
-    const { port, behind } = await openDoor((socket) => socket.end("yes"), { addressOf: () => from });
+    const { port, behind } = await openDoor(sayYes, { addressOf: () => from });
     const stranger = client(port, knock(KNOWN));
     await waitFor(() => stranger.over, "the end");
     expect({ secure: stranger.secure, size: stranger.size, behind: behind.length }).toEqual({ secure: false, size: 0, behind: 0 });
@@ -115,7 +126,7 @@ describe("who may knock", () => {
 
 describe("a stranger", () => {
   test("gets one bare 401 whatever he asks, and the server behind the door never hears of him", async () => {
-    const { port, behind } = await openDoor((socket) => socket.end("yes"));
+    const { port, behind } = await openDoor(sayYes);
     const asks = [
       "GET / HTTP/1.1\r\n\r\n",
       knock(crypto.randomUUID()),
@@ -140,7 +151,7 @@ describe("a stranger", () => {
   });
 
   test("who does not speak TLS gets nothing", async () => {
-    const { port, behind } = await openDoor((socket) => socket.end("yes"));
+    const { port, behind } = await openDoor(sayYes);
     const plain = connect(port, "127.0.0.1");
     let got = "";
     plain.on("data", (bytes) => {
@@ -165,7 +176,7 @@ describe("a stranger", () => {
   });
 
   test("who says nothing, or never ends his head, is cut when the time is over", async () => {
-    const { port, behind } = await openDoor((socket) => socket.end("yes"), { headTimeoutMs: 500 });
+    const { port, behind } = await openDoor(sayYes, { headTimeoutMs: 500 });
     // One that never begins with TLS, and one that says nothing behind the handshake.
     const silent = connect(port, "127.0.0.1");
     silent.on("error", () => {});
@@ -180,7 +191,7 @@ describe("a stranger", () => {
   });
 
   test("a head that is too long is cut without an answer, and one that is just not is read", async () => {
-    const { port, behind } = await openDoor((socket) => socket.end("yes"));
+    const { port, behind } = await openDoor(sayYes);
     const line = (length: number) => `X-Long: ${"x".repeat(length)}\r\n`;
     const room = HEAD_MAX_BYTES - knock(KNOWN).length - line(0).length + 4;
     for (const [ask, text] of [
@@ -197,7 +208,7 @@ describe("a stranger", () => {
 
   test("a flood from one address pushes out only its own, and a phone that waits beside it is served", async () => {
     let from = "192.168.50.66";
-    const { port } = await openDoor((socket) => socket.end("yes"), { addressOf: () => from });
+    const { port } = await openDoor(sayYes, { addressOf: () => from });
     const flood = async (count: number): Promise<TlsClient[]> => {
       const made = Array.from({ length: count }, () => client(port));
       await waitFor(() => made.every(({ secure, over }) => secure || over), "the flood");
@@ -221,7 +232,7 @@ describe("a stranger", () => {
 
   test("when nobody can say whether an id is known, the one who asked is cut and the door goes on", async () => {
     let broken = true;
-    const { port, behind } = await openDoor((socket) => socket.end("yes"), {
+    const { port, behind } = await openDoor(sayYes, {
       knows: () => {
         if (broken) {
           throw new Error("database is locked");
