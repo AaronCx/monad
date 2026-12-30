@@ -260,7 +260,8 @@ In `skip` alone. `SessionManager.answersItself` decides it at every question. Al
 workflow want to do is answered like all else in that answer. When a message goes out meanwhile, its answer runs in place of the first, and
 from then on it is that message, its signature and its phone that count for them. And Claude can start the next workflow because of what the
 first one found. So **where nothing asks one message can start one workflow after another**, each with many agents, until they are over
-or somebody presses Stop, which ends them all. monad has no limit of its own for that.
+or somebody presses Stop, which ends them all. monad has no limit of its own for that. The effort `ultracode` (record 0014) makes that the rule and
+not the exception: it tells Claude to start a workflow for each larger task.
 
 At every other moment the question goes to a person. Claude Code goes on by itself more often than one thinks: when a command
 ends that it had left in the background, it starts to work again with no message from anybody, and then what it wants to do

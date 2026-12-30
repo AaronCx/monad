@@ -34,6 +34,8 @@ import {
   type SessionId,
   type SessionMode,
   UNREAD_META_KEY,
+  ULTRACODE,
+  ULTRACODE_EFFORT,
   USAGE_PARTIAL_META_KEY,
   WORKTREE_META_KEY,
 } from "@aaroncx/protocol";
@@ -222,6 +224,8 @@ export interface AcpClientBackendOptions {
   effortOf?: (model: string) => string | undefined;
   /** The vendor is to decide by itself, for an interactive session (decision record 0018): then it runs in that mode of its own. */
   decides?: boolean;
+  /** Whether the session can have the effort ULTRACODE in a mode. Absent means in none. */
+  hasUltracode?: (mode: SessionMode) => boolean;
   /** The session's log says last that it is in the mode in which the vendor plans (VendorDecides.planMode). One that decides by itself stays there. */
   plans?: boolean;
   /**
@@ -429,6 +433,8 @@ export class AcpClientBackend implements SessionBackend {
   private wantedOptions: { model?: string; effort?: string } = {};
   /** Whether monad set an effort in this vendor process, which stays there until another one is set. */
   private effortSet = false;
+  /** What the vendor's option for ULTRACODE said before monad changed it in this process. */
+  private ownUltracode?: string;
   /** Whether the vendor called one of WORKTREE_TOOLS. A refused call counts too: a card that says too much is not wrong. */
   private mayHaveLeftFolder = false;
   /**
@@ -639,50 +645,91 @@ export class AcpClientBackend implements SessionBackend {
    */
   async applyOptions(wanted: { model?: string; effort?: string }): Promise<void> {
     this.wantedOptions = wanted;
-    const sessionId = this.requireVendorSessionId();
-    for (const name of ["model", "effort"] as const) {
-      const configId = this.options.harness.options[name];
-      const option = this.configOptions?.find((candidate) => candidate.id === configId);
-      const values = option && selectValues(option);
-      let value = wanted[name];
-      if (value === undefined && name === "effort") {
-        const own = this.ownEffort();
-        value = values?.some((offered) => offered.value === own) ? own : undefined;
-      }
-      if (value === undefined) {
-        continue;
-      }
-      if (!option || !values?.some((offered) => offered.value === value)) {
-        const offered = values?.map((entry) => entry.value).join(", ") || "none";
-        throw new SessionOptionError(name, `the vendor does not offer ${name} "${value}" (offered: ${offered})`);
-      }
-      if (option.currentValue !== value) {
-        let response: { configOptions?: SessionConfigOption[] | null };
-        try {
-          response = await this.connection.agent.request(methods.agent.session.setConfigOption, {
-            sessionId,
-            configId,
-            value,
-          });
-        } catch (error) {
-          if (!(error instanceof RequestError)) {
-            throw error; // No answer: its process ended, and another model would not help.
-          }
-          throw new SessionOptionError(name, `the vendor refused ${name} "${value}": ${errorMessage(error)}`, { cause: error });
+    if (wanted.model !== undefined) {
+      await this.setOption("model", wanted.model);
+    }
+    const efforts = this.efforts();
+    if (wanted.effort === ULTRACODE && !(this.mayHaveUltracode() && efforts.includes(ULTRACODE))) {
+      const why = this.mayHaveUltracode() ? `the vendor does not offer effort "${ULTRACODE}" (offered: ${efforts.join(", ") || "none"})` : `effort "${ULTRACODE}" needs workflows, and this session has none`;
+      throw new SessionOptionError("effort", why);
+    }
+    const own = this.ownEffort();
+    const effort = wanted.effort === ULTRACODE ? ULTRACODE_EFFORT : (wanted.effort ?? (own !== undefined && efforts.includes(own) ? own : undefined));
+    if (effort !== undefined) {
+      await this.setOption("effort", effort);
+      this.effortSet = wanted.effort !== undefined;
+    }
+    await this.applyUltracode(wanted.effort);
+  }
+
+  /**
+   * The vendor's own option for ULTRACODE is on for that effort alone. The person's settings can turn it on as well: that counts where
+   * nobody chose an effort, and never where the session has no workflows, since the model would be told to use a tool that is not there.
+   */
+  private async applyUltracode(effort: string | undefined): Promise<void> {
+    const now = this.configOptions?.find(({ id }) => id === this.options.harness.options.ultracode)?.currentValue;
+    if (typeof now !== "string") {
+      return; // Nothing has it, or not this model.
+    }
+    const value = effort === ULTRACODE ? "on" : effort !== undefined || !this.mayHaveUltracode() ? "off" : this.ownUltracode;
+    if (value !== undefined && value !== now) {
+      this.ownUltracode ??= now;
+      await this.setOption("ultracode", value);
+    }
+  }
+
+  private mayHaveUltracode(): boolean {
+    return this.appliedMode !== undefined && this.options.hasUltracode?.(this.appliedMode) === true;
+  }
+
+  /** Sets one of the vendor's options, where it has another value, and throws SessionOptionError where it does not have this one then. */
+  private async setOption(name: "model" | "effort" | "ultracode", value: string): Promise<void> {
+    const refused = (message: string, cause?: ErrorOptions) => new SessionOptionError(name === "model" ? "model" : "effort", message, cause);
+    const configId = this.options.harness.options[name];
+    const option = this.configOptions?.find((candidate) => candidate.id === configId);
+    const values = option && selectValues(option);
+    if (configId === undefined || !option || !values?.some((offered) => offered.value === value)) {
+      const offered = values?.map((entry) => entry.value).join(", ") || "none";
+      throw refused(`the vendor does not offer ${name} "${value}" (offered: ${offered})`);
+    }
+    if (option.currentValue !== value) {
+      let response: { configOptions?: SessionConfigOption[] | null };
+      try {
+        response = await this.connection.agent.request(methods.agent.session.setConfigOption, {
+          sessionId: this.requireVendorSessionId(),
+          configId,
+          value,
+        });
+      } catch (error) {
+        if (!(error instanceof RequestError)) {
+          throw error; // No answer: its process ended, and another model would not help.
         }
-        this.configOptions = response.configOptions ?? this.configOptions;
-        if (name === "model") {
-          this.noteOffer(); // The efforts of this model were not known before it ran.
-        }
+        throw refused(`the vendor refused ${name} "${value}": ${errorMessage(error)}`, { cause: error });
       }
-      const now = this.configOptions?.find((candidate) => candidate.id === configId);
-      if (now?.currentValue !== value) {
-        throw new SessionOptionError(name, `the vendor did not take ${name} "${value}"`);
-      }
-      if (name === "effort") {
-        this.effortSet = wanted.effort !== undefined;
+      this.configOptions = response.configOptions ?? this.configOptions;
+      if (name === "model") {
+        this.noteOffer(); // The efforts of this model were not known before it ran.
       }
     }
+    const now = this.configOptions?.find((candidate) => candidate.id === configId);
+    if (now?.currentValue !== value) {
+      throw refused(`the vendor did not take ${name} "${value}"`);
+    }
+  }
+
+  /**
+   * The efforts of the model that runs now, none where the vendor has no option for them. ULTRACODE is behind them where it has its own
+   * option for that, whether or not this session can have it: the machine's list learns from every session, and who shows a session's own
+   * takes it out (vendorHasUltracode).
+   */
+  private efforts(): string[] {
+    const { effort, ultracode } = this.options.harness.options;
+    const valuesOf = (id: string | undefined) => {
+      const option = this.configOptions?.find((candidate) => candidate.id === id);
+      return (option && selectValues(option))?.map(({ value }) => value) ?? [];
+    };
+    const efforts = valuesOf(effort);
+    return efforts.includes(ULTRACODE_EFFORT) && valuesOf(ultracode).includes("on") ? [...efforts, ULTRACODE] : efforts;
   }
 
   /** The effort that a session without one of its own gets, or undefined where the vendor has that already. */
@@ -706,8 +753,7 @@ export class AcpClientBackend implements SessionBackend {
   }
 
   /**
-   * What the vendor offers of models and efforts, from its config options: the efforts of its current model, which has
-   * none where the vendor has no option for them.
+   * What the vendor offers of models and efforts, from its config options: the efforts of its current model alone.
    */
   offer(): BackendOffer | undefined {
     const { options: ids } = this.options.harness;
@@ -716,8 +762,7 @@ export class AcpClientBackend implements SessionBackend {
     if (!model || !models) {
       return undefined;
     }
-    const effort = this.configOptions?.find((option) => option.id === ids.effort);
-    const efforts = (effort && selectValues(effort))?.map((entry) => entry.value) ?? [];
+    const efforts = this.efforts();
     return {
       models: models.map((entry) => ({
         id: entry.value,

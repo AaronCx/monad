@@ -55,7 +55,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app knows `noEndsAnswer` and `part`, and uses neither `modes`, `readsUnasked` nor `notice` yet |
 | 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has a screen for it with demo data, and does not ask a computer yet |
 | 6b, monadd starts by itself on a Mac | `feat/daemon-install` | built, its own pull request: see below. Tried with the real launchd, not with a real restart |
-| Workflows of Claude Code, and ultracode | `feat/ultracode` | built on the computer's side, its own pull request: see below. The app needs nothing for the workflows |
+| Workflows of Claude Code, and ultracode | `feat/ultracode` | built on the computer's side, its own pull request: see below. The app needs nothing for it |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7 to 10 | | not started |
 
@@ -68,7 +68,12 @@ Built 2026-12-30 on `feat/ultracode`, from `2934ed95`.
   workflow", has the rules: a message that waits ends the answer at once, and the next one lasts in its place. The tokens are said to be too few.
 - **A chat and a session in its own copy can start workflows.** Until now only a session in the person's own folder could. Record 0009, "Workflows
   where a person is asked", has what a hostile repository could do with that, what closes it, and what stays open.
-- An app needs nothing new for either. The session says `running` for as long as the workflow, and `partial` stands beside the tokens.
+- **"ultracode" is one more effort** for a Claude model that has it, behind the others: the effort `xhigh`, and Claude Code tells the model to do each larger
+  task with a workflow. A chat, a registered folder and a copy of it can have it. Record 0014, "Ultracode", has where not, what a session does that goes there,
+  and what Claude Code does with the word by itself.
+- An app needs nothing new for any of it. The effort is one more word in the lists that it has. The session says `running` for as long as the
+  workflow, and `partial` stands beside the tokens.
+- Not tried: a real model, whose workflows are longer and dearer than those of the test's fake one, the app on a phone, and Windows.
 
 ## monadd starts by itself
 

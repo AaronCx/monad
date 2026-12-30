@@ -121,6 +121,7 @@
  * session/set_config_option refuses a value the option does not offer, and
  * answers with every option. --no-config-options leaves them out;
  * --ignore-config-values answers set_config_option and keeps the old value.
+ * --ultracode=<on or off> adds the effort "xhigh" and a select "ultracode" that says so in a new process, both not for haiku.
  * --exit-at-config=<value> ends the process when it is asked for that value.
  * --mode-option adds a select "mode" with the mode that holds, as claude-agent-acp has it. For haiku that is "acceptEdits"
  * where "auto" was set, which the answer to set_mode does not say: so did 0.119.2 for a model without an automatic mode.
@@ -233,16 +234,20 @@ const models = (sessionId: string) => {
   );
 };
 let noEffort = false;
-const efforts = (model: string) => (noEffort ? [] : model === "haiku" ? ["default"] : ["default", "low", "medium", "high"]);
-/** Each session's model and effort. */
-const configBySession = new Map<string, { model: string; effort: string }>();
+const ultracodeAtFirst = flagValue("ultracode");
+const efforts = (model: string) =>
+  noEffort ? [] : model === "haiku" ? ["default"] : ["default", "low", "medium", "high", ...(ultracodeAtFirst === undefined ? [] : ["xhigh"])];
+/** Each session's model and effort, and whether its ultracode is on. */
+const configBySession = new Map<string, { model: string; effort: string; ultracode?: string }>();
+const FIRST = { model: "default", effort: "default", ultracode: ultracodeAtFirst };
+const ultracodes = (model: string) => (efforts(model).includes("xhigh") ? ["on", "off"] : []);
 
 /** The `configOptions` of a session, as the real vendor shapes them. */
 function configOptions(sessionId: string) {
   if (noConfigOptions) {
     return {};
   }
-  const config = configBySession.get(sessionId) ?? { model: "default", effort: "default" };
+  const config = configBySession.get(sessionId) ?? FIRST;
   const mode = currentModeBySession.get(sessionId) ?? "auto";
   return {
     configOptions: [
@@ -274,7 +279,15 @@ function configOptions(sessionId: string) {
         currentValue: config.effort,
         options: efforts(config.model).map((value) => ({ value, name: value })),
       },
-    ].filter(({ id }) => id !== "effort" || !noEffort),
+      {
+        id: "ultracode",
+        name: "Ultracode",
+        type: "select" as const,
+        category: "model_config" as const,
+        currentValue: config.ultracode ?? "off",
+        options: ultracodes(config.model).map((value) => ({ value, name: value })),
+      },
+    ].filter(({ id }) => (id !== "effort" || !noEffort) && (id !== "ultracode" || ultracodes(config.model).length > 0)),
   };
 }
 
@@ -935,8 +948,8 @@ const app = agent({ name: "fake-agent" })
     if (value !== undefined && value === flagValue("exit-at-config")) {
       process.exit(3);
     }
-    const config = configBySession.get(sessionId) ?? { model: "default", effort: "default" };
-    const offered = configId === "model" ? models(sessionId) : configId === "effort" ? efforts(config.model) : [];
+    const config = configBySession.get(sessionId) ?? FIRST;
+    const offered = configId === "model" ? models(sessionId) : configId === "effort" ? efforts(config.model) : configId === "ultracode" ? ultracodes(config.model) : [];
     if (noConfigOptions || typeof value !== "string" || !offered.includes(value)) {
       throw RequestError.invalidParams(undefined, `Invalid value for ${configId}: ${String(value)}`);
     }
@@ -945,7 +958,7 @@ const app = agent({ name: "fake-agent" })
     }
     configBySession.set(
       sessionId,
-      configId === "model" ? { model: value, effort: efforts(value).includes(config.effort) ? config.effort : "default" } : { ...config, effort: value },
+      configId === "model" ? { ...config, model: value, effort: efforts(value).includes(config.effort) ? config.effort : "default" } : { ...config, [configId]: value },
     );
     const response = configOptions(sessionId);
     if (holdNextConfig.delete(sessionId) && response.configOptions) {

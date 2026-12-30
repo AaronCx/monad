@@ -29,6 +29,7 @@ import {
   type SessionSummary,
   SessionSummarySchema,
   sha256Hex,
+  ULTRACODE,
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
@@ -996,6 +997,18 @@ test("where the hour passed while the computer slept, nothing says any more that
 
 /** What monad says of a session that asked the vendor nothing: the tool's end, with whom the log names. */
 const ended = (toolCallId: string) => ({ sessionId: "vendor", update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" } }) as const;
+
+test("a start with ultracode is refused where Claude is to decide by itself, before anything is made, and goes where nothing asks", async () => {
+  const { door, project, phone, manager } = await setup({ canDecide: true });
+  const { start } = calls(phone);
+  door.devices.allow("auto", [phone.deviceId as string]);
+  door.devices.allow("skip", [phone.deviceId as string]);
+  const before = manager.list().length;
+  const refused = await start(project.id, "auto", { effort: ULTRACODE });
+  const message = "Ultracode needs workflows. There are none in fix mode, in a picked folder, or where Claude decides by itself.";
+  expect([refused.status, refused.json, manager.list().length]).toEqual([400, { error: { code: "effort_unavailable", message } }, before]);
+  expect((await start(project.id, "skip", { effort: ULTRACODE })).json).toMatchObject({ effort: ULTRACODE, permissions: "skip" });
+});
 
 test("Claude decides by itself where the computer allowed the phone that, in words and with a right of its own", async () => {
   const s = await setup({ canDecide: true });

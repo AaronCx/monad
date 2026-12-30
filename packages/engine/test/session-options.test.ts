@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
-import { PROMPT_ID_META_KEY, type SessionMode, type SessionRecord } from "@aaroncx/protocol";
+import { PROMPT_ID_META_KEY, type SessionMode, type SessionRecord, ULTRACODE } from "@aaroncx/protocol";
 import { BackendSetupError, hereMark, OLLAMA_MARK, type Receiver, type SessionBackend, type SessionChange, SessionManager, SessionOptionError } from "../src/session.ts";
 import { type RunOptions, SessionStore } from "../src/store.ts";
 import type { SessionOrigin } from "../src/writing-tables.ts";
@@ -1754,6 +1754,24 @@ describe("another model beside what else happens to the vendor", () => {
     await until(() => seen.turns.length === 1, "the message");
     expect(modelsOf(monad)).toEqual(["say p1: sonnet"]);
   });
+
+  for (const mode of ["fix", "review"] as const) {
+    test(`a switch to ${mode} leaves ultracode for the effort that it runs at, before the vendor is opened again, and it stays that`, async () => {
+      const monad = open(newDb());
+      const { manager, seen, store, vendor } = monad;
+      const { id } = await manager.create({ cwd: "/tmp/repo", model: "opus", effort: ULTRACODE });
+      vendor.reopens = true;
+      await manager.setMode(id, mode);
+      expect(seen.starts.map(({ mode, model, effort }) => [mode, model, effort])).toEqual([
+        ["interactive", "opus", ULTRACODE],
+        [mode, "opus", "xhigh"],
+      ]);
+      expect(eventsOf(monad, id, "options_changed").map(({ payload }) => payload)).toEqual([{ backend: "claude-acp", model: "opus", effort: "xhigh", by: "human" }]);
+      await manager.setMode(id, "interactive");
+      expect(store.get(id)).toMatchObject({ mode: "interactive", effort: "xhigh" });
+      expect(eventsOf(monad, id, "options_changed")).toHaveLength(1);
+    });
+  }
 
   test("a mode switched after the vendor died is the one that the next message starts it in, with the model chosen", async () => {
     const monad = open(newDb());

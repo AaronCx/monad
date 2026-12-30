@@ -1,5 +1,5 @@
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
-import { unlistedModel } from "@aaroncx/backends";
+import { unlistedModel, vendorHasUltracode } from "@aaroncx/backends";
 import {
   BackendSetupError,
   branchOf,
@@ -65,6 +65,7 @@ import {
   type SessionSummary,
   sha256Hex,
   type Unasked,
+  ULTRACODE,
 } from "@aaroncx/protocol";
 import type { ListedHarness } from "../harnesses.ts";
 import { SharedReadings } from "../shared-readings.ts";
@@ -85,6 +86,9 @@ const STAYS = "A chat stays with the agent that it began with. For another agent
 /** Where git makes no copy. "In its own copy" is what the app calls the switch. */
 const NO_COPY = 'monad could not make a copy of this folder, so nothing was started. Try again, or switch off "In its own copy".';
 const NO_COMMIT = 'The branch of this folder has no commit yet, so there is nothing to make a copy of. Make one on the computer, or switch off "In its own copy".';
+
+/** For a session that has no workflows (vendorHasUltracode), of the kinds that a phone writes to. */
+const NO_ULTRACODE = "Ultracode needs workflows. There are none in fix mode, in a picked folder, or where Claude decides by itself.";
 
 /** For a model whose server says that it has no tools (decision record 0017). */
 const NO_FIX = "This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools.";
@@ -402,11 +406,15 @@ export class AppWriting {
     if (picked && ownCopy) {
       return no("not_registered");
     }
+    const trust = picked ? "untrusted" : "trusted";
+    if (body.effort === ULTRACODE && !vendorHasUltracode({ mode, trust, permissions, chat, copiedFrom: ownCopy ? place?.path : undefined })) {
+      return no("effort_unavailable", new Error(NO_ULTRACODE));
+    }
     if (permissions !== "ask") {
       const why = whyItAsks(permissions, {
         mode,
         backend: body.backend,
-        trust: picked ? "untrusted" : "trusted",
+        trust,
         origin: chat ? "chat" : ownCopy ? "copy" : picked ? place.kind : undefined,
         registered: place !== undefined && !picked,
         allowed: devices.may(permissions, device.id),
@@ -736,6 +744,12 @@ export class AppWriting {
     return ids.length === 0 ? [] : this.options.unlisted(ids);
   }
 
+  /** Whether the session can have the effort ULTRACODE. The vendor offers that in sessions without workflows as well. */
+  private hasUltracode(record: SessionRecord): boolean {
+    const { writing } = this.options.store;
+    return vendorHasUltracode({ ...record, copiedFrom: writing.copiedFrom(record.id), chat: writing.origin(record.id)?.kind === "chat" });
+  }
+
   /**
    * The models a session can change to, on the harness and the provider it has. Of Claude those that its own vendor
    * named, because the settings of the session's folder decide too. Of opencode those of the provider that has the chat, with
@@ -743,7 +757,8 @@ export class AppWriting {
    * that providers.json names or that are its `ownOnes`: another provider would get the whole conversation, and so would
    * the server of providers.json for a session whose id names an address of its own, which keeps its model.
    */
-  private modelsOf({ id, backend, model: now }: SessionRecord, ownOnes: ListedHarness[]): ModelChoice[] {
+  private modelsOf(record: SessionRecord, ownOnes: ListedHarness[]): ModelChoice[] {
+    const { id, backend, model: now } = record;
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
       const { writing } = this.options.store;
@@ -759,7 +774,8 @@ export class AppWriting {
         const efforts = model.efforts ?? everywhere.find((each) => each.id === model.id)?.efforts;
         return { ...model, ...(efforts === undefined ? {} : { efforts }) };
       });
-      return own ?? everywhere;
+      const models = own ?? everywhere;
+      return this.hasUltracode(record) ? models : models.map((model) => (model.efforts ? { ...model, efforts: model.efforts.filter((effort) => effort !== ULTRACODE) } : model));
     }
     const own = { id: spec.model, name: spec.model };
     if (spec.baseURL !== undefined) {
@@ -809,7 +825,7 @@ export class AppWriting {
     // Which model the vendor runs when none was chosen is not known, so there any effort it named will do.
     const efforts = chosen ? (chosen.efforts ?? []) : now.models.flatMap((choice) => choice.efforts ?? []);
     if (change.effort !== undefined && !efforts.includes(change.effort)) {
-      return no("effort_unavailable");
+      return no("effort_unavailable", change.effort === ULTRACODE && !this.hasUltracode(record) ? new Error(NO_ULTRACODE) : undefined);
     }
     // Where nobody knows what the model has, the session's own model keeps the effort that it runs with.
     const keeps = now.effort !== undefined && (chosen?.efforts?.includes(now.effort) ?? model === now.model);

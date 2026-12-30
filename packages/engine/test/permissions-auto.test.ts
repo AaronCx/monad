@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse, RequestPermissionResponse, SessionUpdate } from "@agentclientprotocol/sdk";
-import { DECIDED_BY_META_KEY, type Permissions, type PermissionsRefusal, PermissionsRefusalSchema, publicKeyOf, type SessionRecord } from "@aaroncx/protocol";
+import { DECIDED_BY_META_KEY, type Permissions, type PermissionsRefusal, PermissionsRefusalSchema, publicKeyOf, type SessionRecord, ULTRACODE } from "@aaroncx/protocol";
 import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 import { DeviceStore } from "../src/devices.ts";
 import { asksAgain, PermissionsRefusedError, permissionsJudge, SENDER_MAY_NOT, STOPS_ASKING, type WhatAsks, whyItAsks } from "../src/permissions.ts";
@@ -220,6 +220,18 @@ describe("what can decide by itself", () => {
     expect([s.devices.mayNow("auto"), s.devices.mayNow("skip")]).toEqual([[], []]);
     const { db } = s.devices as unknown as { db: Database };
     expect([db.query("SELECT * FROM app_may_auto").all(), db.query("SELECT * FROM app_may_skip").all()]).toEqual([[], []]);
+  });
+
+  test("ultracode goes to the effort that it runs at, by the phone that chose, and stays where nothing asks", async () => {
+    for (const [to, effort, changes] of [["auto", "xhigh", 1], ["skip", ULTRACODE, 0]] as const) {
+      const { manager, store, devices, id, by1 } = await setup(false);
+      devices.allow("skip", [by1.deviceId]);
+      manager.setOptions(id, { backend: "claude-acp", model: "opus", effort: ULTRACODE });
+      expect(manager.setPermissions(id, to, by1)).toBe("changed");
+      expect(store.get(id)).toMatchObject({ model: "opus", effort });
+      const said = store.replayKinds(id, ["options_changed"]).slice(1).map(({ payload }) => payload);
+      expect(said).toEqual(changes === 0 ? [] : [{ backend: "claude-acp", model: "opus", effort, by: by1.name, deviceId: by1.deviceId }]);
+    }
   });
 
   test("the log says as it begins what a person has to know", async () => {

@@ -56,6 +56,13 @@ export const PermissionsRefusalSchema = z.enum([
 export type PermissionsRefusal = z.infer<typeof PermissionsRefusalSchema>;
 
 /**
+ * One more effort, behind the others that Claude Code has for a model (decision record 0014, "Ultracode"): it runs at ULTRACODE_EFFORT, and
+ * Claude Code tells the model to do each larger task with a workflow. Only where a session has workflows.
+ */
+export const ULTRACODE = "ultracode";
+export const ULTRACODE_EFFORT = "xhigh";
+
+/**
  * PR metadata pinned to a review session, resolved once via gh pr view when
  * the review starts. baseSha is the computed merge base, not the branch tip.
  */

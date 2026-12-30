@@ -21,6 +21,7 @@ import {
   type SessionSummary,
   SessionSummarySchema,
   sha256Hex,
+  ULTRACODE,
 } from "@aaroncx/protocol";
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -408,6 +409,7 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
       [{ folder, backend: "native:openai" }, 400, "backend_unavailable"],
       [{ folder, backend: "native:openai-compatible/qwen", model: "llama" }, 400, "model_unavailable"],
       [{ folder, backend: "native:openai-compatible/qwen", effort: "high" }, 400, "effort_unavailable"],
+      [{ folder, effort: ULTRACODE }, 400, "effort_unavailable"],
       // What is wrong with several things at once: the mode, then the agent and its model, then the folder, then the copy.
       [{ folder: missing, backend: "native:openai", mode: "fix" }, 400, "mode_refused"],
       [{ folder: missing, backend: "native:openai" }, 400, "backend_unavailable"],

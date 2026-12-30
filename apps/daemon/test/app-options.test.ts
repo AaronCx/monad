@@ -12,6 +12,7 @@ import {
   type ProofPairingLink,
   SessionOptionsSchema,
   type SessionSummary,
+  ULTRACODE,
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
@@ -35,6 +36,9 @@ const CLAUDE = [
   { id: "sonnet", name: "Sonnet", efforts: ["default", "low"] },
   { id: "haiku", name: "Haiku" },
 ];
+
+type OriginKind = NonNullable<ReturnType<SessionStore["writing"]["origin"]>>["kind"];
+const NO_ULTRACODE = "Ultracode needs workflows. There are none in fix mode, in a picked folder, or where Claude decides by itself.";
 
 interface Turn {
   text: string | undefined;
@@ -182,6 +186,46 @@ describe("what a session can run on", () => {
     expect(refusal(await put(phone, elsewhere, { model: "llama" }))).toEqual([400, "model_unavailable"]);
 
     expect(refusal(await phone.send("GET", target(crypto.randomUUID())))).toEqual([404, "not_found"]);
+  });
+
+  test("has ultracode only where the session has workflows, and another session says why not", async () => {
+    const s = await setup();
+    const phone = await pair(s.door);
+    const efforts = ["low", "xhigh", ULTRACODE];
+    s.store.writing.setCatalog("claude-acp", { models: [{ id: "opus", name: "Opus", efforts }] });
+    const other = (origin?: OriginKind, mode: "interactive" | "fix" = "interactive") => {
+      const { id } = s.manager.createRecord({ cwd: s.folder, mode, trust: "untrusted" });
+      if (origin) {
+        s.store.writing.setOrigin({ sessionId: id, kind: origin, path: s.folder, ...(origin === "copy" ? { projectId: s.project.id } : {}) });
+      }
+      return id;
+    };
+    const deciding = await s.session();
+    s.manager.judgePermissions(() => ({ registered: true, allowed: true, canDecide: true }));
+    s.manager.setPermissions(deciding, "auto", { deviceId: phone.deviceId as string, name: "Phone" });
+    // What the vendor itself says in a session counts as little: it offers the option everywhere.
+    s.store.writing.setCatalog(deciding, { models: [{ id: "opus", name: "Opus", efforts }] });
+    const [folder, fix] = [await s.session(), await s.session({ mode: "fix" })];
+    const has: Array<[what: string, id: string, has: boolean]> = [
+      ["a session in the folder", folder, true],
+      ["a chat", other("chat"), true],
+      ["a copy", other("copy"), true],
+      ["fix mode", fix, false],
+      ["a copy in fix mode", other("copy", "fix"), false],
+      ["a review", await s.session({ mode: "review" }), false],
+      ["a picked folder", other("folder"), false],
+      ["a picked repository", other("repository"), false],
+      ["one that nobody knows", other(), false],
+      ["one where Claude decides", deciding, false],
+    ];
+    for (const [what, id, may] of has) {
+      const offered = may ? efforts : ["low", "xhigh"];
+      expect({ what, ...(await read(phone, id)) }).toEqual({ what, models: [{ id: "opus", name: "Opus", efforts: offered }] });
+    }
+    expect((await put(phone, folder, { model: "opus", effort: ULTRACODE })).json).toMatchObject({ model: "opus", effort: ULTRACODE });
+    expect((await phone.send("GET", `/app/v1/sessions/${folder}`)).json.effort).toBe(ULTRACODE);
+    const refused = await put(phone, fix, { model: "opus", effort: ULTRACODE });
+    expect([refused.status, refused.json]).toEqual([400, { error: { code: "effort_unavailable", message: NO_ULTRACODE } }]);
   });
 
   test("shows a model that the vendor offers no more, and takes only one that it offers now", async () => {

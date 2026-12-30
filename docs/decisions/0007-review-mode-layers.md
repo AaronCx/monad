@@ -731,7 +731,7 @@ at every block, passes over white space and characters that show nothing, and ta
 What needed no refusal: `/add-dir`, `/permissions`, `/hooks`, `/login`, `/logout` and `/memory` are "not
 available in this environment"; `!command` and `# note` reach the model as words; `/model` and `/effort`
 hold for the conversation, but where a model was chosen for the session monad sets that one again (record 0014, "What
-the vendor gets"); `/agents` only prints; `/clear` is refused by the adapter; a command of the
+the vendor gets"; `/effort ultracode` and the word in a message, "Ultracode" there); `/agents` only prints; `/clear` is refused by the adapter; a command of the
 user's own with shell text ends with a message.
 
 What it costs:

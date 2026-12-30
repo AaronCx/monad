@@ -44,8 +44,8 @@ export interface AcpHarness extends Harness {
   modes?: Record<SessionMode, string>;
   /** The one in which it decides by itself, in place of that of an interactive session (decision record 0018). Absent where it has none. */
   decides?: VendorDecides;
-  /** The ids of the vendor's session options for the model and the effort. */
-  options: Record<"model" | "effort", string>;
+  /** The ids of the vendor's session options for the model and the effort, and of the one that is "on" for ULTRACODE. */
+  options: Record<"model" | "effort", string> & { ultracode?: string };
   /** The effort that gives the choice back to the vendor. Absent where it has none (AcpClientBackendOptions.effortOf). */
   ownEffort?: string;
   /**

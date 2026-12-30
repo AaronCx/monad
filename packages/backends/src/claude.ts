@@ -348,7 +348,7 @@ const COMES_LATER = ["ScheduleWakeup", "CronCreate", "Monitor", "Workflow"];
  * Whether the vendor is to decide by itself in a session: only where the engine opens it for that, and never where a
  * session cannot have it (whyItAsks), whoever asks.
  */
-function decidesItself({ permissions, mode, trust, pr }: VendorSessionTraits): boolean {
+function decidesItself({ permissions, mode, trust, pr }: Omit<VendorSessionTraits, "fromPhone">): boolean {
   return permissions === "auto" && mode === "interactive" && trust === "trusted" && pr === undefined;
 }
 
@@ -356,12 +356,17 @@ function decidesItself({ permissions, mode, trust, pr }: VendorSessionTraits): b
  * Whether the vendor has its tool Workflow: in a trusted session but for a review, and in a chat of a phone's and a session in its own
  * copy, while a person is asked there. Not where the vendor decides by itself (COMES_LATER).
  */
-export function vendorHasWorkflows(session: VendorSessionTraits): boolean {
+export function vendorHasWorkflows(session: Omit<VendorSessionTraits, "fromPhone">): boolean {
   if (session.mode === "review" || decidesItself(session)) {
     return false;
   }
   const isPersonsOwn = session.chat === true || session.copiedFrom !== undefined;
   return session.trust === "trusted" || (session.mode === "interactive" && session.pr === undefined && isPersonsOwn);
+}
+
+/** Whether a session can have the effort ULTRACODE: where it has workflows, but not in fix mode or for a pull request. */
+export function vendorHasUltracode(session: Omit<VendorSessionTraits, "fromPhone">): boolean {
+  return session.mode === "interactive" && session.pr === undefined && vendorHasWorkflows(session);
 }
 
 /**
@@ -1239,7 +1244,7 @@ export const CLAUDE_HARNESS: AcpHarness = {
     planChoice: "exit-plan-auto",
     noJudgement: "Auto mode can't check actions in this session",
   },
-  options: { model: "model", effort: "effort" },
+  options: { model: "model", effort: "effort", ultracode: "ultracode" },
   ownEffort: "default",
   // The adapter runs `claude auth status` for it, which reads the login and sends nothing.
   signInState: askAuthStatus,
@@ -1288,6 +1293,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const backend = await AcpClientBackend.start({
       harness: CLAUDE_HARNESS,
       decides,
+      hasUltracode: (mode) => vendorHasUltracode({ ...traits, mode }),
       plans: hooks.lastVendorMode?.() === CLAUDE_HARNESS.decides?.planMode,
       command,
       cwd: record.cwd,

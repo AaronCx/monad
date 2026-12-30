@@ -41,6 +41,8 @@ import {
   parseBackendId,
   QUESTION_KEY_META_KEY,
   QUEUE_MAX,
+  ULTRACODE,
+  ULTRACODE_EFFORT,
 } from "@aaroncx/protocol";
 import { checksBinding } from "./checks-binding.ts";
 import {
@@ -1300,6 +1302,9 @@ export class SessionManager {
           store(before);
         }
       };
+      if (mode !== "interactive") {
+        this.leaveUltracode(id); // Before the vendor is opened again, and for good if the switch fails.
+      }
       store(mode);
       if (backend) {
         try {
@@ -1858,8 +1863,22 @@ export class SessionManager {
       }
       throw error;
     }
+    if (to === "auto") {
+      this.leaveUltracode(id, { kind: "device", ...by });
+    }
     this.waitsAnew(session);
     return "changed";
+  }
+
+  /**
+   * A session that goes where Claude Code has no workflows keeps of ULTRACODE the effort that it runs at, as if a person had chosen that. Its
+   * next message would be refused otherwise.
+   */
+  private leaveUltracode(id: SessionId, by?: Answerer): void {
+    const record = this.mustGet(id);
+    if (record.effort === ULTRACODE) {
+      this.setOptions(id, { ...runOptions(record), effort: ULTRACODE_EFFORT }, by);
+    }
   }
 
   /**

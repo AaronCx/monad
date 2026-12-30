@@ -639,7 +639,8 @@ in, not installed or not answering, with a sentence about what to do. The app sh
 monad needs to know of a program before it offers it.
 
 The computer also lets a paired phone change the model or effort of a session that is there, from its next
-message on. The program stays as it was, and Claude asks before it acts on every model. A chat on monad's own loop can also
+message on. With Claude Code the effort can be `ultracode` too: `xhigh`, and a workflow of many agents for each larger task.
+The program stays as it was, and Claude asks before it acts on every model. A chat on monad's own loop can also
 [go to another provider](#changing-the-model-in-the-middle-of-a-chat), once you agreed to it. A message
 whose model Claude Code no longer offers waits until you choose another one. Where messages need your fingerprint,
 send one more after that. When the model's server refuses it instead, the turn fails: choose
