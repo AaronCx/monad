@@ -109,8 +109,9 @@ export interface Turn {
   results: string[];
   /** The name of every tool the model was offered. */
   offered: Set<string>;
-  /** Everything the vendor sent a model. */
+  /** Everything the vendor sent a model, and the same by request. */
   sent: string;
+  requests: string[];
   /** The vendor's id of the session, to load it again. */
   sessionId: string;
   /** The commands the adapter says a message can begin with. */
@@ -193,5 +194,5 @@ export async function vendorTurn(
     await closeVendor(place, () => backend.close());
     api.stop();
   }
-  return { asked, results: api.results, offered: api.offered, sent: api.sent.join("\n"), sessionId: sessionId as string, commands };
+  return { asked, results: api.results, offered: api.offered, sent: api.sent.join("\n"), requests: api.sent, sessionId: sessionId as string, commands };
 }

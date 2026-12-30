@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RequestError } from "@agentclientprotocol/sdk";
 import { SessionOptionError } from "@aaroncx/engine";
+import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_MAX } from "@aaroncx/protocol";
+import { jpeg } from "../../../engine/test/fixtures/jpeg.ts";
 import { AcpClientBackend } from "../../src/acp-client.ts";
 import { signOutOpencode } from "../../src/index.ts";
 import { THIS_KIND, within } from "../fixtures/codex.ts";
@@ -192,6 +194,24 @@ describe.skipIf(NOT_HERE)("a message", () => {
       expect((await chat.turn([], "no", words)).ended).toBe("end_turn");
     }
     expect(bench.model.requests.filter((request) => request.text.includes("TEXT-OF"))).toEqual([]);
+  }, LIMIT);
+
+  test("has as many pictures from a phone as it can, of the largest size", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    const { manager, idle } = chat.monad;
+    const pictures = Array.from({ length: ATTACHMENTS_MAX }, (_, at) => jpeg(`picture ${at}`, ATTACHMENT_MAX_BYTES));
+    const attachments = pictures.map((picture, at) => ({ sha256: manager.attachments.keep(picture).sha256, name: `Photo ${at + 1}.jpg` }));
+    const send = async (promptId: string, text: string, some = attachments) => {
+      manager.submit(chat.id, { promptId, text, attachments: some, deviceId: "phone", signed: true });
+      await idle(chat.id);
+      return bench.model.requests.at(-1)?.messages.findLast(({ role }) => role === "user")?.content;
+    };
+    const parts = pictures.map((picture) => ({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${picture.toString("base64")}` } }));
+    // opencode puts the words in front of them by itself.
+    expect(await send("five", "What are these?")).toEqual([{ type: "text", text: "What are these?" }, ...parts]);
+    expect(await send("alone", "", attachments.slice(0, 1))).toEqual(parts.slice(0, 1));
+    expect(chat.monad.told(chat.id).filter((each) => /^(error|notice): /.test(each))).toEqual([]);
   }, LIMIT);
 
   test("with opencode's own word for a shorter conversation goes to the same model, and changes nothing", async () => {
