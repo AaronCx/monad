@@ -259,6 +259,8 @@ private typealias Turns = Studio.Turns
             let failure = await failure(studio)
             #expect(failure == .lineBroke && failure?.isBrokenLine == true && failure?.isOutOfReach == false)
         }
+        // The phone itself ended this one. Nobody has to look whether the computer is awake.
+        #expect(MachineFailure.moved.isBrokenLine && !MachineFailure.moved.isOutOfReach && !MachineFailure.moved.isFinal)
         let nobody = await failure(Studio(Turns.fails(.cannotConnectToHost)))
         #expect(nobody?.isBrokenLine == false && nobody?.isOutOfReach == true)
     }
@@ -324,6 +326,19 @@ private typealias Turns = Studio.Turns
         request.setValue("x", forHTTPHeaderField: "Monad-Proof")
         let sent = transport.prepared(request, isStream: false)
         #expect(sent.url?.absoluteString == "http://127.0.0.1:4321/app/v1/search?q=%2B%C3%A9" && sent.allHTTPHeaderFields == request.allHTTPHeaderFields)
+    }
+
+    /// So a request that went out on one way is the same one for the computer when it comes on the other, and it takes no request twice.
+    @Test func whatIsSignedIsTheSameOnBothWays() async throws {
+        let studio = Studio()
+        _ = try await attempt(studio, approval: approval)
+        let request = try #require(studio.requests.first)
+        let away = NetworkTransport().prepared(request, isStream: false)
+        let home = NetworkTransport(home: HomeAddress(host: "192.168.50.20", port: 7333), signKey: Data()).prepared(request, isStream: false)
+        #expect(away.url?.absoluteString == Studio.address + target && home.url?.absoluteString == "https://192.168.50.20:7333" + target)
+        #expect(home.allHTTPHeaderFields == away.allHTTPHeaderFields && home.allHTTPHeaderFields?.count == 10)
+        #expect(home.httpMethod == away.httpMethod && home.httpBody == away.httpBody && home.timeoutInterval == away.timeoutInterval)
+        #expect(studio.opened.first?.asked.fields.request.address == Studio.address)
     }
 
     @Test func theClocksOfThePhoneGoOn() {
