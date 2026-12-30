@@ -80,6 +80,8 @@ private enum Certificate {
     /// Who asked for "/slow". The test says when they are answered, or that nobody will be.
     private final class Late: Sendable {
         private let all = Mutex<[NWConnection]>([])
+        /// The server counts a request before it is given to anybody, so its count does not say this.
+        var isAsked: Bool { all.withLock { !$0.isEmpty } }
         func keep(_ connection: NWConnection) { all.withLock { $0.append(connection) } }
         func answer() { for one in all.withLock({ $0 }) { send("HTTP/1.1 200 OK\r\n\(signed)Content-Length: 4\r\n\r\nlate", one) } }
         func hangUp() { all.withLock { $0 }.forEach { $0.cancel() } }
@@ -214,7 +216,7 @@ private enum Certificate {
         let body = try await line.open(request("/stream")).1
         let silent = Task { await error { _ = try await line.open(request("/silent")) } }
         let slow = Task { try await line.send(request("/slow")).0 }
-        try await eventually("all three") { server.requests.count == 3 }
+        try await eventually("all three") { server.requests.count == 3 && late.isAsked }
         line.cut(.streams)
         #expect(await error { for try await _ in body {} } as? MachineFailure == .moved)
         #expect(await silent.value as? MachineFailure == .moved)
@@ -286,7 +288,7 @@ private enum Certificate {
         let line = NetworkTransport(home: try await home(server), signKey: signKey), first = line.session
         _ = try await line.send(request("/x"))
         let slow = Task { try await line.send(request("/slow")).0 }
-        try await eventually("asked") { server.requests.count == 2 }
+        try await eventually("asked") { late.isAsked }
         let before = Set(server.cameOn)
         line.renew()
         #expect(line.session !== first)
@@ -343,7 +345,7 @@ private enum Certificate {
             #expect(await call.value != nil)
         }
         let slow = Task { await error { _ = try await line.send(request("/slow", "POST")) } }
-        try await eventually("asked again") { server.requests.count == 3 }
+        try await eventually("asked again") { late.isAsked }
         line.renew()
         late.hangUp()
         #expect((await slow.value as? URLError)?.code == .networkConnectionLost)
