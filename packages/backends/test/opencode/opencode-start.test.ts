@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { AcpClientBackend } from "../../src/acp-client.ts";
 import { serverOf } from "../../src/opencode/server.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "../../src/opencode/start.ts";
@@ -159,6 +160,11 @@ describe.skipIf(NOT_HERE)("opencode does not start", () => {
     }
     symlinkSync(bench.state, join(bench.root, "link"));
     expect(await refusal(bench, {}, join(bench.root, "link"))).toEqual(both(why));
+    // The files of each start lie in the temp folder.
+    const env = { ...bench.env, MONAD_HOME: "/nowhere" };
+    for (const cwd of [tmpdir(), dirname(realpathSync(tmpdir()))]) {
+      expect(await refusal(bench, { env }, cwd)).toEqual(both(why));
+    }
   }, LIMIT);
 
   test("without its program, with the way to get it, and never with one that is on the computer already", async () => {

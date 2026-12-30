@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { replaceOwnFile } from "@aaroncx/engine";
@@ -178,6 +179,12 @@ test("nothing starts in a folder whose sandbox would hold monad's own files", as
   expect(await refusal({ cwd: worktree })).toBeUndefined();
   rmSync(join(state, "worktrees"), { recursive: true });
   rmSync(join(state, "vendor"), { recursive: true });
+  // The files of each start lie in the temp folder, which the sandbox closes only where the session's folder is not around it.
+  const env = { ...bench.env, MONAD_HOME: join(parse(root).root, "nowhere") };
+  for (const cwd of [tmpdir(), dirname(realpathSync(tmpdir()))]) {
+    expect(await refusal({ cwd, env })).toBe(sentence);
+  }
+  expect(await refusal({ env })).toBeUndefined();
 });
 
 /** Settings for a Codex without the gate, which leave all of its own on. */
