@@ -44,11 +44,24 @@ public struct AppEnvironment: Sendable {
 }
 
 /// What the Keychain has of a computer.
-struct SavedMachine: Codable {
+struct SavedMachine: Codable, Equatable {
     var credentials: Credentials
     var name: String
     /// What the Secure Enclave needs to find the key again. It is of no use anywhere else.
     var key: Data
+    /// Where it is at home. The app needs that before the first answer: without Tailscale there would be none to learn it from.
+    var homes: SavedHomes? = nil
+}
+
+extension SavedMachine {
+    /// Without its homes it is as good a computer, so in a form that this version does not know they are missing. Or the whole list would be put
+    /// aside, with every pairing.
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            credentials: try fields.decode(Credentials.self, forKey: .credentials), name: try fields.decode(String.self, forKey: .name),
+            key: try fields.decode(Data.self, forKey: .key), homes: try? fields.decodeIfPresent(SavedHomes.self, forKey: .homes))
+    }
 }
 
 /// What the Keychain had of a computer while a token stood for this phone there. Only to know it by.
