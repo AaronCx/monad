@@ -102,4 +102,7 @@ On Bun 1.3.14, macOS:
   flood, a database that cannot answer, 32 MiB both ways, a slow reader, an answer behind which the server closes, many connections with one id, each end, quiet connections, a door that closes, and the times that hold where nobody names others.
 - `apps/daemon/test/app-home.test.ts`: both ways into one app door with the test phone. A request, a yes, the streams and the failures counted once over both; the filters; every route and none of the master's; when the door is open and where it
   listens; what a port that is taken leaves behind; and what a revocation and switching off cut.
+- **Windows was not tried.** A program that Bun starts there takes over what its parent listens on at that moment (1.3.14, seen on 2026-12-23 with another server). So an agent that starts while the
+  door is open may keep port 7333 when the door is switched off: who connects then is not refused, but hears nothing, and to open it again may fail with a port in use, until that agent ends. The
+  test in `app-home.test.ts` that starts a program while the door is open asks for the opposite on every system. It passes on macOS and Linux.
 - No test listens on port 7333 or on an address of a network. No iPhone has used the door, and whether a firewall lets a monadd that starts by itself listen was not tried, on no system.

@@ -418,6 +418,26 @@ describe("when the door is open", () => {
     expect((await phone.atHome(port).machine()).status).toBe(200);
   });
 
+  test("a program that monadd starts while it is open does not keep its port", async () => {
+    const { port, free } = await holder();
+    await free();
+    const s = await paired({ homePort: port });
+    // As agents are started, which live on when the door closes.
+    const program = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 60_000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    cleanups.push(() => {
+      program.kill();
+      return program.exited.then(() => {});
+    });
+    setHome(s.dir, false);
+    await s.door.refresh();
+    expect({ home: s.door.homePort, accepts: await accepts(port) }).toEqual({ home: undefined, accepts: false });
+    setHome(s.dir, true);
+    await s.door.refresh();
+    expect(s.door.homePort).toBe(port);
+    expect((await s.home.machine()).status).toBe(200);
+    expect(program.exitCode).toBeNull();
+  });
+
   test("switched off it cuts what came through it at once, and leaves a stream over Tailscale alone", async () => {
     const s = await paired();
     const port = s.door.homePort as number;
