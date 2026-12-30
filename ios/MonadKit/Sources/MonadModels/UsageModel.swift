@@ -91,6 +91,20 @@ public final class UsageModel {
         guard let day, days.contains(day) else { return }
         chosenDay = day == chosenDay ? nil : day
     }
+    /// Of a finger that stays on the chart: what was chosen before it, and whether it was on another day since.
+    private var hold: (before: String?, wasElsewhere: Bool)?
+    /// It takes the choice along, day by day.
+    public func held(at share: Double) {
+        guard let day = day(at: share) else { return }
+        if hold == nil { hold = (chosenDay, false) }
+        if day != hold?.before { hold?.wasElsewhere = true }
+        if day != chosenDay { chosenDay = day }
+    }
+    /// One that stayed on the chosen day all the time was a slow tap on it.
+    public func letGo() {
+        if let hold, !hold.wasElsewhere { chosenDay = nil }
+        hold = nil
+    }
     /// The one below a finger, which is `share` of the way from the first to the last. Beside them the nearest one counts.
     public func day(at share: Double) -> String? {
         let days = days
@@ -174,6 +188,10 @@ public final class UsageModel {
     }
 
     /// Also while one is not asked yet that can say it: what is there lacks it, and nothing else says so.
+    /// Whether nothing is missing that somebody could still say.
+    private var isWhole: Bool { !isLoading && problems.isEmpty }
+    /// Below the large number.
+    public var inAndOut: String? { total == Sum() ? isWhole ? UsageWords.nothingThatDay : nil : UsageWords.inAndOut(total) }
     public var isLoading: Bool {
         guard let current else { return true }
         return app.machines.contains { machine in
