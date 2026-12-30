@@ -24,10 +24,11 @@ final class ChoosingTests: XCTestCase {
         app.write("Look around", in: app.textFields["What should it do?"].exists ? app.textFields["What should it do?"] : app.textViews["What should it do?"])
     }
 
-    /// Goes on to it. With the largest letters the page is long, and a row can be higher than what is seen of it: its beginning has to be there.
+    /// Goes on to it, or back where something above it has become shorter. With the largest letters the page is long, and a row can be higher than what is
+    /// seen of it: its beginning has to be there.
     private func reach(_ wanted: XCUIElement, _ name: String) {
         var isThere: Bool { wanted.exists && wanted.isHittable && wanted.frame.minY < (place.exists && place.isHittable ? place.frame.minY - 22 : app.frame.maxY - 40) }
-        for _ in 0..<40 where !isThere { app.scrollOn() }
+        for _ in 0..<80 where !isThere { if wanted.exists, wanted.frame.maxY < app.frame.minY + 100 { app.swipeDown(velocity: .slow) } else { app.scrollOn() } }
         XCTAssert(isThere, "\(name) is out of reach")
     }
 
@@ -111,8 +112,11 @@ final class ChoosingTests: XCTestCase {
             XCTAssert(why.label.hasSuffix("monad permissions allow \(word)"), why.label)
             XCTAssertFalse(app.buttons["who.\(word)"].firstMatch.exists || app.buttons["who.\(word).nocopy"].firstMatch.exists, "it looks as if it could be had")
         }
+        XCTAssertFalse(element("who.skip.looked").exists)
         press("who.skip.again")
-        XCTAssert(element("who.skip.why").waitForExistence(timeout: 10), "it is allowed by a look")
+        XCTAssert(element("who.skip.looked").waitForExistence(timeout: 10), "the tap did nothing")
+        XCTAssertEqual(element("who.skip.looked").label, "Nothing has changed.")
+        XCTAssert(element("who.skip.why").exists, "it is allowed by a look")
     }
 
     func testAPickedFolderSaysWhereItIsPossible() {
@@ -132,6 +136,9 @@ final class ChoosingTests: XCTestCase {
         XCTAssert(element("session.details").wait(for: \.isHittable, toEqual: true, timeout: 10))
         element("session.details").tap()
         XCTAssert(app.navigationBars["Session"].firstMatch.waitForExistence(timeout: 10))
+        // This sheet has the lower half of the screen, so it is pulled up as in the other tests of it. A drag from above it would move nothing.
+        let permissions = app.buttons["session.permissions"].firstMatch
+        for _ in 0..<6 where !(permissions.exists && permissions.isHittable) || permissions.frame.maxY > app.frame.maxY - 60 { app.swipeUp(velocity: .slow) }
         press("session.permissions")
         XCTAssert(app.buttons["who.ask"].firstMatch.waitForExistence(timeout: 10) && app.buttons["who.ask"].firstMatch.isSelected, "it does not say that the session asks")
         XCTAssert(app.buttons["who.auto"].firstMatch.waitForExistence(timeout: 15), "it is not offered")
