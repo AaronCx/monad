@@ -37,14 +37,19 @@ test("Anthropic: the key in its own header, the sizes from its list", async () =
   const own = "https://api.anthropic.com/v1/";
   const { url, asked } = serve(() =>
     list(
-      { type: "model", id: "claude-x", display_name: "Claude X", max_input_tokens: 1_000_000, max_tokens: 128_000 },
-      { type: "model", id: "claude-old", display_name: "Claude Old", max_input_tokens: null, max_tokens: null },
+      { type: "model", id: "claude-x", display_name: "Claude X", max_input_tokens: 1_000_000, max_tokens: 128_000, capabilities: { image_input: { supported: true }, batch: { supported: true } } },
+      { type: "model", id: "claude-blind", capabilities: { image_input: { supported: false } } },
+      { type: "model", id: "claude-old", display_name: "Claude Old", max_input_tokens: null, max_tokens: null, capabilities: null },
     ),
   );
   expect(await askForModels("anthropic", own.slice(0, -1), KEY, inPlaceOf(url, own))).toEqual({
     is: "models",
     baseURL: own.slice(0, -1),
-    models: [{ id: "claude-x", label: "Claude X", context: 1_000_000, output: 128_000 }, { id: "claude-old", label: "Claude Old" }],
+    models: [
+      { id: "claude-x", label: "Claude X", context: 1_000_000, output: 128_000, seesPictures: true },
+      { id: "claude-blind", seesPictures: false },
+      { id: "claude-old", label: "Claude Old" }, // Nobody says it of this one.
+    ],
   });
   expect(asked.map(({ what, headers }) => [what, headers.get("x-api-key"), headers.get("anthropic-version"), headers.get("authorization")])).toEqual([
     ["GET /models?limit=1000", KEY, "2023-06-01", null],
@@ -66,14 +71,17 @@ test("OpenRouter: the key is looked at first, since its list is for everybody, a
     path === "/key"
       ? Response.json({ data: { label: "sk-or-v1-abc...123", limit: null } })
       : list(
-          { id: "z-ai/glm", name: "GLM", context_length: 200_000, top_provider: { context_length: 131_072, max_completion_tokens: 65_536 }, ...tools },
-          { id: "anthropic/claude-x", name: "Claude X", context_length: 1_000_000, top_provider: { context_length: null, max_completion_tokens: null }, ...tools },
+          { id: "z-ai/glm", name: "GLM", context_length: 200_000, top_provider: { context_length: 131_072, max_completion_tokens: 65_536 }, architecture: { modality: "text->text", input_modalities: ["text"] }, ...tools },
+          { id: "anthropic/claude-x", name: "Claude X", context_length: 1_000_000, top_provider: { context_length: null, max_completion_tokens: null }, architecture: { input_modalities: ["text", "image", "file"] }, ...tools },
           { id: "anthropic/claude-x:batch", name: "Claude X (batch)", context_length: 1_000_000, ...tools },
           { id: "a/talks-only", name: "Talks", context_length: 8192, supported_parameters: ["max_tokens"] },
         ),
   );
   expect(await askForModels("openrouter", own.slice(0, -1), KEY, inPlaceOf(url, own))).toMatchObject({
-    models: [{ id: "z-ai/glm", label: "GLM", context: 131_072, output: 65_536 }, { id: "anthropic/claude-x", label: "Claude X", context: 1_000_000 }],
+    models: [
+      { id: "z-ai/glm", label: "GLM", context: 131_072, output: 65_536, seesPictures: false },
+      { id: "anthropic/claude-x", label: "Claude X", context: 1_000_000, seesPictures: true },
+    ],
   });
   expect(asked.map(({ what }) => what)).toEqual(["GET /key", "GET /models"]);
   const refuses = serve((path) => (path === "/key" ? Response.json({ error: { message: `no such key ${KEY}` } }, { status: 401 }) : list()));

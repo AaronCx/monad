@@ -77,11 +77,11 @@ const kindOf = (is: ServerKind | "ollama") => (is === "ollama" ? "an Ollama" : S
 /** So many models are shown at a time. */
 const SHOWN = 30;
 
-/** The settings of a model, where its provider says how much it holds. */
-function sizesOf({ context, output }: OfferedModel): { contextWindow?: number; maxOutputTokens?: number } {
+/** The settings of a model, where its provider says how much it holds and whether it sees pictures. */
+function settingsOf({ context, output, seesPictures }: OfferedModel): { contextWindow?: number; maxOutputTokens?: number; seesPictures?: boolean } {
   const contextWindow = context && Math.min(context, LONGEST_CONTEXT);
   const longest = output && Math.min(output, LONGEST_ANSWER, Math.floor((contextWindow ?? LONGEST_CONTEXT) / 4));
-  return { ...(contextWindow && { contextWindow }), ...(longest && { maxOutputTokens: longest }) };
+  return { ...(contextWindow && { contextWindow }), ...(longest && { maxOutputTokens: longest }), ...(seesPictures === undefined ? {} : { seesPictures }) };
 }
 
 /** The address of a server as monad writes it; people leave out "http://" and the slash at the end. */
@@ -479,7 +479,9 @@ class Adding {
       for (const model of chosen) {
         const id = `${name}/${model.id}`;
         if (!Object.hasOwn(models, id)) {
-          text = setMember(text, ["models", id], sizesOf(model));
+          text = setMember(text, ["models", id], settingsOf(model));
+        } else if (model.seesPictures !== undefined && models[id]?.seesPictures === undefined) {
+          text = setMember(text, ["models", id, "seesPictures"], model.seesPictures); // One from before monad asked for it.
         }
       }
       return text;
