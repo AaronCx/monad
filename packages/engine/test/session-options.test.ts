@@ -1773,6 +1773,21 @@ describe("another model beside what else happens to the vendor", () => {
     });
   }
 
+  test("a switch to interactive leaves it as it is", async () => {
+    const { manager, store } = open(newDb());
+    const { id } = await manager.create({ cwd: "/tmp/repo", mode: "fix", effort: ULTRACODE });
+    await manager.setMode(id, "interactive");
+    expect(store.get(id)).toMatchObject({ mode: "interactive", effort: ULTRACODE });
+  });
+
+  test("a switch that fails leaves it there as well", async () => {
+    const { manager, store, vendor } = open(newDb());
+    const { id } = await manager.create({ cwd: "/tmp/repo", effort: ULTRACODE });
+    vendor.switching = Promise.reject(new Error("vendor refused"));
+    expect(await manager.setMode(id, "fix").catch((error: Error) => error.message)).toBe("vendor refused");
+    expect(store.get(id)).toMatchObject({ mode: "interactive", effort: "xhigh" });
+  });
+
   test("a mode switched after the vendor died is the one that the next message starts it in, with the model chosen", async () => {
     const monad = open(newDb());
     const { manager, seen, vendor } = monad;

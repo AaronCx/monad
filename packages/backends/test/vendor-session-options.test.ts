@@ -10,6 +10,7 @@ import {
   createClaudeBackend,
   defaultChildEnv,
   refusingRules,
+  vendorHasUltracode,
   vendorMayLoadProjectInstructions,
   vendorSessionMeta,
 } from "../src/index.ts";
@@ -330,6 +331,7 @@ describe("what counts of the user's and the project's configuration (decision re
         const own = what.includes("servers") ? OWN_FOLDER_META : instructions ? INSTRUCTED_META : USER_TIER_ONLY_META;
         const [meta, strangers] = mode === "review" ? [REVIEW_META, UNTRUSTED_REVIEW_META] : [own, untrusted(own as typeof INSTRUCTED_META)];
         const hasWorkflows = mode === "interactive" && pr === undefined && copiedFrom !== undefined;
+        expect(vendorHasUltracode(session)).toBe(mode === "interactive" && pr === undefined && (trust === "trusted" || copiedFrom !== undefined));
         expect(vendorSessionMeta(session)).toEqual(trust === "trusted" ? meta : hasWorkflows ? withWorkflows(COPY_META) : strangers);
       });
     }

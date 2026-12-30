@@ -63,6 +63,20 @@ describe("an answer that started a workflow", () => {
     }
   });
 
+  vendorTest("is not one that left a command in the background: that ends as ever, and its tokens are all there", async () => {
+    const wait = `touch '${place.marks}/runs'; while [ ! -e '${place.marks}/go' ]; do sleep 0.05; done`;
+    const session = await chat(place, [bash(wait, { run_in_background: true })]);
+    try {
+      await session.send("one");
+      await session.until(runs);
+      expect(session.manager().get(session.id)?.status).toBe("idle");
+      expect((session.log("turn_ended")[0]?.payload as { turn: Turn }).turn.partial).toBeUndefined();
+    } finally {
+      go();
+      await session.close();
+    }
+  });
+
   vendorTest("has its agents ask nobody where nothing asks", async () => {
     const session = await chat(place, [workflow(HELPER), helpers("touch by-agent.txt")]);
     try {

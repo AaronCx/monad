@@ -97,7 +97,7 @@
  * reply, for readers of the log that are cut while it is written.
  *
  * A prompt containing "fake-agent:workflow" is answered while a workflow runs, as claude-agent-acp tells on what Claude Code says of it.
- * It never ends, also not by a session/cancel: a Claude Code that hangs.
+ * It never ends, also not by a session/cancel: a Claude Code that hangs. With "fake-agent:workflow-stops" a session/cancel ends it.
  *
  * A prompt containing "fake-agent:until-cancel" waits for a session/cancel
  * and then ends the turn "cancelled"; "fake-agent:sleep=<ms>" waits that long
@@ -294,6 +294,8 @@ function configOptions(sessionId: string) {
 /** Sessions whose prompt or configuration request waits for session/cancel. */
 const cancelWaiters = new Map<string, () => void>();
 const holdNextConfig = new Set<string>();
+/** Those whose workflow a session/cancel ends. */
+const stoppable = new Set<string>();
 
 /** For --hold: waits before answering `method`, forever when no time was given. */
 async function holdIfAsked(method: string): Promise<void> {
@@ -1056,6 +1058,9 @@ const app = agent({ name: "fake-agent" })
     if (promptText(ctx.params).includes("fake-agent:workflow")) {
       const message = { type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "w1", task_type: "local_workflow" }] };
       await ctx.client.notify("_claude/sdkMessage", { sessionId: ctx.params.sessionId, message });
+      if (promptText(ctx.params).includes("fake-agent:workflow-stops")) {
+        stoppable.add(ctx.params.sessionId);
+      }
     }
     if (promptText(ctx.params).includes("fake-agent:until-cancel")) {
       await notifyUpdate(ctx.client, ctx.params.sessionId, {
@@ -1077,8 +1082,12 @@ const app = agent({ name: "fake-agent" })
     }
     return { stopReason: await runTurn(ctx.client, ctx.params) };
   })
-  .onNotification(methods.agent.session.cancel, (ctx) => {
+  .onNotification(methods.agent.session.cancel, async (ctx) => {
     log({ method: "session/cancel", sessionId: ctx.params.sessionId });
+    if (stoppable.delete(ctx.params.sessionId)) {
+      const message = { type: "system", subtype: "session_state_changed", state: "idle" };
+      await ctx.client.notify("_claude/sdkMessage", { sessionId: ctx.params.sessionId, message });
+    }
     // Most turns here are short; one that waits for a cancel ends now.
     cancelWaiters.get(ctx.params.sessionId)?.();
     cancelWaiters.delete(ctx.params.sessionId);

@@ -426,7 +426,7 @@ describe("a vendor that is already being stopped", () => {
     }
   }
 
-  test("a workflow that does not end after a Stop is ended with its program", async () => {
+  test("a workflow that does not end after a Stop is ended with its program, and one that ends leaves it there", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "monad-hung-workflow-"));
     const backend = await AcpClientBackend.start({
       harness: CLAUDE_HARNESS,
@@ -445,9 +445,9 @@ describe("a vendor that is already being stopped", () => {
       sessionMeta: {},
       stopWorkflowMs: 200,
     });
-    try {
-      await backend.newSession();
-      const { stopReason } = await backend.prompt(textPrompt("monad-session", "fake-agent:workflow"), () => {});
+    /** One message, a Stop once its workflow has run for twice as long as it may go on after that, and how the workflow ended. */
+    const stopped = async (text: string) => {
+      const { stopReason } = await backend.prompt(textPrompt("monad-session", text), () => {});
       const end = backend.unfinished()?.then(
         () => "over",
         (error: Error) => error.message,
@@ -455,7 +455,14 @@ describe("a vendor that is already being stopped", () => {
       await Bun.sleep(400);
       expect([stopReason, backend.ended]).toEqual(["end_turn", false]);
       await backend.cancel();
-      expect(await end).toContain("while a workflow ran");
+      return await end;
+    };
+    try {
+      await backend.newSession();
+      expect(await stopped("fake-agent:workflow-stops")).toBe("over");
+      await Bun.sleep(400);
+      expect([backend.ended, backend.unfinished()]).toEqual([false, undefined]);
+      expect(await stopped("fake-agent:workflow")).toContain("while a workflow ran");
       expect(backend.ended).toBe(true);
     } finally {
       await backend.close();

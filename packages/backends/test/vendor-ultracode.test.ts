@@ -59,10 +59,12 @@ describe.skipIf(VENDOR === undefined)("ultracode", () => {
       expect(await ran()).toEqual(["medium", undefined]);
       choose(ULTRACODE);
       expect(await ran()).toEqual(["xhigh", ON]);
-      choose("low");
-      expect(await ran()).toEqual(["low", OFF]);
+      choose();
+      expect(await ran()).toEqual(["medium", OFF]);
       choose(ULTRACODE);
       expect(await ran()).toEqual(["xhigh", ON]);
+      choose("low");
+      expect(await ran()).toEqual(["low", OFF]);
       choose();
       expect(await ran()).toEqual(["medium", OFF]);
       const offered = store().writing.catalog("claude-acp") as { models: Array<{ id: string; efforts?: string[] }> };
@@ -104,6 +106,20 @@ describe.skipIf(VENDOR === undefined)("ultracode", () => {
       expect(await ran()).toEqual(["high", OFF]);
       choose();
       expect((await ran())[1]).toBe(ON);
+    });
+  }, 60_000);
+
+  test("follows a switch of the mode for which Claude Code is not started again", async () => {
+    ownSetting();
+    let starts = 0;
+    const startedByPhone = () => ++starts > 0; // Asked at each start.
+    await within({ backend: { startedByPhone } }, async ({ ran, id, manager }) => {
+      expect((await ran())[1]).toBe(ON);
+      await manager().setMode(id, "fix");
+      expect((await ran())[1]).toBe(OFF);
+      await manager().setMode(id, "interactive");
+      expect((await ran())[1]).toBe(ON);
+      expect(starts).toBe(1);
     });
   }, 60_000);
 
