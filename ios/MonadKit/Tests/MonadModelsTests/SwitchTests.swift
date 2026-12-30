@@ -198,7 +198,7 @@ import Testing
         let screen = try await S()
         #expect(try await screen.tap(S.claude) == .asks)
         let page = try #require(screen.talk.agreement)
-        #expect(page.entry.id == S.claude && page.entry.provider?.ask.hasPrefix("Anthropic gets this whole chat") == true && page.note == nil)
+        #expect(page.entry?.id == S.claude && page.entry?.provider?.ask.hasPrefix("Anthropic gets this whole chat") == true && page.note == nil)
         #expect(!page.canSign && !page.isRead && !page.isBusy)
         #expect(screen.marked == S.qwen && screen.talk.optionsProblem == nil && !screen.talk.isChoosing)
         #expect(await screen.backend == S.qwen && screen.read.reasons.isEmpty)

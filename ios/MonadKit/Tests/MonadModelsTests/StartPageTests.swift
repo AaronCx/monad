@@ -118,7 +118,7 @@ private actor Known: Transport {
         // The button of the sheet leads there, and signs nothing.
         #expect(await new.start() == nil)
         let page = try #require(new.page)
-        #expect(page.entry.id == backend && page.entry.provider?.ask == ask(stage, backend) && page.note == nil && !page.canSign)
+        #expect(page.entry?.id == backend && page.entry?.provider?.ask == ask(stage, backend) && page.note == nil && !page.canSign)
         #expect(await new.start() == nil)
         // Half of it is not all of it, and what covers it takes it back.
         var half = Reading()
@@ -247,14 +247,14 @@ private actor Known: Transport {
         await stage.host.set(providers: [Self.studio, Provider("pc", ["llama"], address: "three")])
         #expect(await new.start() == nil)
         let next = try #require(new.page)
-        #expect(next.id != page.id && next.note == Self.changed && !next.canSign && next.entry.provider?.ask == page.entry.provider?.ask && next.entry != page.entry)
+        #expect(next.id != page.id && next.note == Self.changed && !next.canSign && next.entry?.provider?.ask == page.entry?.provider?.ask && next.entry != page.entry)
         #expect(await stage.asked("POST /challenge") == 0 && !new.isBusy)
         // What was measured of the last one says nothing of this one.
         new.saw(.whole, of: page.id)
         #expect(new.page?.isRead == false)
         try await new.readPage()
         #expect(await new.start() != nil)
-        #expect(try await stage.starts.map(\.shown?.provider?.mark) == [next.entry.provider?.mark])
+        #expect(try await stage.starts.map(\.shown?.provider?.mark) == [next.entry?.provider?.mark])
         await stage.app.end()
     }
 
@@ -393,7 +393,7 @@ private actor Known: Transport {
         let (stage, new) = try await open("native:pc/caf\u{E9}", [Provider("pc", ["caf\u{E9}", "cafe\u{301}"], address: "two")])
         new.model = new.models.first { $0.backend.utf8.elementsEqual(backend.utf8) }
         new.next()
-        #expect(try #require(new.page).entry.id.utf8.elementsEqual(backend.utf8))
+        #expect(try #require(new.page).entry?.id.isSameId(backend) == true)
         await stage.app.end()
     }
 

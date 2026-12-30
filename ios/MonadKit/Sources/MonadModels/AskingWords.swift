@@ -6,15 +6,16 @@ public enum AskingWords {
     // MARK: Who it is
 
     /// In the line of the conversation, and wherever a session has a few words.
-    static func name(_ asking: Asking) -> String {
-        let name =
-            switch asking.word {
-            case .auto: "Claude decides"
-            case .skip: "Nothing asks"
-            // One of a newer computer, or a tap that is not confirmed yet. That it asks would perhaps be false.
-            default: "May act without asking"
-            }
-        return asking.isSure ? name : "\(name), as last heard"
+    static func name(_ asking: Asking) -> String { asking.isSure ? name(asking.word) : "\(name(asking.word)), as last heard" }
+
+    /// The same where it is chosen, and as the title of its page.
+    public static func name(_ word: SessionSummary.Permissions) -> String {
+        switch word {
+        case .auto: "Claude decides"
+        case .skip: "Nothing asks"
+        // One of a newer computer, or a tap that is not confirmed yet. That it asks would perhaps be false.
+        default: "May act without asking"
+        }
     }
 
     /// Under "Nothing waits for you", which is no reason to be calm there.
@@ -209,5 +210,150 @@ public enum AskingWords {
             default: ""
             }
         return who + Exact.shown(change.message)
+    }
+
+    // MARK: To choose it
+
+    /// Under "Ask me".
+    public static let howAskingIs = "The computer decides when it has to ask. Its questions come to this phone and to the computer."
+    /// Under the name of each of the others.
+    public static func sentence(_ word: SessionSummary.Permissions) -> String {
+        word == .auto
+            ? "Most steps run without a question. A judge of Anthropic\u{2019}s looks at some of them, and it can be wrong. Only in this session."
+            : "Commands, changes and web pages run without a question. Only in this session."
+    }
+
+    /// Why it cannot be chosen, where the computer gives no reason.
+    static let notPossible = "Not possible here."
+    static let notInACopy = "Only in the project\u{2019}s own folder, not in a copy."
+    public static let switchOffTheCopy = "Switch off the copy"
+    static let notWithFix = "\u{201C}Fix by itself\u{201D} works in a copy. Choose \u{201C}Ask me\u{201D} first."
+    static let whileAnswering = "Only between two answers. Wait until this one is done, or stop it."
+    /// Whoever looks for it in a chat or in a picked folder.
+    static let onlyWhereRegistered = "A session here always asks. \u{201C}Nothing asks\u{201D} is only possible in a folder that is registered on the computer."
+    public static let lookAgain = "Look again"
+    /// The computer goes on offering it for such a model, and it would end the same way.
+    static let modelCannot = "The model that it runs on could not do this. Choose another model first."
+
+    /// Above the button that starts it.
+    static func there(_ word: SessionSummary.Permissions) -> String { "\(name(word)) there." }
+    /// It went back to asking by itself.
+    static func doesNotGo(_ word: SessionSummary.Permissions) -> String { "\u{201C}\(name(word))\u{201D} does not go with that. This session asks you." }
+
+    // MARK: The page before that
+
+    public static func yes(_ word: SessionSummary.Permissions) -> String { word == .auto ? "Let Claude decide" : "Let nothing ask" }
+
+    enum Moment: Equatable {
+        case start
+        /// `hasQuestion`: a card is open there. `waiting`: messages that were not signed for this.
+        case session(hasQuestion: Bool, waiting: Int)
+    }
+
+    /// What it is, paragraph by paragraph. `folder` and `machine` as they are shown. `hasWorkflows`: the agent can work on by itself after its answer.
+    /// `says`: what the computer says of this agent.
+    static func page(
+        _ word: SessionSummary.Permissions, in folder: String, on machine: String, _ moment: Moment, hasWorkflows: Bool = false, says: String? = nil
+    ) -> [String] {
+        let isStart = moment == .start, place = "\(Exact.quoted(folder)) on \(machine) itself, not in a copy."
+        let hour = "\(isStart ? "An hour after the last answer" : "An hour after your choice, or after the last answer,") it asks you again by itself, and also when monad starts again there."
+        let what =
+            if word == .auto {
+                [
+                    "\(isStart ? "" : "From now on ")Claude decides by itself in this session, and most things run without a question. A judge looks at some of them. "
+                        + "It is Anthropic\u{2019}s, not monad\u{2019}s, and it can be wrong.",
+                    "The judge does not see everything: Claude can change files in the folder and read any file of yours without it, and what your own Claude settings "
+                        + "allow runs without it too. What gets through can do everything that your account can do on that computer, also outside this folder.",
+                    "Some things are refused. After several refusals in one answer you are asked about each further step of it.",
+                    "It works in \(place) What it changes stays, also for later sessions.",
+                    "\(hour) You can tap Ask me at any time, without your fingerprint. That stops what Claude is doing then. Commands that it has started can go on.",
+                    "Each message there needs your fingerprint.",
+                    "Not every model can do this. If this one cannot, the session asks you and says so. Choose another model then.",
+                ]
+            } else {
+                [
+                    "\(isStart ? "The" : "From now on the") agent runs commands, changes files and opens web pages without asking you. It works in \(place)",
+                    "It can do everything that your account can do on that computer, also outside this folder. It can also change monad\u{2019}s own files and its log, "
+                        + "so what this app shows of it is no proof.",
+                    "What it changes stays, also for later sessions. Commands that it has started can go on after it asks again.",
+                    "\(hour) An answer that runs is not ended by that, however long it takes.",
+                    "You can tap Ask me at any time, without your fingerprint. The answer that runs goes on then, and asks. Each message there needs your fingerprint.",
+                ]
+            }
+        var open: [String?] = []
+        if case .session(let hasQuestion, let waiting) = moment {
+            open = [
+                word == .auto ? "What Claude still runs in the background from before ends with the next message." : nil,
+                hasQuestion ? "A question is open. It still waits for you." : nil,
+                waiting == 1 ? "1 message waits here that was not signed for this. It waits until this session asks."
+                    : waiting > 1 ? "\(waiting) messages wait here that were not signed for this. They wait until this session asks." : nil,
+            ]
+        }
+        let workflows = "One message can start several workflows, one after the other. Nothing asks until they are over. Stop ends them."
+        return what + (open + [hasWorkflows && word == .skip ? workflows : nil, says]).compactMap(\.self)
+    }
+
+    // MARK: What the phone asks to confirm for it
+
+    /// The question has room for so many letters.
+    private static let roomForAll = 99
+
+    /// `folder` and `machine` as they are shown. `whom`: who gets the chat, where that stood on a page of its own.
+    static func reason(ofAStartIn folder: String, on machine: String, _ word: SessionSummary.Permissions, with whom: String? = nil) -> String {
+        let begin = "Start a session in which \(word == .auto ? "Claude decides" : "nothing asks"), in "
+        let end = " on \(machine)\(whom.map { ", with \(Exact.quoted(Exact.item($0)))" } ?? "")"
+        return "\(begin)\(quoted(folder, room: roomForAll - begin.count - end.count))\(end)"
+    }
+
+    /// Of names that are too long the end goes, first of the title. What is chosen and the computer stay whole.
+    static func reason(ofChoosing word: SessionSummary.Permissions, title: String?, folder: String, on machine: String) -> String {
+        let begin = word == .auto ? "Let Claude decide in " : "Let nothing ask in ", end = " on \(machine)"
+        let room = roomForAll - begin.count - end.count
+        guard let title = title.map(inOneLine), !title.isEmpty else {
+            let session = "a session in "
+            return "\(begin)\(session)\(quoted(folder, room: room - session.count))\(end)"
+        }
+        let between = ", in ", left = room - between.count
+        let place = quoted(folder, room: max(left / 2, left - title.count - 2))
+        return "\(begin)\(quoted(title, room: left - place.count))\(between)\(place)\(end)"
+    }
+
+    /// A title is words that a person wrote, so its accents and its signs stay as they are.
+    private static func inOneLine(_ title: String) -> String {
+        let prose = Exact.quotedProse(title.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+        return String(prose.unicodeScalars.dropFirst().dropLast())
+    }
+
+    /// With its quotes in that room, and never without a letter of it.
+    private static func quoted(_ name: String, room: Int) -> String {
+        let room = room - 2
+        guard name.count > room else { return Exact.quoted(name) }
+        // The two signs that lay it out from the left belong around what is left of it.
+        let isFromTheLeft = name.unicodeScalars.first == "\u{202D}" && name.unicodeScalars.last == "\u{202C}"
+        let cut = Exact.cut(isFromTheLeft ? String(name.unicodeScalars.dropFirst().dropLast()) : name, to: max(4, room - (isFromTheLeft ? 5 : 3)))
+        return Exact.quoted(isFromTheLeft ? "\u{202D}\(cut)\u{202C}" : cut)
+    }
+
+    // MARK: What became of it
+
+    public static let changedMeanwhile = "Something changed meanwhile. Read it once more."
+    static let asksAgainMeanwhile = "Somebody had this session ask again meanwhile."
+    static let noKey = "This phone has no key any more. Pair it again to choose this."
+    static func notSureWhether(_ machine: String) -> String { "Not sure whether \(machine) got that. Tap Ask me to be sure that this session asks." }
+
+    /// No answer came to a start.
+    static func mayHaveStarted(_ word: SessionSummary.Permissions) -> String {
+        "Not sure whether it started. If it did, \(word == .auto ? "Claude decides" : "nothing asks") there. Check the list of sessions."
+    }
+
+    /// Above the place to write, in a session that an earlier try had started and that was to ask.
+    static func earlierTry(_ word: SessionSummary.Permissions) -> String {
+        let how =
+            switch word {
+            case .auto: ", so that Claude decides"
+            case .skip: ", so that nothing asks"
+            default: ""
+            }
+        return "An earlier try had started this session\(how). It is made to ask you now."
     }
 }

@@ -583,7 +583,7 @@ public final class NewSessionModel: OffersModels {
         }
         let now = whoGetsItNow(on: machine)
         if let read, now?.model?.isSaid(as: read) == true { return true }
-        if read == nil, let page, let now, Agreement(now.entry) == Agreement(page.entry) { return true }
+        if read == nil, let read = page?.entry, let now = now?.entry, Agreement(now) == Agreement(read) { return true }
         showWhoGetsItNow(on: machine)
         return false
     }
@@ -617,7 +617,7 @@ public final class NewSessionModel: OffersModels {
         }
         // What stands on the sheet at the tap. The person confirms the words of this one, and the same one is sent.
         guard canStart, page?.canSign != false, let machine, let model, let named else { return nil }
-        let provider = page.map(\.entry.provider) ?? entry?.provider
+        let provider = page == nil ? entry?.provider : page?.entry?.provider
         // What the person read, on the page or on the sheet, where the model says who gets the chat.
         let read = page?.model ?? decider
         (isBusy, isOpen, outcome) = (true, false, nil)

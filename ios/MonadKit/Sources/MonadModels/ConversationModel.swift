@@ -2312,7 +2312,7 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// when the chat goes on at this model.
     @discardableResult
     public func agree() async -> Bool {
-        guard let page = agreement, let yes, page.canSign, whyNoYes == nil, !isChoosing else { return false }
+        guard let page = agreement, let entry = page.entry, let yes, page.canSign, whyNoYes == nil, !isChoosing else { return false }
         let (now, due, before, seq) = (summary, due, present, heard?.seq ?? 0)
         (isChoosing, outcome) = (true, nil)
         agreement?.isBusy = true
@@ -2320,11 +2320,11 @@ public final class ConversationModel: Identifiable, OffersModels {
         var isOut = false, isDone = false
         do {
             let answer = try await machine.client.agree(
-                page.entry, in: session, machine: machine.name, mayAsk: { self.agreement?.isRead == true && self.screens > self.leaving && self.machine.isOn },
+                entry, in: session, machine: machine.name, mayAsk: { self.agreement?.isRead == true && self.screens > self.leaving && self.machine.isOn },
                 onSending: { isOut = $0 })
             // Whatever holds by now, there is no other yes under this page.
             agreement = nil
-            isDone = await take(answer, of: page.entry.id, before: before, after: now, seq)
+            isDone = await take(answer, of: entry.id, before: before, after: now, seq)
         } catch {
             isDone = await counted(yes, despite: error, isOut: isOut, since: seq)
             if isDone { agreement = nil }

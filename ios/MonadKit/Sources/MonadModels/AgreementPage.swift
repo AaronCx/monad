@@ -26,14 +26,14 @@ public struct AgreementPage: Identifiable, Equatable, Sendable {
     /// Another one each time that all of it has to be read again. Whatever measures the text on the screen begins anew with it.
     public private(set) var id = UUID()
     /// The model as the computer had it when the page opened. Nothing that comes later changes it under the eyes of the person: the computer
-    /// compares what is signed with what holds by then.
-    public let entry: MachineInfo.Backend
+    /// compares what is signed with what holds by then. Nil where nobody gets anything: then the page is a text of this app.
+    public let entry: MachineInfo.Backend?
     /// The same, where the model says who gets the chat and not the entry.
     let model: ModelItem?
-    /// Which model.
+    /// Which model, or what is chosen.
     public let title: String
-    /// Who gets the chat, in whole. Nothing of the app stands beside it.
-    public let sentence: String
+    /// Who gets the chat, in whole. Nothing of the app stands beside it. A text of the app can have more than one paragraph.
+    public let paragraphs: [String]
     /// Above the sentence: what became of the last tap, or why there has to be another one.
     public private(set) var note: String?
     /// The tap is under way, and there is no way back until its answer is there.
@@ -45,14 +45,18 @@ public struct AgreementPage: Identifiable, Equatable, Sendable {
 
     /// All of the sentence was on screen since something covered it or moved its lines.
     public var isRead: Bool { reading.isComplete }
+    public var sentence: String { paragraphs.joined(separator: "\n\n") }
 
     init(_ entry: MachineInfo.Backend, note: String? = nil) {
-        (self.entry, model, title, sentence, self.note) = (entry, nil, Exact.shown(entry.name), Exact.shown(entry.provider?.ask ?? ""), note)
+        (self.entry, model, title, paragraphs, self.note) = (entry, nil, Exact.shown(entry.name), [Exact.shown(entry.provider?.ask ?? "")], note)
     }
 
     init(_ model: ModelItem, of entry: MachineInfo.Backend, on machine: String, note: String? = nil) {
-        (self.entry, self.model, title, sentence, self.note) = (entry, model, Exact.shown(model.name), ModelWords.whoGetsIt(model, machine), note)
+        (self.entry, self.model, title, paragraphs, self.note) = (entry, model, Exact.shown(model.name), [ModelWords.whoGetsIt(model, machine)], note)
     }
+
+    /// A text of the app's own, about nobody who gets anything.
+    init(title: String, paragraphs: [String], note: String? = nil) { (entry, model, self.title, self.paragraphs, self.note) = (nil, nil, title, paragraphs, note) }
 
     fileprivate mutating func saw(_ reading: Reading) { (self.reading, canSign) = (reading, false) }
 

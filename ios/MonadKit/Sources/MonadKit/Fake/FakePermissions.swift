@@ -29,6 +29,8 @@ struct FakePermissions: Sendable {
     var cannotDecide: Reason?
     /// Those of which the computer knows by now that they have no such mode.
     var modelsWithoutJudge: Set<String> = []
+    /// What stands beside a word that is offered, at any agent. monadd has no such sentence yet.
+    var says: [Word: String] = [:]
 
     /// The phone that had a session stop asking, and when that ends unless a message comes. For those sessions in which it holds.
     var chosen: [String: (device: String, until: String)] = [:]
@@ -44,7 +46,9 @@ struct FakePermissions: Sendable {
     /// Of one backend for a phone, or in the options of a session.
     func offers(to device: String, about: About) -> JSONValue {
         .array([Word.ask, .auto, .skip].map { word in
-            guard word != .ask, let reason = reason(against: word, for: device, about: about) else { return ["id": .string(word.rawValue), "offered": true] }
+            guard word != .ask, let reason = reason(against: word, for: device, about: about) else {
+                return .object(["id": .string(word.rawValue), "offered": true].merging(says[word].map { ["message": .string($0)] } ?? [:]) { $1 })
+            }
             let words = Self.sentence(reason, word, on: about.backend)
             return ["id": .string(word.rawValue), "offered": false, "reason": .string(reason.rawValue), "message": .string(words)]
         })

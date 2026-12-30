@@ -230,6 +230,10 @@ import Testing
         #expect(try await said("claude-acp", to: room.pocket) == older?["notAllowed"])
         await room.studio.allow(.skip, on: room.pocket.id)
         #expect(try await said("claude-acp", to: room.pocket) == older?["allowed"])
+        // A sentence beside a word that is offered is none against it.
+        await room.studio.set(says: "It has no walls.", of: .skip)
+        #expect(try await said("claude-acp", to: room.pocket)?.array?.last == ["id": "skip", "offered": true, "message": "It has no walls."])
+        #expect(try await said("claude-acp", to: room.other) == older?["notAllowed"])
         await room.studio.set(harnessCapabilities: ["harness-v1", "options-v1", "details-v1"])
         #expect(try await said("claude-acp", to: room.pocket) == nil)
     }

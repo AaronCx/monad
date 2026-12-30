@@ -524,6 +524,9 @@ public actor FakeMachine: Transport {
     /// The computer has heard of these models that they have no such mode.
     public func set(modelsWithoutJudge: Set<String>) { permissions.modelsWithoutJudge = modelsWithoutJudge }
 
+    /// What it says of the word wherever it offers it.
+    public func set(says: String?, of word: SessionSummary.Permissions) { permissions.says[word] = says }
+
     /// `monad permissions forbid`: no phone may choose it, and wherever it holds the session asks again.
     public func forbid(_ word: SessionSummary.Permissions) {
         permissions.forbid(word)
