@@ -1,4 +1,4 @@
-import { CODEX_HINTS, CODEX_UNKNOWN, type GatedLook, type HarnessLook, HARNESSES, OPENCODE_HINTS, OPENCODE_UNKNOWN } from "@aaroncx/backends";
+import { CODEX_HINTS, CODEX_UNKNOWN, type GatedLook, type Harness, type HarnessLook, HARNESSES, OPENCODE_HINTS, OPENCODE_UNKNOWN } from "@aaroncx/backends";
 import {
   addressMark,
   type Found,
@@ -83,8 +83,8 @@ const isGatedKind = (id: string): id is GatedKind => Object.hasOwn(GATED, id);
 
 /** The entry of such a one, in the states that a list has: one that monad does not start here is as good as not set up. */
 function gatedEntry(kind: GatedKind, look: GatedLook): ListedHarness {
-  const { id, name, readsUnasked } = HARNESSES[kind];
-  return { id: kind, name, harness: { id, name }, modes: modesToStart(kind), readsUnasked, ...look, state: look.state === "not_available" ? "not_installed" : look.state };
+  const { id, name, readsUnasked, seesPictures }: Harness = HARNESSES[kind];
+  return { id: kind, name, harness: { id, name }, modes: modesToStart(kind), readsUnasked, seesPictures, ...look, state: look.state === "not_available" ? "not_installed" : look.state };
 }
 
 const gatedEntries = (looks: Partial<Record<GatedKind, GatedLook>>): ListedHarness[] =>

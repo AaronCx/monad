@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { jpeg } from "../../../engine/test/fixtures/jpeg.ts";
 import { resolveCodexPair } from "../../src/codex/pair.ts";
 import { type CodexBench, codexBench, lateCodex, within } from "../fixtures/codex.ts";
 import { type CodexMonad, codexMonad } from "../fixtures/codex-monad.ts";
@@ -61,6 +62,24 @@ test("after a restart of monadd the conversation goes on, and a question from be
   })());
   expect(["one", "two", "waits", "three"].map((text) => times(bench, text))).toEqual([1, 1, 1, 1]);
   expect(existsSync(join(bench.repo, "asked.txt"))).toBe(false);
+}, LIMIT);
+
+test("a picture of a phone, without a word beside it, is still in the conversation after a restart of monadd", async () => {
+  const { bench, monad } = setUp();
+  const id = await monad.open();
+  const picture = jpeg();
+  const { sha256 } = monad.manager.attachments.keep(picture);
+  monad.manager.submit(id, { promptId: "picture", text: "", attachments: [{ sha256, name: "Photo 1.jpg" }], deviceId: "phone", signed: true });
+  await monad.idle(id);
+  const url = `data:image/jpeg;base64,${picture.toString("base64")}`;
+  expect(times(bench, url)).toBe(1);
+  await monad.manager.shutdown();
+  const again = codexMonad(bench);
+  closers.push(() => again.stop());
+  again.send(id, "And now?");
+  await again.idle(id);
+  expect([times(bench, url), times(bench, "And now?")]).toEqual([1, 1]);
+  expect(again.store.replayKinds(id, ["error"])).toEqual([]);
 }, LIMIT);
 
 /** The programs that this one started, and theirs, by what they are. */

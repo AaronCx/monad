@@ -68,7 +68,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 Built 2026-12-30 on `feat/photos`. A phone sends a picture alone, and a message names it by its hash, the first one of a session too. Decision record 0024 has
 the rules, what gets worse and what was measured.
 
-- **Claude Code and opencode get them**, up to five in a message, before its words. `seesPictures` tells the phone which backend, model and session sees one.
+- **Claude Code, Codex and opencode get them**, up to five in a message, before its words. `seesPictures` tells the phone which backend, model and session sees one.
 - **The log has a name and no bytes.** The pictures are in a folder of monad's for a while: the oldest go when 2 GB are full, and a sentence stands for one that is gone.
 - `photos-examples.json` is for the app's tests. An older app shows such a message as a link, and sends none.
 - Not tried: a real model, an iPhone, and a slow line. Text files and PDFs are no part of it.

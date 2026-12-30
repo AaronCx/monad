@@ -78,7 +78,7 @@ No code refuses one for that reason: a message can wait while the session goes t
 
 - **Claude Code**: yes, every model that it offers. It makes a large one smaller by itself, and keeps a copy of each in its own temporary folder, which only the person's account can read.
 - **opencode**: by model, as its own list says it (`capabilities.input`). A model that cannot see gets a sentence of opencode's.
-- **Codex**: monad's gate refuses a picture (record 0019).
+- **Codex**: yes, every model in the list that the pinned version carries (`input_modalities`, a test reads it). monad's gate lets a picture through only as a JPEG in the message itself (record 0019).
 - **monad's own loop**: `[A picture was here. This model cannot see pictures.]` stands in its place.
 
 ## What gets worse
@@ -106,5 +106,6 @@ No code refuses one for that reason: a message can wait while the session goes t
   went while its message waited, titles and search, a database from before.
 - `apps/daemon/test/app-writing.test.ts`: the routes, starts and messages through the door. `app-home.test.ts`: five pictures of the largest size one after the other and all at once, on both ways to the computer.
 - `packages/backends/test/vendor-pictures.test.ts` and `opencode/opencode-sessions.test.ts`: five of the largest with the real Claude Code and the pinned opencode against made-up models, and `/compact` with a picture. The second also has a picture that opencode cannot read, and one that the model's server refuses.
+- `packages/backends/test/codex/`: what the gate lets through and what not (`gate.test.ts`), five of the largest with the pinned Codex, an address of the web that nobody fetches, and a picture that is still in the conversation after a restart.
 - `packages/protocol/src/photos-examples.json` has the requests and their answers for the app's tests. `apps/daemon/test/app-photos-examples.test.ts` plays them against a real monadd.
 - Not tried: a real model, an iPhone, and a line as slow as one on the go.

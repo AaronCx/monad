@@ -840,7 +840,8 @@
               { "id": "gpt-5.5", "name": "5.5", "description": "Legacy coding model.", "efforts": ["low", "medium", "high", "xhigh"] }
             ],
             "modes": ["interactive"],
-            "readsUnasked": false
+            "readsUnasked": false,
+            "seesPictures": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -881,7 +882,8 @@
             "hint": "Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)",
             "version": "0.179.0",
             "modes": ["interactive"],
-            "readsUnasked": false
+            "readsUnasked": false,
+            "seesPictures": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -921,7 +923,8 @@
             "harness": { "id": "codex", "name": "Codex" },
             "hint": "Codex is not set up for monad. On the computer run: monad harness (it shows what is missing)",
             "modes": ["interactive"],
-            "readsUnasked": false
+            "readsUnasked": false,
+            "seesPictures": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -961,7 +964,8 @@
             "harness": { "id": "codex", "name": "Codex" },
             "hint": "monad does not start Codex the way this computer is set up. For the reason run there: monad harness",
             "modes": ["interactive"],
-            "readsUnasked": false
+            "readsUnasked": false,
+            "seesPictures": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -1002,7 +1006,8 @@
             "hint": "Codex does not start. For the reason run on the computer: monad harness",
             "version": "0.179.0",
             "modes": ["interactive"],
-            "readsUnasked": false
+            "readsUnasked": false,
+            "seesPictures": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -1042,7 +1047,8 @@
             "harness": { "id": "codex", "name": "Codex" },
             "hint": "monad does not know yet how Codex stands. Open the list again in a moment.",
             "modes": ["interactive"],
-            "readsUnasked": false
+            "readsUnasked": false,
+            "seesPictures": true
           },
           {
             "id": "native:openai-compatible/qwen",
@@ -1120,7 +1126,8 @@
               }
             ],
             "modes": ["interactive"],
-            "readsUnasked": false
+            "readsUnasked": false,
+            "seesPictures": true
           },
           {
             "id": "opencode-acp",

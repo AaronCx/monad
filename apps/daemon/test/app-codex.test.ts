@@ -43,7 +43,7 @@ const setup = (before: GatedLook | undefined = READY) =>
 test("the machine's list has it right after Claude, with its models, and only that everything asks", async () => {
   const { phone, seen } = await setup();
   const list = async () => MachineResponseSchema.parse((await phone.machine()).json).backends?.map(({ permissions: _permissions, ...entry }) => entry);
-  const entry = { id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, modes: ["interactive" as const], readsUnasked: false };
+  const entry = { id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, modes: ["interactive" as const], readsUnasked: false, seesPictures: true };
   expect((await list())?.map(({ id }) => id)).toEqual(["claude-acp", "codex-acp", LOCAL]);
   expect((await list())?.[1]).toEqual({ ...entry, state: "ready", version: "1", models: MODELS });
   const { permissions } = MachineResponseSchema.parse((await phone.machine()).json).backends?.[1] ?? {};
@@ -56,6 +56,15 @@ test("the machine's list has it right after Claude, with its models, and only th
   seen.listed = { state: "not_available", hint: "Ask there.", detail: "it is in /a/folder" };
   expect((await list())?.[1]).toEqual({ ...entry, state: "not_installed", hint: "Ask there." });
   expect(seen.looks).toBe(0);
+});
+
+test("what the list says of a model about pictures counts before what is said of all of them", async () => {
+  const s = await setup({ ...READY, models: [{ id: "gpt-a", name: "A" }, { id: "gpt-b", name: "B", seesPictures: false }] });
+  const sees = async (model: string) => {
+    const { json } = await s.start({ projectId: s.project.id, model }, model, "go");
+    return (await s.phone.send("GET", `/app/v1/sessions/${json.id}/options`)).json.seesPictures;
+  };
+  expect([await sees("gpt-a"), await sees("gpt-b")]).toEqual([true, false]);
 });
 
 test("a phone that the computer allows it can have nothing ask in a project, and reads before that, and in the log, that Codex then has no sandbox", async () => {

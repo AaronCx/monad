@@ -49,6 +49,8 @@ export const CODEX_HARNESS: AcpHarness = {
   name: "Codex",
   // Each read of its model is a command, and asks. What Codex itself reads of the folder are its skills (decision record 0019).
   readsUnasked: false,
+  // Every model in the list of the pinned Codex does.
+  seesPictures: true,
   version: CODEX_VERSION,
   command: (env) => {
     const { codex } = resolveCodexPair(env);

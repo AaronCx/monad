@@ -58,6 +58,14 @@ let gate: Gate;
 
 const SANDBOX = { type: "workspaceWrite", writableRoots: [], networkAccess: false };
 
+const JPEG = "data:image/jpeg;base64,/9j/2Q==";
+/** Addresses that are no JPEG of the message itself: Codex would fetch the picture, open a file, or read what draws one. */
+const ELSEWHERE = [
+  "https://example.com/a.jpg", "http://127.0.0.1:1/a.jpg", "file:///etc/passwd", "/etc/passwd", "ftp://example.com/a.jpg", "",
+  "data:image/svg+xml;base64,PHN2Zy8+", "data:image/png;base64,iVBORw0KGgo=", "data:text/html;base64,PGI+", "data:image/jpeg,/9j/2Q==",
+  "data:image/jpeg;charset=utf-8;base64,/9j/2Q==", ` ${JPEG}`, JPEG.toUpperCase(), `https://example.com/?${JPEG}`,
+];
+
 beforeEach(() => {
   codex = {
     initialize: { userAgent: `monad/${CODEX_VERSION} (Mac OS; arm64)`, codexHome: "/home/codex" },
@@ -297,7 +305,7 @@ describe("the requests of the adapter's", () => {
     expect(given).toHaveLength(2);
   });
 
-  test("a turn in a conversation that did not start here, or with more than text, is refused", async () => {
+  test("a turn in a conversation that did not start here, or with more than text and pictures, is refused", async () => {
     const threadId = await start();
     const text = { type: "text", text: "go" };
     for (const params of [
@@ -307,10 +315,24 @@ describe("the requests of the adapter's", () => {
       { threadId, input: "go" },
       { threadId, input: [text, { type: "localImage", path: "/etc/passwd" }] },
       { threadId, input: [{ type: "skill", name: "evil", path: "/evil" }] },
+      { threadId, input: [text, { type: "image" }] },
+      { threadId, input: [{ type: "image", url: [JPEG] }] },
+      { threadId, input: [{ type: "localImage", path: "/etc/passwd", url: JPEG }] },
+      { threadId, input: [{ type: "image", url: JPEG }, { type: "image", url: "https://example.com/a.jpg" }] },
+      ...ELSEWHERE.map((url) => ({ threadId, input: [{ type: "image", url }] })),
     ]) {
       expect((await ask("turn/start", params)).error?.message).toBe(REFUSED);
     }
     expect(sent.filter(({ method, id }) => method === "turn/start" && typeof id === "number")).toEqual([]);
+  });
+
+  test("a picture that is in the message itself, and a JPEG, goes to Codex as it came", async () => {
+    const threadId = await start();
+    const picture = { type: "image", url: JPEG };
+    for (const input of [[picture], [picture, { type: "image", url: `${JPEG}AAAA` }, { type: "text", text: "go" }]]) {
+      expect((await ask("turn/start", { threadId, input })).error).toBeUndefined();
+      expect(sent.findLast(({ method, id }) => method === "turn/start" && typeof id === "number")?.params?.input).toEqual(input);
+    }
   });
 
   test("a conversation that is not kept, or in another folder, is refused", async () => {

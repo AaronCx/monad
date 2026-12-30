@@ -87,7 +87,9 @@ Of the more than 100 requests that Codex knows, these. A test reads the list out
   `thread/turns/list`, `thread/unsubscribe`, `turn/interrupt`.
 - Written anew: `initialize`, `thread/start`, `thread/resume`, `turn/start`. Of a start only the model is the adapter's. The folder
   is the one that the gate was started for, and any other is refused. Tool servers, instructions, further folders and settings
-  that the adapter adds are dropped. A turn takes text only, so no picture and no skill by its path.
+  that the adapter adds are dropped. A turn takes text, and a picture that is in the message itself: only an `image` whose address
+  begins `data:image/jpeg;base64,`. The adapter hands on any address that a message has, and Codex would fetch one of the web and open one of
+  the disk. So those are refused, with every other kind, such as SVG, and a skill by its path.
 
 Everything else gets `monad does not let Codex do this. Nothing was done, and the conversation goes on.` That is `/review`, `/goal`,
 `/compact`, the user's shell command, sign-in and sign-out, every change of the settings, plugins, tool servers and files. The
@@ -270,7 +272,7 @@ is a yes to all that the command does.
 - **Say on the card that a command may run outside the sandbox**, from the first question on.
 - **Call `nothingAsks` before each message**, with yes or no, and only once it is sure that the message leaves.
 - **Leave "always" out.** The adapter offers it for a change of a file, and the gate makes it a no.
-- **Give no tool servers, pictures or instructions.** They are dropped or refused.
+- **Give no tool servers or instructions.** They are dropped. A picture is a JPEG in the message itself (record 0024), or refused.
 - **Without a sign-in** `session/new` fails with `Authentication required`. A sign-in through the adapter is refused. It is the pinned
   Codex's own `login` with `CODEX_HOME` set to `codexHome()`: `monad harness login codex`.
 - **Keep paths off a phone.** Some sentences of `ended()` hold a folder of the computer.
