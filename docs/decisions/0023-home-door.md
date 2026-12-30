@@ -75,6 +75,8 @@ the byte 3 at its 65th place (RFC 8422, 5.4), and a certificate begins with the 
   nothing.
 - **Others in the network see that something answers** on the port, also in a cafe where the computer is. They learn nothing of what is said. They can recognise the
   computer in another network, because its key is always the same.
+- **Whoever sees a pairing's code** can take the pairing before the phone does, which the person notices (record 0014). Until now he needed a way into the tailnet for it. Where this door is
+  open, a place in the same network is enough. He gets no further than before: the digits do not fit, and he hears no more than that he waits.
 - **A flood from the phone's own address**, or from many made-up ones, can take the phone's place among those that wait. A connection that stands is not touched, and Tailscale's way is another.
 
 ## Measured

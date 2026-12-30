@@ -2419,7 +2419,7 @@ no `node:http` client, and a test holds it to that.
   shown with every request and stored on the computer as their SHA-256. Whoever holds the port while monadd is down
   gets it with the first request that comes, and the phone cannot tell him from the computer.
 - **Pairing whoever holds the pairing's id and secret:** anyone with a photo of the code and a way into the
-  tailnet could finish it after the person confirmed. The device is made for the keys the digits came from.
+  tailnet, or into the home network where that door is open (record 0023), could finish it after the person confirmed. The device is made for the keys the digits came from.
 - **The same 404 for everyone** where a route does not exist: whoever has no proof gets the same 401 for every target,
   so only a paired phone learns which routes there are.
 - **App Attest** to prove the key is in the Secure Enclave: not in this milestone; see below.
