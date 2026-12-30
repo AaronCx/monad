@@ -69,6 +69,7 @@ Built 2026-12-30 on `feat/photos`. A phone sends a picture alone, and a message 
 the rules, what gets worse and what was measured.
 
 - **Claude Code, Codex and opencode get them**, up to five in a message, before its words. `seesPictures` tells the phone which backend, model and session sees one.
+- **monad's own loop sends them to a model that sees**, by the word of its server or of `providers.json`, the ten newest of a chat at the most. Any other model reads a sentence in the place of each. Record 0017, "Pictures".
 - **The log has a name and no bytes.** The pictures are in a folder of monad's for a while: the oldest go when 2 GB are full, and a sentence stands for one that is gone.
 - `photos-examples.json` is for the app's tests. An older app shows such a message as a link, and sends none.
 - Not tried: a real model, an iPhone, and a slow line. Text files and PDFs are no part of it.

@@ -454,7 +454,8 @@ history that every provider takes", below).
   "try again". A prompt whose request failed, or found no server, stays, so "try again" does there. So
   does one of a turn that a crash ended.
 - Prompt blocks become text: text as it is, an embedded resource as its URI and text, a resource link
-  as `[resource link: <uri>]`, anything else as `[<type> omitted]`.
+  as `[resource link: <uri>]`, anything else as `[<type> omitted]`. A picture from a phone is a picture for a model that
+  sees, and else a sentence (record 0017, "Pictures").
 - Reasoning text is in no message that the loop builds, live or rebuilt. Within a turn a wrapper around the model gives
   it back to Anthropic and OpenAI ("What a model thought", above).
 - A tool name that is not in the table becomes `unknown_tool` in the messages, because providers
@@ -707,7 +708,8 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   and the number goes up: tool outputs of that kind were taken for thinking before, and when "the thinking" was dropped
   near the budget, the next request was refused. What is shortened by a count with thinking in it is whole again at the
   next message. The input budget is the window less `maxOutputTokens`. Above 90% of it, the oldest tool outputs become
-  one line each, down to 60%, never the last two. Still over: the most of the model's own text per step and of each call
+  one line each, down to 60%, never the last two. Still over: the pictures of earlier messages go, the oldest first
+  (record 0017, "Pictures"). Still over: the most of the model's own text per step and of each call
   argument that requests hold is halved, from 64,000 characters down to 500. Still over: the last two outputs become a
   line too, if the person has written since they came; those of the running turn never do. A chat with two large outputs
   ended at once on a small model before, also at "hello". Still over: the turn ends (`max_tokens` in ACP,

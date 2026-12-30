@@ -378,7 +378,8 @@ is shown by `monad harness`. They need no monadd: that reads the file for each r
   its models can do, and what is still open then is said. The address of one that monad finds on this computer by itself is
   refused with the name that it has already, once it has answered as that program.
 - **The sizes** that the list has: `contextWindow` at most 200,000, because a chat that grows further makes every step dear, and
-  `maxOutputTokens` at most 32,000 and a quarter of the window. Where the list has none, neither has the file.
+  `maxOutputTokens` at most 32,000 and a quarter of the window. Where the list has none, neither has the file. And `seesPictures`, where the list
+  says it ("Pictures", below). A model that the file has already gets that one word when it is chosen again, and nothing else of it changes.
 - **The key** is asked for in a terminal, without showing it or its length. It is no argument, so the shell's history does not have it,
   and an argument too many is refused without repeating it. No error has it, and none has the words of the provider, which can
   quote it. While a server is asked, nothing that is typed or pasted is shown or taken for the next answer, since people paste a key
@@ -491,11 +492,44 @@ own, and any chat to either of these. A chat with opencode has models of several
 
 The requests of a phone, the code `agreement_needed` and the event are in record 0014, "Another provider in a session".
 
-## What no provider gets
+## Pictures
 
-**No pictures.** The loop turns a picture in a message, and every other block that is no text, into a short note
-(`[image omitted]`; `Block` in `packages/backends/src/native/history.ts`), for a local model as for a paid one. The model is told
-that something was there, and cannot see it. A chat with Claude Code is another matter: its own program reads what it is sent.
+Since 2026-12-30 a picture that a phone sends (record 0024) reaches a model that sees. Until then the loop had a note for each, for a local model as for a paid
+one.
+
+**Which model sees** is what its server says, and nobody guesses it by a name:
+
+| Server | Where it says it |
+|---|---|
+| Ollama | `vision` among the `capabilities` of `POST /api/show` |
+| LM Studio | `capabilities.vision` in `GET /api/v1/models` |
+| llama.cpp | `modalities.vision` in `GET /props`, so of a router's model only once it was loaded |
+| OpenRouter | `image` in `architecture.input_modalities` of its list |
+| Anthropic | `capabilities.image_input.supported` in its list |
+| vLLM, OpenAI, a gateway | nowhere |
+
+The first three are asked in the look that monad takes anyway. No company is asked by monadd, so `monad model add` writes the answer of the two companies into the file, as it does with the sizes:
+`"seesPictures": true` or `false` in the entry of a model. A person can write it for a model of which nobody says it. What a server says itself counts more than the file.
+Where neither says it, the model gets no picture, because many servers refuse a whole chat for one, and it would be refused at every message from then on. A model of a company that was set up before then has no such word: `monad model add` once more adds it.
+A monadd that runs since before an update does not know the word, and refuses the whole file until it is started again.
+
+**What a request has.** Every request of the loop has the whole chat, and so every picture of it, read from the store each time. So:
+
+- at most the ten newest pictures of a chat are in it (`MOST_PICTURES` in `packages/backends/src/native/pictures.ts`), each in front of the words of its message;
+- each counts for 4,800 tokens in the loop's estimate (`PICTURE_TOKENS`) until the model has counted it, and never as text: 1.5 MB are two million letters, and a chat would be over with the first one. No server
+  says the number before. A large one is hardly more for most models, and most are far less. No server says it afterwards either: the count of a request is of the text and the pictures together. So new pictures get what is left
+  beside a text as dense as it was, 4,800 each at the most, or more where the text would have over a token a character. From then on they keep that size, and what was cut for the guess is whole again in the next message;
+- where a chat has no room, the pictures of earlier messages go out of the request, the oldest first, behind the thinking and the old tool outputs, and before what the model wrote is cut. Those of the message that is answered
+  stay, and of the messages before it that got no answer. Their size is a guess, so it makes a request shorter and never ends a turn;
+- where a server refuses a request as too long with a picture that it never counted, the next messages go to this model without the pictures up to there, and with the whole text. If it was the text, that is refused once more, and then
+  the text is cut;
+- LM Studio cuts without a word, so there a picture that it has not counted has 4,800 tokens reserved, and a message for which there may be no room ends with the usual sentence. Not covered: a model that takes far more than that for one
+  picture. LM Studio could then leave messages out unseen in the request in which the picture is new.
+
+**In the place of a picture** the model reads one of three sentences: `[A picture was here. This model cannot see pictures.]`, `[An older picture was here. It is not sent again.]`, or
+`[The picture Photo 1.jpg is not on the computer any more.]`. The log keeps the picture's name. So a chat that goes to a model that cannot see goes on, and back on one that sees it has its pictures again.
+
+## What no provider gets
 
 **No thoughts of another model,** and no key of another provider: record 0011.
 
@@ -550,7 +584,8 @@ that something was there, and cannot see it. A chat with Claude Code is another 
 - Whether the program behind an address is the one that the owner means ("Servers that are found", what remains).
 - The models of a server that is none of the four do not come and go by themselves: `monad model add <name>` again.
 - What the model of a llama.cpp router can do and holds, before it was loaded for the first time ("A model that is not loaded").
-- Whether a vLLM's model can use tools, before the first message says it; and on which computer a model of LM Studio's LM Link runs.
+- Whether a vLLM's model can use tools, before the first message says it, and whether it sees pictures, unless the file says it; and on which computer a model of LM Studio's LM Link runs.
+- What a server does with a picture that is broken inside. monad looks at its beginning and its end alone. A server that refuses such a one refuses it at every message, until ten newer ones are there or the chat goes to a model that does not see.
 - What a gateway passes on: an Ollama says of a model that another company runs it, and a program that lies does not. Behind a key, and
   under `openai-compatible`, only the tag of such a model is seen (record 0011, "Ollama").
 - Two companies that refuse the step after a call because they want what the model thought, at an address of their own:
@@ -560,6 +595,7 @@ that something was there, and cannot see it. A chat with Claude Code is another 
 
 `packages/protocol/test/backend-id.test.ts` (the names), `packages/backends/test/native/provider.test.ts` (four providers with
 three keys and where each goes, the companies at their own and at another address, `here`, `paid`, broken names and keys as names),
+`native/pictures.test.ts` (each server's word, what a request has, ten and more, a chat without room, both ways between a model that sees and one that does not),
 `native/thinking.test.ts` (OpenRouter by its name), `native/ollama.test.ts` (the name `ollama`, its address and its mark), `native/model-change.test.ts` (the key of any entry, the address
 and the key at every message, an entry that was taken out, and both in the pause before the next try),
 `apps/daemon/test/harnesses.test.ts` (every sentence, the mark, a look for each server), `app-providers-monadd.test.ts` (a real monadd, a

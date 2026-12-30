@@ -497,7 +497,7 @@ tool call goes through the same policy. The loop has four tools (`shell`, `read_
 `edit_file`, `write_file`) plus the checks, a short system prompt, and no project configuration:
 it reads no `CLAUDE.md`, `AGENTS.md`, hooks or `.mcp.json` from the repository. Keys and
 per-model settings (`contextWindow`, which must match the server's context size, but for Ollama, LM Studio,
-llama.cpp and vLLM, where monad finds it out; `maxOutputTokens`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
+llama.cpp and vLLM, where monad finds it out; `maxOutputTokens`, `seesPictures`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. The `openai` and
 `anthropic` providers take `providerOptions` by their SDK's names (`inferenceGeo`, not
 `inference_geo`) and leave out any other; monadd's log says so when it starts. A key is sent only to
@@ -532,7 +532,8 @@ address, with a key only if it wants one. Under `models`, each model is `<provid
 
 Claude's thinking counts as output, which is why it has room for 32,000 tokens here. Run `chmod 600
 ~/.monad/providers.json` when you wrote it by hand. `monad harness` shows which models can run, who gets a chat there, whether that is
-paid by use, and what the others lack. Models get text only: a picture in a message reaches none of them.
+paid by use, and what the others lack. A picture in a message reaches a model whose server says that it sees, or whose
+entry has `"seesPictures": true`; `monad model add` writes that where the provider's list says it.
 
 **Programs that are found by themselves** on this computer, while they run:
 
@@ -648,7 +649,7 @@ whose model Claude Code no longer offers waits until you choose another one. Whe
 send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too.
 
-A message can have up to five pictures, once the app sends them: Claude Code, Codex and opencode get them, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md).
+A message can have up to five pictures, once the app sends them: Claude Code, Codex, opencode and the models of monad's own that see get them, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md).
 
 Select a computer before searching if the words should go only there. **All** searches every
 online paired computer. Changing the filter clears the search. When a computer removed the phone, you
