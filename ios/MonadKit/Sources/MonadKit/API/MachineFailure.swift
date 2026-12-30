@@ -40,6 +40,8 @@ public enum MachineFailure: Error, Hashable, Sendable {
     public static let lineBroke = MachineFailure.unreachable("The connection broke.")
     public static let lineClosed = MachineFailure.unreachable("The connection was closed.")
     public static let lineTooSlow = MachineFailure.unreachable("The connection is too slow.")
+    /// This phone ended a stream itself, because it reaches the computer in another way now. Nothing is wrong, and the next one is opened there.
+    public static let moved = MachineFailure.unreachable("The connection moved to another way.")
 
     // Nothing came until the time was over. So it is with a computer that sleeps, and with one that takes long for what it was asked.
     public static let timedOut = MachineFailure.unreachable("No answer came in time.")
@@ -61,7 +63,7 @@ public enum MachineFailure: Error, Hashable, Sendable {
         }
     }
 
-    public var isBrokenLine: Bool { [.lineBroke, .lineClosed, .lineTooSlow].contains(self) }
+    public var isBrokenLine: Bool { [.lineBroke, .lineClosed, .lineTooSlow, .moved].contains(self) }
 
     /// Nobody answers at its address: it is off or asleep, or Tailscale is off here or there.
     public var isOutOfReach: Bool { if case .unreachable = self { self != .noMonadd && self != .busy && !isBrokenLine } else { false } }
