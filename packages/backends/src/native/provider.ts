@@ -317,7 +317,7 @@ export interface ProviderPlace {
 /** What monad's own loop can run on this computer, for the list of harnesses (decision record 0016). */
 export interface NativeSetup {
   /** The models that providers.json names and a session can run on. Of one whose size it does not say nothing is known here. */
-  models: Array<{ id: string; model: string; holdsLittle?: true; onlyTalks?: true }>;
+  models: Array<{ id: string; model: string; holdsLittle?: true; onlyTalks?: true; /** Absent where nobody says it. */ seesPictures?: boolean }>;
   /** The providers of those that none can run on: the key and the address are the provider's, so all have one reason. */
   unready?: Array<{ provider: string; wrong: Wrong }>;
   /** The servers that were asked for their models, but for one that nobody uses and that is not there; `look` is what came. */
@@ -416,10 +416,11 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
       places.set(spec.provider, placeOf(spec.provider, config, env));
       try {
         buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
-        const { contextWindow = DEFAULT_CONTEXT_WINDOW } = config.models?.[name] ?? {};
-        const { context = contextWindow, fits } = said.get(oneName(name)) ?? alone.get(spec.provider) ?? {};
+        const { contextWindow = DEFAULT_CONTEXT_WINDOW, seesPictures: inFile } = config.models?.[name] ?? {};
+        const { context = contextWindow, fits, seesPictures = inFile } = said.get(oneName(name)) ?? alone.get(spec.provider) ?? {};
         const holdsLittle = Math.min(contextWindow, context) < LITTLE_TEXT;
-        models.push({ id, model: spec.model, ...(holdsLittle ? { holdsLittle } : {}), ...(fits === "no-tools" ? { onlyTalks: true } : {}) });
+        const can = { ...(fits === "no-tools" ? { onlyTalks: true as const } : {}), ...(seesPictures === undefined ? {} : { seesPictures }) };
+        models.push({ id, model: spec.model, ...(holdsLittle ? { holdsLittle } : {}), ...can });
       } catch (error) {
         const { names: others = [], why = (error as Error).message } = cannotRun.get(spec.provider) ?? {};
         cannotRun.set(spec.provider, { names: [...others, name], why });

@@ -97,6 +97,13 @@ describe("the native backends a phone may start (decision record 0014)", () => {
     expect(nativeSetup(env).models.filter(({ holdsLittle }) => holdsLittle).map(({ model }) => model)).toEqual(["a", "c", "d"]);
   });
 
+  test("whether a model sees pictures is the file's word where it has one, and else nobody knows it", () => {
+    write({ providers: { openai: { apiKey: SECRET } }, models: { "openai/a": { seesPictures: true }, "openai/b": { seesPictures: false }, "openai/c": {} } });
+    const models = nativeSetup(env).models.map(({ model, seesPictures }) => [model, seesPictures]);
+    expect(models).toEqual([["a", true], ["b", false], ["c", undefined]]);
+    expect(Object.keys(nativeSetup(env).models[2] ?? {})).toEqual(["id", "model"]);
+  });
+
   test("why nothing runs: the file cannot be read, names no model, or names one in a way that is none", () => {
     write("{");
     const unread = "monad cannot read its providers.json. On the computer run: monad harness";

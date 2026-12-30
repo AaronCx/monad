@@ -175,9 +175,14 @@ describe("what a phone gets", () => {
               pc: { baseURL: "http://192.0.2.7:11434/v1" },
               studio: { baseURL: "http://127.0.0.1:1234/v1", apiKey: "lm-studio" },
             },
-            models: Object.fromEntries(
-              ["anthropic/claude-x", "openrouter/anthropic/claude-x", "openai/gpt-x", "pc/qwen3:8b", "studio/llama", "opanai/gpt-x"].map((name) => [name, {}]),
-            ),
+            models: {
+              "anthropic/claude-x": { seesPictures: true },
+              "openrouter/anthropic/claude-x": { seesPictures: true },
+              "openai/gpt-x": {}, // Nobody says it of this one.
+              "pc/qwen3:8b": { seesPictures: false },
+              "studio/llama": {},
+              "opanai/gpt-x": {},
+            },
           }),
         ),
         BOX,

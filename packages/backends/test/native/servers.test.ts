@@ -44,7 +44,7 @@ describe("LM Studio", () => {
     const { url, paths } = started(
       startFakeLmStudio({
         models: {
-          "qwen3-0.6b": { max: 40_960, tools: true },
+          "qwen3-0.6b": { max: 40_960, tools: true, vision: true },
           "unsloth/qwen3-0.6b@q4_k_m": { max: 4096, tools: true },
           "smollm2-135m-instruct": { max: 131_072, loaded: { "smollm2-135m-instruct": 8192, mine: 12_032 } },
           "text-embedding-nomic": { max: 2048, type: "embedding" },
@@ -54,9 +54,9 @@ describe("LM Studio", () => {
     const models: ServerLook = {
       is: "lm-studio",
       models: [
-        { name: "qwen3-0.6b", fits: "yes", context: 32_768 },
-        { name: "unsloth/qwen3-0.6b@q4_k_m", fits: "yes", context: 4096 },
-        { name: "smollm2-135m-instruct", fits: "no-tools", context: 8192 },
+        { name: "qwen3-0.6b", fits: "yes", context: 32_768, seesPictures: true },
+        { name: "unsloth/qwen3-0.6b@q4_k_m", fits: "yes", context: 4096, seesPictures: false },
+        { name: "smollm2-135m-instruct", fits: "no-tools", context: 8192, seesPictures: false },
         { name: "text-embedding-nomic", fits: "no-chat" },
       ],
     };
@@ -73,7 +73,7 @@ describe("LM Studio", () => {
 
   test("a model without a file on that computer can run anywhere, so it is left out", async () => {
     const { url } = started(startFakeLmStudio({ models: { one: { max: 9000, format: null }, two: { max: 9000, size: 0 }, three: { max: 9000, format: "mlx", tools: true } } }));
-    expect(await see(url)).toEqual({ is: "lm-studio", models: [{ name: "one", fits: "elsewhere" }, { name: "two", fits: "elsewhere" }, { name: "three", fits: "yes", context: 9000 }] });
+    expect(await see(url)).toEqual({ is: "lm-studio", models: [{ name: "one", fits: "elsewhere" }, { name: "two", fits: "elsewhere" }, { name: "three", fits: "yes", context: 9000, seesPictures: false }] });
   });
 
   test("one that gives no list is too old under any name, and one that wants a token is any server under a name of the owner's", async () => {
@@ -93,8 +93,8 @@ describe("LM Studio", () => {
 describe("llama.cpp", () => {
   test("the model that it was started with, by the name of its file, and never by its path", async () => {
     const path = (id: string, more: Partial<FakeGguf> = {}) => started(startFakeLlama({ models: { [id]: { size: 8192, tools: true, ...more } } }));
-    const { url, paths } = path("/Users/somebody/models/Qwen3-0.6B-Q4_K_M.gguf");
-    expect(await see(url, "llama-cpp")).toEqual({ is: "llama-cpp", models: [{ name: "Qwen3-0.6B-Q4_K_M.gguf", fits: "yes", context: 8192 }] });
+    const { url, paths } = path("/Users/somebody/models/Qwen3-0.6B-Q4_K_M.gguf", { vision: true });
+    expect(await see(url, "llama-cpp")).toEqual({ is: "llama-cpp", models: [{ name: "Qwen3-0.6B-Q4_K_M.gguf", fits: "yes", context: 8192, seesPictures: true }] });
     expect(paths()).toEqual(["GET /props", "GET /v1/models"]);
     for (const [id, name] of [
       ["C:\\Users\\somebody\\models\\small.gguf", "small.gguf"],
@@ -103,7 +103,7 @@ describe("llama.cpp", () => {
       ["unsloth/Qwen3-0.6B-GGUF:Q4_K_M", "unsloth/Qwen3-0.6B-GGUF:Q4_K_M"],
       ["mine", "mine"],
     ] as const) {
-      expect(await see(path(id, { tools: false }).url)).toEqual({ is: "llama-cpp", models: [{ name, fits: "no-tools", context: 8192 }] });
+      expect(await see(path(id, { tools: false }).url)).toEqual({ is: "llama-cpp", models: [{ name, fits: "no-tools", context: 8192, seesPictures: false }] });
     }
     // Nothing of such a name is repeated.
     expect(await see(path("/Users/somebody/My Models (new)/a b.gguf").url)).toEqual({ is: "llama-cpp", models: [], odd: 1 });
@@ -146,7 +146,7 @@ describe("llama.cpp", () => {
   test("as a router: what is loaded says what it can do, nothing is loaded for a list, and what was seen once is kept", async () => {
     const models: Record<string, FakeGguf> = {
       "Qwen3-0.6B-Q4_K_M": { size: 40_960, tools: true, status: "unloaded" },
-      "SmolLM2-135M": { size: 8192, status: "loaded" },
+      "SmolLM2-135M": { size: 8192, status: "loaded", vision: true },
       voice: { size: 8192, status: "unloaded", out: ["audio"] },
       half: { size: 8192, status: "incomplete" },
       coming: { size: 8192, status: "downloading" },
@@ -155,11 +155,11 @@ describe("llama.cpp", () => {
     const look = lookAtServer(url, { only: "llama-cpp" });
     expect(await look(running)).toEqual({
       is: "llama-cpp", router: true,
-      models: [{ name: "Qwen3-0.6B-Q4_K_M", fits: "yes", context: 40_960 }, { name: "SmolLM2-135M", fits: "no-tools", context: 8192 }, { name: "voice", fits: "no-chat" }],
+      models: [{ name: "Qwen3-0.6B-Q4_K_M", fits: "yes", context: 40_960 }, { name: "SmolLM2-135M", fits: "no-tools", context: 8192, seesPictures: true }, { name: "voice", fits: "no-chat" }],
     });
     expect(paths()).toEqual(["GET /props", "GET /v1/models", "GET /props?model=SmolLM2-135M&autoload=false"]);
     (state.models["SmolLM2-135M"] as FakeGguf).status = "unloaded";
-    expect(await look(running)).toMatchObject({ models: [{ fits: "yes" }, { name: "SmolLM2-135M", fits: "no-tools", context: 8192 }, {}] });
+    expect(await look(running)).toMatchObject({ models: [{ fits: "yes" }, { name: "SmolLM2-135M", fits: "no-tools", context: 8192, seesPictures: true }, {}] });
   });
 
   test("one that cuts a chat, or does not say what it can do, is too old where it stands by itself; one with a key says so", async () => {

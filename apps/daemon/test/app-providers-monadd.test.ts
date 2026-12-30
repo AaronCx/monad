@@ -20,6 +20,7 @@ import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-o
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { startClaude, startGateway, startNemo, startOpenAI, type StrictServer } from "../../../packages/backends/test/fixtures/strict-servers.ts";
+import { jpeg } from "../../../packages/engine/test/fixtures/jpeg.ts";
 import { receiverOf } from "../src/harnesses.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
 import { bootDaemon, control, type TestDaemon, waitFor } from "./helpers.ts";
@@ -609,6 +610,34 @@ test("an Ollama that is too old, and one that is gone: the phone is told, and th
     }
     expect([ollama.chats().length, servers.claude.refusals]).toEqual([1, []]);
     expect(shown(JSON.stringify(await eventsOf(phone, id)), [ollama.url])).toEqual([]);
+  } finally {
+    ollama.stop();
+  }
+});
+
+test("a picture goes to the model of an Ollama that sees, and after a change the chat goes on with one that does not", async () => {
+  const [sees, blind] = ["native:ollama/gemma3:4b", OLLAMA];
+  const ollama = startFakeOllama({ models: { "gemma3:4b": { context: 40_960, capabilities: ["completion", "tools", "vision"] }, "qwen3:8b": { context: 40_960 } } });
+  try {
+    const phone = await pairedPhone(await boot({ MONAD_OLLAMA_PORT: ollama.port }));
+    await providerOf(phone, sees); // The first look at it has ended by then.
+    const { backends = [] } = MachineResponseSchema.parse((await phone.machine()).json);
+    expect(backends.filter(({ id }) => id === sees || id === blind).map(({ id, seesPictures }) => [id, seesPictures])).toEqual([[sees, true], [blind, false]]);
+    const { json: picture } = await phone.send("POST", "/app/v1/attachments", { body: jpeg() });
+    const body = { backend: sees, mode: "interactive", ownCopy: false, prompt: { id: "pictures", text: "What is this?", attachments: [{ sha256: picture.sha256, name: "Photo 1.jpg" }] } };
+    const { status, json } = await phone.send("POST", "/app/v1/sessions", { body, nonce: await phone.challenge() });
+    expect(status).toBe(200);
+    await idle(phone, json.id);
+    const options = async () => SessionOptionsSchema.parse((await phone.send("GET", `/app/v1/sessions/${json.id}/options`)).json).seesPictures;
+    expect(await options()).toBe(true);
+    expect((await move(phone, json.id, blind)).status).toBe(200);
+    expect(await options()).toBe(false);
+    await turn(phone, json.id, "words", "And now?");
+    const heard = ollama.chats().map(({ body: { messages } }) => messages.filter(({ role }: { role: string }) => role === "user"));
+    expect(heard).toEqual([
+      [{ role: "user", content: "What is this?", images: [jpeg().toString("base64")] }],
+      [{ role: "user", content: "[A picture was here. This model cannot see pictures.]\nWhat is this?" }, { role: "user", content: "And now?" }],
+    ]);
   } finally {
     ollama.stop();
   }
