@@ -173,6 +173,28 @@ describe("what waits while a workflow runs", () => {
     }
   });
 
+  // Claude Code gets the effort before the message, and the agents of the workflow ask meanwhile.
+  vendorTest("has the agents ask nobody where nothing asks, while the message goes out with another effort", async () => {
+    const agents = Array.from({ length: 6 }, () => "() => agent('HELPER')").join(", ");
+    const session = await chat(place, [workflow(`await parallel([${agents}])`), ...Array.from({ length: 200 }, () => helpers("true"))], { answer: "later" });
+    const answered = () => session.log("permission_resolved").length;
+    try {
+      session.manager().setPermissions(session.id, "skip", PHONE);
+      session.submit("one", { permissions: "skip" });
+      for (const effort of ["low", "high", "low"]) {
+        const before = answered();
+        await session.until(() => answered() > before + 10);
+        session.manager().setOptions(session.id, { backend: "claude-acp", effort });
+        const ends = session.log("turn_ended").length;
+        session.submit(`at ${effort} ${ends}`, { permissions: "skip" });
+        await session.until(() => session.api.sent.some((body) => body.includes(`at ${effort} ${ends}`)));
+      }
+      expect([session.titles(), session.log("turn_ended").length, session.errors()]).toEqual([[], 3, []]);
+    } finally {
+      await session.close();
+    }
+  });
+
   vendorTest("leaves the question of an agent open, and the yes counts", async () => {
     const session = await chat(place, [workflow(HELPER), helpers("touch by-agent.txt")], { answer: (title) => (title.startsWith("touch") ? "later" : "yes") });
     try {

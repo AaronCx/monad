@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
-import type { Unasked } from "@aaroncx/protocol";
-import { type QueueVerdict, SessionManager, type SubmittedPrompt } from "../src/session.ts";
+import type { EventKind, Unasked } from "@aaroncx/protocol";
+import { type BackendHooks, type QueueVerdict, SessionManager, SessionOptionError, type SubmittedPrompt } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
 
 /**
@@ -29,22 +29,29 @@ async function working({ skip = false }: { skip?: boolean } = {}) {
   let work = Promise.withResolvers<void>();
   let isWorking = true;
   const cancels: number[] = [];
+  let hooks: BackendHooks | undefined;
+  let ready = Promise.resolve();
   const manager = new SessionManager({
     store,
     idleEndMs: 0,
-    createBackend: () => ({
-      prompt: ({ prompt }, beforeSend) => {
-        beforeSend();
-        prompts.push(prompt[0]?.type === "text" ? prompt[0].text : "");
-        return new Promise((resolve) => answers.push(resolve));
-      },
-      unfinished: () => (isWorking ? work.promise : undefined),
-      cancel: async () => void cancels.push(prompts.length),
-      close: async () => work.reject(new Error("its program ended")),
-    }),
+    createBackend: (_record, itsHooks) => {
+      hooks = itsHooks;
+      return {
+        prompt: async ({ prompt }, beforeSend) => {
+          await ready;
+          beforeSend();
+          prompts.push(prompt[0]?.type === "text" ? prompt[0].text : "");
+          return await new Promise((resolve) => answers.push(resolve));
+        },
+        unfinished: () => (isWorking ? work.promise : undefined),
+        cancel: async () => void cancels.push(prompts.length),
+        close: async () => work.reject(new Error("its program ended")),
+      };
+    },
   });
   manager.judgePermissions(() => ({ registered: true, allowed: true }));
   const { id } = await manager.create({ cwd: process.cwd(), trust: "trusted" });
+  let calls = 0;
   const signed = skip ? ("skip" as Unasked) : undefined;
   if (skip) {
     manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" });
@@ -75,8 +82,32 @@ async function working({ skip = false }: { skip?: boolean } = {}) {
       isWorking = false;
       await settled();
     },
+    /** The next message takes its time, a model to set say, until it is let go: by `reason` it is not sent. */
+    slow: () => {
+      const waits = Promise.withResolvers<void>();
+      ready = waits.promise;
+      return async (reason?: Error) => {
+        reason ? waits.reject(reason) : waits.resolve();
+        await settled();
+      };
+    },
+    /** One of its agents asks: the outcome, once there is one. */
+    ask: async (signal?: AbortSignal) => {
+      const said: { outcome?: string } = {};
+      const options = [
+        { optionId: "yes", name: "Yes", kind: "allow_once" as const },
+        { optionId: "no", name: "No", kind: "reject_once" as const },
+      ];
+      const toolCall = { toolCallId: `call ${++calls}`, title: "touch a.txt", name: "Bash", kind: "execute" as const, rawInput: { command: "touch a.txt" } };
+      hooks?.requestPermission({ sessionId: id, options, toolCall }, signal).then(({ outcome }) => {
+        said.outcome = outcome.outcome === "selected" ? outcome.optionId : outcome.outcome;
+      });
+      await settled();
+      return said;
+    },
     /** What the daemon says of each message. */
     gate: (verdicts: Record<string, QueueVerdict>) => manager.gateQueue((_record, { promptId }) => verdicts[promptId] ?? "start"),
+    log: (kind: EventKind) => store.replayKinds(id, [kind]),
     ends: () => store.replayKinds(id, ["turn_ended", "error"]).map(({ payload }) => (payload as { stopReason?: string; message?: string }).stopReason ?? (payload as { message?: string }).message),
   };
 }
@@ -173,6 +204,84 @@ test("a Stop ends it with what the vendor works on, and never before: what someb
   expect([cancels, prompts, manager.inTurn(id), ends()]).toEqual([[1], ["one"], true, []]);
   await done();
   expect([prompts, ends()]).toEqual([["one", "two"], ["cancelled"]]);
+});
+
+describe("where nothing asks, what an agent asks while the next message goes out", () => {
+  test("waits until that is out, and is answered by its signature", async () => {
+    const { manager, id, answer, submit, slow, ask, prompts } = await working({ skip: true });
+    await answer();
+    const go = slow();
+    submit("two");
+    await settled(); // The answer before has ended.
+    const said = await ask();
+    expect([prompts, manager.openQuestions(id), said.outcome]).toEqual([["one"], 0, undefined]);
+    await go();
+    expect([prompts, manager.openQuestions(id), said.outcome]).toEqual([["one", "two"], 0, "yes"]);
+  });
+
+  test("is a person's to answer when that is not sent", async () => {
+    const { manager, id, answer, submit, slow, ask, prompts } = await working({ skip: true });
+    await answer();
+    const go = slow();
+    submit("two");
+    await settled(); // The answer before has ended.
+    const said = await ask();
+    await go(new SessionOptionError("effort", "it does not have that"));
+    expect([prompts, manager.openQuestions(id), said.outcome]).toEqual([["one"], 1, undefined]);
+  });
+
+  test("waits for the one behind it when that is taken back", async () => {
+    const { manager, id, answer, submit, slow, ask, gate, prompts } = await working({ skip: true });
+    await answer();
+    const go = slow();
+    submit("two");
+    await settled(); // The answer before has ended.
+    submit("three");
+    const said = await ask();
+    gate({ two: "withdraw" });
+    await go();
+    expect([prompts, manager.openQuestions(id), said.outcome]).toEqual([["one", "three"], 0, "yes"]);
+  });
+
+  test("is a person's to answer when that is taken back and nothing is behind it, and the session runs on", async () => {
+    const { manager, id, answer, submit, slow, ask, gate, prompts, done, ends } = await working({ skip: true });
+    await answer();
+    const go = slow();
+    submit("two");
+    await settled(); // The answer before has ended.
+    const said = await ask();
+    gate({ two: "withdraw" });
+    await go();
+    expect([prompts, manager.openQuestions(id), said.outcome, manager.inTurn(id)]).toEqual([["one"], 1, undefined, true]);
+    await done();
+    expect([manager.inTurn(id), ends(), manager.queue(id).held]).toEqual([false, ["end_turn", "cancelled"], false]);
+  });
+
+  test("is no question any more once its agent took it back", async () => {
+    const { answer, submit, slow, ask, log } = await working({ skip: true });
+    await answer();
+    const go = slow();
+    submit("two");
+    await settled(); // The answer before has ended.
+    const agent = new AbortController();
+    const said = await ask(agent.signal);
+    agent.abort();
+    await go();
+    expect([said.outcome, log("permission_requested")]).toEqual(["cancelled", []]);
+  });
+
+  test("is over with a Stop, and nobody is asked, also when the next message goes on", async () => {
+    const { manager, id, answer, submit, slow, ask } = await working({ skip: true });
+    await answer();
+    const go = slow();
+    submit("two");
+    await settled(); // The answer before has ended.
+    const said = await ask();
+    await manager.cancel(id);
+    submit("three"); // A person's word after the Stop, so the queue goes on.
+    await go();
+    expect([manager.openQuestions(id), said.outcome]).toEqual([0, "cancelled"]);
+  });
 });
 
 test("a Stop, a close and the end of monadd leave no error of the program that ends with them", async () => {

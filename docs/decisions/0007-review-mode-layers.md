@@ -1018,6 +1018,10 @@ workflow with the turn, what the agents want to do is answered as in any turn, a
   waits that may go out now, or the words that go with a no to an agent, the turn ends and that message is sent. MEASURED: Claude
   answers it while the workflow goes on, and a question of an agent stays open over it. The next turn lasts in place of the first, since the
   workflow still runs. After a Stop nothing goes out before the workflow is over.
+- **What an agent asks while the next message goes out** waits until that is out. Claude Code first gets the model and the effort of the
+  message, where those are others, and until then nothing says for whom the agents work. MEASURED before: where nothing asks, a person was asked
+  then, and the agent waited for them. Where that message is taken back it waits for the one behind it, and with nothing to send a person is
+  asked.
 - **A Stop** reaches the workflow through the adapter, which stops each one (READ, and MEASURED: nothing of it goes on). The turn ends as
   Claude Code is idle. One that does not get there within 30 seconds loses its program, as the adapter gives up an answer after as long.
 - **When a program ends by itself.** The turn fails with `The agent's program ended while a workflow ran. What its agents changed stays. Ask
@@ -1035,7 +1039,8 @@ What this does not cover:
 - A message at the computer (`monad`, an editor) is refused while the workflow runs, as in the middle of any answer. Only a phone's waits
   in a queue. A Stop there ends the workflow too.
 - A message that ends the turn and then cannot be sent (its model is gone, say) leaves the workflow running between two answers: what its
-  agents want to do is then a question, and the next message lasts as long as the workflow again.
+  agents want to do is then a question, and the next message lasts as long as the workflow again. The turn of one that is taken back just then
+  lasts on.
 - A workflow that Claude starts between two answers, because a command of its had ended: a person is asked (record 0018). The turn of the
   next message lasts for it.
 - A helper agent in the background (`Agent` with `run_in_background`) holds no answer, as before.

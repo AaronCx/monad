@@ -258,7 +258,8 @@ In `skip` alone. `SessionManager.answersItself` decides it at every question. Al
 
 **An answer that started a workflow runs until that is over** and Claude has said what came of it (record 0007), so what the agents of the
 workflow want to do is answered like all else in that answer. When a message goes out meanwhile, its answer runs in place of the first, and
-from then on it is that message, its signature and its phone that count for them. And Claude can start the next workflow because of what the
+from then on it is that message, its signature and its phone that count for them. What they ask between the two waits until the message is out
+(`LiveSession.goingOut`): then that decides, and where it was not sent, a person does. And Claude can start the next workflow because of what the
 first one found. So **where nothing asks one message can start one workflow after another**, each with many agents, until they are over
 or somebody presses Stop, which ends them all. monad has no limit of its own for that. The effort `ultracode` (record 0014) makes that the rule and
 not the exception: it tells Claude to start a workflow for each larger task.

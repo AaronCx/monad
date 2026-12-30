@@ -674,6 +674,11 @@ interface LiveSession {
   /** While the answer is there and its turn lasts on (outlast): ends the turn where a message that waits may go out now. */
   letGo?: () => void;
   /**
+   * While a message goes out to a vendor that still works on for the one before (outlast), which can take a while where it sets another
+   * model: who answers what its agents ask is as for that message, so it waits until that is out, or was not sent. True: until a Stop.
+   */
+  goingOut?: ReturnType<typeof Promise.withResolvers<boolean>>;
+  /**
    * When it asks again, where nothing asks and no message goes out until then; and the timer for that. While an answer runs
    * it is the time from before, which counts again when the message of that did not go out.
    */
@@ -2188,6 +2193,7 @@ export class SessionManager {
       session.vendorModeRestores = undefined;
       session.cancelled = false;
       session.sent = false;
+      session.goingOut = session.backend?.unfinished?.() && Promise.withResolvers();
       session.shortened = false;
       session.actedAfterCancel = false;
       session.wordsWithDenials = undefined;
@@ -2257,6 +2263,7 @@ export class SessionManager {
       }
       session.sent = true;
       session.sentOn = runsOn;
+      this.wentOut(session);
       if (deciding) {
         looks = setInterval(() => this.checkDeciding(session), this.lookAtDecidingMs);
         looks.unref?.();
@@ -2354,14 +2361,17 @@ export class SessionManager {
   /**
    * An answer lasts as long as what the vendor still works on for it, a workflow of Claude Code's (decision record 0007): until then the
    * session runs, a Stop ends it, and who says yes is as for the message. It ends before that as soon as something waits that may go
-   * out now, since a workflow can take hours: the next answer lasts in its place, because the vendor is not done yet. Not after a
-   * Stop, which ends the workflow too.
+   * out now, since a workflow can take hours: the next answer lasts in its place, because the vendor is not done yet. So does the turn
+   * of one that was taken back before it was sent. Not after a Stop, which ends the workflow too.
    */
   private async outlast(session: LiveSession, response: PromptResponse, unfinished: Promise<void>): Promise<PromptResponse> {
     const goesOn = Promise.withResolvers<void>();
+    if (!this.nextMayGo(session)) {
+      this.wentOut(session);
+    }
     session.letGo = () => {
       // As finishTurn has it: after another end only what goes with a no is sent.
-      const isGood = response.stopReason === "end_turn" || this.wordsThatWait(session) !== undefined;
+      const isGood = response.stopReason === "end_turn" || !session.sent || this.wordsThatWait(session) !== undefined;
       if (isGood && !session.cancelled && this.nextMayGo(session)) {
         goesOn.resolve();
       }
@@ -2637,6 +2647,7 @@ export class SessionManager {
    * Never throws: it runs where a turn ends.
    */
   private finishTurn(id: SessionId, session: LiveSession, ended: "ok" | "stopped" | "failed"): void {
+    this.wentOut(session);
     session.promptLock.release();
     session.lastTurnAt = Date.now();
     session.checksAllowed = [];
@@ -2670,6 +2681,12 @@ export class SessionManager {
     } catch (error) {
       console.error(`monadd: what follows the turn of session ${id} failed: ${errorMessage(error)}`);
     }
+  }
+
+  /** The message of the turn is out, or was not sent: what waited for that is asked now (LiveSession.goingOut). */
+  private wentOut(session: LiveSession): void {
+    session.goingOut?.resolve(false);
+    session.goingOut = undefined;
   }
 
   /** What a person wrote with a no in the turn that runs, and that still waits. */
@@ -2859,6 +2876,7 @@ export class SessionManager {
       this.holdQueue(id, run);
     }
     try {
+      session?.goingOut?.resolve(true);
       this.policy.cancel(id, by);
     } finally {
       await session?.backend?.cancel();
@@ -3567,6 +3585,11 @@ export class SessionManager {
           }
         }),
         requestPermission: (params, signal) => {
+          if (session.goingOut) {
+            return session.goingOut.promise.then((isStopped) =>
+              isStopped || signal?.aborted ? { outcome: { outcome: "cancelled" } } : hooks.requestPermission(params, signal),
+            );
+          }
           if (isOver(session)) {
             return Promise.resolve({ outcome: { outcome: "cancelled" } });
           }
