@@ -184,9 +184,10 @@ struct NewSessionScreen: View {
     private var models: some View {
         ModelList(
             computer: computer, groups: new.groupsOnSheet, marked: new.model?.id,
-            efforts: new.showsEfforts ? EffortChoice(values: new.efforts, marked: new.effort) { effort in
+            efforts: new.showsEfforts ? EffortChoice(values: new.efforts, marked: new.effort, means: new.effortNote) { effort in
                 touched()
                 new.effort = effort
+                announce(new.effortNote)
             } : nil,
             choose: { model in
                 touched()

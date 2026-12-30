@@ -120,7 +120,9 @@ where that is grey, with its first model that is not paid by use, else its first
 which is the vendor's own. Any other agent you choose yourself: it can be another company, on another bill. What
 you chose stays. When the computer does not offer it any more, the sheet says so, and you choose another one before
 you can start. An effort that another model does not have is **Default** again, and the app says so where that
-model has efforts at all. An older
+model has efforts at all. **Ultracode** is one more effort of Claude Code, where the computer offers it: Claude plans larger tasks as workflows with several
+agents, which takes longer and uses many more tokens. The app says that below the efforts, and before a start that it does not go with
+**Fix by itself**, with **Claude decides** or with a folder that is not registered. An older
 `monadd` names no harness, and all of its models are in one list.
 
 The models of an Ollama that runs on the computer, and of each server without a key that its owner named, are

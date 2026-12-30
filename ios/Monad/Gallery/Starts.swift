@@ -6,6 +6,10 @@ import SwiftUI
 /// What a computer can run sessions on, each entry as monadd lists it.
 enum Offered {
     static let opus: JSONValue = ["id": "opus", "name": "Opus 5.5", "description": "Most capable for complex work", "efforts": ["default", "low", "medium", "high", "max"]]
+    /// As it is once this one ran on a computer whose monad has workflows.
+    static let opusWithUltracode: JSONValue = [
+        "id": "opus", "name": "Opus 5.5", "description": "Most capable for complex work", "efforts": ["default", "low", "medium", "high", "xhigh", "max", "ultracode"],
+    ]
     static let sonnet: JSONValue = ["id": "sonnet", "name": "Sonnet 5.5", "description": "Best for everyday tasks", "efforts": ["default", "low", "medium", "high"]]
     static let haiku: JSONValue = ["id": "haiku", "name": "Haiku 5", "description": "Fastest for quick answers", "efforts": []]
 
@@ -117,6 +121,9 @@ enum StartStep: String, CaseIterable {
     case modelGone = "41-new-session-model-gone"
     /// After a tap on another agent, which keeps no effort of before and takes no fix.
     case effortLost = "41-new-session-effort-lost"
+    /// One more effort, and what it does.
+    case ultracode = "41-new-session-ultracode"
+    case ultracodeWithFix = "41-new-session-ultracode-with-fix"
     /// The computer is there, and the key that a finger unlocks is void.
     case cannotConfirm = "41-new-session-cannot-confirm"
     case unfolded = "42-new-session-unfolded"
@@ -128,6 +135,7 @@ enum StartStep: String, CaseIterable {
         switch self {
         case .otherHarness: [Offered.claude(), Offered.qwen("unknown"), Offered.noKey]
         case .whyNot, .modelGone, .cannotConfirm, .large: [Offered.claude(), Offered.noModel]
+        case .ultracode, .ultracodeWithFix: [Offered.claude(models: [Offered.opusWithUltracode, Offered.sonnet, Offered.haiku]), Offered.codex()]
         case .codex, .effortLost: [Offered.claude(), Offered.codex(), Offered.noModel]
         case .codexOff: [Offered.claude(), Offered.codexIsOff, Offered.noModel]
         case .choose:
@@ -163,6 +171,9 @@ enum StartStep: String, CaseIterable {
             new.effort = "max"
             new.isFix = true
             new.choose(harness: "codex")
+        case .ultracode, .ultracodeWithFix:
+            new.effort = "ultracode"
+            new.isFix = self == .ultracodeWithFix
         case .codex, .codexOff: new.choose(harness: "codex")
         case .choose, .noneWorks, .noneWorksOlder, .cannotConfirm, .unfolded, .providers: break
         }
@@ -174,6 +185,8 @@ enum StartStep: String, CaseIterable {
         switch self {
         case .otherHarness: new.harness == "monad" && new.canStart
         case .whyNot, .large: new.harness == "claude-code" && new.explained.map(\.id) == ["monad"] && new.canStart
+        case .ultracode: new.effortNote != nil && new.canStart
+        case .ultracodeWithFix: new.isFix && new.modelNotice != nil && !new.canStart
         case .codex: new.harness == "codex" && new.canStart
         case .codexOff: new.harness == "claude-code" && new.explained.map(\.id) == ["codex"] && new.canStart
         case .choose: new.harness == nil && !new.shown.noneWorks && !new.canStart

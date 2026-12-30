@@ -14,6 +14,16 @@ public enum ModelWords {
     /// The computer names the others by a word of its own, as "high".
     public static func name(ofEffort effort: String) -> String { effort == "xhigh" ? "Extra high" : Exact.shown(effort).capitalized }
 
+    /// One of them is more than an effort, and only Claude Code has it: the one below, and a workflow for each larger task.
+    static let ultracode = "ultracode"
+    /// Below the efforts, while that one is chosen. `asks`: a person says yes there.
+    static func howUltracodeIs(asks: Bool) -> String {
+        "Claude plans larger tasks as workflows with several agents. That takes longer and uses many more tokens."
+            + (asks ? " Each workflow asks you before it starts, and so does what its agents do." : "")
+    }
+    /// Above the button that starts it. The computer would refuse it.
+    static func noUltracode(_ why: String) -> String { "Ultracode does not \(why). Choose another effort." }
+
     public static func asking(_ machine: String) -> String { "Asking \(machine)" }
     /// Nobody looked yet, or a look gave no clear answer.
     public static func unchecked(_ machine: String) -> String { "\(machine) cannot say whether this works. You can start all the same." }
