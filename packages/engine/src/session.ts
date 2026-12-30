@@ -1596,12 +1596,13 @@ export class SessionManager {
       throw new RequestError(INVALID_PARAMS_ERROR_CODE, onlyFromThePhone(id, now), { sessionId: id }); // It has no signature.
     }
     this.endAbandoned(id);
+    let isStopped = false;
     if (session.letGo && !session.cancelled) {
       const { released } = session.promptLock;
       session.letGo(true);
-      await released;
+      isStopped = await released.then(() => session.cancelled === true); // A Stop or a close right behind this prompt is for it, too.
     }
-    if (!session.promptLock.tryAcquire("turn")) {
+    if (isStopped || !session.promptLock.tryAcquire("turn")) {
       throw new RequestError(
         PROMPT_IN_FLIGHT_ERROR_CODE,
         "a prompt is already in flight for this session; wait for the turn to end",

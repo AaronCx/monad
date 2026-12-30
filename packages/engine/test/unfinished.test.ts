@@ -234,6 +234,22 @@ describe("a prompt from the computer", () => {
     await manager.cancel(id);
     expect([await refused(), prompts]).toEqual([expect.stringContaining("already in flight"), ["one"]]);
   });
+
+  test("is stopped by a Stop and by a close that come right behind it, before the answer is over", async () => {
+    for (const end of ["cancel", "close"] as const) {
+      const { manager, id, answer, gone, prompts, log } = await working();
+      await answer();
+      const said = manager.prompt(id, typed("typed")).then(
+        () => "taken",
+        () => "refused",
+      );
+      const ends = manager[end](id);
+      await settled();
+      await gone(new Error("it is gone"));
+      await ends;
+      expect([end, await said, prompts, log("prompt").length]).toEqual([end, "refused", ["one"], 1]);
+    }
+  });
 });
 
 describe("where nothing asks, what an agent asks while the next message goes out", () => {
