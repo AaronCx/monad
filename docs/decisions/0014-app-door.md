@@ -105,7 +105,7 @@ that far: `node:http` hands it to an event of its own, where both listeners clos
   (`+` is a space, though no signed target can hold one); a name the schema does not know, a name twice, an empty name
   or a broken escape is refused with 400 `invalid_request`. A route without a schema takes no parameter at all.
 - **The body** (step 10): at most 64 KiB, or what its route declares (a start, a message and the answer to a
-  question 2 MiB, the preview of a mixed turn 300,000 bytes), counted before it is sealed; a declared larger length is
+  question 2 MiB, a picture 1,500,000 bytes, the preview of a mixed turn 300,000 bytes), counted before it is sealed; a declared larger length is
   refused before a byte is read. A GET has none: one that carries a body is refused.
 
 Every answer has `cache-control: no-store` and `x-content-type-options: nosniff`, and never a CORS header or
@@ -137,6 +137,8 @@ approval key signs the request too ("Signed requests").
 | `GET /app/v1/sessions/:id/events` | device | A page of a session's log (`before=`), or its stream (`after=`) (milestone 3a) |
 | `POST /app/v1/search` | device | Over titles and what was said (milestone 3a). A POST, because a target is not sealed |
 | `GET /app/v1/projects` | device | The registered folders, without their paths (milestone 3b); the areas and the folders picked last (`folders-v1`) |
+| `POST /app/v1/attachments` | device | A picture for a message, as the body itself, up to 1,500,000 bytes (`photos-v1`, record 0024) |
+| `POST /app/v1/attachments/read` | device | A picture again, by its hash (`photos-v1`). A POST like the search |
 | `POST /app/v1/folders` | device | The names of the folders on one level of an area (`folders-v1`). A POST like the search |
 | `POST /app/v1/sessions` | device+signature | Start a session (milestone 3b); with `?permissions=skip` one in which nothing asks (`modes-v1`, record 0018), with `auto` there one in which Claude decides (`auto-v1`) |
 | `POST /app/v1/sessions/:id/prompt` | device+signature-in-fix | A message; signed when the session is in fix mode at that moment (milestone 3b), in a picked folder that is no repository, or one in which nothing asks or Claude decides, and whenever its address has another word than `ask` in `permissions` (`modes-v1`) |
@@ -171,7 +173,7 @@ elsewhere the host name without `.local`), `process.platform`, the version, and 
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
 `mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1`,
-`providers-v1`, `modes-v1`, `details-v1`, `auto-v1`, `usage-v1` and `ways-v1`) so that an app can ask an older monadd what it has. Since
+`providers-v1`, `modes-v1`, `details-v1`, `auto-v1`, `usage-v1`, `ways-v1` and `photos-v1`) so that an app can ask an older monadd what it has. Since
 milestone 3b it also lists the backends it starts sessions with (section "Writing"),
 and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016), and with
 `modes-v1` who can say yes in a session with it, for the phone that asks (record 0018). Nothing
@@ -599,7 +601,7 @@ has (those made on a detached HEAD would go with it), and no file is marked as n
 assume-unchanged), with `git worktree remove` without force, and keeps its branch; a review's worktree goes by force,
 as before; a chat's folder stays.
 
-**A message.** `POST /app/v1/sessions/:id/prompt {id, text}`, declared `device+signature-in-fix`: the dispatcher asks
+**A message.** `POST /app/v1/sessions/:id/prompt {id, text}`, with `attachments` for pictures (record 0024), declared `device+signature-in-fix`: the dispatcher asks
 the route whether this request must be signed (the session is in fix mode at that moment, in a picked folder that was
 no repository, or one in which nothing asks or Claude decides), right before the handler, which runs in the same step,
 so the mode it was judged by is the mode it is taken in. Without the
@@ -607,11 +609,11 @@ signature's headers it is refused with `signature_required` (401), so the phone 
 signature over another session, body or nonce is `signature_invalid`. The handler is told whether the dispatcher
 verified a signature, and a message that waits keeps it (`prompt_queue.signed`). A text has at most 256 KB; this route,
 the start and the answer to a question, whose denial can carry a text, take a body of 2 MiB, the listener's other
-routes 64 KiB, but for the preview of a mixed turn ("Mixed sessions"). The answer comes at once, `{"id", "state"}`, `started` or
+routes 64 KiB, but for a picture and the preview of a mixed turn ("Mixed sessions"). The answer comes at once, `{"id", "state"}`, `started` or
 `queued`; the turn's result is in the log. The id goes into the log with the prompt as `_meta["monad.sh/promptId"]`
 and the device as `_meta["monad.sh/device"]`; the vendor gets neither. Table `app_prompts` notes every id with the
-SHA-256 of its text and what became of it, in the transaction of the prompt's append or of the queue's insert, so a
-repeat never runs twice, also after a restart: it answers `started`, `queued` or `withdrawn`, and another text under
+SHA-256 of its text and pictures and what became of it, in the transaction of the prompt's append or of the queue's insert, so a
+repeat never runs twice, also after a restart: it answers `started`, `queued` or `withdrawn`, and another text or other pictures under
 the same id is `prompt_id_reused`. A repeat of an id the session has is answered also where the phone may no longer
 write; a new one needs `writable`. A message to Claude that begins with a command which acts without a question, as
 `/plugin` and `/config` do, is `command_refused` (400), and nothing of it is kept (decision record 0007, "Messages that act

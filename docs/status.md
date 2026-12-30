@@ -59,8 +59,19 @@ R3. Decision record 0014 has the design of the door and the keys.
 | A door for the home network | `feat/home-door` | built on the computer's side (`ways-v1`), its own pull request: see below. The app does not use it yet, and no iPhone has tried it |
 | Nothing asks, with Codex too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below |
 | Nothing asks, with opencode too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below. The app has the choice since #117 |
+| Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app does not use it yet |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
-| 7 to 10 | | not started |
+| 7, 8 and 10 | | not started |
+
+## Pictures in a message
+
+Built 2026-12-30 on `feat/photos`. A phone sends a picture alone, and a message names it by its hash, the first one of a session too. Decision record 0024 has
+the rules, what gets worse and what was measured.
+
+- **Claude Code and opencode get them**, up to five in a message, before its words. `seesPictures` tells the phone which backend, model and session sees one.
+- **The log has a name and no bytes.** The pictures are in a folder of monad's for a while: the oldest go when 2 GB are full, and a sentence stands for one that is gone.
+- `photos-examples.json` is for the app's tests. An older app shows such a message as a link, and sends none.
+- Not tried: a real model, an iPhone, and a slow line. Text files and PDFs are no part of it.
 
 ## Workflows of Claude Code, and ultracode
 

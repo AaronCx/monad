@@ -648,6 +648,8 @@ whose model Claude Code no longer offers waits until you choose another one. Whe
 send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too.
 
+A message can have up to five pictures, once the app sends them: Claude Code and opencode get them, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md).
+
 Select a computer before searching if the words should go only there. **All** searches every
 online paired computer. Changing the filter clears the search. When a computer removed the phone, you
 can still read the ordinary messages that the phone saved. To go on, pair it again. When the phone is
