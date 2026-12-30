@@ -87,10 +87,11 @@ No code refuses one for that reason: a message can wait while the session goes t
 - **An older monadd on the same database** sends a message that waited without its pictures, because it does not know the column. One that has only pictures goes out as an empty text. A
   session's log that has pictures it shows as links.
 - A picture lasts only as long as there is room. An old chat can lose what it was about.
-- **A picture that the model's server refuses ends a chat with opencode.** monad sees the beginning and the end of a picture, and nothing of what is broken between them or of what a server does not want. opencode sends
+- **A picture that the model's server refuses ends a chat with opencode or Codex.** monad sees the beginning and the end of a picture, and nothing of what is broken between them or of what a server does not want. Both send
   the whole chat again with every message, so every later answer fails too, and monad cannot take a picture out of it. Nothing says for certain that it was the picture. So where an answer fails in a chat that has one,
   the log says that too: "If it was a picture, start a new chat: this one sends it again with every message." It says so only until the model has answered since the last picture came, because then it takes them. Claude Code takes such a picture out by itself and answers (seen with the pinned version).
 - opencode looks at each picture before it takes a message. One that it cannot read goes to no model, and the chat goes on: "opencode could not read a picture of this message. Send it without that one."
+  Codex hands on one that is cut off or damaged in the middle, and puts words in the place of one of which it can read nothing.
 
 ## Considered
 
@@ -106,6 +107,6 @@ No code refuses one for that reason: a message can wait while the session goes t
   went while its message waited, titles and search, a database from before.
 - `apps/daemon/test/app-writing.test.ts`: the routes, starts and messages through the door. `app-home.test.ts`: five pictures of the largest size one after the other and all at once, on both ways to the computer.
 - `packages/backends/test/vendor-pictures.test.ts` and `opencode/opencode-sessions.test.ts`: five of the largest with the real Claude Code and the pinned opencode against made-up models, and `/compact` with a picture. The second also has a picture that opencode cannot read, and one that the model's server refuses.
-- `packages/backends/test/codex/`: what the gate lets through and what not (`gate.test.ts`), five of the largest with the pinned Codex, an address of the web that nobody fetches, and a picture that is still in the conversation after a restart.
+- `packages/backends/test/codex/`: what the gate lets through and what not (`gate.test.ts`), five of the largest with the pinned Codex, an address of the web that nobody fetches, a picture that is still in the conversation after a restart, and one that the model's server refuses.
 - `packages/protocol/src/photos-examples.json` has the requests and their answers for the app's tests. `apps/daemon/test/app-photos-examples.test.ts` plays them against a real monadd.
 - Not tried: a real model, an iPhone, and a line as slow as one on the go.

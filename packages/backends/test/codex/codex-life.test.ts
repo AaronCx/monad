@@ -573,6 +573,35 @@ test("an answer that the model's server refuses: the log has what Codex says and
   expect(monad.told(id).at(-1)).toBe("turn_ended: end_turn");
 }, LIMIT);
 
+test("an answer that fails in a chat with a picture: every later message has it again, so the log says what to do until the model has answered", async () => {
+  const { bench, monad } = setUp();
+  const id = await monad.open();
+  const picture = jpeg();
+  const { sha256 } = monad.manager.attachments.keep(picture);
+  bench.model.refuse = { status: 400, body: { error: { message: "Could not process image", type: "invalid_request_error" } } };
+  monad.manager.submit(id, { promptId: "picture", text: "look", attachments: [{ sha256, name: "Photo 1.jpg" }], deviceId: "phone", signed: true });
+  await monad.idle(id);
+  monad.send(id, "and now?");
+  await monad.idle(id);
+  const orThat = "error: Codex could not finish this answer. What it says about it is above. If it was a picture, start a new chat: this one sends it again with every message.";
+  expect(monad.told(id).filter((each) => each.startsWith("error: "))).toEqual([orThat, orThat]);
+  expect(JSON.stringify(bench.model.requests.at(-1)?.input)).toContain(picture.toString("base64"));
+  // A limit of the account is not for that.
+  bench.model.refuse = { status: 429, body: { error: { type: "usage_limit_reached", message: "over", plan_type: "pro", resets_at: 4_102_444_800 } } };
+  monad.send(id, "again");
+  await monad.idle(id);
+  expect(monad.told(id).at(-1)).toMatch(/^error: You.ve hit your usage limit\. (?!.*picture)/);
+  // The model takes it after all. So the next answer fails for something else.
+  bench.model.refuse = undefined;
+  monad.send(id, "once more");
+  await monad.idle(id);
+  expect(monad.told(id).at(-1)).toBe("turn_ended: end_turn");
+  bench.model.refuse = { status: 400, body: { error: { message: "a day off", type: "invalid_request_error" } } };
+  monad.send(id, "and this?");
+  await monad.idle(id);
+  expect(monad.told(id).at(-1)).toBe("error: Codex could not finish this answer. What it says about it is above.");
+}, LIMIT);
+
 test("a session leaves nothing in its folder, and gives Codex no tool of monad's", async () => {
   const { bench, monad } = setUp();
   const id = await monad.open();

@@ -4,10 +4,10 @@ import type { ErrorPayload, EventRecord, OptionsChangedPayload, TurnEndedPayload
 const payloadOf = (event?: EventRecord) => (event?.payload ?? {}) as Partial<ErrorPayload & TurnEndedPayload & OptionsChangedPayload>;
 
 /**
- * What stands behind the sentence that an answer failed, where it can have been for a picture (decision record 0024). opencode sends
- * the whole chat again with every message, so a picture that the model's server refuses is the end of it, and it does not say so. Where the
- * model has answered since the last one came, it takes them all, and the reason is another. `unread` is what the log says of a message that
- * the agent did not take for its picture: it has none of that.
+ * What stands behind the sentence that an answer failed, where it can have been for a picture (decision record 0024). opencode and Codex
+ * send the whole chat again with every message, so a picture that the model's server refuses is the end of it, and neither says so. Where
+ * the model has answered since the last one came, it takes them all, and the reason is another. `unread` is what the log says of a message
+ * that the agent did not take for its picture: it has none of that.
  */
 export function orAPicture(hooks: BackendHooks, unread = ""): string {
   const events = hooks.replayTurns?.() ?? [];
