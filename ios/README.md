@@ -1,7 +1,8 @@
 # monad for iPhone
 
 This development build targets iPhone on iOS 27.1 or later. It connects to a paired computer's
-`monadd` app API over Tailscale. See [the pairing design](../docs/decisions/0014-app-door.md).
+`monadd` app API over Tailscale, or straight to it [in the same network](#at-home-and-on-the-go).
+See [the pairing design](../docs/decisions/0014-app-door.md).
 
 Phone and computer prove themselves to each other in every request and answer, and there is no token.
 [Record 0014](../docs/decisions/0014-app-door.md#proof-on-both-sides) says how. One real iPhone has been
@@ -27,6 +28,10 @@ still need separate verification. For a local preview without a computer or acco
    terminal and from nowhere else. You have three tries.
 4. Confirm with Face ID or Touch ID and choose **Show the sessions**. Add another computer from
    **Settings**.
+
+**Pairing needs Tailscale** on the phone, signed in, also on a phone that never had it and that is to be used only
+at home: the code leads to the computer's address there. The computer says where else it can be found once the
+phone is paired.
 
 A code works for five minutes. A pairing that began goes on when its screen is closed, and after
 the app was ended. A computer that is paired already stays as it is until the new pairing is done.
@@ -60,7 +65,8 @@ the pairing is done, also drafts and messages that were not sent. Nothing of it 
 **Once it is paired,** the phone says of a computer that
 
 - it cannot be reached: it is off or asleep, Tailscale is off here or there, or its address was taken back with
-  `monad device unexpose`;
+  `monad device unexpose`. Of one that can be reached without Tailscale at home, the phone says what stood against
+  [that way](#at-home-and-on-the-go);
 - `monadd` does not answer there: the computer is on, and `monadd` is not running or listens for no phone now. After
   a restart it starts by itself only on a Mac where `monad daemon install` was run, once somebody has signed in there.
   Otherwise run `monad daemon start`: that changes nothing about the pairing. If it does not help, this phone may have been taken off the list there: pair it again;
@@ -84,6 +90,45 @@ are gone. To end a pairing, remove the computer in **Settings** before you delet
 `monad device revoke` on the computer. On a new iPhone neither the computers nor that question are there: pair again,
 and switch the question on again.
 
+## At home and on the go
+
+In the same network as a computer the app can reach it without Tailscale. For that, run
+`monad device expose --home` on the computer: it opens a door there for the phones that are paired. No phone is
+paired anew. The phone has to hear of it once through Tailscale. Open **Settings** and leave it open until the line
+under the computer says "In the same network, without Tailscale". From then on Tailscale can be off at home, and
+on the go everything goes through it as before. A computer with an older `monadd` has no such door. Then nothing is
+looked for, and **Settings** has no such line.
+
+iOS asks once whether monad may use the local network, the first time that the phone is in one network with such a
+computer. After a no everything goes through Tailscale. **Settings** says so at the computer, with a button to
+where it can be allowed.
+
+**Settings** also says when the computer named an address in the network of the phone and did not answer there. At
+home its firewall may keep the phone out.
+
+**How the way is chosen.** The phone knocks at the addresses of the computer that are in its own network, and looks
+whether whoever answers has the key of the pairing. Only then do requests go there, and nothing of one is sent
+before that. Without a yes they go through Tailscale after a quarter of a second, or after one second where the phone was
+at home right before. It looks again when the network changes, when the app comes to the front, when
+you tap **Try again**, when the computer names other addresses, and before the request that follows a broken
+connection. Nothing looks by the clock, except **Settings** while it is open.
+
+The other addresses of the computer are asked only when nobody could be reached through Tailscale. Its name in
+`.local` is asked for only in a network where the phone has found it before, because everybody in a network hears
+such a question. A network with the same addresses as the one at home counts as that one.
+
+**When the phone leaves the house** the open conversation goes on from the last event, and nothing is said of it. A
+message whose answer was still to come can stand there with "Not sure whether it arrived", as after any connection
+that broke. **Again** does not start it twice.
+
+**A lost phone** has to be taken off with `monad device revoke` on each computer. Taken out of the tailnet it
+still reaches those that opened their door at home, while it is unlocked and in that network.
+
+No real iPhone has used this way yet. Decision record 0023 has the design of the door.
+
+In the Debug simulator, launch with `-demo YES -home YES`: **Studio** is in the network of the phone, and **Leave
+home** takes the phone out of it.
+
 ## Ordinary coding sessions
 
 Open **Sessions** to follow or search work across computers. Tap **New session** and enter a
@@ -95,9 +140,9 @@ advertises its ordinary models separately from mixed destinations.
 Select a computer before typing in **Search** to keep the query on that computer. **All**
 sends it to each online paired computer. Changing the filter clears the query and results.
 If a computer removes the phone, its search results disappear. You can still read the ordinary
-messages saved on the phone. To go on, pair it again. A computer also refuses a phone that is signed
-in to Tailscale with another account than at the pairing. Sign in with that account again, and the app
-goes on by itself. It does not resend a failed message.
+messages saved on the phone. To go on, pair it again. A computer also refuses a phone that comes through
+Tailscale with another account than at the pairing. Sign in with that account again, and the app
+goes on by itself. In the same network nobody asks for that account. The app does not resend a failed message.
 
 Archiving takes a session off the list. Where the session asks a person it does nothing else: its agent goes on, an
 open question still waits for an answer, and what you typed and did not send stays on the phone. The search finds
@@ -496,7 +541,7 @@ same computer has a different device identity, so pairing anew costs access to t
 
 - `MonadKit/`: the engine, a Swift package without screens and without dependencies.
   - `Wire`: the event stream parser, and a stream that opens itself again from where it was.
-  - `API`: the client with its bodies, and the network layer.
+  - `API`: the client with its bodies, the network layer, and [the ways to a computer](#at-home-and-on-the-go).
   - `Security`: the signed requests, the keys in the Secure Enclave, the Keychain.
   - `Proof`: the bytes of [the proof on both sides](../docs/decisions/0014-app-door.md): what each
     side signs and seals, the link and its digits.
@@ -547,7 +592,8 @@ the phone signs, seals and checks the same bytes as monadd, one of `packages/pro
 whole answers about what a computer can run sessions on, one of `packages/protocol/src/folder-examples.json`, the
 same for the folders in which one can start, one each of `packages/protocol/src/modes-examples.json` and
 `packages/protocol/src/auto-examples.json`, the same for sessions in which nothing asks and for those in which Claude
-decides, one of `packages/protocol/src/codex-examples.json`, starts, refusals,
+decides, one of `packages/protocol/src/ways-examples.json`, how a computer says where it is at home, and the
+certificate that it has there, one of `packages/protocol/src/codex-examples.json`, starts, refusals,
 questions and the log of a command with Codex, one of `packages/protocol/src/opencode-examples.json`, the same with
 opencode, two conversations as claude-agent-acp 0.117.1 sent them, and the permission cards that monadd makes for
 each tool, with neutral names and paths.
@@ -573,14 +619,18 @@ each tool, with neutral names and paths.
 - An answer or an event counts only when it shows, by the keys that were in the code, that the computer made it for
   this very request. Of anything else nothing is believed or shown, not its error text either.
 - What is in the Keychain stays on this device and can be read only while it is unlocked. Of a computer: its name,
-  address and id, the phone's id there, the computer's two public keys, the id of its door, and what the Secure Enclave
-  needs to find the phone's two keys again. Of a pairing that is under way: the link with its secret, when it was read,
-  the random number of each side, how often the four digits were entered, the door, and the same for the two keys. That
-  goes when the pairing is done or the code ended. Of codes that ended, the last 100: a hash of the link and when it
-  was read. And that the app asks who you are when it opens, if it does.
-- Requests use HTTPS on a port Tailscale Funnel cannot use, to a host in `ts.net`, and follow no redirects. No
-  answer is cached, and no cookie or password is kept. Only a Debug build takes another host, or connects to a
-  `monadd` in test mode on the same device.
+  address and id, the phone's id there, the computer's two public keys, the id of its door, its addresses at home and
+  the networks in which it answered there, and what the Secure Enclave needs to find the phone's two keys again. Of a
+  pairing that is under way: the link with its secret, when it was read, the random number of each side, how often the
+  four digits were entered, the door, and the same for the two keys. That goes when the pairing is done or the code
+  ended. Of codes that ended, the last 100: a hash of the link and when it was read. And that the app asks who you are
+  when it opens, if it does.
+- Requests use HTTPS on a port Tailscale Funnel cannot use, to a host in `ts.net`, and follow no redirects. They also
+  go to the addresses [at home](#at-home-and-on-the-go) that the computer named in a signed answer: only private ones
+  and a name in `.local`, over TLS 1.3, and only to whoever shows the key that the computer has had since the pairing.
+  No name, date or issuer of the certificate counts there. What is signed is the same on both ways. No answer is
+  cached, and no cookie or password is kept. Only a Debug build takes another host, or connects to a `monadd` in test
+  mode on the same device.
 - Mixed-session starts, previews, confirmations and stops need the approval key. A confirmation
   covers the digest of the preview the phone received. An unfamiliar preview field blocks sending.
 - Start requests, messages where they are signed, an agreement to a provider and permission answers need it
