@@ -402,6 +402,12 @@ export interface SessionBackend {
    * message is then not sent, and the backend hears again what to run on and is asked for the turn once more.
    */
   prompt(params: PromptRequest, beforeSend: (outdated?: boolean) => void): Promise<PromptResponse>;
+  /**
+   * What the vendor still works on for the answers that it has given: settles once it has nothing more to do or to say, and rejects when
+   * it goes away before. Undefined where there is nothing. Asked as an answer is there, whose turn lasts as long (SessionManager.outlast).
+   * Optional: absent for a backend that has done all when it answers.
+   */
+  unfinished?(): Promise<void> | undefined;
   cancel(): Promise<void>;
   close(): Promise<void>;
   /**
@@ -663,6 +669,8 @@ interface LiveSession {
   switching?: { to: SessionMode; from?: SessionMode; chose: boolean; undo?: () => void; stopped?: SessionBackend };
   /** The phone's message whose answer runs, and nothing at any other time: by it monad may say yes there (answersItself). */
   message?: SubmittedPrompt;
+  /** While the answer is there and its turn lasts on (outlast): ends the turn where a message that waits may go out now. */
+  letGo?: () => void;
   /**
    * When it asks again, where nothing asks and no message goes out until then; and the timer for that. While an answer runs
    * it is the time from before, which counts again when the message of that did not go out.
@@ -2055,6 +2063,7 @@ export class SessionManager {
         this.goOn(session);
       }
       this.waitsAnew(session);
+      session.letGo?.(); // What waited until the session asks may go out now.
     }
     return true;
   }
@@ -2278,6 +2287,10 @@ export class SessionManager {
           response = { stopReason: "cancelled" };
         }
       }
+      const unfinished = given.unfinished?.();
+      if (unfinished) {
+        response = await this.outlast(session, response, unfinished);
+      }
       if (isOver(session)) {
         return response; // The close said how this turn ended.
       }
@@ -2317,6 +2330,30 @@ export class SessionManager {
       clearInterval(looks);
       this.finishTurn(id, session, ended);
     }
+  }
+
+  /**
+   * An answer lasts as long as what the vendor still works on for it, a workflow of Claude Code's (decision record 0007): until then the
+   * session runs, a Stop ends it, and who says yes is as for the message. It ends before that as soon as something waits that may go
+   * out now, since a workflow can take hours: the next answer lasts in its place, because the vendor is not done yet. Not after a
+   * Stop, which ends the workflow too.
+   */
+  private async outlast(session: LiveSession, response: PromptResponse, unfinished: Promise<void>): Promise<PromptResponse> {
+    const goesOn = Promise.withResolvers<void>();
+    session.letGo = () => {
+      // As finishTurn has it: after another end only what goes with a no is sent.
+      const isGood = response.stopReason === "end_turn" || this.wordsThatWait(session) !== undefined;
+      if (isGood && !session.cancelled && this.nextMayGo(session)) {
+        goesOn.resolve();
+      }
+    };
+    try {
+      session.letGo();
+      await Promise.race([unfinished, goesOn.promise]);
+    } finally {
+      session.letGo = undefined;
+    }
+    return session.cancelled || this.shuttingDown ? { ...response, stopReason: "cancelled" } : response;
   }
 
   /**
@@ -2618,8 +2655,13 @@ export class SessionManager {
 
   /** Whether finishTurn will go on with them (BackendHooks.wordsFollow), as things stand. */
   private wordsFollow(session: LiveSession): boolean {
-    if (this.wordsThatWait(session) === undefined || this.store.writing.held(session.id)) {
-      return false; // A cancel holds them too.
+    return this.wordsThatWait(session) !== undefined && this.nextMayGo(session);
+  }
+
+  /** Whether a message waits that may go out now. */
+  private nextMayGo(session: LiveSession): boolean {
+    if (this.store.writing.held(session.id)) {
+      return false; // As after a cancel.
     }
     // startNext takes back what is over, and goes on behind it.
     const next = this.store.writing.queue(session.id).find((message) => this.keepsBack(session, message)?.why !== "over");
@@ -3418,6 +3460,9 @@ export class SessionManager {
   }
 
   private changed(change: SessionChange): void {
+    if (change.kind === "queue") {
+      this.live.get(change.sessionId)?.letGo?.();
+    }
     for (const observer of this.observers) {
       try {
         observer(change);

@@ -997,3 +997,45 @@ Limits:
 - An MCP server can offer skills, and Claude Code's own terminal gives them to the model. MEASURED: a session of monad's
   does not ask a server for them, and a test fails when it does. That is the vendor's choice. No setting of monad's
   holds it.
+
+## An answer lasts as long as its workflow (2026-12-30)
+
+Claude Code's tool `Workflow` starts a script that has agents work, many of them at once. The tool says that the workflow was `launched in
+background`, Claude ends its answer, and the agents begin then. Once the workflow is over Claude Code wakes by itself and says what came of
+it. So far that all fell between two answers: MEASURED with the pinned pair (claude-agent-acp 0.119.2, Claude Code 2.1.355), the session
+said that it rests while its agents asked and changed files, a Stop reached nothing, the idle end could take the program away from under
+them, and where nothing asks (record 0018) each of their calls was a question all the same.
+
+DECISION: the turn lasts until the workflow is over and Claude has said what came of it. The session runs until then, a Stop ends the
+workflow with the turn, what the agents want to do is answered as in any turn, and the report belongs to the answer.
+
+- **How monad knows.** It asks the adapter to pass two messages of Claude Code on (`emitRawSDKMessages` beside the options, `TOLD_ON` in
+  claude.ts): the list of what works in the background, and whether Claude Code is idle. Idle is what it says once no workflow runs and
+  the last report is out. MEASURED: it says so also while a command runs in the background, so a session with a server in the background
+  rests as before. The turn waits for the next idle since a workflow was seen, not for the list to be empty: a workflow that fails at
+  once is over before the answer is, and its report comes later.
+- **It ends early for a message.** A workflow can take hours, and nobody who writes meanwhile should wait for that. As soon as a message
+  waits that may go out now, or the words that go with a no to an agent, the turn ends and that message is sent. MEASURED: Claude
+  answers it while the workflow goes on, and a question of an agent stays open over it. The next turn lasts in place of the first, since the
+  workflow still runs. After a Stop nothing goes out before the workflow is over.
+- **A Stop** reaches the workflow through the adapter, which stops each one (READ, and MEASURED: nothing of it goes on). The turn ends as
+  Claude Code is idle. One that does not get there within 30 seconds loses its program, as the adapter gives up an answer after as long.
+- **When a program ends.** The turn fails with `The agent's program ended while a workflow ran. What its agents changed stays. Ask Claude
+  to take the workflow up again.`, and what waits is a person's to send. MEASURED: Claude Code can also end while its adapter goes on. Then the
+  adapter drops the session without a word, and says so only of an answer that runs. So monad asks it once a second whether it still has the
+  session (`session/status`) as long as a workflow runs, and ends it where it has not.
+- **When monadd ends,** the turn is cancelled as any other, and the next one takes nothing of the workflow up by itself.
+- **The tokens** of the agents are in no answer, so those of the turn are said to be too few (`partial`, record 0014).
+
+What this does not cover:
+
+- A message at the computer (`monad`, an editor) is refused while the workflow runs, as in the middle of any answer. Only a phone's waits
+  in a queue. A Stop there ends the workflow too.
+- A message that ends the turn and then cannot be sent (its model is gone, say) leaves the workflow running between two answers: what its
+  agents want to do is then a question, and the next message lasts as long as the workflow again.
+- A workflow that Claude starts between two answers, because a command of its had ended: a person is asked (record 0018). The turn of the
+  next message lasts for it.
+- A helper agent in the background (`Agent` with `run_in_background`) holds no answer, as before.
+
+`packages/backends/test/vendor-workflow.test.ts` holds this against the pinned Claude Code, and `packages/engine/test/unfinished.test.ts` what
+ends such a turn, and what does not, with a made-up one.

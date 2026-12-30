@@ -143,7 +143,7 @@ export const QuestionSettledNotificationSchema = z.looseObject({
 export type QuestionSettledNotification = z.infer<typeof QuestionSettledNotificationSchema>;
 
 /**
- * _meta key of a prompt's answer by monad's own loop, beside its `usage`: true when a step of the turn is not in that, because it was
- * stopped or failed before its server said what it used, or because its server did not say it.
+ * _meta key of a prompt's answer, beside its `usage`: true when something of the turn is not in that. In monad's own loop a step that was
+ * stopped or failed before its server said what it used, or whose server did not say it; in Claude Code the agents of a workflow.
  */
 export const USAGE_PARTIAL_META_KEY = "monad.sh/usagePartial";

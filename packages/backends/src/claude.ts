@@ -335,7 +335,8 @@ const STILL_ASKS = [
 
 /**
  * What Claude Code does not have where it decides by itself: each says that something comes later, a turn or a report, and its
- * process ends with the answer. Nobody could keep that promise, whoever allowed it.
+ * process ends with the answer. Nobody could keep that promise, whoever allowed it. An answer lasts as long as its workflow since then,
+ * but what the judge makes of a workflow and of its agents was never looked at, so there is none here.
  */
 const COMES_LATER = ["ScheduleWakeup", "CronCreate", "Monitor", "Workflow"];
 
@@ -655,8 +656,18 @@ export function vendorSessionMeta(
     options.additionalDirectories = ["."];
     env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD = "1";
   }
-  return { claudeCode: { options } };
+  return { claudeCode: { options, emitRawSDKMessages: TOLD_ON } };
 }
+
+/**
+ * What the adapter is to tell monad on, beside `options`, of what Claude Code says to it: the list of what works in the background, and
+ * whether Claude Code is idle. By these monad knows that a workflow runs, and that it is over and Claude has said what came of it
+ * (AcpClientBackend.unfinished).
+ */
+const TOLD_ON = [
+  { type: "system", subtype: "background_tasks_changed" },
+  { type: "system", subtype: "session_state_changed" },
+];
 
 /**
  * The vendor tools that an untrusted session, and every review, is started

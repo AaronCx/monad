@@ -39,11 +39,19 @@ const SETTINGS = {
   disableAllHooks: true,
   env: { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1", CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" },
 };
+/** By what Claude Code says there an answer lasts as long as its workflow. */
+const TOLD_ON = {
+  emitRawSDKMessages: [
+    { type: "system", subtype: "background_tasks_changed" },
+    { type: "system", subtype: "session_state_changed" },
+  ],
+};
 const managedSettings = { strictKnownMarketplaces: [], permissions: { deny: ["Skill(loop)", "Skill(proactive)"], ask: [] } };
 
 /** The options a plain interactive session in the user's own directory gets: the user tier, and the project's instructions. */
 const OWN_FOLDER_META = {
   claudeCode: {
+    ...TOLD_ON,
     options: {
       settings: { ...SETTINGS, env: { ...SETTINGS.env, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" } },
       managedSettings,
@@ -60,6 +68,7 @@ const OWN_FOLDER_META = {
  */
 const UNTRUSTED_META = {
   claudeCode: {
+    ...TOLD_ON,
     options: {
       settings: { ...SETTINGS, includeGitInstructions: false },
       managedSettings,

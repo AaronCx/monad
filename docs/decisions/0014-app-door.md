@@ -1332,6 +1332,8 @@ monadd was killed, before the harness had answered the stop; and one of a monadd
 - a step of monad's own loop whose server gave no count, or 0, for example because the time was over (`monad.sh/usagePartial` in the answer);
 - a turn in which Codex or opencode shortened the conversation by itself. Their answers leave out what that used, and only an update in
   the turn says that it happened (`shortensUnsaid`);
+- an answer of Claude Code during which a workflow ran: the answer has nothing of its agents (record 0007). What Claude says once the
+  workflow is over is counted as one more turn that is not known, as below;
 - the first count of Claude Code after it took up a conversation from before: the adapter leaves out helpers and what Claude does on the side.
 
 **Each harness counts in its own way,** and `packages/engine/src/usage.ts` is the only place that knows how. Measured with the pinned

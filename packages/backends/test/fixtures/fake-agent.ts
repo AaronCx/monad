@@ -96,6 +96,9 @@
  * agent_message_chunk updates after the echo, "w0 ", "w1 " and so on: a long
  * reply, for readers of the log that are cut while it is written.
  *
+ * A prompt containing "fake-agent:workflow" is answered while a workflow runs, as claude-agent-acp tells on what Claude Code says of it.
+ * It never ends, also not by a session/cancel: a Claude Code that hangs.
+ *
  * A prompt containing "fake-agent:until-cancel" waits for a session/cancel
  * and then ends the turn "cancelled"; "fake-agent:sleep=<ms>" waits that long
  * before it answers.
@@ -1036,6 +1039,10 @@ const app = agent({ name: "fake-agent" })
     const sleep = /fake-agent:sleep=(\d+)/.exec(promptText(ctx.params))?.[1];
     if (sleep !== undefined) {
       await Bun.sleep(Number(sleep));
+    }
+    if (promptText(ctx.params).includes("fake-agent:workflow")) {
+      const message = { type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "w1", task_type: "local_workflow" }] };
+      await ctx.client.notify("_claude/sdkMessage", { sessionId: ctx.params.sessionId, message });
     }
     if (promptText(ctx.params).includes("fake-agent:until-cancel")) {
       await notifyUpdate(ctx.client, ctx.params.sessionId, {

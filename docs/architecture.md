@@ -552,7 +552,8 @@ has the rules, "Proof on both sides".
 
 The engine under the writing (decision record 0014, "Writing"): `SessionManager.submit` starts a turn or queues a
 message, at most 20, and a message id never runs twice; a turn that ends well starts the next message in the same
-step, and a cancel, a failed turn or a restart holds the queue until a person sends or takes something back (where
+step (one whose answer started a workflow of Claude Code's lasts until that is over, or until a message waits that may go
+out: `SessionManager.outlast`, decision record 0007), and a cancel, a failed turn or a restart holds the queue until a person sends or takes something back (where
 messages are signed, a signed act). A waiting message is judged again as it starts: never unsigned where messages are
 signed (fix mode, and a picked folder that is no repository), never into a session in which nothing asks or Claude decides unless its
 signature covered that (decision record 0018), never where the phone may no longer write (the daemon's

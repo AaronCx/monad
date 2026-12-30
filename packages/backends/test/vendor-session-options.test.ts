@@ -94,9 +94,18 @@ const EVERY = {
   allowDangerouslySkipPermissions: false,
 };
 
+/** What the adapter is to tell monad on of what Claude Code says: by it an answer lasts as long as its workflow (vendor-workflow.test.ts). */
+const TOLD_ON = {
+  emitRawSDKMessages: [
+    { type: "system", subtype: "background_tasks_changed" },
+    { type: "system", subtype: "session_state_changed" },
+  ],
+};
+
 /** The options of an interactive session that the computer started in the user's own folder: with the user's own servers. */
 const OWN_FOLDER_META = {
   claudeCode: {
+    ...TOLD_ON,
     options: {
       settings: { ...SETTINGS, ...ASKING, env: { ...ASKING_ENV, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" } },
       ...EVERY,
@@ -106,11 +115,12 @@ const OWN_FOLDER_META = {
 };
 
 /** The same without those servers: a fix session, or one that a phone started. */
-const INSTRUCTED_META = { claudeCode: { options: { ...OWN_FOLDER_META.claudeCode.options, strictMcpConfig: true } } };
+const INSTRUCTED_META = { claudeCode: { ...TOLD_ON, options: { ...OWN_FOLDER_META.claudeCode.options, strictMcpConfig: true } } };
 
 /** The options where the project's instructions do not count: with a PR, or in a folder that is not the user's own. */
 const USER_TIER_ONLY_META = {
   claudeCode: {
+    ...TOLD_ON,
     options: {
       settings: { ...SETTINGS, ...ASKING, env: ASKING_ENV },
       ...EVERY,
@@ -128,6 +138,7 @@ const REVIEW_ASKS = ["Bash", ...ASKS, ...REVIEW_TOOLS];
 /** The options of a trusted review, whose policy answers whatever asks: none of the user's allow rules counts there. */
 const REVIEW_META = {
   claudeCode: {
+    ...TOLD_ON,
     options: {
       settings: { ...SETTINGS, autoMemoryEnabled: false, agent: "", env: ENV },
       ...EVERY,
@@ -149,6 +160,7 @@ function untrusted(meta: typeof USER_TIER_ONLY_META | typeof INSTRUCTED_META | t
   const { options } = meta.claudeCode;
   return {
     claudeCode: {
+      ...TOLD_ON,
       options: {
         ...options,
         settings: { ...options.settings, includeGitInstructions: false },
@@ -163,7 +175,7 @@ const COPY_META = untrusted(INSTRUCTED_META);
 const UNTRUSTED_REVIEW_META = (() => {
   const { options } = untrusted(REVIEW_META).claudeCode;
   const settings = { ...options.settings, outputStyle: "monad: none of the user's", language: "", env: { ...ENV, CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" } };
-  return { claudeCode: { options: { ...options, settings } } };
+  return { claudeCode: { ...TOLD_ON, options: { ...options, settings } } };
 })();
 
 interface RecordedOpen {
@@ -393,7 +405,7 @@ describe.skipIf(process.platform === "win32")("instructions that a link leads ou
 
   test("are left out, and the log says which, but the user's own servers stay", async () => {
     const { additionalDirectories: _left, ...options } = OWN_FOLDER_META.claudeCode.options;
-    const meta = { claudeCode: { options: { ...options, settings: { ...options.settings, env: ASKING_ENV } } } };
+    const meta = { claudeCode: { ...TOLD_ON, options: { ...options, settings: { ...options.settings, env: ASKING_ENV } } } };
     const links = [
       ["CLAUDE.md", "../elsewhere/CLAUDE.md"],
       ["CLAUDE.md", "<cwd>/../elsewhere/CLAUDE.md"],

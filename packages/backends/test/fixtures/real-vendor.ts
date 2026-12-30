@@ -100,7 +100,7 @@ export interface ToolCall {
   input: Record<string, unknown>;
   /** What the judge says of this one, in place of FakeModelApi.judge. */
   judge?: Judge;
-  /** Kept for a conversation whose first message has this text: a helper agent's own. */
+  /** Kept for a conversation whose first message has this text: a helper agent's own. It does not wait for those before it. */
   in?: string;
 }
 
@@ -140,7 +140,8 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
   const offered = new Set<string>();
   const sent: string[] = [];
   const answered = new Set<string>();
-  let next = 0;
+  /** The places in `calls` of those that were made. */
+  const made = new Set<number>();
   const judged = { judge: "agrees" as Judge, used: { input_tokens: 1, output_tokens: 1 } as Record<string, number> };
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -175,7 +176,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
         }
       }
       const message = {
-        id: `msg_${next}`,
+        id: `msg_${made.size}`,
         type: "message",
         role: "assistant",
         model: body.model ?? "fake",
@@ -192,8 +193,14 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
       if (mainLoop) {
         asked.push({ model: body.model, effort: body.output_config?.effort });
       }
-      const due = mainLoop || (body.tools ?? []).some((tool) => calls[next]?.in !== undefined && tool.name === calls[next]?.name) ? calls[next] : undefined;
-      const call = JSON.stringify(body.messages?.[0] ?? "").includes(due?.in ?? "") ? due : undefined;
+      const next = calls.findIndex((_, place) => !made.has(place));
+      const words = JSON.stringify(body.messages?.[0] ?? "");
+      const has = (tool: string) => (body.tools ?? []).some(({ name }) => name === tool);
+      // One of a tool that only another conversation has is that one's.
+      const isFor = (call: ToolCall, place: number) => (call.in === undefined ? place === next && (has(call.name) || !offered.has(call.name)) : words.includes(call.in));
+      const at = calls.findIndex((call, place) => !made.has(place) && isFor(call, place));
+      const due = calls[at];
+      const call = mainLoop || (due?.in !== undefined && has(due.name)) ? due : undefined;
       if (!body.stream) {
         return Response.json({ ...message, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" });
       }
@@ -207,14 +214,15 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
           { type: "message_stop" },
         ]);
       }
-      next += 1;
-      const verdict = body.safeguards === undefined ? {} : verdictOf(call.judge ?? judged.judge, `toolu_${next}`);
+      made.add(at);
+      const id = `toolu_${made.size}`;
+      const verdict = body.safeguards === undefined ? {} : verdictOf(call.judge ?? judged.judge, id);
       return sse([
         { type: "message_start", message },
         {
           type: "content_block_start",
           index: 0,
-          content_block: { type: "tool_use", id: `toolu_${next}`, name: call.name, input: {} },
+          content_block: { type: "tool_use", id, name: call.name, input: {} },
         },
         {
           type: "content_block_delta",

@@ -8,6 +8,7 @@ import { codexMonad } from "./fixtures/codex-monad.ts";
 import { shell } from "./fixtures/fake-chat.ts";
 import { command } from "./fixtures/fake-responses.ts";
 import { NOT_HERE, opencodeBench, OpencodeChat, PLAIN } from "./fixtures/opencode.ts";
+import { helpers, workflow } from "./fixtures/chat.ts";
 import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./fixtures/real-vendor.ts";
 import { closeVendor, makePlace } from "./fixtures/vendor-turn.ts";
 
@@ -88,6 +89,23 @@ describe.skipIf(VENDOR === undefined)("Claude Code", () => {
     // The next message is counted as ever, and nothing of that work once more.
     await say(manager, id, "and now?");
     expect(used()).toEqual([{ model, input: 3330, cached: 3000, output: 15, turns: 3, unknownTurns: 1 }]);
+  });
+
+  test("says it of a workflow too little: the answer that lasts as long has no word of its agents, nor of what Claude says at its end", async () => {
+    const { place, api, begin } = setUp([workflow("await agent('HELPER')"), helpers("true")]);
+    const { store, manager } = begin();
+    const { id } = await manager.create({ cwd: place.cwd, trust: "trusted" });
+    await say(manager, id, "go");
+    await say(manager, id, "and now?");
+    // Two requests of the answer, two of the agent, one after its report; and that of the next answer.
+    const [now, model] = [new Date(), api.asked[0]?.model];
+    expect(api.asked.length).toBe(6);
+    const used = usageOf(store.turnEnds(new Date(now.getTime() - 60_000), new Date(now.getTime() + 60_000)), (known) => store.promptsRunOn(known));
+    expect(used.map(({ tokens }) => tokens)).toEqual([{ input: 3330, cached: 3000, output: 15, turns: 3, unknownTurns: 1, partialTurns: 1 }]);
+    expect(turnsOf(store, id).map(({ tokens, partial }) => ({ tokens, partial }))).toEqual([
+      { tokens: [{ model, input: 2220, cached: 2000, cacheWrite: 20, output: 10 }], partial: true },
+      { tokens: [{ model, input: 1110, cached: 1000, cacheWrite: 10, output: 5 }], partial: undefined },
+    ]);
   });
 
   test("says it by model, helpers included, and that it may lack some the first time after a restart", async () => {

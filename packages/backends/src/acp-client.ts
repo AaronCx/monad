@@ -27,7 +27,16 @@ import {
   SessionOptionError,
   type SetSessionModeOptions,
 } from "@aaroncx/engine";
-import { COMMANDS_META_KEY, NO_ENDS_ANSWER_META_KEY, PARTS_META_KEY, type SessionId, type SessionMode, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
+import {
+  COMMANDS_META_KEY,
+  NO_ENDS_ANSWER_META_KEY,
+  PARTS_META_KEY,
+  type SessionId,
+  type SessionMode,
+  UNREAD_META_KEY,
+  USAGE_PARTIAL_META_KEY,
+  WORKTREE_META_KEY,
+} from "@aaroncx/protocol";
 import type { AcpHarness, VendorDecides } from "./harness.ts";
 import { signalTree } from "./process-tree.ts";
 
@@ -132,6 +141,16 @@ const WORKTREE_TOOLS: unknown[] = ["EnterWorktree", "Workflow"];
  * about most of them the next time all the same (VENDOR_ASKS in claude.ts).
  */
 const MAY_LAST: unknown[] = ["Read", "Glob", "Grep", "ExitPlanMode"];
+
+/** In what claude-agent-acp tells on the messages of Claude Code that monad wants to have (TOLD_ON in claude.ts). */
+const TOLD_ON_METHOD = "_claude/sdkMessage";
+/** How often it is looked at whether Claude Code is still there while a workflow of its runs. */
+const LOOK_AT_CLAUDE_MS = 1_000;
+/** Whether the adapter has a session. The SDK has no name for it yet among those that are stable. */
+const SESSION_STATUS_METHOD = "session/status";
+/** How long a workflow has to end after a Stop (AcpClientBackendOptions.stopWorkflowMs). An answer the adapter itself gives up after as long. */
+const STOP_WORKFLOW_MS = 30_000;
+const WORKFLOW_LOST = "The agent's program ended while a workflow ran. What its agents changed stays. Ask Claude to take the workflow up again.";
 
 /** What claude-agent-acp says of a tool call beside ACP's own fields. */
 function claudeCodeOf(call: { _meta?: unknown }): Json {
@@ -240,6 +259,8 @@ export interface AcpClientBackendOptions {
    * never. claude.ts derives it from the same vendorSessionMeta.
    */
   needsReopenFor?: (mode: SessionMode) => boolean;
+  /** How long a workflow has to end after a Stop, before the vendor is ended (STOP_WORKFLOW_MS when absent). Injectable for tests. */
+  stopWorkflowMs?: number;
   /**
    * The BackendFactory's signal, aborted when monad shuts down or the session
    * is closed before the factory has handed this backend back. Once it is aborted no vendor is
@@ -410,15 +431,23 @@ export class AcpClientBackend implements SessionBackend {
   private effortSet = false;
   /** Whether the vendor called one of WORKTREE_TOOLS. A refused call counts too: a card that says too much is not wrong. */
   private mayHaveLeftFolder = false;
+  /**
+   * There since Claude Code had a workflow, until it is idle (unfinished). Not only while one runs: one that fails at once is over before
+   * the answer that started it, and Claude still says what came of it.
+   */
+  private workflow?: ReturnType<typeof Promise.withResolvers<void>>;
+  /** Whether there was one at some time since the last message went out. */
+  private hadWorkflow = false;
 
   private constructor(options: AcpClientBackendOptions, proc: VendorProcess) {
     this.options = options;
     this.plans = options.plans ?? false;
     this.proc = proc;
-    proc.exited.then(
-      () => this.exited.abort(),
-      () => this.exited.abort(),
-    );
+    const gone = () => {
+      this.exited.abort();
+      this.workflow?.reject(new Error(WORKFLOW_LOST));
+    };
+    proc.exited.then(gone, gone);
   }
 
   /** Spawns the vendor agent, connects, and runs initialize. */
@@ -432,6 +461,9 @@ export class AcpClientBackend implements SessionBackend {
     backend.connection = client({ name: "monad-daemon" })
       .onNotification(methods.client.session.update, (ctx) => {
         backend.handleUpdate(ctx.params);
+      })
+      .onNotification(TOLD_ON_METHOD, (params: unknown) => (isRecord(params) && isRecord(params.message) ? params.message : {}), (ctx) => {
+        backend.handleToldOn(ctx.params);
       })
       .onRequest(methods.client.session.requestPermission, (ctx) =>
         backend.handlePermission(ctx.params, ctx.signal),
@@ -741,16 +773,28 @@ export class AcpClientBackend implements SessionBackend {
       this.plans = false;
       this.options.hooks.onUpdate({ sessionId: this.options.monadSessionId, update: { sessionUpdate: "current_mode_update", currentModeId: this.modeId } });
     }
-    return await this.connection.agent.request(methods.agent.session.prompt, {
+    this.hadWorkflow = this.workflow !== undefined;
+    const response = await this.connection.agent.request(methods.agent.session.prompt, {
       ...params,
       sessionId: this.requireVendorSessionId(),
     });
+    // What the agents of a workflow used, and what Claude says of it afterwards, is in no answer.
+    return this.hadWorkflow ? { ...response, _meta: { ...response._meta, [USAGE_PARTIAL_META_KEY]: true } } : response;
   }
 
-  /** Cancels the in-flight turn (fire-and-forget notification per ACP). */
+  /** See SessionBackend.unfinished: Claude Code's answer says that a workflow was started, and its agents begin to work then. */
+  unfinished(): Promise<void> | undefined {
+    return this.workflow?.promise;
+  }
+
+  /** Cancels the in-flight turn (fire-and-forget notification per ACP), and the workflow that it lasts for (unfinished). */
   async cancel(): Promise<void> {
     if (!this.vendorSessionId) {
       return;
+    }
+    const { workflow } = this;
+    if (workflow) {
+      setTimeout(() => (this.workflow === workflow ? this.close() : undefined), this.options.stopWorkflowMs ?? STOP_WORKFLOW_MS).unref?.();
     }
     await this.connection.agent.notify(methods.agent.session.cancel, {
       sessionId: this.vendorSessionId,
@@ -771,6 +815,34 @@ export class AcpClientBackend implements SessionBackend {
   private async stop(): Promise<void> {
     this.connection?.close();
     await endVendor(this.proc);
+  }
+
+  private handleToldOn({ subtype, state, tasks }: Json): void {
+    if (subtype === "background_tasks_changed" && Array.isArray(tasks) && tasks.some((task) => isRecord(task) && task.task_type === "local_workflow")) {
+      this.hadWorkflow = true;
+      this.workflow ??= this.beginWorkflow();
+    } else if (subtype === "session_state_changed" && state === "idle") {
+      this.workflow?.resolve();
+      this.workflow = undefined;
+    }
+  }
+
+  /**
+   * Claude Code can end while its adapter goes on, which says so of an answer and otherwise nowhere: it only does not have the session any
+   * more, and a Stop comes to nothing (measured on 0.119.2). So it is asked, and ended too, and the next message starts both again.
+   */
+  private beginWorkflow(): NonNullable<AcpClientBackend["workflow"]> {
+    const workflow = Promise.withResolvers<void>();
+    const look = setInterval(() => {
+      this.connection.agent.request<{ status?: string }>(SESSION_STATUS_METHOD, { sessionId: this.vendorSessionId }).then(
+        ({ status }) => (status === "open" ? undefined : this.close()),
+        () => {}, // Its own end says the rest.
+      );
+    }, LOOK_AT_CLAUDE_MS);
+    look.unref?.();
+    const over = () => clearInterval(look);
+    workflow.promise.then(over, over); // Between two answers nobody else hears of its end.
+    return workflow;
   }
 
   private handleUpdate(params: SessionNotification): void {
