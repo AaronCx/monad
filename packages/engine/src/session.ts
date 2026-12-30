@@ -516,6 +516,11 @@ export interface BackendHooks {
    */
   replayLog(): EventRecord[];
   /**
+   * The same prompts with the turn_ended, error and options_changed events between them: what became of each message, and on which
+   * model. Optional: absent where there is no session yet.
+   */
+  replayTurns?(): EventRecord[];
+  /**
    * The mode that the session's vendor was in last, as the log has it, whichever process said it. A backend says it for a vendor
    * that does not (AcpClientBackend.prompt). One that decides by itself lives for one answer, and what the next one is told of the
    * mode is monad's to say (decision record 0018). Optional: absent where nothing decides by itself.
@@ -3677,6 +3682,11 @@ export class SessionManager {
           const events = this.store.replayKinds(id, ["prompt", "update", "turn_ended", "error"]);
           const letOut = new Set(this.promptsLetOut(id, events).map(({ seq }) => seq));
           return events.filter(({ kind, seq }) => kind === "update" || letOut.has(seq));
+        },
+        replayTurns: () => {
+          const events = this.store.replayKinds(id, ["prompt", "turn_ended", "error", "options_changed"]);
+          const letOut = new Set(this.promptsLetOut(id, events).map(({ seq }) => seq));
+          return events.filter(({ kind, seq }) => kind !== "prompt" || letOut.has(seq));
         },
         lastVendorMode: () => this.store.lastVendorMode(id),
         noteOffer: whileOpen((offer) => {

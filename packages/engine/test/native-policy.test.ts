@@ -337,7 +337,7 @@ describe("the session manager tells the policy which backend serves a session", 
     store.close();
   });
 
-  test("replayLog returns the session's prompts and updates in order, and nothing else", async () => {
+  test("replayLog returns the session's prompts and updates in order and nothing else, and replayTurns what became of the prompts", async () => {
     const { manager, record, hooks, store } = await open(NATIVE_BACKEND);
     const other = await manager.create({ cwd: record.cwd, backend: NATIVE_BACKEND });
     expect(hooks.replayLog()).toEqual([]);
@@ -354,6 +354,15 @@ describe("the session manager tells the policy which backend serves a session", 
     const events = hooks.replayLog();
     expect(events.map((event) => event.kind)).toEqual(["prompt", "update", "update"]);
     expect(events.map((event) => event.payload)).toEqual([prompt, update("one"), update("two")]);
+    // The other half of the log: what became of the prompts.
+    const model = NATIVE_BACKEND.replace("/m@", "/other@");
+    manager.setOptions(record.id, { backend: model });
+    expect(hooks.replayTurns?.().map(({ kind, payload }) => [kind, payload])).toEqual([
+      ["prompt", prompt],
+      ["turn_ended", expect.objectContaining({ stopReason: "end_turn" })],
+      ["error", { message: "not a conversation event" }],
+      ["options_changed", expect.objectContaining({ backend: model })],
+    ]);
     store.close();
   });
 });

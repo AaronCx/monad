@@ -575,6 +575,7 @@ describe("a session that is opened again after its close gave up on a start", ()
     onVendorModeChange: (hooks) => hooks.onVendorModeChange("auto"),
     onNoJudgement: (hooks) => hooks.onNoJudgement?.(),
     replayLog: "only reads",
+    replayTurns: "only reads",
     lastVendorMode: "only reads",
     wordsFollow: "only reads",
     nothingAsks: "only reads",

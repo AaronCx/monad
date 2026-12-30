@@ -24,7 +24,7 @@ are in a folder of monad's, for a while and not for good.
 
 **A whole JPEG and nothing else.** The phone makes a JPEG of whatever a person picks: its longest edge 2,000 points, the quality lowered until it fits, and nothing in it of what the
 camera wrote about place, time and device. monadd looks at the first three bytes (`ff d8 ff`) and the last two (`ff d9`), and refuses everything else with `attachment_refused` (415). It never decodes one. The end is what
-matters: a picture that was cut off is refused by a model's server, and Codex and opencode send it again with every later message, so that chat would be over.
+matters: half a picture is what a line that broke leaves, and neither opencode nor a model's server takes one ("What gets worse").
 
 **The limit** is opencode's: with ten million bytes of base64 in one message it goes on, and with a little more it does not (measured with 2.6.7: five pictures of 1,500 KiB work, five of
 1,600 KiB do not). So a message has at most five, of 1,500,000 bytes each. One needs 0.4 Mbit/s to be there in the 30 seconds that a body has.
@@ -87,6 +87,10 @@ No code refuses one for that reason: a message can wait while the session goes t
 - **An older monadd on the same database** sends a message that waited without its pictures, because it does not know the column. One that has only pictures goes out as an empty text. A
   session's log that has pictures it shows as links.
 - A picture lasts only as long as there is room. An old chat can lose what it was about.
+- **A picture that the model's server refuses ends a chat with opencode.** monad sees the beginning and the end of a picture, and nothing of what is broken between them or of what a server does not want. opencode sends
+  the whole chat again with every message, so every later answer fails too, and monad cannot take a picture out of it. Nothing says for certain that it was the picture. So where an answer fails in a chat that has one,
+  the log says that too: "If it was a picture, start a new chat: this one sends it again with every message." It says so only until the model has answered since the last picture came, because then it takes them. Claude Code takes such a picture out by itself and answers (seen with the pinned version).
+- opencode looks at each picture before it takes a message. One that it cannot read goes to no model, and the chat goes on: "opencode could not read a picture of this message. Send it without that one."
 
 ## Considered
 
@@ -101,6 +105,6 @@ No code refuses one for that reason: a message can wait while the session goes t
 - `packages/engine/test/attachments.test.ts`: the store (twice, half a file, a link, a folder in the place, what a crash left, the oldest first, what a message makes new) and a message with pictures through the session manager: the log, the agent, the queue, a repeat, one that
   went while its message waited, titles and search, a database from before.
 - `apps/daemon/test/app-writing.test.ts`: the routes, starts and messages through the door. `app-home.test.ts`: five pictures of the largest size one after the other and all at once, on both ways to the computer.
-- `packages/backends/test/vendor-pictures.test.ts` and `opencode/opencode-sessions.test.ts`: five of the largest with the real Claude Code and the pinned opencode against made-up models, and `/compact` with a picture.
+- `packages/backends/test/vendor-pictures.test.ts` and `opencode/opencode-sessions.test.ts`: five of the largest with the real Claude Code and the pinned opencode against made-up models, and `/compact` with a picture. The second also has a picture that opencode cannot read, and one that the model's server refuses.
 - `packages/protocol/src/photos-examples.json` has the requests and their answers for the app's tests. `apps/daemon/test/app-photos-examples.test.ts` plays them against a real monadd.
 - Not tried: a real model, an iPhone, and a line as slow as one on the go.
