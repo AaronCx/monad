@@ -615,6 +615,50 @@ actor Line {
         #expect(await seen.items.last == .slow)
     }
 
+    // MARK: Another way to the computer
+
+    /// Nothing broke, so nobody waits, and the next pause is as short as ever.
+    @Test func oneThatMovedIsOpenedAgainAtOnce() async throws {
+        let (stream, seen) = await stream(after: "5")
+        try await opens(1)
+        for number in 6...8 {
+            try await say(.event(Data("id: \(number)\ndata: a\n\n".utf8)))
+            await line.hangUp(MachineFailure.moved)
+            // The clock stands still.
+            try await opens(number - 4)
+        }
+        #expect(await line.opened == ["5", "6", "7", "8"])
+        for count in 5...7 {
+            await line.hangUp(MachineFailure.moved)
+            try await opens(count)
+        }
+        #expect(await seen.items.filter { if case .lost = $0 { true } else { false } } == Array(repeating: .lost(.moved, retryIn: .zero), count: 6))
+        try await breaks(seen)
+        #expect(await waits(seen).last == .milliseconds(500))
+        await stream.stop()
+    }
+
+    /// Two breaks within the same event are the computer's word that it is too large. This phone ended the one in the middle itself.
+    @Test func aMoveWithinAnEventSaysNothingOfIt() async throws {
+        let (_, seen) = await stream(after: "6")
+        try await opens(1)
+        try await say(.progress)
+        try await breaks(seen)
+        try await say(.event(Data("id: 7\ndata: a\n\n".utf8)), .progress)
+        await line.hangUp(MachineFailure.moved)
+        try await opens(3)
+        try await say(.progress)
+        await line.hangUp(MachineFailure.moved)
+        try await opens(4)
+        try await say(.progress)
+        try await breaks(seen)
+        #expect(await line.opened == ["6", "6", "7", "7", "7"])
+        try await say(.progress)
+        await line.hangUp(URLError(.networkConnectionLost))
+        try await eventually("the end") { await seen.isOver }
+        #expect(await seen.items.last == .slow)
+    }
+
     /// It has no other way than another stream.
     @Test func oneWithoutNumbersThatBreaksWithinAnEventIsOpenedAgain() async throws {
         let (stream, seen) = await stream()

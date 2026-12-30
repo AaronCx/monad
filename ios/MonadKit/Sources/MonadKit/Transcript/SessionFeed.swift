@@ -216,6 +216,9 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
                 take(event)
             case .event:
                 break
+            // The stream goes on in another way, and nobody has to know.
+            case .lost(.moved, _):
+                break
             case .lost(let failure, let wait):
                 await flush()
                 out.yield(.disconnected(failure, retryIn: wait))

@@ -821,6 +821,31 @@ extension AsyncThrowingStream where Element == StreamPart, Failure == any Error 
         #expect(await away.asked == 1)
     }
 
+    /// The stream goes on in another way at once, and "Not connected" would only flash. What breaks right after that is told.
+    @Test func aMoveIsNotTold() async throws {
+        actor Moving: SessionSource {
+            let line = Line()
+            func events(of _: String, before _: Int64?, limit _: Int) async throws(MachineFailure) -> EventPage { EventPage(events: [asks(1, "go")], isFirst: true) }
+            func openEvents(of _: String, after seq: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
+                do { return try await line.open(String(seq)) } catch { throw .unreachable("left") }
+            }
+        }
+        let (clock, source) = (ManualClock(), Moving())
+        let feed = SessionFeed(session: "s", source: source, store: try MachineStore(), clock: clock)
+        let seen = Collector(feed.news)
+        await feed.start()
+        func told() async -> [String] {
+            await seen.items.compactMap { if case .connected = $0 { "there" } else if case .disconnected(let failure, _) = $0 { "\(failure == .lineBroke)" } else { nil } }
+        }
+        try await eventually("a stream") { await told() == ["there"] }
+        await source.line.hangUp(MachineFailure.moved)
+        try await eventually("another one") { await source.line.opened == ["1", "1"] }
+        try await eventually("connected again") { await told() == ["there", "there"] }
+        await source.line.hangUp(URLError(.networkConnectionLost))
+        try await eventually("a break") { await told() == ["there", "there", "true"] }
+        await feed.stop()
+    }
+
     @Test func saysWhenASessionIsGone() async throws {
         struct Gone: SessionSource {
             func events(of _: String, before _: Int64?, limit _: Int) async throws(MachineFailure) -> EventPage { throw .refused(status: 404, code: "not_found", message: "") }
