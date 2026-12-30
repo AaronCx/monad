@@ -257,18 +257,21 @@ import Testing
     /// Thirty bars are narrower than a finger, and one that taps slowly has held.
     @Test func aFingerThatStaysTakesTheDayAlong() async throws {
         let usage = try await Stage(FakeMachine(name: "Studio", address: "studio")).usage
-        func hold(_ shares: Double...) -> String? {
-            for share in shares { usage.held(at: share) }
+        func hold(_ moves: (share: Double, points: Double)...) -> String? {
+            for move in moves { usage.held(at: move.share, moved: move.points) }
             usage.letGo()
             return usage.chosenDay
         }
-        #expect(hold(0.5) == "2026-12-13")
-        // On the chosen one it goes back, as a tap does, and only when it was nowhere else.
-        #expect(hold(0.5, 0.51) == nil)
-        #expect(hold(0.5, 0.6, 0.86) == "2026-12-16")
-        #expect(hold(0.86, 0.6, 0.86) == "2026-12-16")
-        #expect(hold(.nan) == "2026-12-16")
-        #expect(hold(0.86) == nil)
+        #expect(hold((0.5, 0)) == "2026-12-13")
+        // On the chosen one it goes back, as a tap does, also where it slips a little onto the next one.
+        #expect(hold((0.5, 0), (0.58, 9)) == nil)
+        #expect(hold((0.5, 0), (0.58, 9)) == "2026-12-13")
+        #expect(hold((0.5, 0), (0.6, 12), (0.86, 90)) == "2026-12-16")
+        // Whoever moved it and came back has chosen that one, and whoever left the chart upwards still has it.
+        #expect(hold((0.86, 0), (0.6, 70), (0.86, 0)) == "2026-12-16")
+        #expect(hold((0.86, 0), (0.86, 200)) == "2026-12-16")
+        #expect(hold((.nan, 0)) == "2026-12-16")
+        #expect(hold((0.86, 0)) == nil)
     }
 
     @Test func aFingerIsOverTheDayBelowIt() async throws {

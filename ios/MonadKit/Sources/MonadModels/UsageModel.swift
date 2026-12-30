@@ -91,18 +91,19 @@ public final class UsageModel {
         guard let day, days.contains(day) else { return }
         chosenDay = day == chosenDay ? nil : day
     }
-    /// Of a finger that stays on the chart: what was chosen before it, and whether it was on another day since.
-    private var hold: (before: String?, wasElsewhere: Bool)?
-    /// It takes the choice along, day by day.
-    public func held(at share: Double) {
+    /// Of a finger that stays on the chart: what was chosen before it, and whether it moved since.
+    private var hold: (before: String?, hasMoved: Bool)?
+    /// It takes the choice along, day by day. `points`: how far it is from where it came down. Nobody holds it quite still, and a day can be as narrow as that.
+    public func held(at share: Double, moved points: Double) {
         guard let day = day(at: share) else { return }
-        if hold == nil { hold = (chosenDay, false) }
-        if day != hold?.before { hold?.wasElsewhere = true }
-        if day != chosenDay { chosenDay = day }
+        let isFirst = hold == nil
+        if isFirst { hold = (chosenDay, false) }
+        if points >= 10 { hold?.hasMoved = true }
+        if isFirst || hold?.hasMoved == true, day != chosenDay { chosenDay = day }
     }
-    /// One that stayed on the chosen day all the time was a slow tap on it.
+    /// One that stayed on the chosen day was a slow tap on it.
     public func letGo() {
-        if let hold, !hold.wasElsewhere { chosenDay = nil }
+        if let hold, !hold.hasMoved, hold.before == chosenDay { chosenDay = nil }
         hold = nil
     }
     /// The one below a finger, which is `share` of the way from the first to the last. Beside them the nearest one counts.
@@ -187,11 +188,11 @@ public final class UsageModel {
         return answer
     }
 
-    /// Also while one is not asked yet that can say it: what is there lacks it, and nothing else says so.
     /// Whether nothing is missing that somebody could still say.
     private var isWhole: Bool { !isLoading && problems.isEmpty }
     /// Below the large number.
     public var inAndOut: String? { total == Sum() ? isWhole ? UsageWords.nothingThatDay : nil : UsageWords.inAndOut(total) }
+    /// Also while one is not asked yet that can say it: what is there lacks it, and nothing else says so.
     public var isLoading: Bool {
         guard let current else { return true }
         return app.machines.contains { machine in
