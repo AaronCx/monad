@@ -47,7 +47,8 @@ HTTP server hears of nobody at this door who has not said something that only a 
    proof is checked behind it, as always. A phone that was removed still gets that far, so that it hears so in a signed answer.
 5. At most 64 connections wait that have not come so far. Above that the oldest goes of the address that has the most of them, so a flood pushes out only its own.
    Of those that got through, at most 64 may name the same id. Bun ends no quiet connection of the app server's, and a lost phone's id stays known after its removal, so it alone could
-   otherwise use up every connection that the computer can have.
+   otherwise use up every connection that the computer can have. For one more the one goes on which nothing moved for the longest time. A phone that leaves the Wi-Fi leaves its connections
+   behind, and would otherwise be shut out by them when it comes back.
 
 Then the two are joined. A connection on which nothing moves ends after five minutes and a quarter, which is how long the app server waits for a phone that takes nothing of an answer.
 A stream has a sign of life every 15 seconds.

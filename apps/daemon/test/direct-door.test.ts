@@ -311,21 +311,48 @@ describe("behind the knock", () => {
     await waitFor(() => seen[0]?.destroyed === true && behind[0]?.destroyed === true, "the end of both", 10_000);
   });
 
-  test("one id has so many connections and no more, and nobody else notices", async () => {
+  test("one id has so many connections, for one more its quietest goes, and nobody else notices", async () => {
+    // A phone that left the network leaves its connections behind, and must not find itself shut out by them.
     const other = crypto.randomUUID();
-    const { port, behind } = await openDoor(() => {}, { knows: (id) => id === KNOWN || id === other });
-    const many = Array.from({ length: JOINED_MOST }, () => client(port, knock(KNOWN)));
-    await waitFor(() => behind.length === JOINED_MOST, "as many as may");
-    const more = client(port, knock(KNOWN));
-    await waitFor(() => more.over, "the end of one more");
-    expect({ size: more.size, behind: behind.length, gone: many.some(({ over }) => over) }).toEqual({ size: 0, behind: JOINED_MOST, gone: false });
-    client(port, knock(other));
-    await waitFor(() => behind.length === JOINED_MOST + 1, "another phone");
-    // Where one goes there is room for one.
-    many[0]?.socket.destroy();
-    await waitFor(() => behind.some(({ destroyed }) => destroyed), "the end of the first");
-    client(port, knock(KNOWN));
-    await waitFor(() => behind.length === JOINED_MOST + 2, "the next");
+    let heard = "";
+    const serve = (socket: Socket) => {
+      socket.on("data", (bytes) => {
+        heard = bytes.toString("latin1");
+      });
+    };
+    const { port, behind } = await openDoor(serve, { knows: (id) => id === KNOWN || id === other });
+    const join = async (id = KNOWN): Promise<TlsClient> => {
+      const count = behind.length;
+      const phone = client(port, knock(id));
+      await waitFor(() => behind.length === count + 1, "the connection");
+      return phone;
+    };
+    // Another phone's is the quietest of all.
+    const beside = await join(other);
+    const many: TlsClient[] = [];
+    while (many.length < JOINED_MOST) {
+      many.push(await join());
+    }
+    // The two oldest have something to say again, one each way.
+    many[0]?.socket.write("still here");
+    behind[2]?.write("a sign of life");
+    await waitFor(() => heard === "still here" && many[1]?.size === "a sign of life".length, "both");
+    const gone = () => many.flatMap(({ over }, index) => (over ? [index] : []));
+    const more = await join();
+    await waitFor(() => many[2]?.over === true, "the quietest to go");
+    // Where one went by itself there is room for one.
+    more.socket.destroy();
+    await waitFor(() => behind.at(-1)?.destroyed === true, "the end of that one");
+    const last = await join();
+    await Bun.sleep(200);
+    expect({ gone: gone(), last: last.over, beside: beside.over }).toEqual({ gone: [2], last: false, beside: false });
+    // Of many that come at once each has its own to push out.
+    const count = behind.length;
+    const crowd = Array.from({ length: 40 }, () => client(port, knock(KNOWN)));
+    await waitFor(() => behind.length === count + crowd.length, "the crowd");
+    await waitFor(() => gone().length >= 1 + crowd.length, "as many to go");
+    await Bun.sleep(200);
+    expect({ gone: gone().length, over: [last, beside, ...crowd].filter(({ over }) => over).length }).toEqual({ gone: 1 + crowd.length, over: 0 });
   });
 
   test("when one side goes, the other hears it", async () => {

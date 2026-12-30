@@ -24,7 +24,7 @@ export function isHomeAddress(address: string | undefined): address is string {
 
 /** So many may wait here of whom nobody knows yet who they are. */
 export const WAITING_MOST = 64;
-/** So many connections may name the same id: more than a phone ever has, and one id alone cannot use up those of the computer. */
+/** So many connections may name the same id: more than a phone ever uses at a time, and one id alone cannot use up those of the computer. */
 export const JOINED_MOST = 64;
 /** The first request's head must be here by then, counted from when somebody connected, and be no larger. */
 export const HEAD_TIMEOUT_MS = 10_000;
@@ -68,7 +68,7 @@ export function createDirectDoor(options: DirectDoorOptions): DirectDoor {
   const open = new Set<TLSSocket>();
   /** Those of whom nobody knows yet who they are, the oldest first, and where each comes from. */
   const waiting = new Map<TLSSocket, string>();
-  /** Those who got through, and the id that each named. */
+  /** Those who got through, the one on whose connection nothing moved for the longest time first, and the id that each named. */
   const through = new Map<TLSSocket, string>();
 
   /** Above the limit the oldest goes of the address that has the most here: a flood pushes out only its own. */
@@ -85,6 +85,16 @@ export function createDirectDoor(options: DirectDoorOptions): DirectDoor {
     if (oldest) {
       waiting.delete(oldest);
       oldest.destroy();
+    }
+  }
+
+  /** Above the limit of an id its quietest goes: a phone that left the network leaves connections behind that nobody ends. */
+  function makeRoomFor(id: string): void {
+    const same = [...through].filter(([, other]) => other === id);
+    const [quietest] = same[0] ?? [];
+    if (quietest && same.length >= JOINED_MOST) {
+      through.delete(quietest);
+      quietest.destroy();
     }
   }
 
@@ -131,16 +141,17 @@ export function createDirectDoor(options: DirectDoorOptions): DirectDoor {
         phone.end(STRANGER);
         return;
       }
-      if ([...through.values()].filter((other) => other === id).length >= JOINED_MOST) {
-        phone.destroy();
-        return;
-      }
+      makeRoomFor(id);
       through.set(phone, id);
       clearTimeout(timer);
       waiting.delete(phone);
       const app = connect(appPort, "127.0.0.1");
       app.write(head);
-      join(phone, app, quietMs);
+      join(phone, app, quietMs, () => {
+        if (through.delete(phone)) {
+          through.set(phone, id);
+        }
+      });
     };
     phone.on("data", read);
     makeRoom();
@@ -179,14 +190,15 @@ export function createDirectDoor(options: DirectDoorOptions): DirectDoor {
   };
 }
 
-/** Carries bytes both ways until one side ends, or until nothing moved for `quietMs`. */
-function join(phone: TLSSocket, app: Socket, quietMs: number): void {
+/** Carries bytes both ways until one side ends, or until nothing moved for `quietMs`. Calls `moved` when something did. */
+function join(phone: TLSSocket, app: Socket, quietMs: number, moved: () => void): void {
   app.on("error", () => {});
   phone.on("close", () => app.destroy());
   // Not at once: the end of the last answer may still be on its way to the phone. One that takes nothing of it is quiet.
   app.on("close", () => phone.end());
   for (const [from, to] of [[phone, app], [app, phone]] as const) {
     from.setTimeout(quietMs, () => from.destroy());
+    from.on("data", moved);
     from.pipe(to);
   }
 }
