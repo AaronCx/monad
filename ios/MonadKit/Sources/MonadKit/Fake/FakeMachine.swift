@@ -87,6 +87,7 @@ public actor FakeMachine: Transport {
         let device: String
         /// Nil for the stream of the computer.
         let session: String?
+        let isAtHome: Bool
         let out: AsyncThrowingStream<Data, any Error>.Continuation
         var sealer: StreamSealer
         /// It was not told of a part of its log.
@@ -122,6 +123,7 @@ public actor FakeMachine: Transport {
         let data: Data
         /// The id of a device, or of the pairing.
         let sender: String
+        let isAtHome: Bool
         let approval: Approval?
 
         var body: JSONValue { (try? JSONDecoder().decode(JSONValue.self, from: data)) ?? .null }
@@ -196,7 +198,12 @@ public actor FakeMachine: Transport {
     public var pace: Duration
     private let keepalive: Duration
     public var script: @Sendable (String) -> [Step]
+    /// Through Tailscale.
     public private(set) var isReachable = true
+    /// Straight in the network of `homes`.
+    public private(set) var isHomeReachable = true
+    /// Where a phone in the same network finds it. Nil is a computer without ways-v1.
+    public private(set) var homes: [HomeAddress]?
     /// Method and path of everything that was asked.
     public private(set) var requests: [String] = []
     /// What came with those of them that went through the door, out of the seal. Without a name where a test answers in its place.
@@ -222,9 +229,24 @@ public actor FakeMachine: Transport {
 
     // MARK: What a test or a picture does with it
 
+    /// Through Tailscale. The other way is as it was.
     public func set(isReachable: Bool) {
         self.isReachable = isReachable
-        if !isReachable { hangUp() }
+        if !isReachable { hangUp { !$0.isAtHome } }
+    }
+
+    /// The same for whoever comes straight to it in its own network.
+    public func set(isHomeReachable: Bool) {
+        self.isHomeReachable = isHomeReachable
+        if !isHomeReachable { hangUp(\.isAtHome) }
+    }
+
+    /// `monad device expose --home`, which no phone is told of before it asks. An empty list is a computer that could open its door and has not.
+    public func set(homes: [HomeAddress]?) { self.homes = homes }
+
+    /// Whether whoever looks for this computer at the address finds it there.
+    func isAtHome(_ address: HomeAddress, _ signKey: Data) -> Bool {
+        isHomeReachable && homes?.contains(address) == true && Base64URL.decode(door.computer.signKey) == signKey
     }
 
     /// Who answers at the computer's address in the place of monadd.
@@ -236,10 +258,10 @@ public actor FakeMachine: Transport {
     }
     private var standIn: StandIn?
 
-    /// Nil for monadd itself again.
+    /// Nil for monadd itself again. Nobody else gets between a phone at home and it.
     public func set(standIn: StandIn?) {
         self.standIn = standIn
-        hangUp()
+        hangUp { !$0.isAtHome }
     }
 
     private func page(_ request: URLRequest) -> (Data, HTTPURLResponse)? {
@@ -310,7 +332,7 @@ public actor FakeMachine: Transport {
 
     /// The computer itself says this to a request that somebody holds, and does nothing that it asks for.
     public func answer(_ request: URLRequest, _ status: Int, _ body: Data) -> (Data, HTTPURLResponse) {
-        switch door.admit(request, now: now, sender) {
+        switch door.admit(request, now: now, { sender($0) }) {
         case .refused(let data, let head): return (data, head)
         case .admitted(let asked, let sent):
             bodies.append(("", sent))
@@ -743,46 +765,54 @@ public actor FakeMachine: Transport {
 
     // MARK: Transport
 
-    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        if !isReachable { throw URLError(.cannotConnectToHost) }
-        if let page = page(request) { return page }
+    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await send(request, isAtHome: false) }
+    public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { try await open(request, isAtHome: false) }
+
+    /// `isAtHome`: it came straight, and not through Tailscale.
+    func send(_ request: URLRequest, isAtHome: Bool) async throws -> (Data, HTTPURLResponse) {
+        if isAtHome ? !isHomeReachable : !isReachable { throw URLError(.cannotConnectToHost) }
+        if !isAtHome, let page = page(request) { return page }
         let name = note(request)
-        let answer = try await come(request, name)
+        let answer = try await come(request, name, isAtHome)
         if let held, request.url?.path().hasSuffix(held.path) == true { await withCheckedContinuation { self.held?.go.append($0) } }
         return answer
     }
 
-    public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
-        if !isReachable { throw URLError(.cannotConnectToHost) }
-        if let (data, head) = page(request) { return (head, AsyncThrowingStream { $0.yield(data); $0.finish() }) }
+    func open(_ request: URLRequest, isAtHome: Bool) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        if isAtHome ? !isHomeReachable : !isReachable { throw URLError(.cannotConnectToHost) }
+        if !isAtHome, let (data, head) = page(request) { return (head, AsyncThrowingStream { $0.yield(data); $0.finish() }) }
         let name = note(request)
         var opened: AsyncThrowingStream<Data, any Error>?
-        let (data, head) = try await come(request, name, &opened)
+        let (data, head) = try await come(request, name, isAtHome, &opened)
         return (head, opened ?? AsyncThrowingStream { $0.yield(data); $0.finish() })
     }
 
-    private func come(_ request: URLRequest, _ name: String) async throws -> (Data, HTTPURLResponse) {
+    private func come(_ request: URLRequest, _ name: String, _ isAtHome: Bool) async throws -> (Data, HTTPURLResponse) {
         var none: AsyncThrowingStream<Data, any Error>?
-        return try await come(request, name, &none)
+        return try await come(request, name, isAtHome, &none)
     }
 
     /// The whole answer to a request, or the headers of the stream that it asks for.
-    private func come(_ request: URLRequest, _ name: String, _ stream: inout AsyncThrowingStream<Data, any Error>?) async throws -> (Data, HTTPURLResponse) {
-        guard let index = plans.firstIndex(where: { Self.isOne(name, of: $0.route) }) else { return await admit(request, &stream) }
+    private func come(
+        _ request: URLRequest, _ name: String, _ isAtHome: Bool, _ stream: inout AsyncThrowingStream<Data, any Error>?
+    ) async throws -> (Data, HTTPURLResponse) {
+        guard let index = plans.firstIndex(where: { Self.isOne(name, of: $0.route) }) else { return await admit(request, isAtHome, &stream) }
         let fate = plans[index].fate
-        if case .refused = fate { return await admit(request, plan: index, &stream) }
+        if case .refused = fate { return await admit(request, isAtHome, plan: index, &stream) }
         plans.remove(at: index)
-        _ = await admit(request, &stream)
+        _ = await admit(request, isAtHome, &stream)
         if case .lost = fate { throw URLError(.networkConnectionLost) }
         stream = nil
-        return await admit(request, &stream)
+        return await admit(request, isAtHome, &stream)
     }
 
-    private func admit(_ request: URLRequest, plan: Int? = nil, _ stream: inout AsyncThrowingStream<Data, any Error>?) async -> (Data, HTTPURLResponse) {
-        switch door.admit(request, now: now, sender) {
+    private func admit(
+        _ request: URLRequest, _ isAtHome: Bool, plan: Int? = nil, _ stream: inout AsyncThrowingStream<Data, any Error>?
+    ) async -> (Data, HTTPURLResponse) {
+        switch door.admit(request, now: now, { sender($0, isAtHome: isAtHome) }) {
         case .refused(let data, let head): return (data, head)
         case .admitted(let asked, let body):
-            let asking = asking(asked, body)
+            let asking = asking(asked, body, isAtHome)
             bodies.append((requests.last ?? "", body))
             if let plan, case .refused(let status, let code, let ran) = plans.remove(at: plan).fate {
                 if ran { _ = answer(asking) }
@@ -843,7 +873,7 @@ public actor FakeMachine: Transport {
         out.yield(first)
         let session = asking.path == ["stream"] ? nil : asking.path[1]
         if session == nil, !listeners.values.contains(where: { $0.session == nil }) { gone = [] }
-        listeners[key] = Listener(device: asking.sender, session: session, out: out, sealer: sealer)
+        listeners[key] = Listener(device: asking.sender, session: session, isAtHome: asking.isAtHome, out: out, sealer: sealer)
         if let session {
             let after = Int64(asking.query["after"] ?? "") ?? 0
             for event in talks[session]?.log ?? [] where event.seq > after { emit(frame(event), to: key) }
@@ -905,10 +935,11 @@ public actor FakeMachine: Transport {
     private func device(madeBy pairing: String) -> Device? { devices.values.first { $0.pairingId == pairing && !$0.isRevoked } }
 
     /// Who has this id, or nobody. A pairing without a device is known for one more minute than it is good, and one with a device until it
-    /// is over. The device answers for it as long as it is paired.
-    private func sender(_ id: String) -> FakeDoor.Sender? {
+    /// is over. The device answers for it as long as it is paired. At home nobody says who is logged in to Tailscale.
+    private func sender(_ id: String, isAtHome: Bool = false) -> FakeDoor.Sender? {
         func sender(_ device: Device) -> FakeDoor.Sender {
-            FakeDoor.Sender(requestKey: device.requestKey, refusal: device.isRevoked ? "device_revoked" : nil, hasOtherLogin: device.login != login)
+            FakeDoor.Sender(
+                requestKey: device.requestKey, refusal: device.isRevoked ? "device_revoked" : nil, hasOtherLogin: !isAtHome && device.login != login)
         }
         if let device = devices[id] { return sender(device) }
         let made = device(madeBy: id).map(sender)
@@ -919,7 +950,7 @@ public actor FakeMachine: Transport {
         return known
     }
 
-    private func asking(_ asked: FakeDoor.Asked, _ body: Data) -> Asking {
+    private func asking(_ asked: FakeDoor.Asked, _ body: Data, _ isAtHome: Bool) -> Asking {
         let request = asked.fields.request
         let parts = request.target.split(separator: "?", maxSplits: 1)
         let pairs = (parts.count == 2 ? parts[1] : "").split(separator: "&").map { pair in
@@ -929,7 +960,7 @@ public actor FakeMachine: Transport {
         arrived += 1
         return Asking(
             number: arrived, method: request.method, target: request.target, path: Self.path(String(parts[0])), query: Dictionary(pairs) { $1 }, data: body, sender: asked.id,
-            approval: asked.approval)
+            isAtHome: isAtHome, approval: asked.approval)
     }
 
     /// As monadd does it: the number first, which is used up by looking, and then the signature over what arrived. Nil when both
@@ -1030,18 +1061,17 @@ public actor FakeMachine: Transport {
         case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
         case ("GET", "machine", 1):
             let capabilities = ["sessions"] + usageCapabilities + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities + harnesses.capabilities
-                + (folders == nil ? [] : ["folders-v1"]) + (limits == nil ? [] : ["limits-v1"])
+                + (folders == nil ? [] : ["folders-v1"]) + (limits == nil ? [] : ["limits-v1"]) + (homes == nil ? [] : ["ways-v1"])
             defer { harnesses.look() }
-            return (
-                200,
-                [
-                    "id": .string(id), "name": .string(name), "platform": .string(platform), "version": "0.1.0", "capabilities": value(capabilities),
-                    "backends": .array(harnesses.listed.map { one in
-                        guard hasModes, let fields = one.object, let backend = fields["id"]?.string else { return one }
-                        return .object(fields.merging(["permissions": permissions.offers(to: device, about: about(backend))]) { $1 })
-                    }),
-                ]
-            )
+            var info: [String: JSONValue] = [
+                "id": .string(id), "name": .string(name), "platform": .string(platform), "version": "0.1.0", "capabilities": value(capabilities),
+                "backends": .array(harnesses.listed.map { one in
+                    guard hasModes, let fields = one.object, let backend = fields["id"]?.string else { return one }
+                    return .object(fields.merging(["permissions": permissions.offers(to: device, about: about(backend))]) { $1 })
+                }),
+            ]
+            if let homes { info["ways"] = value(homes.map { MachineInfo.Way(kind: .home, hosts: [$0.host], port: Int($0.port)) }) }
+            return (200, .object(info))
         case ("GET", "projects", 1):
             guard let folders else { return (200, ["projects": value(projects)]) }
             return (200, ["projects": value(projects), "areas": value(folders.areas.map(\.area)), "recent": .array(folders.recent(projects: projects))])
