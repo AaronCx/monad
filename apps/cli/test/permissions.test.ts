@@ -33,7 +33,8 @@ const CLI_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const MEANS =
   "A phone that you allow can then start sessions in which nothing asks, each time with the approval key that it showed when it " +
   "was paired. Such a session can do everything your account can do on this computer, and it can also change monad's own files " +
-  "and its log.\nAllow only a phone that you know: a row that you do not can be a program on this computer that paired itself. " +
+  "and its log. Codex then works without its sandbox. One message can go on for long without a question, until somebody presses " +
+  "Stop.\nAllow only a phone that you know: a row that you do not can be a program on this computer that paired itself. " +
   "To remove one: monad device revoke <id>\nType ALLOW to go on.";
 const MEANS_AUTO =
   "A phone that you allow can then start sessions in which Claude decides by itself, each time with the approval key that it showed " +

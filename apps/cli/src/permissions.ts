@@ -49,7 +49,7 @@ const MEANS: Record<Unasked, string> = {
   skip:
     "A phone that you allow can then start sessions in which nothing asks, each time with the approval key that it showed when it " +
     "was paired. Such a session can do everything your account can do on this computer, and it can also change monad's own files " +
-    "and its log.",
+    "and its log. Codex then works without its sandbox. One message can go on for long without a question, until somebody presses Stop.",
   auto: `A phone that you allow can then start sessions in which Claude decides by itself, each time with the approval key that it showed when it was paired. A judge of Anthropic's looks at what Claude wants to do there. It can be wrong, and it is no sandbox: what it lets through can do everything your account can do on this computer. ${JUDGE_DOES_NOT_SEE}`,
 };
 /** The answer of such a session cannot go on and ask: it was begun without what makes Claude ask. */

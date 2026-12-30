@@ -97,7 +97,8 @@ is in the log.
 
 - **The gate takes the sandbox away for one turn**, by a file that monad writes or removes before each message and that the gate uses up (record 0019).
   The next message has its sandbox again. After "ask again" in the middle of an answer the rest of it asks, and the card says that there is no sandbox.
-- **What a person reads:** the offer on the phone and the log as it begins say that Codex's sandbox is off.
+- **What a person reads:** the offer on the phone and the log as it begins say that Codex's sandbox is off. What `monad permissions allow skip` says before the word
+  `ALLOW` does too, and that one message can go on for long. The offer does not have the second, which holds with every harness: the app has to say it at the choice.
 - **A session whose folder holds the computer's temp folder** (`/tmp` itself, for one) starts neither with Codex nor with opencode any more: the files of each start lie there.
 - Tried with the pinned Codex against a made-up model, on a Mac with Apple's chip: the 15 actions without the sandbox, each with a no and a yes; a write outside, a temporary
   file, the network and a commit, each after a moment; "ask again", Stop, a new monadd, a repository that wants to act by itself. Not with a real account, and not on Linux or

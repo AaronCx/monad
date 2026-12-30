@@ -248,7 +248,9 @@ fingerprint. That was tried on a real monadd before any of this was built.
 
 monadd has no request that allows it. The command writes into monadd's database itself, whose path monadd says, so also where that is
 another one than usual (`--db`), and then asks monadd whether it sees that. It has no flag that types the word or names a phone, and
-says no without a terminal.
+says no without a terminal. What it says before the word holds for every harness, so it also names what is different with one of them and does
+not show in the general words: that Codex then works without its sandbox. And that one message can go on for long without a question, until
+somebody presses Stop.
 
 **`auto` is a right of its own,** with its own command (`monad permissions allow auto`), its own table (`app_may_auto`) and its
 own sentence of what it means. The command refuses where nothing on this computer could use it (above), and says why.
@@ -380,7 +382,9 @@ news of the end follow.
   harness, for the person to read before the choice. That is `skip` with two of them. With Codex: `Codex then also works without its
   sandbox: what it runs can do all that you can on this computer, the network included.` With opencode: `opencode has no sandbox: what it
   runs can do all that you can on this computer, the network included. monad still refuses some things there, such as a command that is to
-  go on after the answer, and that ends the answer.` With Claude Code and monad's own loop the general words are the whole truth.
+  go on after the answer, and that ends the answer.` With Claude Code and monad's own loop the general words are the whole truth. What
+  holds with every harness is in no `message`, so an app says it in its own words at the choice: also that one message can go on for long
+  without a question, with Claude Code workflow after workflow, until somebody presses Stop.
 - **The queue** with `?signatures=true` says of each message which word it was signed for. A held one says in `heldFor` what it waits
   for (`details-v1`, record 0014): `asking` where asking again sends it, and `message` where it does not, as after Stop. And the
   words of a denial have `"withDenial": true` in every answer with a queue, since a phone could not else say why these were not signed
@@ -508,6 +512,9 @@ for each change in a session.
 ## What this does not cover
 
 - What a session did while nothing asked. There is no list of it but the log, and nothing takes it back.
+- How long one message goes on. It can be hours, with command after command, and where an agent can start workflows of other agents, with one of
+  those after the other. With nobody asked nothing holds that up, and monad sets no limit. The hour after which a session asks again counts from
+  the end of an answer. Stop ends it, and "ask again" gives the questions back in the middle.
 - A session that is archived already. A phone can still choose there that nothing asks, with its signature, and the list of archived
   sessions says so (`permissions`); no news do. A signed choice that was stuck on its way as a session that asked was archived counts
   as well, within the minute that its number holds. Nothing runs there without another signed message.
