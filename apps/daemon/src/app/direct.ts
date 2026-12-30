@@ -171,9 +171,11 @@ export function createDirectDoor(options: DirectDoorOptions): DirectDoor {
 
 /** Carries bytes both ways until one side ends, or until nothing moved for `quietMs`. */
 function join(phone: TLSSocket, app: Socket, quietMs: number): void {
+  app.on("error", () => {});
+  phone.on("close", () => app.destroy());
+  // Not at once: the end of the last answer may still be on its way to the phone. One that takes nothing of it is quiet.
+  app.on("close", () => phone.end());
   for (const [from, to] of [[phone, app], [app, phone]] as const) {
-    from.on("error", () => {});
-    from.on("close", () => to.destroy());
     from.setTimeout(quietMs, () => from.destroy());
     from.pipe(to);
   }

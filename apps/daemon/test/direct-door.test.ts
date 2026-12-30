@@ -260,6 +260,38 @@ describe("behind the knock", () => {
     expect({ size: phone.size, over: phone.over, behind: behind.length }).toEqual({ size: 10 * size, over: false, behind: 1 });
   });
 
+  test("an answer behind which the server closes arrives whole too, also at a phone that stops reading for a while", async () => {
+    // Read first, as the app server does: behind bytes that nobody read the system cuts a connection itself.
+    const { port } = await openDoor((socket) => socket.once("data", () => socket.end(Buffer.alloc(1024 * 1024))));
+    // Cut at once behind the server's end, about every eighth was short.
+    for (let round = 0; round < 60; round += 1) {
+      const phone = client(port, knock(KNOWN));
+      if (round % 2 === 1) {
+        await waitFor(() => phone.size > 0, "the first bytes");
+        phone.socket.pause();
+        await Bun.sleep(100);
+        phone.socket.resume();
+      }
+      await waitFor(() => phone.over, "the end");
+      expect({ round, size: phone.size }).toEqual({ round, size: 1024 * 1024 });
+    }
+  });
+
+  test("a phone that takes nothing of the end of an answer is cut when nothing moved for long enough", async () => {
+    const seen: Socket[] = [];
+    const { port, behind } = await openDoor((socket) => socket.once("data", () => socket.end(Buffer.alloc(1024 * 1024))), {
+      quietMs: 2_000,
+      addressOf: (socket) => {
+        seen.push(socket);
+        return "127.0.0.1";
+      },
+    });
+    const phone = client(port, knock(KNOWN));
+    await waitFor(() => phone.size > 0, "the first bytes");
+    phone.socket.pause();
+    await waitFor(() => seen[0]?.destroyed === true && behind[0]?.destroyed === true, "the end of both", 10_000);
+  });
+
   test("when one side goes, the other hears it", async () => {
     const closed: Socket[] = [];
     const seen: Socket[] = [];
@@ -284,6 +316,14 @@ describe("behind the knock", () => {
     seen[2]?.pause();
     seen[2]?.destroy();
     await waitFor(() => closed.length === 3 && breaks.over, "the server to hear of the break", 5_000);
+    // And of a server that is not there any more, which has no "end" either.
+    const gone = createServer();
+    await new Promise<void>((resolve) => gone.listen(0, "127.0.0.1", resolve));
+    const { port: appPort } = gone.address() as AddressInfo;
+    await new Promise((resolve) => gone.close(resolve));
+    const alone = client((await openDoor(() => {}, { appPort })).port, knock(KNOWN));
+    await waitFor(() => alone.over, "the phone to hear that nobody is there", 5_000);
+    expect(alone.size).toBe(0);
   });
 
   test("a connection on which nothing moves ends, and one that has a sign of life stays", async () => {

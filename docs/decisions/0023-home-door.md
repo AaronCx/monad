@@ -79,9 +79,8 @@ On Bun 1.3.14, macOS:
 - `minVersion: "TLSv1.3"` alone lets TLS 1.2 in, and `secureConnection` comes for plain rubbish too. What the connection speaks is right once the first bytes are there, so it is asked then. Bun's
   own client always speaks 1.3 whatever it is told, so curl is the one that tries 1.2 in the test.
 - Joined by `pipe`, 32 MiB arrive whole both ways. A TLS connection joined to another TLS connection broke 6 of 6 such transfers in the study, which is why nothing behind the door is TLS.
-- **What Bun gets wrong.** Where the server behind the door closes a connection behind a large answer, the joined connection can lose the end of that answer (3 of 30 tries with 32 MiB), or never say
-  that it is over. While the connection stays, nothing was lost. monad's app server closes one only behind a short answer, and an answer that is not whole counts as none for the phone. A connection
-  whose end is not told goes with the limit for quiet ones, and five seconds after the door closed.
+- **The end of an answer.** Where the server behind the door closes a connection behind a large answer, the phone's side must not be cut with it: 21 of 180 answers came short that way, and none of 180
+  when it is ended instead, which lets out what is still on its way. Bun says "end" for a connection that broke only while somebody reads it, so each side also listens for "close".
 
 ## Considered
 
@@ -95,7 +94,7 @@ On Bun 1.3.14, macOS:
 ## Tests
 
 - `apps/daemon/test/direct-door.test.ts`: the listener by itself, with a server behind it that counts. The certificate, the addresses as a table, strangers of seven kinds and none of them behind the door, TLS 1.2, silence, long heads, a
-  flood, a database that cannot answer, 32 MiB both ways, a slow reader, each end, quiet connections, and a door that closes.
+  flood, a database that cannot answer, 32 MiB both ways, a slow reader, an answer behind which the server closes, each end, quiet connections, and a door that closes.
 - `apps/daemon/test/app-home.test.ts`: both ways into one app door with the test phone. A request, a yes, the streams and the failures counted once over both; the filters; every route and none of the master's; when the door is open and where it
   listens; and what a revocation and switching off cut.
 - No test listens on port 7333 or on an address of a network. No iPhone has used the door, and whether a firewall lets a monadd that starts by itself listen was not tried, on no system.
