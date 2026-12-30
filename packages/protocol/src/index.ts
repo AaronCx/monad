@@ -7,6 +7,7 @@ export * from "./app-usage.ts";
 export * from "./app-writing.ts";
 export * from "./backend.ts";
 export * from "./control.ts";
+export * from "./display-name.ts";
 export * from "./events.ts";
 export * from "./letters.ts";
 export * from "./meta.ts";
