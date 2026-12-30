@@ -12,9 +12,11 @@ import {
   parseProofPairingLink,
   type ProofPairingLink,
   proofPairingDoneDigits,
+  relayName,
   toBase64Url,
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { createRelay } from "../../cli/src/relay.ts";
 import { APP_ROUTES } from "../src/app/routes.ts";
 import { type PhoneResponse, TestPhone } from "./fixtures/proof-phone.ts";
 import { bootDaemon, DAEMON_MAIN, type TestDaemon, waitFor } from "./helpers.ts";
@@ -343,6 +345,29 @@ describe("monadd's app door", () => {
     await stream.ended;
     expect({ accepts: await accepts(port), file: Object.keys(readAppConfig(join(home, "app.json")) ?? {}) }).toEqual({ accepts: false, file: ["machineId", "address"] });
     expect((await first.machine()).json.ways).toEqual([]);
+  });
+
+  test("the line to a relay is switched there too, by itself, and `ways` has its place and this computer's name there", async () => {
+    for (const body of [{ relay: "127.0.0.1" }, { relay: true }, { relay: null, home: false }]) {
+      expect(await master("PUT", "/v1/app/ways", { body })).toMatchObject({ status: 400, json: { code: "invalid_request" } });
+    }
+    const name = relayName(first.link?.signKey as string);
+    const relay = createRelay({ allow: [name] });
+    const port = await relay.listen(0, ["127.0.0.1"]);
+    try {
+      const ways = [{ kind: "relay", host: "127.0.0.1", port, name }];
+      const on = { home: false, ways, relay: { address: `127.0.0.1:${port}`, name, state: "connected" } };
+      expect(await master("PUT", "/v1/app/ways", { body: { relay: `127.0.0.1:${port}` } })).toEqual({ status: 200, json: on });
+      expect(await master("GET", "/v1/app/ways")).toEqual({ status: 200, json: on });
+      const far = first.overRelay(port, name);
+      expect((await far.machine()).json.ways).toEqual(ways);
+      const stream = await far.openStream();
+      expect(await master("PUT", "/v1/app/ways", { body: { relay: null } })).toEqual({ status: 200, json: { home: false, ways: [] } });
+      await stream.ended;
+      expect((await first.machine()).json.ways).toEqual([]);
+    } finally {
+      relay.close();
+    }
   });
 
   test("three wrong digit entries burn a pairing", async () => {

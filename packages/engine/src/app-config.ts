@@ -77,13 +77,14 @@ export function ensureAppConfig(path = appConfigPath()): AppConfig {
 }
 
 /**
- * Sets in app.json whether the door for the home network may be open. No is no field: an older monadd refuses one that it does not
- * know. An address that stayed only for this door goes with it.
+ * Switches one of monad's own ways in app.json: the door for the home network, or the relay, with null for none. Off is no field: an older
+ * monadd refuses one that it does not know. An address that stayed only for these ways goes with the last of them.
  */
-export function saveAppHome(home: boolean, path = appConfigPath()): void {
-  const saved = ensureAppConfig(path);
-  const { home: _, withdrawn, address, ...rest } = saved;
-  writeAppConfig(home ? { ...saved, home } : { ...rest, ...(address === undefined || withdrawn ? {} : { address }) }, path);
+export function saveAppWay(way: { home: boolean } | { relay: string | null }, path = appConfigPath()): void {
+  const { home, relay, withdrawn, address, ...rest } = { ...ensureAppConfig(path), ...way };
+  const on = { ...(home ? { home } : {}), ...(relay ? { relay } : {}) };
+  const signed = address !== undefined && !(withdrawn && Object.keys(on).length === 0);
+  writeAppConfig({ ...rest, ...on, ...(signed ? { address, ...(withdrawn ? { withdrawn } : {}) } : {}) }, path);
 }
 
 /** app.json with any address in it, for the one place that writes over the address without reading it. */

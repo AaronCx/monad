@@ -14,6 +14,10 @@ import {
   MachineResponseSchema,
   NONCE_HEADER,
   P256PublicKeySchema,
+  RelayAddressSchema,
+  relayName,
+  relayPlace,
+  SetWaysRequestSchema,
   SIGNATURE_HEADER,
   sha256Hex,
   signableFields,
@@ -224,6 +228,57 @@ describe("the public address", () => {
   });
 });
 
+describe("where a relay is", () => {
+  test("is a host and a port: a name as the proof takes one, an IPv4 address, or an IPv6 address in brackets", () => {
+    for (const [text, host, port] of [
+      ["relay.example.net:7334", "relay.example.net", 7334],
+      ["studio.local:1", "studio.local", 1],
+      ["203.0.113.5:65535", "203.0.113.5", 65535],
+      ["[2001:db8::5]:443", "2001:db8::5", 443],
+    ] as const) {
+      expect(relayPlace(text)).toEqual({ host, port });
+      expect(RelayAddressSchema.safeParse(text).success).toBe(true);
+    }
+    for (const wrong of [
+      "relay.example.net",
+      "relay.example.net:",
+      "relay.example.net:0",
+      "relay.example.net:07334",
+      "relay.example.net:65536",
+      "relay.example.net:7334 ",
+      "relay.example.net:7334\n",
+      ":7334",
+      "7334",
+      "Relay.example.net:7334",
+      "https://relay.example.net:7334",
+      "relay.example.net:7334/",
+      "me@relay.example.net:7334",
+      "relay_1.example.net:7334",
+      "relay..example.net:7334",
+      `${"a.".repeat(127)}aa:7334`,
+      "999.0.113.5:7334",
+      "203.0.113:7334",
+      "2001:db8::5:7334",
+      "[203.0.113.5]:7334",
+      "[relay.example.net]:7334",
+      "[2001:db8::5]",
+      "[fe80::1%en0]:7334",
+    ]) {
+      expect({ wrong, place: relayPlace(wrong) }).toEqual({ wrong, place: undefined });
+      expect(RelayAddressSchema.safeParse(wrong).success).toBe(false);
+    }
+  });
+
+  test("one way is switched at a time", () => {
+    for (const right of [{ home: true }, { home: false }, { relay: "relay.example.net:7334" }, { relay: null }]) {
+      expect(SetWaysRequestSchema.parse(right)).toEqual(right);
+    }
+    for (const wrong of [{}, { home: true, relay: null }, { relay: "relay.example.net" }, { relay: false }, { relay: null, port: 1 }]) {
+      expect({ wrong, ok: SetWaysRequestSchema.safeParse(wrong).success }).toEqual({ wrong, ok: false });
+    }
+  });
+});
+
 describe("the ways to a computer (ways-examples.json)", () => {
   const examples = JSON.parse(readFileSync(new URL("../src/ways-examples.json", import.meta.url), "utf8")) as {
     answers: Array<{ name: string; answer: { capabilities: string[] } }>;
@@ -238,7 +293,12 @@ describe("the ways to a computer (ways-examples.json)", () => {
       expect(APP_CAPABILITIES).toEqual(expect.arrayContaining(answer.capabilities));
       expect(answer.capabilities).toContain("ways-v1");
     }
-    expect(examples.answers.map(({ answer }) => MachineResponseSchema.parse(answer).ways?.length)).toEqual([1, 0]);
+    expect(examples.answers.map(({ answer }) => MachineResponseSchema.parse(answer).ways?.map(({ kind }) => kind))).toEqual([["home"], [], ["home", "relay"]]);
+  });
+
+  test("the relay's name there is that of the computer with this sign key", () => {
+    const [relay] = examples.answers.flatMap(({ answer }) => MachineResponseSchema.parse(answer).ways?.filter((way) => way.kind === "relay") ?? []);
+    expect(relay?.name).toBe(relayName(examples.signKey));
   });
 
   test("the certificate there has the sign key of the pairing, and not another computer's", () => {

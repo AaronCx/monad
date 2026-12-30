@@ -9,7 +9,7 @@ import { isYes, type Terminal } from "./terminal.ts";
  */
 
 /** "192.168.50.20 and studio.local, port 7333". */
-function places({ hosts, port }: Way): string {
+function places({ hosts, port }: Extract<Way, { kind: "home" }>): string {
   const last = hosts.at(-1) as string;
   return `${hosts.length > 1 ? `${hosts.slice(0, -1).join(", ")} and ${last}` : last}, port ${port}`;
 }
@@ -22,8 +22,9 @@ function standing({ ways, closed }: WaysResponse): string {
   if (closed) {
     return `The door for the home network cannot open: ${closed.error}. monadd tries again every 30 seconds.`;
   }
-  return ways[0]
-    ? `The door for the home network is open: ${places(ways[0])}.`
+  const open = ways.find((way) => way.kind === "home");
+  return open
+    ? `The door for the home network is open: ${places(open)}.`
     : "The door for the home network is open, but this computer is in no private network now.";
 }
 
