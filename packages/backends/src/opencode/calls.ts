@@ -151,8 +151,11 @@ export class OpencodeCalls {
 
   private readonly project: string;
 
-  /** `folder` is the real path of the session's folder. */
-  constructor(private readonly folder: string) {
+  /** `folder` is the real path of the session's folder. `nothingAsks`: whether monad says yes by itself at this moment (BackendHooks). */
+  constructor(
+    private readonly folder: string,
+    private readonly nothingAsks: () => boolean = () => false,
+  ) {
     this.project = projectOf(folder);
   }
 
@@ -379,6 +382,10 @@ export class OpencodeCalls {
     const path = this.pathOf(input.path as string);
     const shown = inWords(pathWithin(this.folder, path));
     const [diff, ...more] = diffsOf(params);
+    if (diff === undefined && name === "edit_file" && this.nothingAsks()) {
+      // With a yes opencode tells its model what is wrong, and goes on. That yes is only monad's: a card that does not say what changes cannot be allowed.
+      return this.changing(params, { name, kind: "edit", title: `Change ${shown}`, locations: [{ path }] }, { unread: [], parts: [] }, [this.placeOf(path)]);
+    }
     if (diff === undefined || more.length > 0 || diff.path !== path) {
       throw new Refused(
         name === "edit_file"

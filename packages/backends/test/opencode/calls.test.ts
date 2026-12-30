@@ -314,6 +314,41 @@ describe.skipIf(process.platform === "win32")("the questions of opencode", () =>
     expect(refusal(calls.decide(question("write", { path: "a\nb", content: "x" })))).toBe(`opencode asked to write "a\\nb" and did not show what changes.${END}`);
   });
 
+  test("while nothing asks, an edit of which opencode shows nothing goes to monad's own yes, and its card names the file and says that this is missing", () => {
+    let nothingAsks = true;
+    calls = new OpencodeCalls(folder, () => nothingAsks);
+    put("repo/a.txt");
+    put("outside/key", "secret");
+    symlinkSync(join(root, "outside"), join(folder, "link"));
+    const edit = (path: string) => question("edit", { path, oldString: "nope", newString: "x" });
+    const params = edit("a.txt");
+    const card = cardOf(calls.decide(params));
+    expect(card).toMatchObject({ title: "Change a.txt", tool: "edit_file", kind: "edit", missing: "what it changes" });
+    expect([card.paths, card.changes]).toEqual([[join(folder, "a.txt")], undefined]);
+    expect(cardOf(calls.decide(edit("link/key"))).title).toBe(`Change link/key -> ${join(root, "outside/key")}`);
+    const elsewhere = () => {
+      rmSync(join(folder, "link"));
+      symlinkSync(folder, join(folder, "link"));
+    };
+    expect(afterYes(edit("link/key"), elsewhere)).toMatchObject({ places: [join(folder, "key")] });
+    // The yes counts as long as nothing asks. Once somebody is to be asked, monad refuses it as ever.
+    expect(afterYes(edit("a.txt"))).toBeUndefined();
+    const refused = `opencode asked for a change of a.txt and did not show it. Mostly the text that it wants to replace is not there, or is there more than once.${END}`;
+    const asksAgain = () => {
+      nothingAsks = false;
+    };
+    expect(afterYes(edit("a.txt"), asksAgain)).toEqual({ refuse: refused });
+    expect(refusal(calls.decide(edit("a.txt")))).toBe(refused);
+    nothingAsks = true;
+    // One that shows something else than it says, one that is written, and every other form that monad does not take, stay refused.
+    const write = question("write", { path: "a.txt", content: "x" });
+    const other = question("edit", { path: "a.txt", oldString: "text", newString: "x" }, diff("b.txt", "x"));
+    const two = question("edit", { path: "a.txt", oldString: "text", newString: "x" }, { content: [...diff("a.txt", "x").content, ...diff("b.txt", "x").content] });
+    for (const strange of [write, other, two, edit("~/key"), shell({ command: "ls", background: true }), question("edit", { path: "a.txt" }), patch(["*** Update File: a.txt", "@@", "-text", "+x"], [])]) {
+      expect("refuse" in calls.decide(strange)).toBe(true);
+    }
+  });
+
   test("a file that changed while its question waited is asked about again, with what it has now", () => {
     put("repo/a.txt", "one\n");
     const write = () => question("write", { path: "a.txt", content: "mine\n" }, diff("a.txt", "mine\n", "one\n"));

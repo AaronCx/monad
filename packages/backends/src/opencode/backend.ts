@@ -234,7 +234,7 @@ class OpencodeBackend implements SessionBackend {
     /** The models of that one which it offers now. */
     private readonly offered: () => string[],
   ) {
-    this.calls = new OpencodeCalls(start.folder);
+    this.calls = new OpencodeCalls(start.folder, () => hooks.nothingAsks?.() === true);
   }
 
   /** Also where it still runs and may not go on: the next message starts it anew then. */
