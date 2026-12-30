@@ -199,11 +199,9 @@ import Testing
             #expect(reasons.count == (word == .auto ? 5 : 11))
             for one in reasons {
                 let reason = try #require(one["reason"]?.string)
-                #expect(try FakePermissions.sentence(#require(.init(rawValue: reason)), word, on: "claude-acp") == one["message"]?.string, "\(reason)")
+                #expect(try FakePermissions.sentence(#require(.init(rawValue: reason)), word) == one["message"]?.string, "\(reason)")
             }
         }
-        #expect(FakePermissions.sentence(.harnessCannot, .skip, on: "codex-acp") == "With Codex every session asks before each command and each change. That cannot be turned off yet.")
-        #expect(FakePermissions.sentence(.harnessCannot, .skip, on: "opencode-acp") == "With opencode every session asks before each command and each change. That cannot be turned off yet.")
     }
 
     /// Each backend says it for the phone that asks, as if the session were one in a registered folder itself.
@@ -217,10 +215,10 @@ import Testing
         await room.studio.allow(.auto, on: room.pocket.id)
         #expect(try await said("claude-acp", to: room.pocket) == offers?["allowed"])
         #expect(try await said("claude-acp", to: room.other) == offers?["notAllowed"])
-        // Claude alone has a judge, and what is behind a gate asks before everything.
+        // Claude alone has a judge.
         await room.studio.set(backends: [Self.claude, ["id": "native:ollama/qwen", "name": "qwen", "state": "ready"], ["id": "codex-acp", "name": "Codex", "state": "ready"]])
         #expect(try await reasons("native:ollama/qwen") == [nil, "harness_cannot", "allow_on_computer"])
-        #expect(try await reasons("codex-acp") == [nil, "harness_cannot", "harness_cannot"])
+        #expect(try await reasons("codex-acp") == [nil, "harness_cannot", "allow_on_computer"])
         await room.studio.set(cannotDecide: .changedAddress)
         #expect(try await said("claude-acp", to: room.pocket) == offers?["changedAddress"])
         // Who is not to choose it there does not read that this phone may not.
@@ -236,6 +234,22 @@ import Testing
         #expect(try await said("claude-acp", to: room.other) == older?["notAllowed"])
         await room.studio.set(harnessCapabilities: ["harness-v1", "options-v1", "details-v1"])
         #expect(try await said("claude-acp", to: room.pocket) == nil)
+    }
+
+    /// What is different with the two behind a gate stands beside the word, for a person to read before the choice, as monadd was recorded with.
+    @Test func whatNothingAsksMeansThereIsSaidBefore() async throws {
+        let room = try await Room()
+        await room.studio.set(backends: [["id": "codex-acp", "name": "Codex", "state": "ready"], ["id": "opencode-acp", "name": "opencode", "state": "ready"]])
+        await room.studio.allow(.skip, on: room.pocket.id)
+        let backends = try #require(try await room.pocket.says("GET", "machine").1["backends"]?.array)
+        for (backend, agent) in zip(backends, ["codex", "opencode"]) {
+            let recorded = try JSONDecoder().decode(JSONValue.self, from: fixture("\(agent)-examples"))["offers"]
+            #expect(backend["permissions"] == recorded && recorded?.array?.count == 3, "\(agent)")
+        }
+        // With Codex the log says it once more as it begins, and with nobody else.
+        let words = try #require(FakePermissions.whereNothingAsks("codex-acp")), begins = FakePermissions.begins(.skip, with: "claude-acp")
+        #expect(FakePermissions.begins(.skip, with: "codex-acp") == "\(begins) \(words)" && FakePermissions.begins(.skip, with: "opencode-acp") == begins)
+        #expect(FakePermissions.whereNothingAsks("claude-acp") == nil && FakePermissions.whereNothingAsks("native:ollama/qwen") == nil)
     }
 
     /// What the session is comes first, because nothing at the computer helps against it.
@@ -258,7 +272,7 @@ import Testing
         let gone = await studio.tell("Gone", project: "old")
         await studio.set(isWritable: false, of: gone)
         #expect(try await reasons(gone) == [nil, "not_registered", "not_registered"])
-        #expect(try await reasons(studio.tell("Here", project: "app", backend: "codex-acp")) == [nil, "harness_cannot", "harness_cannot"])
+        #expect(try await reasons(studio.tell("Here", project: "app", backend: "codex-acp")) == [nil, "harness_cannot", "allow_on_computer"])
         // A closed one takes no word, so nothing is said of it.
         try await pocket.client.close(chat)
         #expect(try await pocket.says("GET", "sessions/\(chat)/options").1["permissions"] == nil)

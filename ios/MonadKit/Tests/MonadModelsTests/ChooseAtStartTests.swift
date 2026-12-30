@@ -174,9 +174,11 @@ import Testing
             #expect(new.freeChoices.isEmpty && new.alwaysAsks == Self.onlyRegistered)
         }
         new.choose(harness: "opencode")
-        #expect(new.alwaysAsks == nil)
+        #expect(new.alwaysAsks == Self.onlyRegistered)
         new.choose(.project(Stage.harbor))
-        #expect(new.freeChoices.map(\.id) == [.skip] && why(.skip, new)?.hasPrefix("With opencode every session asks before each command") == true)
+        #expect(new.freeChoices.map(\.id) == [.skip] && why(.skip, new) == Self.inACopy)
+        new.inItsOwnCopy = false
+        #expect(new.freeChoices.map(\.id) == [.skip] && why(.skip, new) == nil)
         await stage.host.set(harnessCapabilities: ["harness-v1", "options-v1", "providers-v1", "details-v1"])
         await stage.machine.refresh()
         new.choose(harness: "claude-code")
@@ -340,7 +342,9 @@ import Testing
             switch change {
             case .fix: "\u{201C}\(AskingWords.name(word))\u{201D} does not go with \u{201C}Fix by itself\u{201D}."
             case .folder, .words: Self.again(word)
-            case .computer, .chat, .copy, .harness, .offer: Self.goesBack(word)
+            // That nothing asks can be had with the other one too, after its own page.
+            case .harness: word == .skip ? Self.again(word) : Self.goesBack(word)
+            case .computer, .chat, .copy, .offer: Self.goesBack(word)
             }
         try await eventually("it is said, not \(new.wordNotice ?? "nothing")") { new.wordNotice == words }
         #expect(new.placeLine?.hasSuffix(Self.there(word)) != true)

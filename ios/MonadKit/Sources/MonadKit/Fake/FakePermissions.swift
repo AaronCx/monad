@@ -29,7 +29,7 @@ struct FakePermissions: Sendable {
     var cannotDecide: Reason?
     /// Those of which the computer knows by now that they have no such mode.
     var modelsWithoutJudge: Set<String> = []
-    /// What stands beside a word that is offered, at any agent. monadd has no such sentence yet.
+    /// What stands beside a word that is offered, at any agent, in place of what monadd says there.
     var says: [Word: String] = [:]
 
     /// The phone that had a session stop asking, and when that ends unless a message comes. For those sessions in which it holds.
@@ -47,9 +47,10 @@ struct FakePermissions: Sendable {
     func offers(to device: String, about: About) -> JSONValue {
         .array([Word.ask, .auto, .skip].map { word in
             guard word != .ask, let reason = reason(against: word, for: device, about: about) else {
-                return .object(["id": .string(word.rawValue), "offered": true].merging(says[word].map { ["message": .string($0)] } ?? [:]) { $1 })
+                let words = says[word] ?? (word == .skip ? Self.whereNothingAsks(about.backend) : nil)
+                return .object(["id": .string(word.rawValue), "offered": true].merging(words.map { ["message": .string($0)] } ?? [:]) { $1 })
             }
-            let words = Self.sentence(reason, word, on: about.backend)
+            let words = Self.sentence(reason, word)
             return ["id": .string(word.rawValue), "offered": false, "reason": .string(reason.rawValue), "message": .string(words)]
         })
     }
@@ -65,7 +66,7 @@ struct FakePermissions: Sendable {
         case .picked: return .pickedFolder
         case nil: break
         }
-        if FakeHarnesses.isGated(about.backend) || isAuto && about.backend != "claude-acp" { return .harnessCannot }
+        if isAuto, about.backend != "claude-acp" { return .harnessCannot }
         if isAuto, let reason = about.cannotDecide { return reason }
         if !about.isRegistered { return .notRegistered }
         return device.flatMap { allowed[word]?.contains($0) } == true ? nil : .allowOnComputer
@@ -74,14 +75,14 @@ struct FakePermissions: Sendable {
     /// Of a phone alone, as a message that is signed for the word is judged.
     func refusal(of word: Word, on device: String?) -> (Int, JSONValue)? {
         if let device, allowed[word]?.contains(device) == true { return nil }
-        return Self.refused(.allowOnComputer, word, on: "claude-acp")
+        return Self.refused(.allowOnComputer, word)
     }
 
-    static func refused(_ reason: Reason, _ word: Word, on backend: String) -> (Int, JSONValue) {
-        (403, ["error": ["code": "permissions_refused", "message": .string(sentence(reason, word, on: backend)), "reason": .string(reason.rawValue)]])
+    static func refused(_ reason: Reason, _ word: Word) -> (Int, JSONValue) {
+        (403, ["error": ["code": "permissions_refused", "message": .string(sentence(reason, word)), "reason": .string(reason.rawValue)]])
     }
 
-    static func sentence(_ reason: Reason, _ word: Word, on backend: String) -> String {
+    static func sentence(_ reason: Reason, _ word: Word) -> String {
         switch reason {
         case .notAvailable: "The mode in which the agent decides by itself is not available yet."
         case .review: "A review asks for nothing and changes nothing. It stays that way."
@@ -94,18 +95,29 @@ struct FakePermissions: Sendable {
         case .notTrusted: "This session always asks: monad does not know whose code is in its folder."
         case .notRegistered: "This is only possible in a folder that is registered on the computer: monad project add <folder>."
         case .allowOnComputer: "The computer does not allow this phone that yet. Type there once: monad permissions allow \(word.rawValue)"
-        case .harnessCannot where word == .skip:
-            "With \(FakeHarnesses.gatedName(backend) ?? "this agent") every session asks before each command and each change. That cannot be turned off yet."
-        case .harnessCannot: "This agent has no judge that could decide by itself. Only Claude Code has one."
+        case .harnessCannot: "Only Claude Code can decide by itself in monad so far."
         case .modelCannot: "This model has no automatic mode in Claude Code. Choose another one."
         case .changedAddress: "This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one."
         case .versionTooOld: "The Claude Code that runs here is no version of which monad knows that it can decide by itself."
         }
     }
 
-    static func begins(_ word: Word) -> String {
+    private static let codexIsFree = "Codex then also works without its sandbox: what it runs can do all that you can on this computer, the network included."
+
+    /// What is different with an agent where nothing asks. Nil where the general words are the whole truth.
+    static func whereNothingAsks(_ backend: String) -> String? {
+        switch backend {
+        case FakeHarnesses.codex: codexIsFree
+        case FakeHarnesses.opencode:
+            "opencode has no sandbox: what it runs can do all that you can on this computer, the network included. monad still refuses some things there, "
+                + "such as a command that is to go on after the answer, and that ends the answer."
+        default: nil
+        }
+    }
+
+    static func begins(_ word: Word, with backend: String) -> String {
         let goesOn = "Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again."
-        guard word == .auto else { return "Nothing asks in this session from now on. \(goesOn)" }
+        guard word == .auto else { return "Nothing asks in this session from now on. \(goesOn)\(backend == FakeHarnesses.codex ? " \(codexIsFree)" : "")" }
         return "Claude decides by itself in this session from now on, and most things run without a question. The judge is Anthropic's, not monad's: it can be wrong, "
             + "and it is no sandbox. The judge does not see everything: Claude can change files in the folder and read any file of yours without it, and what your own "
             + "Claude settings allow runs without it too. Some things are refused, and after several refusals in one answer you are asked. What Claude still runs in the "
