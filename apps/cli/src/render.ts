@@ -1,5 +1,5 @@
 import type { ContentBlock, SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
-import { gatedHarness } from "@aaroncx/engine";
+import { attachmentOf, gatedHarness } from "@aaroncx/engine";
 import { cleanDisplayName, type MonadErrorNotification, type PermissionsNotification, parseBackendId, readableParts } from "@aaroncx/protocol";
 import { allowsColor } from "./terminal.ts";
 
@@ -74,7 +74,8 @@ function contentText(block: ContentBlock): string {
   if (block.type === "text") {
     return displayProse(block.text);
   }
-  return `[${block.type}]`;
+  const picture = attachmentOf(block);
+  return picture ? `[picture ${displayLine(picture.name)}, ${Math.max(1, Math.round(picture.size / 1000))} KB]` : `[${block.type}]`;
 }
 
 /**
