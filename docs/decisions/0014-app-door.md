@@ -900,11 +900,12 @@ costs. There is no field and no capability for it: it stands in `efforts`, in th
 - *Which models have it.* Those of which Claude Code says so while they run: they have `xhigh`, and the person's plan and settings leave workflows on.
   It is learned like the efforts, so a model has it in the list once it ran here after this change. A message to a model without it waits, as with
   any effort that is refused.
-- *Which sessions can have it.* The ones that have workflows and are for work with a person: a session in a registered folder, one in a copy of it, and
-  a chat, also where nothing asks. Not fix mode, not a review, not a pull request, not a picked folder, and not where Claude decides by itself (record 0018).
-  The rule is `vendorHasUltracode` in `claude.ts`. Claude Code offers the option in those too, and would tell the model to use a tool that is not
-  there, so a session's own list leaves it out, a start and a choice with it are `effort_unavailable` with `Ultracode needs workflows. There are none
-  in fix mode, in a picked folder, or where Claude decides by itself.`, and its backend refuses it once more. The machine's list is for every start, so it has it.
+- *Which sessions can have it.* The ones that have workflows and are for work with a person: a session in a registered folder, also where nothing
+  asks, one in a copy of it, and a chat (the last two always ask, record 0018). Not fix mode, not a review, not a pull request, not a picked folder,
+  and not where Claude decides by itself. The rule is `vendorHasUltracode` in `claude.ts`. Claude Code offers the option in those too, and would tell
+  the model to use a tool that most of them do not have (a fix session in the person's own folder does). So a session's
+  own list leaves it out, a start and a choice with it are `effort_unavailable` with `Ultracode is not there in fix mode, in a picked folder, or where
+  Claude decides by itself.`, and its backend refuses it once more. The machine's list is for every start, so it has it.
 - *A session that becomes one of those* goes on at `xhigh`: a switch to fix mode or to a review, and the choice that Claude decides, make that change
   with an `options_changed` of whoever did it. It stays, also when the switch fails and when the session goes back.
 - *The person's own settings.* `"ultracode": true` in Claude Code's settings starts every process with it on. That counts where nobody chose an effort, as before.

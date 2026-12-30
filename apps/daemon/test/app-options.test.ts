@@ -38,7 +38,7 @@ const CLAUDE = [
 ];
 
 type OriginKind = NonNullable<ReturnType<SessionStore["writing"]["origin"]>>["kind"];
-const NO_ULTRACODE = "Ultracode needs workflows. There are none in fix mode, in a picked folder, or where Claude decides by itself.";
+const NO_ULTRACODE = "Ultracode is not there in fix mode, in a picked folder, or where Claude decides by itself.";
 
 interface Turn {
   text: string | undefined;

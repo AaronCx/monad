@@ -87,8 +87,8 @@ const STAYS = "A chat stays with the agent that it began with. For another agent
 const NO_COPY = 'monad could not make a copy of this folder, so nothing was started. Try again, or switch off "In its own copy".';
 const NO_COMMIT = 'The branch of this folder has no commit yet, so there is nothing to make a copy of. Make one on the computer, or switch off "In its own copy".';
 
-/** For a session that has no workflows (vendorHasUltracode), of the kinds that a phone writes to. */
-const NO_ULTRACODE = "Ultracode needs workflows. There are none in fix mode, in a picked folder, or where Claude decides by itself.";
+/** For a session that cannot have it (vendorHasUltracode), of the kinds that a phone writes to. */
+const NO_ULTRACODE = "Ultracode is not there in fix mode, in a picked folder, or where Claude decides by itself.";
 
 /** For a model whose server says that it has no tools (decision record 0017). */
 const NO_FIX = "This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools.";
@@ -744,7 +744,7 @@ export class AppWriting {
     return ids.length === 0 ? [] : this.options.unlisted(ids);
   }
 
-  /** Whether the session can have the effort ULTRACODE. The vendor offers that in sessions without workflows as well. */
+  /** Whether the session can have the effort ULTRACODE. The vendor itself offers it in every one. */
   private hasUltracode(record: SessionRecord): boolean {
     const { writing } = this.options.store;
     return vendorHasUltracode({ ...record, copiedFrom: writing.copiedFrom(record.id), chat: writing.origin(record.id)?.kind === "chat" });

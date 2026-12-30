@@ -1005,7 +1005,7 @@ test("a start with ultracode is refused where Claude is to decide by itself, bef
   door.devices.allow("skip", [phone.deviceId as string]);
   const before = manager.list().length;
   const refused = await start(project.id, "auto", { effort: ULTRACODE });
-  const message = "Ultracode needs workflows. There are none in fix mode, in a picked folder, or where Claude decides by itself.";
+  const message = "Ultracode is not there in fix mode, in a picked folder, or where Claude decides by itself.";
   expect([refused.status, refused.json, manager.list().length]).toEqual([400, { error: { code: "effort_unavailable", message } }, before]);
   expect((await start(project.id, "skip", { effort: ULTRACODE })).json).toMatchObject({ effort: ULTRACODE, permissions: "skip" });
 });

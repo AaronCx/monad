@@ -332,7 +332,7 @@ describe("starting a session", () => {
     const fix = await start(phone, newSession({ id: "fix", text: "no" }, { projectId: project.id, mode: "fix", ownCopy: true, ...choice }));
     expect([fix.status, fix.json.error]).toEqual([
       400,
-      { code: "effort_unavailable", message: "Ultracode needs workflows. There are none in fix mode, in a picked folder, or where Claude decides by itself." },
+      { code: "effort_unavailable", message: "Ultracode is not there in fix mode, in a picked folder, or where Claude decides by itself." },
     ]);
     expect(s.manager.list()).toHaveLength(sessions);
   });

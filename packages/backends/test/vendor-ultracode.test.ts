@@ -131,7 +131,7 @@ describe.skipIf(VENDOR === undefined)("ultracode", () => {
         choose(ULTRACODE);
         submit("with it");
         await until(() => errors().length > 0);
-        expect(errors()).toEqual([expect.stringContaining(`effort "${ULTRACODE}" needs workflows, and this session has none`)]);
+        expect(errors()).toEqual([expect.stringContaining(`this session cannot have effort "${ULTRACODE}"`)]);
       });
     }, 60_000);
   }

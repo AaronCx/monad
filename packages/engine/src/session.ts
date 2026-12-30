@@ -1890,8 +1890,8 @@ export class SessionManager {
   }
 
   /**
-   * A session that goes where Claude Code has no workflows keeps of ULTRACODE the effort that it runs at, as if a person had chosen that. Its
-   * next message would be refused otherwise.
+   * A session that goes where it cannot have ULTRACODE keeps of that the effort that it runs at, as if a person had chosen it. Its next message
+   * would be refused otherwise.
    */
   private leaveUltracode(id: SessionId, by?: Answerer): void {
     const record = this.mustGet(id);

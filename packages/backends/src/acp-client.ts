@@ -651,7 +651,7 @@ export class AcpClientBackend implements SessionBackend {
     }
     const efforts = this.efforts();
     if (wanted.effort === ULTRACODE && !(this.mayHaveUltracode() && efforts.includes(ULTRACODE))) {
-      const why = this.mayHaveUltracode() ? `the vendor does not offer effort "${ULTRACODE}" (offered: ${efforts.join(", ") || "none"})` : `effort "${ULTRACODE}" needs workflows, and this session has none`;
+      const why = this.mayHaveUltracode() ? `the vendor does not offer effort "${ULTRACODE}" (offered: ${efforts.join(", ") || "none"})` : `this session cannot have effort "${ULTRACODE}"`;
       throw new SessionOptionError("effort", why);
     }
     const own = this.ownEffort();
@@ -665,7 +665,8 @@ export class AcpClientBackend implements SessionBackend {
 
   /**
    * The vendor's own option for ULTRACODE is on for that effort alone. The person's settings can turn it on as well: that counts where
-   * nobody chose an effort, and never where the session has no workflows, since the model would be told to use a tool that is not there.
+   * nobody chose an effort, and never where the session cannot have that one, since in most of those the model would be told to use a tool
+   * that is not there.
    */
   private async applyUltracode(effort: string | undefined): Promise<void> {
     const now = this.configOptions?.find(({ id }) => id === this.options.harness.options.ultracode)?.currentValue;
