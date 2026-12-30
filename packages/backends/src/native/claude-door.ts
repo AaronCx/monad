@@ -1,6 +1,7 @@
 import { parseBackendId } from "@aaroncx/protocol";
 import { streamText } from "ai";
 import { answerToClaude, type AnswerEvent, askedByClaude } from "./claude-messages.ts";
+import { SIZE_FOR_CLAUDE } from "./claude-size.ts";
 import { PART_SIZE, STEP_SIZE_LIMIT } from "./loop.ts";
 import { Secrets } from "./output.ts";
 import { buildNativeModel, configuredKeys, isTooLong, loadProvidersConfig, type NativeModel, providerErrorDetail, providerErrorText } from "./provider.ts";
@@ -13,9 +14,6 @@ import { buildNativeModel, configuredKeys, isTooLong, loadProvidersConfig, type 
  * Claude Code tries again after most failures, up to eleven times over some minutes, but not after a request that it is told was
  * wrong. So that is what every failure is called here, and what goes away by itself was tried again before that by the client.
  */
-
-/** What a chat in Claude Code is to have where the server lets a request say it. With less it is shortened after a few files. */
-export const SIZE_FOR_CLAUDE = 65_536;
 
 /** An answer begins at once, and a server that loads a model or reads a long chat can say nothing for minutes. */
 const PING_MS = 10_000;

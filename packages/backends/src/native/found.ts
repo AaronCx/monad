@@ -20,6 +20,8 @@ export interface ServerModel {
   fits?: "yes" | "no-tools" | "no-chat" | "elsewhere" | "unshown";
   /** The most that it holds, in tokens, where the server says so: of an Ollama at all, of any other as it is loaded. */
   context?: number;
+  /** The most that it can be loaded with, of an LM Studio that has not loaded it. */
+  most?: number;
   /** Whether it can be shown pictures, where the server says so. */
   seesPictures?: boolean;
 }
@@ -76,9 +78,10 @@ function isPlainName(name: string, kind: "ollama" | ServerKind = "ollama"): bool
 function modelsIn({ is, held, loading, router }: Extract<Listing, { held: unknown }>): ServerLook {
   const models = new Map<string, ServerModel>();
   let odd = 0;
-  for (const { name, fits, context, seesPictures } of held.slice(0, MODEL_LIMIT)) {
+  for (const { name, fits, context, most, isLoaded, seesPictures } of held.slice(0, MODEL_LIMIT)) {
     if (isPlainName(name, is) && !models.has(name)) {
-      const said = { ...(context === undefined ? {} : { context }), ...(seesPictures === undefined ? {} : { seesPictures }) };
+      const holds = context === undefined ? {} : { context, ...(most === undefined || isLoaded ? {} : { most }) };
+      const said = { ...holds, ...(seesPictures === undefined ? {} : { seesPictures }) };
       models.set(name, { name, ...(fits && { fits }), ...(fits === "no-chat" || fits === "elsewhere" ? {} : said) });
     } else {
       odd += 1; // One that has the name of another could not be chosen.

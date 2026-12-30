@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
-import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
+import type { BackendFactory, BackendHooks, SessionBackend } from "@aaroncx/engine";
 import { isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
@@ -131,6 +131,27 @@ export interface ClaudeBackendOptions {
   isChat?: (sessionId: string) => boolean;
   /** Where monad keeps commandEnv, in a folder of its own. Without it the commands of a Claude that decides by itself get what monad sets for Claude Code alone. */
   commandEnvFile?: string;
+  /** What is otherwise in this start than in one with Claude (claude-local.ts). Throws where none may begin. */
+  change?: (session: SessionRecord, hooks: BackendHooks, env: Record<string, string | undefined>, signal: AbortSignal) => Promise<ChangedStart>;
+}
+
+/** A start of Claude Code with something else than Claude behind it. */
+export interface ChangedStart {
+  harness: AcpHarness;
+  /** For its process, beside what each has. Nothing of it stands in an argument. */
+  env: Record<string, string>;
+  /** Its options in place of those of vendorSessionMeta. */
+  options: (options: VendorOptions) => VendorOptions;
+  hooks: BackendHooks;
+  wrap: (backend: SessionBackend) => SessionBackend;
+}
+
+/** The options of a session of the vendor's (vendorSessionMeta). Named are those that monad reads again. */
+export interface VendorOptions {
+  settings: { env: Record<string, string>; permissions?: Partial<RefusingRules>; [name: string]: unknown };
+  settingSources: string[];
+  strictMcpConfig?: boolean;
+  [name: string]: unknown;
 }
 
 /**
@@ -409,7 +430,7 @@ function rulesIn(path: string, starts: "review" | "session"): RefusingRules {
 }
 
 /** The home folder of a process with this environment. */
-function homeOf(env: Record<string, string | undefined>): string {
+export function homeOf(env: Record<string, string | undefined>): string {
   return envValue(env, process.platform === "win32" ? "USERPROFILE" : "HOME") ?? homedir();
 }
 
@@ -636,10 +657,10 @@ export function vendorSessionMeta(
   session: VendorSessionTraits,
   rules: RefusingRules = NO_RULES,
   { address = VENDOR_ORIGIN, commandEnvFile }: { address?: string; commandEnvFile?: string } = {},
-): Record<string, unknown> {
+): { claudeCode: { options: VendorOptions; emitRawSDKMessages: unknown } } {
   const decides = decidesItself(session);
   const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" };
-  const settings: Record<string, unknown> = {
+  const settings: VendorOptions["settings"] = {
     remoteControlAtStartup: false,
     ...(decides ? {} : { disableAutoMode: "disable" }),
     disableAllHooks: true,
@@ -648,7 +669,7 @@ export function vendorSessionMeta(
   };
   const permissions: RefusingRules = { ...rules, deny: [...rules.deny, ...VENDOR_DENIES] };
   const managedSettings: Record<string, unknown> = { strictKnownMarketplaces: [], permissions };
-  const options: Record<string, unknown> = {
+  const options: VendorOptions = {
     settings,
     managedSettings,
     settingSources: ["user"],
@@ -1068,7 +1089,7 @@ function isAtLeast(version: string, least: string): boolean {
 /** The vendor's own address, which it has by itself. */
 const VENDOR_ORIGIN = "https://api.anthropic.com";
 /** The switches with which it talks to somebody else's server, or takes its settings or its sign-in from another place. */
-const ELSEWHERE =
+export const ELSEWHERE =
   /^(ANTHROPIC_(UNIX_SOCKET|PROFILE|CONFIG_DIR)|CLAUDE_CONFIG_DIR|HOME|XDG_CONFIG_HOME|CLAUDE_CODE_(CUSTOM_OAUTH_URL|USE_(ANTHROPIC_\w+|BEDROCK|COWORK_PLUGINS|FOUNDRY|GATEWAY\w*|MANTLE|VERTEX)))$/;
 
 function isVendorAddress(value: unknown): boolean {
@@ -1089,7 +1110,7 @@ function inFile<T>(path: string, find: (content: Record<string, unknown>) => T):
 }
 
 /** What `find` finds in the JSON file at `path` that can lead to another address, as a sentence. A file that cannot be read may name one. */
-function namesAddress(path: string, find: (content: Record<string, unknown>) => string | undefined): string | undefined {
+export function namesAddress(path: string, find: (content: Record<string, unknown>) => string | undefined): string | undefined {
   try {
     const name = inFile(path, find);
     return name && `${path} sets ${name}.`;
@@ -1100,9 +1121,14 @@ function namesAddress(path: string, find: (content: Record<string, unknown>) => 
 
 /** The files with settings of Claude Code's that count in every folder: the person's, and an administrator's. */
 function settingsFiles(home: string, managed: string | undefined): string[] {
+  return [...[".claude.json", ...["settings.json", ".config.json"].map((file) => join(".claude", file))].map((file) => join(home, file)), ...administratorsFiles(home, managed)];
+}
+
+/** Those of an administrator, which stand above what monad sets: what Anthropic's server gave the person's Claude Code, and those in `managed`. */
+export function administratorsFiles(home: string, managed: string | undefined): string[] {
   const more = managed && join(managed, "managed-settings.d");
   return [
-    ...[".claude.json", ...["settings.json", ".config.json", "remote-settings.json"].map((file) => join(".claude", file))].map((file) => join(home, file)),
+    join(home, ".claude", "remote-settings.json"),
     ...(managed === undefined ? [] : [join(managed, "managed-settings.json")]),
     ...(more && existsSync(more) ? readdirSync(more).map((file) => join(more, file)) : []),
   ];
@@ -1114,7 +1140,7 @@ function forClaudeAlone(address: string): Record<string, string> {
 }
 
 /** A value of `env` in the settings that count in every folder, the last file's: that one stands above the others. */
-function ownEnv(name: string, home: string, managed: string | undefined): string | undefined {
+export function ownEnv(name: string, home: string, managed: string | undefined): string | undefined {
   const values = settingsFiles(home, managed).map((file) => inFile(file, ({ env }) => (env as Record<string, unknown> | null | undefined)?.[name]));
   return values.findLast((value) => typeof value === "string") as string | undefined;
 }
@@ -1127,13 +1153,21 @@ function ownEnv(name: string, home: string, managed: string | undefined): string
  * their own settings of Claude Code set. The file that those name for this same purpose is read last, as in a session that asks.
  */
 export function commandEnv(home: string, address: string = VENDOR_ORIGIN, managed: string | undefined = MANAGED[process.platform]): string {
-  const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+  const lines = Object.entries(forClaudeAlone(address))
+    .filter(([name]) => ownEnv(name, home, managed) === undefined)
+    .map(([name, value]) => `if [ "\${${name}-}" = ${quoted(value)} ]; then unset ${name}; fi`);
+  return envFile("for each answer in which Claude decides by itself (decision record 0018)", lines, home, managed);
+}
+
+/** A text as a shell reads it whole. */
+export const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+
+/** Such a file, which monad writes anew `when`, with the person's own at its end. */
+export function envFile(when: string, lines: string[], home: string, managed: string | undefined): string {
   const file = ownEnv("CLAUDE_ENV_FILE", home, managed);
   return [
-    "# monad writes this file anew for each answer in which Claude decides by itself (decision record 0018).",
-    ...Object.entries(forClaudeAlone(address))
-      .filter(([name]) => ownEnv(name, home, managed) === undefined)
-      .map(([name, value]) => `if [ "\${${name}-}" = ${quoted(value)} ]; then unset ${name}; fi`),
+    `# monad writes this file anew ${when}.`,
+    ...lines,
     ...(file ? [`export CLAUDE_ENV_FILE=${quoted(file)}`, 'if [ -r "$CLAUDE_ENV_FILE" ]; then . "$CLAUDE_ENV_FILE"; fi'] : ["unset CLAUDE_ENV_FILE"]),
     "",
   ].join("\n");
@@ -1191,7 +1225,7 @@ export function otherAddress(home: string = homedir(), managed: string | undefin
 }
 
 /** Where an administrator's settings of Claude Code are. */
-const MANAGED: Partial<Record<NodeJS.Platform, string>> = { darwin: "/Library/Application Support/ClaudeCode", linux: "/etc/claude-code" };
+export const MANAGED: Partial<Record<NodeJS.Platform, string>> = { darwin: "/Library/Application Support/ClaudeCode", linux: "/etc/claude-code" };
 
 /**
  * Whether Claude Code can decide by itself as monadd runs it now, or why not (decision record 0018). `env` is monadd's own.
@@ -1283,25 +1317,30 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       });
     }
     const env = options.env ?? defaultChildEnv(options);
+    const changed = await options.change?.(record, hooks, env, signal);
+    const { harness, hooks: heard } = changed ?? { harness: CLAUDE_HARNESS, hooks };
     const rules = refusingRules(traits, record.cwd, env);
     const { commandEnvFile } = options;
     const address = envValue(env, "ANTHROPIC_BASE_URL"); // Of a test. The process of a person has none (defaultChildEnv).
-    const metaOf = (traits: VendorSessionTraits) => vendorSessionMeta(traits, rules, { address, commandEnvFile });
+    const metaOf = (traits: VendorSessionTraits) => {
+      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile });
+      return { ...meta, claudeCode: changed ? { ...claudeCode, options: changed.options(claudeCode.options) } : claudeCode };
+    };
     const sessionMeta = metaOf(traits);
     const decides = decidesItself(traits);
     if (decides && commandEnvFile !== undefined) {
       replaceOwnFile(commandEnvFile, commandEnv(homeOf(env), address));
     }
     const backend = await AcpClientBackend.start({
-      harness: CLAUDE_HARNESS,
+      harness,
       decides,
-      hasUltracode: (mode) => vendorHasUltracode({ ...traits, mode }),
+      hasUltracode: (mode) => changed === undefined && vendorHasUltracode({ ...traits, mode }),
       plans: hooks.lastVendorMode?.() === CLAUDE_HARNESS.decides?.planMode,
       command,
       cwd: record.cwd,
-      env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, record.pr === undefined, signal)) },
+      env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, record.pr === undefined, signal)), ...changed?.env },
       monadSessionId: record.id,
-      hooks,
+      hooks: heard,
       stderr: options.stderr,
       sessionMeta,
       // A session's trust, PR and origin never change, but its mode can. A
@@ -1394,7 +1433,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       if (decides) {
         await backend.setSessionMode(record.mode); // After the model, whose word it is whether there is such a mode.
       }
-      return backend;
+      return changed?.wrap(backend) ?? backend;
     } catch (error) {
       await backend.close().catch(() => {});
       throw error;

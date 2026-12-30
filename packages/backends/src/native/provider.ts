@@ -17,6 +17,7 @@ import {
   parseBackendId,
   safeBaseUrl,
 } from "@aaroncx/protocol";
+import { type SizeForClaude, sizeForClaude } from "./claude-size.ts";
 import { ChatCount } from "./lm-studio.ts";
 import { BusyServerError, elsewhere, isBroken, isCloudName, isSilence, lookAtOllama, ollamaModel, onlyToTalk, UnfitServerError, wasOther } from "./ollama.ts";
 import type { ServerLook, ServerModel } from "./found.ts";
@@ -317,7 +318,16 @@ export interface ProviderPlace {
 /** What monad's own loop can run on this computer, for the list of harnesses (decision record 0016). */
 export interface NativeSetup {
   /** The models that providers.json names and a session can run on. Of one whose size it does not say nothing is known here. */
-  models: Array<{ id: string; model: string; holdsLittle?: true; onlyTalks?: true; /** Absent where nobody says it. */ seesPictures?: boolean }>;
+  models: Array<{
+    id: string;
+    model: string;
+    holdsLittle?: true;
+    onlyTalks?: true;
+    /** Where its server says what it holds. */
+    forClaude?: SizeForClaude;
+    /** Absent where nobody says it. */
+    seesPictures?: boolean;
+  }>;
   /** The providers of those that none can run on: the key and the address are the provider's, so all have one reason. */
   unready?: Array<{ provider: string; wrong: Wrong }>;
   /** The servers that were asked for their models, but for one that nobody uses and that is not there; `look` is what came. */
@@ -387,6 +397,7 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
   const configured = secretKeys(config, env);
   const { servers, barred } = found ? foundServers(config, env, found) : { servers: [], barred: [] };
   const inFile = new Set(named.map(oneName));
+  const seenAt = new Map(servers.map(({ place, look }) => [place.id, look]));
   /** What each is, by a server's own word. */
   const said = new Map<string, ServerModel>(
     servers.flatMap(({ place, look }) => (look && "models" in look ? look.models.map((model) => [oneName(`${place.id}/${model.name}`), model] as const) : [])),
@@ -416,11 +427,15 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
       places.set(spec.provider, placeOf(spec.provider, config, env));
       try {
         buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
-        const { contextWindow = DEFAULT_CONTEXT_WINDOW, seesPictures: inFile } = config.models?.[name] ?? {};
-        const { context = contextWindow, fits, seesPictures = inFile } = said.get(oneName(name)) ?? alone.get(spec.provider) ?? {};
+        const own = config.models?.[name] ?? {};
+        const { contextWindow = DEFAULT_CONTEXT_WINDOW } = own;
+        const seen = said.get(oneName(name)) ?? alone.get(spec.provider);
+        const { context = contextWindow, fits, seesPictures = own.seesPictures } = seen ?? {};
         const holdsLittle = Math.min(contextWindow, context) < LITTLE_TEXT;
+        const server = seenAt.get(spec.provider);
+        const forClaude = seen && server && !("loading" in server && server.loading) ? sizeForClaude(server.is, seen, own) : undefined;
         const can = { ...(fits === "no-tools" ? { onlyTalks: true as const } : {}), ...(seesPictures === undefined ? {} : { seesPictures }) };
-        models.push({ id, model: spec.model, ...(holdsLittle ? { holdsLittle } : {}), ...can });
+        models.push({ id, model: spec.model, ...(holdsLittle ? { holdsLittle } : {}), ...can, ...(forClaude && { forClaude }) });
       } catch (error) {
         const { names: others = [], why = (error as Error).message } = cannotRun.get(spec.provider) ?? {};
         cannotRun.set(spec.provider, { names: [...others, name], why });
