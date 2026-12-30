@@ -88,6 +88,14 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         }
     }
 
+    /// A way to the computer besides the address of its pairing (decision record 0023).
+    public struct Way: Codable, Hashable, Sendable {
+        public enum Kind: String, Codable, Sendable { case home }
+        public var kind: Kind
+        public var hosts: [String]
+        public var port: Int
+    }
+
     public var id: String
     public var name: String
     public var platform: String
@@ -95,6 +103,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     /// What this monadd can do, so that an app can talk to an older one.
     public var capabilities: [String]
     public var backends: [Backend]?
+    /// Those that are open now, and all of them. Nil from a computer without ways-v1.
+    public var ways: [Way]? = nil
 
     /// Its backends say to which harness they belong, and why one is not ready.
     public var supportsHarnesses: Bool { capabilities.contains("harness-v1") }
@@ -116,6 +126,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public var supportsChanges: Bool { capabilities.contains("changes-v1") }
     /// It says how much of a plan is used. No computer does yet.
     public var supportsLimits: Bool { capabilities.contains("limits-v1") }
+    /// It says by which ways a phone reaches it without Tailscale.
+    public var supportsWays: Bool { capabilities.contains("ways-v1") }
 
     /// What a model is called. A session has only its id, and the same id can be another model at another backend.
     public func model(_ id: String?, of backend: String) -> String? {
@@ -140,7 +152,24 @@ extension MachineInfo {
             id: try fields.decode(String.self, forKey: .id), name: try fields.decode(String.self, forKey: .name),
             platform: try fields.decode(String.self, forKey: .platform), version: try fields.decode(String.self, forKey: .version),
             capabilities: try fields.decode([String].self, forKey: .capabilities),
-            backends: try fields.decodeIfPresent(Lenient<Backend>.self, forKey: .backends)?.items)
+            backends: try fields.decodeIfPresent(Lenient<Backend>.self, forKey: .backends)?.items,
+            ways: (try? fields.decodeIfPresent(Lenient<Way>.self, forKey: .ways))?.items)
+    }
+
+    /// Where it is in the network that it shares with this phone, in its own order. What cannot be there is left out, and so is what is more than any
+    /// computer has: each address is asked, and each name asks everybody around.
+    public var homeAddresses: [HomeAddress] {
+        var (homes, names): ([HomeAddress], Int) = ([], 0)
+        for way in ways ?? [] {
+            for host in way.hosts where HomeAddress.canBe(host) {
+                guard let port = UInt16(exactly: way.port), port > 0 else { continue }
+                let home = HomeAddress(host: host, port: port)
+                if homes.contains(home) || (home.isName ? names == 1 : homes.count - names == 16) { continue }
+                homes.append(home)
+                if home.isName { names += 1 }
+            }
+        }
+        return homes
     }
 }
 
