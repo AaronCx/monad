@@ -6,14 +6,34 @@ public protocol Transport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
     /// The answer's head, and then its body as it arrives. Ending the stream ends the request.
     func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>)
+    /// Ends what is under way. Whatever is asked after this fails.
+    func close()
+    /// Another way takes its place: `.streams` ends the streams and lets the rest go on, `.all` ends everything, and nothing more goes out on it.
+    func cut(_ what: Cut)
+    /// What is asked from now on gets a new connection. What is under way goes on.
+    func renew()
+    /// `call` is told when a connection broke or went silent, or when none could be made. Not when this app ended a request.
+    func onBreak(_ call: @escaping @Sendable (Break) -> Void)
 }
+
+extension Transport {
+    public func close() {}
+    public func cut(_: Cut) {}
+    public func renew() {}
+    public func onBreak(_: @escaping @Sendable (Break) -> Void) {}
+}
+
+public enum Cut: Sendable { case streams, all }
+/// `notMade`: nobody was there, or nobody answered in time.
+public enum Break: Sendable { case broke, notMade }
 
 /// Requests over the network. Nothing of them is written to the phone, and no redirect is followed: monadd has none. Before anything of a
 /// body is read, its head has to look like one of monadd's.
 public final class NetworkTransport: Transport {
     /// No answer of monadd is larger.
     public let largestAnswer: Int
-    /// Where it connects to in the place of the request's own address. Only in a Debug build.
+    /// Where it connects to in the place of the request's own address: at home, and in a Debug build for a monadd of a test. What is signed and
+    /// sealed has the address of the link all the same.
     private let otherAddress: String?
     /// The delegate of the sessions, which keep it until they are told to end. So it is not this object, and this one can go.
     private let requests: Requests
@@ -32,9 +52,14 @@ public final class NetworkTransport: Transport {
         self.init(largestAnswer: largestAnswer, patience: patience, silence: silence, otherAddress: nil)
     }
 
+    /// To a computer in the network that both are in. Nothing of a request goes to anybody but the one with this key.
+    convenience init(home: HomeAddress, signKey: Data, patience: TimeInterval = 20, silence: Duration = .seconds(17)) {
+        self.init(
+            largestAnswer: ProofLimit.sealedAnswer, patience: patience, silence: silence, otherAddress: "https://\(home.host):\(home.port)", signKey: signKey)
+    }
+
     #if DEBUG
-    /// For a monadd in test mode, which listens on this device and has no Tailscale in front of it. Only the connection goes there:
-    /// what is signed and sealed has the address of the link, as everywhere.
+    /// For a monadd in test mode, which listens on this device and has no Tailscale in front of it.
     public convenience init(loopbackPort: UInt16) {
         self.init(largestAnswer: ProofLimit.sealedAnswer, patience: 20, silence: .seconds(17), otherAddress: "http://127.0.0.1:\(loopbackPort)")
     }
@@ -45,18 +70,20 @@ public final class NetworkTransport: Transport {
     }
     #endif
 
-    private init(largestAnswer: Int, patience: TimeInterval, silence: Duration, otherAddress: String?) {
+    private init(largestAnswer: Int, patience: TimeInterval, silence: Duration, otherAddress: String?, signKey: Data? = nil) {
         self.largestAnswer = largestAnswer
         self.patience = patience
         self.silence = silence
         self.otherAddress = otherAddress
-        requests = Requests(largestAnswer: largestAnswer)
+        requests = signKey.map { HomeRequests(largestAnswer: largestAnswer, signKey: $0) } ?? Requests(largestAnswer: largestAnswer)
     }
 
     deinit { close() }
 
-    /// Ends what is under way. Whatever is asked after this fails.
     public func close() { requests.close() }
+    public func cut(_ what: Cut) { requests.cut(what) }
+    public func renew() { requests.leave(requests.session) }
+    public func onBreak(_ call: @escaping @Sendable (Break) -> Void) { requests.told.withLock { $0 = call } }
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let body = BodyBuffer(room: largestAnswer)
@@ -109,8 +136,8 @@ public final class NetworkTransport: Transport {
     private func begin(_ request: URLRequest, _ body: BodyBuffer) async throws -> (HTTPURLResponse, BodyReader) {
         let (task, session) = try requests.make(prepared(request, isStream: body.isStream), body: body)
         let reader = BodyReader(transport: self, session: session, task: task, body: body)
-        let head = try await listen(to: body, on: session) {
-            try await withCheckedThrowingContinuation { requests.start(task, head: $0) }
+        let head = try await listen(to: body, on: session, ifSilent: .notMade) {
+            try await withCheckedThrowingContinuation { requests.start(task, body, head: $0) }
         } onCancel: {
             task.cancel()
         }
@@ -119,8 +146,9 @@ public final class NetworkTransport: Transport {
 
     /// Waits for what comes next of an answer. A connection can be dead without a word, and URLSession would put all that is asked next on the
     /// same one, for minutes. So when nothing came for too long, that goes out on another one.
+    /// `how`: what it means when a stream is left for that.
     fileprivate func listen<Part: Sendable>(
-        to body: BodyBuffer, on session: URLSession, _ next: () async throws -> Part, onCancel end: @Sendable () -> Void
+        to body: BodyBuffer, on session: URLSession, ifSilent how: Break, _ next: () async throws -> Part, onCancel end: @Sendable () -> Void
     ) async throws -> Part {
         let start = ContinuousClock.now
         do {
@@ -129,7 +157,7 @@ public final class NetworkTransport: Transport {
                 onCancel: {
                     // Nobody says of a stream that it went silent: whoever waited for it just leaves. Any other answer can take long.
                     // Before the end of it, or whoever hears of that could still ask on the old connection.
-                    if body.isStream, start.duration(to: .now) > silence { requests.leave(session) }
+                    if body.isStream, start.duration(to: .now) > silence, requests.leave(session) { requests.tell(how) }
                     end()
                 })
         } catch let error as URLError where error.code == .timedOut {
@@ -154,7 +182,7 @@ private final class BodyReader: Sendable {
     deinit { task.cancel() }
 
     func next() async throws -> Data? {
-        try await transport.listen(to: body, on: session) {
+        try await transport.listen(to: body, on: session, ifSilent: .broke) {
             try await body.next()
         } onCancel: {
             body.end(.left)
@@ -241,6 +269,11 @@ final class BodyBuffer: Sendable {
         state.withLock { if case .whole = $0.end { true } else { false } }
     }
 
+    /// Why it ended early, as long as nobody was told.
+    var failure: (any Error)? {
+        state.withLock { if case .failed(let error) = $0.end { error } else { nil } }
+    }
+
     /// All that came since the last time, or nil at the end. Why it ended early is thrown once.
     func next() async throws -> Data? {
         await withCheckedContinuation { reader in
@@ -274,10 +307,12 @@ final class BodyBuffer: Sendable {
     }
 }
 
-private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+private class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private struct Opening {
         var head: CheckedContinuation<HTTPURLResponse, any Error>?
         let body: BodyBuffer
+        /// Whoever is at the other end is not the computer.
+        var isStrange = false
     }
 
     private let lock = NSLock()
@@ -286,13 +321,19 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
     /// What the next request goes out on. All requests to a computer share the connection of one session, and no other session uses it.
     private lazy var current: URLSession = newSession()
     private var isClosed = false
+    /// Another way took the place of this one for good.
+    private var isCut = false
     private let largestAnswer: Int
+    /// Who hears of a break.
+    let told = Mutex<@Sendable (Break) -> Void> { _ in }
 
     init(largestAnswer: Int) { self.largestAnswer = largestAnswer }
 
     var session: URLSession { lock.withLock { current } }
 
-    private func newSession() -> URLSession {
+    private func newSession() -> URLSession { URLSession(configuration: configuration(), delegate: self, delegateQueue: nil) }
+
+    func configuration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
@@ -300,7 +341,7 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        return configuration
     }
 
     func close() {
@@ -314,8 +355,8 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
     }
 
     /// The connection of this session can be dead, so what is asked from now on gets another one. What still runs here goes on, and then the
-    /// session ends by itself.
-    func leave(_ session: URLSession) {
+    /// session ends by itself. False when that one was left before.
+    @discardableResult func leave(_ session: URLSession) -> Bool {
         let isLeft = lock.withLock {
             // Somebody else who waited on the same connection can have left it before.
             guard !isClosed, session === current else { return false }
@@ -323,25 +364,49 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
             return true
         }
         if isLeft { session.finishTasksAndInvalidate() }
+        return isLeft
     }
+
+    func tell(_ how: Break) { told.withLock { $0 }(how) }
+
+    func cut(_ what: Cut) {
+        let ended = lock.withLock {
+            if what == .all { isCut = true }
+            let ended = openings.filter { what == .all || $0.value.body.isStream }
+            // In here, or `start` finds neither the opening nor why it is gone.
+            for (task, opening) in ended {
+                opening.body.end(.failed(Self.moved(opening.body)))
+                openings[task] = nil
+            }
+            return ended
+        }
+        for (task, opening) in ended {
+            opening.head?.resume(throwing: Self.moved(opening.body))
+            task.cancel()
+        }
+    }
+
+    /// A stream is opened again on the other way. Of anything else nobody knows what became of it, as with any line that breaks.
+    private static func moved(_ body: BodyBuffer) -> any Error { body.isStream ? MachineFailure.moved : URLError(.networkConnectionLost) }
 
     /// A session that has ended raises an exception for a new task, so nobody may end or leave it between the look and the task.
     func make(_ request: URLRequest, body: BodyBuffer) throws -> (URLSessionDataTask, URLSession) {
         try lock.withLock {
             if isClosed { throw URLError(.cancelled) }
+            if isCut { throw Self.moved(body) }
             let task = current.dataTask(with: request)
             openings[task] = Opening(body: body)
             return (task, current)
         }
     }
 
-    func start(_ task: URLSessionDataTask, head: CheckedContinuation<HTTPURLResponse, any Error>) {
+    func start(_ task: URLSessionDataTask, _ body: BodyBuffer, head: CheckedContinuation<HTTPURLResponse, any Error>) {
         let isThere = lock.withLock {
             openings[task]?.head = head
             return openings[task] != nil
         }
-        // It can be over already, when it was cancelled before it began.
-        if isThere { task.resume() } else { head.resume(throwing: URLError(.cancelled)) }
+        // It can be over already, when it was cut or cancelled before it began.
+        if isThere { task.resume() } else { head.resume(throwing: body.failure ?? URLError(.cancelled)) }
     }
 
     func urlSession(_: URLSession, dataTask task: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
@@ -373,8 +438,17 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
         if !body.add(data) { task.cancel() }
     }
 
-    func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        guard let opening = lock.withLock({ openings.removeValue(forKey: task) }) else { return }
+    /// Not the computer, so nothing goes out for this task. URLSession says of its end only that it was cancelled.
+    func refuse(_ task: URLSessionTask) { lock.withLock { openings[task]?.isStrange = true } }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let (found, isCurrent) = lock.withLock { (openings.removeValue(forKey: task), session === current) }
+        guard let opening = found else { return }
+        let error = opening.isStrange ? URLError(.serverCertificateUntrusted) : error
+        // Before whoever asked hears of it, or he could still ask on the old connection. A break of one that was left before says nothing new.
+        if isCurrent, let code = (error as? URLError)?.code, code != .cancelled {
+            tell(opening.head == nil || code == .networkConnectionLost ? .broke : .notMade)
+        }
         opening.head?.resume(throwing: error ?? URLError(.badServerResponse))
         opening.body.end(error.map { .failed($0) } ?? .whole)
     }
@@ -383,5 +457,38 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
         _: URLSession, task _: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest
     ) async -> URLRequest? {
         nil
+    }
+}
+
+/// Those to a computer in the network that both are in. No authority and no name counts there, and nothing goes out before the computer has shown its key.
+private final class HomeRequests: Requests, @unchecked Sendable {
+    private let signKey: Data
+
+    init(largestAnswer: Int, signKey: Data) {
+        self.signKey = signKey
+        super.init(largestAnswer: largestAnswer)
+    }
+
+    override func configuration() -> URLSessionConfiguration {
+        let configuration = super.configuration()
+        // monadd takes nothing older, and Bun does not hold it to that.
+        configuration.tlsMinimumSupportedProtocolVersion = .TLSv13
+        // It speaks HTTP/1.1 there, where a stream has a connection for itself. monadd allows a phone six of them.
+        configuration.httpMaximumConnectionsPerHost = 16
+        // A proxy of this network leads out of it.
+        configuration.connectionProxyDictionary = [:]
+        configuration.allowsCellularAccess = false
+        return configuration
+    }
+
+    /// Never the default: with that anybody's certificate from a public authority would be good enough.
+    func urlSession(
+        _: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        guard let trust = challenge.protectionSpace.serverTrust, ComputerKey.fits(trust, signKey) else {
+            refuse(task)
+            return (.cancelAuthenticationChallenge, nil)
+        }
+        return (.useCredential, URLCredential(trust: trust))
     }
 }

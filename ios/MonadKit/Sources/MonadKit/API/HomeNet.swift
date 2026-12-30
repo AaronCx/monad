@@ -1,4 +1,6 @@
 import Foundation
+import Network
+import Security
 
 /// Where a computer is in the network that both are in.
 public struct HomeAddress: Codable, Hashable, Sendable {
@@ -57,5 +59,85 @@ enum IPv4 {
     /// 10/8, 172.16/12, 192.168/16, and 169.254/16, which computers give themselves where nobody else does. The same as monadd takes at its door.
     static func isPrivate(_ number: UInt32) -> Bool {
         number >> 24 == 10 || number >> 20 == 0xAC1 || number >> 16 == 0xC0A8 || number >> 16 == 0xA9FE
+    }
+}
+
+/// Whether whoever is at the other end has this key. No name, no date and no issuer counts: the key came with the pairing, and nothing else did.
+enum ComputerKey {
+    /// `signKey` is X9.63, uncompressed.
+    static func fits(_ trust: SecTrust, _ signKey: Data) -> Bool {
+        guard let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first, let key = SecCertificateCopyKey(leaf),
+            let bytes = SecKeyCopyExternalRepresentation(key, nil) as Data?
+        else { return false }
+        return bytes == signKey
+    }
+}
+
+/// What the ways to a computer need from the phone it runs on. Tests and the demo have others.
+public struct HomeNet: Sendable {
+    public var networks: @Sendable () -> [PhoneNetwork]
+    /// Whether the one with this key is there. `refused`: iOS does not let it through, and the answer comes when it does, or never.
+    public var knock: @Sendable (_ at: HomeAddress, _ signKey: Data, _ refused: @escaping @Sendable () -> Void) async -> Bool
+    public var line: @Sendable (_ to: HomeAddress, _ signKey: Data) -> any Transport = { NetworkTransport(home: $0, signKey: $1) }
+    public var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+
+    public init(
+        networks: @escaping @Sendable () -> [PhoneNetwork],
+        knock: @escaping @Sendable (_ at: HomeAddress, _ signKey: Data, _ refused: @escaping @Sendable () -> Void) async -> Bool
+    ) { (self.networks, self.knock) = (networks, knock) }
+
+    /// In no network, so nobody is asked.
+    public static let none = HomeNet(networks: { [] }, knock: { _, _, _ in false })
+    public static let phone = HomeNet(networks: networksNow, knock: knock)
+
+    /// The private networks that this phone is in, by what each can do and not by its name, about which Apple promises nothing. Mobile data and a VPN are
+    /// lines from one point to another.
+    private static func networksNow() -> [PhoneNetwork] {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0, let start = first else { return [] }
+        defer { freeifaddrs(first) }
+        return sequence(first: start, next: { $0.pointee.ifa_next }).compactMap { one in
+            let flags = Int32(bitPattern: one.pointee.ifa_flags), wanted = IFF_UP | IFF_RUNNING | IFF_BROADCAST
+            guard flags & (wanted | IFF_LOOPBACK | IFF_POINTOPOINT) == wanted, let address = number(one.pointee.ifa_addr), IPv4.isPrivate(address),
+                let mask = number(one.pointee.ifa_netmask)
+            else { return nil }
+            return PhoneNetwork(address: address & mask, mask: mask)
+        }
+    }
+
+    /// Nil for what is no IPv4 address.
+    private static func number(_ address: UnsafeMutablePointer<sockaddr>?) -> UInt32? {
+        guard let address, address.pointee.sa_family == sa_family_t(AF_INET) else { return nil }
+        return address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+    }
+
+    /// Greets whoever is there, looks at the key and leaves. Nothing of a request is in it, and monadd's server does not hear of it.
+    private static func knock(at home: HomeAddress, _ signKey: Data, _ refused: @escaping @Sendable () -> Void) async -> Bool {
+        guard let port = NWEndpoint.Port(rawValue: home.port) else { return false }
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
+        sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, done in
+            done(ComputerKey.fits(sec_trust_copy_ref(trust).takeRetainedValue(), signKey))
+        }, .global())
+        let parameters = NWParameters(tls: tls)
+        parameters.preferNoProxies = true
+        parameters.prohibitedInterfaceTypes = [.cellular]
+        let connection = NWConnection(host: NWEndpoint.Host(home.host), port: port, using: parameters)
+        let (answers, out) = AsyncStream<Bool>.makeStream()
+        connection.stateUpdateHandler = { [weak connection] state in
+            switch state {
+            case .ready: out.yield(true)
+            // iOS tries it again by itself when the person allows it.
+            case .waiting where connection?.currentPath?.unsatisfiedReason == .localNetworkDenied: refused()
+            // Also for another key and for a port that is shut. It would wait for good.
+            case .waiting, .failed: out.yield(false)
+            default: break
+            }
+        }
+        connection.start(queue: .global())
+        defer { connection.cancel() }
+        // Whoever is cancelled gets out of this.
+        for await isThere in answers { return isThere }
+        return false
     }
 }

@@ -42,7 +42,7 @@ public enum StreamItem: Equatable, Sendable {
     /// The computer is there, and it is the one that this phone knows.
     case opened
     case event(ServerSentEvent)
-    /// The connection is gone, and there will be another try.
+    /// The connection is gone, and there will be another try. After `.moved` there is one at once.
     case lost(MachineFailure, retryIn: Duration)
     /// What comes next does not get through on a stream, and another one would begin with the same. So there will be none, and what is
     /// missing has to be read in another way. Only a stream that goes by numbers says this.
@@ -155,7 +155,8 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
             let (calls, start) = (calls, lastId)
             let end = await readOnce()
             if Task.isCancelled { break }
-            if lastId != start { torn = 0 } else if case .failed = end, cut == nil, pieceBegan != nil { torn += 1 }
+            // One that moved broke nowhere.
+            if lastId != start { torn = 0 } else if case .failed(let why) = end, why != .moved, cut == nil, pieceBegan != nil { torn += 1 }
             if let provenAt, provenAt.duration(to: clock.now) >= Self.workingLife { failures = 0 }
             let failure: MachineFailure
             switch end {
@@ -173,6 +174,10 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
             if failure.isFinal {
                 out.yield(.ended(failure))
                 break
+            }
+            if failure == .moved {
+                out.yield(.lost(failure, retryIn: .zero))
+                continue
             }
             let wait = backoff.pause(after: failure, failures: failures)
             if failure == .locked {
