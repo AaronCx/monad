@@ -551,6 +551,91 @@ import Testing
         await stage.end()
     }
 
+    /// Nor with the conversation, which goes with its last screen. `sends`: they go out from there. Else the disk has room again, and takes them.
+    @Test(arguments: [false, true]) func aDiskWithoutRoomLosesNoneInTheList(sends: Bool) async throws {
+        let host = FakeMachine(name: "Studio"), large = Photo.tiny(1, room: 200_000)
+        await host.set(takesPhotos: true)
+        let session = await host.tell("a"), app = try await app(with: host), machine = app.machines[0], store = machine.store
+        try await store.fill()
+        weak var gone: ConversationModel?
+        do {
+            let talk = machine.conversation(session)
+            gone = talk
+            await talk.open()
+            await talk.tray.add([{ large }])
+            talk.draft = "look"
+            try await eventually("the words are kept") { try await store.draft(for: session) == "look" }
+            await talk.close()
+        }
+        try await eventually("the conversation goes") { gone == nil }
+        #expect(try await store.picture(large.sha256, in: session) == nil)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        #expect(talk.draft == "look" && talk.tray.attachments.map(\.sha256) == [large.sha256])
+        if sends {
+            await talk.send()
+            try await eventually("it is in the conversation") { talk.outbox.isEmpty && talk.isFieldEmpty }
+            #expect(await host.requests.count { $0 == "POST /attachments" } == 1)
+            let blocks = await host.log(of: session).last { $0.kind == .prompt }?.payload["prompt"]?.array ?? []
+            #expect(blocks.compactMap { $0["text"]?.string } == ["look"])
+            #expect(blocks.compactMap { $0["uri"]?.string } == ["monad-attachment:\(large.sha256)"])
+        } else {
+            try await store.fill(isFull: false)
+            talk.draft = "look here"
+            try await eventually("the photo is kept") { try await store.picture(large.sha256, in: session) == large.jpeg }
+        }
+        await talk.close()
+        await app.end()
+    }
+
+    /// They are in memory, and nothing there gives way by itself. What nobody can send any more goes, wherever that shows.
+    @Test(arguments: ["taken out", "sent", "archived", "archived in it", "archived in a break", "removed"])
+    func aPhotoThatTheDiskRefusedIsNotKeptForGood(what: String) async throws {
+        let host = FakeMachine(name: "Studio"), large = Photo.tiny(1, room: 200_000)
+        await host.set(takesPhotos: true)
+        let (session, second) = (await host.tell("a"), await host.tell("b"))
+        let app = try await app(with: host), other = try await MonadModelsTests.app(with: host), machine = app.machines[0], store = machine.store
+        try await store.fill()
+        weak var gone: ConversationModel?
+        do {
+            let talk = machine.conversation(session)
+            gone = talk
+            await talk.open()
+            try await eventually("live") { talk.link == .live && talk.canSend }
+            await talk.tray.add([{ large }])
+            talk.draft = "look"
+            try await eventually("the words are kept") { try await store.draft(for: session) == "look" }
+            #expect(machine.unsaved == [session: [large.sha256: large.jpeg]])
+            switch what {
+            case "taken out": talk.tray.remove(try #require(talk.tray.items.first).id)
+            case "sent": await talk.send()
+            case "archived in it":
+                #expect(await machine.mark(session, archived: true) == nil)
+                // Whoever has it open can still send it.
+                #expect(machine.unsaved[session] != nil)
+            default: break
+            }
+            if ["taken out", "sent"].contains(what) { try await eventually("nothing names it") { machine.unsaved.isEmpty } }
+            await talk.close()
+        }
+        try await eventually("the conversation goes") { gone == nil }
+        #expect(machine.unsaved.isEmpty == ["taken out", "sent"].contains(what))
+        switch what {
+        case "archived": #expect(await other.machines[0].mark(session, archived: true) == nil)
+        case "archived in it": _ = machine.conversation(second)
+        case "archived in a break":
+            await app.becomeInactive()
+            #expect(await other.machines[0].mark(session, archived: true) == nil)
+            await app.becomeActive()
+        case "removed": await machine.end()
+        default: break
+        }
+        try await eventually("it is gone") { machine.unsaved.isEmpty }
+        await app.end()
+        await other.end()
+    }
+
     // MARK: Those behind it
 
     /// "And the second one?" means nothing without the photos before it.
