@@ -10,7 +10,7 @@ import Testing
     private static let invalid = MachineFailure.refused(status: 400, code: "invalid_request", message: "The request is not valid.")
     private static let reused = MachineFailure.refused(status: 409, code: "prompt_id_reused", message: "This message id was already used for something else.")
     private static let missing = MachineFailure.refused(
-        status: 409, code: "attachment_missing", message: "A picture of this message is not on the computer any more. Send it again.")
+        status: 409, code: "attachment_missing", message: "A picture or file of this message is not on the computer any more. Send it again.")
     private static let nothing = MachineFailure.refused(status: 404, code: "not_found", message: "There is nothing here.")
 
     /// As small as one can be of which a computer sees no more than its two ends.

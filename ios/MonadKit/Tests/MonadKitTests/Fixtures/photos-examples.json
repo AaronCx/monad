@@ -42,7 +42,7 @@
       "answer": {
         "error": {
           "code": "attachment_refused",
-          "message": "monad takes only whole JPEG pictures."
+          "message": "monad takes whole JPEG pictures and text files in UTF-8, and this is neither."
         }
       }
     },
@@ -103,7 +103,7 @@
       "answer": {
         "error": {
           "code": "attachment_missing",
-          "message": "A picture of this message is not on the computer any more. Send it again."
+          "message": "A picture or file of this message is not on the computer any more. Send it again."
         }
       }
     },
@@ -235,7 +235,7 @@
       "answer": {
         "error": {
           "code": "attachment_missing",
-          "message": "A picture of this message is not on the computer any more. Send it again."
+          "message": "A picture or file of this message is not on the computer any more. Send it again."
         }
       }
     },
