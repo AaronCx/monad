@@ -112,8 +112,9 @@ final class ModelListTests: XCTestCase {
                 if wanted.isHittable && (way > 0 ? wanted.frame.maxY <= app.frame.maxY - 40 : top.isHittable && top.frame.minY >= title.frame.maxY) { break }
                 scroll(by: way)
             }
-            // The next computer has to be asked for first, and its page is an answer to the tap too. For half a second after something moved none counts.
-            var counts: Bool { wanted.wait(for: \.isSelected, toEqual: true, timeout: 3) || page.exists }
+            // The next computer has to be asked for first, and its page is an answer to the tap too, which a slow Mac shows after some seconds. For half
+            // a second after something moved no tap counts.
+            var counts: Bool { (0..<5).contains { _ in page.waitForExistence(timeout: 1) || wanted.wait(for: \.isSelected, toEqual: true, timeout: 1) } }
             for _ in 0..<3 {
                 wanted.tap()
                 if counts { break }
@@ -135,9 +136,10 @@ final class ModelListTests: XCTestCase {
         let bar = app.navigationBars.firstMatch, name = bar.staticTexts["monad"].firstMatch
         XCTAssert(title.isHittable || bar.frame.contains(title.frame) && !name.isHittable, "the title went with its rows: \(title.frame), \(bar.frame)")
 
-        // The row under it is not to be seen, so nobody has tapped that.
-        title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertFalse(marked.wait(for: \.isSelected, toEqual: false, timeout: 2), "a tap on the title chose what is under it")
+        // The row under it is not to be seen, so nobody has tapped that. The frame has the piece above the title in it, and ends with its line. Above
+        // the sheet a tap closes it.
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 1)).withOffset(CGVector(dx: 0, dy: -12)).tap()
+        XCTAssertFalse(marked.wait(for: \.isSelected, toEqual: false, timeout: 2), "a tap on the title chose what is under it, or closed the sheet")
 
         let off = row("llama-5-70b")
         for _ in 0..<6 where !(off.exists && off.isHittable) { scroll(by: 100) }
