@@ -12,6 +12,8 @@ public enum PhotoOffer: Equatable, Sendable {
         case blind
         /// The computer does not know whether it can.
         case notKnown
+        /// The computer does not offer the model now, and so says nothing of it. The chat keeps it.
+        case notOffered
     }
 
     /// The computer is too old for photos.
