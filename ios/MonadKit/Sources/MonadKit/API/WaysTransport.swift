@@ -15,7 +15,7 @@ public struct WayNow: Hashable, Sendable {
 }
 
 /// Brings the requests of one computer to it by the way that works now (decision record 0023): straight in the network that both are in, or
-/// through Tailscale. Each goes out on one way. What becomes of it is up to whoever asked: nothing is sent again here.
+/// through Tailscale. Each goes out on one way. What becomes of it is up to whoever asked: nothing that went out is sent again here.
 public final class WaysTransport: Transport {
     /// Whoever is asked next is asked this much later, and then requests go through Tailscale.
     static let step = Duration.milliseconds(250)
@@ -80,10 +80,16 @@ public final class WaysTransport: Transport {
     // MARK: Requests
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (place, line) = try await line()
-        let answer = try await line.send(request)
-        heard(answer.1.statusCode, on: place)
-        return answer
+        while true {
+            let (place, line) = try await line()
+            do {
+                let answer = try await line.send(request)
+                heard(answer.1.statusCode, on: place)
+                return answer
+            } catch let failure as MachineFailure where failure == .moved {
+                // That way was left right after it was chosen for this one, and nothing of it went out. So it cannot run twice.
+            }
+        }
     }
 
     public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
