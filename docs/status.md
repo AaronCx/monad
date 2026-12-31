@@ -111,9 +111,14 @@ Built 2026-12-31 on `feat/phone-photos`. A person chooses up to five photos, in 
   and "Again" sends only what is missing. What was sent behind such a message stays on the phone with it, also when that one is taken back.
 - **Nothing goes to a model that cannot see**, to one of which that is not known, or to somebody else than at the tap. That is asked again before each photo and before the message.
   Who gets a chat goes by what the computer says of it, not by its title.
-- **Nobody signs a message in a conversation while its photos are not on screen.** Each message tells whether at least half of its photos are to be seen, and without that the app
-  asks for no finger. Long words below them scroll in a box of their own, or photos and "Again" would not fit on one screen. For a start the sheet in which they were chosen has to be
-  open, and the photos can be scrolled away there or behind the page that says who gets the chat.
+- **Nobody signs a message in a conversation before each of its photos was to be seen.** Each photo tells what stands in its place: a spinner, a sign, the picture, or the picture with
+  at least half of it on screen. The app asks for the finger once each was there that last way, and while at least half of the place of all of them is on screen. They need not be there
+  at the same time, because five do not fit above the keyboard of a folded phone. Each screen of a conversation counts for itself, and what it saw goes with it and with the message.
+  Without that the app asks for no finger, and says which it is: the photos are not on screen, one is not there yet, or not each was looked at. A photo that this app cannot show, or
+  that is neither on the phone nor on the computer, is said before the finger, with what to do: take the message back and that photo out. A session in which nothing is signed waits for
+  none of this.
+- **There is room to see them.** Long words below them scroll in a box of their own, and the keyboard closes when a message with photos is sent that needs a finger. For a start the
+  sheet in which they were chosen has to be open, and the photos can be scrolled away there or behind the page that says who gets the chat.
 - **The photos of what was not sent are on the phone's disk** beside the draft and the outbox, and are written in one transaction with them. Where the disk has no room for
   the photos, the words are kept without them, and the photos stay in memory until the app ends or the session is archived. After that such a message does not go out alone: it says
   that a photo of it is gone. They go with the message, and are wiped from the file. Those of a conversation are not kept there.
@@ -126,12 +131,18 @@ Measured in a simulator with iOS 26.5, in a small app of its own:
 - iOS puts the copy that it hands over into the caches of the app, in the folder with the name of the app, and one stays there when the app ends in the middle of that. So
   pictures there are deleted at each start.
 
+Measured on a Mac with macOS 27.2, in a small Catalyst app with those parts of the views that tell what is on screen:
+
+- "To the newest" makes the rows anew, and an old one can speak after the new one has. So each row has an identity, and takes back only what it said itself.
+- A photo is told as seen when its picture comes after its place is on screen, when it comes before that, when a sheet over it goes, and in the new row after "To the newest".
+- With 200 points above the keyboard two of five photos were seen, and all five once the keyboard had gone, also where somebody had scrolled up by 30 points before.
+
 What only an iPhone can show:
 
 - The lock and its cover with the picker open: after a minute elsewhere, and while it is folded and unfolded.
 - A photo that is only in iCloud, with a connection and without one. RAW, Live Photos, HDR and 48 megapixels: colours, time and memory.
 - That the copy which iOS hands over is in the same folder there and none is left in it, and whether it is encrypted while the phone is locked.
-- A signed message with photos, long words and the keyboard on the outer screen, on its side: how much of the photos can be seen there above "Again".
+- A signed message with five photos and long words on the outer screen, upright and on its side, and with the largest letters: whether each photo and "Again" can be reached there.
 - Five photos on the go and in weak Wi-Fi: how long they take, and whether the conversation goes on meanwhile. One that takes longer than 30 seconds, through Tailscale.
 - Leaving the app, or locking the phone, right after "Send". Face ID after a long upload.
 - VoiceOver on a photo in the field. And whether a photographed screen can still be read at 2,000 pixels, by a person and by the model.
