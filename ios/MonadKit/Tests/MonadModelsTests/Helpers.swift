@@ -92,6 +92,15 @@ struct ReadingKey: DeviceKey {
     try #require(Bool(false), "never: \(what)", sourceLocation: sourceLocation)
 }
 
+extension Reading {
+    /// Of a text that has room on the screen.
+    static var whole: Reading {
+        var reading = Reading()
+        reading.saw(from: 0, to: 100, of: 100)
+        return reading
+    }
+}
+
 extension ConversationModel {
     /// The first message below the conversation. With a place in the array that is not there all tests end, and none of them is named.
     func firstBelow(sourceLocation: SourceLocation = #_sourceLocation) throws -> Outgoing {
@@ -132,6 +141,8 @@ actor Line: Transport {
 
     let host: FakeMachine
     private var hooks: [Hook] = []
+    /// Who is to say yes, by the address of each start that went out. Nil where it says nothing of it.
+    private(set) var wordsOfStarts: [String?] = []
 
     init(_ host: FakeMachine) { self.host = host }
 
@@ -145,6 +156,7 @@ actor Line: Transport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let parts = request.url?.pathComponents ?? []
         let name = "\(request.httpMethod ?? "GET") \(parts.count > 5 ? parts[5] : parts.last ?? "")"
+        if name == "POST sessions" { wordsOfStarts.append(request.url?.query()) }
         try await happen(name, isBefore: true)
         let answer = try await host.send(request)
         try await happen(name, isBefore: false)

@@ -34,9 +34,9 @@ enum StartPage: String, CaseIterable {
     /// As much as the phone shows at once, and of the sheet all of it.
     private var size: CGSize {
         switch self {
-        case .noModelYet, .next, .all: Gallery.tall(1500)
-        case .allLarge: Gallery.tall(2600)
-        case .allUnfolded: CGSize(width: Gallery.unfolded.width, height: 1300)
+        case .noModelYet, .next, .all: Gallery.tall(1800)
+        case .allLarge: Gallery.tall(3600)
+        case .allUnfolded: CGSize(width: Gallery.unfolded.width, height: 1600)
         default: isUnfolded ? Gallery.unfolded : Gallery.folded
         }
     }

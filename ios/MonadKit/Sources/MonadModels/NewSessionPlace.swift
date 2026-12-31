@@ -124,7 +124,7 @@ extension NewSessionModel {
     private func areaIfSeveral(_ folder: FolderRef) -> String? { namedAreas.count > 1 ? area(folder.areaId) : nil }
 
     /// As one line has room for it.
-    private func name(_ place: Place) -> NamedPlace? {
+    func name(_ place: Place) -> NamedPlace? {
         guard let machine else { return nil }
         var named = NamedPlace(place: place, name: "", machine: machine.name)
         switch place {
@@ -150,7 +150,7 @@ extension NewSessionModel {
     var named: NamedPlace? {
         guard let place, standing(of: place) == .good, var named = name(place) else { return nil }
         named.readsUnasked = agent?.readsUnasked
-        if place.project != nil { (named.isFix, named.isInCopy) = (isFix, isFix || inItsOwnCopy) }
+        if place.project != nil { (named.isFix, named.isInCopy, named.word) = (isFix, isFix || inItsOwnCopy, word) }
         return named
     }
 
@@ -242,6 +242,7 @@ extension NewSessionModel {
         placeChosen(isOther: isOther)
         // Fix mode and a copy are of a registered folder. What was set for one says nothing about another kind.
         if place.project == nil { (isFix, inItsOwnCopy) = (false, true) }
+        dropWord()
         if place != .chat {
             // The same folder keeps its row. One that has none is chosen on another page, so nothing moves under a finger.
             if let index = order.firstIndex(where: { $0.id == place.id }) ?? order.firstIndex(where: place.isSameFolder) { order[index] = place } else { order.insert(place, at: 0) }
@@ -311,7 +312,7 @@ extension NewSessionModel {
     /// When the computer says that its folders changed. While a read is under way there is no second one, and one more after it, however often it
     /// was said. Not while the page of who gets it covers the sheet.
     func readFoldersAtNews() async {
-        for await (news, isFree) in Observations({ (self.machine?.folderNews, self.reads == 0 && self.page == nil) }) {
+        for await (news, isFree) in Observations({ (self.machine?.folderNews, self.reads == 0 && !self.isCovered) }) {
             // The first time whoever chose the computer asks.
             if isFree, let heard, news != heard { await readFolders() }
         }
@@ -335,9 +336,9 @@ extension NewSessionModel {
     }
 
     /// The first lists wait while the person chooses something below, because that would move down. Any wait while a start is under way, and while
-    /// the page of who gets it covers the sheet: what the person confirms stays as they read it.
+    /// a page covers the sheet: what the person confirms stays as they read it.
     func take(_ list: ProjectList) {
-        if isBusy || page != nil || known == nil && frozen != nil {
+        if isBusy || isCovered || known == nil && frozen != nil {
             held = list
             return
         }
@@ -360,6 +361,7 @@ extension NewSessionModel {
             }
         }
         if let place, place.project != nil, standing(of: place) == .unusable { (isFix, inItsOwnCopy) = (false, true) }
+        dropWord()
     }
 
     // MARK: The star

@@ -26,6 +26,8 @@ import Testing
         }
 
         var state: JSONValue { get async throws { try await pocket.says("GET", "sessions/\(session)").1 } }
+        /// How many there are.
+        var sessions: Int { get async throws { try await pocket.says("GET", "sessions").1["sessions"]?.array?.count ?? 0 } }
         func kinds() async -> [LogEvent.Kind] { await studio.log(of: session).map(\.kind) }
         /// The question that is open, once there is one.
         func question() async throws -> Question {
@@ -186,6 +188,189 @@ import Testing
         let again = try await room.question()
         #expect(again.nonce != question.nonce && again.key == question.key)
         #expect(try await room.answer(again, yes: true).accepted)
+    }
+
+    // MARK: Whether a phone may choose it
+
+    /// The sentences are those that monadd was asked for, and of those that the examples do not have, those of permissions.ts.
+    @Test func everyReasonHasMonaddsSentence() throws {
+        for word in [Word.auto, .skip] {
+            let reasons = try #require(Self.examples(word)["reasons"]?.array)
+            #expect(reasons.count == (word == .auto ? 5 : 11))
+            for one in reasons {
+                let reason = try #require(one["reason"]?.string)
+                #expect(try FakePermissions.sentence(#require(.init(rawValue: reason)), word, on: "claude-acp") == one["message"]?.string, "\(reason)")
+            }
+        }
+        #expect(FakePermissions.sentence(.harnessCannot, .skip, on: "codex-acp") == "With Codex every session asks before each command and each change. That cannot be turned off yet.")
+        #expect(FakePermissions.sentence(.harnessCannot, .skip, on: "opencode-acp") == "With opencode every session asks before each command and each change. That cannot be turned off yet.")
+    }
+
+    /// Each backend says it for the phone that asks, as if the session were one in a registered folder itself.
+    @Test func theComputerSaysItOfEachBackend() async throws {
+        let room = try await Room(), offers = try Self.examples(.auto)["offers"], older = try Self.examples(.skip)["offers"]
+        func said(_ backend: String, to phone: Caller) async throws -> JSONValue? {
+            try await phone.says("GET", "machine").1["backends"]?.array?.first { $0["id"]?.string == backend }?["permissions"]
+        }
+        func reasons(_ backend: String) async throws -> [String?] { try #require(try await said(backend, to: room.pocket)?.array).map { $0["reason"]?.string } }
+        #expect(try await said("claude-acp", to: room.pocket) == offers?["notAllowed"])
+        await room.studio.allow(.auto, on: room.pocket.id)
+        #expect(try await said("claude-acp", to: room.pocket) == offers?["allowed"])
+        #expect(try await said("claude-acp", to: room.other) == offers?["notAllowed"])
+        // Claude alone has a judge, and what is behind a gate asks before everything.
+        await room.studio.set(backends: [Self.claude, ["id": "native:ollama/qwen", "name": "qwen", "state": "ready"], ["id": "codex-acp", "name": "Codex", "state": "ready"]])
+        #expect(try await reasons("native:ollama/qwen") == [nil, "harness_cannot", "allow_on_computer"])
+        #expect(try await reasons("codex-acp") == [nil, "harness_cannot", "harness_cannot"])
+        await room.studio.set(cannotDecide: .changedAddress)
+        #expect(try await said("claude-acp", to: room.pocket) == offers?["changedAddress"])
+        // Who is not to choose it there does not read that this phone may not.
+        await room.studio.set(cannotDecide: .versionTooOld)
+        #expect(try await reasons("claude-acp") == [nil, "version_too_old", "allow_on_computer"])
+        await room.studio.set(harnessCapabilities: ["harness-v1", "options-v1", "details-v1", "modes-v1"])
+        #expect(try await said("claude-acp", to: room.pocket) == older?["notAllowed"])
+        await room.studio.allow(.skip, on: room.pocket.id)
+        #expect(try await said("claude-acp", to: room.pocket) == older?["allowed"])
+        // A sentence beside a word that is offered is none against it.
+        await room.studio.set(says: "It has no walls.", of: .skip)
+        #expect(try await said("claude-acp", to: room.pocket)?.array?.last == ["id": "skip", "offered": true, "message": "It has no walls."])
+        #expect(try await said("claude-acp", to: room.other) == older?["notAllowed"])
+        await room.studio.set(harnessCapabilities: ["harness-v1", "options-v1", "details-v1"])
+        #expect(try await said("claude-acp", to: room.pocket) == nil)
+    }
+
+    /// What the session is comes first, because nothing at the computer helps against it.
+    @Test func theOptionsSayWhatIsInTheWayThere() async throws {
+        let studio = FakeMachine(name: "Studio", pace: .milliseconds(1)) { _ in [.say("Done.")] }
+        let pocket = try await Caller(studio, "Pocket")
+        func reasons(_ session: String) async throws -> [String?] {
+            try #require(try await pocket.says("GET", "sessions/\(session)/options").1["permissions"]?.array).map { $0["reason"]?.string }
+        }
+        func start(_ body: String) async throws -> String { try #require(try await pocket.says("POST", "sessions", body, isSigned: true).1["id"]?.string) }
+        let chat = await studio.tell("Chat")
+        #expect(try await reasons(chat) == [nil, "chat", "chat"])
+        #expect(try await reasons(studio.tell("Fix", project: "app", mode: .fix)) == [nil, "fix", "fix"])
+        #expect(try await reasons(studio.tell("Review", project: "app", mode: .review)) == [nil, "review", "review"])
+        #expect(try await reasons(start(#"{"projectId":"app","backend":"claude-acp","mode":"interactive","ownCopy":true,"prompt":{"id":"c","text":"Go"}}"#)) == [nil, "own_copy", "own_copy"])
+        await studio.set(areas: [(Area(id: "a1b2c3d4-0000-4000-8000-000000000001", name: "Code"), [.init("app", isRepository: true)])])
+        let picked = try await start(
+            #"{"folder":{"areaId":"a1b2c3d4-0000-4000-8000-000000000001","path":["app"]},"backend":"claude-acp","mode":"interactive","ownCopy":false,"prompt":{"id":"p","text":"Go"}}"#)
+        #expect(try await reasons(picked) == [nil, "picked_folder", "picked_folder"])
+        let gone = await studio.tell("Gone", project: "old")
+        await studio.set(isWritable: false, of: gone)
+        #expect(try await reasons(gone) == [nil, "not_registered", "not_registered"])
+        #expect(try await reasons(studio.tell("Here", project: "app", backend: "codex-acp")) == [nil, "harness_cannot", "harness_cannot"])
+        // A closed one takes no word, so nothing is said of it.
+        try await pocket.client.close(chat)
+        #expect(try await pocket.says("GET", "sessions/\(chat)/options").1["permissions"] == nil)
+        await studio.set(harnessCapabilities: ["options-v1", "details-v1", "modes-v1"])
+        #expect(try await pocket.says("GET", "sessions/\(studio.tell("Chat"))/options").1["permissions"] == Self.examples(.skip)["offers"]?["inAChat"])
+    }
+
+    // MARK: Choosing it
+
+    private static let claude: JSONValue = ["id": "claude-acp", "name": "Claude", "state": "ready", "harness": ["id": "claude-code", "name": "Claude Code"]]
+    private static func start(_ id: String, _ text: String = "Go", copy: Bool = false, model: String? = nil) -> String {
+        #"{"backend":"claude-acp","mode":"interactive",\#(model.map { "\"model\":\"\($0)\"," } ?? "")"ownCopy":\#(copy),"projectId":"app","prompt":{"id":"\#(id)","text":"\#(text)"}}"#
+    }
+
+    @Test(arguments: [Word.auto, .skip]) private func aStartWithTheWord(word: Word) async throws {
+        let room = try await Room(), before = try await room.sessions, target = "sessions?permissions=\(word.rawValue)"
+        let recorded = try Self.answer(word, word == .auto ? "a start in which Claude decides by itself" : "a start in which nothing asks")
+        let refused = try Self.answer(word, "the same from another phone, which the computer does not allow it")["error"]
+        #expect(try await room.pocket.error("POST", target, Self.start("s"), isSigned: true) == refused)
+        #expect(try await room.sessions == before)
+        await room.studio.allow(word, on: room.pocket.id)
+        await room.studio.holdVendor()
+        // The refusal kept nothing, so the same id starts.
+        let (status, said) = try await room.pocket.says("POST", target, Self.start("s"), isSigned: true)
+        #expect(status == 200 && ["mode", "permissions", "signsMessages", "state"].allSatisfy { said[$0] == recorded[$0] })
+        #expect(said["permissionsBy"] == ["deviceId": .string(room.pocket.id), "name": "Pocket"] && said["permissionsUntil"] == nil)
+        let session = try #require(said["id"]?.string), log = await room.studio.log(of: session)
+        // The log has it before the first message.
+        try #require(log.map(\.kind) == [.sessionCreated, .permissionsChanged, .prompt])
+        #expect(try log[1].payload == Self.with(room.pocket.id, Self.events(word)[0]))
+        await room.studio.letVendorGo()
+        try await eventually("its end") { await room.studio.log(of: session).last?.kind == .turnEnded }
+
+        // The same id once more: with this word it is that session, also when it asks by then, and with another one it says which it made.
+        let again = word == .auto ? "sessions?permissions=skip" : "sessions?permissions=auto"
+        await room.studio.allow(word == .auto ? .skip : .auto, on: room.pocket.id)
+        let reused = try #require(Self.answer(.skip, "the same start once more, without the word")["error"]?.object).merging(["sessionId": .string(session)]) { $1 }
+        for other in ["sessions", "sessions?permissions=ask", again] { #expect(try await room.pocket.error("POST", other, Self.start("s"), isSigned: true) == .object(reused), "\(other)") }
+        _ = try await room.other.says("POST", "sessions/\(session)/ask-again", "{}")
+        let last = try await room.pocket.says("POST", target, Self.start("s"), isSigned: true).1
+        #expect(last["id"]?.string == session && last["permissions"] == "ask")
+        #expect(try await room.sessions == before + 1)
+    }
+
+    /// Nothing is made for one that cannot be, and nothing of it is kept.
+    @Test func whatStartsWithNoWord() async throws {
+        let room = try await Room(), before = try await room.sessions
+        for word in [Word.auto, .skip] { await room.studio.allow(word, on: room.pocket.id) }
+        func error(_ word: String, _ body: String, isSigned: Bool = true) async throws -> JSONValue? {
+            try await room.pocket.error("POST", "sessions?permissions=\(word)", body, isSigned: isSigned)
+        }
+        #expect(try await error("skip", Self.start("s", copy: true)) == Self.answer(.skip, "a start in a copy")["error"])
+        let chat = #"{"backend":"claude-acp","mode":"interactive","ownCopy":false,"prompt":{"id":"s","text":"Go"}}"#
+        #expect(try await error("auto", chat)?["reason"] == "chat")
+        await room.studio.set(modelsWithoutJudge: ["sonnet"])
+        #expect(try await error("auto", Self.start("s", model: "sonnet"))?["reason"] == "model_cannot")
+        for wrong in ["later", ""] { #expect(try await error(wrong, Self.start("s"))?["code"] == "invalid_request") }
+        #expect(try await error("skip", Self.start("s"), isSigned: false)?["code"] == "signature_invalid")
+        #expect(try await room.sessions == before)
+        await room.studio.set(harnessCapabilities: ["harness-v1", "options-v1", "details-v1"])
+        #expect(try await error("skip", Self.start("s"))?["code"] == "invalid_request")
+        #expect(try await room.pocket.says("POST", "sessions", Self.start("s"), isSigned: true).0 == 200)
+    }
+
+    @Test(arguments: [Word.auto, .skip]) private func aSessionStopsAsking(word: Word) async throws {
+        var room = try await Room()
+        let target = "sessions/\(room.session)/asking?permissions=\(word.rawValue)"
+        let between = word == .auto ? "the same between two answers" : "a session stops asking, between two answers"
+        let running = word == .auto ? "Claude is to decide again, while the message that waited is answered" : "a session stops asking, while an answer runs"
+        let refused = try Self.answer(word, "the same from another phone, which the computer does not allow it")["error"]
+        await room.studio.work(on: Self.running, in: room.session)
+        let question = try await room.question()
+        // That it may not at all comes before that it may not now.
+        #expect(try await room.pocket.error("POST", target, "{}", isSigned: true) == refused)
+        await room.studio.allow(word, on: room.pocket.id)
+        #expect(try await room.pocket.error("POST", target, "{}", isSigned: true) == Self.answer(word, running)["error"])
+        try await room.answer(question, yes: true)
+        _ = try await room.chat.next(.turnEnded)
+
+        #expect(try await room.pocket.error("POST", target, "{}")?["code"] == "signature_invalid")
+        for wrong in ["asking", "asking?permissions=ask", "asking?permissions=later", "asking?permissions=\(word.rawValue)&more=1"] {
+            #expect(try await room.pocket.error("POST", "sessions/\(room.session)/\(wrong)", "{}", isSigned: true)?["code"] == "invalid_request", "\(wrong)")
+        }
+        #expect(try await room.pocket.error("POST", target, #"{"permissions":"skip"}"#, isSigned: true)?["code"] == "invalid_request")
+        #expect(try await room.state["permissionsBy"] == nil)
+        let recorded = try Self.answer(word, between)
+        let (status, said) = try await room.pocket.says("POST", target, "{}", isSigned: true)
+        #expect(status == 200 && ["mode", "permissions", "signsMessages", "state"].allSatisfy { said[$0] == recorded[$0] } && said["permissionsUntil"]?.string != nil)
+        #expect(try await room.change() == Self.with(room.pocket.id, Self.events(word)[0]))
+        #expect(try await room.other.error("POST", target, "{}", isSigned: true) == refused)
+
+        // What is so already changes nothing, and the other word is one step.
+        let log = await room.kinds().count, other: Word = word == .auto ? .skip : .auto
+        #expect(try await room.pocket.says("POST", target, "{}", isSigned: true).0 == 200)
+        #expect(await room.kinds().count == log)
+        await room.studio.allow(other, on: room.pocket.id)
+        #expect(try await room.pocket.says("POST", "sessions/\(room.session)/asking?permissions=\(other.rawValue)", "{}", isSigned: true).1["permissions"]?.string == other.rawValue)
+        #expect(try await room.change()["from"]?.string == word.rawValue)
+        try await room.pocket.client.close(room.session)
+        #expect(try await room.pocket.error("POST", target, "{}", isSigned: true)?["code"] == "session_closed")
+        await room.studio.set(harnessCapabilities: ["details-v1"])
+        #expect(try await room.pocket.error("POST", target, "{}", isSigned: true)?["code"] == "not_found")
+    }
+
+    /// A choice that got stuck on its way must not undo that somebody had the session ask.
+    @Test func aNumberOfBeforeChoosesNothing() async throws {
+        let room = try await Room(), target = "sessions/\(room.session)/asking?permissions=skip"
+        await room.studio.allow(.skip, on: room.pocket.id)
+        let number = try await room.pocket.number()
+        _ = try await room.other.says("POST", "sessions/\(room.session)/ask-again", "{}")
+        #expect(try await room.pocket.error("POST", target, "{}", number: number)?["code"] == "nonce_refused")
+        #expect(try await room.state["permissionsBy"] == nil)
     }
 
     // MARK: Messages

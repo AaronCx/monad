@@ -16,9 +16,12 @@ struct NewSessionScreen: View {
     @State private var measured: (line: String, seen: Seen) = ("", Seen())
     @State private var settling: Task<Void, Never>?
     private static let folders = "folders"
+    private static let permissions = "permissions"
     /// VoiceOver is on this harness, or somewhere in the models and efforts.
     @AccessibilityFocusState private var heardHarness: String?
     @State private var isHeardInList = false
+    /// On the first row of who says yes.
+    @AccessibilityFocusState private var isAtWho: Bool
     @FocusState private var isWriting: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var type
@@ -46,13 +49,20 @@ struct NewSessionScreen: View {
                 if let place = new.place, place.picked == nil {
                     Titled("Permissions") {
                         VStack(spacing: 0) {
-                            mode("Ask me", "The computer decides when it has to ask. Its questions come to this phone and to the computer.", isOn: !new.isFix) { new.isFix = false }
+                            WhoRow(name: AskingWords.askMe, detail: AskingWords.howAskingIs, isOn: !new.isFix && new.word == .ask) { new.askMe() }
+                                .accessibilityIdentifier("who.ask").accessibilityFocused($isAtWho)
                             if place.project != nil, new.offersFix {
                                 Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large)
-                                mode("Fix by itself", "It can change files in its own copy without asking. Other questions come to this phone and to the computer.", isOn: new.isFix) { new.isFix = true }
+                                WhoRow(
+                                    name: "Fix by itself", detail: "It can change files in its own copy without asking. Other questions come to this phone and to the computer.",
+                                    isOn: new.isFix
+                                ) { new.isFix = true }
                             }
+                            FreeChoiceRows(
+                                choices: new.freeChoices, marked: new.word, look: new.lastLook, choose: { new.openPage(for: $0) }, lookAgain: lookAgain, switchOffCopy: switchOffCopy)
                         }
                         .card()
+                        alwaysAsks
                         if !new.isFix, place.project != nil {
                             Toggle(isOn: $new.inItsOwnCopy) {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -63,6 +73,9 @@ struct NewSessionScreen: View {
                             .tint(Look.act).padding(Look.Gap.large).card()
                         }
                     }
+                    .id(Self.permissions)
+                } else {
+                    alwaysAsks
                 }
             }
             .scrollTargetLayout()
@@ -92,7 +105,7 @@ struct NewSessionScreen: View {
         .onChange(of: new.modelNotice) { announce(new.isNoticeKnown ? nil : new.modelNotice) }
         .onChange(of: new.pickedNotice) { announce(new.pickedNotice) }
         // One tap can lose both. In one piece, or one would cut the other off.
-        .onChange(of: [new.effortNotice, new.fixNotice].compactMap(\.self)) { before, now in
+        .onChange(of: [new.effortNotice, new.fixNotice, new.wordNotice].compactMap(\.self)) { before, now in
             let news = now.filter { !before.contains($0) }
             if !news.isEmpty { announce(news.joined(separator: " ")) }
         }
@@ -105,9 +118,15 @@ struct NewSessionScreen: View {
         .closeButton(isOff: new.isBusy)
         // Only the model ends it.
         .navigationDestination(isPresented: .constant(new.page != nil)) { page }
+        .navigationDestination(isPresented: .constant(new.wordPage != nil)) { wordPage }
         .task { await new.load() }
         // Whoever comes back to the app can have repaired something at the computer meanwhile.
         .onChange(of: phase == .active) { if phase == .active { Task { await new.load() } } }
+    }
+
+    /// Whoever looks for more than "Ask me" where there is no more reads why.
+    @ViewBuilder private var alwaysAsks: some View {
+        if let words = new.alwaysAsks { QuietLine(text: words).accessibilityIdentifier("who.always") }
     }
 
     // MARK: What it runs on
@@ -212,10 +231,15 @@ struct NewSessionScreen: View {
             // The place comes last: what is new above it moves neither that nor "Start", and both have to be on screen at the tap.
             VStack(spacing: Look.Gap.small) {
                 notices
+                // The keyboard leaves room for little more than the text.
+                if !isWriting, let line = new.asksLine { asks(line) }
+                // Nothing stands between who gets the chat and where the session runs.
                 if let line = new.modelLine { LineToRead(text: line, isQuiet: new.isModelMissing) }
                 PlaceLine(new: new) { withAnimation { position.scrollTo(id: Self.folders, anchor: .top) } }
             }
             .scrolls(above: max(60, height * 0.5), isEndFirst: true)
+            // With the largest letters and the keyboard up nearly all of the sheet is these lines, and nothing else would send the keyboard away.
+            .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { _ in isWriting = false }, isEnabled: isWriting)
             .saysWhatIsSeen { [line = new.modelLine] in look($0, at: line) }
             // Another one is measured too where it has the same place.
             .id(new.modelLine)
@@ -239,6 +263,40 @@ struct NewSessionScreen: View {
         }
     }
 
+    /// Whoever looks for something else than that finds it by this line: the rows are below the models.
+    private func asks(_ line: String) -> some View {
+        Button {
+            withAnimation { position.scrollTo(id: Self.permissions, anchor: .top) }
+            // Whoever does not see that the page moved is brought there.
+            isAtWho = true
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
+                if !type.isAccessibilitySize { Image(systemName: "hand.raised").foregroundStyle(Look.quiet) }
+                Text(verbatim: line).foregroundStyle(Look.ink)
+                Text(verbatim: AskingWords.change).fontWeight(.semibold).foregroundStyle(Look.act)
+                Spacer(minLength: 0)
+            }
+            .font(.footnote).padding(.horizontal, Look.Gap.hair).frame(minHeight: 28)
+            .contentShape([.interaction, .accessibility], Rectangle().inset(by: -Look.Gap.small))
+        }
+        .buttonStyle(ChoiceButton()).accessibilityLabel(Text(verbatim: line)).accessibilityInputLabels([Text(verbatim: AskingWords.change), Text(verbatim: line)])
+        .accessibilityHint("Shows who can say yes").accessibilityIdentifier("start.who")
+        // Both lines reach beyond their letters, and a finger on this one should not open the folders.
+        .padding(.bottom, Look.Gap.small)
+    }
+
+    /// What these two change is seen at once. Heard it is only where somebody says it.
+    private func lookAgain(at word: SessionSummary.Permissions) {
+        Task {
+            let words = await new.lookAgainWhoCan(word)
+            announce(words)
+        }
+    }
+    private func switchOffCopy() {
+        new.inItsOwnCopy = false
+        announce(AskingWords.copyIsOff)
+    }
+
     private func start() { Task { if let item = await new.start() { open(item.id) } } }
 
     @ViewBuilder private var notices: some View {
@@ -246,6 +304,7 @@ struct NewSessionScreen: View {
         whyNot
         if let notice = new.effortNotice { QuietLine(text: notice) }
         if let notice = new.fixNotice { QuietLine(text: notice) }
+        if let notice = new.wordNotice { QuietLine(text: notice).accessibilityIdentifier("who.notice") }
         // Right above what it is about.
         if let notice = new.changeNotice { ProblemLine(text: notice) }
     }
@@ -275,29 +334,19 @@ struct NewSessionScreen: View {
     /// Whatever goes wrong stands on the sheet once this is gone, or on the page where that stays.
     private var page: some View {
         AgreementScreen(
-            page: new.page, machine: new.machine?.name ?? "", yes: ModelWords.start, canSayYes: new.canStart, saw: { new.saw($0, of: $1) }, notNow: { new.notNow() },
-            agree: start
+            page: new.page, machine: new.machine?.name ?? "", yes: ModelWords.start, canSayYes: new.canStart, isEndFirst: true, saw: { new.saw($0, of: $1) },
+            notNow: { new.notNow() }, agree: start
         ) {
             whyNot
             if let place = new.placeLine ?? new.placeNotice { QuietLine(text: place) }
         }
     }
 
-    // MARK: Rows
-
-    private func mode(_ name: LocalizedStringKey, _ detail: LocalizedStringKey, isOn: Bool, choose: @escaping () -> Void) -> some View {
-        Button(action: choose) {
-            HStack(spacing: Look.Gap.medium) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).foregroundStyle(Look.ink)
-                    Text(detail).font(.footnote).foregroundStyle(Look.quiet).multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: isOn ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(isOn ? Look.act : Look.quiet)
-            }
-            .padding(Look.Gap.large).contentShape(.rect)
-        }
-        .accessibilityAddTraits(isOn ? .isSelected : [])
+    /// What it means that a person is not asked. The yes there starts nothing yet, so it needs no finger.
+    private var wordPage: some View {
+        AgreementScreen(
+            page: new.wordPage, machine: new.machine?.name ?? "", yes: new.wordOnPage.map(AskingWords.yes) ?? "", isSigned: false, saw: { new.saw($0, ofWord: $1) },
+            notNow: { new.leaveWordPage() }, agree: { new.agreeToWord() }) {}
     }
 }
 

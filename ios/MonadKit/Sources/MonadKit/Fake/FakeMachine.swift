@@ -157,7 +157,7 @@ public actor FakeMachine: Transport {
     private var ends: [Unreached] = []
     private var longestPage: Int?
     /// What each start made, by the phone and the id of its first message, and why that failed.
-    private var starts: [String: (body: Data, session: String, refusal: FakeHarnesses.Refusal?)] = [:]
+    private var starts: [String: (body: Data, word: SessionSummary.Permissions, session: String, refusal: FakeHarnesses.Refusal?)] = [:]
     private var harnesses: FakeHarnesses
     private var permissions = FakePermissions()
     private var arrived = 0
@@ -198,7 +198,7 @@ public actor FakeMachine: Transport {
     public private(set) var isReachable = true
     /// Method and path of everything that was asked.
     public private(set) var requests: [String] = []
-    /// What came with those of them that went through the door, out of the seal.
+    /// What came with those of them that went through the door, out of the seal. Without a name where a test answers in its place.
     public private(set) var bodies: [(request: String, body: Data)] = []
     public var usage: JSONValue = ["timeZone": "Europe/Lisbon", "entries": [], "projects": [:], "sessions": [:]]
     public var limits: JSONValue = ["windows": []]
@@ -310,7 +310,9 @@ public actor FakeMachine: Transport {
     public func answer(_ request: URLRequest, _ status: Int, _ body: Data) -> (Data, HTTPURLResponse) {
         switch door.admit(request, now: now, sender) {
         case .refused(let data, let head): return (data, head)
-        case .admitted(let asked, _): return door.answer(asked, status: status, body: body)
+        case .admitted(let asked, let sent):
+            bodies.append(("", sent))
+            return door.answer(asked, status: status, body: body)
         }
     }
 
@@ -516,6 +518,17 @@ public actor FakeMachine: Transport {
     /// The same, when this phone was named before and is not named any more. Wherever the word holds it still does.
     public func forbid(_ word: SessionSummary.Permissions, on device: String) { permissions.forbid(word, on: device) }
 
+    /// Claude Code can decide by itself there, or cannot for this reason. A session in which it does goes on: a test ends it.
+    public func set(cannotDecide reason: NoJudge?) {
+        permissions.cannotDecide = reason.map { $0 == .changedAddress ? .changedAddress : .versionTooOld }
+    }
+
+    /// The computer has heard of these models that they have no such mode.
+    public func set(modelsWithoutJudge: Set<String>) { permissions.modelsWithoutJudge = modelsWithoutJudge }
+
+    /// What it says of the word wherever it offers it.
+    public func set(says: String?, of word: SessionSummary.Permissions) { permissions.says[word] = says }
+
     /// `monad permissions forbid`: no phone may choose it, and wherever it holds the session asks again.
     public func forbid(_ word: SessionSummary.Permissions) {
         permissions.forbid(word)
@@ -525,8 +538,13 @@ public actor FakeMachine: Transport {
 
     /// As a phone chooses it between two answers. The computer allows it that by then.
     public func choose(_ word: SessionSummary.Permissions, in session: String, by device: String) {
-        guard let summary = talks[session]?.summary, turns[session] == nil else { return }
+        guard turns[session] == nil else { return }
         permissions.allow(word, on: device)
+        stopAsking(session, word, by: device)
+    }
+
+    private func stopAsking(_ session: String, _ word: SessionSummary.Permissions, by device: String) {
+        guard let summary = talks[session]?.summary else { return }
         permissions.chosen[session] = (device, inAnHour)
         talks[session]?.summary.permissions = word
         talks[session]?.summary.signsMessages = true
@@ -664,6 +682,10 @@ public actor FakeMachine: Transport {
 
     /// The next agent that is no loop does not start, for this reason. Its session is there, and is closed.
     public func set(startFails message: String?) { harnesses.startFails = message }
+
+    /// monadd ends as the next session is written down and its first message is not. It is there again at once, and a session asks after that.
+    public func endBeforeTheMessage() { endsBeforeTheMessage = true }
+    private var endsBeforeTheMessage = false
 
     /// A server takes its time. Whoever names a model that the list does not have waits from now on until the look is over, in monadd for 2 s at
     /// most. Everybody else gets an answer meanwhile.
@@ -942,12 +964,33 @@ public actor FakeMachine: Transport {
         return answer
     }
 
+    /// Who is to say yes, as an address names it. Nil for a word that monadd does not know, and for any word at a computer of before.
+    private func word(_ query: [String: String], atStart: Bool = true) -> SessionSummary.Permissions? {
+        guard let name = query["permissions"] else { return atStart ? .ask : nil }
+        let word = SessionSummary.Permissions(rawValue: name)
+        return hasModes && ([.auto, .skip].contains(word) || atStart && word == .ask) ? word : nil
+    }
+
+    /// What monadd looks at of a backend, as if the session were one in a registered folder itself.
+    private func about(_ backend: String, model: String? = nil) -> FakePermissions.About {
+        let hasNone = model.map(permissions.modelsWithoutJudge.contains) == true
+        return .init(backend: backend, cannotDecide: !harnesses.capabilities.contains("auto-v1") ? .notAvailable : hasNone ? .modelCannot : permissions.cannotDecide)
+    }
+
+    private func about(_ summary: SessionSummary) -> FakePermissions.About {
+        var about = about(summary.backend, model: summary.model)
+        about.mode = summary.mode
+        about.isRegistered = summary.writable
+        about.origin = summary.picked == true ? .picked : summary.project == nil ? .chat : copies.contains(summary.id) ? .copy : nil
+        return about
+    }
+
     /// All that there are for a phone, each with the names that its query may have.
     private static let routes: [String: Set<String>] = [
         "POST /challenge": [], "GET /machine": [], "GET /stream": [], "GET /projects": [], "POST /folders": [], "GET /permissions": [], "GET /limits": [], "POST /search": [],
-        "DELETE /device": [], "GET /usage": ["from", "to"], "GET /sessions": ["cursor", "limit", "archived"], "POST /sessions": [], "GET /sessions/*": [],
+        "DELETE /device": [], "GET /usage": ["from", "to"], "GET /sessions": ["cursor", "limit", "archived"], "POST /sessions": ["permissions"], "GET /sessions/*": [],
         "PATCH /sessions/*": [], "GET /sessions/*/events": ["before", "after", "limit"], "GET /sessions/*/queue": ["signatures"],
-        "DELETE /sessions/*/queue/*": [], "POST /sessions/*/prompt": ["permissions"], "POST /sessions/*/ask-again": [],
+        "DELETE /sessions/*/queue/*": [], "POST /sessions/*/prompt": ["permissions"], "POST /sessions/*/asking": ["permissions"], "POST /sessions/*/ask-again": [],
         "POST /sessions/*/cancel": [], "POST /sessions/*/close": [],
         "GET /sessions/*/options": [], "PUT /sessions/*/options": [], "POST /sessions/*/provider": [], "POST /sessions/*/permissions/*": [], "GET /sessions/*/changes": [],
         "GET /sessions/*/changes/*": ["version"], "GET /mixed": ["before"], "GET /mixed/destinations": [], "POST /mixed": [],
@@ -987,7 +1030,10 @@ public actor FakeMachine: Transport {
                 200,
                 [
                     "id": .string(id), "name": .string(name), "platform": .string(platform), "version": "0.1.0", "capabilities": value(capabilities),
-                    "backends": .array(harnesses.listed),
+                    "backends": .array(harnesses.listed.map { one in
+                        guard hasModes, let fields = one.object, let backend = fields["id"]?.string else { return one }
+                        return .object(fields.merging(["permissions": permissions.offers(to: device, about: about(backend))]) { $1 })
+                    }),
                 ]
             )
         case ("GET", "projects", 1):
@@ -1018,13 +1064,18 @@ public actor FakeMachine: Transport {
             let next: JSONValue = from + limit < sorted.count ? .string(String(from + limit)) : .null
             return (200, ["sessions": .array(sorted.dropFirst(from).prefix(limit).map(news)), "next": next])
         case ("POST", "sessions", 1):
+            guard let word = word(query) else { return Self.invalid }
             return signed {
                 // A start that comes again gives the session that the first one made, or fails like it.
                 let first = body["prompt"]?["id"]?.string ?? "", key = "\(device) \(first)", shown = body["shown"]
                 if let shown, !hasDetails || !Self.isShown(shown, hasFolder: body["projectId"]?.string != nil || body["folder"]?.object != nil) { return Self.invalid }
                 if let start = starts[key] {
-                    guard start.body == asking.data else { return reused(for: start.session) }
+                    guard start.body == asking.data, start.word == word else { return reused(for: start.session) }
                     if let refusal = start.refusal { return (refusal.status, refusal.body) }
+                    // One that never went in goes in now.
+                    if promptReceipts[start.session]?[first] == nil {
+                        self.start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: start.session, isSigned: true, for: word, by: device)
+                    }
                     return (200, summary(start.session))
                 }
                 let (named, isCopy, isFix) = (body["projectId"]?.string, body["ownCopy"] == true, body["mode"] == "fix")
@@ -1053,6 +1104,11 @@ public actor FakeMachine: Transport {
                 if picked != nil, isCopy {
                     return (400, Self.refusal("not_registered", "Its own copy and fix mode need a folder that is registered on the computer: monad project add <folder>."))
                 }
+                if word != .ask {
+                    var about = about(choice.backend, model: choice.model)
+                    (about.mode, about.origin) = (isFix ? .fix : .interactive, isChat ? .chat : isCopy ? .copy : picked != nil ? .picked : nil)
+                    if let reason = permissions.reason(against: word, for: device, about: about) { return FakePermissions.refused(reason, word, on: choice.backend) }
+                }
                 let id = make(
                     title: nil, project: project?.name ?? picked?.name ?? named, backend: choice.backend, model: choice.model, effort: choice.effort,
                     mode: .init(rawValue: body["mode"]?.string ?? "interactive"))
@@ -1063,14 +1119,21 @@ public actor FakeMachine: Transport {
                     if !picked.isRepository { unasked.insert(id) }
                 }
                 if folders != nil { talks[id]?.summary.signsMessages = isFix || unasked.contains(id) }
+                // While the agent starts, so the log has it before the first message.
+                if word != .ask { stopAsking(id, word, by: device) }
                 let failure = harnesses.failure(ofStarting: choice, in: id, at: place(of: id))
-                if !first.isEmpty { starts[key] = (asking.data, id, failure?.refusal) }
+                if !first.isEmpty { starts[key] = (asking.data, word, id, failure?.refusal) }
                 if let (refusal, message) = failure {
                     append(.error, ["message": .string(message)], to: id)
                     close(id, by: device)
                     return (refusal.status, refusal.body)
                 }
-                start(NewPrompt(id: first, text: text), in: id, isSigned: true, by: device)
+                if endsBeforeTheMessage {
+                    endsBeforeTheMessage = false
+                    askAgain(id, .restart)
+                    return (500, Self.refusal("internal", "Something went wrong on the computer."))
+                }
+                start(NewPrompt(id: first, text: text), in: id, isSigned: true, for: word, by: device)
                 return (200, summary(id))
             }
         case (_, "sessions", 2...):
@@ -1108,8 +1171,7 @@ public actor FakeMachine: Transport {
                 return (200, queue(of: id, includeSignatures: includeSignatures))
             case ("POST", "prompt", 3):
                 let prompt = NewPrompt(id: body["id"]?.string ?? "", text: body["text"]?.string ?? "")
-                let word = SessionSummary.Permissions(rawValue: query["permissions"] ?? "ask")
-                if query["permissions"] != nil, !hasModes || ![.ask, .auto, .skip].contains(word) { return Self.invalid }
+                guard let word = word(query) else { return Self.invalid }
                 // That word is never taken from an address that nobody signed.
                 if talk.summary.needsSignature || word != .ask {
                     if asking.approval == nil {
@@ -1123,6 +1185,21 @@ public actor FakeMachine: Transport {
                     return signed { submit(prompt, in: id, isSigned: true, for: word, by: device) }
                 }
                 return submit(prompt, in: id, isSigned: false, by: device)
+            case ("POST", "asking", 3):
+                guard hasModes else { return nothing }
+                guard let word = word(query, atStart: false) else { return Self.invalid }
+                return signed {
+                    guard body == [:] else { return Self.invalid }
+                    if talk.summary.state == .closed { return (409, Self.refusal("session_closed", "This session is closed.")) }
+                    if let reason = permissions.reason(against: word, for: device, about: about(talk.summary)) {
+                        return FakePermissions.refused(reason, word, on: talk.summary.backend)
+                    }
+                    if talk.summary.permissions != word {
+                        if turns[id] != nil { return (409, Self.refusal("turn_running", "The agent is still answering. Wait until it is done, or stop it first.")) }
+                        stopAsking(id, word, by: device)
+                    }
+                    return (200, summary(id))
+                }
             case ("POST", "ask-again", 3):
                 guard hasModes else { return nothing }
                 guard body == [:] else { return Self.invalid }
@@ -1273,7 +1350,8 @@ public actor FakeMachine: Transport {
         if hasDetails { fields["backend"] = now.map { .string($0.backend) } }
         let own = harnesses.own(of: session)
         if !own.isEmpty { fields["own"] = .array(own) }
-        if hasModes { fields["permissions"] = permissions.offers(to: device) }
+        // Nothing is chosen in a closed one.
+        if hasModes, let now, now.state != .closed { fields["permissions"] = permissions.offers(to: device, about: about(now)) }
         return .object(fields)
     }
 

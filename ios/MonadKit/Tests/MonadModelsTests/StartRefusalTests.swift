@@ -229,7 +229,7 @@ import Testing
         await stage.host.letGo()
         // The sheet said it, so the conversation has nothing to add.
         let item = try #require(await new.start())
-        #expect(item.summary.needsSignature && stage.machine.conversation(item.summary.id).folderNotice == nil)
+        #expect(item.summary.needsSignature && stage.machine.conversation(item.summary.id).startNotice == nil)
         await stage.app.end()
     }
 
@@ -319,7 +319,7 @@ import Testing
         #expect(stage.read.reasons == ["Start a session in \u{201C}github/loglens\u{201D} on Studio"])
         let talk = stage.machine.conversation(session)
         let notice = "This folder is no repository. The agent can read everything in it without asking."
-        try await eventually("said in the conversation") { talk.folderNotice == notice && talk.isSigned && talk.whySigned != nil }
+        try await eventually("said in the conversation") { talk.startNotice == notice && talk.isSigned && talk.whySigned != nil }
         await talk.open()
         try await eventually("the first answer") { talk.link == .live && !talk.isWorking && talk.items.count == 2 }
         // Another phone writes there. That tells this person nothing.
@@ -327,20 +327,20 @@ import Testing
         let tablet = try #require(MachineClient(await stage.host.device(named: "Tablet", key: key), key: key, transport: stage.host))
         _ = try await tablet.send(NewPrompt(text: "more"), to: session, reason: "Send")
         try await eventually("its answer") { talk.items.count == 4 }
-        #expect(talk.folderNotice == notice)
+        #expect(talk.startNotice == notice)
         // Whoever goes away and comes back has written nothing.
         await talk.close()
         await talk.open()
         try await eventually("live again") { talk.link == .live && talk.canSend }
-        #expect(talk.folderNotice == notice)
+        #expect(talk.startNotice == notice)
 
         talk.draft = "And the tests"
         await talk.send()
-        #expect(talk.folderNotice == nil)
+        #expect(talk.startNotice == nil)
         #expect(stage.read.reasons.dropFirst() == ["Send to a session that can read everything in \u{201C}loglens\u{201D} on Studio"])
         // It is said once, however much comes after it.
         try await eventually("the last answer") { !talk.isWorking && talk.items.count == 6 }
-        #expect(talk.folderNotice == nil && talk.whySigned != nil)
+        #expect(talk.startNotice == nil && talk.whySigned != nil)
         await talk.close()
         await stage.app.end()
     }
@@ -353,7 +353,7 @@ import Testing
         #expect(await new.start() == nil)
         await stage.line.forget()
         let item = try #require(await new.start())
-        #expect(stage.machine.conversation(item.summary.id).folderNotice != nil)
+        #expect(stage.machine.conversation(item.summary.id).startNotice != nil)
         #expect(try await stage.machine.client.sessions().sessions.count == 1)
         await stage.app.end()
     }
@@ -389,7 +389,7 @@ import Testing
         if place.project != nil { new.isFix = true }
         let item = try #require(await new.start())
         #expect(item.summary.needsSignature == (place.project != nil || place.picked?.repository == false))
-        #expect(stage.machine.conversation(item.summary.id).folderNotice == nil)
+        #expect(stage.machine.conversation(item.summary.id).startNotice == nil)
         await stage.app.end()
     }
 }

@@ -19,7 +19,7 @@ import Testing
         let screen = try await S()
         try await screen.opens(S.claude)
         #expect(await screen.count("POST /challenge") == 0 && screen.read.reasons.isEmpty)
-        let page = try #require(screen.talk.agreement), provider = try #require(page.entry.provider)
+        let page = try #require(screen.talk.agreement), provider = try #require(page.entry?.provider)
         #expect(page.title == "claude-x" && page.sentence == provider.ask)
         #expect(await screen.talk.agree())
         #expect(screen.talk.agreement == nil && screen.marked == S.claude && screen.talk.optionsProblem == nil && !screen.talk.isChoosing)
@@ -101,7 +101,7 @@ import Testing
         let screen = try await S([S.Provider("pc", ["qwen"], address: "one"), S.Provider("anthropic", ["caf\u{E9}", "cafe\u{301}"], hasKey: true)])
         let item = try #require(screen.talk.modelGroups.flatMap(\.items).first { $0.backend.utf8.elementsEqual(backend.utf8) })
         #expect(await screen.talk.choose(item) == .asks)
-        #expect(try #require(screen.talk.agreement).entry.id.utf8.elementsEqual(backend.utf8))
+        #expect(try #require(screen.talk.agreement).entry?.id.isSameId(backend) == true)
         await screen.end()
     }
 
@@ -272,7 +272,7 @@ import Testing
         await screen.host.set(providers: S.settings(gateway: "two"))
         #expect(await !screen.talk.agree())
         let after = try #require(screen.talk.agreement)
-        #expect(after.entry.provider?.ask == before.entry.provider?.ask && after.entry.provider?.mark != before.entry.provider?.mark)
+        #expect(after.entry?.provider?.ask == before.entry?.provider?.ask && after.entry?.provider?.mark != before.entry?.provider?.mark)
         #expect(after.note == Self.changed && !after.isRead && !after.canSign && !after.isBusy && after.id != before.id)
         #expect(screen.read.reasons.count == 1 && screen.talk.optionsProblem == nil)
         #expect(await screen.backend == S.qwen)
@@ -409,7 +409,7 @@ import Testing
         try await screen.isRefused(with: S.settings(), isKnown: isKnown)
         await screen.talk.lookAgain()
         try await screen.opens(S.claude)
-        #expect(screen.talk.agreement?.entry.provider?.mark == "company")
+        #expect(screen.talk.agreement?.entry?.provider?.mark == "company")
         return screen
     }
 

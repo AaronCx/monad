@@ -4,14 +4,17 @@ import Testing
 
 @testable import MonadKit
 
-/// The whole answer for a session. Who can say yes there it says too, and nothing of that is allowed to a phone here.
+/// The whole answer for a session. Who can say yes there it says too: nothing of that in a chat, and in a folder only what a phone is allowed, which here
+/// is nothing.
 private func options(
-    models: [ModelChoice], model: String? = nil, effort: String? = nil, backend: String, own: [MachineInfo.Backend]? = nil
+    models: [ModelChoice], model: String? = nil, effort: String? = nil, backend: String, own: [MachineInfo.Backend]? = nil, isChat: Bool = true
 ) -> SessionOptions {
     let offers = ["auto", "skip"].map { word in
         PermissionOffer(
-            id: .init(rawValue: word), offered: false, reason: "allow_on_computer",
-            message: "The computer does not allow this phone that yet. Type there once: monad permissions allow \(word)")
+            id: .init(rawValue: word), offered: false, reason: isChat ? "chat" : "allow_on_computer",
+            message: isChat
+                ? "A plain chat always asks. This is only possible in the project's own folder."
+                : "The computer does not allow this phone that yet. Type there once: monad permissions allow \(word)")
     }
     return SessionOptions(models: models, model: model, effort: effort, backend: backend, own: own, permissions: [PermissionOffer(id: .ask, offered: true)] + offers)
 }
@@ -73,7 +76,10 @@ private func options(
         let examples = try #require(JSONDecoder().decode(JSONValue.self, from: fixture("machine-examples"))["examples"]?.array)
         for backends in examples.compactMap({ $0["answer"]?["backends"]?.array }) + [[["id": "codex-acp", "name": "Codex", "state": "updating", "since": 7]]] {
             await studio.set(backends: backends)
-            #expect(try await client.machine().backends == backends.map { try JSONDecoder().decode(MachineInfo.Backend.self, from: JSONEncoder().encode($0)) })
+            // What this phone may choose is said of each, and these examples have nothing of that.
+            var listed = try #require(try await client.machine().backends)
+            for index in listed.indices { #expect(listed[index].permissions.take()?.map(\.id) == [.ask, .auto, .skip]) }
+            #expect(try listed == backends.map { try JSONDecoder().decode(MachineInfo.Backend.self, from: JSONEncoder().encode($0)) })
         }
     }
 
@@ -794,7 +800,7 @@ private func options(
         _ = try await one.send("p1")
         _ = try await one.events(until: .error)
         let own = ModelChoice(id: "team", name: "Team", efforts: ["low"])
-        #expect(try await one.client.options(of: session) == options(models: [own], model: "opus", effort: "high", backend: "claude-acp"))
+        #expect(try await one.client.options(of: session) == options(models: [own], model: "opus", effort: "high", backend: "claude-acp", isChat: false))
         #expect(try await one.client.options(of: other).models == [Self.opus, Self.sonnet, own])
         #expect(try await one.client.machine().backends?.first?.models == [Self.opus, Self.sonnet, own])
     }
@@ -848,10 +854,10 @@ private func options(
         #expect(await one.refusals() == [["message": .string(message), "refused": "effort", "promptId": "p1", "waits": "choice", "notSent": "p1", "becomes": "waits"]])
         // It names those of the model that runs, and of no other.
         let models = [ModelChoice(id: "opus", name: "Opus 5.5", efforts: []), Self.sonnet]
-        #expect(try await one.client.options(of: session) == options(models: models, model: "opus", effort: "high", backend: "claude-acp"))
+        #expect(try await one.client.options(of: session) == options(models: models, model: "opus", effort: "high", backend: "claude-acp", isChat: project == nil))
         #expect(try await one.client.machine().backends?.first?.models == models)
         await #expect(throws: Self.noEffort) { try await one.client.choose(model: nil, effort: "medium", in: session) }
-        #expect(try await one.client.choose(model: "opus", effort: nil, in: session) == options(models: models, model: "opus", backend: "claude-acp"))
+        #expect(try await one.client.choose(model: "opus", effort: nil, in: session) == options(models: models, model: "opus", backend: "claude-acp", isChat: project == nil))
         #expect(try await one.events(until: .turnEnded) == ["options_changed", "p1", "turn_ended"])
         #expect(try await one.waiting() == ["free"])
     }

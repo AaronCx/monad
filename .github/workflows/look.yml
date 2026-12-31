@@ -28,7 +28,8 @@ jobs:
           - { part: pictures }
     name: ${{ matrix.part }}
     runs-on: xcode-27
-    timeout-minutes: 90
+    # The slowest of these Macs need twice the time of the others.
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: ios

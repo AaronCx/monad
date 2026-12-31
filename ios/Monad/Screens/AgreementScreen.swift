@@ -3,7 +3,7 @@ import MonadModels
 import SwiftUI
 
 /// Who gets a whole chat, in the computer's words, and the yes to that. It is the same for a chat that is there and for one that begins: whoever
-/// shows it says what the yes is called and what it does.
+/// shows it says what the yes is called and what it does. What it means that a session does not ask is read here too.
 ///
 /// The model keeps the page, so a screen that is made anew, as after folding the phone, shows the same one. No finger can pull it away: it ends
 /// with "Not now" or with an answer. It is the next page in the stack of the sheet where the model was chosen.
@@ -14,8 +14,12 @@ struct AgreementScreen<Above: View>: View {
     var machine: String
     /// The words of the button that says yes.
     var yes: String
+    /// Whether the yes asks for a finger. One that only chooses something does not.
+    var isSigned = true
     /// Whether nothing else keeps a yes from counting now. A start needs its computer.
     var canSayYes = true
+    /// Where `above` has no room for all of it, what stands last there is in sight.
+    var isEndFirst = false
     /// Stands in the place of the yes, where this phone cannot give one.
     var whyNoYes: String?
     /// What of the page is on screen, each time that this changes.
@@ -77,7 +81,11 @@ private struct OnePage<Above: View>: View {
             VStack(alignment: .leading, spacing: Look.Gap.large) {
                 Text(verbatim: page.title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader).accessibilityFocused($focus, equals: .title)
                 if let note = page.note { ProblemLine(text: note).accessibilityFocused($focus, equals: .note) }
-                Text(verbatim: page.sentence).padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
+                // Each paragraph is an element of its own for VoiceOver, so that nobody has to hear all of it in one go.
+                VStack(alignment: .leading, spacing: Look.Gap.medium) {
+                    ForEach(Array(page.paragraphs.enumerated()), id: \.offset) { Text(verbatim: $0.element) }
+                }
+                .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
             }
             .foregroundStyle(Look.ink).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: Look.readingWidth).padding(Look.Gap.large).padding(.top, Look.Gap.small).frame(maxWidth: .infinity)
@@ -101,7 +109,7 @@ private struct OnePage<Above: View>: View {
                 if let why = screen.whyNoYes { ProblemLine(text: why) }
             }
             // The buttons have to stay on the screen, and a part of the text above them.
-            .scrolls(above: max(60, height * 0.3))
+            .scrolls(above: max(60, height * 0.3), isEndFirst: screen.isEndFirst)
             ButtonPair {
                 Button(ModelWords.notNow, action: screen.notNow).buttonStyle(QuietButton(tint: isOff ? Look.quiet : Look.ink)).disabled(isOff)
                 if screen.whyNoYes == nil { yes }
@@ -115,7 +123,7 @@ private struct OnePage<Above: View>: View {
         // Nobody agrees to what they have not had on screen. Both are of one size, so that nothing moves once it was.
         return Button { if page.isRead { screen.agree() } else { readOn() } } label: {
             ZStack {
-                Label(screen.yes, systemImage: "touchid").opacity(isYes && !page.isBusy ? 1 : 0)
+                Group { if screen.isSigned { Label(screen.yes, systemImage: "touchid") } else { Text(verbatim: screen.yes) } }.opacity(isYes && !page.isBusy ? 1 : 0)
                 Label(ModelWords.readOn, systemImage: "arrow.down").opacity(isYes ? 0 : 1)
                 // The button is pale meanwhile.
                 if page.isBusy { ProgressView().tint(Look.ink) }
@@ -127,8 +135,11 @@ private struct OnePage<Above: View>: View {
         .id(isYes)
     }
 
-    /// The model and who has it, in the words that the question for the finger has too.
-    private var whom: String { [page.title, page.entry.provider.map { Exact.shown($0.inWords(on: screen.machine)) }].compactMap(\.self).joined(separator: ", ") }
+    /// The model and who has it, in the words that the question for the finger has too. Of what is chosen the button says all.
+    private var whom: String {
+        guard let entry = page.entry else { return "" }
+        return [page.title, entry.provider.map { Exact.shown($0.inWords(on: screen.machine)) }].compactMap(\.self).joined(separator: ", ")
+    }
 
     private func readOn() {
         guard let target = seen.next else { return }

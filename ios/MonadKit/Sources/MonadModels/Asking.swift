@@ -17,6 +17,8 @@ struct Wish: Equatable {
     /// The number of the newest that was known of the session at the tap. Only what is newer says that it asks since then.
     let after: Int64
     var since: Date
+    /// Not after a choice that got lost on the way: it can still arrive, and only the answer to this makes its number void.
+    var countsNews = true
     /// Why the last try did not do it.
     var failure: MachineFailure?
 }

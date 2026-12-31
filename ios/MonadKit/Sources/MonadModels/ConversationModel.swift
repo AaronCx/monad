@@ -368,6 +368,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         self.backoff = backoff
         choosing = Shown { await machine.pause($0) }
         openPage = OpenPage { await machine.pause($0) }
+        wordOpen = OpenPage { await machine.pause($0) }
     }
 
     public var summary: SessionSummary? { machine.summary(of: session) }
@@ -440,9 +441,9 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// The number of the newest event in the log that this phone has heard of.
     private var known: Int64 { max(newest, summary?.lastSeq ?? 0) }
 
-    /// Above the composer: the sheet of the start said that the folder is a repository, and it was none any more. The first message was in by
-    /// then. Until the person writes the next one, because whoever does that knows. What stays true of it is `whySigned`.
-    public var folderNotice: String? { machine.openedUnasked.contains(session) ? FolderWords.noRepository(readsUnasked) : nil }
+    /// Above the composer: the session did not begin as the sheet of the start had it. The first message was in by then. Until the person writes the
+    /// next one, because whoever does that knows. What stays true of a folder that was no repository any more is `whySigned`.
+    public var startNotice: String? { machine.startNotices[session] }
 
     /// What to say at a message that is `queued`, instead of only that. Nil when there is no more to say.
     public func note(for one: Outgoing) -> String? {
@@ -588,11 +589,179 @@ public final class ConversationModel: Identifiable, OffersModels {
         return asking.isSure && summary?.mode == .interactive ? AskingWords.asksNow : permissions
     }
 
+    // MARK: Choosing who says yes
+
+    /// Whether somebody else than a person can be chosen here at all. Only where the session surely asks: from one word to the other it goes by way of
+    /// that. In fix mode and in a review it is not a person's to choose.
+    public var canChooseWho: Bool {
+        guard canChoose, machine.info?.supportsModes == true, isAskingNow, let summary else { return false }
+        return summary.mode == .interactive && summary.state != .closed && !summary.archived
+    }
+    /// The computer has said so, and nothing is under way that could change it.
+    private var isAskingNow: Bool { wish == nil && asking == Asking(word: .ask, isSure: true) }
+    /// Whether "Ask me" is what holds here. Else a tap on it makes sure.
+    public var surelyAsks: Bool { isAskingNow && !isWordInDoubt }
+    /// Why nothing can be chosen at all just then, in the place of a row that does nothing.
+    private var whyNotNow: String? {
+        if canChooseWho { return nil }
+        if let absence = machine.absence { return absence }
+        return isAskingNow ? AskingWords.notPossible : AskingWords.waitsForAsking(machine.name)
+    }
+    /// The rows are open. They end with a choice, with the way back, or when somebody else has chosen meanwhile, and not with the sheet, which iOS
+    /// closes while the phone is folded.
+    public var showsWhoDecides: Bool {
+        get { isWhoOpen && asking?.isFree != true || wordPage != nil }
+        set {
+            if newValue != isWhoOpen { (wordOutcome, lastLook) = (nil, nil) }
+            isWhoOpen = newValue
+        }
+    }
+    private var isWhoOpen = false
+    /// Somebody chose, here or on another phone. When the session asks again, they are not there by themselves.
+    func rowsAreOver() { showsWhoDecides = false }
+    /// In the computer's order, by its last answer.
+    public var freeChoices: [FreeChoice] {
+        guard machine.info?.supportsModes == true else { return [] }
+        var all = FreeChoice.all(options?.permissions, own: whyNotNow.map { .other($0) } ?? (isAnswerRunning ? .running : nil))
+        if couldModelNot, let index = all.firstIndex(where: { $0.id == .auto && $0.why == nil }) { all[index].note = AskingWords.modelCannot }
+        return all
+    }
+    /// That it waits does not say so: a question can be open between two answers, and that is none against a choice.
+    private var isAnswerRunning: Bool { summary?.state == .running || summary?.state == .waiting && isTurnOpen }
+    /// By the log, as far as it came.
+    private var isTurnOpen = false
+    /// The newest change of who says yes in the log ended for the model, and that is still the one.
+    private var couldModelNot: Bool { newestEnd.map { $0.reason == "model" && $0.seq == machine.lastChange(in: session) && $0.seq > lastChoice } ?? false }
+    private var newestEnd: (reason: String?, seq: Int64)?
+
+    /// What the chosen one means, until the person has decided. It is another page than `agreement`, and neither takes the place of the other.
+    public private(set) var wordPage: AgreementPage? {
+        get { wordOpen.page }
+        set { wordOpen.page = newValue }
+    }
+    @ObservationIgnored private let wordOpen: OpenPage
+    /// What it is about. It stays when the page is gone, because the screen of it goes a moment later.
+    public private(set) var wordOnPage: SessionSummary.Permissions?
+    /// Goes up with each choice that counted: the sheet closes then, and the line of the conversation says the rest.
+    public private(set) var wordsChosen = 0
+    /// What came of the last one, where it did not count.
+    private var wordOutcome: String?
+    /// The same above the rows, unless one of them says it.
+    public var wordNotice: String? {
+        if isWordInDoubt { return AskingWords.notSureWhether(machine.name) }
+        return wordOutcome.flatMap { words in freeChoices.contains { $0.why == words } ? nil : words }
+    }
+    /// A choice went out, and nobody knows whether it arrived. Only to have it ask makes sure.
+    public var isWordInDoubt: Bool { machine.lostChoices.contains(session) }
+    /// The tap on that did not do it yet.
+    public var isAskingAgain: Bool { wish != nil }
+    /// In the place of the yes, where this phone cannot give one.
+    public var whyNoWord: String? { machine.isKeyGone ? AskingWords.noKey : nil }
+
+    /// The person can have allowed it at the computer just now, and no news say that. Gives what is to be said aloud of it. Without `word` there is no row
+    /// yet.
+    @discardableResult
+    public func lookAgainWhoCan(_ word: SessionSummary.Permissions? = nil) async -> String? {
+        guard lastLook == nil || lastLook?.words != nil else { return nil }
+        let before = freeChoices.first { $0.id == word }?.why
+        wordOutcome = nil
+        lastLook = word.map { LastLook(row: $0, why: before) }
+        let isAnswered = await readWhoCan()
+        let words = isAnswered ? word.map { FreeChoice.shown(at: $0, before: before, in: freeChoices) } : FolderWords.noAnswer(machine.name)
+        lastLook?.words = words
+        return words
+    }
+    public private(set) var lastLook: LastLook?
+    /// What this phone may choose here, and which of the messages that wait were signed for it. When the rows are there, and that is also after the page.
+    /// Whether the computer said the first.
+    @discardableResult
+    public func readWhoCan() async -> Bool {
+        let isAnswered = await askForOptions()
+        guard machine.heldMessages(in: session) > 0, let queue = try? await machine.client.queue(in: session, signatures: true) else { return isAnswered }
+        signedFor = Dictionary(queue.prompts.compactMap { one in one.permissions.map { (one.id, $0) } }) { $1 }
+        return isAnswered
+    }
+    @ObservationIgnored private var signedFor: [String: SessionSummary.Permissions] = [:]
+
+    /// Opens the page. Nothing is chosen by it.
+    public func openPage(for word: SessionSummary.Permissions) {
+        guard wordPage == nil, let paragraphs = whatItMeans(word) else { return }
+        (wordOutcome, wordOnPage) = (nil, word)
+        wordPage = AgreementPage(title: AskingWords.name(word), paragraphs: paragraphs)
+    }
+
+    /// The text of the page as it is now. Nil where it cannot be chosen.
+    private func whatItMeans(_ word: SessionSummary.Permissions) -> [String]? {
+        guard canChooseWho, let choice = freeChoices.first(where: { $0.id == word }), choice.why == nil, let summary, let folder = summary.project else { return nil }
+        let waiting = machine.heldIds(in: session).map { $0.count { signedFor[$0] != word } } ?? machine.heldMessages(in: session)
+        // Of what Claude Code can start itself, nothing is asked about before that is over.
+        let hasWorkflows = summary.backend == "claude-acp" && offer?.efforts.contains("ultracode") == true
+        return AskingWords.page(
+            word, in: Exact.name(folder.name, onMac: machine.isMac), on: machine.name, .session(hasQuestion: !questions.isEmpty, waiting: waiting),
+            hasWorkflows: hasWorkflows, says: choice.says)
+    }
+
+    /// Back to the rows. Nothing was sent, and nothing is remembered.
+    public func leaveWordPage() { if wordPage?.isBusy == false { wordPage = nil } }
+
+    /// The yes under the page, for one finger. Whatever comes of it, there is no other one without another tap.
+    public func agreeToWord() async {
+        guard let page = wordPage, let word = wordOnPage, page.canSign, !page.isBusy, whyNoWord == nil else { return }
+        guard isStillSo(word) else { return }
+        let reason = AskingWords.reason(
+            ofChoosing: word, title: summary?.title, folder: Exact.name(summary?.project?.name ?? "", onMac: machine.isMac), on: machine.name)
+        wordPage?.isBusy = true
+        var isOut = false
+        let answer = await machine.choose(
+            word, whoDecidesIn: session, reason: reason,
+            mayAsk: { self.wordPage?.isRead == true && self.whatItMeans(word) == page.paragraphs && self.screens > self.leaving && self.machine.isOn },
+            onSending: { isOut = $0 })
+        switch answer {
+        case .success: asking?.isFree == true ? wordCounted() : backToTheRows(AskingWords.asksAgainMeanwhile)
+        case .failure(.refused(_, "nonce_refused", _)): wordPage?.stays(AskingWords.didNotCount)
+        // It needs a number and a finger before it goes out, and what fails there is not said of the choice.
+        case .failure(let failure) where !isOut: if isStillSo(word) { wordPage?.stays(machine.words(for: failure)) }
+        case .failure(let failure) where failure.mayHaveRun:
+            // A new number for the page would say nothing of the request that is perhaps still under way.
+            machine.lostChoices.insert(session)
+            await machine.find(session, again: true)
+            if asking?.isFree == true {
+                machine.lostChoices.remove(session)
+                wordCounted()
+            } else { backToTheRows(nil) }
+        case .failure(let failure):
+            backToTheRows(machine.words(for: failure))
+            await readAnew(after: failure)
+            await loadOptions()
+        }
+    }
+
+    /// Else the page has the text of now, unread, or it goes, and the rows say why.
+    private func isStillSo(_ word: SessionSummary.Permissions) -> Bool {
+        guard let now = whatItMeans(word) else {
+            wordPage = nil
+            return false
+        }
+        if now == wordPage?.paragraphs { return true }
+        wordPage = AgreementPage(title: AskingWords.name(word), paragraphs: now, note: AskingWords.changedMeanwhile)
+        return false
+    }
+
+    private func wordCounted() {
+        (wordPage, wordOutcome, isWhoOpen) = (nil, nil, false)
+        wordsChosen += 1
+    }
+    /// They are open under the page. News that came while the choice was under way can have closed them.
+    private func backToTheRows(_ words: String?) {
+        if wordPage != nil { isWhoOpen = asking?.isFree != true }
+        (wordPage, wordOutcome) = (nil, words)
+    }
+
     // MARK: Said aloud
 
     /// What VoiceOver has to say by itself, once each time that it comes. It is kept here, because the screen is another one after folding.
     private enum Unsaid: Hashable {
-        case problem, taken, folder, notYet
+        case problem, taken, start, notYet
         case message(String)
     }
     @ObservationIgnored private var unsaid: Set<Unsaid> = []
@@ -616,9 +785,9 @@ public final class ConversationModel: Identifiable, OffersModels {
         // then, it is said here.
         for one in outbox where !machine.hasNotice(of: one.id) && unsaid.remove(.message(one.id)) != nil { said.append(one.why.map { "Your message: \($0)" }) }
         if unsaid.remove(.taken) != nil { said.append(takenNotice) }
-        if unsaid.remove(.folder) != nil {
-            said.append(folderNotice)
-            machine.saidUnasked.insert(session)
+        if unsaid.remove(.start) != nil {
+            said.append(startNotice)
+            machine.saidAtStart.insert(session)
         }
         if let hold {
             if saidHold.map(hold.goesOn) != true { said.append(heldNotice) }
@@ -668,13 +837,14 @@ public final class ConversationModel: Identifiable, OffersModels {
         let isFirst = screens == 0
         screens += 1
         if isFirst {
-            // What stands there is read with the rest. Only of the folder the person had read something else right before.
+            // What stands there is read with the rest. Only of how it began the person had read something else right before.
             unsaid = []
             if let hold { saidHold = hold }
-            if folderNotice != nil, !machine.saidUnasked.contains(session) { isNew(.folder) }
+            if startNotice != nil, !machine.saidAtStart.contains(session) { isNew(.start) }
         }
         // On this one nobody has read it yet.
         agreement?.readAnew()
+        wordPage?.readAnew()
         cameOnScreen()
         guard loop == nil else { return }
         if !isDraftLoaded {
@@ -758,6 +928,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         guard screens == 0 else { return }
         (opened, shownWhole) = ([], [])
         (agreement, showsAllModels) = (nil, false)
+        (wordPage, showsWhoDecides) = (nil, false)
         choosing.end()
         queueRevision = UUID()
         stopFeed()
@@ -948,6 +1119,7 @@ public final class ConversationModel: Identifiable, OffersModels {
             link = .ended(Words.of(failure, machine.name))
         }
         if let end = (try? await machine.store.place(of: session))?.cursor, end != logEnd { logEnd = end }
+        if let isOpen = try? await machine.store.turnIsOpen(in: session), isOpen != isTurnOpen { isTurnOpen = isOpen }
         if let sure { wasSure = sure }
     }
 
@@ -988,7 +1160,9 @@ public final class ConversationModel: Identifiable, OffersModels {
                 (lastChoice, newestChoice) = (row.position, Seen(backend: change.backend, seq: row.position))
                 if case .unsureYes(let yes) = outcome, isRow(row, of: yes) { outcome = nil }
                 isSeen(on: change.backend, isNow: false)
-            case .permissions(let change): machine.noted(change, at: row.position, in: session)
+            case .permissions(let change):
+                machine.noted(change, at: row.position, in: session)
+                if row.position > newestEnd?.seq ?? 0 { newestEnd = (change.reason, row.position) }
             default: break
             }
         }
@@ -1069,7 +1243,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         guard !text.isEmpty, canSend else { return }
         // Whoever writes on has read both.
         (problem, outcome) = (nil, nil)
-        machine.openedUnasked.remove(session)
+        machine.startNotices[session] = nil
         let same = taken.first { $0.prompt.text.utf8.elementsEqual(text.utf8) }
         var one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text)
         // Before anything is waited for, or a later one could be faster.
@@ -2173,10 +2347,16 @@ public final class ConversationModel: Identifiable, OffersModels {
     public func scrolled(stays: Bool) { if !stays, choosing.frozen != nil { touched() } }
 
     /// The person can ask for it too, where nothing came.
-    public func loadOptions() async {
-        guard canChoose else { return }
-        // The answer could be from before the change that is under way, and nobody would know.
-        if isChoosing { isReadDue = true } else { await readOptions() }
+    public func loadOptions() async { await askForOptions() }
+
+    /// Whether an answer came, or comes with the change that is under way.
+    @discardableResult
+    private func askForOptions() async -> Bool {
+        guard canChoose else { return false }
+        guard isChoosing else { return await readOptions() }
+        // The answer could be from before that change, and nobody would know.
+        isReadDue = true
+        return true
     }
 
     /// Whether an answer came.
@@ -2302,8 +2482,11 @@ public final class ConversationModel: Identifiable, OffersModels {
     }
 
     /// What of the sentence on the page is on screen, each time that this changes: also when something covers it, and then it is nothing. `page` is
-    /// the id for which it was measured.
-    public func saw(_ reading: Reading, of page: AgreementPage.ID) { openPage.saw(reading, of: page) }
+    /// the id for which it was measured. The same for the page that says what a choice of who says yes means.
+    public func saw(_ reading: Reading, of page: AgreementPage.ID) {
+        openPage.saw(reading, of: page)
+        wordOpen.saw(reading, of: page)
+    }
 
     /// In the place of the yes, where this phone cannot give one.
     public var whyNoYes: String? { machine.isKeyGone ? ModelWords.noKey : nil }
@@ -2312,7 +2495,7 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// when the chat goes on at this model.
     @discardableResult
     public func agree() async -> Bool {
-        guard let page = agreement, let yes, page.canSign, whyNoYes == nil, !isChoosing else { return false }
+        guard let page = agreement, let entry = page.entry, let yes, page.canSign, whyNoYes == nil, !isChoosing else { return false }
         let (now, due, before, seq) = (summary, due, present, heard?.seq ?? 0)
         (isChoosing, outcome) = (true, nil)
         agreement?.isBusy = true
@@ -2320,11 +2503,11 @@ public final class ConversationModel: Identifiable, OffersModels {
         var isOut = false, isDone = false
         do {
             let answer = try await machine.client.agree(
-                page.entry, in: session, machine: machine.name, mayAsk: { self.agreement?.isRead == true && self.screens > self.leaving && self.machine.isOn },
+                entry, in: session, machine: machine.name, mayAsk: { self.agreement?.isRead == true && self.screens > self.leaving && self.machine.isOn },
                 onSending: { isOut = $0 })
             // Whatever holds by now, there is no other yes under this page.
             agreement = nil
-            isDone = await take(answer, of: page.entry.id, before: before, after: now, seq)
+            isDone = await take(answer, of: entry.id, before: before, after: now, seq)
         } catch {
             isDone = await counted(yes, despite: error, isOut: isOut, since: seq)
             if isDone { agreement = nil }

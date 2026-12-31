@@ -18,7 +18,8 @@ public enum FolderWords {
         let place = "In \(start.name)\(start.path.map { " (\($0))" } ?? "")\(start.area.map { " of \($0)" } ?? "") on \(start.machine)"
         return switch start.place {
         case .chat: "A chat on \(start.machine)"
-        case .project: "\(place)\(start.isInCopy ? ", in a copy" : "")\(start.isFix ? ". It changes files by itself." : "")"
+        case .project:
+            "\(place)\(start.isInCopy ? ", in a copy" : "")\(start.isFix ? ". It changes files by itself." : start.word == .ask ? "" : ". \(AskingWords.there(start.word))")"
         case .folder(let picked): "\(place)\(picked.repository == true || start.readsUnasked == false ? "" : ". The agent can read all of it.")"
         }
     }
@@ -26,6 +27,7 @@ public enum FolderWords {
     /// What a person reads before the finger. A chat is named as one: had the folder got lost on the way, it is noticed here. `whom`: who gets it,
     /// where that stood on a page of its own, or the model where that decides it.
     static func reason(_ start: NamedPlace, with whom: String? = nil) -> String {
+        if start.word != .ask { return AskingWords.reason(ofAStartIn: start.whichOne, of: start.area, on: start.machine, start.word, with: whom) }
         let whom = whom.map { ", with \(Exact.item($0))" } ?? ""
         if case .chat = start.place { return "Start a chat on \(start.machine)\(whom)" }
         let place = "\(Exact.quoted(start.name))\(start.path.map { " at \(Exact.quoted($0))" } ?? "")\(start.area.map { " of \(Exact.quoted($0))" } ?? "")"

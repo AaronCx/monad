@@ -122,11 +122,11 @@ public final class MachineModel: Identifiable {
     public var isMac: Bool { info?.platform == "darwin" }
     @ObservationIgnored private var infoOrder = AnswerOrder()
     public private(set) var hasMore = false
-    /// Sessions that began in a folder that was no repository any more, though the person had read that it was one, and in which they wrote
-    /// nothing since. Only while the app runs.
-    var openedUnasked: Set<String> = []
+    /// Of sessions that did not begin as the person had read it on the sheet, and in which they wrote nothing since: in a folder that was no repository
+    /// any more, or without asking, by an earlier try. Only while the app runs.
+    var startNotices: [String: String] = [:]
     /// Those of them where VoiceOver has said so.
-    @ObservationIgnored var saidUnasked: Set<String> = []
+    @ObservationIgnored var saidAtStart: Set<String> = []
     /// What the list says of each session with a message that did not get through. It goes with the last of them: sent again, taken back, or found in
     /// the conversation after all.
     private var undelivered: [String: String] = [:]
@@ -1041,11 +1041,32 @@ public final class MachineModel: Identifiable {
         return nil
     }
 
+    /// What a session has of a message. `why`: what the computer wrote there as it closed the session without it.
+    enum Look: Equatable { case isThere, isNotThere(why: String?), unknown }
+
+    /// First the queue and then the log, because what leaves the queue goes there.
+    func look(for message: String, in session: String) async -> Look {
+        guard let queue = try? await client.queue(in: session, signatures: false) else { return .unknown }
+        if queue.prompts.contains(where: { $0.id == message }) { return .isThere }
+        var before: Int64?, isClosed = false, why: String?
+        while let page = try? await client.events(of: session, before: before) {
+            if page.events.contains(where: { $0.kind == .prompt && MessageLog.id(of: $0) == message }) { return .isThere }
+            isClosed = isClosed || page.events.contains { $0.kind == .closed }
+            why = why ?? page.events.last { $0.kind == .error }?.payload["message"]?.string
+            if page.isFirst { return .isNotThere(why: isClosed ? why : nil) }
+            guard let first = page.start, first < before ?? .max else { break }
+            before = first
+        }
+        return .unknown
+    }
+
     // MARK: Who says yes
 
     /// The newest change of it in the log of each session, of those that were read here.
     private var changes: [String: (seq: Int64, to: SessionSummary.Permissions)] = [:]
     private(set) var wishes: [String: Wish] = [:]
+    /// Sessions for which this phone chose who says yes, and no answer came. It lasts until one of them was made to ask after that.
+    var lostChoices: Set<String> = []
     /// Those that are being asked for, each with the pause before its next try.
     @ObservationIgnored private var askings: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var pauses: [String: Task<Void, Never>] = [:]
@@ -1088,9 +1109,13 @@ public final class MachineModel: Identifiable {
     func lastChange(in session: String) -> Int64 { changes[session]?.seq ?? 0 }
 
     private func heardWhoSaysYes(in session: String, wasFree: Bool) {
-        guard let asking = asking(in: session), !asking.isFree else { return }
+        guard let asking = asking(in: session) else { return }
+        if asking.isFree {
+            conversations[session]?.model?.rowsAreOver()
+            return
+        }
         // Not once more: each try makes the open numbers of all phones void.
-        if let wish = wishes[session], newest(of: session) > wish.after { endWish(session) }
+        if let wish = wishes[session], wish.countsNews, newest(of: session) > wish.after { endWish(session) }
         // What is being read now has the numbers of after that, or the news of it are applied once more when it is there.
         if wasFree, refreshing == nil { numbersAreVoid() }
     }
@@ -1125,7 +1150,11 @@ public final class MachineModel: Identifiable {
     /// Has a session ask, and goes on with that until the computer says that it does, for as long as the app is on screen. One more tap is a try at once.
     public func askAgain(_ session: String) {
         guard !ended, reach != .unpaired else { return }
-        if wishes[session] == nil { wishes[session] = Wish(after: newest(of: session), since: now) } else { wishes[session]?.since = now }
+        if wishes[session] == nil {
+            // The first news of a session of which nothing is known can be of before it was free.
+            let isKnown = summary(of: session) != nil
+            wishes[session] = Wish(after: newest(of: session), since: now, countsNews: isKnown && !lostChoices.contains(session))
+        } else { wishes[session]?.since = now }
         pauses[session]?.cancel()
         goOnAsking(session)
     }
@@ -1147,7 +1176,10 @@ public final class MachineModel: Identifiable {
                 do throws(MachineFailure) {
                     let reply = try await client.askAgain(in: session)
                     // Somebody can have tapped anew after another change, and this answer is not to that.
-                    if wishes[session]?.after == wish.after { endWish(session) }
+                    if wishes[session]?.after == wish.after {
+                        endWish(session)
+                        lostChoices.remove(session)
+                    }
                     let wasFree = asking(in: session)?.isFree == true
                     await accept(reply) { _ in }
                     // Else the news were first, or this was one try too many, and the numbers are void all the same.
@@ -1172,6 +1204,19 @@ public final class MachineModel: Identifiable {
             }
             askings[session] = nil
         }
+    }
+
+    /// The session as it is after that, or why not. `reason`, `mayAsk` and `onSending` as with a start.
+    func choose(
+        _ word: SessionSummary.Permissions, whoDecidesIn session: String, reason: String, mayAsk: @escaping @MainActor @Sendable () -> Bool,
+        onSending: @escaping @MainActor @Sendable (_ isOut: Bool) -> Void
+    ) async -> Result<SessionSummary, MachineFailure> {
+        do {
+            let reply = try await client.choose(word, whoDecidesIn: session, reason: reason, mayAsk: mayAsk, onSending: onSending)
+            // Somebody can have had it ask again by now, and the news have said so already.
+            await accept(reply) { _ in }
+            return .success(summary(of: session) ?? reply)
+        } catch { return .failure(error) }
     }
 
     /// The same one for as long as someone has it, so that two screens of it are never two connections.
@@ -1207,14 +1252,14 @@ public final class MachineModel: Identifiable {
         } catch { return false }
     }
 
-    /// The session, or why not. `reason` is what the person confirms. `onSending` is called when the start itself goes out. `isOneTry` and `mayAsk`
-    /// as with the client.
+    /// The session, or why not. `reason` is what the person confirms. `onSending` is called when the start itself goes out. `word`, `isOneTry` and
+    /// `mayAsk` as with the client.
     public func start(
-        _ new: NewSession, reason: String, isOneTry: Bool = false, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
+        _ new: NewSession, word: SessionSummary.Permissions = .ask, reason: String, isOneTry: Bool = false, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
         onSending: @escaping @MainActor @Sendable (_ isOut: Bool) -> Void
     ) async -> Result<SessionSummary, MachineFailure> {
         do {
-            let summary = try await client.start(new, reason: reason, isOneTry: isOneTry, mayAsk: mayAsk, onSending: onSending)
+            let summary = try await client.start(new, word: word, reason: reason, isOneTry: isOneTry, mayAsk: mayAsk, onSending: onSending)
             // The agent can be done by now, and the news have said so already.
             await accept(summary) { _ in }
             return .success(self.summary(of: summary.id) ?? summary)

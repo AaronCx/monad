@@ -29,7 +29,8 @@ import Testing
         let room = try await AskingRoom()
         if isAllowed { for one in [Word.auto, .skip] { await room.host.allow(one, on: room.talk.deviceId) } }
         try await room.choose(word)
-        try await eventually("what this phone may is known") { room.talk.options?.permissions?.first { $0.id == word }?.offered == isAllowed }
+        // Of both: an answer from between the two has only the first one.
+        try await eventually("what this phone may is known") { room.talk.options?.permissions?.filter { $0.id != .ask }.allSatisfy { $0.offered == isAllowed } == true }
         return room
     }
     private func send(_ text: String, in room: AskingRoom) async {

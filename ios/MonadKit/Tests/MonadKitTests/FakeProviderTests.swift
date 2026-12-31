@@ -136,6 +136,8 @@ struct FakeChat {
                 var one = one
                 if let mark = one.provider?.mark, !fixed.contains(mark) { one.provider?.mark = "of an address" }
                 for index in one.models?.indices ?? 0..<0 { one.models?[index].description = nil }
+                // These examples have nothing of what a phone may choose.
+                one.permissions = nil
                 return one
             }
         }

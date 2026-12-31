@@ -9,7 +9,7 @@ named. The app has the screens for all of that, and they were used on simulators
 one, once a person agreed that this provider gets it; what an Ollama, LM Studio, llama.cpp or vLLM has is in that list by itself, and
 `monad model` sets up the rest. The app asks for that agreement before a start and in a chat. No real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
 of a file and foreign tool, and asking stays the default. A phone that the computer allows it can choose that one session asks
-nothing, or that Claude decides there by itself; the app has no screen for that yet. A person can pick Codex for a session, at the computer or on a phone, with a
+nothing, or that Claude decides there by itself; the app has the rows and the page for that, tried with a stand-in for the computer only. A person can pick Codex for a session, at the computer or on a phone, with a
 sign-in of its own (`monad harness login codex`); everything asks there, and no real account was tried. The same holds for opencode, with a key of one of five
 companies or a ChatGPT, GitHub Copilot or SuperGrok plan (`monad harness login opencode`). The phone's general screens, the one for
 questions among them, are in this source tree, and
@@ -42,8 +42,9 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Other model servers, and models that only talk | `app/more-local-models` | on the computer's side (steps 10 and 11 of the same plan), attacked by two readers, settled and looked at twice more: see below. Tried on the real LM Studio, llama.cpp and vLLM. The app lists them |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is in the row "Models, harnesses and folders in the app" |
-| Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side is not there: see below |
-| Sessions in which Claude decides by itself | #90 | merged 2026-12-24 on the computer's side (`auto-v1`), attacked and settled: see below. Never tried with Anthropic's real judge. The app's side is not there |
+| Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). See below. The app's side is the row "Who says yes, in the app" |
+| Sessions in which Claude decides by itself | #90 | merged 2026-12-24 on the computer's side (`auto-v1`), attacked and settled: see below. Never tried with Anthropic's real judge. The app's side is the row "Who says yes, in the app" |
+| Who says yes, in the app | `feat/phone-choose-who-says-yes` | its own pull request: a session in which not everything asks is seen, written to and made to ask, and the two choices stand at a start and in a session. See below. Never tried on an iPhone or with a real `monadd` |
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses it |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
 | opencode behind a gate | `app/opencode` | the program, its gate, its cards and its conversation are built, attacked by two readers and settled; its own pull request: see below. The next row offers it |
@@ -790,7 +791,7 @@ every sentence. Two readers went over it, and one more after that. What they fou
 - Where the person's own shell sets exactly Anthropic's address, their programs do not see that in `auto`. That is no other address
   than the one that they have without it, unless the program's own file names another. An administrator's `CLAUDE_ENV_FILE`
   stands above monad's file: there the address reaches the programs.
-- The app cannot choose it yet. It says "Decides by itself" at such a session.
+- The app can choose it since 2026-12-30: see [Who says yes, in the app](#who-says-yes-in-the-app-2026-12-30).
 
 ## Sessions in which nothing asks: the computer's side
 
@@ -835,8 +836,8 @@ every sentence.
 
 ### What a user of monad will notice
 
-- The new command. No session stops asking until a person types `ALLOW` there and then signs for it with a client of their
-  own, because the app cannot do it yet. The app shows "Nothing asks" at such a session and cannot write to it.
+- The new command. No session stops asking until a person types `ALLOW` there and then signs for it on that phone. The app can
+  do that since 2026-12-30: see [Who says yes, in the app](#who-says-yes-in-the-app-2026-12-30).
 - Three sentences on the phone are other ones: of a message that has to be signed, of a message id that was used before, and of an
   approval whose one-time number does not count any more.
 - A session that a phone starts and that somebody stops while its agent still starts, which can take a minute, keeps its first
@@ -1943,6 +1944,46 @@ After the few more points, in the same way: lint and typecheck pass, all 118 tes
 command line, with three of the daemon's that run checks, pass on bun 1.3.10, and the 6 that these points changed on
 1.3.14. Neither the live acceptance nor anything on Windows was run.
 
+## Who says yes, in the app (2026-12-30)
+
+The app's half of the two sections above: [a session in which nothing asks](#sessions-in-which-nothing-asks-the-computers-side)
+and [one in which Claude decides](#sessions-in-which-claude-decides-by-itself-the-computers-side). Nothing changed at the
+computer. [The iPhone guide](../ios/README.md#who-says-yes) says what a person sees.
+
+| Command | Result |
+|---|---|
+| `make test` | 1,973 pass, 0 fail: 767 of the engine (`MonadKit`), 1,206 of what the screens know and do (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok |
+| the UI tests and the pictures of the gallery, workflow "Look" on GitHub, a simulated iPhone Duo | 111 pass, 0 fail, 5 skipped: the ones that turn the phone, which that simulator does not do. 16 pictures of the longest pages came out blank: see the limits |
+
+- **The two choices** stand in "Permissions" of a new session, to which "Change" above "Start" leads, and behind the row "Permissions" of one that asks. A row that cannot be
+  tapped says why: the computer's words first, then the copy, then the fix, or that an answer runs, that the computer is away or that
+  it has not said yet that the session asks. A sentence of the computer beside a choice that it offers is shown in the row and on the
+  page, and is no refusal.
+- **A page is read before either**, to its end. At a start its yes signs nothing. The one signature is that of the start, with
+  the word in its address. In a session it is that of the choice.
+- **The choice holds for the text that was read, that folder and that program.** With anything else the session asks, at once, and the
+  choice does not come back. No new sheet and no new start of the app knows it.
+- **A start that comes again keeps its id with another word too**, so there is one session at most as long as nothing else of it
+  changes. Another text, folder, model, effort, copy or fix is another start. Where an earlier try made a session that does not ask,
+  and this one is made under "Ask me", the app has it ask at once, also where it cannot read it just then, and says so.
+- **The computer names the session of the first try also where nothing came of it**: the agent did not start, or monadd ended before
+  the message was in. The app looks for the message there. If it is not there, the text stays on the sheet with the computer's reason.
+- **A choice whose answer got lost** is ended only by the answer to "Ask me": the lost request can still arrive.
+
+Limits that remain:
+
+- No iPhone, no real `monadd` and no real judge: the engine is tested with the recorded requests and answers of monadd
+  (`modes-examples.json`, `auto-examples.json`, the same bytes on both sides), and the screens with a stand-in.
+- The 16 blank pictures are those of the whole sheet and of the whole pages with very large letters. They were higher than a simulator
+  can draw. A UI test starts such a session with the largest letters, but nobody has looked at these pages from top to bottom in them.
+- That a choice got lost is known only while the app runs. After that the session itself says what holds there. While it runs the
+  sentence about it stays until "Ask me" was tapped, also when the lost request can no longer arrive.
+- The page for "Nothing asks" has a sentence about workflows, for Claude Code with the effort `ultracode`. No monadd lists that effort
+  yet, so nobody has seen the sentence.
+- What the page says is compared with what is so by then at the yes, and at a start once more right before the finger. It does not
+  change while somebody reads it.
+
 ## Models, harnesses and folders in the app (2026-12-24)
 
 On `feat/phone-models`; in review. Until now the app started a session with a model out of one list, in a registered project, and
@@ -1985,7 +2026,8 @@ Limits that remain:
 
 - No real iPhone, no real paid model, and no switch of a model with a real monadd: the screens ran on demo data, and the engine
   is tested with the recorded answers of monadd (`machine-examples.json`, the same bytes on both sides).
-- The app cannot choose that nothing asks in a session, or that Claude decides there. Asking is what a new session does.
+- The app could not choose then that nothing asks in a session, or that Claude decides there. Since 2026-12-30 it can. Asking is
+  what a new session does.
 - What a command of Codex prints is there when it ends, not while it runs.
 - opencode has the same screen as the others, and that is not enough for it: a tap on it marks its first model, which somebody may
   have to pay for, its list can be long, and what the computer says of a list that is ready is not shown. This is to change before

@@ -105,7 +105,7 @@ enum FolderPicture: String, CaseIterable {
         guard isReached(new) else { throw Gallery.NotReached(name: rawValue) }
         if self == .wasNone, let machine = new.machine, let item = await new.start() {
             let talk = machine.conversation(item.summary.id)
-            guard talk.folderNotice != nil else { throw Gallery.NotReached(name: rawValue) }
+            guard talk.startNotice != nil else { throw Gallery.NotReached(name: rawValue) }
             return Gallery.Stage(view: AnyView(NavigationStack { ChatScreen(talk: talk) }))
         }
         return Gallery.Stage(view: view(of: new)) {
