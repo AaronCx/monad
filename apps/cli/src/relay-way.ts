@@ -1,6 +1,6 @@
-import { readAppConfig } from "@aaroncx/engine";
 import { RELAY_PORT, type RelayPlace, type RelayStanding, relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import type { PairingControl, Refusal } from "./app-control.ts";
+import { noWayLeft } from "./expose.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
 /**
@@ -84,7 +84,7 @@ export async function exposeRelay(
   say(standing(relay));
   say(
     relay.state === "nobody_paired"
-      ? "Next: monad device pair."
+      ? "Next: monad device pair. No phone pairs through a relay, so for that monad device expose --home or monad device expose has to be on."
       : "monad device list says how it stands. A paired phone hears of it the next time that it reaches this computer. An app that knows no relays yet leaves it out.",
   );
   say("monad device unexpose --relay switches it off.");
@@ -98,8 +98,6 @@ export async function unexposeRelay({ control, terminal }: { control: PairingCon
     return 1;
   }
   terminal.write("monadd calls no relay any more, and what came through one was cut. A relay that you run goes on until you stop it.\n");
-  if (readAppConfig()?.address === undefined) {
-    terminal.write("Phones cannot reach monad here until monad device expose runs. They stay paired.\n");
-  }
+  terminal.write(noWayLeft());
   return 0;
 }

@@ -2,8 +2,9 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { writeAppConfig } from "@aaroncx/engine";
+import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
 import {
+  type AppConfig,
   type DaemonInfo,
   type DeviceSummary,
   type OpenPairingResponse,
@@ -20,6 +21,8 @@ import { type Answer as ControlAnswer, daemonPairingControl, type PairingControl
 import type { DaemonHandle } from "../src/daemon.ts";
 import { deviceTable, listDevices, matchDevices, revokeDevice } from "../src/device.ts";
 import { PAIR_CANCELLED, PAIR_FAILED, PAIRED, pairDevice } from "../src/pair.ts";
+import { encodeQr } from "../src/qr.ts";
+import { drawQr } from "../src/qr-terminal.ts";
 import { localTime } from "../src/render.ts";
 import { type Answer, FakeTerminal, never } from "./fixtures/fake-terminal.ts";
 
@@ -122,15 +125,122 @@ async function pairDirectly(name: string): Promise<TestPhone> {
   return p;
 }
 
-describe("monad device pair against monadd", () => {
-  test("without an address it sends the person to monad device expose", async () => {
+/** The command until it waits for the phone, and what monadd gave it. */
+async function waiting(terminal: FakeTerminal) {
+  let opened: OpenPairingResponse | undefined;
+  const openPairing = async () => {
+    const answer = await control.openPairing();
+    opened = answer.ok ? answer.pairing : undefined;
+    return answer;
+  };
+  const running = pairDevice({ control: { ...control, openPairing }, terminal, pollMs: 25 });
+  await waitFor(() => terminal.output.includes("Waiting for the phone"), "the code");
+  return { running, opened: opened as unknown as OpenPairingResponse };
+}
+
+const drawn = (link: string) => drawQr(encodeQr(link), 4).join("\n");
+
+/** All up to the line for the minutes, in a window with so many rows. */
+async function shownIn(rows: number): Promise<string> {
+  const terminal = new FakeTerminal({ columns: 80, rows });
+  const { running } = await waiting(terminal);
+  terminal.pressCtrlC();
+  await running;
+  // That one stays one line.
+  return terminal.output.slice(0, terminal.output.indexOf("Waiting for the phone"));
+}
+
+/** Each line as often as 80 columns break it, and the one that counts the minutes. */
+const rowsOf = (text: string) =>
+  Bun.stripANSI(text).replaceAll("\r", "").split("\n").slice(0, -1).reduce((rows, line) => rows + Math.max(1, Math.ceil(Array.from(line).length / 80)), 1);
+
+/** Whoever makes the window as tall as the hint says sees all of it. */
+async function hintIsRight(hint: RegExp): Promise<void> {
+  const low = await shownIn(24);
+  const needed = Number(hint.exec(low)?.[1]);
+  expect(rowsOf(low)).toBe(needed);
+  const fits = await shownIn(needed);
+  expect(fits).not.toContain("does not fit");
+  expect(await shownIn(rowsOf(fits))).not.toContain("does not fit");
+  expect(await shownIn(rowsOf(fits) - 1)).toContain(`it needs ${needed} rows, and there are ${rowsOf(fits) - 1}.`);
+}
+
+describe("monad device pair on a computer without Tailscale", () => {
+  test("whose door for the home network is shut names both ways", async () => {
     const terminal = new FakeTerminal();
     expect(await pairDevice({ control, terminal, pollMs: 25 })).toBe(PAIR_FAILED);
-    expect(terminal.output).toContain("Run monad device expose first");
-    // monadd made the machine id at the attempt; the address is what expose would add.
-    const made = JSON.parse(readFileSync(join(home, "app.json"), "utf8")) as { machineId: string };
-    writeAppConfig({ machineId: made.machineId, address: ADDRESS }, join(home, "app.json"));
+    expect(terminal.output).toEndWith(
+      [
+        "No phone can reach this computer yet. Open one of these ways, then run monad device pair again:",
+        "  monad device expose --home   for a phone in the same network as this computer, such as your Wi-Fi at home. It needs no account.",
+        "  monad device expose          for a phone anywhere. It needs Tailscale, here and on the phone.\n",
+      ].join("\n"),
+    );
+    expect((await control.setHome(true)).ok).toBe(true);
   });
+
+  test("shows a code for the camera and no link, says what it needs, and pairs a phone there", async () => {
+    const asked = Promise.withResolvers<TestPhone>();
+    const terminal = new FakeTerminal({ answers: [async () => (await asked.promise).digits()] });
+    const { running, opened } = await waiting(terminal);
+    expect(opened.link).toStartWith("monad-pair://v3?u=https://monad.invalid:7443&");
+    expect(terminal.output).toContain(`${drawn(opened.link)}\n\nScan the code with the camera in the monad app. The phone then shows six digits.\n`);
+    expect(terminal.output).toContain("The phone has to be in the same network as this computer, which is at 127.0.0.1 there.");
+    expect(terminal.output).toContain("needs a monad app that can pair without Tailscale. An older one says that it is not a code of monad");
+    expect(terminal.output).not.toContain("monad-pair://");
+    const link = parseProofPairingLink(opened.link) as ProofPairingLink;
+    const p = new TestPhone({ baseUrl: "http://127.0.0.1:1", name: "Homely" }).atHome(link.home?.port as number);
+    expect((await p.pair(link)).status).toBe(200);
+    expect((await p.collect()).json).toEqual({ status: "waiting" });
+    asked.resolve(p);
+    await waitFor(() => terminal.output.includes("Confirmed."), "the confirmation");
+    expect(terminal.output).toContain(`\n\n    ${doneDigits(p)}\n\n`);
+    expect((await p.collect()).json.status).toBe("paired");
+    expect(await running).toBe(PAIRED);
+    expect((await p.machine()).status).toBe(200);
+    expect((await control.revoke(p.deviceId as string)).ok).toBe(true);
+  });
+
+  test("in a window too narrow for the code ends the pairing, because there is nothing to copy", async () => {
+    const terminal = new FakeTerminal({ columns: 40 });
+    expect(await pairDevice({ control, terminal, pollMs: 25 })).toBe(PAIR_FAILED);
+    expect(terminal.output).toMatch(/This window is too narrow for the code \(it needs \d+ columns\)\. Make it wider, then run monad device pair again\.\n$/);
+    expect(terminal.output).not.toContain("monad-pair://");
+    // Nothing is left open that would stand in the way of the next one.
+    const next = await control.openPairing();
+    expect(next.ok && (await control.cancel(next.pairing.id)).ok).toBe(true);
+  });
+
+  test("in a window too low says how many rows it needs, and nothing of a link", async () => {
+    await hintIsRight(/it needs (\d+) rows, and there are 24\. Make the window taller\.\n/);
+  });
+
+  test("once Tailscale is there too shows the same code with its address, and as text the link that every app takes", async () => {
+    const { machineId } = readAppConfig(join(home, "app.json")) as AppConfig;
+    writeAppConfig({ machineId, address: ADDRESS, home: true }, join(home, "app.json"));
+    const terminal = new FakeTerminal();
+    const { running, opened } = await waiting(terminal);
+    terminal.pressCtrlC();
+    await running;
+    const [shown, copied] = [parseProofPairingLink(opened.link), printedLink(terminal.output)];
+    expect(terminal.output).toContain(`${drawn(opened.link)}\n\n${opened.pasteLink}\n\nScan the code with the monad app, or copy the link into it.`);
+    expect(shown).toEqual({ ...copied, home: { hosts: ["127.0.0.1"], port: expect.any(Number) } });
+    expect(copied.address).toBe(ADDRESS);
+    expect(terminal.output).toContain("An older one says that it is not a code of monad: copy the link into it instead.");
+    await hintIsRight(/it needs (\d+) rows, and there are 24\. Make the window taller, or copy the link\.\n/);
+    const narrow = new FakeTerminal({ columns: 40 });
+    const { running: ends } = await waiting(narrow);
+    narrow.pressCtrlC();
+    await ends;
+    expect(narrow.output).toContain("paste the link below into the monad app instead.");
+    expect(narrow.output).not.toContain("network at home");
+    expect(printedLink(narrow.output).home).toBeUndefined();
+    // From here on Tailscale's way alone.
+    expect((await control.setHome(false)).ok).toBe(true);
+  });
+});
+
+describe("monad device pair against monadd", () => {
 
   test("the code, the link and the minutes, then the digits typed, a wrong try, the four digits, and the phone paired", async () => {
     // The phone exists once the code is out, and it shows its digits once monadd answered its first request.
@@ -314,26 +424,7 @@ describe("monad device pair against monadd", () => {
   });
 
   test("a window too low for the code says how many rows it needs, below the code where it is seen", async () => {
-    const shown = async (rows: number) => {
-      const terminal = new FakeTerminal({ columns: 80, rows });
-      const running = pairDevice({ control, terminal, pollMs: 25 });
-      await waitFor(() => terminal.output.includes("Waiting for the phone"), "the code");
-      terminal.pressCtrlC();
-      await running;
-      // Without the line for the minutes, which stays one line, and what comes after it.
-      return terminal.output.slice(0, terminal.output.indexOf("Waiting for the phone"));
-    };
-    // Each line as often as 80 columns break it, and the one that counts the minutes.
-    const rowsOf = (text: string) =>
-      Bun.stripANSI(text).replaceAll("\r", "").split("\n").slice(0, -1).reduce((rows, line) => rows + Math.max(1, Math.ceil(Array.from(line).length / 80)), 1);
-    const low = await shown(24);
-    const needed = Number(/it needs (\d+) rows, and there are 24\. Make the window taller, or copy the link\.\n/.exec(low)?.[1]);
-    // Whoever makes the window so tall sees all of it, with this sentence.
-    expect(rowsOf(low)).toBe(needed);
-    const fits = await shown(needed);
-    expect(fits).not.toContain("does not fit");
-    expect(await shown(rowsOf(fits))).not.toContain("does not fit");
-    expect(await shown(rowsOf(fits) - 1)).toContain(`it needs ${needed} rows, and there are ${rowsOf(fits) - 1}.`);
+    await hintIsRight(/it needs (\d+) rows, and there are 24\. Make the window taller, or copy the link\.\n/);
   });
 
   test("a window too narrow for the code gets the link alone", async () => {
@@ -512,6 +603,26 @@ async function runScripted(control: PairingControl, answers: Answer[] = [], now?
   return { code, out: terminal.output };
 }
 
+describe("monad device pair on a computer with more home addresses than a code has room for", () => {
+  test("names those that are not in it, and what to do when the phone's network is one of them", async () => {
+    const link = proofPairingLink({ ...SCRIPTED_LINK, home: { hosts: ["192.168.50.20", "10.0.0.7", "172.17.0.1"], port: 7333 } });
+    const sentence =
+      "This computer has more addresses than the code has room for. Not in it: 172.18.0.1, 172.19.0.1. If the phone's network is one of these, end what made the others, such as Docker or a VPN, and run monad device pair again.\n";
+    for (const more of [{}, { pasteLink: proofPairingLink(SCRIPTED_LINK) }]) {
+      for (const leftOut of [undefined, ["172.18.0.1", "172.19.0.1"]]) {
+        const control = scripted([{ ...base, state: "expired" }], [], link);
+        const openPairing = async () => {
+          const answer = await control.openPairing();
+          return answer.ok ? { ...answer, pairing: { ...answer.pairing, ...more, leftOut } } : answer;
+        };
+        const { out } = await runScripted({ ...control, openPairing });
+        expect(out).toContain("192.168.50.20 or 10.0.0.7 or 172.17.0.1");
+        expect({ leftOut, said: out.includes(sentence) }).toEqual({ leftOut, said: leftOut !== undefined });
+      }
+    }
+  });
+});
+
 describe("monad device pair's endings", () => {
   test("the five minutes run out before a phone asks", async () => {
     const { code, out } = await runScripted(scripted([base, base, { ...base, state: "expired" }]));
@@ -536,6 +647,15 @@ describe("monad device pair's endings", () => {
     expect(code).toBe(PAIR_FAILED);
     expect(cancelled).toEqual([base.id]);
     expect(out).toBe("The running monadd cannot pair phones: it is older than this monad. Run monad daemon stop, then try again.\n");
+  });
+
+  test("a door for the home network that no phone could reach now: the reason, and the other way", async () => {
+    const error = "no phone can reach this computer: it is in no private network now";
+    const { code, out } = await runScripted({ ...scripted([base]), openPairing: async () => ({ ok: false, status: 503, code: "home_unavailable", error }) });
+    expect({ code, out }).toEqual({
+      code: PAIR_FAILED,
+      out: `monadd did not open a pairing: ${error}. When that is put right, run monad device pair again. Or run monad device expose, which goes over Tailscale.\n`,
+    });
   });
 
   test("the five minutes run out while the person has not typed yet: the question ends", async () => {

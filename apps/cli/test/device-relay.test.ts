@@ -86,13 +86,6 @@ describe("against monadd", () => {
     address = `127.0.0.1:${port}`;
   });
 
-  test("without an address for phones it calls nobody, and says what comes first", async () => {
-    const terminal = new FakeTerminal({ answers: ["y"] });
-    expect(await exposeRelay({ control, terminal, yes: false, address })).toBe(1);
-    expect(terminal.output).toEndWith("this computer has no address for the app yet; run `monad device expose` first.\n");
-    writeAppConfig({ machineId: readAppConfig(join(home, "app.json"))?.machineId ?? crypto.randomUUID(), address: ADDRESS }, join(home, "app.json"));
-  });
-
   test("it explains, asks, and changes nothing on a no, on Enter, on Ctrl-C and without a terminal", async () => {
     for (const answer of ["n", "", undefined]) {
       const terminal = new FakeTerminal({ answers: [answer] });
@@ -118,8 +111,11 @@ describe("against monadd", () => {
     const [, name = "", at] = /\n {2}monad relay --allow (m-[0-9a-f]{32}) --port (\d+)\n/.exec(terminal.output) ?? [];
     expect(Number(at)).toBe(port);
     expect(terminal.output).toContain(`a computer at home if your router leads its port ${port} there. Some providers give a home no public address of its own`);
-    expect(terminal.output).toEndWith(`monadd calls the relay at ${address} as soon as a phone is paired.\nNext: monad device pair.\nmonad device unexpose --relay switches it off.\n`);
+    expect(terminal.output).toEndWith(`monadd calls the relay at ${address} as soon as a phone is paired.\nNext: monad device pair. No phone pairs through a relay, so for that monad device expose --home or monad device expose has to be on.\nmonad device unexpose --relay switches it off.\n`);
     expect((await monad("list")).out).toBe(`No phone is paired. monad device pair pairs one.\nmonadd calls the relay at ${address} as soon as a phone is paired.\n`);
+    // As it says: with the relay alone there is no code.
+    expect(await control.openPairing()).toMatchObject({ ok: false, code: "no_address" });
+    writeAppConfig({ ...(readAppConfig(join(home, "app.json")) as AppConfig), address: ADDRESS }, join(home, "app.json"));
     phone = await pairedPhone();
     expect(name).toBe(relayName(phone.link?.signKey as string));
     await waitFor(async () => (await standing())?.state === "unreachable", "the first try");
@@ -140,15 +136,19 @@ describe("against monadd", () => {
   test("unexpose without a word keeps the address for it, and says what is still on", async () => {
     const path = join(home, "app.json");
     const before = readAppConfig(path) as AppConfig;
-    for (const [config, open] of [
-      [before, ""],
-      [{ ...before, home: true }, "The door for the home network is still open. monad device unexpose --home closes it.\n"],
+    for (const [config, open, next] of [
+      [before, "", "To pair another phone, run monad device expose or monad device expose --home first."],
+      [
+        { ...before, home: true },
+        "The door for the home network is still open. monad device unexpose --home closes it.\n",
+        "monad device pair goes on to pair phones, in the network at home.",
+      ],
     ] as const) {
       writeAppConfig(config, path);
       const terminal = new FakeTerminal();
       expect(await unexposeDoor({ tailscale: undefined, terminal, configPath: path })).toBe(0);
       expect(terminal.output).toEndWith(
-        `The address stays saved, because paired phones name it on every way.\n${open}monadd still calls the relay at ${address}. monad device unexpose --relay ends that.\nTo pair another phone, run monad device expose first.\n`,
+        `The address stays saved, because paired phones name it on every way.\n${open}monadd still calls the relay at ${address}. monad device unexpose --relay ends that.\n${next}\n`,
       );
       expect(readAppConfig(path)).toEqual({ ...config, withdrawn: true });
     }
@@ -168,7 +168,7 @@ describe("against monadd", () => {
     expect((await monad("expose", "--relay", address, "--yes")).code).toBe(0);
     expect((await standing())?.state).toBe("connected");
     writeAppConfig({ ...(readAppConfig(path) as AppConfig), withdrawn: true }, path);
-    expect((await monad("unexpose", "--relay")).out).toBe(`${sentence}Phones cannot reach monad here until monad device expose runs. They stay paired.\n`);
+    expect((await monad("unexpose", "--relay")).out).toBe(`${sentence}Phones cannot reach monad here until monad device expose or monad device expose --home runs. They stay paired.\n`);
     expect(Object.keys(readAppConfig(path) ?? {})).toEqual(["machineId"]);
   });
 

@@ -128,7 +128,6 @@ describe("monadd's app door", () => {
     const refused = await master("POST", "/v1/app/pairing");
     expect(refused.status).toBe(409);
     expect(refused.json).toEqual({ code: "no_address", error: expect.stringContaining("monad device expose") });
-    expect(await master("PUT", "/v1/app/ways", { body: { home: true } })).toEqual(refused);
     expect(daemonInfo().appPort).toBeUndefined();
     // What `monad device expose` will do: keep the machine id monadd made, add the address.
     const config = readAppConfig(join(home, "app.json"));

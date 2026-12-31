@@ -49,12 +49,13 @@ function monad(...args: string[]) {
   return { code: exitCode, out: stdout.toString(), err: stderr.toString() };
 }
 
+/** Paired at the door for the home network, because this computer has no other way. */
 async function pairedPhone(): Promise<TestPhone> {
   const opened = await control.openPairing();
   if (!opened.ok) {
     throw new Error(opened.error);
   }
-  const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.pairing.appPort}`, name: "Pocket", login: "phone-owner@example.com" });
+  const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.pairing.appPort}`, name: "Pocket" }).atHome((await homePort()) as number);
   await phone.pair(parseProofPairingLink(opened.pairing.link) as ProofPairingLink);
   await phone.collect();
   expect((await control.confirm(opened.pairing.id, phone.digits())).ok).toBe(true);
@@ -68,19 +69,13 @@ async function homePort(): Promise<number | undefined> {
 }
 
 describe("against monadd", () => {
-  test("without an address for phones it opens nothing, and says what comes first", async () => {
-    const terminal = new FakeTerminal({ answers: ["y"] });
-    expect(await exposeHome({ control, terminal, yes: false })).toBe(1);
-    expect(terminal.output).toEndWith("this computer has no address for the app yet; run `monad device expose` first.\n");
-    writeAppConfig({ machineId: readAppConfig(join(home, "app.json"))?.machineId ?? crypto.randomUUID(), address: ADDRESS }, join(home, "app.json"));
-  });
-
   test("it explains, asks, and opens nothing on a no, on Enter, on Ctrl-C and without a terminal", async () => {
     for (const answer of ["n", "", undefined]) {
       const terminal = new FakeTerminal({ answers: [answer] });
       expect(await exposeHome({ control, terminal, yes: false })).toBe(1);
       expect(terminal.questions).toEqual(["Open it? [y/N] "]);
       expect(terminal.output).toContain("on port 7333 in every private network that this computer joins, also in a cafe.");
+      expect(terminal.output).toContain("Phones pair there and come back there, without Tailscale.\n");
       expect(terminal.output).toContain("can know this computer again by it");
       expect(terminal.output).toContain("To take it out of Tailscale does not close this door to it.");
       expect(terminal.output).toEndWith("Nothing was opened.\n");
@@ -93,14 +88,15 @@ describe("against monadd", () => {
     expect(readAppConfig(join(home, "app.json"))?.home).toBeUndefined();
   });
 
-  test("before a phone is paired it waits for one, and then the phone gets in without Tailscale", async () => {
+  test("before a phone is paired it waits for one, and then a phone pairs there and gets in without Tailscale", async () => {
     const terminal = new FakeTerminal({ answers: ["y"] });
     expect(await exposeHome({ control, terminal, yes: false })).toBe(0);
-    expect(terminal.output).toContain("The door for the home network opens as soon as a phone is paired.\nNext: monad device pair.\n");
-    expect(monad("list").out).toBe("No phone is paired. monad device pair pairs one.\nThe door for the home network opens as soon as a phone is paired.\n");
+    expect(terminal.output).toContain("The door for the home network opens when you pair a phone, and stays open while one is paired.\nNext: monad device pair.\n");
+    expect(monad("list").out).toBe("No phone is paired. monad device pair pairs one.\nThe door for the home network opens when you pair a phone, and stays open while one is paired.\n");
     const phone = await pairedPhone();
     const port = await homePort();
-    expect((await phone.atHome(port as number).machine()).status).toBe(200);
+    expect((await phone.machine()).status).toBe(200);
+    expect(Object.keys(readAppConfig(join(home, "app.json")) ?? {})).toEqual(["machineId", "home"]);
     // Where it is open already nobody is asked.
     const again = new FakeTerminal();
     expect(await exposeHome({ control, terminal: again, yes: false })).toBe(0);
@@ -112,7 +108,10 @@ describe("against monadd", () => {
   test("unexpose --home closes it and cuts who came through it", async () => {
     const [device] = await control.devices();
     const { code, out } = monad("unexpose", "--home");
-    expect({ code, out }).toEqual({ code: 0, out: "The door for the home network is closed, and what came through it was cut.\n" });
+    expect({ code, out }).toEqual({
+      code: 0,
+      out: "The door for the home network is closed, and what came through it was cut.\nPhones cannot reach monad here until monad device expose or monad device expose --home runs. They stay paired.\n",
+    });
     expect({ port: await homePort(), home: readAppConfig(join(home, "app.json"))?.home }).toEqual({ port: undefined, home: undefined });
     expect(monad("list").out).not.toContain("home network");
     expect((await control.devices()).map(({ id }) => id)).toEqual([device?.id as string]);
@@ -121,15 +120,20 @@ describe("against monadd", () => {
     expect(await homePort()).toBeGreaterThan(0);
   });
 
-  test("behind unexpose it was the last way, so the address goes with it", () => {
+  test("where it was the last way it says so, and the address that Tailscale's way left behind goes with it", () => {
     const path = join(home, "app.json");
-    writeAppConfig({ ...(readAppConfig(path) as AppConfig), withdrawn: true }, path);
-    const { code, out } = monad("unexpose", "--home");
-    expect({ code, out }).toEqual({
-      code: 0,
-      out: "The door for the home network is closed, and what came through it was cut.\nPhones cannot reach monad here until monad device expose runs. They stay paired.\n",
-    });
-    expect(Object.keys(readAppConfig(path) ?? {})).toEqual(["machineId"]);
+    const noWay = "Phones cannot reach monad here until monad device expose or monad device expose --home runs. They stay paired.\n";
+    const machineId = readAppConfig(path)?.machineId as string;
+    for (const [config, more, left] of [
+      [{ machineId, address: ADDRESS, withdrawn: true, home: true }, noWay, ["machineId"]],
+      [{ machineId, address: ADDRESS, home: true }, "", ["machineId", "address"]],
+      [{ machineId, relay: "127.0.0.1:1", home: true }, "", ["machineId", "relay"]],
+    ] as Array<[AppConfig, string, string[]]>) {
+      writeAppConfig(config, path);
+      const { code, out } = monad("unexpose", "--home");
+      expect({ code, out }).toEqual({ code: 0, out: `The door for the home network is closed, and what came through it was cut.\n${more}` });
+      expect(Object.keys(readAppConfig(path) ?? {})).toEqual(left);
+    }
   });
 
   test("its words", () => {

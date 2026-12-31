@@ -392,17 +392,9 @@ describe("what the computer hears of it", () => {
     expect(s.door.waysNow()).toEqual(taken(`port ${app.port} on 127.0.0.1 is in use by another program`));
   });
 
-  test("without an address for phones it stays shut, and a file that monadd cannot read is said", async () => {
+  test("a file that monadd cannot read is said", async () => {
     const dir = tempHome(false);
     const s = openDoor(dir);
-    const { machineId } = s.door.config() ?? {};
-    writeAppConfig({ machineId: machineId as string }, join(dir, "app.json"));
-    expect(await s.door.setHome(true)).toMatchObject({ status: 409, body: { code: "no_address" } });
-    // Closing needs none.
-    expect(await s.door.setHome(false)).toEqual({ status: 200, body: { home: false, ways: [] } });
-    // One that is only signed any more leads no new phone here.
-    writeAppConfig({ machineId: machineId as string, address: `https://${HOST}`, home: true, withdrawn: true }, join(dir, "app.json"));
-    expect(await s.door.openPairing()).toMatchObject({ status: 409, body: { code: "no_address" } });
     writeFileSync(join(dir, "app.json"), "{", { mode: 0o600 });
     expect(await s.door.setHome(false)).toMatchObject({ status: 500, body: { code: "app_config", error: expect.stringContaining("is not valid JSON") } });
   });

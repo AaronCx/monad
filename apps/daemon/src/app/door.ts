@@ -18,6 +18,7 @@ import {
   type AppConfig,
   type AppPermissions,
   HOME_DOOR_PORT,
+  NO_TAILNET_ADDRESS,
   type NotAsking,
   type OpenPairingResponse,
   type PairingStatus,
@@ -37,7 +38,7 @@ import {
 import { harnessList, type ListedHarness } from "../harnesses.ts";
 import { computerName, localName } from "./computer-name.ts";
 import { DeviceConnections } from "./connections.ts";
-import { createDirectDoor, homeHosts } from "./direct.ts";
+import { createDirectDoor, homeHosts, hostsForCode } from "./direct.ts";
 import { FailureLimiter } from "./limiter.ts";
 import { openLogStream } from "./log-stream.ts";
 import { MachineFeed } from "./machine-feed.ts";
@@ -276,10 +277,6 @@ export class AppDoor {
   /** PUT /v1/app/ways: opens the door for the home network, or closes it with every connection through it. */
   async setHome(home: boolean): Promise<ControlAnswer> {
     try {
-      // Every request names that address, also one that comes over the home network.
-      if (home && ensureAppConfig(this.options.configPath).address === undefined) {
-        return NO_ADDRESS;
-      }
       saveAppWay({ home }, this.options.configPath);
     } catch (error) {
       return refusal(500, "app_config", error instanceof Error ? error.message : String(error));
@@ -291,14 +288,9 @@ export class AppDoor {
   /** PUT /v1/app/ways: keeps a line to the relay there, or to none, which ends every connection through it. */
   async setRelay(relay: string | null): Promise<ControlAnswer> {
     try {
-      if (relay !== null) {
-        if (ensureAppConfig(this.options.configPath).address === undefined) {
-          return NO_ADDRESS;
-        }
-        // The relay has to be told the computer's name, which comes from its keys. Paired phones know those that were there.
-        if (this.devices.activeCount() === 0) {
-          ensureAppKeys(this.keysPath);
-        }
+      // The relay has to be told the computer's name, which comes from its keys. Paired phones know those that were there.
+      if (relay !== null && this.devices.activeCount() === 0) {
+        ensureAppKeys(this.keysPath);
       }
       saveAppWay({ relay }, this.options.configPath);
     } catch (error) {
@@ -367,14 +359,15 @@ export class AppDoor {
     } catch (error) {
       return refusal(500, "app_config", error instanceof Error ? error.message : String(error));
     }
-    if (config.address === undefined || config.withdrawn) {
+    const tailnet = tailnetAddress(config);
+    if (tailnet === undefined && !config.home) {
       return NO_ADDRESS;
     }
-    if (!this.options.testMode && !TailnetAddressSchema.safeParse(config.address).success) {
+    if (tailnet !== undefined && !this.options.testMode && !TailnetAddressSchema.safeParse(tailnet).success) {
       return refusal(
         409,
         "address_outside_tailnet",
-        `the address for phones, ${config.address}, does not end in .ts.net, and no phone takes a link with such a one; run \`monad device expose\` to set it again`,
+        `the address for phones, ${tailnet}, does not end in .ts.net, and no phone takes a link with such a one; run \`monad device expose\` to set it again`,
       );
     }
     let keys: AppKeys;
@@ -384,7 +377,8 @@ export class AppDoor {
       return refusal(500, "app_keys", error instanceof Error ? error.message : String(error));
     }
     this.forgetOtherKeys(keys);
-    const opened = this.pairings.open(keys, config.address);
+    const address = tailnet ?? NO_TAILNET_ADDRESS;
+    const opened = this.pairings.open(keys, address);
     if ("busy" in opened) {
       return {
         status: 409,
@@ -408,21 +402,29 @@ export class AppDoor {
         `the app listener cannot start: ${this.listenError ?? "it is not running"}. Free the port, or start monadd with --app-port`,
       );
     }
+    const { home: door, listeningPort: appPort } = this;
+    const { hosts, leftOut } = await hostsForCode(door?.hosts() ?? []);
+    if (tailnet === undefined && hosts.length === 0) {
+      const why = door ? "it is in no private network now" : `the door for the home network cannot open: ${this.homeError ?? "it is not running"}`;
+      this.pairings.cancel(opened.opened.id, "no phone can reach this computer");
+      return refusal(503, "home_unavailable", `no phone can reach this computer: ${why}`);
+    }
+    const { id, secret, expiresAt } = opened.opened;
+    const { machineId } = config;
+    const { signKey, agreeKey } = keys;
+    const fields = { address, pairingId: id, secret, machineId, signKey, agreeKey };
+    // Without home addresses it is the link that every app knows. Where the code has them, the link to copy is still that one.
+    const home = door && hosts.length > 0 ? { hosts, port: door.port } : undefined;
     const body: OpenPairingResponse = {
-      id: opened.opened.id,
-      secret: opened.opened.secret,
-      machineId: config.machineId,
-      address: config.address,
-      expiresAt: opened.opened.expiresAt,
-      link: proofPairingLink({
-        address: config.address,
-        pairingId: opened.opened.id,
-        secret: opened.opened.secret,
-        machineId: config.machineId,
-        signKey: keys.signKey,
-        agreeKey: keys.agreeKey,
-      }),
-      appPort: this.listeningPort,
+      id,
+      secret,
+      machineId,
+      address,
+      expiresAt,
+      link: proofPairingLink({ ...fields, ...(home ? { home } : {}) }),
+      ...(home && tailnet !== undefined ? { pasteLink: proofPairingLink(fields) } : {}),
+      ...(leftOut.length > 0 ? { leftOut } : {}),
+      appPort,
     };
     return { status: 201, body };
   }
@@ -861,4 +863,4 @@ function refusal(status: number, code: string, error: string): ControlAnswer {
 /** The address at which the app listener is published in the person's Tailscale network now. */
 const tailnetAddress = (config: AppConfig | undefined): string | undefined => (config?.withdrawn ? undefined : config?.address);
 
-const NO_ADDRESS = refusal(409, "no_address", "this computer has no address for the app yet; run `monad device expose` first");
+const NO_ADDRESS = refusal(409, "no_address", "no phone can reach this computer yet; run `monad device expose --home` first, or `monad device expose` for Tailscale");

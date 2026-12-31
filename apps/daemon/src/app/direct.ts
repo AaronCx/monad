@@ -1,9 +1,10 @@
 import type { KeyObject } from "node:crypto";
+import { createSocket } from "node:dgram";
 import { connect, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import { createServer, type TLSSocket } from "node:tls";
 import { firstOfMost, withOwnPort } from "@aaroncx/engine";
-import { DEVICE_HEADER, isHomeAddress } from "@aaroncx/protocol";
+import { DEVICE_HEADER, HOME_LINK_HOSTS_MAX, isHomeAddress } from "@aaroncx/protocol";
 import { ownCertificate } from "./certificate.ts";
 import { ANSWER_STALLED_MS, LAST_READ_MS } from "./http.ts";
 
@@ -19,6 +20,33 @@ export function homeHosts(name: string | undefined, interfaces = networkInterfac
   const addresses = Object.values(interfaces).flatMap((list) => list ?? []);
   const here = addresses.filter(({ internal, address }) => !internal && isHomeAddress(address)).map(({ address }) => address);
   return name === undefined || here.length === 0 ? here : [...here, name];
+}
+
+/**
+ * Of those, the addresses for a pairing's code, which has room for three. With more of them the one goes first with which this
+ * computer calls others, and 172.16.0.0/12 last: most of what is there is a network of its own programs, such as Docker's or WSL's.
+ */
+export async function hostsForCode(hosts: readonly string[], calls = callsWith): Promise<{ hosts: string[]; leftOut: string[] }> {
+  const addresses = [...new Set(hosts.filter(isHomeAddress))];
+  if (addresses.length > HOME_LINK_HOSTS_MAX) {
+    const own = await calls();
+    const place = (address: string) => (address === own ? 0 : address.startsWith("172.") ? 2 : 1);
+    addresses.sort((a, b) => place(a) - place(b));
+  }
+  return { hosts: addresses.slice(0, HOME_LINK_HOSTS_MAX), leftOut: addresses.slice(HOME_LINK_HOSTS_MAX) };
+}
+
+/** The address with which this computer would call the internet, if it can. Nothing is sent for it, and 192.0.2.1 is nobody's (RFC 5737). */
+export function callsWith(to = "192.0.2.1"): Promise<string | undefined> {
+  const { promise, resolve } = Promise.withResolvers<string | undefined>();
+  const socket = createSocket("udp4");
+  const timer = setTimeout(resolve, 1_000);
+  socket.on("error", () => resolve(undefined));
+  socket.connect(9, to, () => resolve(socket.address().address));
+  return promise.finally(() => {
+    clearTimeout(timer);
+    socket.close();
+  });
 }
 
 /** So many may wait here of whom nobody knows yet who they are. */

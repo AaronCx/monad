@@ -189,7 +189,10 @@ describe("monad device expose", () => {
     expect(readAppConfig(configPath)).toEqual({ machineId: MACHINE, name: "Desk", address: ADDRESS });
     expect(probed).toEqual([ADDRESS]);
     expect(terminal.output).toContain(`${ADDRESS} answers.`);
-    expect(terminal.output).toContain("Next: monad device pair.");
+    // Nobody can tell here whether a phone is paired, so it says what is for one that is, too.
+    expect(terminal.output).toEndWith(
+      "Next: monad device pair.\nA paired phone hears of this address the next time that it reaches this computer, at home for instance, and needs no new pairing then. To come this way it has to be in the same Tailscale network.\n",
+    );
   });
 
   test("a no, or just Enter, publishes nothing and saves nothing", async () => {
@@ -347,7 +350,7 @@ describe("monad device unexpose", () => {
       "The address stays saved, because paired phones name it on every way.\nThe door for the home network is still open. monad device unexpose --home closes it.\n",
     );
     expect(terminal.output).not.toContain("relay");
-    expect(terminal.output).toContain("To pair another phone, run monad device expose first.");
+    expect(terminal.output).toContain("monad device pair goes on to pair phones, in the network at home.");
     expect(terminal.output).not.toContain("Removed the address");
 
     // What stands at that port from now on may be another program's, and neither command takes it for monad's.
@@ -391,7 +394,32 @@ describe("monad device unexpose", () => {
     writeAppConfig({ machineId: MACHINE }, configPath);
     const nothing = new FakeTerminal();
     expect(await unexposeDoor({ tailscale, terminal: nothing, configPath })).toBe(0);
-    expect(nothing.output).toContain("monad's door was not published.");
+    expect(nothing.output).toEndWith("\nmonad's door was not published through Tailscale.\n");
+  });
+
+  test("a computer that never had an address there: it names the ways that are still on, and what ends them", async () => {
+    const home = "The door for the home network is still open. monad device unexpose --home closes it.\n";
+    const relay = "monadd still calls the relay at 127.0.0.1:1. monad device unexpose --relay ends that.\n";
+    const pairs = "monad device pair goes on to pair phones, in the network at home.\n";
+    for (const [ways, left] of [
+      [{ home: true }, `${home}${pairs}`],
+      [{ relay: "127.0.0.1:1" }, `${relay}To pair another phone, run monad device expose or monad device expose --home first.\n`],
+      [{ home: true, relay: "127.0.0.1:1" }, `${home}${relay}${pairs}`],
+    ] as const) {
+      writeAppConfig({ machineId: MACHINE, ...ways }, configPath);
+      for (const found of [tailscale, undefined]) {
+        const terminal = new FakeTerminal();
+        expect(await unexposeDoor({ tailscale: found, terminal, configPath })).toBe(0);
+        expect(terminal.output).toEndWith(`\nmonad's door was not published through Tailscale.\n${left}`);
+      }
+      expect(readAppConfig(configPath)).toEqual({ machineId: MACHINE, ...ways });
+    }
+    // Also where it changes nothing, because what stands at that port may be another program's.
+    serve(OURS);
+    const terminal = new FakeTerminal();
+    expect(await unexposeDoor({ tailscale, terminal, configPath })).toBe(1);
+    expect(terminal.output).toEndWith(` --https=7443 off\n${home}${relay}`);
+    expect(changes()).toEqual([]);
   });
 
   test("without a saved address a forward to this machine may be another program's: names it, and changes nothing", async () => {

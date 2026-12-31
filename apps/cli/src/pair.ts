@@ -1,4 +1,4 @@
-import { type OpenPairingResponse, type PairingStatus, parseProofPairingLink } from "@aaroncx/protocol";
+import { type OpenPairingResponse, type PairingStatus, parseProofPairingLink, type ProofPairingLink } from "@aaroncx/protocol";
 import type { PairingControl, Refusal } from "./app-control.ts";
 import { encodeQr } from "./qr.ts";
 import { drawQr, fittingQuietZone, NARROW_QUIET_ZONE, qrWidth } from "./qr-terminal.ts";
@@ -96,7 +96,13 @@ const OLD_MONADD = "The running monadd cannot pair phones: it is older than this
 export function openRefusalText(refusal: Refusal): string {
   switch (refusal.code) {
     case "no_address":
-      return "This computer has no address for phones yet. Run monad device expose first: it publishes monad's door for phones in your Tailscale network.";
+      return [
+        "No phone can reach this computer yet. Open one of these ways, then run monad device pair again:",
+        "  monad device expose --home   for a phone in the same network as this computer, such as your Wi-Fi at home. It needs no account.",
+        "  monad device expose          for a phone anywhere. It needs Tailscale, here and on the phone.",
+      ].join("\n");
+    case "home_unavailable":
+      return `monadd did not open a pairing: ${refusal.error}. When that is put right, run monad device pair again. Or run monad device expose, which goes over Tailscale.`;
     case "app_port_unavailable":
       return `monadd cannot open its door for phones: ${refusal.error}.`;
     case "not_found":
@@ -104,6 +110,32 @@ export function openRefusalText(refusal: Refusal): string {
     default:
       return `monadd did not open a pairing: ${refusal.error}.`;
   }
+}
+
+/** What a person has to know: how the code or the link gets on the phone, and of home addresses in the code which phone finds this computer with them and which app reads them. */
+function aboutCode(home: ProofPairingLink["home"], toCopy: string | undefined, leftOut: string[] = []): string[] {
+  if (home === undefined) {
+    return ["Scan the code with the monad app, or copy the link into it. The phone then shows six digits."];
+  }
+  const hosts = home.hosts.join(" or ");
+  const noRoom =
+    leftOut.length === 0
+      ? []
+      : [
+          `This computer has more addresses than the code has room for. Not in it: ${leftOut.join(", ")}. If the phone's network is one of these, end what made the others, such as Docker or a VPN, and run monad device pair again.`,
+        ];
+  return toCopy === undefined
+    ? [
+        "Scan the code with the camera in the monad app. The phone then shows six digits.",
+        `The phone has to be in the same network as this computer, which is at ${hosts} there. If it finds nothing, see whether this computer's firewall lets monadd take connections.`,
+        ...noRoom,
+        "This code needs a monad app that can pair without Tailscale. An older one says that it is not a code of monad: update the app, or run monad device expose to pair over Tailscale.",
+      ]
+    : [
+        "Scan the code with the monad app, or copy the link into it. The phone then shows six digits.",
+        `With the code the phone also finds this computer in the network at home, at ${hosts}. For that it needs a monad app that can pair without Tailscale. An older one says that it is not a code of monad: copy the link into it instead.`,
+        ...noRoom,
+      ];
 }
 
 export async function pairDevice(deps: PairDeps): Promise<number> {
@@ -229,7 +261,8 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
       return PAIR_FAILED;
     }
     opened = answer.pairing;
-    if (parseProofPairingLink(opened.link) === undefined) {
+    const link = parseProofPairingLink(opened.link);
+    if (link === undefined) {
       // One from before the proof has this route too, but its link is one that every phone refuses.
       await control.cancel(opened.id).catch(notReached);
       say(OLD_MONADD);
@@ -237,25 +270,31 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
     }
 
     // ---------------------------------------------------------------- the code and the link
+    // No phone takes a pasted link with home addresses in it, so that one is never shown as text.
+    const toCopy = link.home ? opened.pasteLink : opened.link;
     const code = encodeQr(opened.link);
     const quietZone = fittingQuietZone(code, terminal.columns());
     if (quietZone === undefined) {
-      say(
-        `This window is too narrow for the code (it needs ${qrWidth(code, NARROW_QUIET_ZONE)} columns); paste the link below into the monad app instead.`,
-      );
+      const narrow = `This window is too narrow for the code (it needs ${qrWidth(code, NARROW_QUIET_ZONE)} columns)`;
+      if (toCopy === undefined) {
+        await control.cancel(opened.id).catch(notReached);
+        say(`${narrow}. Make it wider, then run monad device pair again.`);
+        return PAIR_FAILED;
+      }
+      say(`${narrow}; paste the link below into the monad app instead.`);
     } else {
       terminal.write(`${drawQr(code, quietZone).join("\n")}\n`);
     }
-    say(`\n${opened.link}\n`);
-    const scan = "Scan the code with the monad app, or copy the link into it. The phone then shows six digits.";
-    say(scan);
+    say(toCopy === undefined ? "" : `\n${toCopy}\n`);
+    const told = aboutCode(quietZone === undefined ? undefined : link.home, toCopy, opened.leftOut);
+    say(told.join("\n"));
     const [columns, rows] = [terminal.columns() ?? 80, terminal.rows()];
     if (quietZone !== undefined && rows !== undefined) {
       // A long line takes more rows than one.
       const rowsOf = (...lines: string[]) => lines.reduce((sum, { length }) => sum + Math.ceil(length / columns), 0);
-      const hint = (needed: number) => `The code does not fit into this window: it needs ${needed} rows, and there are ${rows}. Make the window taller, or copy the link.`;
-      // The code, a blank line on both sides of the link, and the line that counts the minutes.
-      const needed = drawQr(code, quietZone).length + 3 + rowsOf(opened.link, scan);
+      const hint = (needed: number) => `The code does not fit into this window: it needs ${needed} rows, and there are ${rows}. Make the window taller${toCopy === undefined ? "" : ", or copy the link"}.`;
+      // The code, a blank line on both sides of the link or one without it, and the line that counts the minutes.
+      const needed = drawQr(code, quietZone).length + (toCopy === undefined ? 2 : 3) + rowsOf(...(toCopy === undefined ? [] : [toCopy]), ...told);
       if (rows < needed) {
         say(hint(needed + rowsOf(hint(needed)))); // The hint stands there too when the window has grown.
       }

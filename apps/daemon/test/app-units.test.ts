@@ -51,7 +51,7 @@ describe("the app listener's filters", () => {
     expect(screenAppRequest([...good, "Host", "evil.example"], options)).toEqual({ ok: false, code: "host_refused" });
   });
 
-  test("refuses everything while there is no address, in test mode the loopback Host too: no proof could be checked", () => {
+  test("refuses everything on Tailscale's way while there is no address, in test mode the loopback Host too", () => {
     expect(screenAppRequest(good, { ...options, address: undefined })).toEqual({ ok: false, code: "host_refused" });
     const loopback = ["Host", "127.0.0.1:40000"];
     expect(screenAppRequest(loopback, { ...options, address: undefined, testMode: true })).toEqual({ ok: false, code: "host_refused" });
@@ -100,7 +100,8 @@ describe("the app listener's filters", () => {
     }
     expect(screenAppRequest([], direct)).toEqual({ ok: false, code: "host_refused" });
     expect(screenAppRequest(["Host", "192.168.50.20", "Host", "192.168.50.20"], direct)).toEqual({ ok: false, code: "host_refused" });
-    expect(screenAppRequest(["Host", "192.168.50.20"], { ...direct, address: undefined })).toEqual({ ok: false, code: "host_refused" });
+    // A computer without Tailscale has no address, and this door all the same.
+    expect(screenAppRequest(["Host", "192.168.50.20"], { ...direct, address: undefined })).toEqual({ ok: true, login: undefined });
   });
 
   test("a login says nothing there, and a browser and Funnel are refused as everywhere", () => {

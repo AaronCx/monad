@@ -566,12 +566,14 @@ describe("what the computer hears when it names one", () => {
     expect(performance.now() - since).toBeLessThan(8_000);
   });
 
-  test("without an address for phones there is none, and a file that monadd cannot read is said", async () => {
+  test("it is not the way for a new phone, and a file that monadd cannot read is said", async () => {
     const { dir } = tempHome();
     const s = openDoor(dir);
     const { machineId } = s.door.config() ?? {};
     writeAppConfig({ machineId: machineId as string }, join(dir, "app.json"));
-    expect(await s.door.setRelay("127.0.0.1:1")).toMatchObject({ status: 409, body: { code: "no_address" } });
+    // It can be there before every other way.
+    expect(await s.door.setRelay("127.0.0.1:1")).toMatchObject({ status: 200, body: { relay: { state: "nobody_paired" } } });
+    expect(await s.door.openPairing()).toMatchObject({ status: 409, body: { code: "no_address" } });
     expect(await s.door.setRelay(null)).toEqual({ status: 200, body: { home: false, ways: [] } });
     writeFileSync(join(dir, "app.json"), "{", { mode: 0o600 });
     expect(await s.door.setRelay(null)).toMatchObject({ status: 500, body: { code: "app_config", error: expect.stringContaining("is not valid JSON") } });
