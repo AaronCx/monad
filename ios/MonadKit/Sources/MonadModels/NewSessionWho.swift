@@ -120,7 +120,7 @@ extension NewSessionModel {
     private func whatItMeans(_ word: SessionSummary.Permissions) -> [String]? {
         guard let choice = freeChoices.first(where: { $0.id == word }), choice.why == nil, let place, let named = name(place) else { return nil }
         // Of what Claude Code can start itself, nothing is asked about before that is over.
-        let hasWorkflows = agent?.id == "claude-acp" && hasEffort("ultracode")
+        let hasWorkflows = agent?.id == "claude-acp" && hasEffort(ModelWords.ultracode)
         return AskingWords.page(word, in: named.whichOne, of: named.area, on: named.machine, .start, hasWorkflows: hasWorkflows, says: choice.says)
     }
 }

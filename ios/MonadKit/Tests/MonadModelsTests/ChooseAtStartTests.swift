@@ -631,4 +631,52 @@ import Testing
         #expect(try await sessions(stage).count == 2)
         await stage.app.end()
     }
+
+    // MARK: Ultracode
+
+    /// One more effort of Claude Code's. What it costs stands below it once it is chosen, and so does who is asked.
+    @Test func ultracodeSaysWhatItDoes() async throws {
+        let (stage, new) = try await open(backends: [Entry.claude("ready", [Self.opus, Self.sonnet])])
+        new.text = "Hello."
+        let cost = "Claude plans larger tasks as workflows with several agents. That takes longer and uses many more tokens."
+        let asks = " Each workflow asks you before it starts, and so does what its agents do."
+        #expect(new.efforts == ["low", "ultracode"] && new.effortNote == nil)
+        new.effort = "low"
+        #expect(new.effortNote == nil)
+        new.effort = "ultracode"
+        #expect(new.effortNote == cost + asks && new.canStart && new.modelNotice == nil)
+        // Nobody is asked there.
+        try await choose(.skip, on: new)
+        #expect(new.effortNote == cost && new.canStart && new.effort == "ultracode")
+        // In a copy it asks again, and has workflows too.
+        new.inItsOwnCopy = true
+        #expect(new.effortNote == cost + asks && new.canStart)
+        // It is an effort like any other for the computer.
+        let item = try #require(await new.start())
+        #expect(item.summary.effort == "ultracode")
+        await stage.app.end()
+    }
+
+    /// The computer would refuse such a start, and nobody should give a finger for that.
+    @Test func whereUltracodeCannotBeIsSaidBeforeTheStart() async throws {
+        let (stage, new) = try await open(backends: [Entry.claude("ready", [Self.opus, Self.sonnet])])
+        new.text = "Hello."
+        new.effort = "ultracode"
+        func isOff(_ why: String) -> Bool { !new.canStart && new.effortNote == nil && new.modelNotice == "Ultracode does not \(why). Choose another effort." }
+        new.isFix = true
+        #expect(isOff("go with \u{201C}Fix by itself\u{201D}"))
+        new.isFix = false
+        #expect(new.canStart && new.modelNotice == nil)
+        try await choose(.auto, on: new)
+        #expect(isOff("go with \u{201C}Claude decides\u{201D}"))
+        new.effort = "low"
+        #expect(new.canStart && new.word == .auto)
+        new.effort = "ultracode"
+        new.choose(.folder(PickedFolder(ref: Stage.ref("github", "loglens"), repository: true)))
+        #expect(isOff("work in a folder that is not registered"))
+        new.choose(.chat)
+        #expect(new.canStart && new.modelNotice == nil)
+        await stage.app.end()
+    }
+
 }

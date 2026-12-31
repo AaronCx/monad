@@ -1038,12 +1038,14 @@ private struct SlowKey: DeviceKey {
         #expect(await machine.answer(question, yes: true) == nil && app.notice == nil)
         #expect(await studio.open().isEmpty)
         #expect(app.questions.isEmpty && app.nothingWaits == "Nothing waits for you.")
-        // Nothing is told of it any more, so whoever opens it asks how it is.
-        await studio.set(state: .idle, of: session)
-        #expect(talk.isWorking)
+        // Its log says that the turn is over, and the app asks how it is.
+        try await eventually("its turn is over") { talk.summary?.state == .idle }
+        // Nothing else is told of it any more, so whoever opens it asks.
+        await studio.set(state: .running, of: session)
+        #expect(!talk.isWorking)
         await talk.close()
         await talk.open()
-        try await eventually("how it is now") { talk.summary?.state == .idle && talk.canSend }
+        try await eventually("how it is now") { talk.isWorking && talk.canSend }
         // Back on the list, it is one like the others.
         #expect(await other.machines[0].mark(session, archived: false) == nil)
         try await eventually("on the list") { app.sessions.map(\.summary.id) == [session] }

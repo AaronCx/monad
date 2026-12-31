@@ -16,6 +16,8 @@ struct EffortChoice {
     var canBeDefault = true
     /// Stands in the place of the chips.
     var note: String?
+    /// Below them: what the marked one does.
+    var means: String?
     /// "Default" is `ModelItem.vendorsOwn`.
     var choose: (String) -> Void
 }
@@ -56,6 +58,7 @@ struct ModelList<Under: View>: View {
                         QuietLine(text: note)
                     } else {
                         Flow { ForEach([ModelItem.vendorsOwn] + efforts.values, id: \.self) { chip($0, of: efforts) } }
+                        if let means = efforts.means { QuietLine(text: means) }
                     }
                 }
             }
