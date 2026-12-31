@@ -156,30 +156,38 @@ struct SaidWithPhotos: View {
     var isCut = true
     var isPale = false
     var lost: String?
+    /// Beside photos the words scroll in themselves where they are higher.
+    var highestWords: CGFloat?
+    /// Whether the photos are on screen, each time that this changes.
+    var sees: ((Bool) -> Void)?
 
     var body: some View {
         if hashes.isEmpty {
             words
         } else {
             VStack(alignment: .trailing, spacing: Look.Gap.hair) {
-                let edge: CGFloat = hashes.count == 1 ? 180 : 96
-                VStack(alignment: .trailing, spacing: Look.Gap.hair) {
-                    ForEach(Array(stride(from: 0, to: hashes.count, by: 3)), id: \.self) { first in
-                        HStack(spacing: Look.Gap.hair) {
-                            ForEach(first..<min(first + 3, hashes.count), id: \.self) { index in
-                                PhotoTile(
-                                    photos: photos, shown: .sent(hashes[index], number: index + 1, count: hashes.count), sha256: hashes[index], edge: edge, isCut: isCut,
-                                    label: PhotoWords.yours(index + 1, of: hashes.count))
-                            }
-                        }
-                    }
-                }
-                .opacity(isPale || lost != nil ? 0.6 : 1)
+                if let sees { tiles.saysWhetherItIsSeen(sees) } else { tiles }
                 // Without words there is no shape for them.
-                if !text.isEmpty { words }
+                if !text.isEmpty { if let highestWords { words.scrolls(above: highestWords) } else { words } }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
+    }
+
+    private var tiles: some View {
+        let edge: CGFloat = hashes.count == 1 ? 180 : 96
+        return VStack(alignment: .trailing, spacing: Look.Gap.hair) {
+            ForEach(Array(stride(from: 0, to: hashes.count, by: 3)), id: \.self) { first in
+                HStack(spacing: Look.Gap.hair) {
+                    ForEach(first..<min(first + 3, hashes.count), id: \.self) { index in
+                        PhotoTile(
+                            photos: photos, shown: .sent(hashes[index], number: index + 1, count: hashes.count), sha256: hashes[index], edge: edge, isCut: isCut,
+                            label: PhotoWords.yours(index + 1, of: hashes.count))
+                    }
+                }
+            }
+        }
+        .opacity(isPale || lost != nil ? 0.6 : 1)
     }
 
     private var words: some View { PromptBubble(text: text, lost: lost).opacity(isPale ? 0.6 : 1) }
@@ -191,7 +199,7 @@ private struct SaysWhetherItIsSeen: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onScrollVisibilityChange(threshold: 0.01) {
+            .onScrollVisibilityChange(threshold: 0.5) {
                 isIn = $0
                 says($0)
             }
@@ -202,7 +210,7 @@ private struct SaysWhetherItIsSeen: ViewModifier {
 }
 
 extension View {
-    /// Of a row in a list that scrolls: whether something of it is on screen, each time that this changes.
+    /// Of something in a list that scrolls: whether at least half of it is on screen, each time that this changes.
     func saysWhetherItIsSeen(_ says: @escaping (Bool) -> Void) -> some View { modifier(SaysWhetherItIsSeen(says: says)) }
 }
 

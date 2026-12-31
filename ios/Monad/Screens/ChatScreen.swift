@@ -91,10 +91,7 @@ struct ChatScreen: View {
                     .padding(.bottom, isStep && self.isStep(index + 1) ? 0 : Look.Gap.large)
                 }
                 if talk.isAtEnd {
-                    ForEach(talk.outbox) { one in
-                        // Nobody signs photos that are not to be seen.
-                        if one.prompt.photos.isEmpty { waiting(one) } else { waiting(one).saysWhetherItIsSeen { talk.sees(one.id, $0, on: screen) } }
-                    }
+                    ForEach(talk.outbox) { waiting($0) }
                 }
             }
             .scrollTargetLayout()
@@ -563,7 +560,11 @@ struct ChatScreen: View {
     private func waiting(_ one: ConversationModel.Outgoing) -> some View {
         let isAsked = talk.withdrawing.contains(one.id)
         return VStack(alignment: .trailing, spacing: 4) {
-            SaidWithPhotos(text: one.prompt.text, hashes: one.prompt.photos.map(\.sha256), photos: talk, isCut: false, isPale: true)
+            // Nobody signs photos that are not to be seen, so where a finger is asked for there has to be room for them above "Again".
+            SaidWithPhotos(
+                text: one.prompt.text, hashes: one.prompt.photos.map(\.sha256), photos: talk, isCut: false, isPale: true,
+                highestWords: talk.isSigned ? max(60, min(120, room / 4)) : nil
+            ) { talk.sees(one.id, $0, on: screen) }
             under {
                 switch one.state {
                 case .waiting(let isUnsure):
