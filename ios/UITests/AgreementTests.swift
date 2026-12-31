@@ -26,7 +26,8 @@ final class AgreementTests: XCTestCase {
     }
 
     private func readToTheEnd(_ when: String) {
-        for _ in 0..<20 where !yes().exists {
+        for _ in 0..<20 {
+            if yes().exists { break }
             // It can have turned into the other one since the last look.
             if readOn.exists { readOn.tap() }
             Thread.sleep(forTimeInterval: 0.6)

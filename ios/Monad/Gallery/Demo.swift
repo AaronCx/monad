@@ -138,7 +138,8 @@ final class Demo {
         sessions["photos"] = await attic.tell("Import old photos", project: "shoebox", model: "sonnet", context: 0.33, lastLine: "1,204 files sorted by year", at: Self.ago(90))
         await studio.set(
             projects: [DemoFolders.atlas, DemoFolders.harbor],
-            usage: Self.usage, limits: Self.limits)
+            usage: DemoUsage.answer(DemoUsage.studio))
+        await tower.set(projects: [], usage: DemoUsage.answer(DemoUsage.tower))
         await DemoFolders.fill(studio)
         if UserDefaults.standard.bool(forKey: "waitingDemo") {
             let waiting = await studio.tell("Waiting in fix mode", mode: .fix, pinned: true)
@@ -299,35 +300,6 @@ final class Demo {
         }
         return false
     }
-
-    private static let limits: JSONValue = [
-        "readAt": .string((now - 240).formatted(.iso8601)),
-        "windows": [
-            ["id": "five_hour", "name": "5 hours", "usedPercent": 62, "resetsAt": .string((now + 9000).formatted(.iso8601))],
-            ["id": "seven_day", "name": "Week", "usedPercent": 38, "resetsAt": .string((now + 200_000).formatted(.iso8601))],
-            ["id": "seven_day_opus", "name": "Week, Opus", "usedPercent": 93, "resetsAt": .string((now + 200_000).formatted(.iso8601))],
-        ],
-    ]
-
-    private static let usage: JSONValue = {
-        let amounts: [(Int64, Int64, Int64)] = [(310, 120, 0), (540, 260, 90), (190, 40, 410), (0, 30, 620), (880, 310, 120), (1240, 420, 60), (700, 530, 0)]
-        func entry(_ day: String, _ model: String, _ project: String?, _ thousands: Int64, _ price: Double?) -> JSONValue {
-            var fields: [String: JSONValue] = ["day": .string(day), "backend": "x", "model": .string(model), "sessionId": "s"]
-            fields["projectId"] = project.map(JSONValue.string)
-            var tokens: [String: JSONValue] = [
-                "input": .integer(thousands * 930), "output": .integer(thousands * 70), "cached": .integer(thousands * 800), "turns": 3, "unknownTurns": price == nil && thousands == 120 ? 2 : 0,
-            ]
-            tokens["estimatedCost"] = price.map { .number(Double(thousands) * $0) }
-            fields["tokens"] = .object(tokens)
-            return .object(fields)
-        }
-        var entries: [JSONValue] = []
-        for (index, amount) in amounts.enumerated() {
-            let day = (now - Double(6 - index) * 86400).formatted(Date.ISO8601FormatStyle().year().month().day())
-            entries += [entry(day, "Opus 5.5", "harbor", amount.0, 0.0031), entry(day, "Sonnet 5.5", "atlas", amount.1, 0.0012), entry(day, "Qwen3.8 27B", index == 3 ? nil : "shoebox", amount.2, nil)]
-        }
-        return ["timeZone": "Europe/Lisbon", "entries": .array(entries), "projects": ["harbor": "harbor-api", "atlas": "atlas", "shoebox": "shoebox"], "sessions": [:]]
-    }()
 }
 
 /// `-demo YES`: the app, to be used, without a computer.

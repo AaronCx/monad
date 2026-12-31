@@ -4,8 +4,9 @@ This development build targets iPhone on iOS 27.1 or later. It connects to a pai
 `monadd` app API over Tailscale. See [the pairing design](../docs/decisions/0014-app-door.md).
 
 Phone and computer prove themselves to each other in every request and answer, and there is no token.
-[Record 0014](../docs/decisions/0014-app-door.md#proof-on-both-sides) says how. No real iPhone has been paired yet:
-with a real `monadd` only the app's code without its screens has been tried, on a Mac, with keys in software.
+[Record 0014](../docs/decisions/0014-app-door.md#proof-on-both-sides) says how. One real iPhone has been
+paired so far, on 2026-12-26, and a session with Claude Code was started from it. Everything else was tried in
+simulators, with keys in software.
 
 The project's settings and upload script come from the read-only October app (PR #33).
 
@@ -104,10 +105,11 @@ the session again. [Where not everything asks](#when-a-session-does-not-ask) the
 
 Check the conversation before retrying an uncertain send.
 Older messages that did not load while the computer was away are asked for again when it is back.
-The demo includes permission cards, changes, usage, plan limits and in-session model controls.
+The demo includes permission cards, changes, usage and in-session model controls.
 The host has the routes for permission questions and for the model of a session. In a test the app's code
 answered some questions of a real `monadd`, with a stand-in for the agent; no iPhone has yet. The host has the route for
-usage too, and the app does not ask it yet. Those for changes and plan limits are still pending.
+usage too, and the app asks it where a computer says that it has it. Those for changes and plan limits are still
+pending, so the app asks no real computer for them yet.
 
 ## The model of a session
 

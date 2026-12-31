@@ -60,6 +60,7 @@ final class ChoosingTests: XCTestCase {
     /// The line above "Start" leads to the rows, or nobody would look so far below. The keyboard goes with the first finger that moves something, also where
     /// that is one of the lines above "Start": with the largest letters there is little else.
     private func followTheLine() {
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard, so this shows nothing")
         app.scrollOn()
         XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "the keyboard stays")
         let line = app.buttons["start.who"].firstMatch

@@ -2,9 +2,9 @@
 
 Updated 2026-12-24: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
-every open question and answer it. Phone and computer now prove themselves to each other. No real iPhone has been
-paired yet. monadd says which programs can do the work and how each stands, and lets
-a phone change the model or effort of a session. A phone may start a session in any folder of an area that the computer
+every open question and answer it. Phone and computer now prove themselves to each other. One real iPhone was
+paired on 2026-12-26 and started a session with Claude Code. monadd says which programs can do the work and how each
+stands, and lets a phone change the model or effort of a session. A phone may start a session in any folder of an area that the computer
 named. The app has the screens for all of that, and they were used on simulators with demo data. A chat on monad's own loop can go on at any model of the list, a local or a paid
 one, once a person agreed that this provider gets it; what an Ollama, LM Studio, llama.cpp or vLLM has is in that list by itself, and
 `monad model` sets up the rest. The app asks for that agreement before a start and in a chat. No real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
@@ -53,7 +53,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8, the next row |
 | A phone starts a session with Codex | `app/codex-phone` | built on the computer's side (step 8), its own pull request: see below. The app offers it where the computer's list has it. What a command prints is there when it ends, not while it runs |
 | What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app knows `noEndsAnswer` and `part`, and uses neither `modes`, `readsUnasked` nor `notice` yet |
-| 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has a screen for it with demo data, and does not ask a computer yet |
+| 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has the page: tried with a stand-in for the computer, not with a real monadd |
 | 6b, monadd starts by itself on a Mac | `feat/daemon-install` | built, its own pull request: see below. Tried with the real launchd, not with a real restart |
 | Workflows of Claude Code, and ultracode | `feat/ultracode` | built on the computer's side, its own pull request: see below. The app needs nothing for it |
 | A door for the home network | `feat/home-door` | built on the computer's side (`ways-v1`), its own pull request: see below. The app does not use it yet, and no iPhone has tried it |
@@ -115,7 +115,10 @@ the sessions used", has the rules.
 - Tried with the pinned Claude Code, Codex and opencode against made-up servers, not with an account. The design was read by somebody else first, and
   the code attacked by two readers, with a third and a fourth who tried to refute what they found, and a fifth who read the mends. Work that Claude Code did by itself had been
   counted twice in one order of its messages and never in another; a turn whose monadd had died was lost when another one went on with the session.
-- Not there: costs, a row in the phone's app, and a command for the computer.
+- The app's page (built 2026-12-26 on `usage-1`) has the sums by day, model, harness, project, session and computer, and says where a number is too low
+  or not known. A computer whose monad is older is named and not asked. Tried with a stand-in for the computer only, not with a real monadd:
+  2,015 tests of the engine and 116 UI tests on a simulated iPhone Duo pass, and 5 that turn the phone are skipped there. The pictures were looked at.
+- Not there: costs, and a command for the computer.
 
 ## A review reads only the pull request's folder
 
@@ -2005,12 +2008,13 @@ Limits that remain:
 
 - No iPhone, no real `monadd` and no real judge: the engine is tested with the recorded requests and answers of monadd
   (`modes-examples.json`, `auto-examples.json`, the same bytes on both sides), and the screens with a stand-in.
-- The 16 blank pictures are those of the whole sheet and of the whole pages with very large letters. They were higher than a simulator
-  can draw. A UI test starts such a session with the largest letters, but nobody has looked at these pages from top to bottom in them.
+- The 16 blank pictures were those of the whole sheet and of the whole pages with very large letters. They were higher than a simulator
+  can draw. Since the page of token counts came they are drawn half as large, a blank picture makes the run fail, and these pages were
+  looked at from top to bottom: all of their text can be read.
 - That a choice got lost is known only while the app runs. After that the session itself says what holds there. While it runs the
   sentence about it stays until "Ask me" was tapped, also when the lost request can no longer arrive.
-- The page for "Nothing asks" has a sentence about workflows, for Claude Code with the effort `ultracode`. No monadd lists that effort
-  yet, so nobody has seen the sentence.
+- The page for "Nothing asks" has a sentence about workflows, for Claude Code with the effort `ultracode`. The app was never tried with a
+  monadd that lists it.
 - What the page says is compared with what is so by then at the yes, and at a start once more right before the finger. It does not
   change while somebody reads it.
 

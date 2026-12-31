@@ -150,7 +150,7 @@ struct ChatScreen: View {
                     Text(verbatim: [talk.summary?.project.map { Exact.name($0.name, onMac: talk.machine.isMac) }, talk.machine.name].compactMap(\.self).joined(separator: " · ")).font(.caption2.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
                 }
             }
-            if talk.machine.info?.capabilities.contains("changes") == true {
+            if talk.machine.info?.supportsChanges == true {
                 ToolbarItem(placement: .topBarTrailing) { Button("Changes", systemImage: "plus.forwardslash.minus") { sheet = .changes } }
             }
             ToolbarItem(placement: .topBarTrailing) {
