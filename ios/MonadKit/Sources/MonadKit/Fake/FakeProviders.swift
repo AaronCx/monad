@@ -256,9 +256,9 @@ extension FakeHarnesses {
     /// What the settings have against a message before anybody gets it.
     func complaintOfSettings(about backend: String, in session: String) -> Complaint? {
         guard let loop = Self.loop(backend), !loop.hasAddress else { return nil }
-        // Claude Code has the message then, and gets no answer to it.
+        // Claude Code has the message then, and gets no answer to it: the name leads to nobody, so not to the one that was agreed to.
         if Self.isLocal(backend), settings != nil, !isSetUp(loop.provider) {
-            let message = "monad cannot reach \(loop.provider) as it is set up now. On the computer run: monad harness"
+            let message = "The server of this model is another one now than the one that this chat agreed to, so monad sent it nothing."
             return Complaint(option: nil, message: message, hasMessage: true)
         }
         if let settings, settings.providers == nil {

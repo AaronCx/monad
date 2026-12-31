@@ -14,6 +14,9 @@ import Testing
     private static let inClaudeCode = "Runs in Claude Code, in the place of Claude."
     private static let asks = "A local model in Claude Code always asks."
     private static let notThere = "Claude Code cannot use this local model now. Its server may be off, or it holds less text than Claude Code needs."
+    /// At its row where the computer does not list it.
+    private static let notOffered = "Not offered here now. Its server may be off. For another model start a new session."
+    private static let chooseAgain = "1 message waits here. Its model did not get it. Choose its model again, then it can go out."
     private static let capabilities = ["harness-v1", "options-v1", "providers-v1", "details-v1", "modes-v1"]
 
     /// Two servers on the computer. `address`: where the settings say that the first one is. `isRunning`: both of them.
@@ -163,8 +166,9 @@ import Testing
         await screen.end()
     }
 
-    /// Nothing can be chosen there, so nothing counts from the next message on, as it does in a chat with Claude.
-    @Test(arguments: [(big, nil), ("claude-acp", "This counts from the next message on.")]) func whatIsSaidWhileATurnRuns(backend: String, note: String?) async throws {
+    /// Nothing can be chosen there, and nothing in a chat of monad's own loop with an address of its own. So nothing counts from the next message on, as
+    /// it does in a chat with Claude.
+    @Test(arguments: [(big, nil), ("native:anthropic/qwen@http://127.0.0.1:1234/v1", nil), ("claude-acp", "This counts from the next message on.")]) func whatIsSaidWhileATurnRuns(backend: String, note: String?) async throws {
         let screen = try await chat(on: backend), talk = screen.talk
         await screen.host.set(state: .running, of: screen.session)
         try await eventually("it runs") { talk.isWorking }
@@ -187,13 +191,38 @@ import Testing
         for one in [screen, loop, claude] { await one.end() }
     }
 
-    /// With its server off there is no entry of this kind. The chat still says what it is.
+    /// With its server off there is no entry of this kind. The chat still says what it is, and its row that it cannot be chosen now. The sheet reads the
+    /// list as it opens and once more a moment later, and by then the server can be on.
     @Test func aChatWhoseServerIsOff() async throws {
         let screen = try await chat(on: Self.slashed, Self.servers(isRunning: false)), talk = screen.talk
         #expect(screen.machine.info?.backends?.contains { $0.id.hasPrefix("claude-local:") } == false)
         #expect(talk.harness == "Local model" && talk.provider == "lm-studio, on Studio")
         #expect(screen.rows == ["-: qwen/qwen3-8b"] && screen.marked == Self.slashed && talk.modelsNote == "This session keeps its model.")
+        let off = try screen.item(Self.slashed)
+        #expect(!off.isReady && off.noteInRow == Self.notOffered && !talk.showsEfforts)
+        let opened = Task { await talk.optionsOpened() }
+        try await eventually("it looks once more later") { screen.pauses.waiting.contains(2) }
+        #expect(try screen.item(Self.slashed) == off)
+        await screen.host.set(providers: Self.servers())
+        screen.pauses.end(2)
+        await opened.value
+        let on = try screen.item(Self.slashed)
+        #expect(on.isReady && on.noteInRow == Self.inClaudeCode && on.id == off.id)
         await screen.end()
+    }
+
+    /// An older monadd can have a chat that a newer one began. It knows no such models and names none for it, and there is no other one to choose.
+    @Test func aChatOnAComputerThatDoesNotKnowThem() throws {
+        let info = try machineInfo(Self.others, capabilities: Self.capabilities)
+        let offer = SessionOffer(SessionOptions(models: [], model: "qwen3:8b", backend: Self.big), on: Self.big, info: info), rows = offer.groups.flatMap(\.items)
+        #expect(rows.map(\.name) == ["qwen3:8b"] && rows.map(\.isReady) == [false] && rows.map(\.noteInRow) == [Self.notOffered] && rows.map(\.id) == [offer.markedModel])
+        #expect(offer.modelsNote == "This session keeps its model.")
+    }
+
+    /// A model can have any name, also one with what begins an address in an id of monad's own loop.
+    @Test func noModelNameIsAnAddress() throws {
+        let one = try #require(LoopModel("claude-local:vllm/qwen@http-8b"))
+        #expect(one.provider == "vllm" && one.model == "qwen@http-8b" && !one.hasAddress)
     }
 
     /// The name led to a server of the settings, and now to the one of the computer. The message waits, and the chat's own model is the choice that
@@ -201,7 +230,7 @@ import Testing
     @Test(arguments: [big, hub]) func aNewAgreementOnTheSameModel(backend: String) async throws {
         let screen = try await chat(on: backend, Self.servers(address: "one")), talk = screen.talk, name = try #require(FakeHarnesses.model(in: backend))
         try await screen.isRefused(with: Self.servers())
-        #expect(talk.heldNotice == "1 message waits here. Its model did not get it. Choose its model again, then it can go out.")
+        #expect(talk.heldNotice == Self.chooseAgain)
         #expect(talk.outbox.first.flatMap { talk.note(for: $0) } == "Queued. Its model did not get it.")
         let row = try #require(talk.items.last { if case .refused = $0.row.content { true } else { false } }?.row)
         let said = "Nobody has agreed yet that ollama gets this chat as it is set up now. To agree, choose its model again. The message waits: choose another model, and it is sent."
@@ -228,14 +257,38 @@ import Testing
         #expect(try await screen.tap(Self.hub) == .done)
         #expect(try await screen.changes == [["backend": .string(Self.hub)]] && screen.talk.agreement == nil)
         try await screen.wentOut()
-        // With the server gone the computer does not know the model, and the message still waits.
-        let other = try await chat(on: Self.hub, Self.servers(address: "one"))
-        try await other.isRefused(with: Self.servers())
-        await other.host.set(providers: Self.servers(isRunning: false))
-        #expect(try await other.tap(Self.hub) == .failed)
-        #expect(other.talk.optionsProblem == "Not offered on Studio now. Nothing changed." && other.talk.waitsFor != nil)
         await screen.end()
-        await other.end()
+    }
+
+    /// The name leads to the server of the computer now, and that is off. Then the computer takes no choice of the model, so nobody is told to choose it
+    /// before it is back.
+    @Test func whatWaitsWhileItsServerIsOff() async throws {
+        let screen = try await chat(on: Self.hub, Self.servers(address: "one")), talk = screen.talk
+        try await screen.isRefused(with: Self.servers(isRunning: false))
+        // The list is that of before.
+        #expect(talk.heldNotice == Self.chooseAgain)
+        #expect(try await screen.tap(Self.hub) == .failed)
+        #expect(talk.optionsProblem == "Not offered on Studio now. Nothing changed." && talk.waitsFor != nil)
+        let waits = "1 message waits here. Its model is not offered now: the server may be off. Choose the model again when it is back, or start a new session with another one."
+        #expect(talk.heldNotice == waits)
+        // The rows stay for as long as a tap can be on its way.
+        try await eventually("the rows stay") { screen.pauses.waiting.contains(5) }
+        screen.pauses.end(5)
+        try await eventually("they are those of now") { try !screen.item(Self.hub).isReady }
+        let row = try screen.item(Self.hub)
+        #expect(!row.isReady && row.noteInRow == Self.notOffered && screen.marked == Self.hub)
+        // A tap on that asks for nothing and looks again, and once more a moment later.
+        #expect(try await screen.tap(Self.hub) == .failed)
+        #expect(try await screen.changes.count == 1 && talk.heldNotice == waits)
+        try await eventually("it looks once more later") { screen.pauses.waiting.contains(2) }
+        await screen.host.set(providers: Self.servers())
+        screen.pauses.end(2)
+        try await eventually("it is back") { talk.heldNotice == Self.chooseAgain }
+        #expect(try await screen.tap(Self.hub) == .asks)
+        try await screen.reads()
+        #expect(await talk.agree())
+        try await screen.wentOut()
+        await screen.end()
     }
 
     // MARK: What was used
