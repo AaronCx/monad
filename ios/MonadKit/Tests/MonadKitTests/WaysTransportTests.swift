@@ -5,10 +5,10 @@ import Testing
 @testable import MonadKit
 
 /// A line that only notes what goes out on it, and does with that what the test says.
-private final class NotingLine: Transport {
+final class NotingLine: Transport {
     enum What { case answers(Int), breaks(Break), holds }
 
-    private struct Held { let path: String, go: CheckedContinuation<Void, any Error> }
+    private struct Held { let path: String, go: CheckedContinuation<Int, any Error> }
     private struct State {
         var does = What.answers(200)
         var sent: [String] = []
@@ -41,11 +41,11 @@ private final class NotingLine: Transport {
     func before(_ next: @escaping @Sendable () -> Void) { state.withLock { $0.before = next } }
     func loses(_ path: String, hasBegun: Bool = false) { state.withLock { $0.lost = (path, hasBegun) } }
     /// Answers whoever waits for this.
-    func letGo(_ path: String) { take { $0.path == path }.forEach { $0.go.resume() } }
-    /// The connection of all who wait for this is gone.
-    func breakAll(_ path: String) {
-        tell(.broke)
-        take { $0.path == path }.forEach { $0.go.resume(throwing: URLError(.networkConnectionLost)) }
+    func letGo(_ path: String, _ status: Int = 200) { take { $0.path == path }.forEach { $0.go.resume(returning: status) } }
+    /// The connection of all who wait for this is gone, or there was none.
+    func breakAll(_ path: String, _ how: Break = .broke) {
+        tell(how)
+        take { $0.path == path }.forEach { $0.go.resume(throwing: URLError(how == .broke ? .networkConnectionLost : .cannotConnectToHost)) }
     }
 
     private func end(_ path: String) { take { $0.path == path }.forEach { $0.go.resume(throwing: URLError(.cancelled)) } }
@@ -76,7 +76,7 @@ private final class NotingLine: Transport {
             tell(how)
             throw URLError(how == .broke ? .networkConnectionLost : .cannotConnectToHost)
         case .holds:
-            try await withTaskCancellationHandler {
+            let status = try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { go in
                     state.withLock { state in
                         state.sent.append(path)
@@ -87,7 +87,7 @@ private final class NotingLine: Transport {
             } onCancel: {
                 end(path)
             }
-            return HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         }
     }
 
@@ -262,31 +262,31 @@ private final class Place: Sendable {
 
 extension Task {
     /// What it gives. A test whose time is over ends it too, or that test would never be red.
-    fileprivate var end: Success {
+    var end: Success {
         get async throws { try await withTaskCancellationHandler { try await value } onCancel: { cancel() } }
     }
 }
 
-extension WaysTransport {
+extension Transport {
     /// Gives the name of the line that answered.
-    fileprivate func ask(_ path: String = "x") async throws -> String {
+    func ask(_ path: String = "x") async throws -> String {
         String(decoding: try await send(URLRequest(url: URL(string: "https://studio.example.ts.net:7332/\(path)")!)).0, as: UTF8.self)
     }
 
     /// The same for so many, one after the other. "-" where no answer came.
-    fileprivate func ask(_ path: String = "x", times: Int) async -> [String] {
+    func ask(_ path: String = "x", times: Int) async -> [String] {
         var names: [String] = []
         for _ in 0..<times { names.append((try? await ask(path)) ?? "-") }
         return names
     }
 
-    fileprivate func stream(_ path: String = "stream") async throws -> AsyncThrowingStream<Data, any Error> {
+    func stream(_ path: String = "stream") async throws -> AsyncThrowingStream<Data, any Error> {
         try await open(URLRequest(url: URL(string: "https://studio.example.ts.net:7332/\(path)")!)).1
     }
 }
 
 /// Whoever reads one stream, which begins with the name of the line that it came on.
-private struct Reader {
+struct Reader {
     let line: String
     let task: Task<String, Never>
     private let count: Counted
