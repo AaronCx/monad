@@ -335,7 +335,8 @@ struct DemoScreen: View {
             .modifier(Locked(lock: demo.app.lock, phase: phase))
             .environment(\.demoTerminal, terminal)
             .overlay(alignment: .topLeading) { if UserDefaults.standard.bool(forKey: "counts") { DrawnCounts() } }
-            .overlay(alignment: .top) {
+            // Not at the upper edge: a tap there does not reach the app.
+            .overlay(alignment: .bottomTrailing) {
                 if hasDoors {
                     ForTests(name: isHome ? "Leave home" : "Come home") {
                         isHome.toggle()
