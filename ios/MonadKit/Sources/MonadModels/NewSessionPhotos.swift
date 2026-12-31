@@ -22,6 +22,8 @@ extension NewSessionModel {
         return PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: true, .adding) ?? (tray.room == 0 ? PhotoWords.most : nil)
     }
 
+    /// A session starts with photos alone.
+    public func file(_ sha256: String) -> KnownFile? { nil }
     public func readyPhoto(_ sha256: String, longest: Int) -> CGImage? { machine?.photos.ready(sha256, longest: longest) }
 
     public func photo(_ sha256: String, longest: Int, isFirst: Bool) async throws(PhotoMiss) -> CGImage {

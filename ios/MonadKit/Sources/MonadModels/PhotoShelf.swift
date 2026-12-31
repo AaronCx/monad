@@ -69,7 +69,8 @@ public enum PhotoLook: Equatable, Sendable {
 
     /// Nil also where iOS needed the room.
     func jpeg(_ sha256: String) -> Data? { jpegs.object(forKey: sha256 as NSString) as Data? }
-    func keep(_ photo: Photo) { jpegs.setObject(photo.jpeg as NSData, forKey: photo.sha256 as NSString, cost: photo.jpeg.count) }
+    func keep(_ photo: Photo) { keep(photo.jpeg, of: photo.sha256) }
+    private func keep(_ jpeg: Data, of sha256: String) { jpegs.setObject(jpeg as NSData, forKey: sha256 as NSString, cost: jpeg.count) }
 
     // MARK: To the computer
 
@@ -154,10 +155,10 @@ public enum PhotoLook: Equatable, Sendable {
                 break
             }
             do throws(MachineFailure) {
-                let photo = try await onceMore { client throws(MachineFailure) in try await client.photo(next) }
+                let jpeg = try await onceMore { client throws(MachineFailure) in try await client.attachment(next) }
                 there.insert(next)
-                keep(photo)
-                end(.success(photo.jpeg)) { $0.sha256 == next }
+                keep(jpeg, of: next)
+                end(.success(jpeg)) { $0.sha256 == next }
             } catch {
                 switch error {
                 case .refused(_, "not_found", _):

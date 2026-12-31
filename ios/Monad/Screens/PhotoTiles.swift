@@ -170,10 +170,11 @@ struct AddPhotosButton: View {
 
 // MARK: In a conversation
 
-/// What a person said, with the photos above the words. How large they are follows from how many there are: the log does not say how high each of them is.
+/// What a person said, with the photos and then the text files above the words. How large the photos are follows from how many there are: the log does not
+/// say how high each of them is.
 struct SaidWithPhotos: View {
     var text: String
-    var hashes: [String]
+    var attachments: [Attachment]
     var photos: any TakesPhotos
     var isCut = true
     var isPale = false
@@ -188,11 +189,21 @@ struct SaidWithPhotos: View {
     private static let most = 20
 
     var body: some View {
-        if hashes.isEmpty {
+        if attachments.isEmpty {
             words
         } else {
+            let shown = sees == nil ? attachments.prefix(Self.most) : attachments[...], left = attachments.dropFirst(shown.count)
+            let hashes = attachments.map(\.sha256).filter { photos.file($0) == nil }, files = shown.filter { photos.file($0.sha256) != nil }
+            let more = left.count { photos.file($0.sha256) != nil }
             VStack(alignment: .trailing, spacing: Look.Gap.hair) {
-                if let sees { tiles.saysWhetherItIsSeen(sees) } else { tiles }
+                if !hashes.isEmpty {
+                    let tiles = tiles(hashes, shown: shown.count - files.count)
+                    if let sees { tiles.saysWhetherItIsSeen(sees) } else { tiles }
+                }
+                ForEach(Array(files.enumerated()), id: \.offset) { _, file in
+                    SentFile(name: FileName.shown(file.name), size: photos.file(file.sha256)?.size).opacity(opacity)
+                }
+                if more > 0 { Text(FileWords.notShown(more)).font(.caption).foregroundStyle(Look.quiet) }
                 // Without words there is no shape for them.
                 if !text.isEmpty { if let highestWords { words.scrolls(above: highestWords) } else { words } }
             }
@@ -200,8 +211,10 @@ struct SaidWithPhotos: View {
         }
     }
 
-    private var tiles: some View {
-        let edge: CGFloat = hashes.count == 1 ? 180 : 96, shown = sees == nil ? min(hashes.count, Self.most) : hashes.count
+    private var opacity: Double { isPale || lost != nil ? 0.6 : 1 }
+
+    private func tiles(_ hashes: [String], shown: Int) -> some View {
+        let edge: CGFloat = hashes.count == 1 ? 180 : 96
         return VStack(alignment: .trailing, spacing: Look.Gap.hair) {
             ForEach(Array(stride(from: 0, to: shown, by: 3)), id: \.self) { first in
                 HStack(spacing: Look.Gap.hair) {
@@ -214,7 +227,7 @@ struct SaidWithPhotos: View {
             }
             if hashes.count > shown { Text(PhotoWords.notShown(hashes.count - shown)).font(.caption).foregroundStyle(Look.quiet) }
         }
-        .opacity(isPale || lost != nil ? 0.6 : 1)
+        .opacity(opacity)
     }
 
     private var words: some View { PromptBubble(text: text, lost: lost).opacity(isPale ? 0.6 : 1) }

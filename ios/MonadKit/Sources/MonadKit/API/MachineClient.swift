@@ -273,7 +273,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let rows = try await readQueue(of: session, signatures: false).wire["prompts"]?.array
         guard let row = rows?.first(where: { $0["id"]?.string == id }), let text = row["text"]?.string else { return nil }
         // Without its photos it would be another message, so then it stays where it is, and so does one with a file that is no photo.
-        guard row["attachments"]?.array?.allSatisfy({ Picture.isKind($0["kind"]) }) != false else { throw .unreadable("Invalid waiting queue response.") }
+        guard row["attachments"]?.array?.allSatisfy({ Picture.Kind($0["kind"]) == .photo }) != false else { throw .unreadable("Invalid waiting queue response.") }
         let photos: [Attachment]? = try row["attachments"].map { list throws(MachineFailure) in try read(encode(list) ?? Data()) }
         return NewPrompt(id: id, text: text, attachments: photos ?? [])
     }
@@ -337,22 +337,23 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         try await get(["sessions", session, "changes", String(index)], ["version": list.version])
     }
 
-    // MARK: Photos
+    // MARK: Photos and text files
 
-    /// Brings one photo to the computer. Nobody sees a change by it there, and the same bytes twice are one photo, so it may go out again.
-    public func upload(_ photo: Photo) async throws(MachineFailure) {
+    /// Brings one to the computer. Nobody sees a change by it there, and the same bytes twice are one, so it may go out again.
+    public func upload(_ one: any Attached) async throws(MachineFailure) {
         struct Kept: Decodable { var sha256: String }
-        let kept: Kept = try read(try await ask("POST", target(["attachments"]), photo.jpeg, ifItRan: .nothing))
-        guard kept.sha256 == photo.sha256 else { throw .unreadable("another photo's hash") }
+        let kept: Kept = try read(try await ask("POST", target(["attachments"]), one.bytes, ifItRan: .nothing))
+        guard kept.sha256 == one.sha256 else { throw .unreadable("the hash of another file") }
     }
 
-    /// A photo of a conversation, as it was sent. `refused` with "not_found" when the computer does not have it any more.
-    public func photo(_ sha256: String) async throws(MachineFailure) -> Photo {
+    /// The bytes of a photo or a text file of a conversation, as they were sent. Whoever asks knows which of the two it is, and here it does not matter.
+    /// `refused` with "not_found" when the computer does not have it any more.
+    public func attachment(_ sha256: String) async throws(MachineFailure) -> Data {
         // The hash is in the body, because a target is not sealed.
-        let photo = Photo(jpeg: try await ask("POST", target(["attachments", "read"]), encode(["sha256": sha256]), ifItRan: .nothing))
-        guard photo.sha256 == sha256 else { throw .unreadable("another photo") }
-        guard photo.jpeg.count <= Photo.most else { throw .unreadable("a photo that is too large") }
-        return photo
+        let bytes = try await ask("POST", target(["attachments", "read"]), encode(["sha256": sha256]), ifItRan: .nothing)
+        guard SHA256.hex(bytes) == sha256 else { throw .unreadable("another file") }
+        guard bytes.count <= Photo.most else { throw .unreadable("a file that is too large") }
+        return bytes
     }
 
     // MARK: Writing
