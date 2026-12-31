@@ -432,6 +432,27 @@ import Testing
         await here.app.end()
     }
 
+    /// The same where the person does not let monad use the local network. The page says that also while the phone connects, and nobody has to hear it again.
+    @Test func whatIsNotAllowedIsNotSaidAgainEither() async throws {
+        let here = try await phone(with: FakeMachine(name: "Studio")) { $0.set(isAllowed: false) }
+        let line = "\(Self.throughTailscale). This phone does not let monad use the local network."
+        try await eventually("the line says it") { here.machine.wayLine == line }
+        let page = HeardPage(here.machine)
+        for _ in 0..<3 {
+            await here.studio.set(isReachable: false)
+            try await page.has(nil)
+            await here.studio.set(isReachable: true)
+            try await page.has(line)
+        }
+        #expect(page.said.isEmpty, "\(page.said)")
+        await here.studio.set(isReachable: false)
+        try await eventually("it is given time") { !here.patience.isOver && here.machine.reach == .connecting }
+        here.patience.end()
+        try await page.has("Cannot be reached. This phone does not let monad use the local network.")
+        #expect(page.said == ["Studio: Cannot be reached. This phone does not let monad use the local network."], "\(page.said)")
+        await here.app.end()
+    }
+
     /// Whoever opens the page while the phone still connects reads what comes there. It interrupts nobody, once for each computer.
     @Test func theFirstLineIsNotSaid() async throws {
         let studio = FakeMachine(name: "Studio")
