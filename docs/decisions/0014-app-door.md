@@ -4,8 +4,7 @@ Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Re
 day (milestone 3b, "Writing"), on 2026-12-21 the questions it answers (milestone 4, "Questions") and the opt-in
 routes of mixed sessions ("Mixed sessions"), and on 2026-12-22 how both sides prove themselves ("Proof on both sides")
 and the folders that a phone picks by itself ("Folders of an area")
-Status: accepted. Both sides are built, but for the app's picker of folders. No real phone has been paired with this
-monadd yet
+Status: accepted. Both sides are built, and a real phone has been paired with a monadd in daily use since 2026-12-26
 Context: the phone app, milestone 2 ("the door and the keys"). Records 0010, 0012 and 0013 are on other branches;
 0013, the first phone app's, named `tailscale serve` as the route and left the scoped token open. This answers it.
 Milestone 3a fills the door with what a paired phone reads: the section "Reading" below. Milestone 3b adds what it
