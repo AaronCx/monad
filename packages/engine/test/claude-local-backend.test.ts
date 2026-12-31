@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
 import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 import { PermissionsRefusedError, whyItAsks } from "../src/permissions.ts";
-import { OLLAMA_MARK, type Receiver, type SessionBackend, SessionManager, SessionOptionError } from "../src/session.ts";
+import { BackendSetupError, OLLAMA_MARK, type Receiver, type SessionBackend, SessionManager, SessionOptionError } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
 import { usageOf } from "../src/usage.ts";
 
@@ -104,6 +104,44 @@ test("who gets the chat is written down as it begins, and with each message, as 
   expect(() => manager.setOptions(id, { backend: LOCAL })).toThrow(expect.objectContaining({ code: "agreement_needed" }));
   expect(manager.setOptions(id, { backend: LOCAL }, phone, receiverOf(LOCAL))).toBe("agreed");
   await manager.prompt(id, go(id));
+});
+
+test("a message that waits says what sends it: its own model again, since no other one can be chosen, and a new message where the server is off", async () => {
+  const { at, receiverOf } = world();
+  let off: string | undefined;
+  const { dir, manager, store } = open(() => {
+    if (off !== undefined) {
+      throw new BackendSetupError(off, off);
+    }
+    return { stopReason: "end_turn" };
+  }, receiverOf);
+  const { id } = await manager.create({ cwd: dir, backend: LOCAL });
+  const errors = () => store.replayKinds(id, ["error"]).map(({ payload }) => (payload as { message: string }).message);
+  const answers = () => store.replayKinds(id, ["turn_ended"]).length;
+  const until = async (condition: () => boolean) => {
+    while (!condition()) {
+      await Bun.sleep(1);
+    }
+  };
+  const send = (promptId: string) => manager.submit(id, { promptId, text: "go", deviceId: "d", signed: true });
+
+  at.ollama = OLLAMA_MARK; // The address in the settings is gone, so the name leads to this computer by itself.
+  send("moved");
+  await until(() => errors().length === 1);
+  expect(errors()).toEqual([
+    "Nobody has agreed yet that ollama gets this chat as it is set up now. To agree, choose its model again. The message waits: choose its model again, and it is sent.",
+  ]);
+  expect(manager.setOptions(id, { backend: LOCAL }, phone, receiverOf(LOCAL))).toBe("agreed");
+  await until(() => answers() === 1);
+
+  // What monad says of a server ends with a full stop already.
+  off = "The server ollama on the computer does not answer. Start it there.";
+  send("off");
+  await until(() => errors().length === 2);
+  expect(errors()[1]).toBe(`${off} The message was not sent. It waits: send a message, and both are sent.`);
+  off = undefined;
+  send("again");
+  await until(() => answers() === 3);
 });
 
 test("it always asks, and says so in either way to have it ask no more", () => {

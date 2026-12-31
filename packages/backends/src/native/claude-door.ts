@@ -1,10 +1,12 @@
 import { parseBackendId } from "@aaroncx/protocol";
 import { streamText } from "ai";
 import { answerToClaude, type AnswerEvent, askedByClaude } from "./claude-messages.ts";
+import { LearnedPictures, ShownPictures } from "./claude-pictures.ts";
 import { SIZE_FOR_CLAUDE } from "./claude-size.ts";
-import { PART_SIZE, STEP_SIZE_LIMIT } from "./loop.ts";
+import { type ChatCount, TooLongError } from "./lm-studio.ts";
+import { NO_ANSWER, PART_SIZE, STEP_SIZE_LIMIT } from "./loop.ts";
 import { Secrets } from "./output.ts";
-import { buildNativeModel, configuredKeys, isTooLong, loadProvidersConfig, type NativeModel, providerErrorDetail, providerErrorText } from "./provider.ts";
+import { buildNativeModel, configuredKeys, isTooLong, loadProvidersConfig, type NativeModel, providerErrorDetail, providerErrorText, refusalOf } from "./provider.ts";
 
 /**
  * The door through which Claude Code reaches a local server (decision record 0025). Claude Code never speaks to that server itself:
@@ -31,7 +33,12 @@ const refused = (message: string) => Response.json(wrong(message), { status: 400
 const wrong = (message: string): AnswerEvent => ({ type: "error", error: { type: "invalid_request_error", message } });
 
 /** A chat in Claude Code keeps its model, so what a sentence of monad's own loop advises has to be another one. */
-const inThisChat = (sentence: string) => sentence.replace(/\b(c)hoose another model\b/gi, (_, first: string) => `${first === "C" ? "S" : "s"}tart a new chat with another model`);
+const inThisChat = (sentence: string) =>
+  sentence.replace(/\b(c)hoose (another model|a model with more room)\b/gi, (_, first: string, which: string) => `${first === "C" ? "S" : "s"}tart a new chat with ${which}`);
+
+/** Whether a server has begun to answer by this part. An answer without a word is one too. */
+const begins = (part: { type: string; finishReason?: string }) =>
+  part.type === "finish-step" ? part.finishReason !== "error" && part.finishReason !== "interrupted" : !NO_ANSWER.includes(part.type);
 
 type Options = NativeModel["settings"]["providerOptions"][string];
 
@@ -53,6 +60,15 @@ function optionsFor(native: NativeModel, settings: NativeModel["settings"], maxO
   );
 }
 
+/** What the door keeps of a chat from one request to the next. */
+export interface DoorChat {
+  /** Tells the person something, in the log of the session. */
+  tell?: (message: string) => void;
+  pictures?: LearnedPictures;
+  /** For buildNativeModel. */
+  counts?: Map<string, ChatCount>;
+}
+
 export interface DoorOptions {
   env?: Record<string, string | undefined>;
   /** For tests. */
@@ -65,7 +81,7 @@ export interface DoorOptions {
  * sure who asks, and that the chat agreed to this provider as it is now.
  */
 export function createClaudeDoor({ env = process.env, pingMs = PING_MS, silenceMs = SILENCE_MS }: DoorOptions = {}) {
-  return (backend: string, body: unknown, signal: AbortSignal): Response => {
+  return (backend: string, body: unknown, signal: AbortSignal, chat: DoorChat = {}): Response => {
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
       return refused("This chat does not run on a local model.");
@@ -80,7 +96,8 @@ export function createClaudeDoor({ env = process.env, pingMs = PING_MS, silenceM
     try {
       const config = loadProvidersConfig(env);
       secrets.add(configuredKeys(config, env));
-      native = buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured", usualSize: SIZE_FOR_CLAUDE });
+      chat.counts ??= new Map();
+      native = buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured", usualSize: SIZE_FOR_CLAUDE, counts: chat.counts });
     } catch (error) {
       console.error(`monad: Claude Code on ${provider}: ${secrets.scrub((error as Error).message)}`);
       return refused(`monad cannot reach ${provider} as it is set up now. On the computer run: monad harness`);
@@ -94,6 +111,7 @@ export function createClaudeDoor({ env = process.env, pingMs = PING_MS, silenceM
     if (Object.keys(asked.tools).length === 0) {
       return refused("monad gives a local model only the requests of the chat itself.");
     }
+    const wordsOf = (error: unknown) => inThisChat(secrets.scrub(providerErrorText(error, backend)));
     const stop = new AbortController();
     const stops = AbortSignal.any([signal, stop.signal]);
     const givenUp = new AbortController();
@@ -120,21 +138,58 @@ export function createClaudeDoor({ env = process.env, pingMs = PING_MS, silenceM
     };
     const answer = async function* (): AsyncGenerator<AnswerEvent> {
       const settings = (await native.look?.(stops, { isForFiles: true })) ?? native.settings;
-      const { instructions, messages, tools, isSummary, chars } = asked;
+      const { instructions, tools, isSummary } = asked;
       const maxOutputTokens = Math.min(asked.maxOutputTokens, Math.floor(settings.contextWindow / 2));
-      const { stream } = streamText({
-        model: native.model,
-        instructions,
-        messages,
-        tools,
-        abortSignal: AbortSignal.any([stops, givenUp.signal]),
-        maxRetries: 2,
-        maxOutputTokens,
-        providerOptions: optionsFor(native, settings, maxOutputTokens, isSummary),
-        onError: () => {}, // It is also a part of the stream.
-        onWarning: () => {}, // One can quote the chat.
-      });
-      yield* answerToClaude(heard(stream), { model, tokens: Math.ceil(chars / 4) });
+      chat.pictures ??= new LearnedPictures();
+      const shown = new ShownPictures(asked, chat.pictures, settings.seesPictures === true);
+      let { messages, tokens } = asked.chat(shown.lines);
+      const ask = () =>
+        streamText({
+          model: native.model,
+          instructions,
+          messages,
+          tools,
+          abortSignal: AbortSignal.any([stops, givenUp.signal]),
+          maxRetries: 2,
+          maxOutputTokens,
+          providerOptions: optionsFor(native, settings, maxOutputTokens, isSummary),
+          onError: () => {}, // It is also a part of the stream.
+          onWarning: () => {}, // One can quote the chat.
+        }).stream;
+      /**
+       * The parts of the answer. Where the server refuses the request before it begins one, that can be for a picture, so the request goes
+       * out again without some of them (ShownPictures.leaveOut). `refusal` is what it said then.
+       */
+      const parts = async function* (refusal?: unknown): ReturnType<typeof heard> {
+        let hasBegun = false;
+        let isRefused = false;
+        for await (const part of heard(ask())) {
+          if (!hasBegun && part.type === "error") {
+            const kind = refusalOf(part.error, false); // No company is behind this door.
+            isRefused = kind !== undefined && shown.leaveOut(kind, part.error instanceof TooLongError ? part.error.over : 0);
+            if (isRefused) {
+              refusal = part.error;
+              break;
+            }
+          }
+          if (!hasBegun && begins(part)) {
+            hasBegun = true;
+            const which = shown.answered();
+            if (which !== undefined) {
+              console.error(`monad: Claude Code on ${provider}: ${secrets.scrub(providerErrorDetail(refusal, native.baseURL)).slice(0, 1000)}`);
+              // The usual sentence for a chat that is too long would be false: without them it fits.
+              const why = isTooLong(refusal) ? "it has no room for them." : `a request with them was refused: ${wordsOf(refusal).slice(0, 500)}`;
+              chat.tell?.(`The model gets this chat without ${which} pictures, because ${why}`);
+            }
+          }
+          yield part;
+        }
+        if (isRefused) {
+          ({ messages, tokens } = asked.chat(shown.lines));
+          yield* parts(refusal);
+        }
+      };
+      yield* answerToClaude(parts(), { model, tokens: () => tokens });
     };
     const encoder = new TextEncoder();
     const events = new ReadableStream<Uint8Array>({
@@ -153,7 +208,7 @@ export function createClaudeDoor({ env = process.env, pingMs = PING_MS, silenceM
         } catch (error) {
           if (!stops.aborted) {
             console.error(`monad: Claude Code on ${provider}: ${secrets.scrub(providerErrorDetail(error, native.baseURL))}`);
-            send(wrong(isTooLong(error) ? "prompt is too long" : inThisChat(secrets.scrub(providerErrorText(error, backend)))));
+            send(wrong(isTooLong(error) ? "prompt is too long" : wordsOf(error)));
           }
         } finally {
           clearInterval(beat);

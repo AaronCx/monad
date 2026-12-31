@@ -65,12 +65,25 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app does not use it yet |
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
+| Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7, 8 and 10 | | not started |
 
+## Pictures for a local model in Claude Code
+
+Built 2026-12-30 on `feat/local-pictures`, on top of the sections "Pictures in a message" and "Claude Code on a local model". Until now the door between Claude Code and a local server turned every picture into a line of text, whatever the model could see. Decision record 0025, "Pictures", has the rules.
+
+- **A model that sees gets them**, by the word of its server or of `providers.json`: those of a message, and those that Claude Code reads (JPEG, PNG, GIF, WebP), the ten newest of a chat at the most. A PDF stays a line, and so does each picture for any other model.
+- **A server that refuses one does not end the chat.** The request goes out again without the earlier ones and then without any, never once an answer has begun, and the person hears it once. A 500 that goes away is no refusal, and one that stays is one for good only the second time. Once the chat was shortened,
+  a picture that is read or sent again is a new one.
+- **On LM Studio** each picture is counted once and keeps its size for the rest of the chat. In monad's own loop too, more than ten in a long chat no longer take the earlier ones out for good.
+- **The phone knows it** by `seesPictures` on the entry and in the options of a session, as for every other backend. Nothing in the app has to change.
+- **The pictures of other chats stay closed to it.** Claude Code keeps each picture of a message in a temporary folder and lets every session of the same project read there. For a local model no tool that reads or searches gets one, nor what ran in the background of a chat.
+- Tried with made-up servers in the form of Ollama, LM Studio, llama.cpp and vLLM, with the pinned Claude Code on a Mac, and from a made-up phone. Not with a real model, an iPhone, or the pinned Claude Code on Linux.
+
 ## Text files in a message
 
-Built 2026-12-30 on `feat/files`, on top of the next section. A log, code, a table or the text of a PDF goes the way of a picture: the same two routes, the same store, up to five of both in a message.
+Built 2026-12-30 on `feat/files`, on top of "Pictures in a message". A log, code, a table or the text of a PDF goes the way of a picture: the same two routes, the same store, up to five of both in a message.
 Decision record 0024, "Text files", has the rules.
 
 - **What a file is, its bytes say**: a whole JPEG, or UTF-8 without a zero byte. The words and the files of a message have 256 KiB together, and more is `message_too_large`, before anything is made.
@@ -112,7 +125,7 @@ the rules, what gets worse and what was measured.
 Built 2026-12-30 on `feat/claude-local`, on top of the next three sections. Whoever has a model with tools on an Ollama, LM Studio, llama.cpp or vLLM can run Claude Code on it: from
 49,152 tokens it is in the list as "Local model", with nothing to set up. Decision record 0025 has the design and what was measured.
 
-- **A door in monadd** stands between Claude Code and the server. It looks before each request who answers and whether the chat agreed to that, sets the size, turns pictures into a line of text, keeps the
+- **A door in monadd** stands between Claude Code and the server. It looks before each request who answers and whether the chat agreed to that, sets the size, turns pictures into a line of text for a model that cannot see, keeps the
   thinking within half of an answer, ends one that has no end, and refuses text in which a sign-in to Claude stands as it is.
 - **The start** cannot be led elsewhere by the person's settings, and does not begin where an administrator's would lead elsewhere. No tool that reads or searches
   gives the model the sign-in, a chat with Claude or what is in monad's own folder, and a command that would asks first. Such a session always asks, keeps its model, and is interactive only.

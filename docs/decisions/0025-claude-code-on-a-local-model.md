@@ -31,8 +31,9 @@ token does not, and no header goes any further. A phone cannot reach it. What it
    The chat ends with that, because the text stays in it. This catches an accident and no more: in another form, such as base64, the same text gets past it.
 4. **It gives the request to the client that monad's own loop has for that server.** So who answers there is asked first, the size is set where a request can set it, a chat that is too long is refused by
    the server or by monad and never cut, and a model that an Ollama only passes on gets nothing (record 0017, "Other model servers").
-5. **It rewrites what a local server does not know.** A picture or a document, also in the answer of a tool, becomes the line `[A picture. This model cannot see pictures.]` or one like it. In the trial one picture ended a chat for
-   good: the server answered 500, Claude Code tried eleven times, and the picture stayed in the chat. Thoughts of earlier answers, cache marks and the fields that only Anthropic has are left out.
+5. **It rewrites what a local server does not know.** A document, also in the answer of a tool, becomes the line `[A document. This model cannot open documents.]`, and so does a picture for a model that cannot see: `[A picture. This model cannot see pictures.]`.
+   In the trial one picture ended a chat for good: the server answered 500, Claude Code tried eleven times, and the picture stayed in the chat. Any other model gets it ("Pictures", below). Thoughts of earlier answers, cache marks and the fields that only
+   Anthropic has are left out.
 6. **It keeps the thinking within half of the longest answer** where a server can be told a number (llama.cpp's `thinking_budget_tokens`), and turns it off for the request that shortens a chat, on Ollama, llama.cpp and vLLM.
    Four answers of nothing but thoughts ended a turn, and two summaries took 272 and 480 seconds. What the person has set in `providerOptions` stands above the half.
 7. **It answers at once**, with the header and a sign of life, and one more every ten seconds: a server that loads a model says nothing for minutes. After ten silent minutes of the server it ends.
@@ -42,6 +43,27 @@ token does not, and no header goes any further. A phone cannot reach it. What it
    after a sentence of monad's own every later message failed.
 
 A request without tools is refused before a model hears of it. Those are Claude Code's own small ones, such as one for a title, and a server with one place for a chat forgets the big one for it.
+
+### Pictures
+
+Since 2026-12-30 (`feat/local-pictures`) a model that sees gets pictures here too. Until then there was a line for each, for every model. **Which model sees** is what its server says, or `providers.json` where the server says nothing: the look before each request finds it out, as
+for monad's own loop (record 0017, "Pictures"). Not known is no, and then every request is what it was before.
+
+- **What is one:** what a person sends with a message, and what Claude Code's Read tool makes of a picture file, as JPEG, PNG, GIF or WebP. The pinned Claude Code makes a large one smaller, and a JPEG of it. No list says which server takes which of the four: one that does not refuses it. A
+  PDF or another document stays a line, and so does a picture that has only an address, which monad would have to fetch.
+- **Where it stands.** Each server gets it as from monad's own loop: `images` beside the text on an Ollama, `image_url` on the others. Both know pictures only in a message of the person, so one that Read found comes behind the results of the calls. The
+  result says `[A picture. It is in the next message of the user.]`, and between the two stands `(The picture comes next.)` as the model's words, because some chat templates refuse a message of the person right behind a result.
+- **How many and how large:** the ten newest of the chat, each for 4,800 tokens and never as text, in the room for the chat as in what Claude Code hears of its size. Then the server's own count holds, on LM Studio for the rest of the chat. An older one is `[An older picture was here. It is not sent again.]`.
+  LM Studio cuts a chat without a word, so monad holds a request back there that may be too long. Then the oldest pictures stay out of that one request, as many as have to, with the same line. The next one has them again, and by then the others are counted.
+- **A server that refuses one does not end the chat.** The rules are those of monad's own loop and use the same function for what a refusal is: any refusal of a request with a picture that the server has not taken yet, in whatever words, a 500, or an error in the answer before it begins, but not a
+  key, money, a crowd or a server that is away. The client's own tries come first, so a hiccup is none. Then the request goes out again, first without the pictures that the server had taken before, so that one that takes only so many still shows the model the new ones, and then without the new
+  ones too: three times at the most, and never once an answer has begun. Where monad knows of none that the server took, as after a restart, the new ones are those of the newest message that has any. What went last is `[A picture was here. The server refused a request with it.]` from then on, and
+  what went before that is back with the next request. After a 500 the person's next message has it once more, and only a second time it stays out. MEASURED: words of the person after a turn that they stopped stand behind the result of the stopped call, in one message, and so does what
+  Claude Code says there itself, such as the size of a large picture. All that was seen of the latter begins with `<` or `[`, so other words are the person's.
+- **The person hears it once,** in front of the answer that came without them, as a notice and not an error: `The model gets this chat without its pictures, because a request with them was refused: ` and the server's words, or `the earlier` in the place of `its`. Where they only had no room, it ends with `because it has no room for them.`: without them the chat fits. Where there is no answer without them either, the
+  log has that reason alone, and nothing is remembered.
+- What a chat has learned lasts until it is closed or monadd ends. monad knows a picture by its bytes, and the same one twice by its number, because Claude Code leaves out what is old and none keeps its place. One that has left the chat and comes again is a new one, and so is each once the chat was
+  shortened, which monad sees by its first words: there may be room for it now, and "look at it again" has to work.
 
 ### The start
 
@@ -57,6 +79,7 @@ never sends the person's sign-in. With the address alone it does.
 |---|---|
 | No tool reads `~/.claude/.credentials.json`, `~/.claude.json` and the copies that Claude Code makes of the latter in `~/.claude/backups`, also through a link | The sign-in and the account |
 | No tool that reads or searches gives a chat with Claude (`~/.claude/projects/**/*.jsonl*`), what was typed or pasted in one (`history.jsonl`, `paste-cache`), or what else has text of one (`jobs`, `usage-data`, `feedback`, `debug`), came with one or was changed in one (`uploads`, `file-history`), this chat's own included. Nor the keys of the sessions that run (`sessions`) | The person agreed to give this server one chat, and not those. A command that would asks first: see "Consequences" |
+| No tool that reads or searches gives a picture of a message, or what ran in the background of a chat, out of the folder where Claude Code keeps those for a while (`claude-<number of the user>` in the system's temporary folder: `images` and `tasks` in it), this chat's own included | MEASURED: Claude Code lets each session of a project read there without a question, so a picture of a chat with Claude was open to a model that knew the number of that chat. The pictures of its own messages come to the model in the message: see "Pictures" |
 | To read anything else below `~/.claude` asks. A search that begins above that folder does not: see "Consequences" | The memory is there, and long results. Claude Code puts one of this chat there too, for the model to read, so it cannot be closed |
 | No tool that reads or searches gives anything of monad's own folder (`~/.monad`), but for the copy or the folder in which the session works | monadd's token, the keys of the phone's door, and each picture and text file that a phone sent to any chat are there. Claude Code asks about no read below the session's folder, and that can be the home folder. See "Consequences" |
 | `NO_PROXY` for this computer | A proxy of the person's would get the chat |
@@ -90,6 +113,7 @@ gives back what the person had set for `NO_PROXY`.
 One entry for each model that monad's own loop has from an Ollama, LM Studio, llama.cpp or vLLM without a key, if the server answers now, the model has tools, and it holds at least 49,152 tokens.
 The trial ran at that size, and it is the least: Claude Code began to shorten the chat at 30,000 there. An Ollama is asked for 65,536 with each request, and an LM Studio as it loads the model, where the model
 holds that. llama.cpp and vLLM keep the size that they were started with. The numbers of `providers.json` (`contextWindow`, `maxOutputTokens`) stand above these. Nobody has to write a file or be signed in to Claude.
+The entry has the `seesPictures` of the same model in monad's own loop, and so have the options of its sessions (record 0024), so an app offers pictures there and needs nothing new for it.
 
 The harness has an id of its own, `claude-local`, and the name "Local model" with a line that it runs Claude Code. The app in the store keeps one row for each harness id, and would have shown these in the place
 of Claude's. The name says nothing of Claude because Anthropic does not want its names in those of other programs' features. What runs is said below it.
@@ -115,8 +139,13 @@ Where the message that failed so has files, it names them and not the chat: "Thi
 - **Of monad's own folder the copies and chat folders of other sessions are open to a session that works in one itself.** Claude Code asks about each, as about every folder outside its own, and asks nothing where the person allows reads. MEASURED: a rule that refuses knows no exception, so
   one for all of the folder would refuse the session its own copy too. A session anywhere else gets none of them. A yes to a command can still give the model what is in monad's folder. So can a database that `monadd --db` has in another place: that is a file like any other.
 - **An older monadd on the same database** lists such a chat, shows it and closes it, and cannot go on with it: a message is taken, and ends with an error. With the newer one the chat goes on.
+- **What another chat of the same project has put into its `scratchpad` in the temporary folder stays open to a model that knows the number of that chat.** To look for such numbers asks, unless the person allows reads. The rule cannot close all of `claude-<number of the user>`, because a session's folder can lie below it. Once a chat was shortened, the
+  model cannot get an earlier picture of a message back by its path either: the person sends it again.
 - `DISABLE_COMPACT=1` in the environment of the person's settings cannot be undone. Such a chat ends when it is full, with a sentence.
 - An LM Studio that has loaded a model with less than 49,152 tokens has no entry for it until it is unloaded.
+- **On LM Studio the whole 4,800 tokens are kept free for each picture that it has not counted yet.** So a new one can stay out of a chat that has less room than that, though it would take less, and the person hears that there is no room for it. After a restart of monadd none is counted: with a
+  model of 49,152 tokens and a chat of 20,000 the first request has five, and the next one all ten. The answer to that first request can be cut short.
+- Not known: what a real model makes of the two sentences around a picture of the Read tool. Everything about pictures was tried with made-up servers.
 
 ## What was rejected
 
@@ -124,4 +153,7 @@ Where the message that failed so has files, it names them and not the chat: "Thi
 - **A listener of its own for the door.** One more port to hold, and record 0014 says one.
 - **The model's name in the settings of the start.** They are in the arguments.
 - **A copy of `~/.claude` without the sign-in.** Then it would not be the person's Claude Code, and links in it lead back.
+- **A picture in the result of a call itself.** The form of OpenAI's that these servers speak has only text there, and Ollama's client in monad too.
+- **`prompt is too long` where a chat does not fit with a new picture.** MEASURED: Claude Code then shortens the whole chat and keeps the picture, but with a server that says so of each picture every such message costs the chat, and the first message of one fails. Without the picture the message
+  is answered, and Claude Code shortens the chat when it is full by the server's count.
 - **Models of other companies behind Claude Code.** Nobody asked for that yet, and each would need its price and its own rules.

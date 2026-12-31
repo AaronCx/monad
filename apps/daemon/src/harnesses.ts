@@ -104,7 +104,7 @@ const LOCAL = "claude-local:";
 export const inOwnLoop = (backend: string): string => (backend.startsWith(LOCAL) ? `native:${backend.slice(LOCAL.length)}` : backend);
 
 /** The entry of Claude Code on a local model, from that of the same model in monad's own loop (decision record 0025). */
-function localEntry({ id, name, models, state }: ListedHarness, place: ProviderPlace, computer: Computer, version: string | undefined): ListedHarness {
+function localEntry({ id, name, models, state, seesPictures }: ListedHarness, place: ProviderPlace, computer: Computer, version: string | undefined): ListedHarness {
   const own = HARNESSES["claude-local"];
   const backend = `${LOCAL}${id.slice("native:".length)}`;
   return {
@@ -115,6 +115,7 @@ function localEntry({ id, name, models, state }: ListedHarness, place: ProviderP
     models: models?.map((model) => ({ id: model.id, name: model.name, description: "Runs in Claude Code, in the place of Claude.", efforts: [] })),
     modes: modesToStart(backend),
     readsUnasked: own.readsUnasked,
+    seesPictures,
     state,
     ...(version === undefined ? {} : { version }),
   };

@@ -522,7 +522,8 @@ monad's own models runs, also not those that need no entry. The README says what
   beside a text as dense as it was, 4,800 each at the most, or more where the text would have over a token a character. From then on they keep that size, and what was cut for the guess is whole again in the next message;
 - where a chat has no room, the pictures of earlier messages go out of the request, the oldest first, behind the thinking and the old tool outputs, and before what the model wrote is cut. Those of the message that is answered
   stay, and of the messages before it that got no answer. Their size is a guess, so it makes a request shorter and never ends a turn;
-- LM Studio cuts without a word, so there a picture that it has not counted has 4,800 tokens reserved, and one for which there may be no room is taken for refused (below). Not covered: a model that takes far more than that for one
+- LM Studio cuts without a word, so there a picture that it has not counted has 4,800 tokens reserved, and one for which there may be no room is taken for refused (below). Those that it has counted are taken for what its count
+  leaves beside the texts, all together. Until 2026-12-30 each was taken for up to a tenth of the whole chat more, and in a chat that was half full the eleventh picture took the ten before it out for good. Not covered: a model that takes far more than that for one
   picture. LM Studio could then leave messages out unseen in the request in which the picture is new.
 
 **A refused request goes out again at once, with the whole text and without pictures.** A server can refuse one that is broken inside, or take fewer than ten in a request, or have no room for them, and it would refuse every message

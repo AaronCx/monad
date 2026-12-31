@@ -19,7 +19,15 @@ export interface Loaded {
 }
 
 /** A chat that would be cut, or was. */
-export class TooLongError extends Error {}
+export class TooLongError extends Error {
+  /** `over`: so many tokens it may have too many, where monad found that out before it sent anything. */
+  constructor(
+    message: string,
+    readonly over = 0,
+  ) {
+    super(message);
+  }
+}
 /** The answer is to another chat than the one that monad sent. */
 export class CutChatError extends TooLongError {}
 
@@ -67,8 +75,8 @@ const picturesOf = (prompt: Asked["prompt"]): string[] => {
 export class ChatCount {
   /** The last request that was answered, and its tokens. */
   private last: { texts: string[]; tokens: number } | undefined;
-  /** The pictures in it, and the most tokens that they took together. */
-  private pictures = { inIt: new Set<string>(), tokens: 0 };
+  /** The pictures in it, the most tokens that they took together, and the least that LM Studio counted for the texts beside them. */
+  private pictures = { inIt: new Set<string>(), tokens: 0, beside: 0 };
   /** The tokens of so many letters that no chat fits beside them. */
   private letters: { of: string; tokens: number } | undefined;
 
@@ -94,23 +102,27 @@ export class ChatCount {
     const left = (tokens: number) => Math.floor(model.size - before - template - pictures - tokens);
     const text = added.join("\n");
     let room = left(Buffer.byteLength(text));
-    let known = before;
+    let least = 0;
     if (room < wanted) {
       const counted = await this.count(text, model, signal, room >= Math.min(wanted, ENOUGH));
       room = counted ? left(counted.most) : room;
-      known += Math.max(0, (counted?.least ?? 0) - TOOL_TOKENS * toolSize);
+      least = Math.max(0, (counted?.least ?? 0) - TOOL_TOKENS * toolSize);
     }
     if (room < 1) {
-      throw new TooLongError(`the chat exceeds the context of the model as LM Studio loaded it, ${model.size} tokens`);
+      throw new TooLongError(`the chat exceeds the context of the model as LM Studio loaded it, ${model.size} tokens`, 1 - room);
     }
     return {
       longest: Math.min(wanted, room),
       read: (tokens) => {
+        const known = before + least;
         if (tokens < SAME * known) {
           throw new CutChatError(`LM Studio read ${tokens} tokens of a chat that has about ${known}: it exceeds the context of the model as it is loaded now`);
         }
+        const old = goesOn ? this.pictures : { tokens: 0, beside: 0 };
+        const beside = old.beside + least;
         const taken = Math.min(pictures, Math.max(0, tokens - SAME * known));
-        this.pictures = { inIt: new Set(picturesOf(asked.prompt)), tokens: taken + (goesOn ? this.pictures.tokens : 0) };
+        // What a template may leave out is in `taken` each time, and all together have no more than is left beside all texts.
+        this.pictures = { inIt: new Set(picturesOf(asked.prompt)), tokens: Math.min(old.tokens + taken, Math.max(0, tokens - SAME * beside)), beside };
         this.last = { texts, tokens };
       },
     };

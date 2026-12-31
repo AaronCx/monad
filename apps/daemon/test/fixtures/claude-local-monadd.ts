@@ -7,8 +7,8 @@ import { GatedMonadd } from "./gated-monadd.ts";
 
 export const LOCAL = `claude-local:ollama/${MODEL}` as const;
 
-function benchOf(place: Place, steps: LocalClaudeOptions["steps"]) {
-  const model = ollamaThatDoes({ steps });
+function benchOf(place: Place, options: Pick<LocalClaudeOptions, "steps" | "model">) {
+  const model = ollamaThatDoes(options);
   const state = join(place.root, "state");
   mkdirSync(state, { mode: 0o700 });
   return {
@@ -26,13 +26,13 @@ function benchOf(place: Place, steps: LocalClaudeOptions["steps"]) {
 }
 
 /**
- * A real monadd with the pinned Claude Code and a fake Ollama, whose model takes `steps`. What Claude Code wants of any other computer
+ * A real monadd with the pinned Claude Code and a fake Ollama, whose `model` takes `steps`. What Claude Code wants of any other computer
  * goes to a port where nobody listens.
  */
 export class ClaudeLocalMonadd extends GatedMonadd<ReturnType<typeof benchOf>> {
-  static with(steps: LocalClaudeOptions["steps"]): ClaudeLocalMonadd {
+  static with(steps: LocalClaudeOptions["steps"], model?: LocalClaudeOptions["model"]): ClaudeLocalMonadd {
     const place = makePlace();
-    const bench = benchOf(place, steps);
+    const bench = benchOf(place, { steps, model });
     const agent = join(place.root, "agent.sh");
     const nowhere = "http://127.0.0.1:9";
     writeFileSync(agent, `export CLAUDE_CODE_EXECUTABLE='${place.vendor}' HTTP_PROXY=${nowhere} HTTPS_PROXY=${nowhere} DISABLE_AUTOUPDATER=1\nexec '${process.execPath}' '${resolveClaudeAgentBin()}' "$@"\n`);

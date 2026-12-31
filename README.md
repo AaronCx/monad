@@ -551,7 +551,8 @@ address, with a key only if it wants one. Under `models`, each model is `<provid
 Claude's thinking counts as output, which is why it has room for 32,000 tokens here. Run `chmod 600
 ~/.monad/providers.json` when you wrote it by hand. `monad harness` shows which models can run, who gets a chat there, whether that is
 paid by use, and what the others lack. A picture in a message reaches a model whose server says that it sees, or whose
-entry has `"seesPictures": true`; `monad model add` writes that where the provider's list says it.
+entry has `"seesPictures": true`; `monad model add` writes that where the provider's list says it. That holds
+for a local model in Claude Code too, and there also for the pictures that Claude Code reads.
 
 **Programs that are found by themselves** on this computer, while they run:
 
@@ -671,7 +672,7 @@ whose model Claude Code no longer offers waits until you choose another one. Whe
 send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too.
 
-A message can have up to five pictures and text files, once the app sends them, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md). Claude Code, Codex, opencode and the models of monad's own that see get the pictures.
+A message can have up to five pictures and text files, once the app sends them, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md). Claude Code, Codex, opencode and the models of monad's own that see get the pictures, and so does a local model that sees in Claude Code.
 Every model gets a text file: a log, code, a table, or the text of a PDF. The words and the files of a message can have 256 KB together.
 
 That is more than many a local model holds. monad then does not send the message, and says what helps.

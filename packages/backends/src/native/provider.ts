@@ -785,13 +785,14 @@ export const isOpenToRead = (baseURL: string) => baseURL.startsWith("http:") && 
 /**
  * The model an id names. A key goes only to the base URL it is configured for, and never in the clear. `oneCall` is for
  * a mixed turn, which has no tools and nothing before or after it: it asks as a gateway is asked. `usualSize` is what an Ollama and
- * an LM Studio are asked for where the file says nothing, and never more than the model holds.
+ * an LM Studio are asked for where the file says nothing, and never more than the model holds. `counts` keeps what an LM Studio has
+ * counted, by its address and key, for whoever makes the model anew for each request of a chat.
  */
 export function buildNativeModel(
   spec: NativeSpec,
   config: ProvidersConfig,
   env: Env,
-  options: { idBaseUrl: "any" | "loopback-or-configured"; fetch?: typeof fetch; oneCall?: boolean; usualSize?: number },
+  options: { idBaseUrl: "any" | "loopback-or-configured"; fetch?: typeof fetch; oneCall?: boolean; usualSize?: number; counts?: Map<string, ChatCount> },
 ): NativeModel {
   const { provider } = spec;
   const path = providersPath(env);
@@ -859,7 +860,8 @@ export function buildNativeModel(
   const root = ollamaRoot(baseURL);
   /** Another key can see other pages there. */
   const place = `${apiKey} ${root}`;
-  const count = new ChatCount({ ...common, baseURL: root });
+  const count = options.counts?.get(place) ?? new ChatCount({ ...common, baseURL: root });
+  options.counts?.set(place, count);
   /** One look. `expected` is what the turn began with: another program in its place gets nothing of the chat. */
   const see = async (signal: AbortSignal, { fetch = nativeProviderFetch, isForFiles }: Looking, expected?: Known): Promise<Seen> => {
     if (isElsewhere) {

@@ -125,7 +125,7 @@ interface Step {
 }
 
 /** What a stream has where the server has not begun an answer. */
-const NO_ANSWER = ["start", "start-step", "ping", "raw", "error", "abort", "finish-step", "finish"];
+export const NO_ANSWER = ["start", "start-step", "ping", "raw", "error", "abort", "finish-step", "finish"];
 
 type TextResult = ToolResultPart & { output: { type: "text" | "error-text"; value: string } };
 

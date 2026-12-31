@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { checkBearer, deriveClaudeDoorToken } from "@aaroncx/engine";
+import type { DoorChat } from "@aaroncx/backends/native";
+import { checkBearer, deriveClaudeDoorToken, type SessionManager } from "@aaroncx/engine";
+import type { ErrorPayload } from "@aaroncx/protocol";
 
 /**
  * Routes /claude/<sessionId>/v1/messages to the local model of that session's Claude Code (decision record 0025), beside
@@ -15,7 +17,7 @@ export interface ClaudeDoorRouteDeps {
   daemonToken: string;
   /** An open session whose Claude Code runs on a local model: which one, as monad's own loop calls it, and whether the chat goes there. */
   chatOf: (sessionId: string) => { backend: string; isAgreed: boolean } | undefined;
-  answer: (backend: string, body: unknown, signal: AbortSignal) => Response;
+  answer: (backend: string, body: unknown, signal: AbortSignal, sessionId: string) => Response;
 }
 
 /** As long as Anthropic's own server takes. */
@@ -66,6 +68,28 @@ async function bodyOf(req: IncomingMessage, most: number): Promise<unknown> {
   }
 }
 
+/** What the door keeps of each chat, for as long as its session is open. What it says goes into the log of that session. */
+export function doorChats(manager: Pick<SessionManager, "observe" | "get" | "appendEvent">): (sessionId: string) => DoorChat {
+  const chats = new Map<string, DoorChat>();
+  const isClosed = (id: string) => manager.get(id)?.status === "closed";
+  manager.observe(({ sessionId, kind }) => {
+    if (kind === "status" && isClosed(sessionId)) {
+      chats.delete(sessionId);
+    }
+  });
+  return (id) => {
+    const chat = chats.get(id) ?? {
+      tell(message) {
+        if (!isClosed(id)) {
+          manager.appendEvent(id, "error", { message, notice: true } satisfies ErrorPayload);
+        }
+      },
+    };
+    chats.set(id, chat);
+    return chat;
+  };
+}
+
 /** Returns true when the request was one for a session's door and has been handled, or refused. */
 export function createClaudeDoorRoute({ daemonToken, chatOf, answer }: ClaudeDoorRouteDeps) {
   const handle = async (req: IncomingMessage, res: ServerResponse, sessionId: string, path: string): Promise<void> => {
@@ -93,7 +117,7 @@ export function createClaudeDoorRoute({ daemonToken, chatOf, answer }: ClaudeDoo
     const leave = () => gone.abort();
     req.once("close", leave);
     try {
-      const { status, headers, body: events } = answer(chat.backend, body, gone.signal);
+      const { status, headers, body: events } = answer(chat.backend, body, gone.signal, sessionId);
       res.writeHead(status, Object.fromEntries(headers));
       for await (const piece of events ?? []) {
         if (gone.signal.aborted) {
