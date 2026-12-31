@@ -891,7 +891,7 @@ import Testing
         patience.end()
         await sending.value
         #expect(stage.states == [Self.notAsked] && stage.asked.reasons.isEmpty && stage.app.notice == nil)
-        #expect(stage.talk.problem == "A message with photos was not sent yet, because it needs your fingerprint. Go to the end and tap Again.")
+        #expect(stage.talk.problem == "A message with photos was not sent yet, because it needs your fingerprint. Tap Again while its photos are on screen.")
         stage.talk.sees(id, true, on: PhotoStage.here)
         await stage.talk.sendAgain(id)
         try await stage.got("look 1")

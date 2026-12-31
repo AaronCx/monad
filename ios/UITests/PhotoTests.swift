@@ -206,6 +206,19 @@ final class PhotoTests: XCTestCase {
         XCTAssert(isAnswered && !app.buttons["Again"].exists, "it did not go out")
     }
 
+    /// The photo is above its words, and long ones would push it off the screen. Then nothing would ever send them.
+    func testLongWordsLeaveThePhotoInSightWhereItIsSigned() {
+        openTheChat(["-signs", "YES", "-handsIn", "1"])
+        app.write(Array(repeating: "The board is what we agreed on.", count: 14).joined(separator: " "), in: composer)
+        add.tap()
+        XCTAssert(tile(1, of: 1).waitForExistence(timeout: 15) && send.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        send.tap()
+        XCTAssert(mine(1, of: 1).waitForExistence(timeout: 30), "the message is not in the conversation")
+        let isAnswered = answer.waitForExistence(timeout: 30)
+        picture("after the tap")
+        XCTAssert(isAnswered && !app.buttons["Again"].exists, "it did not go out")
+    }
+
     // MARK: At a new session
 
     /// The sheet of the demo, and the field in it.
