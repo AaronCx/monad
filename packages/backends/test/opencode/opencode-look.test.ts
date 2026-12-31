@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type OpencodeLookOptions, opencodeLooks, opencodeModels } from "../../src/index.ts";
+import { AcpClientBackend, type OpencodeLookOptions, opencodeLooks, opencodeModels } from "../../src/index.ts";
 import { askOpencode } from "../../src/opencode/ask.ts";
 import { forgetSignIn, noteSignIn } from "../../src/opencode/sign-in.ts";
 import { THIS_KIND } from "../fixtures/codex.ts";
@@ -217,19 +217,33 @@ describe.skipIf(NOT_HERE)("not ready", () => {
       expect([limitMs, look]).toEqual([limitMs, look.state === "ready" ? look : { state: "unreachable", hint: NO_START, version: VERSION, detail: `it did not answer within ${limitMs / 1000} seconds.` }]);
       expect(left()).toEqual([]);
     }
+    const closing = spyOn(AcpClientBackend.prototype, "close");
+    closers.push(() => closing.mockRestore());
     for (const ms of [150, 500, 1100]) {
+      closing.mockClear();
       const stop = new AbortController();
-      let isThrough = false;
-      const looking = opencodeLooks(options)(stop.signal).finally(() => {
-        isThrough = true;
-      });
+      const looking = opencodeLooks(options)(stop.signal);
       await Bun.sleep(ms);
-      // On a computer that stood still for a moment the look can be over before the pause is, and then its word holds.
-      const state = isThrough ? "ready" : "unknown";
+      // On a computer that stood still for a moment it can have all that there is to know by now, and only close what it started.
+      const state = closing.mock.calls.length > 0 ? "ready" : "unknown";
       stop.abort();
       expect((await looking).state).toBe(state);
       expect(left()).toEqual([]);
     }
+  }, LIMIT);
+
+  test("but one that monadd stops while it closes what it started has all that there is to know, and keeps its word", async () => {
+    const { bench, options, left } = setUp();
+    await signedIn(bench, "anthropic");
+    const stop = new AbortController();
+    const { close } = AcpClientBackend.prototype;
+    const closing = spyOn(AcpClientBackend.prototype, "close").mockImplementation(async function (this: AcpClientBackend) {
+      stop.abort();
+      await close.call(this);
+    });
+    closers.push(() => closing.mockRestore());
+    const { state, models = [] } = await opencodeLooks(options)(stop.signal);
+    expect([state, models.length > 0, closing.mock.calls.length, left()]).toEqual(["ready", true, 1, []]);
   }, LIMIT);
 });
 

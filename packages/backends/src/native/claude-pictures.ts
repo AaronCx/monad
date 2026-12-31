@@ -112,6 +112,7 @@ export class ShownPictures {
    */
   answered(): "its" | "the earlier" | undefined {
     const { shown, learned, left } = this;
+    this.left = undefined; // An answer that breaks off can be asked for once more.
     if (shown.length > 0) {
       learned.taken = new Set(shown.map(([, name]) => name));
       learned.taken.forEach((name) => learned.doubted.delete(name));

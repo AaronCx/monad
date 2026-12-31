@@ -120,6 +120,8 @@ export class Renderer {
   private replaySilence?: ReturnType<typeof setTimeout>;
   /** Which chunk stream currently has an unterminated stdout line. */
   private openStream: "agent" | "thought" | null = null;
+  /** Of the open stream. */
+  private messageId: string | null | undefined;
 
   constructor(options: RendererOptions = {}) {
     this.thoughts = options.thoughts ?? false;
@@ -224,6 +226,14 @@ export class Renderer {
     }
   }
 
+  /** Another message begins a line of its own. Behind an answer that broke off and was asked for again nothing else comes between. */
+  private partMessages(messageId: string | null | undefined): void {
+    if (messageId !== this.messageId) {
+      this.ensureLine();
+    }
+    this.messageId = messageId;
+  }
+
   turnEnded(stopReason: string): void {
     this.ensureLine();
     if (stopReason !== "end_turn") {
@@ -273,6 +283,7 @@ export class Renderer {
     switch (update.sessionUpdate) {
       case "agent_message_chunk": {
         const text = contentText(update.content);
+        this.partMessages(update.messageId);
         if (replay) {
           if (this.openStream !== "agent") {
             this.ensureLine();
@@ -294,6 +305,7 @@ export class Renderer {
           return;
         }
         const text = contentText(update.content);
+        this.partMessages(update.messageId);
         if (this.openStream !== "thought") {
           this.ensureLine();
           print(this.dim(`${replay ? "[replay] " : ""}[thought] `));

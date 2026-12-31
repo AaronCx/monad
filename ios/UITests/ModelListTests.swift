@@ -102,6 +102,29 @@ final class ModelListTests: XCTestCase {
         XCTAssert(app.buttons["Close"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10), "the sheet cannot be closed")
     }
 
+    /// In the sheet of a chat: the last model of each of two computers, and the first of the one above. What belongs to the title below takes no tap from them.
+    func testTheModelsRightAboveATitleCanBeTapped() {
+        _ = open()
+        let page = app.buttons["Not now"].firstMatch
+        for (name, way) in [("devstral-2-24b", 60), ("gpt-oss-20b", -60), ("qwen3.8-27b", -60)] as [(String, CGFloat)] {
+            let wanted = row(name), top = row("qwen3.8-27b"), title = app.staticTexts["On Studio"].firstMatch
+            for _ in 0..<12 {
+                if wanted.isHittable && (way > 0 ? wanted.frame.maxY <= app.frame.maxY - 40 : top.isHittable && top.frame.minY >= title.frame.maxY) { break }
+                scroll(by: way)
+            }
+            // The next computer has to be asked for first, and its page is an answer to the tap too, which a slow Mac shows after some seconds. For half
+            // a second after something moved no tap counts.
+            var counts: Bool { (0..<5).contains { _ in page.waitForExistence(timeout: 1) || wanted.wait(for: \.isSelected, toEqual: true, timeout: 1) } }
+            for _ in 0..<3 {
+                wanted.tap()
+                if counts { break }
+            }
+            XCTAssert(counts, "the tap on \(name) did not count")
+            if page.exists { page.tap() }
+            XCTAssert(page.waitForNonExistence(timeout: 10))
+        }
+    }
+
     func testARowIsNeverSeenWithoutItsProvider() {
         let marked = open(), title = app.staticTexts["pc, on another computer"].firstMatch
         XCTAssertEqual(marked.label, "qwen3.8-coder-30b, pc, on another computer")
@@ -112,6 +135,11 @@ final class ModelListTests: XCTestCase {
         // While one scrolls, iOS can fold the name in the bar away, and the title stands in its place. The empty bar still counts as lying over it.
         let bar = app.navigationBars.firstMatch, name = bar.staticTexts["monad"].firstMatch
         XCTAssert(title.isHittable || bar.frame.contains(title.frame) && !name.isHittable, "the title went with its rows: \(title.frame), \(bar.frame)")
+
+        // The row under it is not to be seen, so nobody has tapped that. The frame has the piece above the title in it, and ends with its line. Above
+        // the sheet a tap closes it.
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 1)).withOffset(CGVector(dx: 0, dy: -12)).tap()
+        XCTAssertFalse(marked.wait(for: \.isSelected, toEqual: false, timeout: 2), "a tap on the title chose what is under it, or closed the sheet")
 
         let off = row("llama-5-70b")
         for _ in 0..<6 where !(off.exists && off.isHittable) { scroll(by: 100) }
