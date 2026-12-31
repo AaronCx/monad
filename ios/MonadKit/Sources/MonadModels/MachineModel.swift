@@ -496,12 +496,15 @@ public final class MachineModel: Identifiable {
     /// Whether all of it came.
     private func readAll() async -> Bool {
         let isRead = await readOnce()
-        if !isRead { readAgain() } else if isOn, !isStreamOpen { await tryNow() }
+        if !isRead { readAgain() } else { await isThere() }
         guard isStreamOpen else { return isRead }
         // A conversation can have been refused for good as well. The news of the computer do not wait for it.
         for conversation in conversations.values { Task { await conversation.model?.renewFeed() } }
         return isRead
     }
+
+    /// It has answered in another way than by its own stream, whose next try has no reason to wait then.
+    func isThere() async { if isOn, !isStreamOpen { await tryNow() } }
 
     /// An answer that has not come by now can be one that never comes. Whoever waits for it goes on, and it is asked for again.
     private func giveUpReading() { if isStreamOpen { refreshing?.cancel() } }
