@@ -430,8 +430,8 @@ public final class MachineModel: Identifiable {
         askingForQueues = Task { [asked = unnamed] in
             for session in asked {
                 let queue = try? await client.queue(in: session, signatures: false)
-                // News of it are newer than this.
-                guard !Task.isCancelled, unnamed.remove(session) != nil else { continue }
+                // News of it are newer than this. Until there are some it stays unnamed: the stream can still name it as it is here.
+                guard !Task.isCancelled, unnamed.contains(session) else { continue }
                 let before = queues[session]
                 if let queue { heard(queue, of: session) } else { queues[session] = nil }
                 if queues[session] != before { conversations[session]?.model?.queueChanged() }
