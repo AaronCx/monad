@@ -238,7 +238,7 @@ enum Gallery {
             await demo.start()
             let isSaid = await Demo.comes {
                 guard let studio = demo.app.machines.first, let attic = demo.app.machines.last else { return false }
-                return studio.reach == .online && (isAllowed ? studio.way.isHome : studio.way.isRefused) && attic.trouble != nil
+                return studio.reach == .online && studio.canAllowWay != isAllowed && studio.wayLine?.hasPrefix("In the same network") == isAllowed && attic.trouble != nil
             }
             guard isSaid else { throw NotReached(name: name) }
             return Stage(view: AnyView(NavigationStack { SettingsScreen(app: demo.app) {} }))
