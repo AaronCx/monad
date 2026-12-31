@@ -2917,13 +2917,13 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         let said = answer.backend ?? backend
         if answer.backend == nil || isAgainst(said, since: seq) {
             if let holds = await askSession() {
-                options?.backend = holds
+                isOn(holds)
             } else if isAgainst(said, since: seq) {
-                options?.backend = otherThan(backend, said, since: seq)
+                isOn(otherThan(backend, said, since: seq))
                 outcome = .unsureMove(backend, before: before)
                 return false
             } else {
-                options?.backend = said
+                isOn(said)
             }
         }
         if backend.isSameId(present) { return true }
@@ -2973,8 +2973,16 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         if let said, !isAgainst(said, since: seq) { return said }
         var now = isRead ? await askSession() : nil
         now = now ?? otherThan(asked, said, since: seq)
-        if let now { options?.backend = now }
+        isOn(now)
         return now
+    }
+
+    /// The options have to go by what the session or the log says. What else they say of the model is of another one then: the id names the model, and the
+    /// list of the computer says whether that sees photos.
+    private func isOn(_ backend: String?) {
+        guard let backend, var now = options, !backend.isSameId(now.backend) else { return }
+        (now.backend, now.model, now.seesPictures) = (backend, LoopModel(backend)?.model ?? now.model, nil)
+        options = now
     }
 
     /// Opens the page for this model, with who gets the chat and what stands for that as one entry has them now. Nothing was changed yet, so without
