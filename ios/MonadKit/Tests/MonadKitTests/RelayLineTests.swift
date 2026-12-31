@@ -195,6 +195,19 @@ private final class Relay: Sendable {
         line.close()
     }
 
+    /// Somebody closes a page while nobody answers behind the relay. That says nothing of the relay, and is no reason to look for another way.
+    @Test func whoeverLeavesASilentRelayTellsNoBreak() async throws {
+        let stage = try await stage(.joinsAndIsSilent)
+        defer { stage.stop() }
+        let (line, told) = line(stage), asking = request("/x", "POST", "a word")
+        let message = Task { _ = try await line.send(asking) }
+        try await eventually("a greeting") { !stage.relay.heard.isEmpty }
+        message.cancel()
+        #expect((await error { try await message.value } as? URLError)?.code == .cancelled)
+        #expect(told.breaks == [] && stage.server.requests == [])
+        line.close()
+    }
+
     /// The computer can have done what stood in it. Nobody may send that once more by himself.
     @Test func aRequestThatArrivedAndGotNoAnswerIsALineThatBroke() async throws {
         let stage = try await stage()
