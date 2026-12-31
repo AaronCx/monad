@@ -8,15 +8,18 @@ import Testing
 /// A small HTTP server on this machine: it answers each path as the test says, and keeps what it was sent.
 private final class Server: @unchecked Sendable {
     private let listener: NWListener
+    /// Its own: the queue that all share gets no thread while Swift's threads keep every core busy, and those do when all tests run at once on a
+    /// small Mac. Then nothing answered for longer than a request waits.
+    private let queue = DispatchQueue(label: "server")
     private let lock = NSLock()
     private var heads: [String] = []
     private var connections: [NWConnection] = []
     private var lines: [Int] = []
     /// The connection that each request came on, by the order in which they were opened.
     var cameOn: [Int] { lock.withLock { lines } }
-    /// One for each connection that the other side closed.
-    let closings: AsyncStream<Void>
-    private let closed: AsyncStream<Void>.Continuation
+    /// When the other side closed a connection, for each of them.
+    let closings: AsyncStream<ContinuousClock.Instant>
+    private let closed: AsyncStream<ContinuousClock.Instant>.Continuation
     private let answer: @Sendable (_ path: String, NWConnection) -> Void
     /// So much of a body it takes before it answers, and then nothing more, so a large one never gets out whole. Nil: it takes all.
     private let bodyTaken: Int?
@@ -35,10 +38,10 @@ private final class Server: @unchecked Sendable {
     func start() async throws -> URL {
         listener.newConnectionHandler = { [self] connection in
             lock.withLock { connections.append(connection) }
-            connection.start(queue: .global())
+            connection.start(queue: queue)
             next(on: connection)
         }
-        listener.start(queue: .global())
+        listener.start(queue: queue)
         for _ in 0..<500 {
             if let port = listener.port, port != .any { return URL(string: "http://127.0.0.1:\(port)")! }
             try await Task.sleep(for: .milliseconds(5))
@@ -52,7 +55,7 @@ private final class Server: @unchecked Sendable {
             guard let data, !data.isEmpty else {
                 if isOver || error != nil {
                     connection.cancel()
-                    closed.yield()
+                    closed.yield(.now)
                 }
                 return
             }
@@ -113,7 +116,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
     @Test(.timeLimit(.minutes(1))) func aStreamArrivesAsItIsWrittenAndEndsWithItsReader() async throws {
         let server = try Server { _, connection in
             send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: one\n\n", connection)
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { send("data: two\n\n", connection) }
+            connection.queue?.asyncAfter(deadline: .now() + 0.1) { send("data: two\n\n", connection) }
         }
         defer { server.stop() }
         let transport = NetworkTransport()
@@ -649,7 +652,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         let server = try Server { _, connection in
             // Without a type its head would come only with its end.
             send("HTTP/1.1 401 No\r\n\(signed)Content-Type: application/octet-stream\r\nConnection: close\r\n\r\nhalf", connection)
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.002) {
+            connection.queue?.asyncAfter(deadline: .now() + 0.002) {
                 connection.send(content: Data("half".utf8), contentContext: .finalMessage, isComplete: true, completion: .idempotent)
             }
         }
@@ -750,9 +753,11 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         _ = await leaving.result
         #expect(transport.session === first)
 
-        async let one: Void = ask("pair")
-        async let other: Void = ask("pair")
-        _ = try await (one, other)
+        // Both go out in one step. With `ask` the other one goes out when one of Swift's threads is free, and until then the first one is given up.
+        let (came, comes) = AsyncStream<Data?>.makeStream()
+        for _ in 0..<2 { first.dataTask(with: base.appending(path: "pair")) { data, _, _ in comes.yield(data) }.resume() }
+        var pair = came.makeAsyncIterator()
+        for _ in 0..<2 { #expect(await pair.next() == Data("hi".utf8)) }
         let before = Set(server.cameOn)
         // This takes one of the two, and the other one is free.
         let error = await #expect(throws: URLError.self) { try await ask("silent") }
@@ -764,9 +769,11 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         // Nothing is kept: the one that was left, the one that was silent, and the free one, which goes with its session.
         var closings = server.closings.makeAsyncIterator()
         let start = ContinuousClock.now
-        for _ in 0..<3 { _ = await closings.next() }
-        // By itself URLSession closes a free one too, after 25 seconds. The session around it would stay for good.
-        #expect(start.duration(to: .now) < .seconds(15))
+        for _ in 0..<3 {
+            let end = try #require(await closings.next())
+            // By itself URLSession closes a free one too, after 25 seconds. The session around it would stay for good.
+            #expect(start.duration(to: end) < .seconds(15))
+        }
         transport.close()
     }
 
@@ -908,7 +915,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
     @Test(.timeLimit(.minutes(1))) func itIsNotKeptForEver() async throws {
         let server = try Server { _, connection in
             send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nfirst", connection)
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { send("second", connection) }
+            connection.queue?.asyncAfter(deadline: .now() + 0.1) { send("second", connection) }
         }
         defer { server.stop() }
         let url = try await server.start()
