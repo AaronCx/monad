@@ -121,6 +121,8 @@ export interface FakeModelApi {
    * beside a turn, and that request ends in this turn or in the next.
    */
   used: Record<string, number>;
+  /** Holds a request of the main loop back before it is answered. `first` is the first message of its conversation, `at` its place in `asked`. */
+  hold?: (first: string, at: number) => Promise<unknown> | undefined;
   stop(): void;
 }
 
@@ -142,7 +144,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
   const answered = new Set<string>();
   /** The places in `calls` of those that were made. */
   const made = new Set<number>();
-  const judged = { judge: "agrees" as Judge, used: { input_tokens: 1, output_tokens: 1 } as Record<string, number> };
+  const judged: Pick<FakeModelApi, "judge" | "used" | "hold"> = { judge: "agrees", used: { input_tokens: 1, output_tokens: 1 } };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -191,7 +193,8 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
       }
       const usage = { output_tokens: message.usage.output_tokens };
       if (mainLoop) {
-        asked.push({ model: body.model, effort: body.output_config?.effort });
+        const at = asked.push({ model: body.model, effort: body.output_config?.effort }) - 1;
+        await judged.hold?.(JSON.stringify(body.messages?.[0] ?? ""), at);
       }
       const next = calls.findIndex((_, place) => !made.has(place));
       const words = JSON.stringify(body.messages?.[0] ?? "");
