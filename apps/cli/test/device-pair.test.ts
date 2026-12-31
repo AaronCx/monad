@@ -385,6 +385,8 @@ describe("monad device list and revoke against monadd", () => {
     expect(left.map((d) => d.id)).not.toContain((twins[1] as DeviceSummary).id);
     expect(left.map((d) => d.id)).toContain((twins[0] as DeviceSummary).id);
     expect(asked.output).toContain("its key no longer works");
+    expect(asked.output).toContain("If the phone is lost, revoke it on each of your computers, and remove it from your Tailscale network");
+    expect(asked.output).toContain("but for those with a door for the home network (monad device expose --home).\n");
   });
 
   test("by id, by the start of an id, and an unknown one", async () => {
@@ -485,6 +487,8 @@ function scripted(
     },
     devices: async () => [],
     revoke: async () => ({ ok: false, status: 404, code: "unknown_device", error: "no" }),
+    ways: async () => ({ ok: true, ways: { home: false, ways: [] } }),
+    setHome: async () => ({ ok: false, status: 409, code: "no_address", error: "no" }),
   };
 }
 

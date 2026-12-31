@@ -8,6 +8,8 @@ import {
   type PairingStatus,
   PairingStatusSchema,
   RevokeDeviceResponseSchema,
+  type WaysResponse,
+  WaysResponseSchema,
 } from "@aaroncx/protocol";
 import { authHeaders, type DaemonHandle } from "./daemon.ts";
 
@@ -30,7 +32,7 @@ export interface Refusal {
 
 export type Answer<T> = ({ ok: true } & T) | Refusal;
 
-/** What `monad device pair`, `list` and `revoke` need of monadd; tests can stand in for it. */
+/** What `monad device` needs of monadd; tests can stand in for it. */
 export interface PairingControl {
   openPairing(): Promise<Answer<{ pairing: OpenPairingResponse }>>;
   pairing(id: string): Promise<Answer<{ status: PairingStatus }>>;
@@ -39,6 +41,9 @@ export interface PairingControl {
   cancel(id: string): Promise<Answer<{ status: PairingStatus }>>;
   devices(): Promise<DeviceSummary[]>;
   revoke(id: string): Promise<Answer<{ device: DeviceSummary }>>;
+  /** Whether the door for the home network may be open, and how it stands (decision record 0023). */
+  ways(): Promise<Answer<{ ways: WaysResponse }>>;
+  setHome(home: boolean): Promise<Answer<{ ways: WaysResponse }>>;
 }
 
 /** One request to the control API: its status, and its answer when that is JSON. */
@@ -82,6 +87,11 @@ export function daemonPairingControl(handle: DaemonHandle): PairingControl {
     const { status: code, json } = await call(handle, method, path);
     return code === 200 ? { ok: true, status: parsed(PairingStatusSchema, json, path) } : refusal(code, json, path);
   };
+  const ways = async (method: string, body?: unknown): Promise<Answer<{ ways: WaysResponse }>> => {
+    const path = "/v1/app/ways";
+    const { status: code, json } = await call(handle, method, path, body);
+    return code === 200 ? { ok: true, ways: parsed(WaysResponseSchema, json, path) } : refusal(code, json, path);
+  };
   return {
     async openPairing() {
       const path = "/v1/app/pairing";
@@ -120,5 +130,7 @@ export function daemonPairingControl(handle: DaemonHandle): PairingControl {
       }
       return { ok: true, device: parsed(RevokeDeviceResponseSchema, json, path).device };
     },
+    ways: () => ways("GET"),
+    setHome: (home) => ways("PUT", { home }),
   };
 }

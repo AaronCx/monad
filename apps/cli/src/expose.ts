@@ -1,5 +1,5 @@
 import { appConfigPath, readAppConfig, saveAppAddress, writeAppConfig } from "@aaroncx/engine";
-import { APP_DEFAULT_PORT, TailnetAddressSchema } from "@aaroncx/protocol";
+import { APP_DEFAULT_PORT, type AppConfig, TailnetAddressSchema } from "@aaroncx/protocol";
 import { pidAlive, readDaemonInfo } from "./daemon.ts";
 import {
   ADMIN_DNS_PAGE,
@@ -35,6 +35,8 @@ export interface DoorDeps {
 
 export interface ExposeFlags {
   yes: boolean;
+  /** The door for the home network and not Tailscale's (home-door.ts). */
+  home?: boolean;
   appPort?: number;
 }
 
@@ -46,6 +48,8 @@ export function parseExposeFlags(argv: string[]): ExposeFlags {
     const arg = argv[i];
     if (arg === "--yes" || arg === "-y") {
       flags.yes = true;
+    } else if (arg === "--home") {
+      flags.home = true;
     } else if (arg === "--app-port") {
       const value = argv[++i] ?? "";
       const port = Number(value);
@@ -56,6 +60,9 @@ export function parseExposeFlags(argv: string[]): ExposeFlags {
     } else {
       throw new Error(`unknown flag ${arg} for monad device expose`);
     }
+  }
+  if (flags.home && flags.appPort !== undefined) {
+    throw new Error("--app-port is for tailscale serve, and says nothing about --home");
   }
   return flags;
 }
@@ -161,9 +168,10 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
     return 1;
   }
   if (use.kind === "monad" && use.target !== target) {
+    const saved = readAppConfig(deps.configPath);
     say(
-      readAppConfig(deps.configPath)?.address === undefined
-        ? perhapsAnothers(tailscale, SERVE_PORT, use.target)
+      !published(saved)
+        ? perhapsAnothers(saved, tailscale, SERVE_PORT, use.target)
         : `tailscale serve forwards port ${SERVE_PORT} to ${use.target}, not to ${target} where monad's door is. Run monad device unexpose first, or pass --app-port.`,
     );
     return 1;
@@ -215,9 +223,12 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
 
 const ending = (port: number): string[] => ["serve", `--https=${port}`, "off"];
 
-/** Of a forward to this machine while no address is saved: nothing here says that monad set it up. */
-const perhapsAnothers = (tailscale: string[], port: number, target: string): string =>
-  `No address for phones is saved here, and tailscale serve forwards port ${port} to ${target}. monad leaves it alone, because it may be another program's. If it is monad's, this ends it: ${shown(tailscale, ending(port))}`;
+/** Whether app.json says that monad's door is published. The address alone may stay for the home network. */
+const published = (config: AppConfig | undefined): boolean => config?.address !== undefined && !config.withdrawn;
+
+/** Of a forward to this machine while the door is not published: nothing here says that monad set it up. */
+const perhapsAnothers = (config: AppConfig | undefined, tailscale: string[], port: number, target: string): string =>
+  `${config?.withdrawn ? "monad no longer publishes its door through Tailscale" : "No address for phones is saved here"}, and tailscale serve forwards port ${port} to ${target}. monad leaves it alone, because it may be another program's. If it is monad's, this ends it: ${shown(tailscale, ending(port))}`;
 
 export async function unexposeDoor(deps: DoorDeps): Promise<number> {
   const { terminal } = deps;
@@ -235,8 +246,8 @@ export async function unexposeDoor(deps: DoorDeps): Promise<number> {
     }
     const use = portUse(config, port);
     const args = ending(port);
-    if (use.kind === "monad" && saved?.address === undefined) {
-      say(perhapsAnothers(deps.tailscale, port, use.target));
+    if (use.kind === "monad" && !published(saved)) {
+      say(perhapsAnothers(saved, deps.tailscale, port, use.target));
       return 1;
     }
     if (use.kind === "monad") {
@@ -253,8 +264,13 @@ export async function unexposeDoor(deps: DoorDeps): Promise<number> {
       say(`tailscale serve does not publish port ${port}.`);
     }
   }
-  if (saved?.address !== undefined) {
-    const { address: _, ...rest } = saved;
+  if (saved?.address !== undefined && saved.home) {
+    // Every request names the address, whichever way it takes, and monadd checks it against this one.
+    writeAppConfig({ ...saved, withdrawn: true }, deps.configPath);
+    say("The address stays saved: paired phones name it over the home network too, and that door is still open. monad device unexpose --home closes it.");
+    say("To pair another phone, run monad device expose first.");
+  } else if (saved?.address !== undefined) {
+    const { address: _, withdrawn: __, ...rest } = saved;
     writeAppConfig(rest, deps.configPath);
     say("Removed the address: phones cannot reach monad here until monad device expose runs again.");
     say("Paired phones stay paired; monad device list shows them, and monad device revoke removes one.");

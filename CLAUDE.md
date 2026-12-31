@@ -13,11 +13,13 @@ Rules:
   API next to it (the phone's app API is one, decision record 0014). Wrap the SDK's experimental
   transport exports behind packages/engine/src/transport.
 - Local-first: SQLite under ~/.monad, both listeners on loopback only, no telemetry, no cloud
-  dependency. A phone reaches monadd only through the app listener, published in the person's own
-  tailnet by `tailscale serve` when they run `monad device expose` (decision record 0014). Never
-  publish the master listener, and never run `tailscale serve`, `cert` or `funnel` yourself: tests use
-  a fake `tailscale` through `MONAD_TAILSCALE_BIN`, and `MONAD_APP_TEST=1` with a `MONAD_HOME` of
-  their own.
+  dependency. A phone reaches monadd only through the app listener, and that in two ways: published in
+  the person's own tailnet by `tailscale serve` when they run `monad device expose` (decision record
+  0014), and from the home network through monadd's own TLS door on port 7333, which is off until they
+  run `monad device expose --home` (decision record 0023). Never publish the master listener, and never
+  run `tailscale serve`, `cert` or `funnel` yourself: tests use a fake `tailscale` through
+  `MONAD_TAILSCALE_BIN`, and `MONAD_APP_TEST=1` with a `MONAD_HOME` of their own. No test listens on
+  7333 or on an address of a network.
 - Only the person who sees the six digits on the phone confirms a pairing on a real monadd, never an
   agent: the digits are the lock against a phone that took the code first.
 - Never store or log vendor auth tokens. Vendor agents authenticate inside their own binaries.

@@ -3,13 +3,14 @@ import { type DeviceSummary, MachineNameSchema } from "@aaroncx/protocol";
 import { daemonPairingControl, type PairingControl } from "./app-control.ts";
 import { ensureDaemon } from "./daemon.ts";
 import { exposeDoor, parseExposeFlags, tailscaleForExpose, unexposeDoor } from "./expose.ts";
+import { exposeHome, homeLine, unexposeHome } from "./home-door.ts";
 import { pairDevice } from "./pair.ts";
 import { displayText, localTime, nameKey } from "./render.ts";
 import { processTerminal, type Terminal } from "./terminal.ts";
 
 /**
  * `monad device`: pair a phone, list and revoke paired ones, and publish monad's door for phones in the
- * Tailscale network (decision record 0014).
+ * Tailscale network (decision record 0014) or open it in the home network (0023).
  */
 
 export function deviceUsage(): string {
@@ -25,7 +26,9 @@ export function deviceUsage(): string {
     "  expose [--yes] [--app-port N]",
     "                              publish monad's door for phones in your Tailscale network,",
     "                              with tailscale serve on port 7443 (asks first)",
-    "  unexpose                    undo expose",
+    "  expose --home [--yes]       open monad's own door for paired phones in the home network,",
+    "                              port 7333, without Tailscale (asks first)",
+    "  unexpose [--home]           undo the one or the other",
   ].join("\n");
 }
 
@@ -49,11 +52,11 @@ export function aligned(rows: string[][]): string[] {
 
 export async function listDevices(control: PairingControl, terminal: Terminal): Promise<number> {
   const devices = await control.devices();
-  if (devices.length === 0) {
-    terminal.write("No phone is paired. monad device pair pairs one.\n");
-    return 0;
+  terminal.write(devices.length === 0 ? "No phone is paired. monad device pair pairs one.\n" : `${deviceTable(devices).join("\n")}\n`);
+  const home = await homeLine(control);
+  if (home !== undefined) {
+    terminal.write(`${home}\n`);
   }
-  terminal.write(`${deviceTable(devices).join("\n")}\n`);
   return 0;
 }
 
@@ -113,7 +116,9 @@ export async function revokeDevice(control: PairingControl, terminal: Terminal, 
   terminal.write(
     `Revoked ${displayText(revoked.device.name)} (${revoked.device.id}): its key no longer works, and its connections end within seconds.\n`,
   );
-  terminal.write("If the phone is lost, remove it from your Tailscale network too: that shuts it out of every machine at once.\n");
+  terminal.write(
+    "If the phone is lost, revoke it on each of your computers, and remove it from your Tailscale network: that shuts it out of all of them at once, but for those with a door for the home network (monad device expose --home).\n",
+  );
   return 0;
 }
 
@@ -174,11 +179,19 @@ export async function cmdDevice(argv: string[]): Promise<number> {
       }
       return await revokeDevice(daemonPairingControl(await ensureDaemon()), terminal, target);
     }
-    case "expose":
-      return await exposeDoor({ ...tailscaleForExpose(), terminal, ...parseExposeFlags(rest) });
+    case "expose": {
+      const { home, ...flags } = parseExposeFlags(rest);
+      if (home) {
+        return await exposeHome({ control: daemonPairingControl(await ensureDaemon()), terminal, yes: flags.yes });
+      }
+      return await exposeDoor({ ...tailscaleForExpose(), terminal, ...flags });
+    }
     case "unexpose":
+      if (rest.length === 1 && rest[0] === "--home") {
+        return await unexposeHome({ control: daemonPairingControl(await ensureDaemon()), terminal });
+      }
       if (rest.length > 0) {
-        throw new Error("monad device unexpose takes no arguments");
+        throw new Error("monad device unexpose takes no arguments but --home");
       }
       return await unexposeDoor({ ...tailscaleForExpose(), terminal });
     case undefined:

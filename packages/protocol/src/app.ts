@@ -19,6 +19,8 @@ export const SIGNATURE_HEADER = "monad-signature";
 export const TAILSCALE_LOGIN_HEADER = "tailscale-user-login";
 export const TAILSCALE_FUNNEL_HEADER = "tailscale-funnel-request";
 export const APP_DEFAULT_PORT = 7332;
+/** Where the door for the home network listens (decision record 0023). */
+export const HOME_DOOR_PORT = 7333;
 /** The ports Tailscale Funnel can publish. The public address never uses one, so Funnel cannot carry it. */
 export const FUNNEL_PORTS = [443, 8443, 10000] as const;
 /** Phone-facing routes of this version: what GET /app/v1/machine says it can do. */
@@ -63,6 +65,8 @@ export const APP_CAPABILITIES = [
   "auto-v1",
   // Milestone 5: what the sessions used by day, model, folder and session, and in the event that ends a turn what that one used (`turn`).
   "usage-v1",
+  // In the machine's answer: the ways to this computer besides the address of the pairing (`ways`, decision record 0023).
+  "ways-v1",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */
@@ -374,12 +378,16 @@ export const AppAddressSchema = z.string().refine(
   { error: "expected https://<host>:<port>, with a port other than 443, 8443 and 10000" },
 );
 
-/** $MONAD_HOME/app.json: written by monadd (machine id) and `monad device expose` (address), 0600. */
+/** $MONAD_HOME/app.json: written by monadd (machine id, home) and `monad device expose` (address), 0600. */
 export const AppConfigSchema = z.strictObject({
   machineId: MachineIdSchema,
   address: AppAddressSchema.optional(),
   /** Shown to the phone in place of the host name. */
   name: MachineNameSchema.optional(),
+  /** The door for the home network may open (decision record 0023). Absent is no, and is what an older monadd can read. */
+  home: z.boolean().optional(),
+  /** `address` is not published any more, and stays for as long as `home` does: phones sign it on every way. */
+  withdrawn: z.boolean().optional(),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;
 
@@ -388,6 +396,14 @@ export type AppConfig = z.infer<typeof AppConfigSchema>;
 /** Answer of POST /app/v1/challenge. */
 export const ChallengeResponseSchema = z.object({ nonce: NonceSchema, expiresInMs: z.int().positive() });
 export type ChallengeResponse = z.infer<typeof ChallengeResponseSchema>;
+
+/**
+ * A way to this computer besides the address that every request is signed with (decision record 0023). `home`: its door for the
+ * network that both are in, TLS 1.3 on `port` at each of `hosts`, which are IPv4 addresses, and a name in ".local" as the last.
+ * The certificate there has the sign key of the pairing's code, and a phone compares that and nothing else.
+ */
+export const WaySchema = z.object({ kind: z.literal("home"), hosts: z.array(z.string()).min(1), port: z.int().positive() });
+export type Way = z.infer<typeof WaySchema>;
 
 /** Answer of GET /app/v1/machine. Nothing about accounts, paths or sessions. */
 export const MachineResponseSchema = z.object({
@@ -399,6 +415,8 @@ export const MachineResponseSchema = z.object({
   capabilities: z.array(z.string()),
   /** What this monadd can start a session with (milestone 3b). */
   backends: z.array(MachineBackendSchema).optional(),
+  /** What is open now (`ways-v1`), so a phone forgets what is not in it any more. A kind that it does not know it leaves out. */
+  ways: z.array(WaySchema).optional(),
 });
 export type MachineResponse = z.infer<typeof MachineResponseSchema>;
 
@@ -496,6 +514,20 @@ export type AppPermissions = z.infer<typeof AppPermissionsSchema>;
 /** Answer of DELETE /v1/app/permissions/skip and /auto: the phones that could choose it, and how many sessions ask again. */
 export const ForbidResponseSchema = z.object({ phones: z.array(DeviceSummarySchema), sessions: z.int().nonnegative() });
 export type ForbidResponse = z.infer<typeof ForbidResponseSchema>;
+
+/** Body of PUT /v1/app/ways: whether the door for the home network may be open (decision record 0023). */
+export const SetWaysRequestSchema = z.strictObject({ home: z.boolean() });
+
+/**
+ * Answer of GET and PUT /v1/app/ways: what the person switched on, and the ways that are open now. `closed` says why that door is not
+ * open although it may be: nobody is paired, or `cannot_open` with what is in its way, which is tried again.
+ */
+export const WaysResponseSchema = z.object({
+  home: z.boolean(),
+  ways: z.array(WaySchema),
+  closed: z.object({ code: z.enum(["nobody_paired", "cannot_open"]), error: z.string() }).optional(),
+});
+export type WaysResponse = z.infer<typeof WaysResponseSchema>;
 
 /**
  * Every refusal on the master listener's /v1/app routes. `pairing` is the pairing it is about, where there is

@@ -10,12 +10,14 @@ import {
   Projects,
   readAppConfig,
   readAppKeys,
+  saveAppHome,
   type SessionManager,
   type SessionStore,
 } from "@aaroncx/engine";
 import {
   type AppConfig,
   type AppPermissions,
+  HOME_DOOR_PORT,
   type NotAsking,
   type OpenPairingResponse,
   type PairingStatus,
@@ -25,10 +27,13 @@ import {
   type SessionId,
   TailnetAddressSchema,
   type Unasked,
+  type Way,
+  type WaysResponse,
 } from "@aaroncx/protocol";
 import { harnessList, type ListedHarness } from "../harnesses.ts";
-import { computerName } from "./computer-name.ts";
+import { computerName, localName } from "./computer-name.ts";
 import { DeviceConnections } from "./connections.ts";
+import { createDirectDoor, homeHosts } from "./direct.ts";
 import { FailureLimiter } from "./limiter.ts";
 import { openLogStream } from "./log-stream.ts";
 import { MachineFeed } from "./machine-feed.ts";
@@ -50,6 +55,10 @@ export interface AppDoorOptions {
   configPath: string;
   /** --app-port; 0 picks a free port. */
   port: number;
+  /** Where the door for the home network listens when app.json has it on: every IPv4 address of this computer by default. */
+  homeHost?: string;
+  /** Its port, HOME_DOOR_PORT by default; 0 picks a free one. */
+  homePort?: number;
   testMode: boolean;
   version: string;
   keepaliveMs?: number;
@@ -100,9 +109,19 @@ export interface ControlAnswer {
 const RETRY_MS = 30_000;
 
 /**
+ * One opening of the door: the machine's keys that it answers with, and what it remembers of every request, whichever way
+ * that took. Two books of requests would let one run twice (decision record 0023).
+ */
+interface Opening {
+  keys: AppKeys;
+  book: OpenDoor;
+}
+
+/**
  * monadd's second door (decision record 0014): the app listener, which runs only while a pairing is live, or ended a
  * moment ago, or a device is paired, and everything behind it. The master listener reaches it through the /v1/app routes
- * (apps/daemon/src/app/master.ts); the phone only through APP_ROUTES.
+ * (apps/daemon/src/app/master.ts); the phone only through APP_ROUTES. While the app listener runs, and the person switched
+ * it on, the same routes are behind the door for the home network too (decision record 0023).
  */
 export class AppDoor {
   readonly devices: DeviceStore;
@@ -122,10 +141,13 @@ export class AppDoor {
   readonly feed: MachineFeed;
   private readonly keysPath: string;
   private server: AppServer | undefined;
-  /** Of the machine's keys that the open listener answers with. */
-  private keysInUse: string | undefined;
+  /** While the app listener runs. */
+  private opening: Opening | undefined;
   private listeningPort: number | undefined;
   private listenError: string | undefined;
+  /** The door for the home network, while it is open. */
+  private home: { port: number; hosts(): string[]; close(): Promise<void> } | undefined;
+  private homeError: string | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private queue: Promise<void> = Promise.resolve();
   /** Answers to phones that are paired no longer and that are not out yet. */
@@ -185,13 +207,52 @@ export class AppDoor {
     return this.listeningPort;
   }
 
+  /** Where the door for the home network listens now, or undefined while it does not. */
+  get homePort(): number | undefined {
+    return this.home?.port;
+  }
+
+  /** The ways to this computer that are open now, besides its public address (decision record 0023). */
+  ways(): Way[] {
+    const { home } = this;
+    const hosts = home?.hosts() ?? [];
+    return home && hosts.length > 0 ? [{ kind: "home", hosts, port: home.port }] : [];
+  }
+
+  /** GET /v1/app/ways: what the person switched on, and how it stands. */
+  waysNow(): WaysResponse {
+    const ways = this.ways();
+    if (this.home || !this.config()?.home) {
+      return { home: this.home !== undefined, ways };
+    }
+    const closed = this.needed()
+      ? ({ code: "cannot_open", error: this.homeError ?? this.listenError ?? "it is not running" } as const)
+      : ({ code: "nobody_paired", error: "no phone is paired" } as const);
+    return { home: true, ways, closed };
+  }
+
+  /** PUT /v1/app/ways: opens the door for the home network, or closes it with every connection through it. */
+  async setHome(home: boolean): Promise<ControlAnswer> {
+    try {
+      // Every request names that address, also one that comes over the home network.
+      if (home && ensureAppConfig(this.options.configPath).address === undefined) {
+        return NO_ADDRESS;
+      }
+      saveAppHome(home, this.options.configPath);
+    } catch (error) {
+      return refusal(500, "app_config", error instanceof Error ? error.message : String(error));
+    }
+    await this.refresh();
+    return { status: 200, body: this.waysNow() };
+  }
+
   /** At monadd's start: listens when a device is paired already. */
   start(): Promise<void> {
     return this.refresh();
   }
 
   /**
-   * Starts the listener when a pairing or a paired device needs it, and stops it when nothing does. Runs one at a time.
+   * Starts the listeners when a pairing or a paired device needs them, and stops them when nothing does. Runs one at a time.
    * What is in its way, a port that is taken or keys that cannot be read, is logged once, and it is tried again.
    */
   refresh(): Promise<void> {
@@ -238,12 +299,8 @@ export class AppDoor {
     } catch (error) {
       return refusal(500, "app_config", error instanceof Error ? error.message : String(error));
     }
-    if (config.address === undefined) {
-      return refusal(
-        409,
-        "no_address",
-        "this computer has no address for the app yet; run `monad device expose` first",
-      );
+    if (config.address === undefined || config.withdrawn) {
+      return NO_ADDRESS;
     }
     if (!this.options.testMode && !TailnetAddressSchema.safeParse(config.address).success) {
       return refusal(
@@ -270,7 +327,7 @@ export class AppDoor {
         },
       };
     }
-    if (this.server && this.keysInUse !== keys.fingerprint) {
+    if (this.opening && this.opening.keys.fingerprint !== keys.fingerprint) {
       // The file was exchanged under an open listener, which goes on answering with the keys that it began with.
       this.queue = this.queue.then(() => this.stop());
     }
@@ -453,6 +510,7 @@ export class AppDoor {
       version: this.options.version,
       mixedEnabled: this.options.mixed !== undefined,
       machineName: () => this.machineName(),
+      ways: () => this.ways(),
       devices: this.devices,
       pairings: this.pairings,
       nonces: this.nonces,
@@ -491,6 +549,14 @@ export class AppDoor {
   }
 
   private async apply(): Promise<void> {
+    const config = this.config();
+    // A file that cannot be read now says nothing about the door for the home network: that stays as it is, and lets
+    // nobody in without the address in the file.
+    const unread = this.lastConfigError !== undefined;
+    if (!unread && !config?.home) {
+      // Before all the rest, so that nothing which goes wrong there leaves it open.
+      await this.closeHome();
+    }
     if (!this.server && this.needed()) {
       const keys = this.readKeys();
       // Without keys every phone would be refused. With others than the phones know, none of them is paired any more.
@@ -500,6 +566,55 @@ export class AppDoor {
     } else if (this.server && !this.needed() && (this.lastAnswers === 0 || this.closed)) {
       await this.stop();
       this.log("monadd: the app listener closed: no pairing is open and no device is paired");
+    }
+    if (this.opening && unread) {
+      this.tryAgainLater();
+    } else if (this.opening && config?.home && !this.home) {
+      await this.openHome(this.opening);
+    }
+  }
+
+  private async closeHome(): Promise<void> {
+    const { home } = this;
+    this.homeError = undefined;
+    if (home) {
+      this.home = undefined;
+      await home.close();
+      this.log("monadd: the door for the home network closed");
+    }
+  }
+
+  private async openHome(opening: Opening): Promise<void> {
+    const { homeHost, homePort = HOME_DOOR_PORT } = this.options;
+    const server = this.appServer(opening, true);
+    try {
+      const direct = createDirectDoor({
+        signPrivateKey: opening.keys.signPrivateKey,
+        appPort: await server.listen(0),
+        knows: (id) => this.devices.byRequestId(id) !== undefined || this.pairings.knows(id),
+      });
+      const port = await direct.listen(homePort, homeHost ?? "0.0.0.0");
+      // Asked for once: on a Mac another program says it.
+      const name = homeHost === undefined ? localName() : undefined;
+      this.home = {
+        port,
+        hosts: () => (homeHost === undefined ? homeHosts(name) : [homeHost]),
+        close: () => {
+          direct.close();
+          return server.close();
+        },
+      };
+      this.homeError = undefined;
+      this.log(`monadd: the door for the home network is open on port ${port}`);
+    } catch (error) {
+      await server.close();
+      const { code } = error as NodeJS.ErrnoException;
+      const why = code === "EADDRINUSE" ? `port ${homePort} is in use by another program` : `port ${homePort} cannot be used (${code ?? "unknown error"})`;
+      if (why !== this.homeError) {
+        this.log(`monadd: the door for the home network cannot open: ${why}; monadd goes on without it`);
+      }
+      this.homeError = why;
+      this.tryAgainLater();
     }
   }
 
@@ -524,6 +639,10 @@ export class AppDoor {
       this.log(`monadd: the app listener cannot start: ${why}; monadd goes on without it`);
     }
     this.listenError = why;
+    this.tryAgainLater();
+  }
+
+  private tryAgainLater(): void {
     if (this.retryTimer === undefined && !this.closed) {
       this.retryTimer = setTimeout(() => {
         this.retryTimer = undefined;
@@ -533,13 +652,14 @@ export class AppDoor {
     }
   }
 
-  private async listenNow(keys: AppKeys): Promise<void> {
-    const server = createAppServer({
+  private appServer({ keys, book }: Opening, direct: boolean): AppServer {
+    return createAppServer({
       routes: this.options.routes ?? [...APP_ROUTES, ...(this.options.mixed?.routes ?? [])],
       services: this.services(),
       config: () => this.config(),
       keys,
-      door: new OpenDoor(),
+      door: book,
+      direct,
       testMode: this.options.testMode,
       limiter: this.limiter,
       connections: this.connections,
@@ -548,10 +668,15 @@ export class AppDoor {
       provenTimeoutMs: this.options.provenTimeoutMs,
       log: this.log,
     });
+  }
+
+  private async listenNow(keys: AppKeys): Promise<void> {
+    const opening = { keys, book: new OpenDoor() };
+    const server = this.appServer(opening, false);
     try {
       const port = await server.listen(this.options.port);
       this.server = server;
-      this.keysInUse = keys.fingerprint;
+      this.opening = opening;
       this.listeningPort = port;
       this.listenError = undefined;
       clearTimeout(this.retryTimer);
@@ -569,16 +694,19 @@ export class AppDoor {
   }
 
   private async stop(): Promise<void> {
-    const server = this.server;
+    const { server, home } = this;
     if (!server) {
       return;
     }
     this.server = undefined;
+    this.opening = undefined;
+    this.home = undefined;
+    this.homeError = undefined;
     this.listeningPort = undefined;
     this.streams.endAll("closed");
     this.logStreams.endAll("closed");
     this.connections.endAll("closed");
-    await server.close();
+    await Promise.all([server.close(), home?.close()]);
     this.options.onListening?.(undefined);
   }
 }
@@ -586,3 +714,5 @@ export class AppDoor {
 function refusal(status: number, code: string, error: string): ControlAnswer {
   return { status, body: { error, code } };
 }
+
+const NO_ADDRESS = refusal(409, "no_address", "this computer has no address for the app yet; run `monad device expose` first");

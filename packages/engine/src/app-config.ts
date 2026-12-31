@@ -76,6 +76,16 @@ export function ensureAppConfig(path = appConfigPath()): AppConfig {
   return config;
 }
 
+/**
+ * Sets in app.json whether the door for the home network may be open. No is no field: an older monadd refuses one that it does not
+ * know. An address that stayed only for this door goes with it.
+ */
+export function saveAppHome(home: boolean, path = appConfigPath()): void {
+  const saved = ensureAppConfig(path);
+  const { home: _, withdrawn, address, ...rest } = saved;
+  writeAppConfig(home ? { ...saved, home } : { ...rest, ...(address === undefined || withdrawn ? {} : { address }) }, path);
+}
+
 /** app.json with any address in it, for the one place that writes over the address without reading it. */
 const AnyAddressSchema = AppConfigSchema.extend({ address: z.unknown().optional() });
 
@@ -85,6 +95,6 @@ const AnyAddressSchema = AppConfigSchema.extend({ address: z.unknown().optional(
  * is wrong with the file throws as it does there.
  */
 export function saveAppAddress(address: string, path = appConfigPath()): void {
-  const saved = readAs(AnyAddressSchema, path, fstatSync) ?? { machineId: randomUUID() };
+  const { withdrawn: _, ...saved } = readAs(AnyAddressSchema, path, fstatSync) ?? { machineId: randomUUID() };
   writeAppConfig({ ...saved, address }, path);
 }

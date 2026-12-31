@@ -353,8 +353,9 @@ process has it, and shows it as busy while one does.
   and a phone can be paired again. If you override `monadd --db`, use a separate path with an
   existing parent. The daemon refuses dangling symlinks and reserves the mixed database and its
   SQLite sidecars.
-- Both listeners bind to loopback. A phone gets in only through `tailscale serve` inside your own
-  tailnet, which `monad device expose` switches on when you run it. Phone and computer prove
+- Both listeners bind to loopback. A phone gets in through `tailscale serve` inside your own
+  tailnet, which `monad device expose` switches on when you run it, and, where you run `monad device
+  expose --home`, through monad's own door in the home network. Phone and computer prove
   themselves to each other in every request and answer, and seal what they say, so another program
   that takes the port reads nothing and cannot answer in monad's place.
 - monad is MIT licensed and sends no telemetry.
@@ -672,6 +673,7 @@ On the computer:
 ```
 monad device expose              # publish the app listener inside your tailnet after confirmation
 monad device pair                # show a code; type the phone's six digits here, then the four from here on the phone
+monad device expose --home       # let paired phones in from the home network too, without Tailscale
 monad device list
 ```
 
@@ -691,9 +693,24 @@ nothing secret of it. The daemon's own token never leaves the computer.
 On a Mac `monad daemon install` has monadd start by itself when you sign in, and again after a crash, so that the phone finds
 it. Tailscale has to start by itself too. Without that, and on other computers, run `monad daemon start` there after a restart, also over SSH.
 The pairing stays. [Decision record 0022](docs/decisions/0022-monadd-starts-by-itself.md) has what changes with it.
-For a lost phone, run `monad device revoke <name or id>` on each computer and remove the phone from
-your tailnet. To withdraw the app listener from the tailnet, run `monad device unexpose`.
+To withdraw the app listener from the tailnet, run `monad device unexpose`.
 [Decision record 0014](docs/decisions/0014-app-door.md) describes the boundaries.
+
+**At home without Tailscale.** `monad device expose --home` opens a second way for the phones that you paired: TLS 1.3 on port 7333,
+with the key that the phone knows since the pairing, so nobody in the network can read along or take the computer's place. Nothing
+has to be paired again. It is off until you run that, `monad device list` says how it stands, and `monad device unexpose --home`
+closes it. The app does not use it yet. Know this before you open it:
+
+- It is open in every private network that the computer joins, also in a cafe. Others there can see that something answers, and can
+  know the computer again by it. Whoever is not paired gets nothing else.
+- The computer's firewall may have to let `monadd` take connections.
+- Pairing still needs `monad device expose`, and so does a phone that is not at home.
+- Before you go back to an older monad, close it: an older `monadd` refuses the settings with it, and phones reach nothing.
+
+[Decision record 0023](docs/decisions/0023-home-door.md) has the design and what it costs.
+
+**A lost phone.** Run `monad device revoke <name or id>` on each computer: that shuts it out on every way. Remove it from your tailnet too,
+which shuts it out at once of every computer that has no door for the home network. Mark it as lost at Apple: a locked phone signs nothing.
 
 The ordinary API lets a paired device read all ordinary sessions. Where it may work, you say on the
 computer. Plain chats need no folder.

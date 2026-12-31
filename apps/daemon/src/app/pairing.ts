@@ -215,8 +215,8 @@ export class PairingBook {
       return { ok: false, code: counted };
     }
     if (phone) {
-      // The phone that took it, asking again because an answer was lost.
-      return phone.login === login ? { ok: true, random: phone.random } : { ok: false, code: "pairing_used" };
+      // The phone that took it, asking again because an answer was lost. Over the home network there is no login to compare.
+      return phone.login === login || phone.login === undefined || login === undefined ? { ok: true, random: phone.random } : { ok: false, code: "pairing_used" };
     }
     const random = toBase64Url(randomBytes(32));
     pairing.phone = { name, keyKind, approvalKey, requestKey, commit, login, random };

@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { type AppKeys, cutProtocolSwitches, type DeviceRecord } from "@aaroncx/engine";
+import { type AppKeys, cutProtocolSwitches, type DeviceRecord, withOwnPort } from "@aaroncx/engine";
 import {
   type AppConfig,
   type AppErrorCode,
@@ -36,6 +36,12 @@ export interface AppServerOptions {
   /** The machine's two keys, and what this opening of the listener remembers. */
   keys: AppKeys;
   door: OpenDoor;
+  /**
+   * This one stands behind the door for the home network (decision record 0023), and no request here has a Tailscale login.
+   * Every server of one opening gets the same `door`, `limiter`, `connections` and nonces: what ran on one way must not run
+   * again on another.
+   */
+  direct?: boolean;
   testMode: boolean;
   limiter: FailureLimiter;
   /** Each device's requests in flight, so a revocation can refuse them, and the connections that it used last. */
@@ -50,7 +56,7 @@ export interface AppServerOptions {
 }
 
 export interface AppServer {
-  /** Binds 127.0.0.1 only; `tailscale serve` is what puts it on the tailnet. Resolves with the port. */
+  /** Binds 127.0.0.1 only; `tailscale serve` or the door for the home network leads there. Resolves with the port. */
   listen(port: number): Promise<number>;
   /** Cuts whatever is still connected, without an answer. */
   close(): Promise<void>;
@@ -59,7 +65,7 @@ export interface AppServer {
 /** Whose request it is, by the id that it names. */
 interface Sender {
   requestKey: string;
-  /** Tailscale-User-Login seen at the pairing. */
+  /** Tailscale-User-Login seen at the pairing. Undefined when the pairing came without one, over the home network. */
   login: string | undefined;
   /** The device with that very id. None for the id of a pairing, also once that made one. */
   device?: DeviceRecord;
@@ -184,7 +190,12 @@ export function createAppServer(options: AppServerOptions): AppServer {
   /** Steps 1 to 4: whatever does not get past them is refused unsigned. */
   async function dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const config = options.config();
-    const screened = screenAppRequest(req.rawHeaders, { address: config?.address, testMode: options.testMode, port: boundPort });
+    const screened = screenAppRequest(req.rawHeaders, {
+      address: config?.address,
+      testMode: options.testMode,
+      port: boundPort,
+      direct: options.direct,
+    });
     if (!screened.ok || config?.address === undefined) {
       new Reply(req, res).refuse(screened.ok ? "host_refused" : screened.code);
       return;
@@ -250,7 +261,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       (fields.door !== door.id && fields.door !== NO_DOOR ? "door_changed" : undefined) ??
       sender.refusal() ??
       door.take(fields) ??
-      (sender.login !== login ? "login_refused" : undefined);
+      (!options.direct && sender.login !== undefined && sender.login !== login ? "login_refused" : undefined);
     if (refused) {
       reply.refuse(refused);
       return;
@@ -445,7 +456,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
 
   return {
     listen(port: number): Promise<number> {
-      return new Promise((resolve, reject) => {
+      return withOwnPort(() => new Promise((resolve, reject) => {
         server.once("error", reject);
         server.listen(port, "127.0.0.1", () => {
           server.off("error", reject);
@@ -457,7 +468,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
           boundPort = address.port;
           resolve(address.port);
         });
-      });
+      }));
     },
     close(): Promise<void> {
       return new Promise((resolve) => {

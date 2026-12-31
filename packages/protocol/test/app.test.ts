@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { createPublicKey, verify } from "node:crypto";
+import { createPublicKey, verify, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
+  APP_CAPABILITIES,
   AppAddressSchema,
   AppConfigSchema,
   appSignedText,
@@ -10,6 +11,7 @@ import {
   DeviceNameSchema,
   fromBase64Url,
   isP256PublicKey,
+  MachineResponseSchema,
   NONCE_HEADER,
   P256PublicKeySchema,
   SIGNATURE_HEADER,
@@ -219,5 +221,32 @@ describe("the public address", () => {
     const info = { port: 7331, pid: 1, startedAt: new Date().toISOString() };
     expect(DaemonInfoSchema.parse({ ...info, appPort: 7332 }).appPort).toBe(7332);
     expect(DaemonInfoSchema.parse(info).appPort).toBeUndefined();
+  });
+});
+
+describe("the ways to a computer (ways-examples.json)", () => {
+  const examples = JSON.parse(readFileSync(new URL("../src/ways-examples.json", import.meta.url), "utf8")) as {
+    answers: Array<{ name: string; answer: { capabilities: string[] } }>;
+    signKey: string;
+    otherKey: string;
+    certificate: string;
+  };
+
+  test("are in the machine's answer, which the app's own tests are to read too", () => {
+    for (const { name, answer } of examples.answers) {
+      expect<unknown>({ name, answer: MachineResponseSchema.parse(answer) }).toEqual({ name, answer });
+      expect(APP_CAPABILITIES).toEqual(expect.arrayContaining(answer.capabilities));
+      expect(answer.capabilities).toContain("ways-v1");
+    }
+    expect(examples.answers.map(({ answer }) => MachineResponseSchema.parse(answer).ways?.length)).toEqual([1, 0]);
+  });
+
+  test("the certificate there has the sign key of the pairing, and not another computer's", () => {
+    const { publicKey, raw } = new X509Certificate(Buffer.from(examples.certificate, "base64"));
+    expect(raw.toString("base64")).toBe(examples.certificate);
+    const key = toBase64Url(publicKey.export({ format: "der", type: "spki" }).subarray(SPKI_P256_PREFIX.length));
+    expect(key).toBe(examples.signKey);
+    expect(P256PublicKeySchema.safeParse(examples.otherKey).success).toBe(true);
+    expect(key).not.toBe(examples.otherKey);
   });
 });

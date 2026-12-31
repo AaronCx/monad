@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appConfigPath, ensureAppConfig, readAppConfig, saveAppAddress, writeAppConfig } from "../src/app-config.ts";
+import { appConfigPath, ensureAppConfig, readAppConfig, saveAppAddress, saveAppHome, writeAppConfig } from "../src/app-config.ts";
 import { checkOwnFile, replaceOwnFile } from "../src/own-file.ts";
 
 let dirs: string[] = [];
@@ -46,6 +46,32 @@ const notTaken = (path: string) =>
   `the address for phones in ${path} is not one that monad takes; run monad device expose, which writes a new one, or take "address" out of that file`;
 
 describe("app.json", () => {
+  test("says that the door for the home network may be open, and has no word of it when not: an older monadd refuses the file with one", () => {
+    const path = join(tempHome(), "app.json");
+    saveAppHome(true, path);
+    const { machineId } = readAppConfig(path) ?? {};
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ machineId, home: true });
+    saveAppAddress("https://machine.example.ts.net:7443", path);
+    const rest = { machineId, address: "https://machine.example.ts.net:7443" };
+    expect(readAppConfig(path)).toEqual({ ...rest, home: true } as never);
+    saveAppHome(false, path);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(rest);
+  });
+
+  test("an address that stayed only for the home network goes with that door, and is a whole one again when it is published again", () => {
+    const path = join(tempHome(), "app.json");
+    const address = "https://machine.example.ts.net:7443";
+    const { machineId } = ensureAppConfig(path);
+    writeAppConfig({ machineId, address, home: true, withdrawn: true }, path);
+    saveAppHome(true, path);
+    expect(readAppConfig(path)).toEqual({ machineId, address, home: true, withdrawn: true } as never);
+    saveAppAddress(address, path);
+    expect(readAppConfig(path)).toEqual({ machineId, address, home: true } as never);
+    writeAppConfig({ machineId, address, home: true, withdrawn: true }, path);
+    saveAppHome(false, path);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ machineId });
+  });
+
   test("lives under MONAD_HOME", () => {
     const home = tempHome();
     expect(appConfigPath({ MONAD_HOME: home })).toBe(join(home, "app.json"));

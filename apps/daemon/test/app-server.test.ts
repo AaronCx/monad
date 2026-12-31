@@ -336,8 +336,8 @@ describe("what exists on the app listener", () => {
     const phone = await pairedPhone(s);
     const answer = await phone.machine();
     expect(answer.status).toBe(200);
-    expect(Object.keys(answer.json).sort()).toEqual(["backends", "capabilities", "id", "name", "platform", "version"]);
-    expect(answer.json).toMatchObject({ id: s.machineId, platform: process.platform, version: "0.0.0-test" });
+    expect(Object.keys(answer.json).sort()).toEqual(["backends", "capabilities", "id", "name", "platform", "version", "ways"]);
+    expect(answer.json).toMatchObject({ id: s.machineId, platform: process.platform, version: "0.0.0-test", ways: [] });
     expect(answer.json.capabilities).toContain("pair-v1");
     expect(answer.json.capabilities).not.toContain("mixed-v1");
     expect(answer.headers["cache-control"]).toBe("no-store");
@@ -839,8 +839,8 @@ describe("test mode", () => {
     expect((await phone.machine()).status).toBe(200);
     // It signs the address of app.json all the same, and not where it connects to.
     expect(said(await phone.machine({ fields: { address: "https://monad-test.example:7443" }, unsigned: true }))).toEqual(unsigned(401, "unauthorized"));
-    // A device paired without a login is refused one later.
-    expect(said(await phone.machine({ headers: { "tailscale-user-login": LOGIN } }))).toEqual(refused(403, "login_refused"));
+    // No login belongs to a device that paired without one, as over the home network, so none is another's.
+    expect((await phone.machine({ headers: { "tailscale-user-login": LOGIN } })).status).toBe(200);
   });
 
   test("without it a software key is refused", async () => {

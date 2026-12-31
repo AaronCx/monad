@@ -77,6 +77,42 @@ describe("the app listener's filters", () => {
       code: "funnel_refused",
     });
   });
+
+  test("behind the door for the home network the Host is an address, a name in .local or one word", () => {
+    const direct = { ...options, direct: true };
+    for (const host of ["192.168.50.20:7333", "10.0.0.1", "My-Computer.local:7333", "m-0123456789abcdef:7333"]) {
+      expect({ host, ...screenAppRequest(["Host", host], direct) }).toEqual({ host, ok: true, login: undefined });
+      expect({ host, ...screenAppRequest(["Host", host, "Tailscale-User-Login", "a"], options) }).toEqual({ host, ok: false, code: "host_refused" });
+    }
+    // Names that others can lead to an address of this network, the saved one among them.
+    for (const host of [
+      "machine.example.ts.net:7443",
+      "evil.example:7333",
+      "192.168.50.20.evil.example:7333",
+      "computer.local.evil.example:7333",
+      "a.computer.local",
+      "[fe80::1]:7333",
+      "192.168.50.20:",
+      "192.168.50.20:7333:1",
+      "",
+    ]) {
+      expect({ host, ...screenAppRequest(["Host", host], direct) }).toEqual({ host, ok: false, code: "host_refused" });
+    }
+    expect(screenAppRequest([], direct)).toEqual({ ok: false, code: "host_refused" });
+    expect(screenAppRequest(["Host", "192.168.50.20", "Host", "192.168.50.20"], direct)).toEqual({ ok: false, code: "host_refused" });
+    expect(screenAppRequest(["Host", "192.168.50.20"], { ...direct, address: undefined })).toEqual({ ok: false, code: "host_refused" });
+  });
+
+  test("a login says nothing there, and a browser and Funnel are refused as everywhere", () => {
+    const direct = { ...options, direct: true };
+    const home = ["Host", "192.168.50.20:7333"];
+    for (const logins of [["Tailscale-User-Login", "a"], ["Tailscale-User-Login", ""], ["Tailscale-User-Login", "a", "Tailscale-User-Login", "b"]]) {
+      expect(screenAppRequest([...home, ...logins], direct)).toEqual({ ok: true, login: undefined });
+    }
+    expect(screenAppRequest([...home, "Origin", "https://evil.example"], direct)).toEqual({ ok: false, code: "browser_refused" });
+    expect(screenAppRequest([...home, "Sec-Fetch-Site", "cross-site"], direct)).toEqual({ ok: false, code: "browser_refused" });
+    expect(screenAppRequest([...home, "Tailscale-Funnel-Request", "?1"], direct)).toEqual({ ok: false, code: "funnel_refused" });
+  });
 });
 
 describe("an app error", () => {

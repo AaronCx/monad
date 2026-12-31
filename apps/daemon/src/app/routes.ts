@@ -35,6 +35,7 @@ import {
   type UsageQuery,
   UsageQuerySchema,
   WRITE_BODY_LIMIT_BYTES,
+  type Way,
 } from "@aaroncx/protocol";
 import { errorBody } from "./http.ts";
 import type { KeptReply, NonceBook } from "./nonces.ts";
@@ -81,6 +82,8 @@ export interface AppServices {
   version: string;
   mixedEnabled?: boolean;
   machineName(): string;
+  /** The ways to this computer that are open now, besides its public address. */
+  ways(): Way[];
   devices: DeviceStore;
   pairings: PairingBook;
   nonces: NonceBook;
@@ -348,6 +351,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
         version: ctx.services.version,
         capabilities: [...APP_CAPABILITIES, ...(ctx.services.mixedEnabled ? [MIXED_APP_CAPABILITY] : [])],
         backends,
+        ways: ctx.services.ways(),
       };
       ctx.reply.json(200, body);
     },
