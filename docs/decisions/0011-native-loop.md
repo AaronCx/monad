@@ -708,8 +708,8 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   and the number goes up: tool outputs of that kind were taken for thinking before, and when "the thinking" was dropped
   near the budget, the next request was refused. What is shortened by a count with thinking in it is whole again at the
   next message. The input budget is the window less `maxOutputTokens`. Above 90% of it, the oldest tool outputs become
-  one line each, down to 60%, never the last two. Still over: the pictures of earlier messages go, the oldest first
-  (record 0017, "Pictures"). Still over: the most of the model's own text per step and of each call
+  one line each, down to 60%, never the last two. Still over: the pictures of earlier messages go, the oldest first, and then the text files
+  for which there is no room beside the newer ones (record 0017, "Pictures" and "Text files"). Still over: the most of the model's own text per step and of each call
   argument that requests hold is halved, from 64,000 characters down to 500. Still over: the last two outputs become a
   line too, if the person has written since they came; those of the running turn never do. A chat with two large outputs
   ended at once on a small model before, also at "hello". Still over: the turn ends (`max_tokens` in ACP,
