@@ -114,8 +114,8 @@ Built 2026-12-31 on `feat/phone-photos`. A person chooses up to five photos, in 
 - **Nobody signs photos that are not on screen.** Each message tells whether at least half of its photos are to be seen, and without that the app asks for no finger. Long words
   below them scroll in a box of their own, or photos and "Again" would not fit on one screen.
 - **The photos of what was not sent are on the phone's disk** beside the draft and the outbox, and are written in one transaction with them. Where the disk has no room for
-  the photos, the words are kept without them. After a new start of the app such a message does not go out alone: it says that a photo of it is gone. They go with the message, and
-  are wiped from the file. Those of a conversation are not kept there.
+  the photos, the words are kept without them, and the photos stay in memory until the app ends or the session is archived. After that such a message does not go out alone: it says
+  that a photo of it is gone. They go with the message, and are wiped from the file. Those of a conversation are not kept there.
 - **A new session has its photos in memory only.** Its sheet cannot be pulled away while there are some, and "Stop" ends the start before anything has begun.
 
 Measured in a simulator with iOS 26.5, in a small app of its own:

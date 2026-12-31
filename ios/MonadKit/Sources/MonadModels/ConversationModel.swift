@@ -281,8 +281,11 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     @ObservationIgnored private var writing: Task<Void, Never>?
     @ObservationIgnored private var willWrite = false
     @ObservationIgnored private var isDraftLoaded = false
-    /// Photos that the disk has not taken yet.
-    @ObservationIgnored private var unsaved: [String: Data] = [:]
+    /// Photos that the disk has not taken yet. The computer keeps them, because this goes with its last screen, and nothing else has them.
+    private var unsaved: [String: Data] {
+        get { machine.unsaved[session] ?? [:] }
+        set { machine.unsaved[session] = newValue.isEmpty ? nil : newValue }
+    }
     private var taken: [Taken] = [] {
         didSet {
             guard taken != oldValue else { return }
