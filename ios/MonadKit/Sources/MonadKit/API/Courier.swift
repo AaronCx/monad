@@ -169,6 +169,7 @@ struct Courier: Sendable, KeptFromLogs {
         switch (first, path.count, path.dropFirst(2).first) {
         case ("sessions", 1, _), ("sessions", 3, "prompt"), ("sessions", 4, "permissions"): return 2 << 20
         case ("mixed", 3, "preview"): return 300_000
+        case ("attachments", 1, _): return Photo.most
         default: return 64 << 10
         }
     }

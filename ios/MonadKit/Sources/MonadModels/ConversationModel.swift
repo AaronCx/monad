@@ -1564,7 +1564,7 @@ public final class ConversationModel: Identifiable, OffersModels {
     }
 
     /// Takes back one that waits there. It can be one that never was among those here, as the first one of a session or one of another phone, and then
-    /// its text comes from the queue. From there on it is like any that waits, so it is not lost when no answer comes.
+    /// it comes from the queue. From there on it is like any that waits, so it is not lost when no answer comes.
     public func takeBack(waiting id: String) async {
         guard canTakeBack(waiting: id) else { return }
         problem = nil
@@ -1573,11 +1573,11 @@ public final class ConversationModel: Identifiable, OffersModels {
             if one.why != nil { set(.queued, of: id) }
         } else {
             // One that starts right after the answer has a higher number in the log than this.
-            let after = known, text: String?
-            do { text = try await machine.client.text(ofWaiting: id, in: session) } catch { return problem = machine.words(for: error) }
-            guard let text else { return problem = waitsNoMore }
+            let after = known, prompt: NewPrompt?
+            do { prompt = try await machine.client.message(ofWaiting: id, in: session) } catch { return problem = machine.words(for: error) }
+            guard let prompt else { return problem = waitsNoMore }
             if !outbox.contains(where: { $0.id == id }) {
-                outbox.insert(Outgoing(prompt: NewPrompt(id: id, text: text), state: .queued, after: after), at: 0)
+                outbox.insert(Outgoing(prompt: prompt, state: .queued, after: after), at: 0)
             }
         }
         await takeBack(id)
