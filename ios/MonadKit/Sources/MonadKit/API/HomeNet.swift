@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import Security
@@ -25,8 +26,34 @@ public struct SavedHomes: Codable, Hashable, Sendable {
     public var addresses: [HomeAddress]
     /// Those of this phone in which one of them has shown the key of the computer.
     public var networks: [PhoneNetwork]
+    /// For a phone that is elsewhere.
+    public var relay: RelayAddress? = nil
 
-    public init(addresses: [HomeAddress] = [], networks: [PhoneNetwork] = []) { (self.addresses, self.networks) = (addresses, networks) }
+    public init(addresses: [HomeAddress] = [], networks: [PhoneNetwork] = [], relay: RelayAddress? = nil) {
+        (self.addresses, self.networks, self.relay) = (addresses, networks, relay)
+    }
+}
+
+/// A relay to which the computer keeps a line, and what it is called there (decision record 0023, "The relay").
+public struct RelayAddress: Codable, Hashable, Sendable {
+    public var host: String
+    public var port: UInt16
+    public var name: String
+
+    public init(host: String, port: UInt16, name: String) { (self.host, self.port, self.name) = (host, port, name) }
+
+    /// A name, or an address without brackets.
+    var isGood: Bool {
+        let isAddress = IPv4.number(host) != nil || IPv6Address(host) != nil && !host.contains("%")
+        return port > 0 && name.wholeMatch(of: /m-[0-9a-f]{32}/) != nil
+            && (isAddress || host.utf8.count <= 253 && host.wholeMatch(of: /([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z]([a-z0-9-]{0,61}[a-z0-9])?/) != nil)
+    }
+
+    /// The same at every relay, and nobody else can have it: it comes from the key that the computer shows.
+    static func name(of signKey: Data) -> String { "m-" + SHA256.hash(data: signKey).prefix(16).map { String(format: "%02x", $0) }.joined() }
+
+    /// Whether this is the name of the computer with this key.
+    func fits(_ signKey: Data) -> Bool { isGood && name == Self.name(of: signKey) }
 }
 
 extension SavedHomes {
@@ -34,7 +61,8 @@ extension SavedHomes {
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
-            addresses: (try? fields.decode([HomeAddress].self, forKey: .addresses)) ?? [], networks: (try? fields.decode([PhoneNetwork].self, forKey: .networks)) ?? [])
+            addresses: (try? fields.decode([HomeAddress].self, forKey: .addresses)) ?? [], networks: (try? fields.decode([PhoneNetwork].self, forKey: .networks)) ?? [],
+            relay: try? fields.decodeIfPresent(RelayAddress.self, forKey: .relay))
     }
 }
 
