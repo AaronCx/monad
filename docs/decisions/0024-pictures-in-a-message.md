@@ -81,6 +81,7 @@ No code refuses one for that reason: a message can wait while the session goes t
 - **Codex**: yes, every model in the list that the pinned version carries (`input_modalities`, a test reads it). monad's gate lets a picture through only as a JPEG in the message itself (record 0019).
 - **monad's own loop**: by model, where its server or the file says it (record 0017, "Pictures"). Each of its models is an entry of its own, so the word is there. A request has the ten newest pictures of
   the chat at the most. For any other model `[A picture was here. This model cannot see pictures.]` stands in the place of each.
+- **Claude Code on a local model**: as that model in monad's own loop, and with the same rules for what its server refuses (record 0025, "Pictures").
 
 ### Text files
 
