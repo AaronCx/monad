@@ -129,13 +129,20 @@ struct AddPhotosButton: View {
     var body: some View {
         if photos.photoOffer != .none {
             let why = photos.whyNoMore
-            Button { if why == nil { isPicking = true } else { photos.tray.asksWhy = true } } label: {
+            Button { if why == nil { pick() } else { photos.tray.asksWhy = true } } label: {
                 // As large as the signs that stop and send. With large letters it would take the room of the model beside it.
                 Image(systemName: "photo").font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44).contentShape(.rect)
             }
             .foregroundStyle(Look.quiet).opacity(why == nil ? 1 : 0.4)
             .accessibilityLabel("Add photos").accessibilityValue(Text(verbatim: why.map { "Not available. \($0)" } ?? ""))
         }
+    }
+
+    private func pick() {
+        #if DEBUG
+        if DemoPhotos.handsIn(to: photos) { return }
+        #endif
+        isPicking = true
     }
 }
 
