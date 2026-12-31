@@ -83,6 +83,41 @@ import Testing
         await again.close()
     }
 
+    /// What a version knows of a file in a message: one with photos alone knows no kinds. It reads what this one leaves, and this one what it left.
+    @Test func aMessageWithAFileIsReadByTheVersionBefore() async throws {
+        struct Before: Codable, Equatable {
+            struct Picture: Codable, Equatable { var sha256: String, name: String, size: Int64? }
+            var position: Int64, lastSeq: Int64, ts: String, content: TranscriptRow.Content
+            var pictures: [Picture]?, hasOtherFile: Bool?
+        }
+        let (one, two) = (String(repeating: "1", count: 64), String(repeating: "2", count: 64))
+        func link(_ hash: String, _ name: String, _ kind: String, _ size: Int64) -> JSONValue {
+            ["type": "resource_link", "uri": .string("monad-attachment:\(hash)"), "name": .string(name), "mimeType": .string(kind), "size": .integer(size)]
+        }
+        let links = [link(one, "Photo 1.jpg", "image/jpeg", 360), link(two, "build.log", "text/plain", 79)], look: JSONValue = ["type": "text", "text": "Look"]
+        let log = [[links[0], look], [links[0], links[1], look]].enumerated().map { LogEvent(seq: Int64($0 + 1), kind: .prompt, payload: ["prompt": .array($1)]) }
+        let store = try MachineStore(file: file, owner: "one")
+        await store.begin("s", with: EventPage(events: log, isFirst: true))
+        await store.close()
+
+        let kept = try ask("SELECT CAST(body AS TEXT) FROM rows ORDER BY position").map { Data($0.utf8) }
+        let read = try kept.map { try JSONDecoder().decode(Before.self, from: $0) }, photo = Before.Picture(sha256: one, name: "Photo 1.jpg", size: 360)
+        #expect(read.map(\.pictures) == [[photo], [photo, .init(sha256: two, name: "build.log", size: 79)]])
+        // Of photos alone nothing new is written, and so no conversation of before is another one now.
+        let written = JSONEncoder()
+        written.outputFormatting = .sortedKeys
+        let fields = try kept.map { try JSONDecoder().decode(JSONValue.self, from: $0) }
+        #expect(try fields[0] == JSONDecoder().decode(JSONValue.self, from: written.encode(read[0])) && fields[1]["pictures"]?.array?[1]["isFile"] == true)
+
+        // As that one wrote it: the name of the file is a line of the words, and it never had the hash.
+        let old = Before(position: 2, lastSeq: 2, ts: "", content: .prompt(text: "[build.log]\nLook", id: nil), pictures: [photo], hasOtherFile: true)
+        try change("UPDATE rows SET body = CAST('\(String(decoding: written.encode(old), as: UTF8.self))' AS BLOB) WHERE position = 2")
+        let again = try MachineStore(file: file, owner: "one"), rows = try await again.rows(of: "s")
+        #expect(rows.map { $0.pictures?.map(\.isFile) } == [[nil], [nil]] && rows.map(\.hasOtherFile) == [nil, true])
+        #expect(rows[1].content == old.content && rows[0].content == .prompt(text: "Look", id: nil))
+        await again.close()
+    }
+
     /// The version before knew no mode and no mark, and kept neither.
     @Test func whatTheVersionBeforeDidNotKnowIsNotSaid() async throws {
         let store = try MachineStore(file: file, owner: "one")

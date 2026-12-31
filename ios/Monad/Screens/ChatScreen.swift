@@ -566,7 +566,7 @@ struct ChatScreen: View {
         return VStack(alignment: .trailing, spacing: 4) {
             // Nobody signs photos that are not to be seen, so where a finger is asked for there has to be room for them above "Again".
             SaidWithPhotos(
-                text: one.prompt.text, hashes: one.prompt.photos.map(\.sha256), photos: talk, isCut: false, isPale: true,
+                text: one.prompt.text, attachments: one.prompt.photos, photos: talk, isCut: false, isPale: true,
                 highestWords: talk.isSigned ? max(60, min(120, room / 4)) : nil, sees: { talk.sees(one.id, $0, on: screen, by: $1) },
                 shows: { talk.shows($1, for: $0, of: one.id, on: screen) }
             )

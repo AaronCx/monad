@@ -101,7 +101,7 @@ import Testing
         #expect(!info.supportsPhotos && info.backends?.allSatisfy { $0.seesPictures == nil } == true)
         #expect(try await phone.client.options(of: session).seesPictures == nil)
         await #expect(throws: Self.nothing) { try await phone.client.upload(Self.one) }
-        await #expect(throws: Self.nothing) { try await phone.client.photo(Self.one.sha256) }
+        await #expect(throws: Self.nothing) { try await phone.client.attachment(Self.one.sha256) }
         // It does not know the name of the field, and so it refuses the whole message.
         let message = Self.message("p1", "Look", Self.one)
         await #expect(throws: Self.invalid) { try await phone.client.send(message, to: session, reason: nil) }
@@ -140,7 +140,7 @@ import Testing
         #expect(messages[0].compactMap { $0["uri"]?.string } == [Self.one, Self.two].map { "monad-attachment:\($0.sha256)" })
         #expect(messages[0].compactMap { $0["name"]?.string } == ["Photo 1.jpg", "Photo 2.jpg"] && messages[0].last?["text"] == "Look")
         #expect(messages[1].count == 1 && messages[2] == [["type": "text", "text": "Thanks"]])
-        #expect(try await phone.client.photo(Self.two.sha256) == Self.two)
+        #expect(try await phone.client.attachment(Self.two.sha256) == Self.two.jpeg)
     }
 
     // MARK: One that is gone
@@ -158,9 +158,9 @@ import Testing
         // Nothing is kept of one that was refused for its photo.
         let next = Self.message("p2", "And this?", Self.two)
         await #expect(throws: Self.missing) { try await phone.client.send(next, to: session, reason: nil) }
-        await #expect(throws: Self.nothing) { try await phone.client.photo(Self.two.sha256) }
+        await #expect(throws: Self.nothing) { try await phone.client.attachment(Self.two.sha256) }
         try await phone.client.upload(Self.two)
-        #expect(try await phone.client.photo(Self.two.sha256) == Self.two)
+        #expect(try await phone.client.attachment(Self.two.sha256) == Self.two.jpeg)
         _ = try await phone.client.send(next, to: session, reason: nil)
         try await eventually("both went to the agent") { await phone.studio.log(of: session).count { $0.kind == .prompt } == 2 }
     }
@@ -192,9 +192,9 @@ import Testing
         await #expect(throws: MachineFailure.notThrough) { try await phone.client.upload(Self.one) }
         #expect(try await phone.client.machine().supportsPhotos)
         await phone.studio.set(isSlow: false)
-        await #expect(throws: Self.nothing) { try await phone.client.photo(Self.one.sha256) }
+        await #expect(throws: Self.nothing) { try await phone.client.attachment(Self.one.sha256) }
         try await phone.client.upload(Self.one)
-        #expect(try await phone.client.photo(Self.one.sha256) == Self.one)
+        #expect(try await phone.client.attachment(Self.one.sha256) == Self.one.jpeg)
     }
 
     // MARK: What is said of them

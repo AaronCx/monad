@@ -19,10 +19,11 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     public var isNotice: Bool?
     /// Of an error that is none: which message in the queue waits, and for what it did then.
     public var held: MessageHeld?
-    /// Of a message: its photos, in their order. Nil without any. Empty where its own words begin with the address of one: in a copy of an older app
+    /// Of a message: its photos and text files, in their order. Nil without any. Empty where its own words begin with the address of one: in a copy of an older app
     /// that is a photo, and there this is nil.
     public var pictures: [Picture]?
-    /// Of a message with a file that is no photo. A later app can send one, and this one has only its name. Nil without any.
+    /// Of a message with a file that this app does not send: a text file, and what a later app has more, of which this one has only the name. Nil without
+    /// any.
     public var hasOtherFile: Bool?
 
     public var id: Int64 { position }
@@ -65,10 +66,13 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
         if case .prompt(_, let id) = content { id } else { nil }
     }
 
+    /// The photos and text files of a message as it names them.
+    public var attachments: [Attachment] { (pictures ?? []).map { Attachment(sha256: $0.sha256, name: $0.name) } }
+
     /// The message of this row as it can be sent again. Nil for any other row, and for one that was written at the computer.
     public var prompt: NewPrompt? {
         guard case .prompt(let text, let id?) = content else { return nil }
-        return NewPrompt(id: id, text: text, attachments: (pictures ?? []).map { Attachment(sha256: $0.sha256, name: $0.name) })
+        return NewPrompt(id: id, text: text, attachments: attachments)
     }
 
     /// Of a copy that an older app made, with its photos. That one knew none, and wrote the address of each as a line before the words.
@@ -94,25 +98,43 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// A photo of a message in the log, which has only its address. The computer gives its bytes by the hash.
+/// A photo or a text file of a message in the log, which has only its address. The computer gives its bytes by the hash.
 public struct Picture: Codable, Hashable, Sendable {
-    public var sha256: String
-    public var name: String
-    /// In bytes. Nil in a copy that an older app made.
-    public var size: Int64?
+    /// What a computer says that something is. A later app can send more the same way.
+    enum Kind {
+        case photo, text, other
 
-    /// Nil for a block that is no photo. The words are one, and any other link can be.
-    init?(_ block: JSONValue) {
-        guard block["type"]?.string == "resource_link", let hash = Self.hash(in: block["uri"]?.string ?? ""), Self.isKind(block["mimeType"]) else { return nil }
-        (sha256, name, size) = (hash, block["name"]?.string ?? "", block["size"]?.integer)
+        /// Nil is of a computer that has only photos.
+        init(_ wire: JSONValue?) {
+            self = switch wire {
+            case nil, "image/jpeg": .photo
+            case "text/plain": .text
+            default: .other
+            }
+        }
     }
 
-    /// Whether this is the kind of a photo. A later app can send other files the same way. Nil is of a computer that has only photos.
-    static func isKind(_ kind: JSONValue?) -> Bool { kind.map { $0 == "image/jpeg" } ?? true }
+    public var sha256: String
+    public var name: String
+    /// In bytes, as the computer says it. Nil in a copy that an older app made.
+    public var size: Int64?
+    /// Nil of a photo, and so in every copy that an app without text files made.
+    public var isFile: Bool?
+
+    /// What this phone knows of a text file. Nil of a photo.
+    public var file: KnownFile? { isFile == true ? KnownFile(size: size) : nil }
+
+    /// Nil for a block that is neither. The words are one, and any other link can be.
+    init?(_ block: JSONValue) {
+        guard block["type"]?.string == "resource_link", let hash = Self.hash(in: block["uri"]?.string ?? "") else { return nil }
+        let kind = Kind(block["mimeType"])
+        if kind == .other { return nil }
+        (sha256, name, size, isFile) = (hash, block["name"]?.string ?? "", block["size"]?.integer, kind == .text ? true : nil)
+    }
 
     /// What stands for a file of another kind: its name, because the address says nothing to anybody. Nil for any other block.
     static func nameOfOther(_ block: JSONValue) -> String? {
-        guard block["type"]?.string == "resource_link", hash(in: block["uri"]?.string ?? "") != nil, !isKind(block["mimeType"]) else { return nil }
+        guard block["type"]?.string == "resource_link", hash(in: block["uri"]?.string ?? "") != nil, Kind(block["mimeType"]) == .other else { return nil }
         return "[\(block["name"]?.string ?? "file")]"
     }
 

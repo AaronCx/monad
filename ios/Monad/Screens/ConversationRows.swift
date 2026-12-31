@@ -21,7 +21,7 @@ struct ConversationRow: View {
 
     var body: some View {
         switch item.row.content {
-        case .prompt(let text, _): SaidWithPhotos(text: text, hashes: (item.row.pictures ?? []).map(\.sha256), photos: photos, lost: lost)
+        case .prompt(let text, _): SaidWithPhotos(text: text, attachments: item.row.attachments, photos: photos, lost: lost)
         case .quoted: note("quote.opening", Look.quiet)
         case .agent: MarkdownView(blocks: item.blocks).foregroundStyle(Look.ink).textSelection(.enabled)
         case .thought: thought

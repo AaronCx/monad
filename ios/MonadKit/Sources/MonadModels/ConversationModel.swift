@@ -1255,9 +1255,15 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         return LostMessage(one, in: window.rows, hasLeft: one.promptId.map { hasLeft[$0] == one.lastSeq } ?? false)
     }
 
+    /// What this phone knows of the text files of this conversation, by their hash. It comes with their rows, and none goes while the conversation is in
+    /// memory: a message can be anywhere by then.
+    private var files: [String: KnownFile] = [:]
+    public func file(_ sha256: String) -> KnownFile? { files[sha256] }
+
     /// Before `show`, which goes by it.
     private func note(_ rows: [TranscriptRow]) {
         for row in rows {
+            for one in row.pictures ?? [] { if let file = one.file, files[one.sha256] == nil { files[one.sha256] = file } }
             if let held = row.held, held.heldFor == .asking { keptBack[held.promptId] = max(keptBack[held.promptId] ?? 0, row.position) }
             switch row.content {
             case .prompt(_, let id?): messages[id] = max(messages[id] ?? 0, row.position)

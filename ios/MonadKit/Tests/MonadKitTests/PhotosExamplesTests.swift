@@ -9,8 +9,10 @@ struct PhotosExamples: Decodable {
     struct Request: Decodable {
         var name, method, target: String
         var signed: Bool
-        /// Of a photo, which is no JSON.
+        /// Of a photo or a text file, which is no JSON.
         var bytes: Data?
+        /// So many times they are the body, one behind the other.
+        var times: Int?
         var body: JSONValue?
         var signedText: String?
         var status: Int
@@ -22,6 +24,7 @@ struct PhotosExamples: Decodable {
             if let answerBytes { return answerBytes }
             return try JSONEncoder().encode(answer)
         }
+        var whole: Data? { bytes.map { Data([Data](repeating: $0, count: times ?? 1).joined()) } }
         var refusal: MachineFailure? {
             guard let error = answer?["error"], let code = error["code"]?.string, let message = error["message"]?.string else { return nil }
             return .refused(status: status, code: code, message: message)
@@ -32,7 +35,7 @@ struct PhotosExamples: Decodable {
     /// The first message as the log has it.
     var prompt: JSONValue
 
-    static func read() throws -> Self { try JSONDecoder().decode(Self.self, from: fixture("photos-examples")) }
+    static func read(_ name: String = "photos-examples") throws -> Self { try JSONDecoder().decode(Self.self, from: fixture(name)) }
 
     static let session = "01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e"
     /// The two that the message of the start has, by the bytes that went to the computer.
@@ -44,6 +47,43 @@ struct PhotosExamples: Decodable {
     /// A message of the examples by the last digit of its id.
     static func prompt(_ last: Int, _ text: String, _ photos: [String]) -> NewPrompt {
         NewPrompt(id: "9e1f0a2b-3c4d-4e5f-8a6c-00000000000\(last)", text: text, attachments: named(photos))
+    }
+}
+
+extension PhotosExamples {
+    /// Has the app make each request by the call with its name, gives it the answer that is written there, and compares what it sent.
+    func play(_ calls: [String: (MachineClient) async throws -> Void]) async throws {
+        #expect(Set(requests.map(\.name)) == Set(calls.keys))
+        for example in requests {
+            let answer = (example.status, try example.said()), nonce = (200, Data(#"{"nonce":"\#(number)"}"#.utf8))
+            let counter = Counter(bytes: example.signed ? [nonce, answer] : [answer])
+            let key = SoftwareKey(), client = try #require(MachineClient(counter.credentials, key: key, transport: counter))
+            let call = try #require(calls[example.name])
+            var failure: MachineFailure?
+            do { try await call(client) } catch { failure = error as? MachineFailure ?? .unreadable("\(error)") }
+            #expect(failure == example.refusal && (failure == nil) == (example.status == 200), "\(example.name)")
+
+            let sent = try #require(counter.requests.last)
+            #expect(counter.requests.count == (example.signed ? 2 : 1) && [sent.httpMethod, sent.url?.path()] == [example.method, example.target], "\(example.name)")
+            let signature = sent.value(forHTTPHeaderField: ProofHeader.approvalSignature.rawValue)
+            #expect((signature != nil) == example.signed, "\(example.name)")
+            guard let body = example.body else {
+                #expect(sent.httpBody == example.whole, "\(example.name)")
+                continue
+            }
+            // This app writes the names of the fields in their order, and monadd takes any.
+            let sorted = JSONEncoder()
+            sorted.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            #expect(try sent.httpBody == sorted.encode(body), "\(example.name)")
+            guard let signed = example.signedText else { continue }
+            func text(_ machine: String, _ device: String) -> String? {
+                SignedRequestFields(method: example.method, target: example.target, machineId: machine, subjectId: device, nonce: number, body: sent.httpBody ?? Data()).text
+            }
+            // The last line is the hash of these very bytes, so the finger counts for these photos and files in this order. Those of the examples have another one.
+            let lines = signed.split(separator: "\n")
+            #expect(text(machineId, deviceId)?.split(separator: "\n").dropLast() == lines.dropLast() && lines.count == 7)
+            #expect(ProofSignature.fits(signature ?? "", of: text(MachineClientTests.machine, MachineClientTests.device), by: Base64URL.encode(key.publicKey)))
+        }
     }
 }
 
@@ -59,10 +99,10 @@ struct PhotosExamples: Decodable {
             "the same picture once more": { try await $0.upload(photos[0]) },
             "one that did not come whole": { try await $0.upload(Photo(jpeg: half)) },
             "a picture again, for the chat": {
-                let photo = try await $0.photo(one)
+                let photo = Photo(jpeg: try await $0.attachment(one))
                 #expect(photo == photos[0])
             },
-            "one that is not there any more": { _ = try await $0.photo(lost) },
+            "one that is not there any more": { _ = try await $0.attachment(lost) },
             "a start with two pictures, one of which is not there": { _ = try await $0.start(start) },
             "the one that was missing": { try await $0.upload(photos[1]) },
             "the same start once more": {
@@ -85,37 +125,8 @@ struct PhotosExamples: Decodable {
                 #expect(options.seesPictures == true)
             },
         ]
-        #expect(Set(examples.requests.map(\.name)) == Set(calls.keys) && examples.requests.count == 14)
-        for example in examples.requests {
-            let answer = (example.status, try example.said()), number = (200, Data(#"{"nonce":"\#(examples.number)"}"#.utf8))
-            let counter = Counter(bytes: example.signed ? [number, answer] : [answer])
-            let key = SoftwareKey(), client = try #require(MachineClient(counter.credentials, key: key, transport: counter))
-            let call = try #require(calls[example.name])
-            var failure: MachineFailure?
-            do { try await call(client) } catch { failure = error as? MachineFailure ?? .unreadable("\(error)") }
-            #expect(failure == example.refusal && (failure == nil) == (example.status == 200), "\(example.name)")
-
-            let sent = try #require(counter.requests.last)
-            #expect(counter.requests.count == (example.signed ? 2 : 1) && [sent.httpMethod, sent.url?.path()] == [example.method, example.target], "\(example.name)")
-            let signature = sent.value(forHTTPHeaderField: ProofHeader.approvalSignature.rawValue)
-            #expect((signature != nil) == example.signed, "\(example.name)")
-            guard let body = example.body else {
-                #expect(sent.httpBody == example.bytes, "\(example.name)")
-                continue
-            }
-            // This app writes the names of the fields in their order, and monadd takes any.
-            let sorted = JSONEncoder()
-            sorted.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            #expect(try sent.httpBody == sorted.encode(body), "\(example.name)")
-            guard let signed = example.signedText else { continue }
-            func text(_ machine: String, _ device: String) -> String? {
-                SignedRequestFields(method: example.method, target: example.target, machineId: machine, subjectId: device, nonce: examples.number, body: sent.httpBody ?? Data()).text
-            }
-            // The last line is the hash of these very bytes, so the finger counts for these photos in this order. Those of the examples have another one.
-            let lines = signed.split(separator: "\n")
-            #expect(text(examples.machineId, examples.deviceId)?.split(separator: "\n").dropLast() == lines.dropLast() && lines.count == 7)
-            #expect(ProofSignature.fits(signature ?? "", of: text(MachineClientTests.machine, MachineClientTests.device), by: Base64URL.encode(key.publicKey)))
-        }
+        #expect(examples.requests.count == 14)
+        try await examples.play(calls)
     }
 
     /// The first message as the log has it.
