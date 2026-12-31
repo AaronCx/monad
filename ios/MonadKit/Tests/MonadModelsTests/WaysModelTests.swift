@@ -52,7 +52,7 @@ import Testing
     func has(_ words: String?) async throws { try await eventually("the page says \(words ?? "nothing")") { self.words == words } }
 }
 
-/// What a person feels of the two ways to a computer (decision record 0023): nothing, but for the line that names the way.
+/// What a person feels of the ways to a computer (decision record 0023): nothing, but for the line that names the way.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct WaysModelTests {
     private static let address = HomeAddress(host: "192.168.50.20", port: 7333)
     private static let atHome = "In the same network, without Tailscale"
@@ -666,6 +666,292 @@ import Testing
         await app.end()
     }
 
+    // MARK: A relay
+
+    private static let away = "On the go, through Tailscale or the relay."
+    private static let onTailscale = "Through Tailscale, and through the relay when that does not answer"
+
+    /// On the go, and Tailscale is off. It heard of the relay while that was on.
+    private func phoneAtTheRelay(with studio: FakeMachine, setUp: @MainActor (FakeHome) -> Void = { _ in }) async throws -> Phone {
+        await studio.set(relay: "relay.example.net")
+        let here = try await phone(with: studio) { home in
+            home.set(isHome: false)
+            setUp(home)
+        }
+        try await eventually("it knows the relay") { here.machine.way.hasRelay }
+        await studio.set(isReachable: false)
+        try await eventually("through the relay") { here.machine.reach == .online && here.machine.wayLine == "Through the relay" }
+        return here
+    }
+
+    /// Tailscale is off before the phone leaves the house. The relay was told at home.
+    @Test func leavingHomeWithoutTailscaleIsNotFelt() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(relay: "relay.example.net")
+        let session = await studio.tell("a")
+        let here = try await phone(with: studio), machine = here.machine
+        try await here.isOnline(atHome: true)
+        try await eventually("it knows the relay") { machine.wayLine == "\(Self.atHome). \(Self.away)" }
+        await studio.set(isReachable: false)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await say("One", in: session, on: studio)
+        try await hasRead("One", talk)
+        let reaches = Shown { machine.reach }, links = Shown { talk.link }, troubles = Shown { machine.trouble }, lines = Shown { machine.wayLine }
+        #expect(here.home.relayLines.isEmpty)
+        let sent = here.tailnet.sent.count
+
+        here.home.set(isHome: false)
+        await say("two", in: session, on: studio)
+        await here.app.networkChanged()
+        await say("three", in: session, on: studio)
+        try await hasRead("One two three", talk)
+        try await eventually("the line says it") { machine.wayLine == "Through the relay" }
+        #expect(here.home.relayLines.count == 1 && here.tailnet.sent.count == sent)
+
+        // Tailscale is switched on, which iOS says.
+        await studio.set(isReachable: true)
+        await here.app.networkChanged()
+        await say("four", in: session, on: studio)
+        try await hasRead("One two three four", talk)
+        try await eventually("the line says it") { machine.wayLine == Self.onTailscale }
+
+        here.home.set(isHome: true)
+        await here.app.networkChanged()
+        await say("five", in: session, on: studio)
+        try await hasRead("One two three four five", talk)
+        try await here.isOnline(atHome: true)
+        try await eventually("the line says it") { machine.wayLine == "\(Self.atHome). \(Self.away)" }
+        #expect(reaches.all == [.online] && links.all == [.live] && troubles.all == [nil])
+        // No way is named before anything came by it.
+        #expect(lines.all == ["\(Self.atHome). \(Self.away)", "Through the relay", Self.onTailscale, "\(Self.atHome). \(Self.away)"], "\(lines.all)")
+        await talk.close()
+        await here.app.end()
+    }
+
+    /// The phone was closed meanwhile, and there is no Tailscale.
+    @Test func aStartOnTheGoWithoutTailscale() async throws {
+        let studio = FakeMachine(name: "Studio"), secrets = FakeSecrets()
+        await studio.set(relay: "relay.example.net")
+        let first = try await phone(with: studio, isNew: true, secrets: secrets)
+        try await eventually("kept") { try first.app.savedComputer(studio.id)?.homes?.relay?.host == "relay.example.net" }
+        await first.app.end()
+        await studio.set(isReachable: false)
+        let next = try await phone(with: studio, secrets: secrets) { $0.set(isHome: false) }
+        try await eventually("through the relay") { next.machine.reach == .online && next.machine.way.isRelay && next.machine.wayLine == "Through the relay" }
+        #expect(next.tailnet.sent.isEmpty)
+        // The relay goes too.
+        await studio.set(isRelayReachable: false)
+        try await eventually("the line broke") { next.machine.reach == .connecting }
+        next.patience.end()
+        try await eventually("away") { next.machine.trouble != nil }
+        #expect(next.machine.trouble?.text == "No answer came through Tailscale or the relay. Is it awake, does monadd run there, and is the relay on?")
+        await studio.set(isRelayReachable: true)
+        try await eventually("back by itself") { next.machine.reach == .online }
+        // And what the computer takes back is forgotten.
+        await studio.set(relay: nil)
+        await studio.set(isReachable: true)
+        await next.app.networkChanged()
+        try await eventually("forgotten") { try next.app.savedComputer(studio.id)?.homes?.relay == nil && next.machine.wayLine == Self.throughTailscale }
+        await next.app.end()
+    }
+
+    /// Nothing runs twice, whatever way it takes: the message came through the relay, its answer was lost, and it is tapped again when Tailscale is back.
+    /// The conversation would tell of it too, and does not before that.
+    @Test func aMessageWhoseAnswerTheRelayLostRunsOnce() async throws {
+        let studio = FakeMachine(name: "Studio") { _ in [.say("done")] }
+        let session = await studio.tell("a")
+        let here = try await phoneAtTheRelay(with: studio), machine = here.machine
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        let line = try #require(here.home.relayLines.last), prompt = "POST /sessions/\(session)/prompt"
+        await studio.withhold("event", "session", "queue")
+        await studio.loseAnswer(to: prompt)
+        talk.draft = "go"
+        await talk.send()
+        let unsure = ConversationModel.Outgoing.State.unsure("Not sure whether it arrived. \(Words.of(.lineBroke, "Studio"))")
+        try await eventually("it says so") { talk.outbox.map(\.state) == [unsure] }
+        // Nobody but the person sends it again.
+        #expect(line.sent.count { $0 == prompt } == 1 && !here.tailnet.sent.contains(prompt))
+
+        await studio.set(isReachable: true)
+        await here.app.networkChanged()
+        try await eventually("through Tailscale") { machine.reach == .online && !machine.way.isRelay && talk.link == .live }
+        await talk.sendAgain(try talk.firstBelow().id)
+        #expect(here.tailnet.sent.contains(prompt))
+        await studio.withhold(nil)
+        try await eventually("answered") { talk.items.count == 2 && talk.outbox.isEmpty }
+        #expect(await studio.log(of: session).count { $0.kind == .prompt } == 1)
+        await talk.close()
+        await here.app.end()
+    }
+
+    /// Photos take that way like all else. The largest that a phone sends goes up there, by itself once more where the answer to it was lost, and one that is
+    /// in the conversation comes from there.
+    @Test(arguments: [0, 1]) func photosGoThroughTheRelay(lost: Int) async throws {
+        let studio = FakeMachine(name: "Studio") { _ in [.say("done")] }
+        await studio.set(takesPhotos: true)
+        let (large, old) = (Photo.tiny(1, room: 1_499_994), try Photo.square(900, grey: 0.4))
+        let session = await studio.tell("a", turns: [("look", [.say("I see")])], pictures: [[old]])
+        let here = try await phoneAtTheRelay(with: studio), talk = here.machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend && talk.options != nil }
+        let line = try #require(here.home.relayLines.last), before = here.tailnet.sent.count
+        #expect(try await talk.photo(old.sha256, longest: PhotoShelf.smallTile, isFirst: true).width == PhotoShelf.smallTile)
+        #expect(line.sent.count { $0 == "POST /attachments/read" } == 1)
+
+        for _ in 0..<lost { await studio.loseAnswer(to: "POST /attachments") }
+        await talk.tray.add([{ large }])
+        talk.draft = "and this"
+        await talk.send()
+        try await eventually("answered") { talk.items.count == 4 && talk.outbox.isEmpty }
+        #expect(large.jpeg.count == 1_500_000 && line.sent.count { $0 == "POST /attachments" } == 1 + lost)
+        #expect(await studio.bodies.filter { $0.request == "POST /attachments" }.map(\.body) == Array(repeating: large.jpeg, count: 1 + lost))
+        let messages = await studio.log(of: session).filter { $0.kind == .prompt }
+        #expect(messages.count == 2 && messages.last?.payload["prompt"]?.array?.first?["uri"]?.string == "monad-attachment:\(large.sha256)")
+        #expect(here.tailnet.sent.count == before && here.home.relayLines.count == 1 && here.machine.reach == .online)
+        await talk.close()
+        await here.app.end()
+    }
+
+    /// The Keychain takes nothing while the phone is locked. What stands there from before does not count for more than what the computer said since.
+    @Test func aRelayHeardOnALockedPhoneIsKeptOnceItIsUnlocked() async throws {
+        let studio = FakeMachine(name: "Studio"), secrets = FakeSecrets()
+        let here = try await phone(with: studio, homes: [], secrets: secrets)
+        secrets.set(isLocked: true)
+        await studio.set(relay: "relay.example.net")
+        await here.machine.lookForWay()
+        try await eventually("it knows the relay") { here.machine.way.hasRelay }
+        secrets.set(isLocked: false)
+        #expect(try here.app.savedComputer(studio.id)?.homes?.relay == nil)
+        await here.app.phoneUnlocked()
+        let named = try #require(await studio.relay)
+        #expect(try here.app.savedComputer(studio.id)?.homes?.relay == named)
+        await here.app.end()
+    }
+
+    /// Somebody switches the relay on while the page is open, and sees it there. Then the door at home.
+    @Test func thePageSaysWhenTheRelayIsThere() async throws {
+        let here = try await phone(with: FakeMachine(name: "Studio"), homes: []), machine = here.machine
+        let page = HeardPage(machine)
+        try await page.has("\(Self.howToOpen) \(Self.command)")
+        await here.studio.set(relay: "relay.example.net")
+        await machine.lookForWay()
+        try await page.has(
+            "\(Self.onTailscale). To reach it straight at home, run this on the computer, and keep this page open until this line changes: \(Self.command)")
+        await here.studio.set(homes: [Self.address])
+        await machine.lookForWay()
+        try await page.has("\(Self.atHome). \(Self.away)")
+        #expect(here.home.relayLines.isEmpty)
+        let asked = here.tailnet.sent.count + here.home.lines.flatMap(\.sent).count
+        await machine.lookForWay()
+        #expect(here.tailnet.sent.count + here.home.lines.flatMap(\.sent).count == asked)
+        await here.app.end()
+    }
+
+    /// The other way round: at home already, and then the relay for the go.
+    @Test func atHomeThePageSaysWhenTheRelayIsThere() async throws {
+        let here = try await phone(with: FakeMachine(name: "Studio"))
+        try await here.isOnline(atHome: true)
+        let page = HeardPage(here.machine)
+        try await page.has(Self.atHome)
+        await here.studio.set(relay: "relay.example.net")
+        await here.machine.lookForWay()
+        try await page.has("\(Self.atHome). \(Self.away)")
+        await here.app.end()
+    }
+
+    /// Tailscale is back, and nothing came through it yet. Until then all that is on the screen came through the relay.
+    @Test func theRelayIsNamedUntilSomethingCameThroughTailscale() async throws {
+        let here = try await phoneAtTheRelay(with: FakeMachine(name: "Studio")), machine = here.machine
+        let lines = Shown { machine.wayLine }
+        let opened = here.tailnet.sent.count { $0 == "GET /stream" }
+        here.tailnet.set(isDead: true)
+        await here.studio.set(isReachable: true)
+        await here.app.networkChanged()
+        try await eventually("it asks there") { here.tailnet.sent.count { $0 == "GET /stream" } > opened && !machine.way.isRelay }
+        #expect(machine.reach == .online && machine.wayLine == "Through the relay")
+        here.tailnet.set(isDead: false)
+        here.tailnet.cut(.streams)
+        try await eventually("the line says it") { machine.wayLine == Self.onTailscale }
+        #expect(lines.all == ["Through the relay", Self.onTailscale], "\(lines.all)")
+        await here.app.end()
+    }
+
+    /// At home the relay hears nothing of the phone, not even that somebody unlocked it.
+    @Test func atHomeNobodyAsksTheRelay() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(relay: "relay.example.net")
+        let here = try await phone(with: studio)
+        try await here.isOnline(atHome: true)
+        await studio.set(isReachable: false)
+        for _ in 0..<5 { await here.app.networkChanged(); await here.machine.refresh() }
+        #expect(here.home.relayLines.isEmpty && here.machine.reach == .online)
+        await here.app.end()
+    }
+
+    /// Each word for somebody who has a relay.
+    @Test func whatToLookAtWithARelay() {
+        func way(home: Bool = true, refused: Bool = false, silent: Bool = false) -> WayNow {
+            var way = WayNow()
+            (way.hasHome, way.isRefused, way.isSilent, way.hasRelay) = (home, refused, silent, true)
+            return way
+        }
+        func text(_ way: WayNow) -> String { MachineTrouble(.unreachable(""), "Studio", way: way).text }
+        for home in [true, false] {
+            #expect(text(way(home: home)) == "No answer came through Tailscale or the relay. Is it awake, does monadd run there, and is the relay on?")
+        }
+        #expect(text(way(refused: true))
+            == "No answer came through Tailscale or the relay. This phone does not let monad use the local network. Allow that in Settings to reach it at home.")
+        #expect(text(way(silent: true))
+            == "No answer came in this network, through Tailscale or through the relay. "
+                + "Is it awake, does monadd run there, and does its firewall let monadd take connections?")
+        #expect(!text(way()).contains("switch Tailscale on"))
+    }
+
+    /// What stands against the way at home is said behind the one that is used, whichever that is, and with it once none works.
+    @Test(arguments: [true, false]) func whatStandsAgainstHomeIsSaidBesideARelay(isAllowed: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(relay: "relay.example.net")
+        await studio.set(isHomeReachable: false)
+        let here = try await phone(with: studio) { $0.set(isAllowed: isAllowed) }, machine = here.machine
+        let why = isAllowed ? "It did not answer in this network. At home, its firewall may keep this phone out."
+            : "This phone does not let monad use the local network."
+        try await eventually("the line says it") { machine.wayLine == "\(Self.onTailscale). \(why)" }
+        await studio.set(isReachable: false)
+        try await eventually("the line says it") { machine.wayLine == "Through the relay. \(why)" }
+        #expect(machine.reach == .online && machine.canAllowWay == !isAllowed && machine.wayCommand == nil)
+        await studio.set(isRelayReachable: false)
+        here.patience.end()
+        try await eventually("away") { machine.trouble != nil }
+        var way = WayNow()
+        (way.hasHome, way.hasRelay, way.isSilent, way.isRefused) = (true, true, isAllowed, !isAllowed)
+        #expect(machine.trouble == MachineTrouble(.unreachable(""), "Studio", way: way) && machine.trouble?.canOpenSettings == !isAllowed)
+        #expect(machine.absence?.hasSuffix(way.isRefused ? "to reach it at home." : "take connections?") == true)
+        #expect(machine.wayLine == (isAllowed ? nil : why))
+        await here.app.end()
+    }
+
+    /// A start without anybody who answers. All that the phone kept is a relay, and whoever hears the page hears that the computer cannot be reached.
+    @Test func whereOnlyARelayIsKnownTheStartSaysThatNobodyAnswers() async throws {
+        let studio = FakeMachine(name: "Studio"), secrets = FakeSecrets()
+        await studio.set(relay: "relay.example.net")
+        let first = try await phone(with: studio, homes: [], secrets: secrets)
+        try await eventually("kept") { try first.app.savedComputer(studio.id)?.homes?.relay != nil }
+        await first.app.end()
+        await studio.set(isReachable: false)
+        await studio.set(isRelayReachable: false)
+        let next = try await phone(with: studio, homes: [], isAway: true, secrets: secrets)
+        #expect(next.machine.way.hasRelay && next.machine.wayWords == nil)
+        next.patience.end()
+        try await eventually("away") { next.machine.wayWords == "Cannot be reached" }
+        #expect(next.machine.info == nil && next.machine.wayLine == nil)
+        await next.app.end()
+    }
+
+
     // MARK: The end
 
     /// A line that nobody closes keeps its session, and with it a connection to a computer that was taken off this phone.
@@ -677,5 +963,14 @@ import Testing
         #expect(lines.count == 2)
         #expect(await here.app.remove(here.machine) == nil)
         for line in lines { await #expect(throws: URLError(.cancelled)) { try await line.send(request) } }
+    }
+
+    @Test func theLineToARelayIsClosedAtTheEnd() async throws {
+        let here = try await phoneAtTheRelay(with: FakeMachine(name: "Studio"))
+        let request = URLRequest(url: try #require(URL(string: "\(here.studio.address)/app/v1/machine")))
+        let line = try #require(here.home.relayLines.last)
+        #expect(await here.app.remove(here.machine) == nil)
+        #expect(await here.studio.requests.last == "DELETE /device")
+        await #expect(throws: URLError(.cancelled)) { try await line.send(request) }
     }
 }

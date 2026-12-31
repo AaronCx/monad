@@ -117,6 +117,9 @@ final class Demo {
         return environment
     }
 
+    /// The one that Studio names, where it has a relay.
+    nonisolated static let relay = "relay.example.net"
+
     /// Studio has a door for this network, Tower could have one, and Attic has an older monadd.
     func opensDoors() async {
         await studio.set(homes: [HomeAddress(host: "192.168.50.20", port: 7333)])
@@ -330,6 +333,8 @@ struct DemoScreen: View {
     @State private var isHome = true
     /// `-home YES`: the phone finds Studio in the network that both are in.
     private let hasDoors = UserDefaults.standard.bool(forKey: "home")
+    /// With `-relay YES` as well: Studio names a relay, and nobody has Tailscale there while the phone is on the go.
+    private let hasRelay = UserDefaults.standard.bool(forKey: "relay")
     @Environment(\.scenePhase) private var phase
 
     init() {
@@ -351,6 +356,7 @@ struct DemoScreen: View {
                     ForTests(name: isHome ? "Leave home" : "Come home") {
                         isHome.toggle()
                         demo.home.set(isHome: isHome)
+                        if hasRelay { await demo.studio.set(isReachable: isHome) }
                         // On a phone iOS says it.
                         await demo.app.networkChanged()
                     }
@@ -366,6 +372,7 @@ struct DemoScreen: View {
                 // It is said of the others that they see photos.
                 await demo.studio.set(models: [["id": "qwen", "name": "Qwen3.8 27B", "seesPictures": false]], ofBackend: DemoUsage.loop)
                 if hasDoors { await demo.opensDoors() }
+                if hasRelay { await demo.studio.set(relay: Demo.relay) }
                 await demo.start()
                 if UserDefaults.standard.bool(forKey: "signs"), let session = demo.sessions["whiteboard"] { await demo.studio.set(signsMessages: true, of: session) }
                 switch UserDefaults.standard.string(forKey: "asks") {
