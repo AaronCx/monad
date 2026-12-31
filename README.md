@@ -89,7 +89,7 @@ offered to no phone and not printed: a key goes under `providers`.
 Your sessions stay, and so do the phones that were paired over Tailscale. But an older `monadd` does not know all that a newer one writes. So before you put an older build in
 the place of a newer one, do what is true for you here:
 
-- Take every `"seesPictures"` out of `~/.monad/providers.json`. `monad model add` writes it there by itself. With one left, an
+- Take every `"seesPictures"` out of `~/.monad/providers.json`. `monad model add` writes it there by itself. Take out `"continuesAnswers"` too, if you wrote one. With one left, an
   older `monadd` refuses the whole file and runs none of [monad's own models](#the-native-loop), also not those of an Ollama that need no entry.
 - Send the messages that wait with a picture or a text file, or take them back. An older `monadd` sends them without it, and one that is only a picture as an empty message.
 - A chat with a [local model in Claude Code](#the-models-it-can-use) can be read there and closed, and not continued. In the newer monad it goes on.
@@ -583,7 +583,7 @@ tool call goes through the same policy. The loop has four tools (`shell`, `read_
 `edit_file`, `write_file`) plus the checks, a short system prompt, and no project configuration:
 it reads no `CLAUDE.md`, `AGENTS.md`, hooks or `.mcp.json` from the repository. Keys and
 per-model settings (`contextWindow`, which must match the server's context size, but for Ollama, LM Studio,
-llama.cpp and vLLM, where monad finds it out; `maxOutputTokens`, `seesPictures`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
+llama.cpp and vLLM, where monad finds it out; `maxOutputTokens`, `seesPictures`, `continuesAnswers`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. The `openai` and
 `anthropic` providers take `providerOptions` by their SDK's names (`inferenceGeo`, not
 `inference_geo`) and leave out any other; monadd's log says so when it starts. A key is sent only to

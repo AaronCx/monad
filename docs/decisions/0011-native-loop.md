@@ -238,6 +238,37 @@ with such an option is not offered, and a gateway that needs options of its own 
 `openai-compatible` or a name of its own. A `providers.json` that monad refuses is in that log too, since a
 phone's list of models only goes empty.
 
+### After a cut answer
+
+This is experiment 4 of the benchmark (`bench/JOURNAL.md` has its rule and its result) and **not decided**: if it is dropped there, it goes out again.
+
+An answer can end at the output limit before any call, not even a begun one, mostly in the middle of a thought. The turn ended there
+(`max_tokens`). Where the server is known to go on from an answer that was begun for the model, the turn goes on now: the next request is the
+one that was cut, and behind it the model's own message with what it had thought (`reasoning_content`) and written. Where it had written
+nothing, "Let me" stands there, because without a word the server lets it think on. The model writes on right behind that, so the log, the
+screen and every later request have one whole answer. Only the last line of a session in the phone's list is what came after the cut, because a
+token count ends a message there. Nothing is different before such an answer.
+
+- At most three times in a row. A step with a call begins the count anew. Each time is a model step, and an answer that is cut again is one
+  message with what it goes on from: llama.cpp refuses two of the model's at the end.
+- The thought is in these requests alone: in no later one of the turn, in no later turn, and on the disk only where the log has thoughts anyway.
+- The turn ends as before when the thought has a mark of the chat template (`</think>`, `<tool_call>`), when there is no room for all of it and the longest
+  answer, and when the server refuses the request with a 4xx. Only monadd's own log has that refusal. The room is known: the server has counted the
+  request that was cut and its answer, and the next one is both. The loop's own estimate stands in only for a server that counts nothing.
+- It ends as cut, and not as done, when the model has nothing to say behind "Let me".
+- How dense the chat is (Limits, below) is not learned from such a request. The thought in it is thinner than code and numbers, and the next
+  request, which does not have it, would be made shorter too late.
+- With tools in the request llama.cpp sends the line breaks at the end of a begun text once more, two at the most. The loop takes them off.
+- Known to go on: a llama.cpp that monad recognises, and a server of the owner's with OpenAI's older interface whose model has `"continuesAnswers": true` in
+  `providers.json`. With `false` a llama.cpp does not. Measured with llama.cpp b13171 alone. Newer Claude models refuse a begun answer,
+  and Ollama, LM Studio and vLLM were not looked at, so there the turn ends as before.
+- A llama.cpp that was started with `--no-prefill-assistant` begins a new answer instead and does not say so on any page. The loop sees it when that answer
+  begins with a thought, and does not go on a second time. Write `"continuesAnswers": false` for a model there.
+- Not known: how a model does that writes its calls elsewhere than its words. With the template of gpt-oss "Let me" stands in the part for the
+  person (`final`), so a cut thought may end there as a sentence and not as a call. Only the form was looked at, with no such model.
+- `monad exec` counts such answers everywhere, also where the turn ends with one: a line on stderr for each, with the tokens so far, and
+  `diagnostics.cutAnswers` and `diagnostics.atFirstCut` in the summary file. `bench/compare-cut.ts` reads these two by name.
+
 ### Ollama
 
 Since 2026-12-23 the name `ollama` is asked through Ollama's own `POST /api/chat` (`packages/backends/src/native/ollama.ts`). The owner
@@ -459,7 +490,7 @@ history that every provider takes", below).
   as `[resource link: <uri>]`, anything else as `[<type> omitted]`. A picture from a phone is a picture for a model that
   sees, and else a sentence (record 0017, "Pictures").
 - Reasoning text is in no message that the loop builds, live or rebuilt. Within a turn a wrapper around the model gives
-  it back to Anthropic and OpenAI ("What a model thought", above).
+  it back to Anthropic and OpenAI ("What a model thought", above), and the request right after a cut answer has it ("After a cut answer", above).
 - A tool name that is not in the table becomes `unknown_tool` in the messages, because providers
   refuse a history with a malformed name and the log would replay it into every later request.
 - A call with no final update gets `The call did not complete.`: a turn cancelled mid-call, a daemon
@@ -649,7 +680,8 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   when the backend never started.
 - `--summary-file`: written at start (`running`, 0 steps, `null` tokens), when each model answer is
   in (before its calls run), after each step, and at the end; always to `<path>.tmp`, then renamed.
-  It holds the eight keys plus `diagnostics.scaffoldEstimated`. A harness that kills exec still finds
+  It holds the eight keys plus `diagnostics`: `scaffoldEstimated`, `cutAnswers`, and `atFirstCut` (`input_tokens`, `output_tokens` and
+  `wall_ms` as they were then, or `null`; "After a cut answer", above). A harness that kills exec still finds
   the last one.
 - Exit codes: 0 `end_turn`; 3 `max_steps`, `timeout`, `max_tokens`, `context_exhausted` or `refusal`;
   130 `cancelled` by a signal; 1 `error` (a backend that could not start, a provider error, an internal

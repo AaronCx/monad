@@ -409,7 +409,7 @@ A native session's model, keys and limits come from `$MONAD_HOME/providers.json`
 (an entry changes in the text and the rest stays, record 0017), and which monadd only reads, at every backend start and before
 every message: `providers.<provider>`,
 any number of them, each under a short name of the user's (`apiKey`, `baseURL`, `paid`; decision record 0017), `models["<provider>/<model>"]` (`contextWindow`, `maxOutputTokens`,
-`seesPictures`, `providerOptions`) and `loop` (`maxSteps`, `wallClockMs`). The name `ollama` needs no address: it leads to port 11434 on this
+`seesPictures`, `continuesAnswers`, `providerOptions`) and `loop` (`maxSteps`, `wallClockMs`). The name `ollama` needs no address: it leads to port 11434 on this
 computer (another port with `MONAD_OLLAMA_PORT`, for tests) and speaks Ollama's own interface, with a look at its version and
 at who runs the model, what it can do and what it holds before every request (decision record 0011, "Ollama"). So does an Ollama under any other name, but for
 `openai-compatible`. LM Studio, llama.cpp's server and vLLM are recognised there too, and looked for on this computer under names of their

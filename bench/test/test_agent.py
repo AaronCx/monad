@@ -161,7 +161,7 @@ class AdapterTest(unittest.IsolatedAsyncioTestCase):
             "--timeout 840s ",
             "--summary-file /logs/agent/monad-summary.json ",
             "--max-steps 40 ",
-            '"openai-compatible/org/model:9b": {"contextWindow": 32768, "maxOutputTokens": 8192}',
+            '"openai-compatible/org/model:9b": {"contextWindow": 32768, "maxOutputTokens": 8192, "continuesAnswers": true}',
         ):
             self.assertIn(part, command)
         self.assertEqual(environment.envs[-1], {"MONAD_SANDBOX": "1"})
