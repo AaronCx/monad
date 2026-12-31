@@ -2175,6 +2175,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
             } else if isUnsure, case .notConfirmed = error {
                 // That nothing was sent is true of this try alone.
                 set(.unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), of: one.id)
+            } else if error == .locked, place.photosFor != nil {
+                set(PhotoWords.locked(inDoubt: isUnsure), of: one.id)
             } else {
                 set(isUnsure ? .unsure(error.isDoubt ? Self.unsure : "\(Self.unsure) \(why)") : .failed(why), of: one.id)
             }
