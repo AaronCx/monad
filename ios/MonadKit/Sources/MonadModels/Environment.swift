@@ -90,7 +90,9 @@ public enum Words {
         } else if way.isRefused {
             "\(notAllowed) Allow that in Settings, or switch Tailscale on here and there."
         } else if way.isSilent {
-            "It did not answer in this network. Is it awake, and does its firewall let monadd take connections? Or switch Tailscale on here and there."
+            // Without Tailscale nobody says that the computer is on and only monadd is not.
+            "It did not answer in this network. Is it awake, does monadd run there, and does its firewall let monadd take connections? "
+                + "Or switch Tailscale on here and there."
         } else {
             "Is it awake? If it is, switch Tailscale on here and there."
         }

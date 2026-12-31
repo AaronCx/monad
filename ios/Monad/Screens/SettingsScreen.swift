@@ -82,9 +82,12 @@ struct SettingsScreen: View {
                 Text(machine.name).foregroundStyle(Look.ink)
                 Text(machine.stateLine).font(.footnote).foregroundStyle(Look.quiet)
                 if let line = machine.wayLine {
-                    // It can have a command in it.
-                    Text(line).font(.footnote).foregroundStyle(Look.quiet).textSelection(.enabled)
-                    if machine.way.isRefused { OpenSettings().font(.footnote.weight(.semibold)).foregroundStyle(Look.act) }
+                    Text(line).font(.footnote).foregroundStyle(Look.quiet)
+                    if let command = machine.wayCommand {
+                        // On one line whatever the size of the letters. It would break at a hyphen, and whoever reads it there would type a space.
+                        Text(command).font(.footnote.monospaced().weight(.semibold)).foregroundStyle(Look.ink).lineLimit(1).minimumScaleFactor(0.3).textSelection(.enabled)
+                    }
+                    if machine.way.isRefused { OpenSettings(isInRow: true).font(.footnote.weight(.semibold)).foregroundStyle(Look.act) }
                 }
             }
             Spacer(minLength: 0)
@@ -94,6 +97,10 @@ struct SettingsScreen: View {
         // Somebody may have run that command just now, and no computer tells of it by itself. A new pairing makes another model of the same computer.
         .task(id: ObjectIdentifier(machine)) {
             repeat { await machine.lookForWay() } while (try? await Task.sleep(for: .seconds(5))) != nil
+        }
+        // Whoever keeps the page open for that and does not see it would not know that it changed.
+        .onChange(of: machine.wayLine) {
+            if let line = machine.wayLine { announce([machine.name + ":", line, machine.wayCommand].compactMap(\.self).joined(separator: " ")) }
         }
     }
 

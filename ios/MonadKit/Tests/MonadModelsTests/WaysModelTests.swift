@@ -28,8 +28,10 @@ import Testing
     private static let address = HomeAddress(host: "192.168.50.20", port: 7333)
     private static let atHome = "In the same network, without Tailscale"
     private static let throughTailscale = "Through Tailscale"
+    /// The command stands below it.
     private static let howToOpen =
-        "Through Tailscale. To reach it at home without Tailscale, run \"monad device expose --home\" on the computer. Keep this page open until this line changes."
+        "Through Tailscale. To reach it at home without Tailscale, run this on the computer, and keep this page open until this line changes:"
+    private static let command = "monad device expose --home"
 
     /// A phone with one computer, and both of its ways there.
     @MainActor private struct Phone {
@@ -329,16 +331,22 @@ import Testing
     /// The command runs while the page is open, and nobody tells the phone.
     @Test func theLineChangesOnceTheComputerOpensItsDoor() async throws {
         let here = try await phone(with: FakeMachine(name: "Studio"), homes: [])
-        #expect(here.machine.wayLine == Self.howToOpen)
+        #expect(here.machine.wayLine == Self.howToOpen && here.machine.wayCommand == Self.command)
         await here.machine.lookForWay()
         #expect(here.machine.wayLine == Self.howToOpen && here.home.lines.isEmpty)
         await here.studio.set(homes: [Self.address])
         await here.machine.lookForWay()
         try await eventually("found") { here.machine.wayLine == Self.atHome }
+        #expect(here.machine.wayCommand == nil)
         // Closed again: the next answer says so.
         await here.studio.set(homes: [])
         await here.machine.refresh()
-        try await eventually("through Tailscale") { here.machine.wayLine == Self.howToOpen }
+        try await eventually("through Tailscale") { here.machine.wayLine == Self.howToOpen && here.machine.wayCommand == Self.command }
+        // It only helps where the line above it says what it is for.
+        here.patience.end()
+        await here.studio.set(isReachable: false)
+        try await eventually("away") { !here.machine.reach.isHopeful }
+        #expect(here.machine.wayLine == nil && here.machine.wayCommand == nil)
         await here.app.end()
     }
 
@@ -485,7 +493,7 @@ import Testing
         await app.becomeActive()
         let machine = try #require(app.machine(studio.id))
         try await eventually("online") { machine.reach == .online && machine.info != nil }
-        #expect(machine.wayLine == nil && machine.way == WayNow())
+        #expect(machine.wayLine == nil && machine.wayCommand == nil && machine.way == WayNow())
         await machine.lookForWay()
         #expect(tailnet.sent.count { $0 == "GET /machine" } == 1 && machine.wayLine == nil)
         await app.networkChanged()
