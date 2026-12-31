@@ -403,10 +403,12 @@ the computer, so while it is away their places stay empty until it is back. The 
 
 The computer needs `photos-v1`; without it there is no button. The button is pale where the model cannot see
 photos or the computer does not know whether it can, before a model is chosen, before the computer has said what
-it can do, and with five photos in the field. A tap says which it is. When you change the model, the photos stay
-and **Send** waits until you choose another model or take them out. When the model is changed while the photos
-are on their way, to one that cannot see them, to one of which that is not known, or to one that somebody else
-gets, the message stays on the phone and says so. Mixed sessions have no photos.
+it can do, while the server of a local model is off, and with five photos in the field. A tap says which it is.
+When you change the model, the photos stay and **Send** waits until you choose another model or take them out. A
+chat that keeps its model cannot get another one, so there the app tells you to start a new session for photos.
+When the model is changed while the photos are on their way, to one that cannot see them, to one of which that is
+not known, or to one that somebody else gets, the message stays on the phone and says so. Mixed sessions have no
+photos.
 
 ## Who says yes
 
