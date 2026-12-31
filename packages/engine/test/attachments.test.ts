@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -146,6 +146,25 @@ describe("the folder of the pictures", () => {
     store.keep(jpeg("three"));
     expect(readdirSync(folder).toSorted()).toEqual([sha256Hex(jpeg("three")), "a-link", "notes.txt"].toSorted());
     expect(existsSync(theirs)).toBe(true);
+  });
+
+  // On Windows that is each file which another program has open just then, such as a virus scanner. Here it is a folder that nobody may empty.
+  test.skipIf(!POSIX || process.getuid?.() === 0)("goes on where one cannot be removed now, and never says that it has a picture that it has not", () => {
+    const folder = newDir();
+    const store = new Attachments(folder, 2_500);
+    const [stuck, old, picture] = [jpeg("stuck"), jpeg("old"), jpeg("new", 2_000)];
+    const locked = join(folder, sha256Hex(stuck));
+    mkdirSync(join(locked, "deep"), { recursive: true });
+    chmodSync(locked, 0o500);
+    cleanups.push(() => chmodSync(locked, 0o700));
+    age(locked, 9);
+    store.keep(old);
+    age(join(folder, sha256Hex(old)), 8);
+    // The next oldest goes in its place.
+    expect(store.keep(picture)).toMatchObject({ sha256: sha256Hex(picture), size: 2_000 });
+    expect(readdirSync(folder).toSorted()).toEqual([sha256Hex(stuck), sha256Hex(picture)].toSorted());
+    expect(() => store.keep(stuck)).toThrow("EACCES");
+    expect(readdirSync(folder).toSorted()).toEqual([sha256Hex(stuck), sha256Hex(picture)].toSorted());
   });
 
   // On Windows the file would take its whole size on the disk.

@@ -27,12 +27,24 @@ export class Attachments {
   /** Keeps a picture, for which the oldest ones go where there is no room. The same bytes again are the same picture, and new. */
   keep(bytes: Uint8Array): StoredAttachment {
     const sha256 = sha256Hex(bytes);
-    if (!this.renew(sha256)) {
-      mkdirSync(this.folder, { recursive: true, mode: 0o700 });
-      this.makeRoom(bytes.length);
-      // Whatever has the name without being this picture: half of one, a link, a folder.
-      rmSync(this.pathOf(sha256), { recursive: true, force: true });
-      createOwnFile(this.pathOf(sha256), bytes);
+    // More than once: another monadd can be at the same one in this moment, and Windows removes no file that a program has open.
+    let refused: unknown;
+    for (let left = 5; !this.renew(sha256); left -= 1) {
+      if (left === 0) {
+        throw refused ?? new Error("something else has the picture's place");
+      }
+      try {
+        mkdirSync(this.folder, { recursive: true, mode: 0o700 });
+        // Whatever has the name without being this picture: half of one, a link, a folder. First, so that no other goes for nothing.
+        rmSync(this.pathOf(sha256), { recursive: true, force: true });
+        this.makeRoom(bytes.length);
+        if (createOwnFile(this.pathOf(sha256), bytes)) {
+          break;
+        }
+      } catch (error) {
+        refused = error;
+        Bun.sleepSync(5);
+      }
     }
     return { sha256, kind: ATTACHMENT_KIND, size: bytes.length };
   }
@@ -112,8 +124,12 @@ export class Attachments {
     for (const file of files) {
       const isHalf = file.path.endsWith(".tmp"); // A young one is an upload to another monadd, which needs it.
       if (isHalf ? file.at < Date.now() - LEFT_BEHIND_MS : used + size > this.maxBytes) {
-        rmSync(file.path, { recursive: true, force: true });
-        used -= file.size;
+        try {
+          rmSync(file.path, { recursive: true, force: true });
+          used -= file.size;
+        } catch {
+          // Something holds it now, so it goes the next time, and the one after it goes in its place.
+        }
       }
     }
   }
