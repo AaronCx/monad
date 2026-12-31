@@ -127,7 +127,7 @@ import Testing
         await chat.studio.set(providers: Self.settings())
         #expect(try await chat.send("p1") == .started)
         let refused = try await chat.next(.error)
-        #expect(refused.payload["message"] == "Nobody has agreed yet that ollama gets this chat as it is set up now. To agree, choose its model again. The message waits: choose another model, and it is sent.")
+        #expect(refused.payload["message"] == "Nobody has agreed yet that ollama gets this chat as it is set up now. To agree, choose its model again. The message waits: choose its model again, and it is sent.")
         try await chat.isTold(true, .choice, ["p1"])
         await #expect(throws: FakeProviderTests.needed) { try await chat.phone.choose(backend: Self.big, in: chat.session) }
         await #expect(throws: FakeProviderTests.needed) { try await chat.phone.agree(old, in: chat.session, machine: "Mac mini") }

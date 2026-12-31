@@ -1786,7 +1786,8 @@ public actor FakeMachine: Transport {
 
     /// What a person does to send a message that waits again, in monadd's words.
     private func whatSends(_ message: Waiting, in session: String, _ refused: OptionRefused.Option? = nil) -> String {
-        let other = refused == .effort ? "another effort or a model" : "another model"
+        let keepsModel = talks[session].map { FakeHarnesses.isLocal($0.summary.backend) } == true
+        let other = refused == .effort ? "another effort or a model" : keepsModel ? "its model again" : "another model"
         let waits = refused == nil ? "It waits" : "The message waits: choose \(other)"
         guard let summary = talks[session]?.summary, summary.writable else {
             let unsigned = message.isSigned ? "" : " In fix mode take it back instead and send it again: it has no signature."
