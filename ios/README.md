@@ -389,14 +389,20 @@ Nothing leaves the phone before **Send** or **Start**. The app sends a smaller c
 longest edge, without the place, the time and the device that the camera wrote into the original. What the photo
 shows is not changed, so look at it before you send it.
 
-The photos go to the computer first, one after the other, and the message only when all of them are there. Keep
-the app open until then, because iOS stops an app that is not on screen. Where a message in a conversation needs
-your fingerprint, it is asked for after the last photo and only while at least half of the photos are on screen.
-A new session asks for it after the last photo too, while its sheet, or its page about who gets the chat, is on
-screen. Until the message is out **Take back** gives you words and photos back, and in a new session **Stop**
-ends it before anything has started. When a photo does not get through, the message was not sent, and **Again**
-goes on with what is missing. A message behind it waits for you too, also after you took the one with the photos
-back.
+The photos go to the computer first, one after the other, and the message only when all of them are there. Keep the
+app open until then, because iOS stops an app that is not on screen. Where a message in a conversation needs your
+fingerprint, it is asked for after the last photo, and only once you could see what you sign: each photo was on
+screen in this conversation, at least half of it and as a picture, and at least half of the place of the photos is
+on screen at that moment. They need not all fit at once: scroll to each, then tap **Again**. The keyboard closes
+when you send such a message, to make room. While a photo is still loading, or did not load, the app says so and
+asks for no fingerprint. When a photo cannot be shown on this phone at all, or is neither here nor on the computer
+any more, take the message back, take that photo out, and send the rest.
+
+A new session asks for your fingerprint after the last photo too, while its sheet, or its page about who gets
+the chat, is on screen. Until the message is out **Take back** gives you words and photos back, and in a new
+session **Stop** ends it before anything has started. When a photo does not get through, the message was not
+sent, and **Again** goes on with what is missing. A message behind it waits for you too, also after you took the
+one with the photos back.
 
 The agent gets the photos before the words. They are in a folder of monad's on the computer, and every phone
 paired with it can see them. Photos that were there before you took their message back stay there; the app
@@ -707,9 +713,11 @@ each tool, with neutral names and paths.
 - The app has no access to the photo library. iOS shows it, and gives the app copies of what the person chose. The app
   removes each once its smaller copy is made.
 - A signed message counts for its photos too, by the hash of each. The app shows the very bytes that it signs, not
-  cut. For a message in a conversation it asks for the finger only while at least half of its photos are on screen.
-  For a start the sheet in which they were chosen has to be open, and the photos can be scrolled away there or behind
-  the page that says who gets the chat.
+  cut. For a message in a conversation it asks for the finger only once each of its photos was drawn and at least half
+  of it on screen, on that screen of the conversation, and while at least half of their place is on screen. A spinner or
+  a sign in the place of a photo does not count, and what one screen showed does not count for another. For a start the
+  sheet in which they were chosen has to be open, and the photos can be scrolled away there or behind the page that says
+  who gets the chat.
 - What it does not know stays visible: unknown events, states and kinds are kept as they came. What it
   cannot read is shown as such, with its place in the conversation, and takes nothing else with it.
 - The same log gives the same rows, by whichever way it came: live, in pages, or with the app ended
