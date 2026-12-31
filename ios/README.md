@@ -157,8 +157,8 @@ Tailscale with another account than at the pairing. Sign in with that account ag
 goes on by itself. In the same network nobody asks for that account. The app does not resend a failed message.
 
 Archiving takes a session off the list. Where the session asks a person it does nothing else: its agent goes on, an
-open question still waits for an answer, and what you typed and did not send stays on the phone. The search finds
-the session again. [Where not everything asks](#when-a-session-does-not-ask) the computer also has it ask again.
+open question still waits for an answer, and what you typed and did not send stays on the phone, with its photos. The
+search finds the session again. [Where not everything asks](#when-a-session-does-not-ask) the computer also has it ask again.
 
 Check the conversation before retrying an uncertain send.
 Older messages that did not load while the computer was away are asked for again when it is back.
@@ -338,8 +338,10 @@ example one that you took back, or one from another device. It is pale, with **T
 below it stands how its turn ended. As long as no other message came after it and nothing sends it any more, it has
 **Send again**. The phone then asks the computer first what became of it, and it runs once, however often and on
 however many phones you tap. When the chat is too long for its model, **Choose** stands there until another model is
-chosen, because the same one would not take it either. A row that says that a message had to wait has **Take back**
-while that waits, unless the message stands below the conversation, where it has its own.
+chosen, because the same one would not take it either. A message with a file that is no photo, from a later app on
+another device, has neither: this app would send it without the file, and it says so. A row that says that a
+message had to wait has **Take back** while that waits, unless the message stands below the conversation, where it
+has its own.
 
 Messages of one conversation go out one after the other. One that still waits on the phone has not
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
@@ -375,6 +377,50 @@ In the Debug simulator, launch with `-demo YES -waitingDemo YES` and open **Wait
 **Older queue** or **Paused queue** for synthetic examples. The first queue empties when the
 demo enters the background. With `-demo YES -refuses YES` the model of **Names for a sourdough starter** is not
 accepted any more, so a message there comes back and waits for another choice.
+
+## Photos in a message
+
+Tap the button with the picture where you write, and choose up to five photos. iOS shows your library and gives
+the app only the ones you choose, so the app asks for no permission. They stand above the field until you send.
+Tap one to see it large or to take it out. A message can also be photos alone, and a new session can start with
+photos too.
+
+Nothing leaves the phone before **Send** or **Start**. The app sends a smaller copy, at most 2,000 pixels on its
+longest edge, without the place, the time and the device that the camera wrote into the original. What the photo
+shows is not changed, so look at it before you send it.
+
+The photos go to the computer first, one after the other, and the message only when all of them are there. Keep the
+app open until then, because iOS stops an app that is not on screen. Where a message in a conversation needs your
+fingerprint, it is asked for after the last photo, and only once you could see what you sign: each photo was on
+screen in this conversation, at least half of it and as a picture, and at least half of the place of the photos is
+on screen at that moment. They need not all fit at once: scroll to each, then tap **Again**. The keyboard closes
+when you send such a message, to make room. While a photo is still loading, or did not load, the app says so and
+asks for no fingerprint. Tap a photo that did not load, and the app loads it again. When a photo cannot be shown on
+this phone at all, or is neither here nor on the computer any more, take the message back, take that photo out, and
+send the rest.
+
+A new session asks for your fingerprint after the last photo too, while its sheet, or its page about who gets
+the chat, is on screen. Until the message is out **Take back** gives you words and photos back, and in a new
+session **Stop** ends it before anything has started. When a photo does not get through, the message was not
+sent, and **Again** goes on with what is missing. A message behind it waits for you too, also after you took the
+one with the photos back.
+
+The agent gets the photos before the words. They are in a folder of monad's on the computer, and every phone
+paired with it can see them. Photos that were there before you took their message back stay there; the app
+cannot delete them. When 2 GB are full the oldest go, and the conversation says that a photo is not there any
+more. The phone keeps a photo on its own disk only until the computer has its message. What you did not send
+stays on the phone with its photos, also in a session that you archive. A phone without room for the photos has
+them only until the app ends or you archive the session. The photos in the conversation come from the computer,
+so while it is away their places stay empty until it is back. The words are there all the time.
+
+The computer needs `photos-v1`; without it there is no button. The button is pale where the model cannot see
+photos or the computer does not know whether it can, before a model is chosen, before the computer has said what
+it can do, while the server of a local model is off, and with five photos in the field. A tap says which it is.
+When you change the model, the photos stay and **Send** waits until you choose another model or take them out. A
+chat that keeps its model cannot get another one, so there the app tells you to start a new session for photos.
+When the model is changed while the photos are on their way, to one that cannot see them, to one of which that is
+not known, or to one that somebody else gets, the message stays on the phone and says so. It stays there too when
+no answer came to your change of the model, and **Again** sends it. Mixed sessions have no photos.
 
 ## Who says yes
 
@@ -570,7 +616,7 @@ same computer has a different device identity, so pairing anew costs access to t
   - `Pairing`: from the code to the record of the computer, as a value that knows no network and no view.
   - `Transcript`: from log events to the rows of a conversation, the window a screen holds, the feed of
     one open session. `MixedTranscript` reads pages into memory and resumes from the latest event.
-  - `Store` keeps ordinary transcripts, drafts and the outbox in SQLite.
+  - `Store` keeps ordinary transcripts, drafts, the outbox and the photos of messages that were not sent in SQLite.
   - `Render`: Markdown that grows, line diffs, colours for code, and text that shows what it hides.
   - `Fake` supplies signed in-memory computer fixtures for Debug builds.
 - `MonadKit/Sources/MonadModels` holds screen state and actions without SwiftUI.
@@ -608,6 +654,11 @@ screen gallery, and with `-only 2` those pictures whose names begin with "2".
 `-gallery 112-asking-keyboard` a conversation in which Claude decides. `-gallery 138-who-from-the-list` opens a new session
 on a computer that allows the phone both choices of [who says yes](#who-says-yes).
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
+`-handsIn 3` has the button for [photos](#photos-in-a-message) add three drawn ones, without the picker of iOS. With
+`-demo YES` the conversation **Read the whiteboard** has two already, and with `-signs YES` as well each message there is
+signed, and in the long one of `-long YES` too. With `-losesPhoto YES` the next photo for **Studio** does not get through, so
+its message waits with **Again**. The picker itself has a test that runs only with `TEST_RUNNER_MONAD_PICKER=1` in front of
+`make uitest`.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
 the phone signs, seals and checks the same bytes as monadd, one of `packages/protocol/src/machine-examples.json`,
@@ -617,7 +668,8 @@ same for the folders in which one can start, one each of `packages/protocol/src/
 decides, one of `packages/protocol/src/ways-examples.json`, how a computer says where it is at home, and the
 certificate that it has there, one of `packages/protocol/src/codex-examples.json`, starts, refusals,
 questions and the log of a command with Codex, one of `packages/protocol/src/opencode-examples.json`, the same with
-opencode, two conversations as claude-agent-acp 0.117.1 sent them, and the permission cards that monadd makes for
+opencode, one of `packages/protocol/src/photos-examples.json`, messages with photos and what the computer answers to
+them, two conversations as claude-agent-acp 0.117.1 sent them, and the permission cards that monadd makes for
 each tool, with neutral names and paths.
 
 ## Security and design rules
@@ -659,6 +711,14 @@ each tool, with neutral names and paths.
   too. The permission card UI offers one-time approval only after measuring the visible action and location.
   An incomplete or unfamiliar card cannot be approved. A changed card must be read again.
   A compact strip opens the question on its own screen when space is tight.
+- The app has no access to the photo library. iOS shows it, and gives the app copies of what the person chose. The app
+  removes each once its smaller copy is made.
+- A signed message counts for its photos too, by the hash of each. The app shows the very bytes that it signs, not
+  cut. For a message in a conversation it asks for the finger only once each of its photos was drawn and at least half
+  of it on screen, on that screen of the conversation, and while at least half of their place is on screen. A spinner or
+  a sign in the place of a photo does not count, and what one screen showed does not count for another. For a start the
+  sheet in which they were chosen has to be open, and the photos can be scrolled away there or behind the page that says
+  who gets the chat.
 - What it does not know stays visible: unknown events, states and kinds are kept as they came. What it
   cannot read is shown as such, with its place in the conversation, and takes nothing else with it.
 - The same log gives the same rows, by whichever way it came: live, in pages, or with the app ended

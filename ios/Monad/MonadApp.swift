@@ -7,6 +7,8 @@ struct MonadApp: App {
     @State private var app = AppModel(.phone())
     @Environment(\.scenePhase) private var phase
 
+    init() { PickedPhoto.removeLeftovers() }
+
     var body: some Scene {
         WindowGroup {
             #if DEBUG

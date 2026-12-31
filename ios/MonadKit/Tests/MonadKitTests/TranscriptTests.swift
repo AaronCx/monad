@@ -462,6 +462,74 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         #expect([[], ["plan"], ["plan", "auto"], ["default", "plan"], ["plan", 7], [.null]].map(planning) == [nil, true, false, true, true, nil])
     }
 
+    // MARK: Photos of a message
+
+    private static let hashes = ["1", "2", "3"].map { String(repeating: $0, count: 63) + "f" }
+    private func link(_ address: String, name: String = "Photo 1.jpg") -> JSONValue {
+        ["type": "resource_link", "uri": .string(address), "name": .string(name), "mimeType": "image/jpeg", "size": 360]
+    }
+    private func words(_ text: String) -> JSONValue { ["type": "text", "text": .string(text)] }
+    /// The row of a message with these blocks.
+    private func row(_ blocks: [JSONValue]) throws -> TranscriptRow {
+        try #require(build([LogEvent(seq: 1, kind: .prompt, payload: ["prompt": .array(blocks), "_meta": ["monad.sh/promptId": "p"]])]).first)
+    }
+
+    @Test func aMessageHasItsPhotosBesideItsWords() throws {
+        for count in [1, 3] {
+            let hashes = Self.hashes.prefix(count), links = hashes.enumerated().map { link("monad-attachment:\($1)", name: "Photo \($0 + 1).jpg") }
+            let row = try row(links + [words("Look at\nthis")])
+            #expect(row.content == .prompt(text: "Look at\nthis", id: "p"))
+            #expect(row.pictures?.map(\.sha256) == Array(hashes) && row.pictures?.map(\.name) == ["Photo 1.jpg", "Photo 2.jpg", "Photo 3.jpg"].dropLast(3 - count))
+            #expect(row.pictures?.allSatisfy { $0.size == 360 } == true)
+            #expect(row.prompt == NewPrompt(id: "p", text: "Look at\nthis", attachments: PhotosExamples.named(Array(hashes))))
+        }
+        let none = try row([words("Look")])
+        #expect(none.pictures == nil && none.prompt == NewPrompt(id: "p", text: "Look"))
+        // Without words there is no block for them.
+        let alone = try row([link("monad-attachment:\(Self.hashes[0])")])
+        #expect(alone.content == .prompt(text: "", id: "p") && alone.pictures?.count == 1)
+        // What nobody sent from a phone has no id to be sent again by.
+        #expect(build([asks(1, "go"), says(2, "ok")]).allSatisfy { $0.prompt == nil })
+    }
+
+    /// Any other address is shown, so that nothing disappears without a word.
+    @Test(arguments: [
+        "file:///notes.txt", "monad-attachment:", "monad-attachment:\(hashes[0].dropLast())", "monad-attachment:\(hashes[0])0", "monad-attachment:\(hashes[0].uppercased())",
+        "x-monad-attachment:\(hashes[0])", "monad-attachment:\(hashes[0].dropLast())\u{E9}",
+    ]) func anotherLinkStaysInTheWords(address: String) throws {
+        let row = try row([link(address), words("Look")])
+        #expect(row.content == .prompt(text: "\(address)\nLook", id: "p") && row.pictures == nil)
+        #expect(try self.row([["type": "audio", "uri": .string("monad-attachment:\(Self.hashes[0])")]]).pictures == nil)
+    }
+
+    /// A later app can send more than photos. What is no photo is named, and is not looked for as one.
+    @Test func whatIsNoPhotoIsNamed() throws {
+        let photo = link("monad-attachment:\(Self.hashes[0])")
+        for kind in ["text/plain", "image/heic", ""] {
+            let file: JSONValue = ["type": "resource_link", "uri": .string("monad-attachment:\(Self.hashes[1])"), "name": "build.log", "mimeType": .string(kind), "size": 12]
+            let both = try row([photo, file, words("Look")])
+            #expect(both.content == .prompt(text: "[build.log]\nLook", id: "p") && both.pictures?.map(\.sha256) == [Self.hashes[0]], "\(kind)")
+            // Without the file it would be another message, so the row says that it had one.
+            #expect(both.hasOtherFile == true, "\(kind)")
+            let alone = try row([file])
+            #expect(alone.content == .prompt(text: "[build.log]", id: "p") && alone.pictures == nil && alone.hasOtherFile == true, "\(kind)")
+        }
+        // One that says nothing of its kind is of a computer that has only photos.
+        let plain: JSONValue = ["type": "resource_link", "uri": .string("monad-attachment:\(Self.hashes[0])"), "name": "Photo 1.jpg"]
+        #expect(try row([plain]).pictures?.count == 1)
+        for one in [try row([plain]), try row([photo, words("Look")]), try row([words("[build.log]\nLook")])] { #expect(one.hasOtherFile == nil) }
+    }
+
+    /// The words of a person are no photo, whatever is in them. That is written down, because a copy of an older app has the photos so.
+    @Test func whoeverWritesSuchAnAddressSendsNoPhoto() throws {
+        let address = "monad-attachment:\(Self.hashes[0])"
+        for text in [address, "\(address)\nLook"] {
+            let row = try row([words(text)])
+            #expect(row.content == .prompt(text: text, id: "p") && row.pictures == [] && row.prompt == NewPrompt(id: "p", text: text))
+        }
+        for text in ["Look\n\(address)", "\(address) Look"] { #expect(try row([words(text)]).pictures == nil) }
+    }
+
     // MARK: A message that went back
 
     private func refusal(_ id: String, _ refused: String = "model") -> TranscriptRow.Content {

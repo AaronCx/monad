@@ -1,7 +1,8 @@
 # 0024: Pictures and text files in a message from the phone
 
 Date: 2026-12-30
-Status: accepted. The computer's side is built: pictures (`photos-v1`), and text files on the same ways (`files-v1`, "Text files" below). The app uses neither yet.
+Status: accepted. The computer's side is built: pictures (`photos-v1`), and text files on the same ways (`files-v1`, "Text files" below). The app sends
+pictures (`ios/README.md`, "Photos in a message") and no text files yet. No iPhone has sent any.
 Context: a person who is not at the computer photographs a screen, a drawing or an error, and wants to ask about it, or has a log, a table or a PDF on the
 phone. Until now a phone's message was text alone.
 
@@ -125,6 +126,8 @@ ending. A PDF without text, a scan for one, is pictures: the phone offers its pa
 - **An older monadd on the same database** sends a message that waited without its pictures, because it does not know the column. One that has only pictures goes out as an empty text. A
   session's log that has pictures it shows as links. The README says so under "Before you go back to an older monad".
 - A picture lasts only as long as there is room. An old chat can lose what it was about.
+- A message with photos needs longer until it is out, and the app has to stay open meanwhile. Photos of a message that was taken back before it went out stay on the computer until their room is
+  needed: there is no request that deletes them.
 - **A picture that the model's server refuses ends a chat with opencode or Codex.** monad sees the beginning and the end of a picture, and nothing of what is broken between them or of what a server does not want. Both send
   the whole chat again with every message, so every later answer fails too, and monad cannot take a picture out of it. Nothing says for certain that it was the picture. So where an answer fails in a chat that has one,
   the log says that too: "If it was a picture, start a new chat: this one sends it again with every message." It says so only until the model has answered since the last picture came, because then it takes them. Claude Code takes such a picture out by itself and answers (seen with the pinned version).
