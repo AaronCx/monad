@@ -700,7 +700,7 @@ On the computer:
 ```
 monad device expose              # publish the app listener inside your tailnet after confirmation
 monad device pair                # show a code; type the phone's six digits here, then the four from here on the phone
-monad device expose --home       # let paired phones in from the home network too, without Tailscale
+monad device expose --home       # or in place of the first: the network at home, without Tailscale
 monad device expose --relay relay.example.net:7334   # and from anywhere, through a relay of yours
 monad device list
 ```
@@ -721,19 +721,21 @@ nothing secret of it. The daemon's own token never leaves the computer.
 On a Mac `monad daemon install` has monadd start by itself when you sign in, and again after a crash, so that the phone finds
 it. Tailscale has to start by itself too. Without that, and on other computers, run `monad daemon start` there after a restart, also over SSH.
 The pairing stays. [Decision record 0022](docs/decisions/0022-monadd-starts-by-itself.md) has what changes with it.
-To withdraw the app listener from the tailnet, run `monad device unexpose`.
+To withdraw the app listener from the tailnet, run `monad device unexpose`. It ends that way alone, and says which of the two below are still on.
 [Decision record 0014](docs/decisions/0014-app-door.md) describes the boundaries.
 
-**At home without Tailscale.** `monad device expose --home` opens a second way for the phones that you paired: TLS 1.3 on port 7333,
-with the key that the phone knows since the pairing, so nobody in the network can read along or take the computer's place. Nothing
-has to be paired again. It is off until you run that, `monad device list` says how it stands, and `monad device unexpose --home`
+**At home without Tailscale.** `monad device expose --home` opens another way for your phones: TLS 1.3 on port 7333,
+with the key that the phone has from the pairing's code, so nobody in the network can read along or take the computer's place. It needs no
+account. `monad device pair` then shows a code with this computer's addresses at home in it, for a phone in the same network, and phones that are paired
+already need no new pairing. It is off until you run that, `monad device list` says how it stands, and `monad device unexpose --home`
 closes it. The app takes this way by itself where it finds the computer, and Tailscale everywhere else. What it says of that, and how
-it chooses, is in [the app's README](ios/README.md#at-home-and-on-the-go). No iPhone has used it yet. Know this before you open it:
+it chooses, is in [the app's README](ios/README.md#at-home-and-on-the-go). It does not read such a code yet: with Tailscale on too, the link below the code
+works in it as before. No iPhone has used any of this yet. Know this before you open it:
 
 - It is open in every private network that the computer joins, also in a cafe. Others there can see that something answers, and can
   know the computer again by it. Whoever is not paired gets nothing else.
 - The computer's firewall may have to let `monadd` take connections.
-- Pairing still needs `monad device expose`. A phone that is not at home needs that too, or a relay (below).
+- A phone that is not at home needs Tailscale (`monad device expose`) or a relay (below). It hears of either when it reaches the computer at home, and needs no new pairing for it.
 - Before you go back to an older monad, close it: an older `monadd` refuses the settings with it, and phones reach nothing.
 
 [Decision record 0023](docs/decisions/0023-home-door.md) has the design and what it costs.
@@ -773,7 +775,7 @@ only a server will do.
 
 - `monad device list` says how the line stands, and why not when it does not. `monad device unexpose --relay` switches it off.
 - `monadd` opens no port in your network for this. It calls the relay while a phone is paired, and again by itself when the line breaks.
-- Pairing still needs `monad device expose`.
+- No phone pairs through a relay. For that it has to be at home (`expose --home`) or in your tailnet.
 - Before you go back to an older monad, switch it off, as with `--home`.
 
 **A lost phone.** Run `monad device revoke <name or id>` on each computer: that shuts it out on every way. Remove it from your tailnet too,
