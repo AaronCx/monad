@@ -41,8 +41,8 @@ public final class PhotoTray {
     public var isEmpty: Bool { items.isEmpty }
     /// How many are being made.
     public var making: Int { items.count { $0.sha256 == nil } }
-    /// For how many more there is room.
-    public var room: Int { Self.most - items.count }
+    /// For how many more there is room. A message of another program that was taken back can have more than this app chooses.
+    public var room: Int { max(0, Self.most - items.count) }
 
     /// As a message names them. The names go by their place, because iOS tells none, and a message that is sent once more has to have the same.
     var attachments: [Attachment] {

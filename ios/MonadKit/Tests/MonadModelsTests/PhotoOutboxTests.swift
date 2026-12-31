@@ -351,9 +351,9 @@ import Testing
         try await eventually("the field is kept") { try await store.outbox(for: stage.session).flatMap(ConversationModel.photos(in:)) == [photo.sha256] }
         #expect(try await stage.kept(photo).isEmpty)
         let next = try await stage.endAndStart()
-        #expect(next.talk.readyPhoto(photo.sha256) == nil)
+        #expect(next.talk.readyPhoto(photo.sha256, longest: PhotoShelf.tile) == nil)
         #expect(try await next.talk.photo(photo.sha256, longest: PhotoShelf.tile, isFirst: false).width == 30)
-        #expect(next.talk.readyPhoto(photo.sha256) != nil && next.talk.whyNotThese == nil)
+        #expect(next.talk.readyPhoto(photo.sha256, longest: PhotoShelf.tile) != nil && next.talk.whyNotThese == nil)
         #expect(await stage.host.requests.count { $0 == "POST /attachments/read" } == 1)
         // It is known by that to be there, so it does not go there once more.
         await next.talk.send()
