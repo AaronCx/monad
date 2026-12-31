@@ -672,7 +672,7 @@ whose model Claude Code no longer offers waits until you choose another one. Whe
 send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too.
 
-A message can have up to five pictures and text files, once the app sends them, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md). Claude Code, Codex, opencode and the models of monad's own that see get the pictures, and so does a local model that sees in Claude Code.
+A message from the phone can have up to five pictures, or text files once the app sends those too, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md). Claude Code, Codex, opencode and the models of monad's own that see get the pictures, and so does a local model that sees in Claude Code.
 Every model gets a text file: a log, code, a table, or the text of a PDF. The words and the files of a message can have 256 KB together.
 
 That is more than many a local model holds. monad then does not send the message, and says what helps.
