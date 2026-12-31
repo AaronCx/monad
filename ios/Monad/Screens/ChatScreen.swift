@@ -606,7 +606,7 @@ struct ChatScreen: View {
                 small("Send again") { await talk.sendAnew(row.id) }.opacity(talk.isSendingAnew ? 0 : 1).overlay { if talk.isSendingAnew { ProgressView().controlSize(.small) } }
                     .disabled(talk.isSendingAnew || whyNot != nil)
             case .chooseFirst where talk.canChoose: small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts")
-            case .chooseFirst, .none: EmptyView()
+            case .chooseFirst, .hasOtherFile, .none: EmptyView()
             }
         }
     }
