@@ -71,8 +71,11 @@ extension PairingAnswer {
     init(_ came: Result<Data, MachineFailure>) {
         switch came {
         case .success(let body): self = Self.read(body)
-        // This is one of the unreachable ones too.
+        // These four are unreachable ones too.
         case .failure(.noMonadd): self = .noMonadd
+        case .failure(.nobodyAtHome): self = .notAtHome(.silent)
+        case .failure(.homeNotAllowed): self = .notAtHome(.notAllowed)
+        case .failure(.noHomeNetwork): self = .notAtHome(.noNetwork)
         case .failure(.unreachable): self = .nothing
         case .failure(.notThrough): self = .notThrough
         case .failure(.stranger(let status)): self = .stranger(status: status)

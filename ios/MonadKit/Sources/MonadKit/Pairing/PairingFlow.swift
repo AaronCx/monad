@@ -21,10 +21,34 @@ public enum PairingAnswer: Hashable, Sendable {
     /// Any other unsigned answer.
     case stranger(status: Int)
     case nothing
+    /// The computer of a code with addresses at home was not found, so nobody was asked.
+    case notAtHome(HomeMiss)
     /// The request key cannot sign while the phone is locked, so nothing was sent.
     case locked
     /// The request key does not open any more.
     case keyGone
+}
+
+extension PairingAnswer {
+    /// Whether the computer said it. Anybody on the way can say the rest.
+    var isSigned: Bool {
+        switch self {
+        case .requested, .waiting, .confirmed, .paired, .refused, .unreadable: true
+        case .noMonadd, .notThrough, .stranger, .nothing, .notAtHome, .locked, .keyGone: false
+        }
+    }
+}
+
+/// Why no answer came from the computer of a code with addresses at home.
+public enum HomeMiss: Hashable, Sendable, CaseIterable {
+    /// Nobody there showed the key, and nobody answered through Tailscale, or the code has no name in it.
+    case silent
+    /// iOS does not let this app into the local network, or still asks the person.
+    case notAllowed
+    /// The phone is in no private network.
+    case noNetwork
+    /// Somebody there showed the key, was asked, and no answer came. A second try right after it brought none either.
+    case broke
 }
 
 /// Where a code came from. The camera sees what is on a screen in front of the person, and a text can have come from anybody.
@@ -52,6 +76,10 @@ public enum PairingEnd: Hashable, Sendable, CaseIterable {
     case doesNotWork
     /// Another code with the same id is not the same, so one of the two was changed. The phone cannot know which.
     case changed
+    /// The computer that has the key of the code, and answered at home, does not know it. Nobody signed that either.
+    case unknownThere
+    /// The computer said, signed, that it removed this phone.
+    case removed
     /// What the phone had kept of it was not whole.
     case broken
     /// One of the phone's two keys for it cannot be used any more.
@@ -83,6 +111,8 @@ public enum PairingNotice: Hashable, Sendable {
 public enum PairingTrouble: Hashable, Sendable {
     // The phone goes on asking by itself.
     case unreachable
+    /// `hasTailnet`: the code has a name in Tailscale too, so the computer was looked for there as well.
+    case notAtHome(HomeMiss, hasTailnet: Bool)
     case noMonadd
     case notThrough
     case stranger
@@ -150,8 +180,9 @@ public struct PairingFlow: Sendable {
         case mayReplace(Bool)
         /// Whether something was written or deleted.
         case wrote(Bool, number: Int)
-        /// `door` is the one that the phone knows after it.
-        case answered(PairingAnswer, door: String?, number: Int)
+        /// `door` is the one that the phone knows after it. `at` is where the question went, when that was home: whoever is there had shown the key
+        /// of the code.
+        case answered(PairingAnswer, door: String?, at: HomeAddress? = nil, number: Int)
         case pauseIsOver(number: Int)
         /// What the person typed as the computer's four digits.
         case entered(String)
@@ -203,6 +234,8 @@ public struct PairingFlow: Sendable {
     private var current = State.opening
     /// As the Keychain has it, but for a door or addresses at home that could not be written.
     private var item: PairingItem?
+    /// Where the computer answered last, when that was at home. Nil also before its first answer to this code since the app was started.
+    private var place: HomeAddress?
     private var isLate = false
     private var candidate: Candidate?
     /// The code that could not be taken last. The camera sees it many times in a second.
@@ -269,8 +302,17 @@ public struct PairingFlow: Sendable {
     }
     /// Whether nothing goes on before the person taps.
     public var isHeld: Bool { held != nil || state == .opening && trouble != nil }
-    /// Whom the person pairs with.
-    public var host: String? { item?.link.host }
+    /// Whom the person pairs with, by where the answer came from. At home only the key was compared, and whoever makes a false code writes his own key
+    /// into it and any name that he likes. So it is the address there, which stands beside the code on the computer too. Through Tailscale it is the name,
+    /// and the system has checked that.
+    public var host: String? { item.map { place?.host ?? $0.link.host } }
+    /// What the code calls the computer, where that answers at home and so nobody has checked it.
+    public var uncheckedName: String? { place == nil ? nil : item?.link.name }
+    /// False while `host` is a list of addresses.
+    public var hasOneName: Bool {
+        guard let link = item?.link, place == nil else { return true }
+        return link.name != nil || link.homes.count == 1
+    }
     /// Whether this is the code that is under way, in either of its two texts. Whoever looked for another one has only found that one again.
     /// False while it has addresses at home that the phone cannot keep yet: the camera goes on, and sees it once more a moment later.
     public func has(_ text: String, from source: CodeSource = .text) -> Bool {
@@ -311,6 +353,7 @@ public struct PairingFlow: Sendable {
         case .returned:
             if current == .opening { return [.readStore] }
             if trouble == .locked { return goOnAfterATap() }
+            if case .notAtHome(.notAllowed, _) = trouble { return askAfterAnAllow() }
             return awaited == nil ? tidy() : []
         case .tryAgain: return current == .opening ? [.readStore] : goOnAfterATap()
         case .stored(let stored, let ended): return open(stored, ended, now)
@@ -322,9 +365,11 @@ public struct PairingFlow: Sendable {
             (self.candidate, refused) = (nil, (candidate.text, now))
             return []
         case .wrote(let isDone, let number): return wrote(isDone, number, now)
-        case .answered(let answer, let door, let number):
+        case .answered(let answer, let door, let home, let number):
             guard case .answer(let question) = came(number) else { return [] }
-            return learn(door) + take(answer, to: question, door)
+            // Without a signature it can be a word of Tailscale's, as a 502 is, and that says nothing of who the computer is.
+            if home != nil || answer.isSigned { place = home }
+            return learn(door) + take(answer, to: question, door, isAtHome: home != nil)
         case .pauseIsOver(let number): return came(number) == nil ? [] : ask()
         case .entered(let text): return enter(text)
         case .computerShowsNoCode:
@@ -467,7 +512,7 @@ public struct PairingFlow: Sendable {
         ended.add(mark)
         last = why.map { (mark, $0) }
         (isMarkMissing, isItemLeft) = (true, true)
-        (self.item, isLate, awaited, held, trouble) = (nil, false, nil, nil, nil)
+        (self.item, place, isLate, awaited, held, trouble) = (nil, nil, false, nil, nil, nil)
     }
 
     /// The mark first, then the item goes: the same code would begin anew otherwise. What does not work now is done when the app is
@@ -569,6 +614,13 @@ public struct PairingFlow: Sendable {
         return [.askToken(item, approval, number: wait(for: .answer(.tokenWithApproval)))]
     }
 
+    /// The person was asked by iOS, or comes from its settings, and can have allowed the local network. A question that is under way hears that by itself.
+    private mutating func askAfterAnAllow() -> [Effect] {
+        trouble = nil
+        guard case .pause = awaited?.what else { return [] }
+        return ask()
+    }
+
     private mutating func pause(_ seconds: Int, _ trouble: PairingTrouble?) -> [Effect] {
         self.trouble = trouble
         return [.pause(.seconds(seconds), number: wait(for: .pause))]
@@ -602,7 +654,7 @@ public struct PairingFlow: Sendable {
         }
     }
 
-    private mutating func take(_ answer: PairingAnswer, to question: Question, _ door: String?) -> [Effect] {
+    private mutating func take(_ answer: PairingAnswer, to question: Question, _ door: String?, isAtHome: Bool) -> [Effect] {
         guard let item else { return [] }
         let isOut = item.approvalWentOut
         // Once the approval went out, the answer to it can be there at any moment. Late, it can be a long time.
@@ -611,7 +663,7 @@ public struct PairingFlow: Sendable {
         case .paired(let deviceId):
             // Only the approval key makes a device.
             guard isOut else { return end(.notByUs) }
-            guard let record = PairingRecord(item, deviceId: deviceId) else { return hold(.ask, .unreadable) }
+            guard let record = PairingRecord(item, deviceId: deviceId, at: place) else { return hold(.ask, .unreadable) }
             (current, trouble) = (.recording, nil)
             return [.writeRecord(record, number: wait(for: .record(record)))]
         case .requested(let random):
@@ -635,7 +687,14 @@ public struct PairingFlow: Sendable {
         case .unreadable: return hold(.ask, .unreadable)
         case .noMonadd: return pause(seconds, .noMonadd)
         case .notThrough: return pause(seconds, .notThrough)
-        case .nothing: return pause(seconds, .unreachable)
+        case .notAtHome(let miss): return pause(seconds, .notAtHome(miss, hasTailnet: item.link.isInTailnet))
+        case .nothing:
+            // Nobody has to look for a Tailscale that has no part in it, or that he does not have.
+            let isOfHome = isAtHome || item.link.isForTheCameraOnly && !item.link.isInTailnet
+            return pause(seconds, isOfHome ? .notAtHome(.broke, hasTailnet: item.link.isInTailnet) : .unreachable)
+        case .stranger(let status) where isAtHome && [401, 403, 429].contains(status):
+            // The key is the computer's, so this is too: its door does not know this pairing.
+            return end(.unknownThere)
         case .stranger(let status):
             // The door that is open now does not know the code. A code that works never gets a 429.
             return status == 429 || status == (question == .pair ? 403 : 401) ? end(.doesNotWork) : pause(seconds, .stranger)
@@ -649,6 +708,7 @@ public struct PairingFlow: Sendable {
         case "pairing_expired": return end(.expired)
         case "pairing_failed": return end(.failed)
         case "pairing_used": return end(.used)
+        case "device_revoked": return end(.removed)
         case "nonce_refused" where question == .tokenWithApproval, "signature_invalid" where question == .tokenWithApproval: return ask()
         case "request_repeated": return pause(seconds, nil)
         case "too_many_requests": return pause(60, .tooManyRequests)
