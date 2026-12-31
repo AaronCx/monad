@@ -19,6 +19,7 @@ What this is good for, plainly: Claude Code's way of working, with the settings 
 request has some 750 tokens, and Claude Code's 4,400, so more of the model's room is left for the work. And **nobody has shown that a model does better in Claude Code than in monad's own loop.** In a first trial with a model
 of 27B, before the limits on thinking and pictures below, it solved 2 of 8 tasks, and monad's own loop between two and three of the same on average. With both limits three of the
 tasks ran once more, and none was solved within its 15 minutes: a picture and an endless thought no longer ended a chat, and nothing was faster, because the time goes into what the model writes.
+In a second trial, on 2026-12-31 with four small tasks over and over, gpt-oss:20b solved 25 of 40 in Claude Code and 35 of 39 in monad's own loop. A model of 12B did everything that it was asked in both.
 
 ### The door
 

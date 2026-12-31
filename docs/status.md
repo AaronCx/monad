@@ -67,8 +67,29 @@ R3. Decision record 0014 has the design of the door and the keys.
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
+| A trial with real models | `fix/real-models` | its own pull request: see below. On one computer with Ollama, not from a phone |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7, 8 and 10 | | not started |
+
+## A trial with real models
+
+2026-12-31, on `fix/real-models`. Until then no session of this kind had met a real local model since the pictures, the text files and Claude Code on a local model were built. The trial ran on a graphics card with 16 GB and Ollama 0.40.26, with the pinned Claude Code and in monad's own loop: two
+photos and their comparison, a text file, a repair with approvals, a restart, long chats that were shortened, a stop, two chats at once, and four small tasks over and over, whose results were checked by running them.
+
+| Model | What was seen |
+|---|---|
+| gemma4:12b | all of it right in both, 2 to 13 seconds an answer |
+| Qwen3.8 27B (3 bits) | all of it right in both; 4 to 12 seconds an answer in monad's own loop, 40 to 60 in Claude Code |
+| gpt-oss:20b (no pictures) | fast, and the reason for most of what changed |
+
+- **A tool call that nobody can read ended the turn** with words of Ollama's. It is asked for again now, at most twice in a row (record 0011, "Retries").
+- **Giving a model back what it thought before a call** was tried in monad's own loop on an Ollama: 40 of 40 small tasks done, and 35 of 39 without. That can still be chance (one-sided p = 0.055), and it is a change to the loop, so it is not in: it waits for a run of the dev suite like every other such change
+  (`bench/JOURNAL.md`, experiment 3). Behind Claude Code it made no difference that counts.
+- **Claude Code's word of where a picture lies** sent gpt-oss after a file that no local model may open. The place is left out (record 0025, "The door").
+- **Why the 27B is slow in Claude Code:** MEASURED with 65,536 tokens, which Claude Code gets, 81 of 100 parts of the model lie on the card and it writes 10 tokens a second; with 49,152 it is 89 and 20, and with the 32,768 of monad's own loop all of it and 44. gemma4:12b and gpt-oss:20b fit whole with
+  65,536. Whoever has such a model can write `"contextWindow": 49152` for it into `providers.json`. monad does not do that by itself yet.
+- Two messages of an agent in a row no longer run together in the terminal and in the search.
+- Known and open: `read_file` of monad's own loop gives a model no picture, also one that sees.
 
 ## Pictures for a local model in Claude Code
 
