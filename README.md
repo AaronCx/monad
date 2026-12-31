@@ -354,6 +354,8 @@ process has it, and shows it as busy while one does.
   and a phone can be paired again. If you override `monadd --db`, use a separate path with an
   existing parent. The daemon refuses dangling symlinks and reserves the mixed database and its
   SQLite sidecars.
+- `monadd` writes what goes wrong to `~/.monad/monadd.log`, or to that file under `MONAD_HOME`. Where a message says that
+  the reason is in monadd's log, it is at the end of that one.
 - Both listeners bind to loopback. A phone gets in through `tailscale serve` inside your own
   tailnet, which `monad device expose` switches on when you run it, and, where you run `monad device
   expose --home`, through monad's own door in the home network. Phone and computer prove
