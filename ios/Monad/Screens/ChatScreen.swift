@@ -564,7 +564,7 @@ struct ChatScreen: View {
             SaidWithPhotos(
                 text: one.prompt.text, hashes: one.prompt.photos.map(\.sha256), photos: talk, isCut: false, isPale: true,
                 highestWords: talk.isSigned ? max(60, min(120, room / 4)) : nil
-            ) { talk.sees(one.id, $0, on: screen) }
+            ) { talk.sees(one.id, $0, on: screen, by: $1) }
             under {
                 switch one.state {
                 case .waiting(let isUnsure):
