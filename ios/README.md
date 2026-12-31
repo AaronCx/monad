@@ -118,9 +118,11 @@ The phone looks again when the network changes, when the app comes to the front,
 the computer names other addresses, and before the request that follows a broken connection. Nothing looks by the
 clock, except **Settings** while it is open.
 
-A computer that shows its key at home can still bring nothing there. When its connection broke twice in a row, or two
-streams of news in a row came no further than their beginning, the phone goes through Tailscale until it has a reason
-to look again.
+A computer that shows its key at home can still bring nothing there, or nothing that is large. What did not come twice
+in a row, as a page of a conversation whose time was over, or a stream of news that came no further than its
+beginning, the phone asks for through Tailscale. When it comes that way, everything goes there until the phone has a
+reason to look again. When it does not, both ways are asked in turn for that one thing. All else stays at home, so
+nothing else fails while Tailscale is off.
 
 The other addresses of the computer are asked only when nobody could be reached through Tailscale. Its name in
 `.local` is asked for only in a network where the phone has found it before, because everybody in a network hears
