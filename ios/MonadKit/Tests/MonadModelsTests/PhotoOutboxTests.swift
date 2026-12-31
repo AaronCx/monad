@@ -908,6 +908,40 @@ import Testing
         await stage.end()
     }
 
+    /// No answer comes to the choice, and none about the options. Only the log says that it counted, and what the computer said before that is of another model.
+    @Test(arguments: [
+        ("native:pc/llama", "Not sent: llama cannot see photos."), ("native:pc/phi", "Not sent: Studio does not know whether phi can see photos."),
+        ("native:tower/grok", "Not sent: this chat runs on grok by now."), ("native:pc/gemma", nil),
+    ] as [(String, String?)])
+    func aChoiceOfWhichOnlyTheLogSpeaks(backend: String, words: String?) async throws {
+        let stage = try await PhotoStage(model: nil, backend: "native:pc/qwen", set: { await $0.set(providers: [Self.server, Self.other]) })
+        let talk = stage.talk, photo = Gate(), asks = backend == "native:tower/grok"
+        await stage.before(upload: 1) { await photo.wait() }
+        let sending = try await stage.tap("look", Self.one)
+        try await eventually("on its way") { await photo.isWaitedFor }
+        await stage.host.withhold("session", "queue")
+        let item = try #require(talk.modelGroups.flatMap(\.items).first { $0.backend == backend })
+        if asks {
+            #expect(await talk.choose(item) == .asks)
+            talk.saw(.whole, of: try #require(talk.agreement).id)
+            try await eventually("it can be signed") { talk.agreement?.canSign == true }
+        }
+        await stage.line.after(asks ? "POST provider" : "PUT options") { [line = stage.line] in
+            await line.before("GET options", times: .max, Self.lose)
+            try await eventually("the log") {
+                await talk.items.contains { if case .options(let change) = $0.row.content { change.backend == backend } else { false } }
+            }
+            try await Self.lose()
+        }
+        if asks { #expect(await talk.agree()) } else { #expect(await talk.choose(item) == .done) }
+        #expect(talk.summary?.backend == "native:pc/qwen" && talk.options?.backend == backend)
+        await photo.open()
+        await sending.value
+        #expect(await stage.messages() == (words == nil ? ["look 1"] : []))
+        if let words { #expect(stage.states == [.failed(words)]) }
+        await stage.end()
+    }
+
     /// Its photos can all be there from the tap on, or the choice begins while the disk is told that it goes out. For as long as it waits it is nowhere but
     /// here, and says so.
     @Test(arguments: [false, true], ["taken back", "sent", "ended"]) func whatWaitsForAChoiceCanBeTakenBack(isThere: Bool, end: String) async throws {
