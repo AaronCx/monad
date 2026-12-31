@@ -59,7 +59,7 @@ import { createAppMixedRoutes } from "./app/mixed.ts";
 import { createAppControlRoute } from "./app/master.ts";
 import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
 import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
-import { createClaudeDoorRoute, isClaudeDoorPath } from "./claude-door.ts";
+import { createClaudeDoorRoute, doorChats, isClaudeDoorPath } from "./claude-door.ts";
 import { createControlHandler } from "./control.ts";
 import { type GatedKind, Harnesses, inOwnLoop, receiverOf, unlisted } from "./harnesses.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
@@ -325,6 +325,8 @@ const sseGraceEnv = Number(process.env.MONAD_SSE_GRACE_MS ?? "");
 // refuse the daemon token), /claude/<sessionId> in the same way (the local
 // model of a session's Claude Code), then the authenticated /v1/* control API.
 const mcpRoute = createMcpRoute({ manager, daemonToken: token });
+const claudeDoor = createClaudeDoor();
+const doorChat = doorChats(manager);
 const claudeDoorRoute = createClaudeDoorRoute({
   daemonToken: token,
   chatOf(id) {
@@ -336,7 +338,7 @@ const claudeDoorRoute = createClaudeDoorRoute({
     const mark = receiver(backend)?.mark;
     return { backend: inOwnLoop(backend), isAgreed: mark !== undefined && mark === store.agreed(id).get(spec.provider) };
   },
-  answer: createClaudeDoor(),
+  answer: (backend, body, signal, id) => claudeDoor(backend, body, signal, doorChat(id)),
 });
 const harnesses = new Harnesses({
   // In the state directory, which is no project: the vendor reads the settings of the folder it starts in.

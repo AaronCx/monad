@@ -4,13 +4,13 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClaudeDoor } from "@aaroncx/backends/native";
-import { deriveClaudeDoorToken, deriveMountToken } from "@aaroncx/engine";
+import { deriveClaudeDoorToken, deriveMountToken, SessionManager, SessionStore } from "@aaroncx/engine";
 import { type AcpHttpServer, createAcpHttpServer } from "@aaroncx/engine/transport";
 import { claudeRequest, eventsOf, wholeOf } from "../../../packages/backends/test/fixtures/claude-request.ts";
 import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
 import { forgetServers } from "../../../packages/backends/test/fixtures/forget-servers.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
-import { createClaudeDoorRoute, isClaudeDoorPath } from "../src/claude-door.ts";
+import { createClaudeDoorRoute, doorChats, isClaudeDoorPath } from "../src/claude-door.ts";
 import { waitFor } from "./helpers.ts";
 
 /** /claude/<sessionId> on monadd's own listener (decision record 0025), in front of a made-up Ollama. */
@@ -29,10 +29,11 @@ beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), "monad-claude-route-"));
   ollama = startFakeOllama();
   chats = { one: { backend: QWEN, isAgreed: true }, two: { backend: QWEN, isAgreed: true } };
+  const door = createClaudeDoor({ env: { MONAD_HOME: home, MONAD_OLLAMA_PORT: ollama.port } });
   const route = createClaudeDoorRoute({
     daemonToken: DAEMON_TOKEN,
     chatOf: (id) => chats[id],
-    answer: createClaudeDoor({ env: { MONAD_HOME: home, MONAD_OLLAMA_PORT: ollama.port } }),
+    answer: (backend, body, signal) => door(backend, body, signal),
   });
   const agent = () => {
     throw new Error("no session");
@@ -118,6 +119,26 @@ test("a request that is too large is called too long, so that Claude Code leaves
   expect([response.status, await response.json()]).toEqual([400, { type: "error", error: { type: "invalid_request_error", message: "prompt is too long" } }]);
   expect(ollama.requests).toEqual([]);
   expect((await post("/claude/one/v1/messages", token("one"))).status).toBe(200);
+});
+
+test("what the door knows of a chat is of that chat alone, for as long as it is open, and what it says is in its log", async () => {
+  const store = new SessionStore({ dbPath: join(home, "monad.db") });
+  try {
+    const never = () => Promise.reject(new Error("no turn"));
+    const manager = new SessionManager({ store, idleEndMs: 0, createBackend: () => ({ prompt: never, cancel: never, close: async () => {} }) });
+    const chatOf = doorChats(manager);
+    const [one, two] = [manager.createRecord({ cwd: home }).id, manager.createRecord({ cwd: home }).id];
+    const chat = chatOf(one);
+    expect([chatOf(one) === chat, chatOf(two) === chat]).toEqual([true, false]);
+    chat.tell?.("a word");
+    const errors = () => store.replay(one).filter(({ kind }) => kind === "error").map(({ payload }) => payload);
+    expect(errors()).toEqual([{ message: "a word", notice: true }]);
+    await manager.close(one);
+    chat.tell?.("too late");
+    expect([errors().length, chatOf(one) === chat]).toEqual([1, false]);
+  } finally {
+    store.close();
+  }
 });
 
 test("a Claude Code whose connection breaks takes its request with it", async () => {
