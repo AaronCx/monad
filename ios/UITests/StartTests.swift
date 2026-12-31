@@ -64,6 +64,30 @@ final class StartTests: XCTestCase {
         XCTAssert(next.exists && !start.exists, "it would start on another computer without a word")
     }
 
+    /// The models of monad's own loop stand under titles, and those of the others do not. What belongs to a title takes no tap from the agents above it.
+    func testMonadIsNotTheLastWord() {
+        openTheSheet()
+        for name in ["monad", "Claude Code", "monad"] {
+            press(name)
+            XCTAssert(app.buttons[name].firstMatch.wait(for: \.isSelected, toEqual: true, timeout: 10), "the tap on \(name) did not count")
+        }
+    }
+
+    /// Nor from the models above it: the last ones of each computer or company.
+    func testTheModelsRightAboveATitleCanBeChosen() {
+        openTheSheet()
+        press("monad")
+        for name in ["gpt-oss-20b", "qwen3.8-27b", "smollm-4-3b"] {
+            press("All 30 models")
+            // Before the page stands still nothing can be tapped, and a scroll would take its first rows out of sight for good.
+            XCTAssert(app.buttons["qwen3.8-27b"].firstMatch.waitForExistence(timeout: 10) && all.waitForNonExistence(timeout: 10), "the page did not come")
+            app.buttons["qwen3.8-27b"].firstMatch.standsStill()
+            press(name)
+            XCTAssert(place.waitForExistence(timeout: 10) && all.waitForExistence(timeout: 5), "the tap on \(name) did not count")
+            XCTAssert(app.buttons[name].firstMatch.wait(for: \.isSelected, toEqual: true, timeout: 10), "\(name) is not chosen")
+        }
+    }
+
     /// A company gets the chat, so that is read first.
     func testAPaidModelIsReadAboutBeforeTheStart() {
         openTheSheet()

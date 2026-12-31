@@ -151,6 +151,7 @@ private struct StayingTitle: View {
     /// The name of the space around the title and what belongs to it.
     nonisolated static let group = "group"
     var text: String
+    private static let above: CGFloat = 120
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -160,11 +161,21 @@ private struct StayingTitle: View {
             .background(Look.page)
             // The bar above can go away while a finger scrolls, and then there is room for half a row over the title.
             .background(alignment: .top) {
-                Look.page.frame(height: 120).alignmentGuide(.top) { $0[.bottom] }
+                Look.page.frame(height: Self.above).alignmentGuide(.top) { $0[.bottom] }
                     .visualEffect { cover, place in cover.opacity(stays && place.frame(in: .scrollView(axis: .vertical)).maxY < 0 ? 1 : 0) }
+                    // It lies over what is above the title, also while nobody sees it.
+                    .allowsHitTesting(false)
             }
             .accessibilityAddTraits(.isHeader)
             .visualEffect { title, place in title.offset(y: stays ? Self.way(of: place) : 0) }
+            // A visual effect changes what is drawn, and not where a tap goes. So this is where both are drawn, and takes the taps there: what is under
+            // them is not to be seen, and nobody chooses it.
+            .overlay {
+                GeometryReader { place in
+                    let down = stays ? Self.way(of: place) : 0
+                    if down > 0 { Color.clear.contentShape(.rect).padding(.top, -Self.above).offset(y: down) }
+                }
+            }
             .zIndex(1)
     }
 
