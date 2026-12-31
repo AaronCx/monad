@@ -16,6 +16,8 @@ private final class NotingLine: Transport {
         var renews = 0
         var isClosed = false
         var isCut = false
+        /// The request of which nothing comes, or no more than the head, until its time is over.
+        var lost: (path: String, hasBegun: Bool)?
         /// What happens before the next one goes out.
         var before: (@Sendable () -> Void)?
         var held: [Held] = []
@@ -37,8 +39,14 @@ private final class NotingLine: Transport {
     func from(now on: What) { state.withLock { $0.does = on } }
     func tell(_ how: Break) { state.withLock { $0.isTold }(how) }
     func before(_ next: @escaping @Sendable () -> Void) { state.withLock { $0.before = next } }
+    func loses(_ path: String, hasBegun: Bool = false) { state.withLock { $0.lost = (path, hasBegun) } }
     /// Answers whoever waits for this.
     func letGo(_ path: String) { take { $0.path == path }.forEach { $0.go.resume() } }
+    /// The connection of all who wait for this is gone.
+    func breakAll(_ path: String) {
+        tell(.broke)
+        take { $0.path == path }.forEach { $0.go.resume(throwing: URLError(.networkConnectionLost)) }
+    }
 
     private func end(_ path: String) { take { $0.path == path }.forEach { $0.go.resume(throwing: URLError(.cancelled)) } }
 
@@ -86,6 +94,11 @@ private final class NotingLine: Transport {
     /// The answer is the name of the line that it came on.
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let head = try await go(request)
+        if let lost = state.withLock({ $0.lost }), lost.path == request.url?.lastPathComponent {
+            // As `NetworkTransport` says it.
+            tell(lost.hasBegun ? .broke : .notMade)
+            throw lost.hasBegun ? MachineFailure.lineTooSlow : URLError(.timedOut)
+        }
         return (Data(name.utf8), head)
     }
 
@@ -562,6 +575,169 @@ private struct Reader {
         ways.close()
     }
 
+    /// Tailscale is off, and home is good but for one conversation. What becomes of that one is nobody else's matter: not while it stalls, and not when
+    /// the person has closed it and something else breaks once.
+    @Test func aStreamThatStallsAtHomeTakesNobodyAlong() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        place.tailnet.from(now: .breaks(.notMade))
+        for _ in 0..<8 {
+            if let stream = try? await Reader(ways.stream()) {
+                line.breakStream("stream")
+                _ = try await stream.task.end
+            }
+            #expect((try? await ways.ask("message")) == "192.168.50.20")
+        }
+        #expect(!place.tailnet.sent.contains("message"))
+        let before = place.tailnet.sent.count
+        for _ in 0..<4 {
+            let other = try await Reader(ways.stream("other"))
+            #expect(other.line == "192.168.50.20")
+            place.clock.advance(by: .seconds(15))
+            line.say("a sign of life", on: "other")
+            try await other.has(2)
+            line.breakStream("other")
+            #expect((try? await ways.ask("message")) == "192.168.50.20")
+        }
+        #expect(place.tailnet.sent.count == before && place.lines.count == 1 && line.cuts.isEmpty)
+        ways.close()
+    }
+
+    /// Two that wait for the same on one connection hear of one break. The next one is asked at home as before.
+    @Test func whatBreaksAtOnceCountsOnce() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        line.from(now: .holds)
+        let both = [Task { try await ways.ask("page") }, Task { try await ways.ask("page") }]
+        try await eventually("two that wait") { line.sent.count { $0 == "page" } == 2 }
+        line.breakAll("page")
+        for one in both { await #expect(throws: URLError(.networkConnectionLost)) { try await one.end } }
+        line.from(now: .answers(200))
+        #expect(try await ways.ask("page") == "192.168.50.20")
+        #expect(place.tailnet.sent.isEmpty)
+        ways.close()
+    }
+
+    /// One that is slow once, and later once more, says nothing against home.
+    @Test(arguments: [false, true]) func aRequestThatTimesOutOnceChangesNothing(hasBegun: Bool) async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        let other = try await Reader(ways.stream("other"))
+        for _ in 0..<3 {
+            line.loses("page", hasBegun: hasBegun)
+            await #expect(throws: (any Error).self) { try await ways.ask("page") }
+            line.loses("nothing")
+            #expect(try await ways.ask() == "192.168.50.20")
+            #expect(try await ways.ask("page") == "192.168.50.20")
+        }
+        #expect(place.tailnet.sent.isEmpty && place.lines.count == 1 && line.cuts.isEmpty)
+        line.say("a sign of life", on: "other")
+        try await other.has(2)
+        ways.close()
+    }
+
+    /// The first page of a conversation is large, and this home does not bring it. All that is small gets through, and the stream of the computer says so
+    /// every 15 seconds. None of that says anything of the page.
+    @Test(arguments: [false, true]) func whatHomeLosesTwiceComesThroughTailscale(hasBegun: Bool) async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        let other = try await Reader(ways.stream("other"))
+        line.loses("page", hasBegun: hasBegun)
+        for count in 1...2 {
+            #expect((try? await ways.ask("page")) == nil)
+            place.clock.advance(by: .seconds(15))
+            line.say("a sign of life", on: "other")
+            try await other.has(count + 1)
+            #expect(try await ways.ask() == "192.168.50.20")
+        }
+        #expect((try? await ways.ask("page")) == "tailnet")
+        // Tailscale is better, so everything goes there.
+        #expect(try await ways.ask() == "tailnet" && !ways.now.isHome && line.cuts == [.streams])
+        #expect(try await other.task.end == "moved")
+        // A connection that breaks there is no reason to go back to such a home.
+        let knocks = place.knocks.count
+        place.tailnet.tell(.broke)
+        #expect(await ways.ask(times: 2) == ["tailnet", "tailnet"])
+        #expect(place.knocks.count == knocks)
+        // That nobody can be reached there is one.
+        place.tailnet.from(now: .breaks(.notMade))
+        #expect(await ways.ask(times: 2) == ["-", "192.168.50.20"])
+        ways.close()
+    }
+
+    /// Where Tailscale does not bring it either, both are asked in turn, for just that. Nobody has to wait for the knock first, and nothing else leaves home.
+    @Test(arguments: [NotingLine.What.breaks(.notMade), .breaks(.broke), .answers(502), .answers(403)])
+    fileprivate func whatNeitherBringsIsAskedInTurn(tailscale: NotingLine.What) async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        let other = try await Reader(ways.stream("other"))
+        line.loses("page")
+        place.tailnet.from(now: tailscale)
+        var asked: [Int] = []
+        for _ in 0..<8 {
+            _ = try? await ways.ask("page")
+            asked.append(place.tailnet.sent.count)
+        }
+        #expect(asked == [0, 0, 1, 1, 2, 2, 3, 3])
+        #expect(place.tailnet.sent == ["page", "page", "page"] && place.lines.count == 1 && line.cuts.isEmpty && place.changes == 1)
+        // The phone looks after that break, and nobody at home says anything yet.
+        place.set(Place.studio, nil)
+        let message = Task { try await ways.ask("message") }
+        try await eventually("a knock") { place.clock.sleeping == 2 }
+        _ = try? await ways.ask("page")
+        #expect(place.tailnet.sent.count == 4)
+        place.opens(Place.studio)
+        #expect(try await message.end == "192.168.50.20")
+        line.say("a sign of life", on: "other")
+        try await other.has(2)
+        ways.close()
+    }
+
+    /// Tailscale is on here and reaches nobody, and says nothing of it. Whoever waits for the stream leaves it, and home is asked again.
+    @Test func aStreamOfWhichTailscaleSaysNothingIsAskedAtHomeAgain() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        place.tailnet.from(now: .holds)
+        for _ in 0..<2 {
+            let stream = try await Reader(ways.stream())
+            line.breakStream("stream")
+            _ = try await stream.task.end
+        }
+        for seconds in [5, 45] {
+            let stream = Task { try await ways.stream() }
+            try await eventually("a try through Tailscale") { place.tailnet.sent.count == (seconds == 5 ? 1 : 2) }
+            // Whoever closes the conversation after five says nothing of either way.
+            place.clock.advance(by: .seconds(seconds))
+            stream.cancel()
+            await #expect(throws: URLError(.cancelled)) { try await stream.end }
+        }
+        #expect(try await Reader(ways.stream()).line == "192.168.50.20")
+        #expect(place.tailnet.sent == ["stream", "stream"] && line.cuts.isEmpty)
+        ways.close()
+    }
+
+    /// Tailscale refuses the stream that stalls at home. Whoever reads it hears that, and makes a pause. Called a move it would be asked for again at once.
+    @Test(arguments: [502, 403]) func aStreamThatTailscaleRefusesIsNoMove(status: Int) async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        place.tailnet.from(now: .answers(status))
+        for _ in 0..<2 {
+            let stream = try await Reader(ways.stream())
+            line.breakStream("stream")
+            _ = try await stream.task.end
+        }
+        #expect(try await ways.open(URLRequest(url: URL(string: "https://studio.example.ts.net:7332/stream")!)).0.statusCode == status)
+        #expect(try await Reader(ways.stream()).line == "192.168.50.20")
+        #expect(place.tailnet.sent == ["stream"] && line.cuts.isEmpty)
+        ways.close()
+    }
+
+    /// Nobody was at home for a moment, and Tailscale has brought nothing yet that home did not. So the next break is a reason to look as any other.
+    @Test func whereNobodyWasForAMomentHomeIsNotGivenUp() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        line.loses("page")
+        for _ in 0..<2 { _ = try? await ways.ask("page") }
+        place.set(Place.studio, .no)
+        #expect(try await ways.ask() == "tailnet")
+        place.set(Place.studio, .yes)
+        place.tailnet.tell(.broke)
+        #expect(try await ways.ask() == "192.168.50.20")
+        ways.close()
+    }
+
     /// Somebody looks at a conversation for some seconds, again and again. iOS ends its connection while it holds up the app, which hears that when it
     /// is back. So one break in each of these times says nothing against home.
     @Test func streamsThatEndWhileTheAppIsAwayDoNotAddUp() async throws {
@@ -579,7 +755,8 @@ private struct Reader {
         ways.close()
     }
 
-    /// A knock says nothing about streams. So the second one counts also while somebody looks, and whoever waits for that look goes on through Tailscale.
+    /// A knock says nothing about streams. So the second one counts also while somebody looks. Its next try does not wait for that look, and when Tailscale
+    /// brings it, whoever does wait goes on there as well.
     @Test func aStreamThatStallsWhileSomebodyLooksCounts() async throws {
         let place = Place([Place.home], [Place.studio.host: .yes]), ways = place.ways()
         let first = try await Reader(ways.stream()), line = try #require(place.lines.first)
@@ -594,6 +771,7 @@ private struct Reader {
         try await eventually("a knock") { place.knocks.count == 3 }
         line.breakStream("stream")
         #expect(try await second.task.end == "lost")
+        #expect(try await Reader(ways.stream()).line == "tailnet")
         #expect(try await asked.end == "tailnet")
         #expect(place.knocks.count == 3)
         ways.close()
