@@ -299,7 +299,8 @@ import Testing
         await talk.agreeToWord()
         #expect(talk.wordPage == nil && talk.showsWhoDecides && room.asked.reasons.isEmpty)
         await room.host.answerAtTheComputer(try #require(await room.host.open().first).key, yes: true)
-        try await eventually("it is done") { talk.freeChoices.last?.why == nil }
+        // While it waits for the answer that is so too, for the moment before the log says that one runs.
+        try await eventually("it is done") { talk.summary?.state == .idle && talk.freeChoices.last?.why == nil }
         try await read(.skip, in: room)
         try await room.choose(.auto)
         await talk.agreeToWord()
