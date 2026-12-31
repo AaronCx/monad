@@ -472,14 +472,17 @@ struct ChatScreen: View {
             TextField("Message", text: $talk.draft, prompt: Text("Message").foregroundStyle(Look.quiet), axis: .vertical)
                 .accessibilityIdentifier("Message")
                 .lineLimit(1...(!hasPhotos ? 6 : isLarge ? 2 : 3)).foregroundStyle(Look.ink).focused($isWriting)
-            if let why = talk.whyNotSend ?? talk.photoNotice {
-                Text(why).font(.caption).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
-                    .scrolls(above: max(60, room * 0.3), on: Look.raised)
-            }
-            if isLoadingLong { Text(PhotoWords.loading).font(.caption).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true) }
-            // Whoever reads that a photo could not be loaded still has to read this.
-            if talk.whyNotSend == nil, let what = talk.whatSendingStarts ?? (talk.isWorking ? "New messages join the queue" : nil) {
-                Text(what).font(.caption).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
+            // Whoever reads that a photo could not be loaded still has to read what sending does. In one box: with very large letters two of them would
+            // push what sends below the keyboard.
+            let said = [
+                talk.underTheField(isLoading: isLoadingLong),
+                talk.whyNotSend == nil ? talk.whatSendingStarts ?? (talk.isWorking ? "New messages join the queue" : nil) : nil,
+            ].compactMap(\.self)
+            if !said.isEmpty {
+                VStack(alignment: .leading, spacing: Look.Gap.small) {
+                    ForEach(said, id: \.self) { Text(verbatim: $0).fixedSize(horizontal: false, vertical: true) }
+                }
+                .font(.caption).foregroundStyle(Look.quiet).scrolls(above: max(60, room * 0.3), on: Look.raised)
             }
             HStack(spacing: Look.Gap.small) {
                 if hasPhotos, isLarge {
@@ -577,7 +580,7 @@ struct ChatScreen: View {
                     if note != nil, talk.canChoose { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
                     small("Take back") { await talk.takeBack(one.id) }.disabled(isAsked)
                 case .withdrawn:
-                    Text("Taken back. Restore when the message field is empty.").foregroundStyle(Look.quiet)
+                    Text(talk.restoresLater).foregroundStyle(Look.quiet)
                     small("Restore") { await talk.takeBack(one.id) }.disabled(!talk.isFieldEmpty)
                 case .failed(let why), .unsure(let why):
                     let whyNot = talk.whyNotAgain(one.prompt)

@@ -48,8 +48,14 @@ public struct PhotoOnItsWay: Equatable, Sendable {
 }
 
 extension TakesPhotos {
-    /// What is said of photos where one writes: the first that there is.
-    public var photoNotice: String? { whyNotThese ?? tray.notice ?? (tray.asksWhy ? whyNoMore : nil) }
+    /// What is said of photos where one writes: the first that there is, and why the button does nothing, for whoever tapped it.
+    public var photoNotice: String? {
+        // Where the chosen ones cannot go either, it is the same reason.
+        let isSaid = whyNotThese != nil && photoOffer != .open
+        let said = [whyNotThese ?? tray.notice, isSaid ? nil : whyTheButtonDoesNothing].compactMap(\.self)
+        return said.isEmpty ? nil : said.joined(separator: " ")
+    }
+    var whyTheButtonDoesNothing: String? { tray.asksWhy ? whyNoMore : nil }
 
     /// Nobody asks it for a photo now, and it comes once this is over.
     public var isAway: Bool { computer?.reach.isHopeful != true }

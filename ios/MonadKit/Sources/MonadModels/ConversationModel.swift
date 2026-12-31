@@ -1120,6 +1120,12 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         return "\(machine.name) has not said yet what this session is, so nothing can be sent."
     }
 
+    /// The first that there is, in the one place that it has below the field. `isLoading`: photos load for longer than a moment.
+    public func underTheField(isLoading: Bool) -> String? {
+        if let whyNotSend { return [whyNotSend, whyTheButtonDoesNothing].compactMap(\.self).joined(separator: " ") }
+        return photoNotice ?? (isLoading ? PhotoWords.loading : nil)
+    }
+
     private func take(_ news: SessionFeed<ContinuousClock>.News) async {
         switch news {
         case .reset(let rows):
@@ -1543,16 +1549,15 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
 
     /// It goes out only when the person says so once more.
     private func keepBack(_ place: Place) {
-        let photos = outbox.first { $0.id == place.message }.flatMap { stayThere($0.prompt) }
-        func words(_ what: String) -> String { [what, photos].compactMap(\.self).joined(separator: " ") }
-        set(place.isUnsure ? .unsure(words(Self.unsure)) : .failed(words(notSent)), of: place.message)
+        guard let prompt = outbox.first(where: { $0.id == place.message })?.prompt else { return leave(place) }
+        set(place.isUnsure ? .unsure(withPhotos(Self.unsure, prompt)) : .failed(withPhotos(notSent, prompt)), of: place.message)
         leave(place)
     }
 
-    /// What is said of the photos of a message that did not go out: nobody may think that they are nowhere. Nil where none is there.
-    private func stayThere(_ prompt: NewPrompt) -> String? {
-        PhotoWords.stay(prompt.photos.count { machine.photos.isThere($0.sha256) }, on: machine.name)
-    }
+    /// `words`, and what is said of the photos of a message that did not go out: nobody may think that they are nowhere.
+    private func withPhotos(_ words: String, _ prompt: NewPrompt) -> String { [words, stayThere(prompt)].compactMap(\.self).joined(separator: " ") }
+    /// Nil where none is there.
+    private func stayThere(_ prompt: NewPrompt) -> String? { machine.photos.stay(prompt.photos, on: machine.name) }
 
     /// Waits for its turn, and sends it then.
     private func goOut(from place: Place) async {
@@ -1609,6 +1614,12 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         case 1: "The message you took back may have arrived and may still run. Sent again unchanged, it runs only once."
         case let count: "\(count) messages you took back may have arrived and may still run. Sent again unchanged, each runs only once."
         }
+    }
+
+    /// At a message that was taken back while something else was in the field.
+    public var restoresLater: String {
+        let isOnlyPhotos = !tray.isEmpty && draft.allSatisfy(\.isWhitespace)
+        return "Taken back. Restore when \(isOnlyPhotos ? "no photos are in the message field any more" : "the message field is empty")."
     }
 
     /// Takes a message back. It is in the field again, unless something else is there.
@@ -2008,7 +2019,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     private func giveBack(_ one: Outgoing, mayRun: Bool) {
         guard outbox.contains(where: { $0.id == one.id }) else { return }
         guard isFieldEmpty else {
-            set(mayRun ? .unsure(Self.unsure) : .failed(notThere), of: one.id)
+            set(mayRun ? .unsure(withPhotos(Self.unsure, one.prompt)) : .failed(withPhotos(notThere, one.prompt)), of: one.id)
             return
         }
         taken.append(Taken(prompt: one.prompt, after: one.after, mayRun: mayRun))
@@ -2191,6 +2202,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
                 set(.unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), of: one.id)
             } else if error == .locked, place.photosFor != nil {
                 set(PhotoWords.locked(inDoubt: isUnsure), of: one.id)
+            } else if case .notConfirmed = error, place.photosFor != nil {
+                set(.failed(PhotoWords.notConfirmed("the message was not sent", on: machine.name)), of: one.id)
             } else {
                 set(isUnsure ? .unsure(error.isDoubt ? Self.unsure : "\(Self.unsure) \(why)") : .failed(why), of: one.id)
             }

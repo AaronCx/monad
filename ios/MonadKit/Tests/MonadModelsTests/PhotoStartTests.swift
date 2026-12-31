@@ -253,7 +253,8 @@ import Testing
         // At once, and that one is still on its way.
         #expect(await starting.value == nil)
         #expect(await gate.isWaitedFor)
-        #expect((hasPage ? new.page?.note : new.problem) == "Stopped. Nothing was started. \(Self.oneStays)")
+        let stays = "2 photos may be on Studio already and stay there until their room is needed."
+        #expect((hasPage ? new.page?.note : new.problem) == "Stopped. Nothing was started. \(stays)")
         #expect(!new.isBusy && new.onItsWay == nil && new.keepOpen == nil && new.tray.items.count == 3 && new.text == "What is this?")
         #expect(new.page?.isBusy == (hasPage ? false : nil) && new.page?.canSign == (hasPage ? false : nil))
         if hasPage {
@@ -401,6 +402,24 @@ import Testing
             }
         }
         #expect(await new.start() != nil)
+        await stage.app.end()
+    }
+
+    /// The photos are there by then, so nobody may read that nothing was sent.
+    @Test func aFingerThatIsTakenAway() async throws {
+        let stage = try await StartStage(), new = stage.new
+        await stage.choose(Self.one)
+        stage.read.isRefused = true
+        #expect(await new.start() == nil)
+        #expect(new.problem == "Not confirmed, so nothing was started. If Face ID or Touch ID was changed on this phone, pair it with Studio again.")
+        #expect(await stage.requests() == ["photo", "number"])
+        // An earlier try can have started one, and that counts more.
+        stage.read.isRefused = false
+        await stage.line.after("POST sessions", Self.lose)
+        #expect(await new.start() == nil)
+        stage.read.isRefused = true
+        #expect(await new.start() == nil)
+        #expect(new.problem == "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions.")
         await stage.app.end()
     }
 
