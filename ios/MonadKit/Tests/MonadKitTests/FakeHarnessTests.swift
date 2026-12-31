@@ -74,6 +74,7 @@ private func options(
 
         // Whatever a test puts there comes as it is, also what no version of the app knows.
         let examples = try #require(JSONDecoder().decode(JSONValue.self, from: fixture("machine-examples"))["examples"]?.array)
+        await studio.set(takesPhotos: true)
         for backends in examples.compactMap({ $0["answer"]?["backends"]?.array }) + [[["id": "codex-acp", "name": "Codex", "state": "updating", "since": 7]]] {
             await studio.set(backends: backends)
             // What this phone may choose is said of each, and these examples have nothing of that.
