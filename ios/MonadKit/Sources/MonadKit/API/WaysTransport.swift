@@ -167,7 +167,7 @@ public final class WaysTransport: Transport {
     /// No connection was made. One whose time is over is not among them: it can have arrived. (iOS itself repeats a GET whose connection breaks, so one of
     /// those can have arrived as well. Nothing runs by it.)
     private static func reachedNobody(_ error: any Error) -> Bool {
-        [.cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet].contains((error as? URLError)?.code)
+        (error as? URLError)?.saysNobodyIsThere == true
     }
 
     /// Whoever leaves says nothing against a way, and more than this phone could take came all the same.
@@ -189,8 +189,8 @@ public final class WaysTransport: Transport {
         // bring is none of these: home was not left for it.
         let (isLeft, isPassedOver) = state.withLock { ($0.place != place, $0.isPassedOver) }
         if isStream || before.misses < 2, isLeft { throw MachineFailure.moved }
-        // What Tailscale brings counts only while home was left for it.
-        if !isStream || place == .tailnet && !isPassedOver { return (head, parts) }
+        // What Tailscale brings counts only for what home did not bring, and while home was left for it.
+        if !isStream || place == .tailnet && !isPassedOver && before.misses < 2 { return (head, parts) }
         return (head, AsyncThrowingStream { [self] in
             var reader = parts.makeAsyncIterator()
             do {

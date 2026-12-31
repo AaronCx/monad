@@ -731,6 +731,25 @@ private struct Reader {
         ways.close()
     }
 
+    /// The same for a stream.
+    @Test func aStreamThatHomeLostBeginsThereAgainWhenTailscaleLosesIt() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        for end in ["moved", "lost"] {
+            let stream = try await Reader(ways.stream())
+            line.breakStream("stream")
+            #expect(try await stream.task.end == end)
+        }
+        place.set(Place.studio, .no)
+        #expect(try await ways.ask() == "tailnet")
+        place.set(Place.studio, .yes)
+        let stream = try await Reader(ways.stream())
+        #expect(stream.line == "tailnet")
+        place.tailnet.breakStream("stream")
+        #expect(try await stream.task.end == "lost")
+        #expect(try await Reader(ways.stream()).line == "192.168.50.20")
+        ways.close()
+    }
+
     /// A message failed twice in a bad moment, and home has long been good again. With Tailscale off nothing of the next try goes out there, so whoever sends
     /// it hears nothing of that. One whose time is over can have arrived, and only a person sends it again.
     @Test func whatReachesNobodyThroughTailscaleGoesHomeAtOnce() async throws {

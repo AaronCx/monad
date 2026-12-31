@@ -103,7 +103,7 @@ chooses that by hand, and a conversation that is open goes on when the way chang
 - A computer without a door at home costs nothing: no network is read, nobody is asked, and iOS asks the person nothing.
 - Settings has a line under each computer that says which way it goes, and what helps where the way at home does not work.
 - Tried with the real door of the row above over loopback: the right key and another one, a shut port, 40 requests at once, large bodies both ways, and a stream.
-- Read by seven readers, the last ones after the mends of the ones before. Among what they found: a lock that never opened again when a line was cut while a silent stream was left, and a home that
+- Read by eight readers, the last ones after the mends of the ones before. Among what they found: a lock that never opened again when a line was cut while a silent stream was left, and a home that
   shows its key and brings nothing, which would have kept the phone from Tailscale for good.
 
 Limits that remain:
@@ -112,6 +112,7 @@ Limits that remain:
   first when the phone leaves the house, and a firewall.
 - Pairing needs Tailscale still.
 - In a house with two routers the phone takes the way at home only when nobody can be reached through Tailscale: it cannot see that both are in one house.
+- A conversation that comes through on neither way takes the other open ones along while the phone tries both in turn. Each of them goes on from its last event.
 
 ## Nothing asks, with Codex too
 

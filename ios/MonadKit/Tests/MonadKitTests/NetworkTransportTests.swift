@@ -649,6 +649,37 @@ let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         transport.close()
     }
 
+    /// When the network goes away iOS can say that there is none, also of a request that is out already. Nobody may take that one for one that nobody got.
+    @Test(.timeLimit(.minutes(1))) func aNetworkThatGoesAwayBreaksWhatIsUnderWay() async throws {
+        let server = try Server { path, connection in
+            if path == "/stream" { send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: one\n\n", connection) }
+        }
+        defer { server.stop() }
+        let base = try await server.start(), transport = NetworkTransport()
+        func goAway(during request: String, body: Int64 = 0) async throws {
+            try await eventually("it is there") { server.requests.contains { $0.hasPrefix(request) } }
+            let task = try #require(await transport.session.allTasks.first)
+            // iOS says so a moment later.
+            try await eventually("its body is out") { task.countOfBytesSent == body }
+            let line = try #require(transport.session.delegate as? any URLSessionTaskDelegate)
+            line.urlSession?(transport.session, task: task, didCompleteWithError: URLError(.notConnectedToInternet))
+            task.cancel()
+            try await eventually("it is over") { await transport.session.allTasks.isEmpty }
+        }
+        let (_, parts) = try await transport.open(URLRequest(url: base.appending(path: "stream")))
+        try await goAway(during: "GET /stream")
+        await #expect(throws: URLError(.networkConnectionLost)) { for try await _ in parts {} }
+        for (method, says) in [("POST", URLError.Code.networkConnectionLost), ("GET", .notConnectedToInternet)] {
+            var request = URLRequest(url: base.appending(path: "message"))
+            request.httpMethod = method
+            if method == "POST" { request.httpBody = Data("sealed".utf8) }
+            let call = Task { [request] in try await transport.send(request) }
+            try await goAway(during: "\(method) /message", body: method == "POST" ? 6 : 0)
+            await #expect(throws: URLError(says), "\(method)") { try await call.value }
+        }
+        transport.close()
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aCancelledCallNeverGivesHalfAnAnswer(asStream: Bool) async throws {
         let server = try Server { _, connection in
             // Without a type its head would come only with its end.
