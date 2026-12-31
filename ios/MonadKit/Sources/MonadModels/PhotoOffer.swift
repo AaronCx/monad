@@ -18,11 +18,15 @@ public enum PhotoOffer: Equatable, Sendable {
     case none
     case open
     case off(Why)
+
+    /// `sees`: what the computer says of the model. Where it does not know it, nobody offers photos.
+    init(_ sees: Bool?) { self = sees.map { $0 ? .open : .off(.blind) } ?? .off(.notKnown) }
 }
 
 /// Which photo of a message is on its way. It is never on disk: after a new start of the app nothing is on its way.
 public struct PhotoOnItsWay: Equatable, Sendable {
-    public var message: String
+    /// Nil for that of a new session, which has no name yet.
+    public var message: String?
     public var number: Int
     public var count: Int
 }
@@ -35,8 +39,6 @@ public struct PhotoOnItsWay: Equatable, Sendable {
     var whyNotThese: String? { get }
     /// None can be added. Nil also where there is no button for it.
     var whyNoMore: String? { get }
-    /// Each is made small, one after the other. Whoever asked can go meanwhile.
-    func addPhotos(_ loads: [PhotoTray.Load])
     /// A tile that was drawn before, at once.
     func readyPhoto(_ sha256: String) -> CGImage?
     /// From this phone or from the computer. `longest`: `PhotoShelf.tile` or `PhotoShelf.whole`. `isFirst`: somebody waits for this very one.
@@ -46,4 +48,13 @@ public struct PhotoOnItsWay: Equatable, Sendable {
 extension TakesPhotos {
     /// What is said of photos where one writes: the first that there is.
     public var photoNotice: String? { whyNotThese ?? tray.notice ?? (tray.asksWhy ? whyNoMore : nil) }
+
+    /// Each is made small, one after the other. Whoever asked can go meanwhile: the computer holds a conversation only while a screen shows it, and
+    /// whoever goes back to the list wants to find them.
+    public func addPhotos(_ loads: [PhotoTray.Load]) {
+        Task {
+            await tray.add(loads)
+            withExtendedLifetime(self) {}
+        }
+    }
 }
