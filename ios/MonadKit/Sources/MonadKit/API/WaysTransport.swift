@@ -167,6 +167,8 @@ public final class WaysTransport: Transport {
     /// reads it makes a pause after a break, and counts those that come at the same place each time.
     private func ended(_ stream: OpenStream, on place: Place, _ error: any Error) -> any Error {
         guard case .home = place, let code = (error as? URLError)?.code else { return error }
+        // More came than this phone could take.
+        if code == .dataLengthExceedsMaximum { return error }
         // Whoever leaves says nothing against it, unless he had waited for too long.
         if code == .cancelled, !stream.isSilent(net.now()) { return error }
         let isBreak = code == .networkConnectionLost
