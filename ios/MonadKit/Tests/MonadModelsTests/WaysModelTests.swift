@@ -84,6 +84,9 @@ import Testing
         func isOnline(atHome: Bool) async throws {
             try await eventually(atHome ? "online at home" : "online through Tailscale") { machine.reach == .online && machine.way.isHome == atHome }
         }
+        /// It is online before everything is read, and whoever asks again meanwhile gets the answer that is on its way. `count`: so many streams were opened
+        /// until now.
+        func hasRead(streams count: Int) async throws { try await eventually("all is read on \(count) streams") { machine.feeds >= count } }
     }
 
     /// Paired, on screen and online. `isNew`: it has not heard yet where the computer is at home. Then it begins through Tailscale, and moves while it reads.
@@ -425,6 +428,7 @@ import Testing
         await here.machine.lookForWay()
         try await eventually("found") { here.machine.wayLine == Self.atHome }
         #expect(here.machine.wayCommand == nil)
+        try await here.hasRead(streams: 2)
         // Closed again: the next answer says so.
         await here.studio.set(homes: [])
         await here.machine.refresh()
@@ -870,6 +874,7 @@ import Testing
         await machine.lookForWay()
         try await page.has("\(Self.atHome). \(Self.away)")
         #expect(here.home.relayLines.isEmpty)
+        try await here.hasRead(streams: 2)
         let asked = here.tailnet.sent.count + here.home.lines.flatMap(\.sent).count
         await machine.lookForWay()
         #expect(here.tailnet.sent.count + here.home.lines.flatMap(\.sent).count == asked)
@@ -995,7 +1000,8 @@ import Testing
         let request = URLRequest(url: try #require(URL(string: "\(here.studio.address)/app/v1/machine")))
         let line = try #require(here.home.relayLines.last)
         #expect(await here.app.remove(here.machine) == nil)
-        #expect(await here.studio.requests.last == "DELETE /device")
+        // The computer ends the stream with that, and it can have been opened once more before the phone has the answer.
+        #expect(await here.studio.requests.contains("DELETE /device"))
         await #expect(throws: URLError(.cancelled)) { try await line.send(request) }
     }
 }
