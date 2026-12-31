@@ -91,7 +91,7 @@ describe("Renderer replay divider", () => {
 });
 
 describe("Renderer update kinds", () => {
-  test("a picture of a phone's message is its name and its size, and any other link is none", () => {
+  test("a picture or file of a phone's message is its name and its size, and any other link is none", () => {
     const renderer = new Renderer({ divider: false });
     const link = (more: object) => update({ sessionUpdate: "user_message_chunk", content: { type: "resource_link", uri: `monad-attachment:${"0a".repeat(32)}`, name: "Photo 1.jpg", mimeType: "image/jpeg", size: 412_345, ...more } });
     renderer.onUpdate(link({}));
@@ -99,9 +99,10 @@ describe("Renderer update kinds", () => {
     renderer.beginLive(2);
     renderer.onUpdate(link({ size: 90 }));
     renderer.onUpdate(link({ name: "a\u001b[2Jb\u202e" }));
+    renderer.onUpdate(link({ name: "build.log", mimeType: "text/plain", size: 12_345 }));
     renderer.onUpdate(link({ uri: "file:///etc/hosts" }));
     expect(captured).toBe(
-      "[replay] you: [picture Photo 1.jpg, 412 KB]\n[replay] you: What is this?\nuser: [picture Photo 1.jpg, 1 KB]\nuser: [picture a\\u{1b}[2Jb\\u{202e}, 412 KB]\nuser: [resource_link]\n",
+      "[replay] you: [picture Photo 1.jpg, 412 KB]\n[replay] you: What is this?\nuser: [picture Photo 1.jpg, 1 KB]\nuser: [picture a\\u{1b}[2Jb\\u{202e}, 412 KB]\nuser: [file build.log, 12 KB]\nuser: [resource_link]\n",
     );
   });
 
