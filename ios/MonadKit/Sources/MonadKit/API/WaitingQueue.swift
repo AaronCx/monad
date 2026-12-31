@@ -29,8 +29,12 @@ public struct WaitingQueue: Equatable, Sendable {
         public let withDenial: Bool
         /// What it was signed for. Nil where the computer does not say it, which is not that a person is asked.
         public let permissions: SessionSummary.Permissions?
-        /// How many it has. With some the preview can be empty. Files of another kind, as a later app can send them, are named in the preview.
+        /// How many it has. With some the preview can be empty, and so it can with text files. What is neither, as a later app can send it, is named in
+        /// the preview.
         public let photos: Int
+        /// The names of the first five text files, to be shown as they are. No computer has more in one message.
+        public let files: [String]
+        public let fileCount: Int
     }
 
     public let held: Bool
@@ -63,8 +67,8 @@ public struct WaitingQueue: Equatable, Sendable {
             } else {
                 signatureRecorded = nil
             }
-            let files = row["attachments"]?.array ?? [], others = files.filter { !Picture.isKind($0["kind"]) }
-            let words = others.map { "[\($0["name"]?.string ?? "file")]" } + (text.isEmpty ? [] : [text])
+            let all = Dictionary(grouping: row["attachments"]?.array ?? []) { Picture.Kind($0["kind"]) }, files = all[.text] ?? []
+            let words = (all[.other] ?? []).map { "[\($0["name"]?.string ?? "file")]" } + (text.isEmpty ? [] : [text])
             let scalars = words.joined(separator: "\n").unicodeScalars.prefix(201)
             // The person's own words, as an iPhone types them: with curly quotes and long dashes.
             let escaped = Exact.shown(String(scalars.prefix(200)))
@@ -72,7 +76,8 @@ public struct WaitingQueue: Equatable, Sendable {
             prompts.append(
                 Message(
                     id: id, preview: preview, signatureRecorded: signatureRecorded, deviceId: device.string, withDenial: row["withDenial"] == true,
-                    permissions: row["permissions"]?.string.map(SessionSummary.Permissions.init), photos: files.count - others.count))
+                    permissions: row["permissions"]?.string.map(SessionSummary.Permissions.init), photos: all[.photo]?.count ?? 0,
+                    files: files.prefix(5).map { FileName.shown($0["name"]?.string ?? "") }, fileCount: files.count))
         }
         return Self(held: held, heldFor: held ? HeldFor(wire["heldFor"]) : nil, prompts: prompts)
     }

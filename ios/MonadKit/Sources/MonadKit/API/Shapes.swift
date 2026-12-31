@@ -149,6 +149,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public var supportsWays: Bool { capabilities.contains("ways-v1") }
     /// It takes photos in a message. An older one refuses a message that names some.
     public var supportsPhotos: Bool { capabilities.contains("photos-v1") }
+    /// It takes text files the same way, and says of each what it is. No model has to be asked: every one reads text.
+    public var supportsFiles: Bool { supportsPhotos && capabilities.contains("files-v1") }
 
     /// What a model is called. A session has only its id, and the same id can be another model at another backend.
     public func model(_ id: String?, of backend: String) -> String? {
@@ -498,10 +500,10 @@ public struct NewSession: Codable, Hashable, Sendable {
     }
 }
 
-/// A photo as a message names it. The computer has its bytes already.
+/// A photo or a text file as a message names it. The computer has its bytes already, and knows by them which of the two it is.
 public struct Attachment: Codable, Hashable, Sendable {
     public var sha256: String
-    /// Only for people.
+    /// Only for reading: a person does, and the agent.
     public var name: String
 
     public init(sha256: String, name: String) {
@@ -513,7 +515,7 @@ public struct Attachment: Codable, Hashable, Sendable {
 public struct NewPrompt: Codable, Hashable, Sendable, Identifiable {
     /// The phone's own, kept in the log, so that sending it again after a lost connection does not say it twice.
     public var id: String
-    /// Empty only with photos.
+    /// Empty only with photos or files.
     public var text: String
     /// Nil without any. A computer of before refuses the field, and every one refuses an empty list.
     public private(set) var attachments: [Attachment]?
@@ -524,9 +526,10 @@ public struct NewPrompt: Codable, Hashable, Sendable, Identifiable {
         self.attachments = attachments.isEmpty ? nil : attachments
     }
 
+    /// Its photos and text files.
     public var photos: [Attachment] { attachments ?? [] }
 
-    /// The same words by their bytes, and the same photos in their order. Names do not count, and neither do they for the computer.
+    /// The same words by their bytes, and the same photos and files in their order. Names do not count, and neither do they for the computer.
     public func says(_ text: String, with photos: [String]) -> Bool {
         self.text.utf8.elementsEqual(text.utf8) && self.photos.map(\.sha256) == photos
     }

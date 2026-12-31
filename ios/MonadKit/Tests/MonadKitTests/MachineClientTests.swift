@@ -126,16 +126,39 @@ final class Counter: Transport, @unchecked Sendable {
         } catch { #expect(!error.isFinal && !error.isBrokenLine, "\(error)") }
     }
 
-    /// A later app can send more than photos. That is named and not counted as one, and this app could not send it again.
-    @Test func aWaitingMessageWithAnotherKindOfFileStaysThere() async throws {
-        let file = #"{"sha256":"\#(String(repeating: "c", count: 64))","name":"build.log","kind":"text/plain","size":3}"#
-        let photo = #"{"sha256":"\#(String(repeating: "a", count: 64))","name":"Photo a.jpg","kind":"image/jpeg","size":3}"#
-        func row(_ id: String, _ text: String, _ list: String) -> String { #"{"id":"\#(id)","text":"\#(text)","attachments":[\#(list)],"queuedAt":"","deviceId":null}"# }
-        let rows = [row("one", "", file), row("two", "Look", "\(photo),\(file)"), row("three", "Look", photo)].joined(separator: ",")
-        let client = try client(Counter((200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows))))
+    private func files(_ names: [String], _ kind: String = "text/plain") -> String {
+        names.map { #"{"sha256":"\#(String(repeating: "c", count: 64))","name":"\#($0)","kind":"\#(kind)","size":3}"# }.joined(separator: ",")
+    }
+    private func row(_ id: String, _ text: String, _ list: String...) -> String {
+        #"{"id":"\#(id)","text":"\#(text)","attachments":[\#(list.joined(separator: ","))],"queuedAt":"","deviceId":null}"#
+    }
+
+    /// The words stay what the person wrote, and the names are said beside them. A name can be anything here.
+    @Test func aWaitingMessageNamesItsTextFiles() async throws {
+        let long = String(repeating: "a", count: 119) + "\u{202E}" + String(repeating: "b", count: 5000), photo = files(["Photo a.jpg"], "image/jpeg")
+        let rows = [
+            row("one", "", files(["build.log"])), row("two", "Look", photo, files(["build.log"])), row("three", "Look", photo),
+            row("four", "", files((1...7).map { "\($0).txt" })), row("five", "", files([long, #"a\nText file b"#, ""])),
+        ]
+        let queue = try await client(Counter((200, queueResponse(rows.joined(separator: ","))))).queue(in: Self.queueSession, signatures: false)
+        #expect(queue.prompts.map(\.preview) == ["", "Look", "Look", "", ""] && queue.prompts.map(\.photos) == [0, 1, 1, 0, 0])
+        #expect(queue.prompts.map(\.fileCount) == [1, 1, 0, 7, 3])
+        #expect(queue.prompts.map(\.files).dropLast() == [["build.log"], ["build.log"], [], ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"]])
+        #expect(queue.prompts.last?.files == [String(repeating: "a", count: 119) + #"\u{202E}"#, #"a\u{A}Text file b"#, "File"])
+    }
+
+    /// This version could not send it again: a text file not yet, and what a later app has more not at all. Of the second it knows only the name, which
+    /// stands with the words.
+    @Test func aWaitingMessageWithAFileStaysThere() async throws {
+        let photo = files(["Photo a.jpg"], "image/jpeg"), report = files(["report.pdf"], "application/pdf")
+        let rows = [row("one", "", report), row("two", "Look", photo, report), row("three", "Look", photo), row("four", "Look", files(["build.log"]))].joined(separator: ",")
+        let client = try client(Counter((200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows))))
         let queue = try await client.queue(in: Self.queueSession, signatures: false)
-        #expect(queue.prompts.map(\.photos) == [0, 1, 1] && queue.prompts.map(\.preview) == ["[build.log]", "[build.log]\nLook", "Look"])
-        for id in ["one", "two"] { await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) { try await client.message(ofWaiting: id, in: Self.queueSession) } }
+        #expect(queue.prompts.map(\.photos) == [0, 1, 1, 0] && queue.prompts.map(\.fileCount) == [0, 0, 0, 1])
+        #expect(queue.prompts.map(\.preview) == ["[report.pdf]", "[report.pdf]\nLook", "Look", "Look"])
+        for id in ["one", "two", "four"] {
+            await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) { try await client.message(ofWaiting: id, in: Self.queueSession) }
+        }
         #expect(try await client.message(ofWaiting: "three", in: Self.queueSession)?.photos.count == 1)
     }
 

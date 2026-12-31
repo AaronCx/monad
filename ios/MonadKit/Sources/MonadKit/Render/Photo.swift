@@ -5,7 +5,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// A photo as it goes out: a JPEG that is made once. Its hash is its name on the computer, and a second JPEG of the same picture could have another one.
-public struct Photo: Hashable, Sendable {
+public struct Photo: Attached, Hashable {
     /// Nothing in the file is a picture that this device can read.
     public struct Unreadable: Error {}
 
@@ -14,6 +14,7 @@ public struct Photo: Hashable, Sendable {
 
     public let jpeg: Data
     public let sha256: String
+    public var bytes: Data { jpeg }
 
     public init(jpeg: Data) { (self.jpeg, sha256) = (jpeg, SHA256.hex(jpeg)) }
 

@@ -75,11 +75,19 @@ struct WaitingMessagesScreen: View {
                     Text(index == 0 ? "First in line" : "Message \(index + 1)").font(.subheadline.bold())
                     Text(verbatim: message.id).font(.caption.monospaced()).foregroundStyle(Look.quiet)
                     VStack(alignment: .leading, spacing: Look.Gap.hair) {
-                        if message.photos == 0 || !message.preview.isEmpty {
+                        if message.photos + message.fileCount == 0 || !message.preview.isEmpty {
                             Text(verbatim: message.preview).lineLimit(4).accessibilityIdentifier("waiting.preview.\(index)")
                         }
                         if message.photos > 0 {
                             Text(PhotoWords.photos(message.photos)).font(.subheadline).foregroundStyle(Look.quiet).accessibilityIdentifier("waiting.photos.\(index)")
+                        }
+                        ForEach(Array(message.files.enumerated()), id: \.offset) { place, name in
+                            Text(verbatim: FileWords.waits(name)).font(.subheadline).foregroundStyle(Look.quiet).namesAFile()
+                                .accessibilityIdentifier("waiting.file.\(index).\(place)")
+                        }
+                        if message.fileCount > message.files.count {
+                            Text(FileWords.andMore(message.fileCount - message.files.count)).font(.subheadline).foregroundStyle(Look.quiet)
+                                .accessibilityIdentifier("waiting.files.\(index)")
                         }
                     }
                     .padding(Look.Gap.small).frame(maxWidth: .infinity, alignment: .leading)

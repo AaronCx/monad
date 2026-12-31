@@ -43,6 +43,8 @@ public struct PhotoOnItsWay: Equatable, Sendable {
     var whyNotThese: String? { get }
     /// None can be added. Nil also where there is no button for it.
     var whyNoMore: String? { get }
+    /// What this phone knows of a text file. Nil of a photo: a message has only hashes and names, and does not say which of the two one is.
+    func file(_ sha256: String) -> KnownFile?
     /// A tile that was drawn before, at once. It can be of the other size.
     func readyPhoto(_ sha256: String, longest: Int) -> CGImage?
     /// From this phone or from the computer. `longest`: one of the sizes of `PhotoShelf`. `isFirst`: somebody waits for this very one.
