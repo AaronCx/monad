@@ -739,6 +739,66 @@ import Testing
         await stage.end()
     }
 
+    /// The list of the computer says something else by the time the photo is there. Who gets the chat is a server at an address, and not the title that
+    /// the app makes of it, which names the server only where the computer has two.
+    @Test(arguments: [
+        (SessionProvider(isHere: true, others: ["lab"]), true), (SessionProvider(hasKey: true), true), (SessionProvider(address: "two"), false),
+    ])
+    func whoHasTheChatIsNotTheTitleOfIt(then: SessionProvider, isSent: Bool) async throws {
+        let before = SessionProvider(isHere: then.isHere)
+        let stage = try await PhotoStage(model: nil, backend: "native:pc/qwen", set: { await $0.set(providers: before.settings) }), gate = Gate()
+        await stage.before(upload: 1) { await gate.wait() }
+        let sending = try await stage.tap("look", Self.one)
+        try await eventually("on its way") { await gate.isWaitedFor }
+        await stage.host.set(providers: then.settings)
+        let list = stage.machine.info?.backends
+        await stage.machine.refresh()
+        try await eventually("the list") { stage.machine.info?.backends != list }
+        await gate.open()
+        await sending.value
+        if isSent {
+            try await stage.got("look 1")
+        } else {
+            #expect(stage.states == [.failed("Not sent: Studio says something else by now of who gets this chat.")])
+            #expect(await stage.messages().isEmpty)
+        }
+        await stage.end()
+    }
+
+    struct SessionProvider: Sendable {
+        var isHere = false, hasKey = false, address = "one", others: [String] = []
+
+        var settings: [FakeMachine.Provider] {
+            [FakeMachine.Provider("pc", ["qwen"], address: address, isHere: isHere, hasKey: hasKey, sees: ["qwen": true])]
+                + others.map { FakeMachine.Provider($0, ["other"], address: $0, isHere: true) }
+        }
+    }
+
+    /// Of an agent whose models say who gets the chat. That it is said only now, or not any more, is no change.
+    @Test(arguments: [(nil, "A", true), ("A", nil, true), ("A", "A", true), ("A", "B", false)] as [(String?, String?, Bool)])
+    func whatTheModelSaysOfWhoGetsIt(before: String?, then: String?, isSent: Bool) async throws {
+        func agent(_ says: String?) -> JSONValue {
+            let model: [String: JSONValue?] = ["id": "a/one", "name": "One", "seesPictures": true, "description": says.map { .string("\($0) gets this whole chat.") }]
+            return Entry.opencode("ready", [.object(model.compactMapValues { $0 }), Entry.model("b/two", "Two", description: "B gets this whole chat.")])
+        }
+        let stage = try await PhotoStage(model: "a/one", backend: "opencode-acp", set: { await $0.set(backends: [agent(before)]) }), gate = Gate()
+        #expect(stage.talk.whoGetsIt == before.map { "\($0) gets this whole chat." })
+        await stage.before(upload: 1) { await gate.wait() }
+        let sending = try await stage.tap("look", Self.one)
+        try await eventually("on its way") { await gate.isWaitedFor }
+        await stage.host.set(backends: [agent(then)])
+        await stage.machine.refresh()
+        try await eventually("the list") { stage.talk.whoGetsIt == then.map { "\($0) gets this whole chat." } }
+        await gate.open()
+        await sending.value
+        if isSent {
+            try await stage.got("look 1")
+        } else {
+            #expect(stage.states == [.failed("Not sent: Studio says something else by now of who gets this chat.")])
+        }
+        await stage.end()
+    }
+
     /// The person agreed to be asked before everything. Where a person is asked by then it goes as any message there.
     @Test(arguments: [false, true]) func whoSaysYesByThenCounts(asksByThen: Bool) async throws {
         let stage = try await PhotoStage(signs: true), gate = Gate(), (skip, ask) = (SessionSummary.Permissions.skip, SessionSummary.Permissions.ask)

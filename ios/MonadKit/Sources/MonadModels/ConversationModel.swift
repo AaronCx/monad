@@ -74,8 +74,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         var mayRun: Bool
     }
 
-    /// What the chat was on at a tap, and who gets it by that.
-    private struct Runs: Equatable { var backend, model, whom: String? }
+    /// What the chat was on at a tap, and who gets it by that. `address`: what stands for the one that the name of its provider leads to.
+    private struct Runs { var backend, model, whom, address: String? }
 
     /// The place of a message among those that go out, from the tap on.
     private final class Place {
@@ -1476,16 +1476,23 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         return false
     }
 
-    private var runs: Runs { Runs(backend: summary?.backend, model: summary?.model, whom: whoGetsIt ?? provider) }
+    /// By what the computer says, and not by the title that stands at the chat: that one names a server only where the computer has two.
+    private var runs: Runs {
+        let backend = summary?.backend
+        return Runs(
+            backend: backend, model: summary?.model, whom: whoHasIt?.description ?? backend.flatMap(LoopModel.init)?.provider,
+            address: backend.flatMap(provided)?.mark)
+    }
 
     /// Why its photos do not go to what the chat is on now. An agent that cannot see gets a sentence in the place of each, and nobody might tell the
     /// person.
     private func notWithPhotos(_ place: Place) -> String? {
         guard let then = place.photosFor else { return nil }
-        let now = runs
-        // That the computer says it only now of the same model is no change.
-        let isSaidNow = then.whom == nil && (now.backend, now.model) == (then.backend, then.model)
-        if now.whom != then.whom, !isSaidNow { return PhotoWords.runsOn(modelName) }
+        let now = runs, isSameModel = (now.backend, now.model) == (then.backend, then.model)
+        // That the computer says it only now of the same model, or not any more, is no change.
+        let isOther = now.whom != then.whom && !(isSameModel && (now.whom == nil || then.whom == nil))
+        let isElsewhere = if let now = now.address, let then = then.address { now != then } else { false }
+        if isOther || isElsewhere { return isSameModel ? PhotoWords.isWithSomebodyElse(on: machine.name) : PhotoWords.runsOn(modelName) }
         return PhotoWords.fact(photoOffer, modelName, on: machine.name)
     }
 
