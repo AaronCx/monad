@@ -62,7 +62,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Nothing asks, with opencode too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below. The app has the choice since #117 |
 | Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app's side is the next row |
 | Claude Code on a local model, in the app | `feat/phone-local-models` | its own pull request: such a chat keeps its model, and agrees once more when the computer wants that. Tried with a stand-in for the computer, not with a real `monadd` and not on an iPhone |
-| Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app does not use it yet |
+| Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app's side is the next row |
 | Photos in a message, in the app | `feat/phone-photos` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried with a stand-in for the computer only, not yet with a real `monadd` and not on an iPhone |
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
@@ -97,8 +97,9 @@ Built 2026-12-31 on `feat/phone-photos`. A person chooses up to five photos, in 
   and "Again" sends only what is missing. What was sent behind such a message stays on the phone with it, also when that one is taken back.
 - **Nothing goes to a model that cannot see**, to one of which that is not known, or to somebody else than at the tap. That is asked again before each photo and before the message.
   Who gets a chat goes by what the computer says of it, not by its title.
-- **Nobody signs photos that are not on screen.** Each message tells whether at least half of its photos are to be seen, and without that the app asks for no finger. Long words
-  below them scroll in a box of their own, or photos and "Again" would not fit on one screen.
+- **Nobody signs a message in a conversation while its photos are not on screen.** Each message tells whether at least half of its photos are to be seen, and without that the app
+  asks for no finger. Long words below them scroll in a box of their own, or photos and "Again" would not fit on one screen. For a start the sheet in which they were chosen has to be
+  open, and the photos can be scrolled away there or behind the page that says who gets the chat.
 - **The photos of what was not sent are on the phone's disk** beside the draft and the outbox, and are written in one transaction with them. Where the disk has no room for
   the photos, the words are kept without them, and the photos stay in memory until the app ends or the session is archived. After that such a message does not go out alone: it says
   that a photo of it is gone. They go with the message, and are wiped from the file. Those of a conversation are not kept there.
