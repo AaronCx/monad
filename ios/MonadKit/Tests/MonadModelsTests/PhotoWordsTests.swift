@@ -131,6 +131,7 @@ import Testing
     @Test func atAMessage() {
         #expect(PhotoWords.notSent(PhotoWords.runsOn(Self.model), inDoubt: false) == .failed("Not sent: this chat runs on qwen3.8-27b by now."))
         #expect(PhotoWords.isWithSomebodyElse(on: "Studio") == "Studio says something else by now of who gets this chat.")
+        #expect(PhotoWords.noAnswer(on: "Studio") == "Studio did not say whether your change of the model counted.")
         #expect(
             PhotoWords.notSent(PhotoWords.runsOn(Self.model), inDoubt: true)
                 == .unsure("Not sure whether it arrived. This try was not sent: this chat runs on qwen3.8-27b by now."))
