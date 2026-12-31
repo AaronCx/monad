@@ -1,0 +1,344 @@
+{
+  "note": "Pairing with a computer in the network at home (decision record 0023, \"Pairing at home\"), for the tests of both sides. `links` are links with their fields. One with `home` is monad-pair://v3 and comes from a camera only: `pasted` says whether the app takes the link as text too. A phone asks each of `hosts` on `port` over TLS 1.3, and says nothing before the certificate there has the key `signKey`. Where the address ends in .ts.net it can go there as before. `address` is what it signs in every text, for this pairing and for good, whatever way it takes. https://monad.invalid:7443 stands there for a computer without Tailscale: no phone ever connects to that. `wrongLinks` are refused, by a camera too. So are `testModeLinks` by every app but a Debug build: monadd's own parser takes them, because its tests need such ones, and no monadd outside test mode makes one. `requests` are a whole pairing by the third link, with what each body is before it is sealed: monadd's test plays them in this order against a real monadd without Tailscale and compares each answer. `digits` are what the phone shows behind the second, and `done` what the computer shows then. `signed` marks the one that the approval key signs too, over `nonce`. An `answer` has that computer's random number, nonce and device id. `proofText` is what the request key signs of the first one, with a made-up hash: the fields, and the text with the address in its place. `ways` are what GET /app/v1/machine has in that field for this phone. The kind `tailnet` is only for a phone that signs another address than the computer has in Tailscale now: https://<host>:<port>, with an ordinary certificate that the system checks. The phone goes on signing the address of its code there. An app that does not know the kind leaves it out.",
+  "links": [
+    {
+      "name": "Tailscale alone: the link of before",
+      "pasted": true,
+      "link": "monad-pair://v2?u=https://build-box.tail0000ab.example.ts.net:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+      "fields": {
+        "address": "https://build-box.tail0000ab.example.ts.net:7443",
+        "pairingId": "5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "signKey": "BBl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZUowfTCgO2ksVJSmyCLrF_zye1BQcaTTDnQsQYNHukzY",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28"
+      }
+    },
+    {
+      "name": "Tailscale, and the door for the home network",
+      "pasted": false,
+      "link": "monad-pair://v3?u=https://build-box.tail0000ab.example.ts.net:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20:7333",
+      "fields": {
+        "address": "https://build-box.tail0000ab.example.ts.net:7443",
+        "pairingId": "5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "signKey": "BBl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZUowfTCgO2ksVJSmyCLrF_zye1BQcaTTDnQsQYNHukzY",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "home": {
+          "hosts": [
+            "192.168.50.20"
+          ],
+          "port": 7333
+        }
+      }
+    },
+    {
+      "name": "No Tailscale",
+      "pasted": false,
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20,10.0.0.7:7333",
+      "fields": {
+        "address": "https://monad.invalid:7443",
+        "pairingId": "5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "signKey": "BBl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZUowfTCgO2ksVJSmyCLrF_zye1BQcaTTDnQsQYNHukzY",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "home": {
+          "hosts": [
+            "192.168.50.20",
+            "10.0.0.7"
+          ],
+          "port": 7333
+        }
+      }
+    },
+    {
+      "name": "As many addresses as there can be",
+      "pasted": false,
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.150.120,172.31.255.254,169.254.100.200:65535",
+      "fields": {
+        "address": "https://monad.invalid:7443",
+        "pairingId": "5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "signKey": "BBl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZUowfTCgO2ksVJSmyCLrF_zye1BQcaTTDnQsQYNHukzY",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "home": {
+          "hosts": [
+            "192.168.150.120",
+            "172.31.255.254",
+            "169.254.100.200"
+          ],
+          "port": 65535
+        }
+      }
+    }
+  ],
+  "wrongLinks": [
+    {
+      "name": "home addresses in a v2 link",
+      "link": "monad-pair://v2?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20,10.0.0.7:7333",
+      "reason": "a link with home addresses is v3"
+    },
+    {
+      "name": "a v3 link without home addresses",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+      "reason": "a v3 link has them"
+    },
+    {
+      "name": "a v2 link with the address that leads nowhere",
+      "link": "monad-pair://v2?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+      "reason": "nobody could be found with it"
+    },
+    {
+      "name": "a v4 link",
+      "link": "monad-pair://v4?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20,10.0.0.7:7333",
+      "reason": "there is none"
+    },
+    {
+      "name": "an address of the internet",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=203.0.113.5:7333",
+      "reason": "a link leads into the networks of a home only"
+    },
+    {
+      "name": "one of the internet beside one at home",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20,203.0.113.5:7333",
+      "reason": "a link leads into the networks of a home only"
+    },
+    {
+      "name": "an address of Tailscale's",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=100.101.102.103:7333",
+      "reason": "mobile providers use these too"
+    },
+    {
+      "name": "a name",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=build-box.local:7333",
+      "reason": "a home address is four numbers"
+    },
+    {
+      "name": "an IPv6 address",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=[fe80::1]:7333",
+      "reason": "a home address is four numbers"
+    },
+    {
+      "name": "an address with a zero in front",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.050.20:7333",
+      "reason": "an address has one spelling"
+    },
+    {
+      "name": "an address of three numbers",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50:7333",
+      "reason": "a home address is four numbers"
+    },
+    {
+      "name": "four addresses",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20,10.0.0.7,10.0.0.8,10.0.0.9:7333",
+      "reason": "there are three at most"
+    },
+    {
+      "name": "an address twice",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=10.0.0.7,10.0.0.7:7333",
+      "reason": "each is there once"
+    },
+    {
+      "name": "an empty place between two",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20,,10.0.0.7:7333",
+      "reason": "each is an address"
+    },
+    {
+      "name": "no address",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=:7333",
+      "reason": "there is one at least"
+    },
+    {
+      "name": "no port",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20",
+      "reason": "the port is there"
+    },
+    {
+      "name": "port 0",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20:0",
+      "reason": "a port is 1 to 65535"
+    },
+    {
+      "name": "port 65536",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20:65536",
+      "reason": "a port is 1 to 65535"
+    },
+    {
+      "name": "a port with a zero in front",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20:07333",
+      "reason": "a port has one spelling"
+    },
+    {
+      "name": "the home addresses before the keys",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&h=192.168.50.20,10.0.0.7:7333&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+      "reason": "the order is u, p, s, m, k, a, h"
+    },
+    {
+      "name": "the home addresses twice",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20,10.0.0.7:7333&h=192.168.50.20,10.0.0.7:7333",
+      "reason": "each field is there once"
+    },
+    {
+      "name": "a line break behind it",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20,10.0.0.7:7333\n",
+      "reason": "nothing comes before a link or behind it"
+    }
+  ],
+  "testModeLinks": [
+    {
+      "name": "a server in the internet in the place of the address",
+      "link": "monad-pair://v3?u=https://evil.example:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20,10.0.0.7:7333",
+      "reason": "outside test mode it is the constant to the letter, or ends in .ts.net"
+    },
+    {
+      "name": "the constant with another port",
+      "link": "monad-pair://v3?u=https://monad.invalid:7444&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20,10.0.0.7:7333",
+      "reason": "outside test mode it is the constant to the letter, or ends in .ts.net"
+    },
+    {
+      "name": "a name that begins like the constant",
+      "link": "monad-pair://v3?u=https://monad.invalid.evil.example:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20,10.0.0.7:7333",
+      "reason": "outside test mode it is the constant to the letter, or ends in .ts.net"
+    },
+    {
+      "name": "a name with .ts.net in the middle",
+      "link": "monad-pair://v3?u=https://build-box.ts.net.evil.example:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=192.168.50.20,10.0.0.7:7333",
+      "reason": "outside test mode it is the constant to the letter, or ends in .ts.net"
+    },
+    {
+      "name": "the phone itself as a home address",
+      "link": "monad-pair://v3?u=https://monad.invalid:7443&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70&k=Ahl6thzKZ0bI3svVOw_97WTDthMyqJT8AVbxALrRwAwZ&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&h=127.0.0.1,10.0.0.7:7333",
+      "reason": "no computer at home has an address of 127.0.0.0/8"
+    }
+  ],
+  "phone": {
+    "name": "Pocket",
+    "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+    "requestKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+    "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8"
+  },
+  "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
+  "nonce": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
+  "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+  "digits": "856807",
+  "done": "9669",
+  "requests": [
+    {
+      "name": "The phone takes the code, at the first home address whose certificate has the key",
+      "method": "POST",
+      "target": "/app/v1/pair",
+      "signed": false,
+      "body": {
+        "pairingId": "5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "name": "Pocket",
+        "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+        "requestKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+        "keyKind": "software",
+        "commit": "35fdc7bcf386e2c64dfd1f0a4a595a21319f2c559d3d6efc4990fe0bb42006c9"
+      },
+      "status": 200,
+      "answer": {
+        "status": "requested",
+        "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8"
+      }
+    },
+    {
+      "name": "It shows its number, and then the six digits",
+      "method": "POST",
+      "target": "/app/v1/pair/token",
+      "signed": false,
+      "body": {
+        "pairingId": "5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8"
+      },
+      "status": 200,
+      "answer": {
+        "status": "waiting"
+      }
+    },
+    {
+      "name": "The person typed them at the computer",
+      "method": "POST",
+      "target": "/app/v1/pair/token",
+      "signed": false,
+      "body": {
+        "pairingId": "5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8"
+      },
+      "status": 200,
+      "answer": {
+        "status": "confirmed",
+        "nonce": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8"
+      }
+    },
+    {
+      "name": "Behind the four digits and the look at a face",
+      "method": "POST",
+      "target": "/app/v1/pair/token",
+      "signed": true,
+      "body": {
+        "pairingId": "5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8"
+      },
+      "status": 200,
+      "answer": {
+        "status": "paired",
+        "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+      }
+    }
+  ],
+  "ways": [
+    {
+      "name": "At home, without Tailscale",
+      "ways": [
+        {
+          "kind": "home",
+          "hosts": [
+            "192.168.50.20",
+            "10.0.0.7",
+            "build-box.local"
+          ],
+          "port": 7333
+        }
+      ]
+    },
+    {
+      "name": "Later the computer has Tailscale too. The phone goes on signing the address of its code",
+      "ways": [
+        {
+          "kind": "home",
+          "hosts": [
+            "192.168.50.20",
+            "10.0.0.7",
+            "build-box.local"
+          ],
+          "port": 7333
+        },
+        {
+          "kind": "tailnet",
+          "host": "build-box.tail0000ab.example.ts.net",
+          "port": 7443
+        }
+      ]
+    }
+  ],
+  "proofText": {
+    "method": "POST",
+    "target": "/app/v1/pair",
+    "address": "https://monad.invalid:7443",
+    "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+    "deviceId": "5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50",
+    "door": "-",
+    "time": "1798700000000",
+    "number": "AAECAwQFBgcICQoLDA0ODw",
+    "oneOffKey": "BF-0SaKFJuaR2ThGx3sSDyxY2qp_Y3ucQRlGRBtVZ19TLlPJgcnPQ8w5qgEcQeF7t1NzZElb6BQ6h4A6MlTCGd0",
+    "approvalNonce": "-",
+    "approvalSignature": "-",
+    "bodySha256": "ca95fe350f461f114d957c1e16d4a5b45d29872d9756f80056edcfcc7a014ac1",
+    "text": "monad-app-req-v1\nPOST\n/app/v1/pair\nhttps://monad.invalid:7443\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50\n-\n1798700000000\nAAECAwQFBgcICQoLDA0ODw\nBF-0SaKFJuaR2ThGx3sSDyxY2qp_Y3ucQRlGRBtVZ19TLlPJgcnPQ8w5qgEcQeF7t1NzZElb6BQ6h4A6MlTCGd0\n-\n-\nca95fe350f461f114d957c1e16d4a5b45d29872d9756f80056edcfcc7a014ac1"
+  }
+}

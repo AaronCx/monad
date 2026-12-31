@@ -2,9 +2,9 @@ import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun
 import { createHash, generateKeyPairSync, randomBytes, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
-import { publicKeyOf, toBase64Url } from "@aaroncx/protocol";
+import { isHomeAddress, publicKeyOf, toBase64Url } from "@aaroncx/protocol";
 import { ownCertificate } from "../src/app/certificate.ts";
-import { createDirectDoor, type DirectDoorOptions, HEAD_MAX_BYTES, HEAD_TIMEOUT_MS, homeHosts, isHomeAddress, JOINED_MOST, WAITING_MOST } from "../src/app/direct.ts";
+import { createDirectDoor, type DirectDoorOptions, HEAD_MAX_BYTES, HEAD_TIMEOUT_MS, homeHosts, JOINED_MOST, WAITING_MOST } from "../src/app/direct.ts";
 import { ANSWER_STALLED_MS, LAST_READ_MS } from "../src/app/http.ts";
 import { KEEPALIVE_MS } from "../src/app/stream.ts";
 import { type TlsClient, tlsClient } from "./fixtures/tls-client.ts";

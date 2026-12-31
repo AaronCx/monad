@@ -20,10 +20,12 @@ import {
   DEVICE_HEADER,
   DOOR_HEADER,
   fromBase64Url,
+  HOME_LINK_PREFIX,
   KEY_HEADER,
   machineExchange,
   NewPromptSchema,
   NO_APPROVAL,
+  NO_TAILNET_ADDRESS,
   NONCE_HEADER,
   NUMBER_HEADER,
   openAnswer,
@@ -35,6 +37,7 @@ import {
   PROOF_DONE_DIGITS_DOMAIN,
   PROOF_ERRORS,
   PROOF_HEADER,
+  PROOF_LINK_PREFIX,
   ProofAddressSchema,
   ProofIdSchema,
   ProofPairRequestSchema,
@@ -58,6 +61,7 @@ import {
   REQUEST_NUMBERS_MAX,
   REQUEST_PROOF_DOMAIN,
   REQUEST_SEAL_DOMAIN,
+  type RequestFields,
   RequestNumbers,
   RequestTargetSchema,
   requestProofText,
@@ -78,6 +82,7 @@ import {
   TIME_HEADER,
   timeFits,
   toBase64Url,
+  WaySchema,
 } from "../src/index.ts";
 import { privateKeyObject, proofVectors, type Refusal, signerFromFile, testKey, VECTORS_FILE, type Wrong, withProof } from "./proof-vectors.ts";
 
@@ -941,6 +946,78 @@ describe("the pairing link", () => {
     const { name: _, link: __, ...fields } = vectors.links[0] as (typeof vectors.links)[number];
     for (const change of [{ address: "https://[::1]:7443" }, { address: "https://1:7443" }, { secret: "short" }, { agreeKey: fields.signKey }, { signKey: "x" }]) {
       expect(() => proofPairingLink({ ...fields, ...change })).toThrow();
+    }
+  });
+});
+
+describe("the link with home addresses (pairing-examples.json)", () => {
+  const examples = JSON.parse(readFileSync(new URL("../src/pairing-examples.json", import.meta.url), "utf8")) as {
+    links: Array<{ name: string; pasted: boolean; link: string; fields: ProofPairingLink }>;
+    wrongLinks: Array<{ name: string; link: string }>;
+    testModeLinks: Array<{ name: string; link: string }>;
+    phone: { approvalKey: string; requestKey: string; reveal: string };
+    random: string;
+    digits: string;
+    done: string;
+    proofText: RequestFields & { oneOffKey: string; approvalNonce: string; approvalSignature: string; bodySha256: string; text: string };
+    requests: Array<{ target: string; body: unknown; answer: unknown }>;
+    ways: Array<{ ways: unknown[] }>;
+  };
+  const [, , atHome] = examples.links;
+  /** What a Release build of the app asks of a link besides its form (record 0023, "Pairing at home"). monadd outside test mode makes no other. */
+  const outsideTestMode = ({ address, home }: ProofPairingLink): boolean =>
+    (TailnetAddressSchema.safeParse(address).success || address === NO_TAILNET_ADDRESS) && !home?.hosts.some((host) => host.startsWith("127."));
+
+  test.each(byName(examples.links))("%s", (_name, { link, pasted, fields }) => {
+    expect(proofPairingLink(fields)).toBe(link);
+    expect(parseProofPairingLink(link)).toEqual(fields);
+    // The version is what an app sees first: it says which link a person may paste, and an app that reads v2 alone refuses the other.
+    expect(link.startsWith(PROOF_LINK_PREFIX)).toBe(pasted);
+    expect(link.startsWith(HOME_LINK_PREFIX)).toBe(!pasted);
+    expect(outsideTestMode(fields)).toBe(true);
+  });
+
+  test.each(byName(examples.wrongLinks))("refuses %s", (_name, { link }) => {
+    expect(parseProofPairingLink(link)).toBeUndefined();
+  });
+
+  test.each(byName(examples.testModeLinks))("has the form, and is for test mode only: %s", (_name, { link }) => {
+    const fields = parseProofPairingLink(link) as ProofPairingLink;
+    expect(fields).toBeDefined();
+    expect(outsideTestMode(fields)).toBe(false);
+  });
+
+  test("is not made of fields that do not read back", () => {
+    const { home, ...without } = atHome?.fields as Required<ProofPairingLink>;
+    expect(() => proofPairingLink(without)).toThrow();
+    for (const change of [{ hosts: [] }, { hosts: ["203.0.113.5"] }, { hosts: ["build-box.local"] }, { hosts: [...home.hosts, "10.0.0.8", "10.0.0.9"] }, { port: 0 }, { port: 65_536 }]) {
+      expect(() => proofPairingLink({ ...without, home: { ...home, ...change } })).toThrow();
+    }
+  });
+
+  test("its address for a computer without Tailscale is one to sign, and none to go to", () => {
+    expect(atHome?.fields.address).toBe(NO_TAILNET_ADDRESS);
+    expect(ProofAddressSchema.safeParse(NO_TAILNET_ADDRESS).success).toBe(true);
+    expect(TailnetAddressSchema.safeParse(NO_TAILNET_ADDRESS).success).toBe(false);
+    const { text, ...fields } = examples.proofText;
+    expect(requestProofText(fields)).toBe(text);
+    expect(text.split("\n")[3]).toBe(NO_TAILNET_ADDRESS);
+  });
+
+  test("the pairing's bodies, answers, digits and ways are those of the schemas", () => {
+    const { fields } = atHome as (typeof examples.links)[number];
+    const { phone, random } = examples;
+    expect(proofPairingDigits({ ...fields, ...phone, random })).toBe(examples.digits);
+    expect(proofPairingDoneDigits({ ...fields, ...phone, random })).toBe(examples.done);
+    const [first, ...rest] = examples.requests;
+    expect(ProofPairRequestSchema.parse(first?.body)).toEqual(first?.body as never);
+    expect(ProofPairRequestSchema.parse(first?.body)).toMatchObject({ commit: pairingCommit(phone.reveal), secret: fields.secret });
+    for (const { body, answer } of rest) {
+      expect(ProofPairTokenRequestSchema.parse(body)).toEqual(body as never);
+      expect(ProofPairTokenResponseSchema.parse(answer)).toEqual(answer as never);
+    }
+    for (const { ways } of examples.ways) {
+      expect<unknown[]>(ways.map((way) => WaySchema.parse(way))).toEqual(ways);
     }
   });
 });

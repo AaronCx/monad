@@ -1,9 +1,9 @@
 import type { KeyObject } from "node:crypto";
-import { BlockList, connect, isIPv4, type Socket } from "node:net";
+import { connect, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import { createServer, type TLSSocket } from "node:tls";
 import { firstOfMost, withOwnPort } from "@aaroncx/engine";
-import { DEVICE_HEADER } from "@aaroncx/protocol";
+import { DEVICE_HEADER, isHomeAddress } from "@aaroncx/protocol";
 import { ownCertificate } from "./certificate.ts";
 import { ANSWER_STALLED_MS, LAST_READ_MS } from "./http.ts";
 
@@ -13,16 +13,6 @@ import { ANSWER_STALLED_MS, LAST_READ_MS } from "./http.ts";
  * network can knock here, so monadd's HTTP server hears of nobody whose first request does not name a device or a
  * pairing that this computer knows. That is a knock and no proof: the proof is checked behind it, as on every way.
  */
-
-/** Who may knock: the addresses of a network at home or at work, and this computer itself. */
-const HOME = new BlockList();
-for (const [network, bits] of [["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["169.254.0.0", 16], ["127.0.0.0", 8]] as const) {
-  HOME.addSubnet(network, bits);
-}
-
-export function isHomeAddress(address: string | undefined): address is string {
-  return address !== undefined && isIPv4(address) && HOME.check(address);
-}
 
 /** Where a phone in the same network finds this computer: at its addresses there, and at `name`, for which it has to ask everybody. None without such an address. */
 export function homeHosts(name: string | undefined, interfaces = networkInterfaces()): string[] {
