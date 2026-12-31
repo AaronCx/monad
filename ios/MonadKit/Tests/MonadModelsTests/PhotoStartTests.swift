@@ -454,7 +454,7 @@ import Testing
         #expect(new.photoOffer == .open && new.photoNotice == nil && new.canStart)
         // It is not there yet, so its tile is drawn from what is here.
         #expect(try await new.photo(photo.sha256, longest: PhotoShelf.tile, isFirst: false).width == 4)
-        #expect(new.readyPhoto(photo.sha256) != nil)
+        #expect(new.readyPhoto(photo.sha256, longest: PhotoShelf.tile) != nil)
         #expect(await new.start()?.machineId == tower.id)
         #expect(await tower.requests.filter { $0.contains("attachments") } == ["POST /attachments"])
         #expect(await stage.host.requests.contains("POST /attachments") == false)
