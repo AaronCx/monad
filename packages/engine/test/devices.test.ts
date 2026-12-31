@@ -38,6 +38,7 @@ const PUBLIC_KEY = "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBD
 const REQUEST_KEY = publicKeyOf(generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey);
 const MACHINE_KEYS = "a".repeat(64);
 const OTHER_MACHINE_KEYS = "b".repeat(64);
+const ADDRESS = "https://machine.example.ts.net:7443";
 
 /** A phone paired with the proof on both sides: two keys and its pairing's id. */
 function pair(store: DeviceStore, name = "Test phone", machineKeys = MACHINE_KEYS) {
@@ -50,6 +51,7 @@ function pair(store: DeviceStore, name = "Test phone", machineKeys = MACHINE_KEY
     login: "owner@example.com",
     requestKey: REQUEST_KEY,
     machineKeys,
+    address: ADDRESS,
   });
   return { ...ids, device };
 }
@@ -69,6 +71,22 @@ describe("DeviceStore", () => {
     expect(store.byRequestId(second.id)?.name).toBe("Second");
     expect(store.byRequestId(Bun.randomUUIDv7())).toBeUndefined();
     expect(store.byRequestId("")).toBeUndefined();
+  });
+
+  test("each phone keeps the address of its code, and one that an older monadd paired the first with which it proved a request", () => {
+    const dbPath = tempDbPath();
+    const store = openDevices(dbPath);
+    const [own, older, quiet] = [pair(store, "Own"), pair(store, "Older"), pair(store, "Older too, and not seen since")];
+    const { db } = store as unknown as { db: Database };
+    db.query("UPDATE app_devices SET address = NULL WHERE id <> $id").run({ id: own.id });
+    expect([own, older, quiet].map(({ id }) => store.byRequestId(id)?.address)).toEqual([ADDRESS, undefined, undefined]);
+    for (const address of ["https://before.example.ts.net:7443", "https://after.example.ts.net:7443"]) {
+      store.keepAddress(own.id, address);
+      store.keepAddress(older.id, address);
+    }
+    store.close();
+    const again = openDevices(dbPath);
+    expect([own, older, quiet].map(({ id }) => again.byRequestId(id)?.address)).toEqual([ADDRESS, "https://before.example.ts.net:7443", undefined]);
   });
 
   test("the pairing's id stands for its device until that is revoked, also after monadd started again", () => {

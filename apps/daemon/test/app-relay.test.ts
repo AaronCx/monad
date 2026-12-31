@@ -199,6 +199,25 @@ describe("a phone over the relay", () => {
     expect(door.limiter.retryAfterSeconds()).toBeUndefined();
   });
 
+  test("nor behind the request of a phone that the door knows: it reads only the first of a connection", async () => {
+    const { door, far, relay, name } = await paired();
+    const { link, id } = await openPairing(door);
+    const next = new TestPhone({ baseUrl: `http://127.0.0.1:${door.port}`, name: "Next", keyKind: "secure-enclave" }).overRelay(relay.port, name);
+    const pair = () => next.prepare("POST", "/app/v1/pair", { body: next.pairRequest(link) });
+    // The same connection, kept.
+    expect((await far.machine()).status).toBe(200);
+    expect(said(await far.deliver(pair(), { unsigned: true }))).toEqual(refused(403, "pairing_invalid", false));
+    expect(door.pairings.status(id)).toMatchObject({ state: "open" });
+    // One that began at home gets no further there either.
+    const atHome = next.atHome(door.homePort as number);
+    expect((await atHome.pair(link)).status).toBe(200);
+    const collect = atHome.prepare("POST", "/app/v1/pair/token", { body: { pairingId: id, reveal: atHome.reveal } });
+    const there = Buffer.from(collect.bytes.toString("latin1").replace(`host: ${atHome.host}\r\n`, `host: ${next.host}\r\n`), "latin1");
+    expect((await far.machine()).status).toBe(200);
+    expect(said(await far.deliver({ ...collect, bytes: there }, { unsigned: true }))).toEqual(refused(401, "unauthorized", false));
+    expect((await atHome.deliver(collect)).json).toEqual({ status: "waiting" });
+  });
+
   test("32 MiB arrive whole both ways through relay and door", async () => {
     const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const name = relayName(publicKeyOf(privateKey));
@@ -547,12 +566,14 @@ describe("what the computer hears when it names one", () => {
     expect(performance.now() - since).toBeLessThan(8_000);
   });
 
-  test("without an address for phones there is none, and a file that monadd cannot read is said", async () => {
+  test("it is not the way for a new phone, and a file that monadd cannot read is said", async () => {
     const { dir } = tempHome();
     const s = openDoor(dir);
     const { machineId } = s.door.config() ?? {};
     writeAppConfig({ machineId: machineId as string }, join(dir, "app.json"));
-    expect(await s.door.setRelay("127.0.0.1:1")).toMatchObject({ status: 409, body: { code: "no_address" } });
+    // It can be there before every other way.
+    expect(await s.door.setRelay("127.0.0.1:1")).toMatchObject({ status: 200, body: { relay: { state: "nobody_paired" } } });
+    expect(await s.door.openPairing()).toMatchObject({ status: 409, body: { code: "no_address" } });
     expect(await s.door.setRelay(null)).toEqual({ status: 200, body: { home: false, ways: [] } });
     writeFileSync(join(dir, "app.json"), "{", { mode: 0o600 });
     expect(await s.door.setRelay(null)).toMatchObject({ status: 500, body: { code: "app_config", error: expect.stringContaining("is not valid JSON") } });

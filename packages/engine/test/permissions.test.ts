@@ -175,7 +175,7 @@ function open(at: Place, options: Options = {}) {
   };
   cleanups.push(() => stop());
   const pair = (name: string) =>
-    devices.add({ id: crypto.randomUUID(), name, keyKind: "secure-enclave", publicKey: key(), requestKey: key(), machineKeys: "keys", pairingId: crypto.randomUUID() });
+    devices.add({ id: crypto.randomUUID(), name, keyKind: "secure-enclave", publicKey: key(), requestKey: key(), machineKeys: "keys", pairingId: crypto.randomUUID(), address: "https://machine.example.ts.net:7443" });
   const changes = (id: string) => store.replayKinds(id, ["permissions_changed"]).map(({ payload }) => payload as Record<string, unknown>);
   const by = (id: string) => store.replayKinds(id, ["permission_resolved"]).map(({ payload }) => (payload as { by: string }).by);
   const errors = (id: string) => store.replayKinds(id, ["error"]).map(({ payload }) => toldBy(payload));
@@ -344,7 +344,7 @@ describe("which phones may choose it", () => {
     const { devices, phone } = await setup({}, false);
     devices.revoke(phone.id, "computer");
     expect(devices.may("skip", phone.id)).toBe(false);
-    const again = devices.add({ ...phone, id: crypto.randomUUID(), pairingId: crypto.randomUUID(), requestKey: phone.requestKey as string, machineKeys: "keys" });
+    const again = devices.add({ ...phone, id: crypto.randomUUID(), pairingId: crypto.randomUUID(), requestKey: phone.requestKey as string, machineKeys: "keys", address: phone.address as string });
     expect(devices.may("skip", again.id)).toBe(false);
     // Nobody who is revoked, or who never was, gets it.
     expect(devices.allow("skip", [phone.id, "nobody"])).toEqual([]);

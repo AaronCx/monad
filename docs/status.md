@@ -61,6 +61,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Nothing asks, with Codex too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below |
 | Nothing asks, with opencode too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below. The app has the choice since #117 |
 | Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app shows it in its list and can start it, and has nothing of its own for it |
+| Pairing without Tailscale | `feat/pair-at-home` | built on the computer's side, its own pull request: see below. The app does not read the new code yet, and no iPhone has tried it |
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app does not use it yet |
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
@@ -79,6 +80,21 @@ Decision record 0024, "Text files", has the rules.
 - **monad's own loop** leaves the files of earlier messages out of a request where a model has no room for them, so a long file ends no chat, and takes no small one with it. A message whose own files have no room is not sent, and says so with both numbers and what helps (record 0017, "Text files"). With a local model in Claude Code it names the files too.
 - A PDF is the app's work: it sends the text as `Report.pdf.txt`. `files-examples.json` is for its tests.
 - Not tried: a real model, an iPhone, and a slow line.
+
+## Pairing without Tailscale
+
+Built 2026-12-30 on `feat/pair-at-home`, on top of the door for the home network. A computer without Tailscale can be paired by a phone in the same network, and nobody needs an account for it: `monad device expose --home`, then
+`monad device pair`. Decision record 0023, "Pairing at home", has the code, the login, the attacks and what gets worse.
+
+- **The code is `monad-pair://v3`:** the one of before and up to three home addresses with the port. The digits, the proof on both sides and the yes at the computer are the same. A computer with Tailscale whose home door is shut gives the code of before.
+- **An app of before says that the new code is none of monad's.** The terminal says so beside it. Where Tailscale is on too, the link below the code is the one of before, for the same pairing.
+- **monadd keeps with each phone the address that it signs.** So a computer can get Tailscale later, lose it or get another name there, and no phone is lost by that. A phone hears of an address in Tailscale that is new to it: one more kind in `ways`, `tailnet`. With a phone that an older monadd paired it does so at the first request that the phone proves.
+- **The code has room for three home addresses.** With more, the one goes first with which the computer calls others, those of Docker and WSL go last, and the terminal names what is left out.
+- **The other commands say what comes next now:** `expose` that a paired phone needs no new pairing, `expose --relay` that nobody pairs through a relay, and `unexpose` which ways are still on, also without Tailscale.
+- A phone that paired at home has no Tailscale login, and none is compared for it later. The others are checked as before.
+- **Nobody pairs through a relay, now also not behind another request.** Its door reads only the first of a connection, and whoever named a known phone there first could ask for a pairing next.
+- `pairing-examples.json` is for the app's tests, also with links that only a Debug build may take. The app comes next: it reads the code with the camera only, and asks the addresses in it.
+- Not tried: an iPhone, a real network at home, and a firewall.
 
 ## Pictures in a message
 
@@ -195,7 +211,7 @@ phone calls it, and it joins the two. It cannot read what passes, and it needs n
 - `monad device expose --relay <host:port>` has monadd keep a line to one while a phone is paired, and prints the line that starts it. What comes through leads to a TLS door of its own on loopback, so nothing listens in the home network for it.
 - `ways` in the machine's answer has one more kind, `relay`. The app comes next: it asks the relay with CONNECT, which iOS can do by itself, and an app that does not know the kind leaves it out.
 - The relay's tests also ran on Linux, in a container, and so did the compiled program without rights and without a file that it could write. Not tried: a real server, a router, an iPhone, and a Mac's question about the local network.
-- Pairing still needs `monad device expose`, and so Tailscale. To pair without it is a step of its own.
+- Nobody pairs through it. A phone pairs over Tailscale, or since "Pairing without Tailscale" above at home.
 
 ## monadd starts by itself
 

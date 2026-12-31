@@ -8,7 +8,7 @@ import { type AppErrorCode, TAILSCALE_FUNNEL_HEADER, TAILSCALE_LOGIN_HEADER } fr
  */
 
 export interface ScreenOptions {
-  /** The public address from app.json, https://<host>:<port>. While there is none, no proof can be made or checked. */
+  /** The public address from app.json, https://<host>:<port>. While there is none, nobody comes by Tailscale. */
   address: string | undefined;
   /** MONAD_APP_TEST=1: the loopback Host of the actual port is allowed, and so are missing Tailscale headers. */
   testMode: boolean;
@@ -31,13 +31,13 @@ const LOGIN = /^[^\p{Cc}]{1,256}$/u;
  */
 const DIRECT_HOST = /^(?:\d{1,3}(?:\.\d{1,3}){3}|[a-z0-9_-]+(?:\.local)?)(?::\d{1,5})?$/;
 
-/** Whether the Host is one under which this computer serves phones on this way. Without an address there is none. */
+/** Whether the Host is one under which this computer serves phones on this way. */
 function hostFits(host: string, { address, testMode, port, direct }: ScreenOptions): boolean {
-  if (address === undefined) {
-    return false;
+  if (direct) {
+    return DIRECT_HOST.test(host);
   }
   // Exactly the host and port of the saved address: `tailscale serve` passes the phone's Host through unchanged.
-  return direct ? DIRECT_HOST.test(host) : host === new URL(address).host || (testMode && host === `127.0.0.1:${port}`);
+  return address !== undefined && (host === new URL(address).host || (testMode && host === `127.0.0.1:${port}`));
 }
 
 export function screenAppRequest(rawHeaders: string[], options: ScreenOptions): Screened {

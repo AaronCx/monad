@@ -1077,7 +1077,7 @@ describe("the pairing", () => {
     cleanups.push(() => book.close());
     const keys = { signKey: "sign", agreeKey: "agree", fingerprint: "both" };
     const begin = (): string => {
-      const opened = book.open(keys);
+      const opened = book.open(keys, "https://machine.example.ts.net:7443");
       if ("busy" in opened) {
         throw new Error("another pairing is open");
       }

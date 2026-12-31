@@ -138,7 +138,7 @@ async function setup(chosen = true, options: Partial<ConstructorParameters<typeo
   });
   projects.add(repo);
   const pair = (name: string) => {
-    const added = devices.add({ id: crypto.randomUUID(), name, keyKind: "secure-enclave", publicKey: key(), requestKey: key(), machineKeys: "keys", pairingId: crypto.randomUUID() });
+    const added = devices.add({ id: crypto.randomUUID(), name, keyKind: "secure-enclave", publicKey: key(), requestKey: key(), machineKeys: "keys", pairingId: crypto.randomUUID(), address: "https://machine.example.ts.net:7443" });
     devices.allow("auto", [added.id]);
     return added;
   };

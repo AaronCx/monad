@@ -15,8 +15,8 @@ A TLS 1.3 listener on port 7333 in front of the app's routes, off until the pers
 certificate. The phone knows that key from the pairing and compares nothing else, so nobody in between can read, change or answer anything, and no name, no
 authority and no public log has a part in it. The master listener stays as it is: on loopback, and never published.
 
-**A paired phone needs no new pairing**, and what it signs is the same on every way: the address of `app.json`, which is Tailscale's, stands in it as
-before, wherever the phone connects to.
+**A paired phone needs no new pairing**, and what it signs is the same on every way: the address that the code of its pairing had stands in it as
+before, wherever the phone connects to. A new phone can pair here too: "Pairing at home" below.
 
 ### One door with two ways in
 
@@ -31,7 +31,7 @@ What the server behind the door reads in another way (`guard.ts`):
   could lead a web page here with it. More it does not keep out: for a name in `.local` anybody in the same network can answer, and for one word often its router, so such a one can lead a
   web page here all the same. Against him stand the certificate, which no browser takes, and the proof. On Tailscale's way it is still exactly the saved address.
 - **Tailscale's login** says nothing there, because its sender wrote it himself. A phone that paired over this door has none, and then none is compared
-  when it comes over Tailscale later. One that paired over Tailscale is refused there with another login, as before. So a phone that lost the
+  when it comes over Tailscale later ("The login" under "Pairing at home"). One that paired over Tailscale is refused there with another login, as before. So a phone that lost the
   answer to its pairing may ask again on the other way.
 - A browser's headers and Funnel's are refused on both.
 
@@ -58,9 +58,9 @@ A stream has a sign of life every 15 seconds.
 
 `"home": true` in `app.json` switches it on. It is open only while the app listener is (a phone is paired, or pairs), and shut with it. Switching it off cuts what came through it at once,
 and leaves the connections over Tailscale alone. A port that is taken is logged once and tried again every 30 seconds, and the rest goes on.
-An `app.json` that cannot be read now changes nothing here and is read again as often: without the address in it nobody gets in anyway.
+An `app.json` that cannot be read now changes nothing here and is read again as often: without the machine's id in it nobody gets in anyway.
 
-An older monadd does not know `home` and refuses the whole file, so that phones reach nothing. Switch it off before you go back to one.
+A monadd from before this door does not know `home` and refuses the whole file, so that phones reach nothing. Switch it off before you go back to such a one. One that has the door and not the pairing at home keeps it open ("Pairing at home", under "What gets worse").
 
 ### What the phone and the computer hear of it
 
@@ -70,13 +70,13 @@ for that name asks everybody around it, so it takes the addresses first. The lis
 The answer is signed, so nobody else can send a phone elsewhere. `packages/protocol/src/ways-examples.json` has examples for the app's tests, with a certificate.
 
 At the computer `PUT /v1/app/ways` on the master listener takes `{"home":true}` or `{"home":false}`. monadd writes `app.json` and opens or closes at once, and its answer says how it stands: `ways` as
-above, or in `closed` why the door is not open: `nobody_paired`, or `cannot_open` with the reason. A computer without an address for phones is refused (`no_address`): a request that names none cannot be checked.
+above, or in `closed` why the door is not open: `nobody_paired`, or `cannot_open` with the reason. It needs no address of Tailscale's for that (until "Pairing at home" it did).
 No phone can switch this. A program of the person's can, because it can read the daemon token: that opens a port, and lets nobody in.
 
 ### The command
 
 `monad device expose --home` says what opens and where, that others can see it, and what it means for a lost phone, and asks. Without a terminal it needs `--yes`. `monad device unexpose --home` closes it.
-`monad device list` says how it stands. `monad device unexpose` ends Tailscale's way and keeps the address in `app.json` while this door may be open, because the phones go on signing it. It writes `"withdrawn": true`
+`monad device list` says how it stands. `monad device unexpose` ends Tailscale's way and keeps the address in `app.json` while this door may be open. The phones go on signing it: monadd keeps it with each of them since "Pairing at home", and an older one has it only from there. It writes `"withdrawn": true`
 beside it: a forward of Tailscale's at that port is another program's from then on, no new phone gets a code with that address, and it goes when this door is closed too. The
 port cannot be chosen: the phone hears it with the way, so that can come when somebody needs it.
 
@@ -194,7 +194,8 @@ monadd keeps one line to the relay (`apps/daemon/src/app/relay-line.ts`) while t
 - **A door of the relay's own:** the same TLS listener and app server as for the home network, once more, on a free port of 127.0.0.1. All that comes through the relay has one address there, so with one door for
   both the places of those that wait would be shared, and a flood on one side would take them from the other. While only the relay is on, nothing listens in the home network. What the app servers
   remember is one: a request that ran on any way runs on none again.
-- It knows devices and no pairings. Nobody pairs through a relay: a pairing's id gets the bare 401 of every stranger there.
+- It knows devices and no pairings. Nobody pairs through a relay: a pairing's id gets the bare 401 of every stranger there. The door reads only the first request of a connection, so the app server behind it refuses a
+  pairing too. Until that was so, whoever had seen a code and knew the id of a phone, a removed one for instance, could name that first and ask for the pairing behind it.
 - **It comes back by itself:** after 1 second, then 2, 4 and up to 60. The wait begins anew behind a line that stood for a minute. Whoever switches it on again, or asks for the same relay once more, has it try at once.
 - **After each failed try it looks on 127.0.0.1 at the same port.** Many routers do not take a connection back in that came from inside to their own outer address, and then a relay on the same computer is found all the same.
   A relay on another machine at home needs a router that does that.
@@ -210,7 +211,7 @@ monadd keeps one line to the relay (`apps/daemon/src/app/relay-line.ts`) while t
 **Switching it on.** `"relay": "<host>:<port>"` in `app.json`, absent by default. The host is a name, an IPv4 address or an IPv6 address in brackets, and the port has to be named. `PUT /v1/app/ways` on the master listener takes
 `{"relay":"relay.example.net:7334"}` or `{"relay":null}`, one way at a time, and waits up to five seconds for the first try, so that its answer can say how it went. `relay` in the answer has the address, the computer's
 name there, and `state`: `nobody_paired`, `trying`, `connected`, `here` (found on this computer and not at the address), `refused` (it does not have this name), or `unreachable` with the reason in `error`. As with the
-other door, a computer without an address for phones is refused, that address stays in `app.json` for as long as one of the ways is on, and an older monadd refuses a file with this field: switch it off before you go back to one.
+other door, an address of Tailscale's stays in `app.json` for as long as one of the ways is on, and an older monadd refuses a file with this field: switch it off before you go back to one.
 
 **What a phone hears:** one more entry in `ways`, with everything that it needs: `{"kind":"relay","host":"relay.example.net","port":7334,"name":"m-53b713696e6d8b0db77292f50a8a90e4"}`. It asks there with CONNECT for the name, and speaks TLS
 with the computer behind the 200, with the same check of the key. The relay stands in the list also while the line to it is down: a phone that is away hears nothing new, and needs it for later. **An app that does not know this
@@ -267,3 +268,116 @@ That a computer and a phone talk, when, how much, and the network addresses of b
 - Every test listens on loopback, on a port that the system gives, and calls nobody else. None on 7334.
 - Tried by hand: the compiled program in a Linux container, with no network but loopback, no rights, no environment and nothing that it could write to. Not tried: a server in the internet, a router, a phone on mobile data, and
   the app.
+
+## Pairing at home
+
+Date: 2026-12-30
+Status: accepted. The computer's side is built. The app does not read the new code yet.
+
+### Question
+
+How is a computer paired that has no Tailscale, by a person who has no account anywhere? The two ways above are for phones that are paired already, and the code of a pairing led to Tailscale's address and to nothing else.
+
+### Decision
+
+**The code has the computer's home addresses in it, and the phone pairs through the door for the home network.** The six digits, the proof on both sides, the four digits and the person's yes stay as record 0014 has them, to the byte.
+
+```
+monad-pair://v3?u=<address>&p=<pairing id>&s=<secret>&m=<machine id>&k=<sign key>&a=<agree key>&h=<address>[,<address>[,<address>]]:<port>
+```
+
+It is the link of record 0014 with one more field. `h` has one to three IPv4 addresses of the networks from which the door takes connections, each once, and the door's port. A public address, a name, a fourth address or a second spelling makes
+it no link, on both sides. `packages/protocol/src/pairing-examples.json` has such links, wrong ones and a whole pairing, for the app's tests.
+
+**`u` of a v3 link ends in `.ts.net`, as in record 0014, or is `https://monad.invalid:7443` to the letter,** port included. The app refuses every other one, so that a code leads nobody into the internet, and connects to the first kind only. It also refuses a home address of 127.0.0.0/8,
+which is the phone itself. Only a Debug build takes others, for test mode. monadd outside test mode makes none, but its own parser takes them, because its tests need such ones: they are the `testModeLinks` of the examples.
+
+| Tailscale (`monad device expose`) | Door for the home network | The code | The link to copy |
+|---|---|---|---|
+| published | shut | v2 | the same |
+| published | open | v3, with Tailscale's address in `u` | v2, the same pairing without `h` |
+| none, or withdrawn | open | v3, with `https://monad.invalid:7443` in `u` | none |
+| none, or withdrawn | shut | none: 409 `no_address` | |
+
+- **An app that knows only v2 loses nothing** where the door is shut, and where it is open it takes the link. It says of the new code that it is not one of monad's, so the terminal says beside each such code that it needs a newer app, and what to do without.
+- **Only a camera may take a v3 link.** The app refuses a pasted one, and one that another app opens. A code on the computer's screen is in front of the person. A text can come from anybody, and with this one a stranger would only have to be in
+  the same network, where v2 needs a place in the tailnet. So `monad device pair` never prints it as text.
+- **The same pairing can have two texts now.** The app remembers a code that ended (record 0014, "Pairing"), and has to go by the pairing's id in it, not by the text.
+- **monadd says so when no phone could come:** 503 `home_unavailable` with the reason, a port that is taken or a computer that is in no private network now. That pairing is over at once, so the next try is not told that one is open.
+- **With more than three addresses** the one goes first with which the computer calls others. It asks its own system for the way to an address that is nobody's (192.0.2.1), and nothing is sent. That can be a VPN's, or none, so those of 172.16.0.0/12 go last:
+  most of them are of networks that only programs of the computer are in, such as Docker's and WSL's. This is a guess, so what the code has no room for is in the answer (`leftOut`), and the terminal names it and says what to do.
+- The name in `.local` is not in the code, because anybody in the network can answer for it. The phone hears it with the ways once it is paired.
+- `expose --home` and `expose --relay` need no address of Tailscale's any more. Nobody pairs through the relay, but it can be on before, and says then what a pairing needs.
+- **Each command says what it leaves.** `monad device expose` says that a paired phone hears of the new address and needs no new pairing: a second one would be a second phone in the list, without what the computer allowed the first. `monad device unexpose` ends Tailscale's way alone, so it names
+  the door for the home network and the relay when they are on, also on a computer that never had Tailscale.
+
+#### What a phone signs
+
+The fourth line of every text that a phone signs or seals is the computer's address (record 0014). Without Tailscale there is none, so `https://monad.invalid:7443` stands there: a name that nobody can ever have (RFC 2606). It is one for all computers, because the computer's id is a line
+of its own.
+
+**monadd keeps with each phone the address of its code, and checks its requests with that one, on every way.** The study had it otherwise: a proof was to fit either of two addresses. This is less, because each request has one text that it can fit, and it closes two gaps:
+
+- A computer that gets Tailscale later keeps the phones that paired without it, and one that loses it, or gets another name there, keeps those that paired with the old one. Before, a change of the address in `app.json` shut out every phone, at home too.
+- A phone hears of Tailscale's address when it is not the one that it signs: one more entry in `ways`, `{"kind":"tailnet","host":"<name>.ts.net","port":7443}`. There it finds the ordinary certificate of `tailscale serve`, which its system checks, and signs the address of its code as everywhere.
+  An app that does not know the kind leaves it out.
+
+A phone that an older monadd paired has no address in its row. It is checked with the one of `app.json`, as before, and the row gets that with the first request that it proves. Not earlier: the computer can have got another name in Tailscale before the update, which this phone does not
+sign, and in its row that one would shut it out for good. Until that request it is as it was: a change in `app.json` shuts it out for as long as it lasts.
+
+#### The login
+
+On Tailscale's way `tailscale serve` says which account a request comes from, and a phone is refused there with another one than at its pairing. **A phone that paired at home has none, and none is compared for it, also when the computer has Tailscale later.** It does not get one then either:
+
+- **It is not shut out for no reason.** Whoever can write that header is any program on the computer. If the first login that comes were kept, such a program could come first, and the phone would be refused on that way for good.
+- **The check is not weaker for the others.** What a row has is compared as before, and nothing takes it out of a row. A phone cannot get rid of its login by coming over another way: only a new pairing makes a row, with the person at the computer.
+- **What the phone without one can do more is little.** It has to prove both its keys as every other, and the filter still wants the header there exactly once, so a tagged device and Funnel stay out. The login would only stop somebody who has the phone's keys and
+  sits in another account of the same tailnet. The keys do not leave the phone, and the same phone comes through the door at home without a login anyway.
+
+Who wants the login for such a phone pairs it anew with the link of Tailscale's way.
+
+#### Attacks
+
+| Who | What he gets | Where it is tried |
+|---|---|---|
+| is in the network, sees the code over the shoulder and is first | He takes the pairing. The phone hears `pairing_used`, signed, and the digits that would fit are on no screen but his. A guess has three tries, and he has no device | `app-pair-at-home.test.ts` |
+| the same, but later than the phone | `pairing_used`, and for the rest of the pairing an unsigned 401 | the same |
+| answers in the computer's place, at its address (ARP, a second router) | Nothing: the certificate has another key than the code, and the phone says nothing before it has compared it | the same, and for the app `ways-examples.json` |
+| changes only the addresses in the code | The same: the phone comes to him and says nothing. With a public address it is no link | the same, `pairing-examples.json` |
+| puts his keys into the code too | The phone talks to him, and he can pair a phone of his own with the computer meanwhile. The keys are in the digits, so those on the phone do not fit at the computer, and the four that the person types from the computer do not fit on the phone | the same |
+| passes everything on | Lengths and times. Neither the secret nor whose pairing it is | the same |
+| puts a server of his in the internet into `u` | The app refuses the code | for the app, `testModeLinks` in `pairing-examples.json` |
+| changes `u` otherwise, or signs Tailscale's address for a code without it, or the other way round | `pairing_invalid`, unsigned. The body does not open, so it counts for no wrong secret, and the pairing goes on for the right phone | the same |
+| sends the code to a phone with an app that knows only v2 | That app takes it for no code of monad's. There is no request of v2 that would fit, because what is signed has another address | the same |
+| sends a v3 link in a message | The app does not take it from a text | for the app |
+| was paired and is removed | `device_revoked`, signed, and nothing more. The code that he came with is worth nothing, and for a new one he needs the person at the computer | the same |
+| comes over the relay with a code that he saw | Nothing, also behind the request of a phone that the relay's door knows | `app-relay.test.ts` |
+
+### What gets worse
+
+- **A code on the screen is worth more to somebody in the same network** than one of Tailscale's way was, because he needs no place in the tailnet. He can take it and so be in the way. He gets no further.
+- **It works only where the phone reaches the computer.** Many guest networks keep their devices apart, and the computer's firewall can be in the way. The terminal says where the phone has to be and names the firewall.
+- **A phone that paired at home finds the computer only there**, until the computer has a relay or Tailscale and the phone was at home once more to hear of it.
+- **An older monadd** knows nothing of the constant address and shuts out a phone that paired without Tailscale. MEASURED with the last one before this pairing: its door for the home network is open as before, and each request of such a phone gets an unsigned refusal, also when the computer has an
+  address of Tailscale's. It opens no pairing without that address. With it the phone can pair anew there, and under the newer monadd its first pairing holds again. A monadd from before the door takes no `app.json` with `home` in it at all.
+
+### Measured
+
+Bun 1.3.14. The longest code, with a host of 60 characters and three addresses, has 65 modules on a side and 73 columns with its margin, so a window of 80 columns holds it. With one address and a short host it is as large as the link of before. The question for the way to 192.0.2.1 took
+some 10 ms on macOS. In a Linux container without a network it says 0.0.0.0, and then there is none to go first.
+
+### Considered
+
+- **The computer's address at home in the signed texts:** it changes with the network, and the phone with it.
+- **A proof that may fit either address:** see "What a phone signs".
+- **The first login that comes, kept:** see "The login".
+- **Pairing through the relay:** whoever saw a code could then take it from anywhere, and the person would have two things to set up before the first phone.
+- **A phone that looks around in the network** (Bonjour) in place of a code with addresses: whoever is there could answer, and the code has to be read for the keys anyway.
+
+### Tests
+
+- `apps/daemon/test/app-pair-at-home.test.ts`: which code there is when, a phone that paired without Tailscale while the computer gets it, loses it or gets another name there, the login, a phone of an older monadd, and the attacks of the table.
+- `apps/daemon/test/app-pairing-examples.test.ts` plays `pairing-examples.json` against a real monadd that has no address. `packages/protocol/test/app-proof.test.ts` has its links and texts.
+- `apps/cli/test/device-pair.test.ts`: what the terminal shows for each code, in windows too narrow and too low, what it says where there is none, and of addresses that are not in it. `device-expose.test.ts` and `device-relay.test.ts` have what the other commands say next.
+- `apps/daemon/test/direct-door.test.ts`: which addresses are in the code, in which order.
+- Every test stays on 127.0.0.1. Not tried: an iPhone, a real network at home, a firewall, a computer in more than three networks, and Windows but by CI.

@@ -16,6 +16,7 @@ import {
   Base64Url32Schema,
   DeviceNameSchema,
   fromBase64Url,
+  isHomeAddress,
   KeyKindSchema,
   NonceSchema,
   P256PublicKeySchema,
@@ -122,6 +123,13 @@ export const TailnetAddressSchema = ProofAddressSchema.refine((text) => /\.ts\.n
   error: "expected a host that ends in .ts.net",
 });
 
+/**
+ * What stands in that place for a phone that is paired with a computer without Tailscale (decision record 0023, "Pairing at home"),
+ * in the link and in every text that it signs, whatever ways the computer gets later. It leads nowhere: ".invalid" is nobody's, now
+ * and later (RFC 2606). One for all computers, because the machine's id is a line of its own in each text.
+ */
+export const NO_TAILNET_ADDRESS = "https://monad.invalid:7443";
+
 /** Letters, digits and "-._~", and every other byte as "%" and two capital hex digits: what no HTTP library rewrites. */
 const TARGET_CHARACTER = "(?:[A-Za-z0-9._~-]|%(?!2[DE]|3[0-9]|4[1-9A-F]|5[0-9AF]|6[1-9A-F]|7[0-9AE])[0-9A-F]{2})";
 /** One or more segments, none of them empty, "." or "..", and then maybe "?" and a query that is not empty. */
@@ -135,7 +143,7 @@ export const RequestTargetSchema = z.string().max(TARGET_MAX_BYTES).regex(TARGET
 const RequestFieldsShape = z.object({
   method: z.string().regex(/^[A-Z]{1,16}$/),
   target: RequestTargetSchema,
-  /** The computer's address as the link gave it to the phone, and as app.json has it for monadd. In no header. */
+  /** The computer's address as the link gave it to the phone, and as monadd kept it with that phone. In no header. */
   address: ProofAddressSchema,
   machineId: ProofIdSchema,
   /** The device's id, or while it pairs the pairing's. */
@@ -517,14 +525,25 @@ export interface ProofPairingLink {
   signKey: string;
   /** The machine's key that bodies are sealed to. */
   agreeKey: string;
+  /** Where the computer's door for the home network is. A link with it is another version, and only a camera may read it. */
+  home?: { hosts: string[]; port: number };
 }
 
 export const PROOF_LINK_PREFIX = "monad-pair://v2?";
+/** The one that begins like this has the home addresses too. */
+export const HOME_LINK_PREFIX = "monad-pair://v3?";
+/** So many of them at most: with more, the code would need a larger window. */
+export const HOME_LINK_HOSTS_MAX = 3;
 
 /** One spelling: this order, each field once, nothing percent-encoded, nothing before or after. */
 const PROOF_LINK = new RegExp(
-  `^monad-pair://v2\\?u=(https://[a-z0-9.:-]{3,259})&p=(${UUID})&s=([A-Za-z0-9_-]{43})&m=(${UUID})&k=([A-Za-z0-9_-]{44})&a=([A-Za-z0-9_-]{44})$`,
+  `^monad-pair://v([23])\\?u=(https://[a-z0-9.:-]{3,259})&p=(${UUID})&s=([A-Za-z0-9_-]{43})&m=(${UUID})&k=([A-Za-z0-9_-]{44})&a=([A-Za-z0-9_-]{44})(?:&h=([0-9.,]{7,47}):([1-9][0-9]{0,4}))?$`,
 );
+
+/** The home addresses of a link: some, none of them twice, and each one of a network at home, so none of the internet. */
+function homeFits({ hosts, port }: NonNullable<ProofPairingLink["home"]>): boolean {
+  return hosts.length <= HOME_LINK_HOSTS_MAX && new Set(hosts).size === hosts.length && hosts.every(isHomeAddress) && port <= 65_535;
+}
 
 function compressKey(publicKey: string): string {
   const raw = fromBase64Url(P256PublicKeySchema.parse(publicKey)) as Uint8Array;
@@ -545,23 +564,28 @@ function expandKey(compressed: string): string | undefined {
   }
 }
 
-/** monad-pair://v2?u=<address>&p=<pairing id>&s=<secret>&m=<machine id>&k=<sign key>&a=<agree key>. Throws. */
+/** monad-pair://v2?u=<address>&p=<pairing id>&s=<secret>&m=<machine id>&k=<sign key>&a=<agree key>, and with `home` v3 and &h=<address>[,<address>]:<port>. Throws. */
 export function proofPairingLink(link: ProofPairingLink): string {
-  const text = `${PROOF_LINK_PREFIX}u=${link.address}&p=${link.pairingId}&s=${link.secret}&m=${link.machineId}&k=${compressKey(link.signKey)}&a=${compressKey(link.agreeKey)}`;
+  const { home } = link;
+  const text = `${home ? HOME_LINK_PREFIX : PROOF_LINK_PREFIX}u=${link.address}&p=${link.pairingId}&s=${link.secret}&m=${link.machineId}&k=${compressKey(link.signKey)}&a=${compressKey(link.agreeKey)}${home ? `&h=${home.hosts.join(",")}:${home.port}` : ""}`;
   if (parseProofPairingLink(text) === undefined) {
     throw new Error("these fields make no pairing link");
   }
   return text;
 }
 
+/** A link by its form. Which `address` it may have outside test mode is not asked here: TailnetAddressSchema's, or with `home` NO_TAILNET_ADDRESS (0023). */
 export function parseProofPairingLink(text: string): ProofPairingLink | undefined {
   const match = PROOF_LINK.exec(text);
   if (!match) {
     return undefined;
   }
-  const [address, pairingId, secret, machineId, k, a] = match.slice(1) as [string, string, string, string, string, string];
-  const link = { address, pairingId, secret, machineId, signKey: expandKey(k), agreeKey: expandKey(a) };
+  const [version, address, pairingId, secret, machineId, k, a] = match.slice(1) as [string, string, string, string, string, string, string];
+  const home = match[8] === undefined ? undefined : { hosts: match[8].split(","), port: Number(match[9]) };
+  const link = { address, pairingId, secret, machineId, signKey: expandKey(k), agreeKey: expandKey(a), ...(home ? { home } : {}) };
   const valid =
+    // Without home addresses the one that leads nowhere would be a link to nobody.
+    (version === "3" ? home !== undefined && homeFits(home) : home === undefined && address !== NO_TAILNET_ADDRESS) &&
     ProofAddressSchema.safeParse(address).success &&
     Base64Url32Schema.safeParse(secret).success &&
     link.signKey !== undefined &&

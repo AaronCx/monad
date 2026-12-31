@@ -1,12 +1,14 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { type AppKeys, cutProtocolSwitches, type DeviceRecord, withOwnPort } from "@aaroncx/engine";
+import { type AppKeys, cutProtocolSwitches, type DeviceRecord, singleHeader, withOwnPort } from "@aaroncx/engine";
 import {
   type AppConfig,
   type AppErrorCode,
+  DEVICE_HEADER,
   machineExchange,
   NEW_PAIRING_REQUEST,
   NO_APPROVAL,
   NO_DOOR,
+  NO_TAILNET_ADDRESS,
   PairingKeysSchema,
   ProofPairRequestSchema,
   type ProofPairResponse,
@@ -42,6 +44,11 @@ export interface AppServerOptions {
    * again on another.
    */
   direct?: boolean;
+  /**
+   * Behind the door that a relay leads to: nobody pairs there. That door knows no pairing's id, but it reads only the first
+   * request of a connection, and somebody who saw the code can know the id of a phone too, one that was removed for instance.
+   */
+  pairsNobody?: boolean;
   testMode: boolean;
   limiter: FailureLimiter;
   /** Each device's requests in flight, so a revocation can refuse them, and the connections that it used last. */
@@ -67,6 +74,8 @@ interface Sender {
   requestKey: string;
   /** Tailscale-User-Login seen at the pairing. Undefined when the pairing came without one, over the home network. */
   login: string | undefined;
+  /** What a device signs as this computer's address. That of a pairing is asked by itself, because it counts before any phone is there. */
+  address?: string;
   /** The device with that very id. None for the id of a pairing, also once that made one. */
   device?: DeviceRecord;
   /** Why it may ask nothing any more. Asked again once its body has come. */
@@ -116,11 +125,12 @@ export function createAppServer(options: AppServerOptions): AppServer {
       return {
         requestKey: device.requestKey,
         login: device.login,
+        address: device.address,
         ...(device.id === id ? { device } : {}),
         refusal: () => (services.devices.stillActive(device) ? undefined : "device_revoked"),
       };
     }
-    const phone = services.pairings.phoneOf(id);
+    const phone = options.pairsNobody ? undefined : services.pairings.phoneOf(id);
     // Another request can make the device while the body of this one still comes. The id then stands for that, also when
     // the pairing is not there any more.
     return phone && { ...phone, refusal: () => (services.devices.byRequestId(id) ? undefined : services.pairings.refusal(id)) };
@@ -196,11 +206,16 @@ export function createAppServer(options: AppServerOptions): AppServer {
       port: boundPort,
       direct: options.direct,
     });
-    if (!screened.ok || config?.address === undefined) {
+    if (!screened.ok || !config) {
       new Reply(req, res).refuse(screened.ok ? "host_refused" : screened.code);
       return;
     }
-    const { address, machineId } = config;
+    const { machineId } = config;
+    // Each phone signs the address that the code of its pairing had, on every way. A phone without one here is from before that
+    // was kept, when the one of app.json counted for all. For an id that nobody knows any does: no key fits it.
+    const id = singleHeader(req.rawHeaders, DEVICE_HEADER) ?? "";
+    const sender = senderOf(id);
+    const address = sender?.address ?? services.pairings.addressOf(id) ?? config.address ?? NO_TAILNET_ADDRESS;
     // The target as received. One that has more than one spelling, or that was rewritten on its way, has no claim.
     const [method, target] = [req.method ?? "", req.url ?? ""];
     const claim = readClaim({ method, target, rawHeaders: req.rawHeaders }, { address, machineId });
@@ -212,7 +227,6 @@ export function createAppServer(options: AppServerOptions): AppServer {
       await pair(req, res, claim, screened.login);
       return;
     }
-    const sender = senderOf(claim.fields.deviceId);
     if (!sender || !claimFits(claim, sender.requestKey)) {
       refuseAuth(req, res, "unauthorized");
       return;
@@ -364,6 +378,9 @@ export function createAppServer(options: AppServerOptions): AppServer {
     try {
       if (device) {
         try {
+          if (device.address === undefined) {
+            services.devices.keepAddress(device.id, fields.address);
+          }
           services.devices.touch(device.id);
         } catch (error) {
           if (!route.evenUnwritten) {
@@ -398,7 +415,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
     const { pairings } = services;
     const { fields } = claim;
     const id = fields.deviceId;
-    if (!pairings.knows(id)) {
+    if (options.pairsNobody || !pairings.knows(id)) {
       refuseAuth(req, res, "pairing_invalid");
       return;
     }

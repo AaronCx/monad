@@ -91,7 +91,7 @@ that far: `node:http` hands it to an event of its own, where both listeners clos
 
 - **The filters** (`guard.ts`, step 1). Host exactly the host and port of the saved address (in test mode also
   `127.0.0.1:<actual port>`), otherwise 421 `host_refused`; a second Host header is refused, because node keeps the
-  first and Bun the last. Without an address in `app.json` that is every request. `Origin` or `Sec-Fetch-Site`: 403
+  first and Bun the last. Without an address in `app.json` that is every request here; monad's own doors need none (record 0023). `Origin` or `Sec-Fetch-Site`: 403
   `browser_refused`. `Tailscale-Funnel-Request`: 403 `funnel_refused`. `Tailscale-User-Login` must be there exactly
   once (test mode: may be absent), otherwise 403 `login_refused`. These are filters, never the proof: any program on
   the computer can write them.
@@ -185,7 +185,7 @@ The master listener's new routes, behind its daemon token and its loopback check
 
 | Route | What |
 |---|---|
-| `POST /v1/app/pairing` | Opens a pairing: id, secret, machine id, address, expiry, the link, the app port. 409 `no_address` without an address, 409 `address_outside_tailnet` with one that no phone takes, 409 `pairing_open` while one is open, 500 `app_config` or `app_keys` when `app.json` or the key file is refused, 503 `app_port_unavailable` |
+| `POST /v1/app/pairing` | Opens a pairing: id, secret, machine id, address, expiry, the link, the app port, and in `pasteLink` the link to copy where the first is for a camera only, and in `leftOut` the home addresses that it has no room for (record 0023, "Pairing at home"). 409 `no_address` with neither an address nor the door for the home network, 503 `home_unavailable` where there is only that door and no phone could reach it now, 409 `address_outside_tailnet` with one that no phone takes, 409 `pairing_open` while one is open, 500 `app_config` or `app_keys` when `app.json` or the key file is refused, 503 `app_port_unavailable` |
 | `GET /v1/app/pairing/:id` | State, expiry, the phone's name and key kind once it asked, tries left, the device once made, why it failed |
 | `POST /v1/app/pairing/:id/confirm` | `{"digits":"123456"}` as the person typed them. When they fit, the pairing's state with the four digits for the phone in it, `"done":"0427"`. 409 `phone_not_ready` before the phone has sent all that they are made of |
 | `DELETE /v1/app/pairing/:id` | Cancels it. A paired one is a device: revoke that instead |
@@ -226,7 +226,8 @@ it, on the computer (`pairing.ts`).
 
 - **A device row:** id (a UUID v7), name, key kind, the two public keys (`public_key` is the approval key, `request_key`
   the other), the fingerprint of the machine's keys that the phone knows (`machine_keys`), the id of the pairing that
-  made it (`pairing_id`), the Tailscale login seen at pairing, paired at, last seen (written at most once a minute),
+  made it (`pairing_id`), the address that its code had (`address`), the Tailscale login seen at pairing, none for one that paired at home,
+  paired at, last seen (written at most once a minute),
   revoked at and by whom. The public keys stay after a revocation, so that the phone's next request gets a signed
   `device_revoked`, and go when the machine's keys change, because the phone would take no answer made with the new
   ones.
@@ -245,7 +246,7 @@ only form the signed text takes), made once, at the first pairing; the public ad
 optionally a display name. Written 0600 in one step; read with the ownership check of `providers.json`, which moved to
 `packages/engine/src/own-file.ts` for both. The address has the one form of "Encodings" below, with a port Funnel
 cannot use (not 443, 8443 or 10000), and outside test mode monadd makes a link only when its host ends in `.ts.net`.
-Without an address, a pairing is refused with the hint to run `monad device expose`. An address that is
+With neither an address nor the door for the home network (record 0023), a pairing is refused with the hint to run `monad device expose`, with or without `--home`. An address that is
 refused, one that an older monad wrote for instance, is put right by `expose`, which keeps the machine id and the name;
 `unexpose` and `pair --name` change nothing then and say so in a sentence. The file is read again for every request, so
 an address that changes applies at once.
@@ -1534,7 +1535,7 @@ or neither.
 | 1 | `monad-app-req-v1` |
 | 2 | the method: 1 to 16 capital letters |
 | 3 | the target, exactly as sent |
-| 4 | the computer's address: for the phone the one from the link, for monadd the one from `app.json`, whatever `Host` says |
+| 4 | the computer's address: for the phone the one from the link, for monadd the one that it kept with this phone, whatever `Host` says |
 | 5 | the machine's id. Like the address it is in no header, since both sides know it |
 | 6 to 10 | the values of `Monad-Device`, `Monad-Door`, `Monad-Time`, `Monad-Number` and `Monad-Key` |
 | 11 and 12 | the values of `Monad-Nonce` and `Monad-Signature`; `-` and `-` for a request that does not have these headers |
@@ -1549,7 +1550,8 @@ phone that has none sends `-`.
 **The address** is there because of a link that somebody changed on its way. With another address in it and all else as
 it was, the six digits come out the same on both sides, and whoever is at that address could pass everything on for as
 long as the pairing lives. With the address in what is signed and sealed, monadd opens nothing that was meant for
-another one. An address that changes in `app.json` ends what was paired with the old one, as the filter on `Host` does.
+another one. Since 2026-12-30 monadd keeps with each phone the address that its code had, and the phone signs that one for good. Before, monadd took the one
+in `app.json`, so a computer that got another name, or none, lost its phones on every way. They still reach it only where it is: record 0023, "Pairing at home".
 
 **Test mode has no address of its own.** There too `app.json` and the link carry an ordinary one, such as
 `https://monad-test.example:7443`, and both sides sign it. Only a Debug build of the app connects to the loopback port
@@ -1596,8 +1598,8 @@ with the key and IV of the first answer, and he could read the beginning of that
 
 ### What monadd checks, in this order
 
-1. The filters ("Every request"). Refused: unsigned. So is every request, with `host_refused`, while `app.json` has no
-   address: without one there is no text to check. (Without the machine's keys the door does not open at all.)
+1. The filters ("Every request"). Refused: unsigned. So is every request, with `host_refused`, while `app.json` cannot be read, and on Tailscale's
+   way while it has no address. (Without the machine's keys the door does not open at all.)
 2. The seven headers, `Monad-Nonce` and `Monad-Signature`, and the target: their forms. Refused: 401 `unauthorized`,
    unsigned. A `HEAD` is refused here too, for any target: its answer has no body, so under a pairing's id nothing would
    say whose it is. `POST /app/v1/pair` leaves this list here, whatever id it names ("Pairing").
@@ -1944,7 +1946,8 @@ knows the machine's keys from the screen and not from the network, and asks noth
 sides refuse a link of `monad-pair://v1`, the one of before, which had no keys: whoever can change a link could
 otherwise make one without the machine's keys of it.
 
-**The host in the link ends in `.ts.net`,** with something before that dot. Only a Debug build of the app takes a link
+**The host in the link ends in `.ts.net`,** with something before that dot. (A code of the door for the home network is `monad-pair://v3`, for a camera only, and can have `https://monad.invalid:7443` there, which is nobody's: record 0023,
+"Pairing at home".) Only a Debug build of the app takes a link
 with another one, for test mode, and monadd makes one only in test mode (`TailnetAddressSchema`). Capitals and a dot at
 the end are refused and not put right, as in every address. `monad device expose` refuses a name that does not end so
 before it publishes anything, and where `app.json` has one, monadd makes no link and says why. Without this rule whoever

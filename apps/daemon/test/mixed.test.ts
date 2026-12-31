@@ -1809,7 +1809,7 @@ test("a device revoked elsewhere between acceptance and dispatch cannot send a p
   const other = new DeviceStore({ dbPath });
   try {
     const deviceId = Bun.randomUUIDv7();
-    const keys = { publicKey: "fixture", requestKey: "fixture", machineKeys: "fixture", pairingId: crypto.randomUUID() };
+    const keys = { publicKey: "fixture", requestKey: "fixture", machineKeys: "fixture", pairingId: crypto.randomUUID(), address: "https://machine.example.ts.net:7443" };
     const device = devices.add({ id: deviceId, name: "Fixture", keyKind: "software", ...keys });
     const owner = { id: deviceId, isCurrent: () => devices.stillActive(device) };
     const { id } = sessions.start(deviceId);

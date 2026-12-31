@@ -1,6 +1,6 @@
-import { readAppConfig } from "@aaroncx/engine";
 import { HOME_DOOR_PORT, type Way, type WaysResponse } from "@aaroncx/protocol";
 import type { PairingControl, Refusal } from "./app-control.ts";
+import { noWayLeft } from "./expose.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
 /**
@@ -17,7 +17,7 @@ function places({ hosts, port }: Extract<Way, { kind: "home" }>): string {
 /** How a door stands that the person switched on. */
 function standing({ ways, closed }: WaysResponse): string {
   if (closed?.code === "nobody_paired") {
-    return "The door for the home network opens as soon as a phone is paired.";
+    return "The door for the home network opens when you pair a phone, and stays open while one is paired.";
   }
   if (closed) {
     return `The door for the home network cannot open: ${closed.error}. monadd tries again every 30 seconds.`;
@@ -42,9 +42,9 @@ export async function exposeHome({ control, terminal, yes }: { control: PairingC
     return 1;
   }
   if (!now.ways.home) {
-    say(`This opens monad's door on port ${HOME_DOOR_PORT} in every private network that this computer joins, also in a cafe.`);
+    say(`This opens monad's door on port ${HOME_DOOR_PORT} in every private network that this computer joins, also in a cafe. Phones pair there and come back there, without Tailscale.`);
     say(
-      "Others there can see that something answers, and can know this computer again by it. They learn nothing of what you and monad say, and only phones that you paired get in.",
+      "Others there can see that something answers, and can know this computer again by it. They learn nothing of what you and monad say, and only phones that you pair get in.",
     );
     say("If you lose a phone, monad device revoke on each computer shuts it out. To take it out of Tailscale does not close this door to it.");
     if (!yes) {
@@ -84,8 +84,6 @@ export async function unexposeHome({ control, terminal }: { control: PairingCont
     return 1;
   }
   terminal.write("The door for the home network is closed, and what came through it was cut.\n");
-  if (readAppConfig()?.address === undefined) {
-    terminal.write("Phones cannot reach monad here until monad device expose runs. They stay paired.\n");
-  }
+  terminal.write(noWayLeft());
   return 0;
 }

@@ -229,6 +229,8 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
     );
   }
   say("Next: monad device pair.");
+  // Always, because nothing says here for certain whether a phone is paired: monadd may not run.
+  say("A paired phone hears of this address the next time that it reaches this computer, at home for instance, and needs no new pairing then. To come this way it has to be in the same Tailscale network.");
   return 0;
 }
 
@@ -237,14 +239,42 @@ const ending = (port: number): string[] => ["serve", `--https=${port}`, "off"];
 /** Whether app.json says that monad's door is published. The address alone may stay for the ways that need no Tailscale. */
 const published = (config: AppConfig | undefined): boolean => config?.address !== undefined && !config.withdrawn;
 
+/** What is said when the last of all ways for phones was switched off, and nothing while there is another. */
+export function noWayLeft(config = readAppConfig()): string {
+  return config?.address !== undefined || config?.home || config?.relay !== undefined
+    ? ""
+    : "Phones cannot reach monad here until monad device expose or monad device expose --home runs. They stay paired.\n";
+}
+
 /** Of a forward to this machine while the door is not published: nothing here says that monad set it up. */
 const perhapsAnothers = (config: AppConfig | undefined, tailscale: string[], port: number, target: string): string =>
   `${config?.withdrawn ? "monad no longer publishes its door through Tailscale" : "No address for phones is saved here"}, and tailscale serve forwards port ${port} to ${target}. monad leaves it alone, because it may be another program's. If it is monad's, this ends it: ${shown(tailscale, ending(port))}`;
 
 export async function unexposeDoor(deps: DoorDeps): Promise<number> {
-  const { terminal } = deps;
-  const say = (text: string): void => terminal.write(`${text}\n`);
+  const say = (text: string): void => deps.terminal.write(`${text}\n`);
   const saved = readAppConfig(deps.configPath);
+  const { home, relay } = saved ?? {};
+  const code = await withdraw(deps, saved);
+  // Whoever takes everything back with this has to hear what it leaves, however Tailscale's way stood and whatever became of it.
+  if (home) {
+    say("The door for the home network is still open. monad device unexpose --home closes it.");
+  }
+  if (relay !== undefined) {
+    say(`monadd still calls the relay at ${relay}. monad device unexpose --relay ends that.`);
+  }
+  if (code === 0 && (home || relay !== undefined)) {
+    say(
+      home
+        ? "monad device pair goes on to pair phones, in the network at home."
+        : "To pair another phone, run monad device expose or monad device expose --home first.",
+    );
+  }
+  return code;
+}
+
+/** Ends Tailscale's way, and that one alone. */
+async function withdraw(deps: DoorDeps, saved: AppConfig | undefined): Promise<number> {
+  const say = (text: string): void => deps.terminal.write(`${text}\n`);
   const port = saved?.address === undefined ? SERVE_PORT : Number(new URL(saved.address).port);
   let removed = false;
   if (!deps.tailscale) {
@@ -276,23 +306,16 @@ export async function unexposeDoor(deps: DoorDeps): Promise<number> {
     }
   }
   if (saved?.address !== undefined && (saved.home || saved.relay !== undefined)) {
-    // Every request names the address, whichever way it takes, and monadd checks it against this one.
+    // The phones go on naming it, whichever way they take. monadd keeps it with each of them, and an older one has it only from here.
     writeAppConfig({ ...saved, withdrawn: true }, deps.configPath);
     say("The address stays saved, because paired phones name it on every way.");
-    if (saved.home) {
-      say("The door for the home network is still open. monad device unexpose --home closes it.");
-    }
-    if (saved.relay !== undefined) {
-      say(`monadd still calls the relay at ${saved.relay}. monad device unexpose --relay ends that.`);
-    }
-    say("To pair another phone, run monad device expose first.");
   } else if (saved?.address !== undefined) {
     const { address: _, withdrawn: __, ...rest } = saved;
     writeAppConfig(rest, deps.configPath);
     say("Removed the address: phones cannot reach monad here until monad device expose runs again.");
     say("Paired phones stay paired; monad device list shows them, and monad device revoke removes one.");
   } else if (!removed) {
-    say("monad's door was not published.");
+    say("monad's door was not published through Tailscale.");
   }
   return 0;
 }

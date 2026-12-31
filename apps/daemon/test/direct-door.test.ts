@@ -2,9 +2,10 @@ import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun
 import { createHash, generateKeyPairSync, randomBytes, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
-import { publicKeyOf, toBase64Url } from "@aaroncx/protocol";
+import { networkInterfaces } from "node:os";
+import { isHomeAddress, publicKeyOf, toBase64Url } from "@aaroncx/protocol";
 import { ownCertificate } from "../src/app/certificate.ts";
-import { createDirectDoor, type DirectDoorOptions, HEAD_MAX_BYTES, HEAD_TIMEOUT_MS, homeHosts, isHomeAddress, JOINED_MOST, WAITING_MOST } from "../src/app/direct.ts";
+import { callsWith, createDirectDoor, type DirectDoorOptions, HEAD_MAX_BYTES, HEAD_TIMEOUT_MS, homeHosts, hostsForCode, JOINED_MOST, WAITING_MOST } from "../src/app/direct.ts";
 import { ANSWER_STALLED_MS, LAST_READ_MS } from "../src/app/http.ts";
 import { KEEPALIVE_MS } from "../src/app/stream.ts";
 import { type TlsClient, tlsClient } from "./fixtures/tls-client.ts";
@@ -113,6 +114,37 @@ describe("who may knock", () => {
     expect(homeHosts(undefined, interfaces)).toEqual(["192.168.50.20", "10.0.0.7"]);
     // In no such network its name leads nowhere either.
     expect(homeHosts("build-box.local", { utun3: interfaces.utun3 })).toEqual([]);
+  });
+
+  test("a pairing's code has three of them at most, with more the one first with which this computer calls others and Docker's last, and says which it left out", async () => {
+    let asked = 0;
+    const calls = (own?: string) => async () => {
+      asked += 1;
+      return own;
+    };
+    const three = ["172.17.0.1", "172.18.0.1", "192.168.50.20"];
+    // A name is for a phone that has the way already, and the code has numbers.
+    expect(await hostsForCode([...three, "192.168.50.20", "build-box.local"], calls("192.168.50.20"))).toEqual({ hosts: three, leftOut: [] });
+    for (const none of [[], ["localhost"]]) {
+      expect(await hostsForCode(none, calls("192.168.50.20"))).toEqual({ hosts: [], leftOut: [] });
+    }
+    expect(asked).toBe(0);
+    const five = [...three.slice(0, 2), "172.19.0.1", "192.168.50.20", "10.0.0.7"];
+    // Through a VPN it can be none of these, and without a network there is none.
+    for (const other of ["192.168.50.20", "100.101.102.103", undefined]) {
+      expect(await hostsForCode(five, calls(other))).toEqual({ hosts: ["192.168.50.20", "10.0.0.7", "172.17.0.1"], leftOut: ["172.18.0.1", "172.19.0.1"] });
+    }
+    // An office can be there too, and a VPN's own can be of the others.
+    expect(await hostsForCode(five, calls("172.19.0.1"))).toEqual({ hosts: ["172.19.0.1", "192.168.50.20", "10.0.0.7"], leftOut: ["172.17.0.1", "172.18.0.1"] });
+    expect((await hostsForCode(["172.17.0.1", "172.18.0.1", "192.168.50.20", "10.8.0.2"], calls("10.8.0.2"))).hosts).toEqual(["10.8.0.2", "192.168.50.20", "172.17.0.1"]);
+  });
+
+  test("the system says with which address it calls others", async () => {
+    // To itself it calls with this one everywhere, also without any network. A busy machine may not say so within the second.
+    await waitFor(async () => (await callsWith("127.0.0.1")) === "127.0.0.1", "its own address");
+    const own = Object.values(networkInterfaces()).flatMap((list) => list ?? []).map(({ address }) => address);
+    // Without a network Linux says 0.0.0.0, and others nothing. That is no address of a home, so it goes nowhere.
+    expect([undefined, "0.0.0.0", ...own]).toContain(await callsWith());
   });
 
   test("anybody else is cut before the handshake", async () => {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isIPv4, isIPv6 } from "node:net";
+import { BlockList, isIPv4, isIPv6 } from "node:net";
 import { z } from "zod";
 import { MachineBackendSchema } from "./app-writing.ts";
 import { displayNameSchema } from "./display-name.ts";
@@ -22,6 +22,14 @@ export const TAILSCALE_FUNNEL_HEADER = "tailscale-funnel-request";
 export const APP_DEFAULT_PORT = 7332;
 /** Where the door for the home network listens (decision record 0023). */
 export const HOME_DOOR_PORT = 7333;
+/** The networks of a house or an office, and the computer itself: from where that door takes connections, and of which the home addresses in a pairing's link are. */
+const HOME = new BlockList();
+for (const [network, bits] of [["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["169.254.0.0", 16], ["127.0.0.0", 8]] as const) {
+  HOME.addSubnet(network, bits);
+}
+export function isHomeAddress(address: string | undefined): address is string {
+  return address !== undefined && isIPv4(address) && HOME.check(address);
+}
 /** The ports Tailscale Funnel can publish. The public address never uses one, so Funnel cannot carry it. */
 export const FUNNEL_PORTS = [443, 8443, 10000] as const;
 /** Phone-facing routes of this version: what GET /app/v1/machine says it can do. */
@@ -67,7 +75,7 @@ export const APP_CAPABILITIES = [
   // Milestone 5: what the sessions used by day, model, folder and session, and in the event that ends a turn what that one used (`turn`).
   "usage-v1",
   // In the machine's answer: the ways to this computer besides the address of the pairing (`ways`, decision record 0023), by the
-  // home network and by a relay.
+  // home network, by a relay, and by Tailscale for a phone that was paired without its address there.
   "ways-v1",
   // Pictures in a message (decision record 0024): sent alone and read again, `attachments` in a message and in one that waits,
   // and which backends, models and sessions see them (`seesPictures`).
@@ -343,7 +351,7 @@ export function relayPlace(text: string): RelayPlace | undefined {
 /** Where paired phones and this computer find the person's own relay (decision record 0023). */
 export const RelayAddressSchema = z.string().refine((text) => relayPlace(text) !== undefined, { error: "expected <host>:<port>" });
 
-/** $MONAD_HOME/app.json: written by monadd (machine id, home, relay) and `monad device expose` (address), 0600. */
+/** $MONAD_HOME/app.json: written by monadd (machine id, home, relay) and `monad device expose` (address in Tailscale), 0600. */
 export const AppConfigSchema = z.strictObject({
   machineId: MachineIdSchema,
   address: AppAddressSchema.optional(),
@@ -353,7 +361,7 @@ export const AppConfigSchema = z.strictObject({
   home: z.boolean().optional(),
   /** monadd keeps a line to the relay there. Absent is none, for the same reason. */
   relay: RelayAddressSchema.optional(),
-  /** `address` is not published any more, and stays for as long as `home` or `relay` does: phones sign it on every way. */
+  /** `address` is not published any more, and stays for as long as `home` or `relay` does: an older monadd checks every request with it. */
   withdrawn: z.boolean().optional(),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;
@@ -365,14 +373,17 @@ export const ChallengeResponseSchema = z.object({ nonce: NonceSchema, expiresInM
 export type ChallengeResponse = z.infer<typeof ChallengeResponseSchema>;
 
 /**
- * A way to this computer besides the address that every request is signed with (decision record 0023). On each of them it speaks TLS
- * 1.3 with a certificate that has the sign key of the pairing's code, and a phone compares that and nothing else.
+ * A way to this computer besides the address that every request is signed with (decision record 0023). On `home` and `relay` it speaks
+ * TLS 1.3 with a certificate that has the sign key of the pairing's code, and a phone compares that and nothing else.
  *
  * `home`: its door for the network that both are in, on `port` at each of `hosts`, which are IPv4 addresses, and a name in ".local"
  * as the last. `relay`: from anywhere, through the relay at `host` and `port`, which a phone asks with HTTP CONNECT for `name`.
+ * `tailnet`: `https://<host>:<port>` in the person's Tailscale network, with an ordinary certificate. Only a phone hears of it that
+ * signs another address: one that was paired before the computer had this one.
  */
 export const WaySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("home"), hosts: z.array(z.string()).min(1), port: z.int().positive() }),
+  z.object({ kind: z.literal("tailnet"), host: z.string(), port: z.int().positive() }),
   z.object({ kind: z.literal("relay"), host: z.string(), port: z.int().positive(), name: RelayNameSchema }),
 ]);
 export type Way = z.infer<typeof WaySchema>;
@@ -406,9 +417,15 @@ export const OpenPairingResponseSchema = z.object({
   id: PairingIdSchema,
   secret: Base64Url32Schema,
   machineId: MachineIdSchema,
+  /** The one that this phone will sign: Tailscale's, or NO_TAILNET_ADDRESS. */
   address: AppAddressSchema,
   expiresAt: z.iso.datetime(),
+  /** What the code on the screen has. With home addresses in it (`monad-pair://v3`) it is for a camera only. */
   link: z.string(),
+  /** Where that is so and the computer has an address in Tailscale: the same pairing without them, which a person may copy. */
+  pasteLink: z.string().optional(),
+  /** This computer's addresses in private networks for which the code had no room. Absent when it has them all. */
+  leftOut: z.array(z.string()).optional(),
   /** Where the app listener serves on 127.0.0.1, the port `tailscale serve` forwards to. */
   appPort: z.int().positive(),
 });

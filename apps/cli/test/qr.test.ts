@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { stripVTControlCharacters } from "node:util";
-import { proofPairingLink } from "@aaroncx/protocol";
+import { type ProofPairingLink, proofPairingLink } from "@aaroncx/protocol";
 import { encodeQr, penalty, type QrLevel } from "../src/qr.ts";
 import { drawQr, fittingQuietZone, NARROW_QUIET_ZONE, QUIET_ZONE, qrWidth } from "../src/qr-terminal.ts";
 
@@ -14,8 +14,9 @@ import { drawQr, fittingQuietZone, NARROW_QUIET_ZONE, QUIET_ZONE, qrWidth } from
  */
 
 /** A pairing link as monadd makes it: with any other pairing or keys it is as long. */
-const linkFor = (host: string): string =>
+const linkFor = (host: string, home?: ProofPairingLink["home"]): string =>
   proofPairingLink({
+    ...(home ? { home } : {}),
     address: `https://${host}:7443`,
     pairingId: "0b0e2d4c-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
     secret: "S_-BE-wMfHCCwW80icQ3wPzRJ42YJAuH54DhoL4_Kss",
@@ -164,5 +165,13 @@ describe("drawQr", () => {
     const host = (length: number) => `${"m".repeat(length - 26)}.tail0000ab.example.ts.net`;
     expect([72, 73].map((length) => encodeQr(linkFor(host(length))).version)).toEqual([11, 12]);
     expect(fittingQuietZone(encodeQr(linkFor(host(73))), 80)).toBe(QUIET_ZONE);
+  });
+
+  test("with three home addresses, each as long as one can be, a window of 80 columns holds it too", () => {
+    const home = { hosts: ["192.168.150.120", "192.168.150.121", "172.31.255.254"], port: 65_535 };
+    const longest = encodeQr(linkFor("a-machine-name-of-60-characters-xx.tail0000ab.example.ts.net", home));
+    expect({ version: longest.version, zone: fittingQuietZone(longest, 73) }).toEqual({ version: 12, zone: QUIET_ZONE });
+    // With one address it is as large as the link without any.
+    expect(encodeQr(linkFor("box.tail0000ab.example.ts.net", { hosts: ["192.168.150.120"], port: 7333 })).version).toBe(11);
   });
 });
