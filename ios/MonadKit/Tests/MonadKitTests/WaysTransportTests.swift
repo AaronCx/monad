@@ -118,12 +118,16 @@ private final class NotingLine: Transport {
 
     /// The connection of this stream is gone.
     func breakStream(_ path: String) {
+        tell(.broke)
+        endStream(path, URLError(.networkConnectionLost))
+    }
+
+    func endStream(_ path: String, _ why: URLError) {
         let streams = state.withLock { state in
             defer { state.streams.removeAll { $0.path == path } }
             return state.streams.filter { $0.path == path }
         }
-        tell(.broke)
-        streams.forEach { $0.out.finish(throwing: URLError(.networkConnectionLost)) }
+        streams.forEach { $0.out.finish(throwing: why) }
     }
 
     func renew() { state.withLock { $0.renews += 1 } }
@@ -648,6 +652,20 @@ private struct Reader {
             place.clock.advance(by: .seconds(5))
             stream.task.cancel()
             #expect(try await stream.task.end == "left" && stream.line == "192.168.50.20")
+        }
+        #expect(place.knocks.count == 1)
+        ways.close()
+    }
+
+    /// The computer sends faster than the phone reads. A home that brings so much is no worse than Tailscale.
+    @Test func aStreamThatBringsTooMuchSaysNothingAgainstHome() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        for _ in 0..<4 {
+            let stream = try await Reader(ways.stream())
+            #expect(stream.line == "192.168.50.20")
+            line.endStream("stream", URLError(.dataLengthExceedsMaximum))
+            // Whoever reads it makes it go on behind what came, and so has to hear just this.
+            #expect(try await stream.task.end.contains("\(URLError.Code.dataLengthExceedsMaximum.rawValue)"))
         }
         #expect(place.knocks.count == 1)
         ways.close()
