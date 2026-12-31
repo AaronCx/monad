@@ -40,6 +40,10 @@ extension AppEnvironment {
                 #endif
             }, phoneName: UIDevice.current.name)
         phone.mayOpen = { await Lock.mayOpen() }
+        phone.keepsGoing = {
+            let short = ShortTime()
+            return { short.end() }
+        }
         #if DEBUG
         // The monadd of a test is on this device, and nobody has to look around for it.
         if NetworkTransport.loopbackPort() == nil { phone.homeNet = .phone }
@@ -62,6 +66,19 @@ extension AppEnvironment {
         return phone
     }
     #endif
+}
+
+/// The time that iOS gives an app to finish something after it was left: some seconds, and none that anybody can count on.
+@MainActor private final class ShortTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    // iOS ends an app that keeps it for longer.
+    init() { id = UIApplication.shared.beginBackgroundTask { self.end() } }
+
+    func end() {
+        if id != .invalid { UIApplication.shared.endBackgroundTask(id) }
+        id = .invalid
+    }
 }
 
 /// A key that says when the phone asks for a finger or a face, because the app is not in front then, and its cover must stay
