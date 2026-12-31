@@ -12,18 +12,29 @@ public struct ReadFile: Equatable, Sendable {
 
 /// Why a file is not simply there.
 public enum FileMiss: Error, Equatable, Sendable {
-    /// It did not come, or it is gone.
+    /// It did not come, from iCloud or from a server, or it is gone.
     case notRead
     case empty
     case noText
+    /// It goes the way of a photo.
+    case isPicture
+    /// A PDF that this phone does not take into its memory.
+    case tooLarge
+    case needsPassword
+    /// Whoever made this PDF does not allow its text to be copied.
+    case keepsItsText
     /// Only the person can say how it goes on.
     case asks(FileQuestion, FileNote)
 }
 
 public enum FileQuestion: Equatable, Sendable {
+    /// It is not on this phone yet, and so large that somebody should know that before it comes.
+    case far(bytes: Int)
     /// The longest parts that can ever go, made already, so that the answer needs no second look at a file that may be a server away. `last` is nil where
     /// that end is no text, and where nobody can tell from behind where a letter begins.
     case tooLong(first: TextFile, last: TextFile?)
+    /// Most pages of a PDF have little text or none, so it is one of pictures. `text`: what there is.
+    case scan(pages: Int, text: TextFile?)
 }
 
 /// Where the bytes of a file come from.

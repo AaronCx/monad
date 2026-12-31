@@ -8,13 +8,13 @@ import UniformTypeIdentifiers
 
 /// What becomes of a picture that somebody picked. All of them are drawn here.
 @Suite struct PhotoTests {
-    private struct Dot: Equatable, CustomStringConvertible {
+    struct Dot: Equatable, CustomStringConvertible {
         var red, green, blue: Int
         var description: String { "\(red) \(green) \(blue)" }
         /// A JPEG keeps no colour to the last bit.
         func isLike(_ other: Dot) -> Bool { abs(red - other.red) < 12 && abs(green - other.green) < 12 && abs(blue - other.blue) < 12 }
     }
-    private static let red = Dot(red: 220, green: 30, blue: 30), blue = Dot(red: 30, green: 60, blue: 220), white = Dot(red: 255, green: 255, blue: 255)
+    static let red = Dot(red: 220, green: 30, blue: 30), blue = Dot(red: 30, green: 60, blue: 220), white = Dot(red: 255, green: 255, blue: 255)
 
     /// A folder of its own for the files of one test. It goes with the test.
     private final class Folder {
@@ -50,7 +50,7 @@ import UniformTypeIdentifiers
     }
 
     /// Red on the left and blue on the right. `isClear`: nothing on the right.
-    private static func picture(_ width: Int, _ height: Int, isClear: Bool = false) throws -> CGImage {
+    static func picture(_ width: Int, _ height: Int, isClear: Bool = false) throws -> CGImage {
         let context = try context(width, height)
         for (dot, x) in [(red, 0), (blue, width / 2)] where !isClear || x == 0 {
             context.setFillColor(CGColor(srgbRed: CGFloat(dot.red) / 255, green: CGFloat(dot.green) / 255, blue: CGFloat(dot.blue) / 255, alpha: 1))
@@ -69,7 +69,7 @@ import UniformTypeIdentifiers
     }
 
     /// The colours from left to right and from top to bottom, in the middle of each quarter.
-    private static func quarters(_ image: CGImage) throws -> [Dot] {
+    static func quarters(_ image: CGImage) throws -> [Dot] {
         let (width, height) = (image.width, image.height), context = try context(width, height)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let bytes = try #require(context.data).bindMemory(to: UInt8.self, capacity: width * height * 4)
@@ -79,7 +79,7 @@ import UniformTypeIdentifiers
         }
     }
 
-    private static func shown(_ photo: Photo) throws -> CGImage { try #require(Photo.image(photo.jpeg, longest: 20_000)) }
+    static func shown(_ photo: Photo) throws -> CGImage { try #require(Photo.image(photo.jpeg, longest: 20_000)) }
 
     private static func about(_ photo: Photo) throws -> [String: Any] {
         let source = try #require(CGImageSourceCreateWithData(photo.jpeg as CFData, nil))

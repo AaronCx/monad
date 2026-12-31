@@ -129,6 +129,32 @@ import Testing
         #expect(cut.first.bytes == times(line, Self.part / line.utf8.count) && cut.last == nil && cut.note.isGuessed && cut.note.broken == 0)
     }
 
+    /// PDFKit keeps what it has read of each page, so it stops where the room is full.
+    @Test func aLongPDFHasABeginning() throws {
+        func page(_ lines: Int, and rest: String? = nil) -> DrawnPDF.Page {
+            DrawnPDF.text([String](repeating: String(repeating: "a", count: 99), count: lines) + (rest.map { [$0] } ?? []), 5)
+        }
+        // 9,999 letters each, and two between them.
+        let full = [DrawnPDF.Page](repeating: page(100), count: 26)
+        let whole = try PDFText.read(DrawnPDF.of(full + [page(21, and: String(repeating: "b", count: 17))]), named: "Report.pdf") { _ in true }
+        #expect(whole.file.bytes.count == Self.room && whole.note.pages == 27 && whole.name == "Report.pdf.txt")
+        func parts(_ pages: [DrawnPDF.Page]) throws -> (first: TextFile, last: TextFile?, note: FileNote, turns: [Int]) {
+            var turns: [Int] = []
+            let said = #expect(throws: FileMiss.self) {
+                try PDFText.read(DrawnPDF.of(pages), named: "Report.pdf") { page in
+                    turns.append(page)
+                    return true
+                }
+            }
+            guard case .asks(.tooLong(let first, let last), let note)? = said else { throw FileMiss.notRead }
+            return (first, last, note, turns)
+        }
+        let more = try parts(full + [page(21, and: String(repeating: "b", count: 18))])
+        #expect(more.first.bytes == whole.file.bytes.prefix(more.first.bytes.count) && more.first.bytes.count > Self.part - 100 && more.first.bytes.last == 0x0A && more.last == nil)
+        let long = try parts([try DrawnPDF.scan()] + full + full)
+        #expect(long.turns == Array(0..<28) && long.note.pages == 28 && long.note.emptyPages == 1 && long.first == more.first)
+    }
+
     @Test func whatDoesNotComeIsSaid() throws {
         struct Away: ByteSource {
             var hasBeginning: Bool
