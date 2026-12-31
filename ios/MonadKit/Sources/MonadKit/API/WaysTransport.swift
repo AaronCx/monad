@@ -23,6 +23,9 @@ public final class WaysTransport: Transport {
     static let lastStep = Duration.seconds(1)
     /// A yes that comes until then still counts.
     static let limit = Duration.seconds(3)
+    /// What a stream brings until then is only its beginning, and every stream has that, also where nothing large gets through. One that works has a
+    /// sign of life after 15 seconds.
+    static let beginning = Duration.seconds(10)
 
     /// Home by the number of its line, and not by its address: what becomes of one that was left says nothing of a newer one to the same address.
     private enum Place: Hashable { case tailnet, home(Int) }
@@ -54,6 +57,11 @@ public final class WaysTransport: Transport {
         var phase = Phase.unsure
         /// How often it said yes in a row, broke then, and gave no answer in between.
         var breaks = 0
+        /// How many streams in a row have ended at home with no more than their beginning, by their path. Small requests, and streams that have
+        /// nothing large to bring, can work there all the while.
+        var stalls: [String: Int] = [:]
+        /// The streams of which one break was taken for a move since this line was made, or since the last reason to look.
+        var moves: Set<String> = []
         /// Nobody could be reached through Tailscale the last time.
         var tailnetFailed = false
         /// The addresses that are in no network of this phone were asked, and nothing has changed since.
@@ -71,8 +79,12 @@ public final class WaysTransport: Transport {
 
         var place: Place { if now.isHome, let home { .home(home.number) } else { .tailnet } }
 
-        /// One that broke twice gets one more try, and not two.
-        mutating func forgive() { breaks = min(breaks, 1) }
+        /// It says yes, and then it does not bring what it is asked for.
+        var isUseless: Bool { breaks > 1 || stalls.values.contains { $0 > 1 } }
+
+        /// One that broke twice gets one more try, and not two. Streams begin anew: one that iOS ended while it held up the app says so only when that
+        /// is back.
+        mutating func forgive() { (breaks, stalls, moves) = (min(breaks, 1), [:], []) }
     }
 
     private let tailnet: any Transport
@@ -109,11 +121,66 @@ public final class WaysTransport: Transport {
 
     public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
         let (place, line) = try await line()
-        let answer = try await line.open(request)
-        heard(answer.0.statusCode, on: place)
+        let stream = OpenStream(path: request.url?.path() ?? "", now: net.now())
+        let head: HTTPURLResponse, parts: AsyncThrowingStream<Data, any Error>
+        do { (head, parts) = try await line.open(request) } catch { throw ended(stream, on: place, error) }
+        // At home a head says nothing yet: see `beginning`.
+        if place == .tailnet { heard(head.statusCode, on: place) }
         // It can have gone out right after the streams of that way were cut, and nobody would find it there.
         if state.withLock({ $0.place != place }) { throw MachineFailure.moved }
-        return answer
+        if place == .tailnet { return (head, parts) }
+        return (head, AsyncThrowingStream { [self] in
+            var reader = parts.makeAsyncIterator()
+            do {
+                let part = try await reader.next()
+                if part != nil { goesOn(stream, on: place) } else if Task.isCancelled { _ = ended(stream, on: place, URLError(.cancelled)) }
+                return part
+            } catch { throw ended(stream, on: place, error) }
+        })
+    }
+
+    /// One at home. It is kept in mind whether they bring more there than their beginning.
+    private final class OpenStream: Sendable {
+        let path: String
+        private let times: Mutex<(asked: ContinuousClock.Instant, last: ContinuousClock.Instant)>
+
+        init(path: String, now: ContinuousClock.Instant) {
+            self.path = path
+            times = Mutex((now, now))
+        }
+
+        /// Something came.
+        func goesOn(_ now: ContinuousClock.Instant) { times.withLock { $0.last = now } }
+        /// It brought more than its beginning.
+        var works: Bool { times.withLock { $0.asked.duration(to: $0.last) > beginning } }
+        func isSilent(_ now: ContinuousClock.Instant) -> Bool { times.withLock { $0.last.duration(to: now) > NetworkTransport.longestSilence } }
+    }
+
+    private func goesOn(_ stream: OpenStream, on place: Place) {
+        stream.goesOn(net.now())
+        guard stream.works else { return }
+        state.withLock { state in if state.place == place { (state.breaks, state.stalls[stream.path]) = (0, nil) } }
+    }
+
+    /// Gives what whoever reads it hears. A connection at home breaks when the phone leaves the house, and iOS says so later. So that is as good as a
+    /// move: the next stream looks first where it goes. But it is one only once on the same line, and not for a stream that brings nothing: whoever
+    /// reads it makes a pause after a break, and counts those that come at the same place each time.
+    private func ended(_ stream: OpenStream, on place: Place, _ error: any Error) -> any Error {
+        guard case .home = place, let code = (error as? URLError)?.code else { return error }
+        // Whoever leaves says nothing against it, unless he had waited for too long.
+        if code == .cancelled, !stream.isSilent(net.now()) { return error }
+        let isBreak = code == .networkConnectionLost
+        let hasMoved = change { state in
+            guard state.place == place else { return isBreak }
+            if !stream.works {
+                state.stalls[stream.path, default: 0] += 1
+                // As with `breaks`. A look that is under way asks for less than this, so nobody waits for it.
+                if state.isUseless { state.tailnetFailed = false }
+            }
+            if state.phase == .sure || state.isUseless { rest(&state) }
+            return isBreak && state.stalls[stream.path, default: 0] < 2 && state.moves.insert(stream.path).inserted
+        }
+        return hasMoved ? MachineFailure.moved : error
     }
 
     /// Where the next request goes. A computer without an address at home costs one look at a lock.
@@ -148,7 +215,7 @@ public final class WaysTransport: Transport {
             (state.now.hasHome, state.now.isRefused, state.now.isSilent) = (!addresses.isEmpty, false, false)
             if let home = state.home, !addresses.contains(home.address) { leave(&state, .all) }
             cut(&state) { !addresses.contains($0.address) }
-            (state.breaks, state.hasAskedFar) = (0, false)
+            (state.breaks, state.stalls, state.hasAskedFar) = (0, [:], false)
             if addresses.isEmpty { rest(&state) } else { begin(&state) }
         }
     }
@@ -180,7 +247,7 @@ public final class WaysTransport: Transport {
                 guard state.phase == .sure else { return }
                 state.breaks += 1
                 // Then it is Tailscale's turn, whatever was wrong with that before.
-                if state.breaks > 1 { state.tailnetFailed = false }
+                if state.isUseless { state.tailnetFailed = false }
             }
             if state.phase != .looking { rest(&state) }
         }
@@ -236,7 +303,7 @@ public final class WaysTransport: Transport {
             state.ends.append((home.line, what))
             if what == .streams { state.left = state.left.filter { $0.line != nil } + [Left(line: home.line, address: home.address, networks: home.networks)] }
         }
-        (state.home, state.now.isHome) = (nil, false)
+        (state.home, state.now.isHome, state.moves) = (nil, false, [])
     }
 
     /// What was left alone on these lines cannot end well any more.
@@ -260,7 +327,7 @@ public final class WaysTransport: Transport {
         let near = homes.filter { home in networks.contains { $0.has(home.host) } }
         // One that works is asked first, or two good addresses would take turns.
         var stages = [state.home.map { [$0.address] } ?? [], near]
-        if state.breaks > 1, !state.tailnetFailed {
+        if state.isUseless, !state.tailnetFailed {
             // It says yes and brings no answer.
             leave(&state, .streams)
             stages = []
