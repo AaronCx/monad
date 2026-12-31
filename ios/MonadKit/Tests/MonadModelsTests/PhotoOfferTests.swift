@@ -180,8 +180,66 @@ import Testing
         #expect(!talk.wantsAnotherModel && !talk.isAway && talk.words(for: .missed) == "This photo did not come through.")
         try await change(to: "sonnet", in: stage)
         #expect(talk.note(for: look) == "Sonnet 5.5 cannot see the photos of this message. Choose another model, or take it back.")
-        #expect(talk.note(for: thanks) == nil)
+        #expect(talk.note(for: thanks) == nil && talk.offersChoice(for: look) && !talk.offersChoice(for: thanks))
         #expect(talk.whyNotAgain(look.prompt) == "\(Self.blind) first." && talk.whyNotAgain(thanks.prompt) == nil && talk.wantsAnotherModel)
+        await stage.end()
+    }
+
+    // MARK: A chat that keeps its model
+
+    /// A local model in Claude Code, and one of monad's own loop with an address of its own.
+    nonisolated private static let (local, own) = ("claude-local:ollama/qwen3:8b", "native:anthropic/qwen@http://127.0.0.1:1234/v1")
+    private static let elsewhere = "For photos start a new session with another model"
+    private static func server(_ sees: Bool?, isRunning: Bool = true) -> FakeMachine.Provider {
+        FakeMachine.Provider("ollama", ["qwen3:8b"], isRunning: isRunning, forClaude: ["qwen3:8b"], sees: sees.map { ["qwen3:8b": $0] } ?? [:])
+    }
+
+    /// Nobody is told to choose another one there, and no button leads to a list with that one alone.
+    @Test(arguments: [
+        (local, false, "qwen3:8b cannot see photos."), (local, nil, "Studio does not know whether qwen3:8b can see photos."),
+        (own, nil, "Studio does not know whether qwen can see photos."),
+    ] as [(String, Bool?, String)])
+    func nobodyIsToldToChooseAnotherOneThere(backend: String, sees: Bool?, fact: String) async throws {
+        let stage = try await PhotoStage(model: nil, backend: backend, set: { await $0.set(providers: [Self.server(sees)]) }), talk = stage.talk
+        #expect(talk.canChoose && !talk.wantsAnotherModel && talk.modelsNote == "This session keeps its model.")
+        #expect(talk.whyNoMore == "\(fact) \(Self.elsewhere).")
+        #expect(talk.whyNotAgain(NewPrompt(text: "look", attachments: [Attachment(sha256: Photo.tiny(1).sha256, name: "One.jpg")])) == "\(fact) \(Self.elsewhere).")
+        await stage.choose(.tiny(1))
+        #expect(talk.photoNotice == "\(fact) \(Self.elsewhere), or take them out.")
+        await stage.end()
+    }
+
+    /// The list has no entry for it then. That is no word on whether it sees photos, and it can come back.
+    @Test func itsServerIsOff() async throws {
+        let stage = try await PhotoStage(model: nil, backend: Self.local, set: { await $0.set(providers: [Self.server(true)]) }), talk = stage.talk
+        #expect(talk.photoOffer == .open)
+        await stage.choose(.tiny(1))
+        await stage.host.set(providers: [Self.server(true, isRunning: false)])
+        await stage.machine.refresh()
+        await talk.loadOptions()
+        let words = "qwen3:8b is not offered on Studio now. Its server may be off. For another model start a new session."
+        #expect(talk.photoNotice == words && talk.whyNoMore == words && talk.canChoose && !talk.wantsAnotherModel && !talk.canSendThis)
+        #expect(PhotoWords.fact(talk.photoOffer, "qwen3:8b", on: "Studio") == "qwen3:8b is not offered on Studio now. Its server may be off.")
+        await stage.host.set(providers: [Self.server(true)])
+        await stage.machine.refresh()
+        await talk.loadOptions()
+        #expect(talk.photoNotice == nil && talk.canSendThis)
+        await stage.end()
+    }
+
+    /// The server has the same model without eyes by now, and the message waits there.
+    @Test func aMessageThatWaitsThere() async throws {
+        let stage = try await PhotoStage(model: nil, backend: Self.local, set: { await $0.set(providers: [Self.server(true)]) }), talk = stage.talk
+        await stage.send("first")
+        try await stage.got("first")
+        await stage.send("look", .tiny(1))
+        let look = try talk.firstBelow()
+        #expect(stage.states == [.queued] && talk.note(for: look) == nil && !talk.offersChoice(for: look))
+        await stage.host.set(providers: [Self.server(false)])
+        await stage.machine.refresh()
+        await talk.loadOptions()
+        #expect(talk.note(for: look) == "qwen3:8b cannot see the photos of this message. Take it back. \(Self.elsewhere).")
+        #expect(talk.canChoose && !talk.offersChoice(for: look))
         await stage.end()
     }
 }
