@@ -1,7 +1,7 @@
 # 0023: A door for the home network
 
 Date: 2026-12-30
-Status: accepted. The computer's side is built. The app does not use it yet.
+Status: accepted. The computer's side and the app's are built. No iPhone has used it yet.
 Context: a phone reaches a computer only through Tailscale (record 0014). Its owner wants to reach a session over the Wi-Fi at home without that. Record
 0014 bound both listeners to loopback, and said "one door", because a second one with the same routes is a second place to hold.
 
