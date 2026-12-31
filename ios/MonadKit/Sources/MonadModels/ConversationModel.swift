@@ -385,6 +385,9 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     /// Which messages with photos can be seen below the conversation, by the word of each row. "To the newest" makes them all anew, and then an old one
     /// goes after the new one has spoken.
     @ObservationIgnored private var inSight: Set<Sight> = []
+    struct Square: Hashable { let sha256: String, message: String, screen: UUID }
+    /// How the photos of those messages look on each screen.
+    @ObservationIgnored private(set) var looks: [Square: PhotoLook] = [:]
     /// How many notices there had been when something came to lie over the conversation. One that came later nobody has seen there.
     @ObservationIgnored private var readNotices: Int?
     private(set) var queueRevision = UUID()
@@ -1008,6 +1011,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     public func leave(_ screen: UUID) {
         leaving += 1
         inSight = inSight.filter { $0.screen != screen }
+        looks = looks.filter { $0.key.screen != screen }
         let wasCovered = covered.removeValue(forKey: screen) == true
         guard covered.isEmpty else { return }
         if !wasCovered || machine.noticesSoFar == readNotices { machine.forgetNotice() }
@@ -1023,8 +1027,27 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         if isSeen { inSight.insert(one) } else { inSight.remove(one) }
     }
 
-    /// What a finger is for is what was on screen, so the photos have to be there to be seen at that moment. Of words the question itself is enough.
-    private func isInSight(_ place: Place) -> Bool { place.photosFor == nil || inSight.contains { $0.message == place.message } }
+    /// What such a photo looks like there, each time that this changes. One that was seen stays seen for as long as that screen is there: on a small one
+    /// five photos have no room at once.
+    public func shows(_ look: PhotoLook, for sha256: String, of message: String, on screen: UUID) {
+        // Nobody signs any more what has left meanwhile.
+        looks = looks.filter { one in outbox.contains { $0.id == one.key.message } }
+        let square = Square(sha256: sha256, message: message, screen: screen)
+        if looks[square] != .seen { looks[square] = look }
+    }
+
+    /// How those photos of a message look that nobody has seen yet, on a screen that has the message in sight. Nil where none has. Of two screens, as
+    /// there are while the phone is folded, the one that lacks fewer counts.
+    private func unseen(_ place: Place) -> [PhotoLook]? {
+        let photos = outbox.first { $0.id == place.message }?.prompt.photos ?? []
+        return inSight.filter { $0.message == place.message }.map { sight in
+            photos.map { looks[Square(sha256: $0.sha256, message: sight.message, screen: sight.screen)] ?? .loading }.filter { $0 != .seen }
+        }.min { $0.count < $1.count }
+    }
+
+    /// What a finger is for is what was on screen: each photo, as a picture, and at this moment at least half of their place. Of words the question itself
+    /// is enough.
+    private func isInSight(_ place: Place) -> Bool { place.photosFor == nil || unseen(place)?.isEmpty == true }
 
     /// What was not signed says so here at each message, so nobody has to be told to open the conversation.
     func cameOnScreen() { if isOnScreen { machine.forgetNotAsked(in: session) } }
@@ -2180,8 +2203,14 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         }
         // Since the tap. Nobody should confirm what cannot go out. Of one that can have arrived the computer still says what became of it.
         if let summary, !summary.writable, !place.isUnsure { return set(.failed(FolderWords.readOnly(isClosed: summary.state == .closed)), of: one.id) }
-        // Its row can come a moment later than photos that were all there already.
+        // Its row can come a moment later than photos that were all there already, and so can their pictures.
         if isSigned, isOnScreen, !isInSight(place) { await machine.waitsOut(.milliseconds(500)) }
+        if isSigned, let why = await whyNeverSigned(one.prompt) {
+            guard goesOn(place) else { return }
+            let others = heldBack(behind: place)
+            set(unsent(place, why), of: one.id)
+            return stay(others, after: place)
+        }
         // Where it asks by now it goes as any message there. The words for the finger are of the same moment.
         let word = asking?.isFree == true ? place.word : .ask
         let folder = FolderWords.reason(ofMessageTo: summary, reads: readsUnasked, on: machine.name, onMac: machine.isMac)
@@ -2246,6 +2275,18 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         }
     }
 
+    /// Why no finger helps such a message, however long somebody waits or looks. Nil where one can, or where nobody knows yet.
+    private func whyNeverSigned(_ prompt: NewPrompt) async -> String? {
+        for photo in prompt.photos {
+            let looks = looks.filter { ($0.key.message, $0.key.sha256) == (prompt.id, photo.sha256) }.values
+            if looks.contains(.missed(.unreadable)) { return PhotoWords.neverShown }
+            // A picture can be here without its bytes. Where a square still waits for them, that asks the computer already.
+            guard looks.contains(where: { ![.loading, .missed(.missed)].contains($0) }), await !hasAll([photo]) else { continue }
+            if await machine.photos.isGone(photo.sha256) { return PhotoWords.nowhere(on: machine.name) }
+        }
+        return nil
+    }
+
     /// The computer looks whether it knows the message before it looks for the photos, so no earlier try arrived either. Nothing goes out by itself:
     /// the person may have to sign it once more.
     private func lacksPhotos(_ one: Outgoing, from place: Place) async {
@@ -2272,7 +2313,14 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         set(place.isUnsure ? .unsure(FolderWords.notAskedAgain) : .failed(FolderWords.notAsked), of: place.message)
         if !isOnScreen {
             machine.sayNotAsked(place.message, in: session, isUnsure: place.isUnsure)
-        } else if !isInSight(place) { problem = PhotoWords.notInSight(inDoubt: place.isUnsure) }
+        } else if !isInSight(place) {
+            problem =
+                switch unseen(place) {
+                case nil: PhotoWords.notInSight(inDoubt: place.isUnsure)
+                case let looks? where looks.contains(.drawn): PhotoWords.notEachSeen
+                case _: PhotoWords.notThereYet
+                }
+        }
     }
 
     private func set(_ state: Outgoing.State, of id: String) {

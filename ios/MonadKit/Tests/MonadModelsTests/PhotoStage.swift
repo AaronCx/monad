@@ -99,12 +99,12 @@ extension MachineStore {
     }
 
     /// The app ends at this moment and is started again: the next one knows only what was written.
-    func endAndStart() async throws -> PhotoStage {
+    func endAndStart(phone: (inout AppEnvironment) -> Void = { _ in }) async throws -> PhotoStage {
         let (draft, outbox) = (try await machine.store.draft(for: session), try await machine.store.outbox(for: session))
         var photos: [String: Data] = [:]
         let named = outbox.flatMap(ConversationModel.photos(in:)) ?? []
         for sha256 in named { photos[sha256] = try await machine.store.picture(sha256, in: session) }
-        let new = try await PhotoStage(host, line, session, before: { [session] in
+        let new = try await PhotoStage(host, line, session, phone: phone, before: { [session] in
             try await $0.store.save(draft: draft, outbox: outbox, photos: photos, naming: named, for: session)
         })
         await end()
@@ -131,8 +131,37 @@ extension MachineStore {
         talk.draft = text
         let sending = Task { await talk.send() }
         try await eventually("sent") { talk.isFieldEmpty && !talk.outbox.isEmpty }
-        if isSeen { try talk.sees(#require(talk.outbox.last).id, true, on: Self.here, by: Self.row) }
+        if isSeen { try see(#require(talk.outbox.last).id) }
         return sending
+    }
+
+    /// What a row on screen says of its message, with all photos there as pictures.
+    func see(_ id: String, on screen: UUID = Self.here) throws {
+        for photo in try #require(talk.outbox.first { $0.id == id }).prompt.photos { talk.shows(.seen, for: photo.sha256, of: id, on: screen) }
+        talk.sees(id, true, on: screen, by: Self.row)
+    }
+
+    /// As a square on screen does it: it asks for its photo, and says what came.
+    func draw(_ photo: Photo, of id: String, on screen: UUID = Self.here) async {
+        talk.shows(.loading, for: photo.sha256, of: id, on: screen)
+        do throws(PhotoMiss) {
+            _ = try await talk.photo(photo.sha256, longest: PhotoShelf.smallTile, isFirst: false)
+            talk.shows(.seen, for: photo.sha256, of: id, on: screen)
+        } catch { talk.shows(.missed(error), for: photo.sha256, of: id, on: screen) }
+    }
+
+    /// Another phone sent it, and the agent did not get it. Gives its row.
+    func lose(_ photos: Photo..., of text: String) async throws -> Int64 {
+        // Any session on the computer brings them there.
+        await host.tell("Elsewhere", turns: [("x", [.say("y")])], pictures: [photos])
+        let blocks = photos.map { photo -> JSONValue in
+            ["type": "resource_link", "uri": .string("monad-attachment:\(photo.sha256)"), "name": "Photo 1.jpg", "mimeType": "image/jpeg", "size": 6]
+        }
+        await host.add(.prompt, ["prompt": .array(blocks + [["type": "text", "text": .string(text)]]), "_meta": ["monad.sh/promptId": "theirs"]], to: session)
+        let row = try #require(await host.log(of: session).last).seq
+        await host.add(.turnEnded, ["stopReason": "cancelled", "notSent": .integer(row), "becomes": "dropped"], to: session)
+        try await eventually("it can go out once more") { talk.lost(row) == .again }
+        return row
     }
 
     /// The hashes of the photos of this conversation that are on the disk.
