@@ -853,9 +853,10 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 
 ## Honest limitations
 
-- The phone workflow is in development, and no real iPhone has been paired yet. The app has worked with a real `monadd`
-  in a simulator: it paired, and used Claude Code, Codex, opencode and a local model in interactive sessions, changed the
-  model in a chat and stopped an answer. The models were pretend ones, `monadd` was in its test mode, and the keys were in
+- The phone workflow is in development. One real iPhone has been paired so far, on 2026-12-26, and a session with Claude
+  Code was started from it. Everything else was tried in a simulator. There the app has worked with a real `monadd`: it
+  paired, and used Claude Code, Codex, opencode and a local model in interactive sessions, changed the model in a chat and
+  stopped an answer. The models were pretend ones, `monadd` was in its test mode, and the keys were in
   software. No turn of a mixed session was among that, and of fix mode only single requests, by the app's code without its
   screens. Once, on 2026-12-25, most of it also went through a real `tailscale serve`. The host counts the tokens of each
   session, and the app has a page for them that has met a real `monadd` in no test yet. For changes and limits the app has
@@ -909,7 +910,7 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 ### What's next
 
 - Improve the native loop, one measured change at a time. Gemini support over ACP is planned.
-- Pair a real iPhone through Tailscale and answer permission questions from it, before the app is distributed. The page
+- Answer permission questions from a real iPhone, before the app is distributed. The page
   of token counts still has to be tried with a real `monadd`, and file changes and plan limits need support on the host.
   Wake-on-LAN and notifications are planned.
 - **R3** covers desktop and web clients over ACP. **R5** covers GitHub-triggered reviews, Check

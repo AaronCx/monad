@@ -4,8 +4,9 @@ This development build targets iPhone on iOS 27.1 or later. It connects to a pai
 `monadd` app API over Tailscale. See [the pairing design](../docs/decisions/0014-app-door.md).
 
 Phone and computer prove themselves to each other in every request and answer, and there is no token.
-[Record 0014](../docs/decisions/0014-app-door.md#proof-on-both-sides) says how. No real iPhone has been paired yet:
-with a real `monadd` only the app's code without its screens has been tried, on a Mac, with keys in software.
+[Record 0014](../docs/decisions/0014-app-door.md#proof-on-both-sides) says how. One real iPhone has been
+paired so far, on 2026-12-26, and a session with Claude Code was started from it. Everything else was tried in
+simulators, with keys in software.
 
 The project's settings and upload script come from the read-only October app (PR #33).
 

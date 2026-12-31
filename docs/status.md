@@ -2,9 +2,9 @@
 
 Updated 2026-12-24: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
-every open question and answer it. Phone and computer now prove themselves to each other. No real iPhone has been
-paired yet. monadd says which programs can do the work and how each stands, and lets
-a phone change the model or effort of a session. A phone may start a session in any folder of an area that the computer
+every open question and answer it. Phone and computer now prove themselves to each other. One real iPhone was
+paired on 2026-12-26 and started a session with Claude Code. monadd says which programs can do the work and how each
+stands, and lets a phone change the model or effort of a session. A phone may start a session in any folder of an area that the computer
 named. The app has the screens for all of that, and they were used on simulators with demo data. A chat on monad's own loop can go on at any model of the list, a local or a paid
 one, once a person agreed that this provider gets it; what an Ollama, LM Studio, llama.cpp or vLLM has is in that list by itself, and
 `monad model` sets up the rest. The app asks for that agreement before a start and in a chat. No real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
