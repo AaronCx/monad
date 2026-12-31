@@ -1,0 +1,103 @@
+import MonadKit
+
+/// What the app says of the photos of a message.
+enum PhotoWords {
+    /// What somebody was about to do when photos cannot go, and so what helps.
+    enum Moment { case adding, chosen, again }
+
+    private static func photos(_ count: Int) -> String { count == 1 ? "1 photo" : "\(count) photos" }
+
+    // MARK: Where one writes
+
+    static func notLoaded(_ count: Int) -> String {
+        count == 1
+            ? "This photo could not be loaded. If it is in iCloud, check the connection and choose it again."
+            : "\(photos(count)) could not be loaded. If they are in iCloud, check the connection and choose them again."
+    }
+    static func thereAlready(_ count: Int) -> String { count == 1 ? "That photo is there already." : "\(count) of these photos are there already." }
+    /// The app ended meanwhile.
+    static func notLoadedAnyMore(_ count: Int) -> String {
+        count == 1 ? "1 photo was not loaded any more. Choose it again." : "\(photos(count)) were not loaded any more. Choose them again."
+    }
+    static let most = "A message has at most \(PhotoTray.most) photos."
+    static func goneFromTheField(_ machine: String) -> String { "A photo is not on \(machine) any more. Take it out, or choose it again." }
+
+    /// Nobody may think that what was taken back or stopped is nowhere. Nil for none.
+    static func stay(_ count: Int, on machine: String) -> String? {
+        switch count {
+        case 0: nil
+        case 1: "1 photo is on \(machine) already and stays there until its room is needed."
+        default: "\(count) photos are on \(machine) already and stay there until their room is needed."
+        }
+    }
+
+    // MARK: Whether they can go
+
+    /// Nil where they can. `model`: its name, where it has one.
+    static func why(_ offer: PhotoOffer, _ model: String?, on machine: String, canChoose: Bool, _ moment: Moment) -> String? {
+        guard let fact = fact(offer, model, on: machine) else { return nil }
+        let words = model == nil && offer == .off(.blind) ? "T\(fact.dropFirst())" : fact
+        let help: String? =
+            switch (offer, moment) {
+            case (.off(.noModel), _), (.off(.notSaid), _), (.none, .adding): nil
+            case (.none, .chosen): "Update it, or take the photos out."
+            case (.none, .again): "Update it first."
+            case (_, .adding): canChoose ? "Choose another model." : nil
+            case (_, .chosen): canChoose ? "Choose another model, or take the photos out." : "Take the photos out."
+            case (_, .again): canChoose ? "Choose another model first." : nil
+            }
+        return [words, help].compactMap(\.self).joined(separator: " ")
+    }
+
+    /// The same without what helps, for behind a colon.
+    static func fact(_ offer: PhotoOffer, _ model: String?, on machine: String) -> String? {
+        switch offer {
+        case .open: nil
+        case .none: "monad on \(machine) is too old for photos."
+        case .off(.notSaid): "\(machine) has not said yet whether it takes photos."
+        case .off(.noModel): "Choose a model first. Not every model can see photos."
+        case .off(.blind): "\(model ?? "this model") cannot see photos."
+        case .off(.notKnown): "\(machine) does not know whether \(model ?? "this model") can see photos."
+        }
+    }
+
+    // MARK: At a message
+
+    /// An earlier try can have arrived, and then only this one was not sent.
+    static func notSent(_ why: String, inDoubt: Bool) -> ConversationModel.Outgoing.State {
+        inDoubt ? .unsure("Not sure whether it arrived. This try was not sent: \(why)") : .failed("Not sent: \(why)")
+    }
+    /// Somebody chose a model of somebody else since the tap.
+    static func runsOn(_ model: String) -> String { "this chat runs on \(model) by now." }
+    /// Why a photo did not arrive. `isOn`: the app is on screen. `words`: what is said of such a failure elsewhere.
+    static func notThrough(_ failure: MachineFailure, isOn: Bool, _ words: String) -> String {
+        switch failure {
+        case .notThrough, .lineTooSlow: "this connection is too slow for photos now. Each has 30 seconds."
+        case .unreachable where !isOn: "a photo did not get through, because the app was not open."
+        case .lineBroke, .lineClosed: "a photo did not get through. The connection broke."
+        default: "a photo did not get through. \(words)"
+        }
+    }
+    /// Photos of it can be there, so it is not said that nothing was sent.
+    static func locked(inDoubt: Bool) -> ConversationModel.Outgoing.State {
+        inDoubt
+            ? .unsure("Not sure whether it arrived. This try was not sent, because this phone is locked. Unlock it and try again.")
+            : .failed("The message was not sent, because this phone is locked. Unlock it and try again.")
+    }
+    static func missing(on machine: String) -> String { "A photo of this message was not on \(machine) any more. Tap Again to send it once more." }
+    static func nowhere(on machine: String) -> String {
+        "A photo of this message is neither on \(machine) nor on this phone any more. Take the message back, take that photo out and choose it again."
+    }
+    /// Without its photos the message before it says something else, and so would this one.
+    static let behind = "Not sent yet, because of the message before it."
+    /// What a finger is for has to be there to be seen, and somebody had scrolled it away.
+    static func notInSight(inDoubt: Bool) -> String {
+        inDoubt
+            ? "Not sure whether a message with photos arrived. Trying again needs your fingerprint. Go to the end and tap Again."
+            : "A message with photos was not sent yet, because it needs your fingerprint. Go to the end and tap Again."
+    }
+    /// It waits on the computer.
+    static func waitsForEyes(_ model: String, canChoose: Bool) -> String {
+        "\(model) cannot see the photos of this message. \(canChoose ? "Choose another model, or take it back." : "Take it back.")"
+    }
+}
