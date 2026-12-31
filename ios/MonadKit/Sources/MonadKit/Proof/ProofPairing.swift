@@ -68,7 +68,8 @@ public struct ProofLink: Hashable, Sendable {
     /// Every place that the code leads to, home first.
     public var places: String { Self.oneOf(homes.map(\.host) + [name].compactMap(\.self)) }
 
-    private var name: String? { address == ProofForm.nowhere ? nil : ProofForm.host(of: address) }
+    /// Nil for a computer that has none in Tailscale.
+    var name: String? { address == ProofForm.nowhere ? nil : ProofForm.host(of: address) }
 
     private static func oneOf(_ all: [String]) -> String {
         all.count < 2 ? all.joined() : all.dropLast().joined(separator: ", ") + " or " + all[all.count - 1]

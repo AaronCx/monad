@@ -32,6 +32,13 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// be there again at any moment, as with a computer that is off, but the person has something else to look at.
     public static let noMonadd = MachineFailure.unreachable("monadd does not answer behind Tailscale.")
 
+    // Nobody was asked, while a phone pairs with a code that has addresses at home (`PairingTransport`).
+    /// None of those there showed the key of the code, and nobody answered through Tailscale, or the code has no name in it.
+    static let nobodyAtHome = MachineFailure.unreachable("Nobody with the key of this code is in this network.")
+    /// iOS did not let this app into the local network until the look was over.
+    static let homeNotAllowed = MachineFailure.unreachable("This app may not use the local network.")
+    static let noHomeNetwork = MachineFailure.unreachable("This phone is in no home network.")
+
     /// Nobody was asked to confirm: the person had something else before them.
     public static let notAsked = MachineFailure.notConfirmed("What it is about was not on screen.")
 
