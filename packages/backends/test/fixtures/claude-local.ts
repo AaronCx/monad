@@ -24,7 +24,8 @@ export const SIZE = 49_152;
 export const isSummary = (body: Json) => JSON.stringify(body.messages.at(-1)).includes("Your task is to create a detailed summary");
 
 export interface LocalClaude {
-  prompt(text: string): Promise<Json>;
+  /** With pictures in front of the words, as from a phone. */
+  prompt(text: string, ...pictures: Buffer[]): Promise<Json>;
   /** Its error, as the engine gets it. */
   failed(text: string): Promise<string>;
   /** What Claude Code sent to the door, in order, and what the door sent to the model's server. */
@@ -35,6 +36,8 @@ export interface LocalClaude {
   questions: RequestPermissionRequest[];
   updates: SessionNotification["update"][];
   errors: string[];
+  /** What the door told the person. */
+  told: string[];
   /** What the model said in the chat. */
   said(): string;
   /** Each start of Claude Code: its arguments and the names in its environment. */
@@ -101,6 +104,8 @@ export async function startLocalClaude(place: Place, options: LocalClaudeOptions
   const server = ollamaThatDoes(options);
 
   const asked: LocalClaude["asked"] = [];
+  const told: string[] = [];
+  const chat = { tell: (message: string) => told.push(message) };
   const door = createClaudeDoor({ env: { MONAD_HOME: join(place.root, "monad"), MONAD_OLLAMA_PORT: server.port } });
   const monadd = Bun.serve({
     hostname: "127.0.0.1",
@@ -113,7 +118,7 @@ export async function startLocalClaude(place: Place, options: LocalClaudeOptions
       if (pathname !== "/claude/s/v1/messages" || request.headers.get("authorization") !== `Bearer ${TOKEN}`) {
         return Response.json({ type: "error", error: { type: "not_found_error", message: "not here" } }, { status: 404 });
       }
-      return await door(`native:ollama/${MODEL}`, asked.at(-1)?.body, request.signal);
+      return await door(`native:ollama/${MODEL}`, asked.at(-1)?.body, request.signal, chat);
     },
   });
   const outside: string[] = [];
@@ -205,9 +210,10 @@ export async function startLocalClaude(place: Place, options: LocalClaudeOptions
     stop();
     throw error;
   });
-  const prompt = async (text: string): Promise<Json> => {
+  const prompt = async (text: string, ...pictures: Buffer[]): Promise<Json> => {
     backend.useOptions?.(record); // As the engine does before each.
-    return await backend.prompt({ sessionId: "s", prompt: [{ type: "text", text }] }, () => {});
+    const images = pictures.map((picture) => ({ type: "image" as const, mimeType: "image/jpeg", data: picture.toString("base64") }));
+    return await backend.prompt({ sessionId: "s", prompt: [...images, { type: "text", text }] }, () => {});
   };
   return {
     prompt,
@@ -218,6 +224,7 @@ export async function startLocalClaude(place: Place, options: LocalClaudeOptions
     questions,
     updates,
     errors,
+    told,
     said: () => updates.map((update) => (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" ? update.content.text : "")).join(""),
     starts: () =>
       readdirSync(log).map((file) => {

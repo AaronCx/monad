@@ -19,7 +19,15 @@ export interface Loaded {
 }
 
 /** A chat that would be cut, or was. */
-export class TooLongError extends Error {}
+export class TooLongError extends Error {
+  /** `over`: so many tokens it may have too many, where monad found that out before it sent anything. */
+  constructor(
+    message: string,
+    readonly over = 0,
+  ) {
+    super(message);
+  }
+}
 /** The answer is to another chat than the one that monad sent. */
 export class CutChatError extends TooLongError {}
 
@@ -101,7 +109,7 @@ export class ChatCount {
       least = Math.max(0, (counted?.least ?? 0) - TOOL_TOKENS * toolSize);
     }
     if (room < 1) {
-      throw new TooLongError(`the chat exceeds the context of the model as LM Studio loaded it, ${model.size} tokens`);
+      throw new TooLongError(`the chat exceeds the context of the model as LM Studio loaded it, ${model.size} tokens`, 1 - room);
     }
     return {
       longest: Math.min(wanted, room),

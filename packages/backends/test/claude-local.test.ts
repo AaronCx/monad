@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
+import { jpeg } from "../../engine/test/fixtures/jpeg.ts";
 import { administratorLeadsAway, claudeLocalUnavailable, localCommandEnv } from "../src/index.ts";
 import { isSummary, type LocalClaude, type LocalClaudeOptions, MODEL, says, startLocalClaude, TOKEN } from "./fixtures/claude-local.ts";
 import { forgetServers } from "./fixtures/forget-servers.ts";
@@ -49,6 +51,19 @@ async function start(options: LocalClaudeOptions = {}, place = placeOf()): Promi
 }
 const bash = (command: string) => ({ name: "Bash", input: { command } });
 const read = (file_path: string) => ({ name: "Read", input: { file_path } });
+/** A black picture of this size. */
+function png(width: number, height: number): Buffer {
+  const chunk = (name: string, data: Buffer) => {
+    const [size, sum, body] = [Buffer.alloc(4), Buffer.alloc(4), Buffer.concat([Buffer.from(name), data])];
+    size.writeUInt32BE(data.length);
+    sum.writeUInt32BE(Bun.hash.crc32(body));
+    return Buffer.concat([size, body, sum]);
+  };
+  const head = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 2, 0, 0, 0]);
+  head.writeUInt32BE(width);
+  head.writeUInt32BE(height, 4);
+  return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", head), chunk("IDAT", deflateSync(Buffer.alloc((3 * width + 1) * height))), chunk("IEND", Buffer.alloc(0))]);
+}
 const SECRET = /sk-ant-|made-up-person/;
 
 /** What has to hold however a person has set up their Claude Code. */
@@ -353,6 +368,92 @@ describe.skipIf(VENDOR === undefined)("Claude Code on a local model", () => {
     expect(claude.said()).toBe("I saw itok");
     expect(claude.results()[0]).toContain("[A picture. This model cannot see pictures.]");
     expect(JSON.stringify(claude.chats())).not.toContain("iVBORw0KGgo");
+  });
+
+  const SEES = { context: 131_072, capabilities: ["completion", "tools", "vision"] };
+  const SMALL = {
+    "a.png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "b.gif": "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+    "c.webp": "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA",
+  };
+  /** The pictures of each request, by the bytes that they begin with. */
+  const pictures = (claude: LocalClaude) =>
+    claude.chats().map(({ messages }) => messages.flatMap(({ images = [] }: { images?: string[] }) => images.map((data) => ({ "/9j/": "jpeg", iVBO: "png", R0lG: "gif", UklG: "webp" })[data.slice(0, 4)])));
+
+  test("a model that sees gets the picture of a message and each that it reads, and a line for a PDF", async () => {
+    const place = placeOf();
+    const files = {
+      ...SMALL,
+      "d.pdf": Buffer.from("%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF").toString("base64"),
+    };
+    for (const [name, data] of Object.entries(files)) {
+      writeFileSync(join(place.cwd, name), Buffer.from(data, "base64"));
+    }
+    const claude = await start({ model: SEES, steps: [...Object.keys(files).map((name) => read(join(place.cwd, name))), "I saw them"] }, place);
+    // Its letters alone would be more than the whole chat may have.
+    await claude.prompt("look", jpeg("a", 1_000_000));
+    expect(claude.said()).toBe("I saw them");
+    expect(pictures(claude)).toEqual([["jpeg"], ["jpeg", "png"], ["jpeg", "png", "gif"], ["jpeg", "png", "gif", "webp"], ["jpeg", "png", "gif", "webp"]]);
+    expect(claude.results().slice(0, 3)).toEqual(Array(3).fill("[A picture. It is in the next message of the user.]"));
+    expect(claude.results()[3]).toContain("[A document. This model cannot open documents.]");
+    expect(claude.told).toEqual([]);
+    onlyTheDoor(claude);
+  });
+
+  test("a server that refuses the pictures: every message is answered without them, and the person hears why, once", async () => {
+    const place = placeOf();
+    writeFileSync(join(place.cwd, "a.jpg"), jpeg("b"));
+    const claude = await start({ model: SEES, steps: [read(join(place.cwd, "a.jpg")), "I cannot see it"] }, place);
+    const { state } = claude.server;
+    const answer = state.chat;
+    state.chat = (messages) => (messages.some(({ images }) => images) ? Response.json({ error: "Could not process image" }, { status: 400 }) : answer?.(messages));
+    await claude.prompt("look");
+    await claude.prompt("and now?");
+    expect(claude.said()).toBe("I cannot see itok");
+    expect(pictures(claude)).toEqual([[], ["jpeg"], [], []]);
+    expect(claude.results()).toEqual(["[A picture was here. The server refused a request with it.]"]);
+    expect([claude.errors, claude.told]).toEqual([[], ["The model gets this chat without its pictures, because a request with them was refused: Could not process image"]]);
+  });
+
+  test("a picture that went because the server takes only so many reaches the model when it is read again in the shortened chat", async () => {
+    const place = placeOf();
+    const paths = Object.entries(SMALL).map(([name, data]) => {
+      writeFileSync(join(place.cwd, name), Buffer.from(data, "base64"));
+      return join(place.cwd, name);
+    });
+    const claude = await start({ model: SEES, steps: [...paths.map(read), "I saw them", read(paths[0] as string), "I see it again"] }, place);
+    const { state } = claude.server;
+    const answer = state.chat;
+    state.chat = (messages) => (messages.flatMap(({ images = [] }) => images).length > 2 ? Response.json({ error: "At most 2" }, { status: 400 }) : answer?.(messages));
+    await claude.prompt("look");
+    await claude.prompt("/compact");
+    await claude.prompt("look at the first one again");
+    expect(claude.chats().map(isSummary)).toEqual([false, false, false, false, false, true, false, false]);
+    expect(pictures(claude)).toEqual([[], ["png"], ["png", "gif"], ["png", "gif", "webp"], ["webp"], ["webp"], [], ["png"]]);
+    expect(claude.told).toEqual(["The model gets this chat without the earlier pictures, because a request with them was refused: At most 2"]);
+  });
+
+  test("after a 500 the pictures are back with the next message, also after a turn that was stopped, and not when it reads the next one", async () => {
+    const place = placeOf();
+    const [small, wide] = [join(place.cwd, "a.jpg"), join(place.cwd, "wide.png")];
+    writeFileSync(small, jpeg("b"));
+    writeFileSync(wide, png(2100, 4)); // So wide that Claude Code makes it smaller, and says so behind the result.
+    const claude = await start({ model: SEES, steps: [read(small), read(wide), bash("sleep 30"), "I see them"] }, place);
+    const { state } = claude.server;
+    const answer = state.chat;
+    state.chat = (messages) =>
+      messages.some(({ images }) => images) ? Response.json({ error: "Failed to create new sequence" }, { status: 500, headers: { "retry-after-ms": "1" } }) : answer?.(messages);
+    const turn = claude.prompt("look");
+    for (const began = Date.now(); claude.questions.length === 0 && Date.now() - began < 60_000; ) {
+      await Bun.sleep(20);
+    }
+    await claude.backend.cancel();
+    expect((await turn).stopReason).toBe("cancelled");
+    expect(JSON.stringify(claude.asked)).toContain("[Image: original 2100x4");
+    state.chat = answer;
+    await claude.prompt("look at them again");
+    expect(claude.said()).toBe("I see them");
+    expect(pictures(claude)).toEqual([[], ...Array(3).fill(["jpeg"]), [], ...Array(3).fill(["png"]), [], ["jpeg", "png"]]);
   });
 
   test("after a restart of monadd the chat is loaded again", async () => {
