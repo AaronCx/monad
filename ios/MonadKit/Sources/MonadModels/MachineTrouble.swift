@@ -112,6 +112,7 @@ extension MachineModel {
         // Before its first answer the phone knows only what it kept.
         guard reach != .unpaired, info?.supportsWays ?? way.hasHome else { return nil }
         guard reach == .online else { return way.isRefused ? Words.notAllowed : nil }
+        let way = openWay
         if way.isHome { return "In the same network, without Tailscale" }
         if way.isRefused { return "Through Tailscale. \(Words.notAllowed)" }
         if way.isSilent { return "Through Tailscale. It did not answer in this network. At home, its firewall may keep this phone out." }
@@ -120,7 +121,29 @@ extension MachineModel {
     }
 
     /// What `wayLine` says to run there. It stands alone, or large letters would break it at a hyphen.
-    public var wayCommand: String? { reach == .online && info?.supportsWays == true && !way.hasHome ? "monad device expose --home" : nil }
+    public var wayCommand: String? { reach == .online && info?.supportsWays == true && !openWay.hasHome ? "monad device expose --home" : nil }
+
+    /// Whether `wayLine` is about what can be allowed in Settings of this phone.
+    public var canAllowWay: Bool { (reach == .online ? openWay : way).isRefused }
+
+    /// The same for VoiceOver. There is no line once the computer cannot be reached, and whoever heard of a way has to hear that. Nil while the phone still
+    /// connects: most breaks are over before anyone has to know.
+    public var wayWords: String? {
+        guard info?.supportsWays ?? way.hasHome else { return nil }
+        if let wayLine { return [wayLine, wayCommand].compactMap(\.self).joined(separator: " ") }
+        return reach.isHopeful ? nil : stateLine
+    }
+
+    /// The list of computers is on screen now. Whoever opens it reads what it says.
+    public func showWay() { saidOfWay = wayWords }
+
+    /// What it says since, once. The same words after a break are none, and neither are the first ones of a computer to which the phone still connected
+    /// when the list was opened.
+    public func takeWayNews() -> String? {
+        guard let wayWords, wayWords != saidOfWay else { return nil }
+        defer { saidOfWay = wayWords }
+        return saidOfWay == nil ? nil : "\(name): \(wayWords)"
+    }
 
     /// Why nothing can be started there now. Nil when it is there.
     public var absence: String? {
