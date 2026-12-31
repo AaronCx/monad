@@ -711,6 +711,16 @@ describe("LM Studio, which cuts a chat that is too long without a word", () => {
     expect([elided(messages) > 0, messages.at(-1)?.split('"image_url":').length, server.state.cut]).toEqual([true, 6, 0]);
   });
 
+  test("ten that came one after the other have room in a chat that is half full, also when one more comes", async () => {
+    const server = lmStudio(seeing(49_152));
+    const run = await on(LM, { "lm-studio": server.port }, { config: { models: { "lm-studio/qwen3-0.6b": { contextWindow: 49_152 } } } });
+    for (const mark of "abcdefghijk") {
+      await send(run, mark === "a" ? "word ".repeat(10_000) : "look", [mark]); // The answer has the words once more.
+    }
+    expect(server.chats().map(({ body }) => JSON.stringify(body.messages).split('"image_url":').length - 1)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10]);
+    expect([told(run), server.state.cut]).toEqual([[], 0]);
+  });
+
   test("a picture that it has counted takes the room that it said", async () => {
     const server = lmStudio(seeing(12_000));
     const run = await on(LM, { "lm-studio": server.port });

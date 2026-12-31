@@ -186,7 +186,11 @@ test("pictures take what LM Studio's count left for them, in any later request t
   const goesOn = [message("another", "a", "b"), message("two", "c")];
   expect(await taken(goesOn, 1500)).toBe(56);
   expect(await taken([...goesOn, message("three")])).toBe(13);
-  expect(await taken([message("changed", "a", "b", "c")])).toBe(16);
+  expect(await taken([message("changed", "a", "b", "c")])).toBe(15); // The whole request had no more.
+  // The texts of an earlier chat say nothing of the pictures in another one.
+  await taken([message("word ".repeat(9000))], 9100);
+  await taken([message("short", "d")], 1000);
+  expect(await taken([message("changed", "d")])).toBe(10);
 });
 
 describe("two chats that need two models", () => {
