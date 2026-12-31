@@ -120,6 +120,8 @@ private final class CountedKey: DeviceKey {
             ("GET /permissions", { _ = try await $0.questions() }),
             ("GET /sessions\(at)/options", { _ = try await $0.options(of: id) }),
             ("POST /search", { _ = try await $0.search("words that nobody else reads") }),
+            ("POST /attachments", { try await $0.upload(Photo(jpeg: Data("x".utf8))) }),
+            ("POST /attachments/read", { _ = try await $0.photo(id) }),
             ("GET /usage?from=2026-12-01&to=2026-12-02", { _ = try await $0.usage(from: "2026-12-01", to: "2026-12-02") }),
             ("GET /limits", { _ = try await $0.limits() }),
             ("GET /sessions\(at)/changes", { _ = try await $0.changes(of: id) }),
@@ -502,6 +504,28 @@ private final class CountedKey: DeviceKey {
                 }
             }
         }
+    }
+
+    // MARK: Photos
+
+    /// The hash is all that says which photo it is, so an answer with another one is of another photo. An upload that took too long is refused before
+    /// anybody could sign that.
+    @Test func aPhotoIsTheOneThatItsHashNames() async throws {
+        let phone = try await Phone(), (photo, other) = (Photo(jpeg: Data("one".utf8)), Photo(jpeg: Data("two".utf8)))
+        #expect(photo.sha256 == "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed")
+        let kept = Data(#"{"sha256":"\#(photo.sha256)","kind":"image/jpeg","size":3}"#.utf8)
+        phone.between.set { await $0.answer($1, 200, kept) }
+        try await phone.client.upload(photo)
+        #expect(phone.between.targets == ["POST /app/v1/attachments"] && phone.key.asked == 0)
+        #expect(await phone.machine.bodies.last?.body == photo.jpeg)
+        await #expect(throws: MachineFailure.unreadable("another photo's hash")) { try await phone.client.upload(other) }
+        phone.between.set { await $0.answer($1, 200, photo.jpeg) }
+        #expect(try await phone.client.photo(photo.sha256) == photo)
+        #expect(await phone.machine.bodies.last?.body == Data(#"{"sha256":"\#(photo.sha256)"}"#.utf8))
+        await #expect(throws: MachineFailure.unreadable("another photo")) { try await phone.client.photo(other.sha256) }
+        phone.between.set { Between.stranger($1, 408, Data(#"{"error":{"code":"timed_out","message":"Too slow."}}"#.utf8)) }
+        await #expect(throws: MachineFailure.notThrough) { try await phone.client.upload(photo) }
+        #expect(phone.between.targets.count == 1)
     }
 
     // MARK: Its door and its key
