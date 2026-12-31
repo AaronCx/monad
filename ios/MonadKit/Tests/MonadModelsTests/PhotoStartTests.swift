@@ -329,14 +329,17 @@ import Testing
         await stage.app.end()
     }
 
-    /// Once the photo is there, a phone that is locked says no more that nothing was sent.
-    @Test func lockedAfterThem() async throws {
+    /// Once the photo is there, a phone that is locked says no more that nothing was sent. With a page it is asked once more who gets the chat, and that
+    /// is where the lock shows then.
+    @Test(arguments: [false, true]) func lockedAfterThem(hasPage: Bool) async throws {
         let lock = PhoneLock()
-        let stage = try await StartStage(lock: lock)
+        let stage = try await StartStage(on: hasPage ? StartStage.llama : StartStage.claude, lock: lock), new = stage.new
         await stage.choose(Self.one)
+        if hasPage { try await stage.readPage() }
         await stage.line.after("POST attachments") { lock.set(.locked) }
-        #expect(await stage.new.start() == nil)
-        #expect(stage.new.problem == "Nothing was started, because this phone is locked. Unlock it and try again.")
+        #expect(await new.start() == nil)
+        #expect((hasPage ? new.page?.note : new.problem) == "Nothing was started, because this phone is locked. Unlock it and try again.")
+        #expect(await !stage.requests().contains("start"))
         await stage.app.end()
     }
 
