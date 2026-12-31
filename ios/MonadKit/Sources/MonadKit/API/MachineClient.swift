@@ -348,6 +348,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         // The hash is in the body, because a target is not sealed.
         let photo = Photo(jpeg: try await ask("POST", target(["attachments", "read"]), encode(["sha256": sha256]), ifItRan: .nothing))
         guard photo.sha256 == sha256 else { throw .unreadable("another photo") }
+        guard photo.jpeg.count <= Photo.most else { throw .unreadable("a photo that is too large") }
         return photo
     }
 

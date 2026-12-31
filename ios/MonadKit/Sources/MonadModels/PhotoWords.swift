@@ -11,6 +11,9 @@ public enum PhotoWords {
     /// The same in a conversation, as its words are called there.
     public static func yours(_ number: Int, of count: Int) -> String { "You: photo \(number) of \(count)" }
 
+    /// Below those of a message that can be seen, where it has more than any app of monad sends.
+    public static func notShown(_ count: Int) -> String { "\(count) more \(count == 1 ? "photo is" : "photos are") not shown here." }
+
     // MARK: Where one writes
 
     public static let loading = "Loading the photos. One that is only in iCloud can take a while."

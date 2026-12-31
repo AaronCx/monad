@@ -100,6 +100,16 @@ import Testing
         #expect(tray.notice == nil && tray.isEmpty)
     }
 
+    /// Whatever program wrote a message, it is in the field once it was taken back. A computer that takes more photos than this app is no reason to end.
+    @Test func moreThanThereIsRoomFor() async {
+        let tray = PhotoTray()
+        tray.show((1...6).map { Attachment(sha256: Photo.tiny($0).sha256, name: "One.jpg") })
+        #expect(tray.room == 0)
+        guard tray.room >= 0 else { return }
+        await tray.add([{ .tiny(7) }])
+        #expect(tray.items.count == 6)
+    }
+
     /// iOS need not hear that nobody waits for a photo any more, and one from iCloud can take minutes.
     @Test func oneThatIsTakenOutHoldsNoOther() async throws {
         let tray = PhotoTray(), loads = Loads(), gate = Gate()

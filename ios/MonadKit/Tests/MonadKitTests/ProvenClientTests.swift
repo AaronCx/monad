@@ -525,6 +525,16 @@ private final class CountedKey: DeviceKey {
         #expect(try await phone.client.photo(photo.sha256) == photo)
         #expect(await phone.machine.bodies.last?.body == Data(#"{"sha256":"\#(photo.sha256)"}"#.utf8))
         await #expect(throws: MachineFailure.unreadable("another photo")) { try await phone.client.photo(other.sha256) }
+        // monadd takes none that is larger, and nobody keeps it in memory here.
+        for size in [Photo.most, Photo.most + 1] {
+            let large = Photo(jpeg: Data(count: size))
+            phone.between.set { await $0.answer($1, 200, large.jpeg) }
+            if size == Photo.most {
+                #expect(try await phone.client.photo(large.sha256) == large)
+            } else {
+                await #expect(throws: MachineFailure.unreadable("a photo that is too large")) { try await phone.client.photo(large.sha256) }
+            }
+        }
         phone.between.set { Between.stranger($1, 408, Data(#"{"error":{"code":"timed_out","message":"Too slow."}}"#.utf8)) }
         await #expect(throws: MachineFailure.notThrough) { try await phone.client.upload(photo) }
         #expect(phone.between.targets.count == 1)

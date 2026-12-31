@@ -53,8 +53,11 @@ struct PhotoTile: View {
         var isGone, isAway, isUnder: Bool
     }
 
+    /// Sharp also where the shorter edge of a photo fills it. One that stands alone is twice as large as those beside others.
+    private var longest: Int { edge > 100 ? PhotoShelf.tile : PhotoShelf.smallTile }
+
     var body: some View {
-        let image = image ?? sha256.flatMap { photos.readyPhoto($0) }, miss = image != nil ? nil : isGone ? .gone : miss
+        let image = image ?? sha256.flatMap { photos.readyPhoto($0, longest: longest) }, miss = image != nil ? nil : isGone ? .gone : miss
         Button { large?.wrappedValue = shown } label: {
             Look.sunken
                 .overlay {
@@ -82,7 +85,7 @@ struct PhotoTile: View {
             guard let sha256, self.image == nil, !isUnder else { return }
             self.miss = nil
             do throws(PhotoMiss) {
-                self.image = try await photos.photo(sha256, longest: PhotoShelf.tile, isFirst: false)
+                self.image = try await photos.photo(sha256, longest: longest, isFirst: false)
             } catch { if !Task.isCancelled { self.miss = error } }
         }
     }
@@ -160,6 +163,8 @@ struct SaidWithPhotos: View {
     var highestWords: CGFloat?
     /// Whether the photos are on screen, each time that this changes.
     var sees: ((Bool) -> Void)?
+    /// All of a row are drawn at once, and the log of a computer can name any number.
+    private static let most = 20
 
     var body: some View {
         if hashes.isEmpty {
@@ -175,17 +180,18 @@ struct SaidWithPhotos: View {
     }
 
     private var tiles: some View {
-        let edge: CGFloat = hashes.count == 1 ? 180 : 96
+        let edge: CGFloat = hashes.count == 1 ? 180 : 96, shown = min(hashes.count, Self.most)
         return VStack(alignment: .trailing, spacing: Look.Gap.hair) {
-            ForEach(Array(stride(from: 0, to: hashes.count, by: 3)), id: \.self) { first in
+            ForEach(Array(stride(from: 0, to: shown, by: 3)), id: \.self) { first in
                 HStack(spacing: Look.Gap.hair) {
-                    ForEach(first..<min(first + 3, hashes.count), id: \.self) { index in
+                    ForEach(first..<min(first + 3, shown), id: \.self) { index in
                         PhotoTile(
                             photos: photos, shown: .sent(hashes[index], number: index + 1, count: hashes.count), sha256: hashes[index], edge: edge, isCut: isCut,
                             label: PhotoWords.yours(index + 1, of: hashes.count))
                     }
                 }
             }
+            if hashes.count > shown { Text(PhotoWords.notShown(hashes.count - shown)).font(.caption).foregroundStyle(Look.quiet) }
         }
         .opacity(isPale || lost != nil ? 0.6 : 1)
     }
