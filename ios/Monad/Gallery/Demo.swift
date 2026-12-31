@@ -312,6 +312,21 @@ final class Demo {
     }
 }
 
+struct TempProbe: View {
+    @State private var heights: [Int] = []
+    @State private var taps = 0
+    private let kind = UserDefaults.standard.string(forKey: "probe")
+    var body: some View {
+        if kind == "strip" {
+            Color.red.opacity(0.2).frame(width: 260, height: 80).contentShape(.rect).ignoresSafeArea()
+                .onTapGesture(coordinateSpace: .global) { heights.append(Int($0.y.rounded())) }
+                .accessibilityElement().accessibilityIdentifier("temp.strip").accessibilityLabel(heights.map(String.init).joined(separator: " ") + ".")
+        } else if kind == "old" {
+            ForTests(name: "Old \(taps)") { taps += 1 }
+        }
+    }
+}
+
 /// `-demo YES`: the app, to be used, without a computer.
 struct DemoScreen: View {
     @State private var demo: Demo
@@ -335,6 +350,7 @@ struct DemoScreen: View {
             .modifier(Locked(lock: demo.app.lock, phase: phase))
             .environment(\.demoTerminal, terminal)
             .overlay(alignment: .topLeading) { if UserDefaults.standard.bool(forKey: "counts") { DrawnCounts() } }
+            .overlay(alignment: .top) { TempProbe() }
             // Not at the upper edge: a tap there does not reach the app.
             .overlay(alignment: .bottomTrailing) {
                 if hasDoors {

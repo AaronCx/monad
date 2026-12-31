@@ -1338,6 +1338,36 @@ final class DemoTests: XCTestCase {
         XCTAssertFalse(sees("Not connected", timeout: 1))
     }
 
+    func testTempStrip() {
+        start(["-probe", "strip"])
+        let strip = element("temp.strip")
+        XCTAssert(strip.waitForExistence(timeout: 10))
+        var said: [String] = []
+        for x in [191.0, 300.0] {
+            for y in [2, 6, 10, 14, 18, 22, 26, 30, 36, 44, 60] as [Double] {
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap()
+                Thread.sleep(forTimeInterval: 0.4)
+            }
+            said.append("x \(Int(x)): \(strip.label)")
+        }
+        XCTFail("TEMP strip \(strip.frame) \(said)")
+    }
+
+    func testTempOld() {
+        start(["-probe", "old"])
+        var said: [String] = []
+        for n in 0..<4 {
+            let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Old '")).firstMatch
+            said.append("\(button.label) \(button.frame) hittable \(button.isHittable)")
+            if n < 3 { button.tap() }
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTFail("TEMP old \(said)")
+    }
+
+    func testTempLeft2() { testAMessageArrivesAfterThePhoneLeftHome() }
+    func testTempLeft3() { testAMessageArrivesAfterThePhoneLeftHome() }
+
     func testEverySheetClosesAgain() {
         start()
         for name in ["Usage", "Settings", "New session"] {
