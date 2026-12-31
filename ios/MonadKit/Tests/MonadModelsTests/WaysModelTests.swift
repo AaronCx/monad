@@ -449,7 +449,14 @@ import Testing
         try await eventually("it is given time") { !here.patience.isOver && here.machine.reach == .connecting }
         here.patience.end()
         try await page.has("Cannot be reached. This phone does not let monad use the local network.")
-        #expect(page.said == ["Studio: Cannot be reached. This phone does not let monad use the local network."], "\(page.said)")
+        // The next tries find it, and their answers are lost. The page shows that, and nobody has to hear it.
+        let shown = Shown { here.machine.stateLine }
+        for _ in 0..<3 { await here.studio.loseAnswer(to: "GET /stream") }
+        await here.studio.set(isReachable: true)
+        try await page.has(line)
+        #expect(shown.all.contains("Nothing comes from it"), "\(shown.all)")
+        let away = "Studio: Cannot be reached. This phone does not let monad use the local network."
+        #expect(page.said == [away, "Studio: \(line)"], "\(page.said)")
         await here.app.end()
     }
 

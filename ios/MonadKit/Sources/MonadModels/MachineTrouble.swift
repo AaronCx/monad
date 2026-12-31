@@ -133,7 +133,11 @@ extension MachineModel {
         switch reach {
         case .online: return [wayLine, wayCommand].compactMap(\.self).joined(separator: " ")
         case .connecting: return nil
-        case .off, .unpaired: return wayLine.map { "\(stateLine). \($0)" } ?? stateLine
+        case .off(_, let failure):
+            // Each try can fail in another way, and nobody has to hear that each time.
+            let line = failure.isOutOfReach || failure.isBrokenLine || failure == .busy ? "Cannot be reached" : stateLine
+            return wayLine.map { "\(line). \($0)" } ?? line
+        case .unpaired: return stateLine
         }
     }
 
