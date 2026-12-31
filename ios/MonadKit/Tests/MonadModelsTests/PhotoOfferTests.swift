@@ -70,6 +70,14 @@ import Testing
         try await app.add(host.device(named: "Duo", key: key), name: host.name, key: key)
         let talk = app.machines[0].conversation(session)
         #expect(talk.photoOffer == .off(.notSaid) && talk.whyNoMore == "Studio has not said yet whether it takes photos." && talk.photoNotice == nil)
+        // Another model would not help.
+        #expect(!talk.wantsAnotherModel)
+        // While it is still asked, nobody says that it is away.
+        #expect(!talk.isAway)
+        await host.set(isReachable: false)
+        await app.becomeActive()
+        try await eventually("it is away") { talk.isAway }
+        #expect(talk.words(for: .missed) == "Studio is away. The photo comes when it is back.")
         await app.end()
     }
 
@@ -79,6 +87,7 @@ import Testing
         #expect(talk.photoOffer == .none && talk.whyNoMore == nil && talk.whyNotThese == nil && talk.photoNotice == nil)
         await stage.choose(.tiny(1))
         #expect(talk.photoNotice == "monad on Studio is too old for photos. Update it, or take the photos out.")
+        #expect(talk.canChoose && !talk.wantsAnotherModel)
         await talk.send()
         #expect(talk.outbox.isEmpty && talk.tray.items.count == 1)
         await stage.end()
@@ -133,10 +142,11 @@ import Testing
         await stage.send("thanks")
         let (look, thanks) = (talk.outbox[0], talk.outbox[1])
         #expect(stage.states == [.queued, .queued] && talk.note(for: look) == nil && talk.whyNotAgain(look.prompt) == nil)
+        #expect(!talk.wantsAnotherModel && !talk.isAway && talk.words(for: .missed) == "This photo did not come through.")
         try await change(to: "sonnet", in: stage)
         #expect(talk.note(for: look) == "Sonnet 5.5 cannot see the photos of this message. Choose another model, or take it back.")
         #expect(talk.note(for: thanks) == nil)
-        #expect(talk.whyNotAgain(look.prompt) == "\(Self.blind) first." && talk.whyNotAgain(thanks.prompt) == nil)
+        #expect(talk.whyNotAgain(look.prompt) == "\(Self.blind) first." && talk.whyNotAgain(thanks.prompt) == nil && talk.wantsAnotherModel)
         await stage.end()
     }
 }
