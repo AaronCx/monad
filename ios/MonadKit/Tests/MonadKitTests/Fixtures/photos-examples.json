@@ -1,0 +1,360 @@
+{
+  "note": "Pictures in a message from a phone (photos-v1, decision record 0024), for the tests of both sides. The phone sends each picture alone, as the body of its request (`bytes`, in base64 here only): a whole JPEG of at most 1,500,000 bytes, without what the camera wrote about it. The answer names it by the SHA-256 of these bytes, and so does the message in `attachments`: one to five, none twice, each with a name for people. A message with a picture may have no words, and then its `text` is empty. monadd keeps pictures for a while and not for good: `attachment_missing` says that one of a message is gone, and nothing was made or sent then, so the phone says so, and sends pictures and message again once the person taps. `attachments/read` gives a picture back as it was sent (`answerBytes`, in base64 here only). `prompt` is the first message in the session's log: a `resource_link` for each picture, whose `uri` ends with the hash, and then the words; a message without words has no text block. Which of a computer's agents see pictures says `seesPictures`, of a backend, of a model (which counts first) and of a session's options: absent means that monad does not know it. monadd's test sends the requests in this order to a real monadd, and compares each answer.",
+  "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+  "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+  "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+  "number": "Zk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItcGhvdG9zLTE",
+  "text": "What is wrong on this page?",
+  "requests": [
+    {
+      "name": "a picture",
+      "method": "POST",
+      "target": "/app/v1/attachments",
+      "signed": false,
+      "bytes": "/9j//gAGwFpMBv/AAAsIABAAEAEBEQD/xAAfAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgv/xAC1EAACAQMDAgQDBQUEBAAAAX0BAgMABBEFEiExQQYTUWEHInEUMoGRoQgjQrHBFVLR8CQzYnKCCQoWFxgZGiUmJygpKjQ1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4eLj5OXm5+jp6vHy8/T19vf4+fr/2wBDAAICAgICAgMCAgMFAwMDBQYFBQUFBggGBgYGBggKCAgICAgICgoKCgoKCgoMDAwMDAwODg4ODg8PDw8PDw8PDw//3QAEAAL/2gAIAQEAAD8A/Hev6qK//9D9IK/lXr//2Q==",
+      "status": 200,
+      "answer": {
+        "sha256": "5b1d63af6703ccf374cc69dc6098e92097df227abb715bc2acc71ef588915393",
+        "kind": "image/jpeg",
+        "size": 340
+      }
+    },
+    {
+      "name": "the same picture once more",
+      "method": "POST",
+      "target": "/app/v1/attachments",
+      "signed": false,
+      "bytes": "/9j//gAGwFpMBv/AAAsIABAAEAEBEQD/xAAfAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgv/xAC1EAACAQMDAgQDBQUEBAAAAX0BAgMABBEFEiExQQYTUWEHInEUMoGRoQgjQrHBFVLR8CQzYnKCCQoWFxgZGiUmJygpKjQ1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4eLj5OXm5+jp6vHy8/T19vf4+fr/2wBDAAICAgICAgMCAgMFAwMDBQYFBQUFBggGBgYGBggKCAgICAgICgoKCgoKCgoMDAwMDAwODg4ODg8PDw8PDw8PDw//3QAEAAL/2gAIAQEAAD8A/Hev6qK//9D9IK/lXr//2Q==",
+      "status": 200,
+      "answer": {
+        "sha256": "5b1d63af6703ccf374cc69dc6098e92097df227abb715bc2acc71ef588915393",
+        "kind": "image/jpeg",
+        "size": 340
+      }
+    },
+    {
+      "name": "one that did not come whole",
+      "method": "POST",
+      "target": "/app/v1/attachments",
+      "signed": false,
+      "bytes": "/9j//gAGwFpMBv/AAAsIABAAEAEBEQD/xAAfAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgv/xAC1EAACAQMDAgQDBQUEBAAAAX0BAgMABBEFEiExQQYTUWEHInEUMoGRoQgjQrHBFVLR8CQzYnKCCQoWFxgZGiUmJygpKjQ1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4eLj5OXm5+jp6vHy8/T19vf4+fr/2wBDAAICAgICAgMCAgMFAwMDBQYFBQUFBggGBgYGBggKCAgICAgICgoKCgoKCgoMDAwMDAwODg4ODg8P",
+      "status": 415,
+      "answer": {
+        "error": {
+          "code": "attachment_refused",
+          "message": "monad takes only whole JPEG pictures."
+        }
+      }
+    },
+    {
+      "name": "a picture again, for the chat",
+      "method": "POST",
+      "target": "/app/v1/attachments/read",
+      "signed": false,
+      "body": {
+        "sha256": "5b1d63af6703ccf374cc69dc6098e92097df227abb715bc2acc71ef588915393"
+      },
+      "status": 200,
+      "answerBytes": "/9j//gAGwFpMBv/AAAsIABAAEAEBEQD/xAAfAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgv/xAC1EAACAQMDAgQDBQUEBAAAAX0BAgMABBEFEiExQQYTUWEHInEUMoGRoQgjQrHBFVLR8CQzYnKCCQoWFxgZGiUmJygpKjQ1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4eLj5OXm5+jp6vHy8/T19vf4+fr/2wBDAAICAgICAgMCAgMFAwMDBQYFBQUFBggGBgYGBggKCAgICAgICgoKCgoKCgoMDAwMDAwODg4ODg8PDw8PDw8PDw//3QAEAAL/2gAIAQEAAD8A/Hev6qK//9D9IK/lXr//2Q=="
+    },
+    {
+      "name": "one that is not there any more",
+      "method": "POST",
+      "target": "/app/v1/attachments/read",
+      "signed": false,
+      "body": {
+        "sha256": "283bb9deef02e6843abfb538efa1eca70801bd8a701c3f98191e123496339247"
+      },
+      "status": 404,
+      "answer": {
+        "error": {
+          "code": "not_found",
+          "message": "There is nothing here."
+        }
+      }
+    },
+    {
+      "name": "a start with two pictures, one of which is not there",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "claude-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000001",
+          "text": "What is wrong on this page?",
+          "attachments": [
+            {
+              "sha256": "5b1d63af6703ccf374cc69dc6098e92097df227abb715bc2acc71ef588915393",
+              "name": "Photo 1.jpg"
+            },
+            {
+              "sha256": "0a1df9ca7e372e9ac8ad196771fe522278d32326aaf72d3e2f9c370d256a2893",
+              "name": "Photo 2.jpg"
+            }
+          ]
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItcGhvdG9zLTE\nf2e86191d334148458c4cc7c558ea28832125f7ea7b1de45f82f7d2bd55e49d8",
+      "status": 409,
+      "answer": {
+        "error": {
+          "code": "attachment_missing",
+          "message": "A picture of this message is not on the computer any more. Send it again."
+        }
+      }
+    },
+    {
+      "name": "the one that was missing",
+      "method": "POST",
+      "target": "/app/v1/attachments",
+      "signed": false,
+      "bytes": "/9j//gAaOteMke7mq3qWYqUNN3FHVFyJzCFjRcOg/8AACwgAEAAQAQERAP/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMFBgUFBQUGCAYGBgYGCAoICAgICAgKCgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8PD//dAAQAAv/aAAgBAQAAPwD8d6/qor//0P0gr+Vev//Z",
+      "status": 200,
+      "answer": {
+        "sha256": "0a1df9ca7e372e9ac8ad196771fe522278d32326aaf72d3e2f9c370d256a2893",
+        "kind": "image/jpeg",
+        "size": 360
+      }
+    },
+    {
+      "name": "the same start once more",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "claude-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000001",
+          "text": "What is wrong on this page?",
+          "attachments": [
+            {
+              "sha256": "5b1d63af6703ccf374cc69dc6098e92097df227abb715bc2acc71ef588915393",
+              "name": "Photo 1.jpg"
+            },
+            {
+              "sha256": "0a1df9ca7e372e9ac8ad196771fe522278d32326aaf72d3e2f9c370d256a2893",
+              "name": "Photo 2.jpg"
+            }
+          ]
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItcGhvdG9zLTE\nf2e86191d334148458c4cc7c558ea28832125f7ea7b1de45f82f7d2bd55e49d8",
+      "status": 200,
+      "answer": {
+        "id": "01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e",
+        "title": "What is wrong on this page?",
+        "project": {
+          "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+          "name": "App"
+        },
+        "backend": "claude-acp",
+        "model": null,
+        "effort": null,
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "What is wrong on this page?",
+        "context": null,
+        "createdAt": "2026-12-30T19:42:38.276Z",
+        "lastActiveAt": "2026-12-30T19:42:38.390Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 3
+      }
+    },
+    {
+      "name": "a message of a picture alone, during the answer",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e/prompt",
+      "signed": false,
+      "body": {
+        "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000002",
+        "text": "",
+        "attachments": [
+          {
+            "sha256": "0a1df9ca7e372e9ac8ad196771fe522278d32326aaf72d3e2f9c370d256a2893",
+            "name": "Photo 1.jpg"
+          }
+        ]
+      },
+      "status": 200,
+      "answer": {
+        "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000002",
+        "state": "queued"
+      }
+    },
+    {
+      "name": "its id with another picture",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e/prompt",
+      "signed": false,
+      "body": {
+        "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000002",
+        "text": "",
+        "attachments": [
+          {
+            "sha256": "5b1d63af6703ccf374cc69dc6098e92097df227abb715bc2acc71ef588915393",
+            "name": "Photo 1.jpg"
+          }
+        ]
+      },
+      "status": 409,
+      "answer": {
+        "error": {
+          "code": "prompt_id_reused",
+          "message": "This message id was already used for something else."
+        }
+      }
+    },
+    {
+      "name": "a message with a picture that is not there any more",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e/prompt",
+      "signed": false,
+      "body": {
+        "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000003",
+        "text": "And this?",
+        "attachments": [
+          {
+            "sha256": "283bb9deef02e6843abfb538efa1eca70801bd8a701c3f98191e123496339247",
+            "name": "Photo 1.jpg"
+          }
+        ]
+      },
+      "status": 409,
+      "answer": {
+        "error": {
+          "code": "attachment_missing",
+          "message": "A picture of this message is not on the computer any more. Send it again."
+        }
+      }
+    },
+    {
+      "name": "a message of nothing",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e/prompt",
+      "signed": false,
+      "body": {
+        "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000003",
+        "text": ""
+      },
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "invalid_request",
+          "message": "The request is not valid."
+        }
+      }
+    },
+    {
+      "name": "what waits",
+      "method": "GET",
+      "target": "/app/v1/sessions/01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e/queue",
+      "signed": false,
+      "status": 200,
+      "answer": {
+        "sessionId": "01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e",
+        "held": false,
+        "prompts": [
+          {
+            "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000002",
+            "text": "",
+            "attachments": [
+              {
+                "sha256": "0a1df9ca7e372e9ac8ad196771fe522278d32326aaf72d3e2f9c370d256a2893",
+                "name": "Photo 1.jpg",
+                "kind": "image/jpeg",
+                "size": 360
+              }
+            ],
+            "queuedAt": "2026-12-30T19:42:38.396Z",
+            "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+          }
+        ]
+      }
+    },
+    {
+      "name": "whether the session's model sees pictures",
+      "method": "GET",
+      "target": "/app/v1/sessions/01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e/options",
+      "signed": false,
+      "status": 200,
+      "answer": {
+        "backend": "claude-acp",
+        "models": [
+          {
+            "id": "default",
+            "name": "Default",
+            "efforts": [
+              "default",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          {
+            "id": "opus",
+            "name": "Opus"
+          },
+          {
+            "id": "sonnet",
+            "name": "Sonnet"
+          },
+          {
+            "id": "haiku",
+            "name": "Haiku"
+          }
+        ],
+        "seesPictures": true,
+        "permissions": [
+          {
+            "id": "ask",
+            "offered": true
+          },
+          {
+            "id": "auto",
+            "offered": false,
+            "reason": "version_too_old",
+            "message": "The Claude Code that runs here is no version of which monad knows that it can decide by itself."
+          },
+          {
+            "id": "skip",
+            "offered": false,
+            "reason": "allow_on_computer",
+            "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip"
+          }
+        ]
+      }
+    }
+  ],
+  "prompt": [
+    {
+      "type": "resource_link",
+      "uri": "monad-attachment:5b1d63af6703ccf374cc69dc6098e92097df227abb715bc2acc71ef588915393",
+      "name": "Photo 1.jpg",
+      "mimeType": "image/jpeg",
+      "size": 340
+    },
+    {
+      "type": "resource_link",
+      "uri": "monad-attachment:0a1df9ca7e372e9ac8ad196771fe522278d32326aaf72d3e2f9c370d256a2893",
+      "name": "Photo 2.jpg",
+      "mimeType": "image/jpeg",
+      "size": 360
+    },
+    {
+      "type": "text",
+      "text": "What is wrong on this page?"
+    }
+  ]
+}

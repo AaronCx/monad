@@ -5,6 +5,9 @@ import Testing
 
 @testable import MonadKit
 
+/// A photo of a message, and not what Swift Testing calls so.
+typealias Attachment = MonadKit.Attachment
+
 func fixture(_ name: String) throws -> Data {
     let url = try #require(Bundle.module.url(forResource: "Fixtures/\(name)", withExtension: "json"))
     return try Data(contentsOf: url)
