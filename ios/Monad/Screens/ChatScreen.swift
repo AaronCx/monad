@@ -262,6 +262,9 @@ struct ChatScreen: View {
     /// Whoever writes at the end wants to see their message and the answer.
     private func followAgain() { if isNearEnd { boxBeingRead = nil } }
 
+    /// Nobody signs photos that were not to be seen. On a folded phone the keyboard leaves room for some of five.
+    private func makeRoom(for photos: Int) { if photos > 0, talk.isSigned { isWriting = false } }
+
     /// A new scroll view opens at the end. Scrolling the old one there counts the room that is taken below twice, and letting go of
     /// that place did not always put it right again.
     private func beginAtTheEnd() {
@@ -507,6 +510,7 @@ struct ChatScreen: View {
                             try? await Task.sleep(for: .seconds(1))
                             isJustSent = false
                         }
+                        makeRoom(for: talk.tray.items.count)
                         await talk.send()
                     }
                     .disabled(!talk.canSendThis).opacity(talk.canSendThis ? 1 : 0.4)
@@ -563,8 +567,10 @@ struct ChatScreen: View {
             // Nobody signs photos that are not to be seen, so where a finger is asked for there has to be room for them above "Again".
             SaidWithPhotos(
                 text: one.prompt.text, hashes: one.prompt.photos.map(\.sha256), photos: talk, isCut: false, isPale: true,
-                highestWords: talk.isSigned ? max(60, min(120, room / 4)) : nil
-            ) { talk.sees(one.id, $0, on: screen, by: $1) }
+                highestWords: talk.isSigned ? max(60, min(120, room / 4)) : nil, sees: { talk.sees(one.id, $0, on: screen, by: $1) },
+                shows: { talk.shows($1, for: $0, of: one.id, on: screen) }
+            )
+            .environment(\.isUnderSomething, isCovered)
             under {
                 switch one.state {
                 case .waiting(let isUnsure):
@@ -587,7 +593,11 @@ struct ChatScreen: View {
                     let whyNot = talk.whyNotAgain(one.prompt)
                     withWhyNot(whyNot) { Text(why).foregroundStyle(Look.failed) }
                     if whyNot != nil { choosesForPhotos }
-                    small("Again") { await talk.sendAgain(one.id) }.disabled(!talk.canSend || isAsked || whyNot != nil)
+                    small("Again") {
+                        makeRoom(for: one.prompt.photos.count)
+                        await talk.sendAgain(one.id)
+                    }
+                    .disabled(!talk.canSend || isAsked || whyNot != nil)
                     small("Take back") { await talk.takeBack(one.id) }.disabled(!talk.isFieldEmpty || isAsked)
                 }
             }
@@ -603,8 +613,12 @@ struct ChatScreen: View {
             switch lost {
             case .again:
                 if whyNot != nil { choosesForPhotos }
-                small("Send again") { await talk.sendAnew(row.id) }.opacity(talk.isSendingAnew ? 0 : 1).overlay { if talk.isSendingAnew { ProgressView().controlSize(.small) } }
-                    .disabled(talk.isSendingAnew || whyNot != nil)
+                small("Send again") {
+                    makeRoom(for: prompt?.photos.count ?? 0)
+                    await talk.sendAnew(row.id)
+                }
+                .opacity(talk.isSendingAnew ? 0 : 1).overlay { if talk.isSendingAnew { ProgressView().controlSize(.small) } }
+                .disabled(talk.isSendingAnew || whyNot != nil)
             case .chooseFirst where talk.canChoose: small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts")
             case .chooseFirst, .hasOtherFile, .none: EmptyView()
             }
