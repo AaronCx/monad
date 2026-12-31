@@ -129,7 +129,7 @@ Built 2026-12-31 on `feat/phone-photos`. A person chooses up to five photos, in 
 
 | Command | Result |
 |---|---|
-| `make test` | 2,326 pass, 0 fail: 898 of the engine (`MonadKit`), 1,428 of what the screens know and do (`MonadModels`) |
+| `make test` | 2,331 pass, 0 fail: 898 of the engine (`MonadKit`), 1,433 of what the screens know and do (`MonadModels`) |
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the drawn photos is in the release |
 | the UI tests, the pictures of the gallery, `make realtest` | not run when this was written: they need a simulator with iOS 27, and the last one a `monadd` with `photos-v1` |
 | an iPhone | not tried |
