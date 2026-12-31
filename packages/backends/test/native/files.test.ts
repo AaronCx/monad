@@ -147,10 +147,26 @@ describe("a file that is too long for a model costs no chat", () => {
     const run = await on(SMALL, { ollama: server.port });
     await send(run, "one", SPEC);
     expect(await send(run, "What failed?", ["l".repeat(110_000), "build.log"])).toMatchObject({ stopReason: "max_tokens" });
-    expect([server.chats().length, errorsOf(run)]).toEqual([1, [`${NO_ROOM}This message was not sent. Send it again with a part of its files, or choose a model with more room`]]);
+    expect([server.chats().length, errors(run.log())]).toEqual([1, [expect.stringMatching(/^This message was not sent\. With it the chat needs about 2\d,\d{3} tokens, and there is room for 21,299 beside an answer\. Send it again with a part of its files, or choose a model with more room$/)]]);
     expect(run.log().at(-1)).toMatchObject({ kind: "turn_ended", payload: { becomes: "dropped" } });
     await run.prompt("go on");
     expect(heard(server)).toEqual([`${read(SPEC)}\none`, "go on"]);
+  });
+
+  test("where the model could hold it if monad asked for more, the way there is said and no other model", async () => {
+    const [server, larger] = [ollama(), { models: { "ollama/qwen3:32b": { contextWindow: 131_072 } } }];
+    const file: Named = ["l".repeat(200_000), "build.log"];
+    const run = await on(LARGE, { ollama: server.port });
+    await send(run, "What failed?", file);
+    expect([server.chats().length, errors(run.log())]).toEqual([0, [expect.stringMatching(/Send it again with a part of its files, or give this model more room with its contextWindow in providers\.json on the computer: it can hold 131,072$/)]]);
+    // Done as it says, the same message goes through.
+    const roomy = await on(LARGE, { ollama: server.port }, { config: larger });
+    expect(await send(roomy, "What failed?", file)).toMatchObject({ stopReason: "end_turn" });
+    expect(server.chats().at(-1)?.body.options.num_ctx).toBe(131_072);
+    // This one holds more than monad asks for as well, and not enough.
+    const small = await on(SMALL, { ollama: server.port });
+    await send(small, "What failed?", file);
+    expect(errors(small.log())).toEqual([expect.stringMatching(/or choose a model with more room$/)]);
   });
 
   test("where there is no room any more in the middle of the answer, the next message goes without the file, and that is said", async () => {

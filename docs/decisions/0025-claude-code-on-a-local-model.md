@@ -98,6 +98,8 @@ of Claude's. The name says nothing of Claude because Anthropic does not want its
 Tokens are counted under the id of the backend and the model's name, without a price.
 
 What an answer that failed says is monad's sentence for that server, or one of its own for what only Claude Code does: a chat that it cannot shorten, or an answer that came to no end.
+Where the message that failed so has files, it names them and not the chat: "This message is too long for the model with its files. Send it again with a part of them, or start a new chat with another model." MEASURED with 65,536 tokens: a first message with a file of 120 KB is answered, and one of
+160 KB goes to no server. The next message of the chat goes without it.
 
 ## Consequences
 

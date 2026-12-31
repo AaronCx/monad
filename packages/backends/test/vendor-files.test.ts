@@ -5,6 +5,8 @@ import { Attachments, attachmentLink } from "@aaroncx/engine";
 import { sha256Hex, ULTRACODE } from "@aaroncx/protocol";
 import { jpeg } from "../../engine/test/fixtures/jpeg.ts";
 import { chat } from "./fixtures/chat.ts";
+import { startLocalClaude } from "./fixtures/claude-local.ts";
+import { forgetServers } from "./fixtures/forget-servers.ts";
 import { VENDOR } from "./fixtures/real-vendor.ts";
 import { makePlace, type Place, vendorTurn } from "./fixtures/vendor-turn.ts";
 
@@ -65,4 +67,23 @@ vendorTest("a command behind one is the person's", async () => {
   const file = attachmentLink({ ...store.keep(Buffer.from("/clear")), name: "a.txt" });
   const { requests } = await vendorTurn(place, { mode: "interactive", trust: "trusted", fromPhone: true }, { prompts: ["hello", store.forAgent([file, words("/compact")])], env: keepsHere() });
   expect(requests.some((request) => request.includes("create a detailed summary"))).toBe(true);
+});
+
+vendorTest("where one is too long for a local model the sentence names it, and the next message goes without it", async () => {
+  const long = "one line of a long log\n".repeat(9_000);
+  const store = new Attachments(join(place.root, "attachments"));
+  const file = attachmentLink({ ...store.keep(Buffer.from(long)), name: "build.log" });
+  const WITH_FILES = "This message is too long for the model with its files. Send it again with a part of them, or start a new chat with another model.";
+  const OF_WORDS = "This chat is too long for the model, and Claude Code could not shorten it. Start a new chat, or ask for a smaller step.";
+  for (const [message, said] of [[store.forAgent([file, words("What failed?")]), WITH_FILES], [[words(long)], OF_WORDS]] as const) {
+    const claude = await startLocalClaude(place);
+    const failed = (...prompt: ContentBlock[]) => claude.backend.prompt({ sessionId: "s", prompt }, () => {}).then(() => undefined, (error: Error) => error.message);
+    try {
+      expect(await failed(...message)).toBe(said);
+      expect(await failed(words("And now?"))).toBeUndefined();
+    } finally {
+      await claude.close();
+      forgetServers();
+    }
+  }
 });

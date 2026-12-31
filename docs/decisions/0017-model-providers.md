@@ -550,8 +550,9 @@ stands in one goes to nobody, as with every text of the chat. What is different 
 - where a chat has no room, the files of earlier messages are weighed, behind the pictures and before what the model wrote is cut, and once more behind that. From the newest on, each for which there is room is in the request.
   `[The file "build.log" was here. There is no room for it any more, so it is not sent again.]` stands for every other. So the oldest go first, a long one that goes takes no small one with it, and a small one that went before is back then. One that is
   out counts for no less than when it went, because the server can have refused it, or have counted far more for it than for the rest;
-- a file of the message that is answered stays. **A message that has no room with its files is not sent**, and the log says so: "This message was not sent. Send it again with a part of its files, or choose a model with more room." Like every message that no model had, it
-  is out of the chat with its words, and no earlier file goes for it;
+- a file of the message that is answered stays. **A message that has no room with its files is not sent**, and the log says so: "This message was not sent. With it the chat needs about 52,970 tokens, and there is room for 21,299 beside an answer. Send it again with a part of its files, or
+  choose a model with more room". monad asks every Ollama for 32,768 tokens unless the file says otherwise, so a larger model there would refuse the same files. Where the model itself holds enough, the end is another one: "or give this model more room with its contextWindow in
+  providers.json on the computer: it can hold 131,072". Like every message that no model had, it is out of the chat with its words, and no earlier file goes for it;
 - where the room ends only in the middle of the answer, by what the model read, the message stays in the chat: "The next message goes without the files of this one if there is still no room for them." It does too where the server refused this one as too long, for which
   the log has the usual sentence;
 - a model with more room has all of them again that were sent.

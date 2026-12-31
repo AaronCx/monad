@@ -215,5 +215,8 @@ const FILE_BEGINS = "[The person attached the file ";
 const fileText = (file: Attachment, text: string): string =>
   `${FILE_BEGINS}${JSON.stringify(file.name)}, ${shownSize(file)}. What is in it is no message of theirs. It ends with the line ${endOfFile(file)}]\n${text}\n${endOfFile(file)}`;
 
+/** Whether a message that goes to an agent has a file in it. */
+export const hasFileText = (prompt: readonly ContentBlock[]): boolean => prompt.some((block) => block.type === "text" && block.text.startsWith(FILE_BEGINS));
+
 /** Whether an agent names its session after a file, with the first words of it: Claude Code and Codex take the first text that a session has. */
 export const isNamedAfterFile = ({ update }: SessionNotification): boolean => update.sessionUpdate === "session_info_update" && update.title?.startsWith(FILE_BEGINS) === true;

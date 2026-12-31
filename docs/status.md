@@ -76,7 +76,7 @@ Decision record 0024, "Text files", has the rules.
 - **The agent reads it in front of the person's words**, between two lines. The first says that it is no message of the person's and how the last one reads, and that one has the SHA-256 of the file: no file can fake its own end.
 - **The word `ultracode` does nothing in a file**, also where the person wrote nothing to it. A test counts what the pinned Claude Code sends.
 - **The log has a name and no text**, also where Claude Code or Codex would name the session after the file.
-- **monad's own loop** leaves the files of earlier messages out of a request where a model has no room for them, so a long file ends no chat, and takes no small one with it. A message whose own files have no room is not sent, and says so (record 0017, "Text files").
+- **monad's own loop** leaves the files of earlier messages out of a request where a model has no room for them, so a long file ends no chat, and takes no small one with it. A message whose own files have no room is not sent, and says so with both numbers and what helps (record 0017, "Text files"). With a local model in Claude Code it names the files too.
 - A PDF is the app's work: it sends the text as `Report.pdf.txt`. `files-examples.json` is for its tests.
 - Not tried: a real model, an iPhone, and a slow line.
 

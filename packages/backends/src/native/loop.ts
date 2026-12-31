@@ -132,6 +132,8 @@ type TextResult = ToolResultPart & { output: { type: "text" | "error-text"; valu
 /** Without the pictures, which are no text: each has a size of its own (Turn.sizeOfPictures). */
 const charsOf = (messages: ModelMessage[]) =>
   JSON.stringify(messages.map(({ content }) => (typeof content === "string" ? content : (content as { type: string }[]).filter(({ type }) => type !== "file")))).length;
+/** The most tokens of a request, beside the longest answer. */
+const roomIn = ({ contextWindow, maxOutputTokens }: Pick<NativeModel["settings"], "contextWindow" | "maxOutputTokens">) => contextWindow - maxOutputTokens;
 const toolMessages = (messages: ModelMessage[]) =>
   messages.filter((message): message is ToolModelMessage => message.role === "tool");
 const resultsIn = (messages: ToolModelMessage[]) => messages.flatMap(({ content }) => content as TextResult[]);
@@ -285,8 +287,7 @@ export class Turn {
 
   /** The most tokens of a request. */
   private get budget(): number {
-    const { contextWindow, maxOutputTokens } = this.agent.settings;
-    return contextWindow - maxOutputTokens;
+    return roomIn(this.agent.settings);
   }
 
   /** The pictures of the next request, by their places in the chat. */
@@ -319,17 +320,30 @@ export class Turn {
     const { oldFiles } = this.agent;
     const tokens = this.stopped ? 0 : this.shrink(this.budget);
     if (tokens > this.budget) {
-      let then = "The next message goes without the files of this one if there is still no room for them";
+      let message = `the conversation no longer fits in the model's context window (${tokens} tokens)`;
       if (!this.hasAsked) {
-        then = "This message was not sent. Send it again with a part of its files, or choose a model with more room";
         this.agent.oldFiles = oldFiles; // The chat goes on without it, so no file went for it.
       }
-      this.abort("context", `the conversation no longer fits in the model's context window (${tokens} tokens)${this.newFiles > 0 ? `. ${then}` : ""}`);
+      if (this.newFiles > 0) {
+        message = this.hasAsked ? `${message}. The next message goes without the files of this one if there is still no room for them` : this.withoutRoom(tokens);
+      }
+      this.abort("context", message);
     }
     if (this.stopped?.message !== undefined) {
       onError({ message: this.stopped.message });
     }
     return this.stopped?.ending;
+  }
+
+  /** Why a message that brings files is not sent. No other model is named where this one could have the room: monad would ask for no more of that one either. */
+  private withoutRoom(tokens: number): string {
+    const { whole } = this.agent.settings;
+    const shown = (count: number) => count.toLocaleString("en-US");
+    const more =
+      whole && tokens <= roomIn(whole)
+        ? `give this model more room with its contextWindow in providers.json on the computer: it can hold ${shown(whole.size)}`
+        : "choose a model with more room";
+    return `This message was not sent. With it the chat needs about ${shown(tokens)} tokens, and there is room for ${shown(this.budget)} beside an answer. Send it again with a part of its files, or ${more}`;
   }
 
   /**

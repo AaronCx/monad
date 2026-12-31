@@ -131,7 +131,10 @@ ending. A PDF without text, a scan for one, is pictures: the phone offers its pa
 - **A long file costs with every message.** The agents send the whole chat again each time, so 256 KiB of text are 65,000 tokens and more in every request until the agent shortens the chat. That was so for a long text that somebody pasted.
 - **Two words of the agents still do something in a file.** Codex adds the text of a skill where a message names one that the person has (`$name`, record 0019), also inside a file (seen with the pinned version). It is the person's own text, and nothing runs for it.
   Claude Code can take `ultrathink` for a wish to think longer. Both cost little, and only a change of the file's text would stop them.
-- **A file can still ask for something.** The lines around it say that it is no message of the person's. They are words to a model, and no lock. What the model does then asks as ever.
+- **256 KiB are more than many a local model holds.** Such a message is not sent, and what is said names its files as the reason and what helps: in monad's own loop (record 0017, "Text files"), and with a local model in Claude Code, where a new chat with the same files would end in
+  the same way (record 0025).
+- **A file can still ask for something.** The lines around it say that it is no message of the person's. They are words to a model, and no lock. What the model does then asks as ever, except where nothing asks: there it is done at once.
+  Where Claude decides by itself, its judge is what stands before it (record 0018).
 - **A monadd with pictures and without text files on the same database** takes a text file for a picture: a message that waited goes out with a picture that no model can read.
 - opencode looks at each picture before it takes a message. One that it cannot read goes to no model, and the chat goes on: "opencode could not read a picture of this message. Send it without that one."
   Codex hands on one that is cut off or damaged in the middle, and puts words in the place of one of which it can read nothing.
