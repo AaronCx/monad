@@ -48,7 +48,7 @@ import { AppQuestions } from "./questions.ts";
 import { openRelayLine, type RelayLine } from "./relay-line.ts";
 import type { Reply } from "./reply.ts";
 import { APP_ROUTES, type AppRoute, type AppServices, STREAM_CAPS, type StreamKind } from "./routes.ts";
-import { type AppServer, createAppServer } from "./server.ts";
+import { type AppServer, type AppServerOptions, createAppServer } from "./server.ts";
 import { AppSessions } from "./sessions.ts";
 import { type EventStreamDeps, KEEPALIVE_MS, openMachineStream } from "./stream.ts";
 import { AppWriting } from "./writing.ts";
@@ -659,7 +659,7 @@ export class AppDoor {
   private async openHome(opening: Opening): Promise<void> {
     const { homeHost, homePort = HOME_DOOR_PORT } = this.options;
     try {
-      const { port, close } = await this.openDirect(opening, homePort, homeHost ?? "0.0.0.0", (id) => this.devices.byRequestId(id) !== undefined || this.pairings.knows(id));
+      const { port, close } = await this.openDirect(opening, homePort, homeHost ?? "0.0.0.0", true);
       // Asked for once: on a Mac another program says it.
       const name = homeHost === undefined ? localName() : undefined;
       this.home = { port, hosts: () => (homeHost === undefined ? homeHosts(name) : [homeHost]), close };
@@ -676,9 +676,10 @@ export class AppDoor {
     }
   }
 
-  /** A listener with TLS and an app server of its own behind it (direct.ts). */
-  private async openDirect(opening: Opening, port: number, host: string, knows: (id: string) => boolean): Promise<{ port: number; close(): Promise<void> }> {
-    const server = this.appServer(opening, true);
+  /** A listener with TLS and an app server of its own behind it (direct.ts). `pairs` says whether a phone may pair there. */
+  private async openDirect(opening: Opening, port: number, host: string, pairs: boolean): Promise<{ port: number; close(): Promise<void> }> {
+    const server = this.appServer(opening, { direct: true, pairsNobody: !pairs });
+    const knows = (id: string) => this.devices.byRequestId(id) !== undefined || (pairs && this.pairings.knows(id));
     try {
       const direct = createDirectDoor({ signPrivateKey: opening.keys.signPrivateKey, appPort: await server.listen(0), knows });
       return {
@@ -713,7 +714,7 @@ export class AppDoor {
     const [place, name] = [relayPlace(address) as RelayPlace, relayName(signKey)];
     let door: Awaited<ReturnType<typeof this.openDirect>>;
     try {
-      door = await this.openDirect(opening, 0, "127.0.0.1", (id) => this.devices.byRequestId(id) !== undefined);
+      door = await this.openDirect(opening, 0, "127.0.0.1", false);
     } catch (error) {
       this.relayError = `its door on this computer cannot open (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`;
       this.tryAgainLater();
@@ -785,14 +786,14 @@ export class AppDoor {
     }
   }
 
-  private appServer({ keys, book }: Opening, direct: boolean): AppServer {
+  private appServer({ keys, book }: Opening, way: Pick<AppServerOptions, "direct" | "pairsNobody"> = {}): AppServer {
     return createAppServer({
       routes: this.options.routes ?? [...APP_ROUTES, ...(this.options.mixed?.routes ?? [])],
       services: this.services(),
       config: () => this.config(),
       keys,
       door: book,
-      direct,
+      ...way,
       testMode: this.options.testMode,
       limiter: this.limiter,
       connections: this.connections,
@@ -805,7 +806,7 @@ export class AppDoor {
 
   private async listenNow(keys: AppKeys): Promise<void> {
     const opening = { keys, book: new OpenDoor() };
-    const server = this.appServer(opening, false);
+    const server = this.appServer(opening);
     try {
       const port = await server.listen(this.options.port);
       this.server = server;

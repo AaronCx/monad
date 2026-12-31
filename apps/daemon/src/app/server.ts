@@ -42,6 +42,11 @@ export interface AppServerOptions {
    * again on another.
    */
   direct?: boolean;
+  /**
+   * Behind the door that a relay leads to: nobody pairs there. That door knows no pairing's id, but it reads only the first
+   * request of a connection, and somebody who saw the code can know the id of a phone too, one that was removed for instance.
+   */
+  pairsNobody?: boolean;
   testMode: boolean;
   limiter: FailureLimiter;
   /** Each device's requests in flight, so a revocation can refuse them, and the connections that it used last. */
@@ -120,7 +125,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
         refusal: () => (services.devices.stillActive(device) ? undefined : "device_revoked"),
       };
     }
-    const phone = services.pairings.phoneOf(id);
+    const phone = options.pairsNobody ? undefined : services.pairings.phoneOf(id);
     // Another request can make the device while the body of this one still comes. The id then stands for that, also when
     // the pairing is not there any more.
     return phone && { ...phone, refusal: () => (services.devices.byRequestId(id) ? undefined : services.pairings.refusal(id)) };
@@ -398,7 +403,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
     const { pairings } = services;
     const { fields } = claim;
     const id = fields.deviceId;
-    if (!pairings.knows(id)) {
+    if (options.pairsNobody || !pairings.knows(id)) {
       refuseAuth(req, res, "pairing_invalid");
       return;
     }

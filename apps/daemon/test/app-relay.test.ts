@@ -199,6 +199,25 @@ describe("a phone over the relay", () => {
     expect(door.limiter.retryAfterSeconds()).toBeUndefined();
   });
 
+  test("nor behind the request of a phone that the door knows: it reads only the first of a connection", async () => {
+    const { door, far, relay, name } = await paired();
+    const { link, id } = await openPairing(door);
+    const next = new TestPhone({ baseUrl: `http://127.0.0.1:${door.port}`, name: "Next", keyKind: "secure-enclave" }).overRelay(relay.port, name);
+    const pair = () => next.prepare("POST", "/app/v1/pair", { body: next.pairRequest(link) });
+    // The same connection, kept.
+    expect((await far.machine()).status).toBe(200);
+    expect(said(await far.deliver(pair(), { unsigned: true }))).toEqual(refused(403, "pairing_invalid", false));
+    expect(door.pairings.status(id)).toMatchObject({ state: "open" });
+    // One that began at home gets no further there either.
+    const atHome = next.atHome(door.homePort as number);
+    expect((await atHome.pair(link)).status).toBe(200);
+    const collect = atHome.prepare("POST", "/app/v1/pair/token", { body: { pairingId: id, reveal: atHome.reveal } });
+    const there = Buffer.from(collect.bytes.toString("latin1").replace(`host: ${atHome.host}\r\n`, `host: ${next.host}\r\n`), "latin1");
+    expect((await far.machine()).status).toBe(200);
+    expect(said(await far.deliver({ ...collect, bytes: there }, { unsigned: true }))).toEqual(refused(401, "unauthorized", false));
+    expect((await atHome.deliver(collect)).json).toEqual({ status: "waiting" });
+  });
+
   test("32 MiB arrive whole both ways through relay and door", async () => {
     const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const name = relayName(publicKeyOf(privateKey));
