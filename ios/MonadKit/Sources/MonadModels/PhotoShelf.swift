@@ -24,6 +24,8 @@ public enum PhotoLook: Equatable, Sendable {
     case drawn
     /// The picture, and at least half of it is on screen.
     case seen
+
+    var isMissed: Bool { if case .missed = self { true } else { false } }
 }
 
 /// The photos of the conversations with one computer: which of them it has, and what a screen shows of them. In memory only, so that no picture of a
