@@ -474,16 +474,20 @@ public actor FakeMachine: Transport {
     }
 
     /// A session with a past. Without `backend` it is on the first one that has the model, and without `effort` it has a high one where there is
-    /// one. A model that is nil is the vendor's own.
+    /// one. A model that is nil is the vendor's own. `pictures`: the photos of the first message, those of the second one and so on, as if a phone
+    /// had brought them.
     @discardableResult
     public func tell(
         _ title: String?, project: String? = nil, backend: String? = nil, model: String? = "opus", effort: String? = nil, mode: SessionSummary.Mode = .interactive, context: Double? = nil,
-        pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = []
+        pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = [], pictures: [[Photo]] = []
     ) async -> String {
         let backend = backend ?? harnesses.backend(with: model) ?? "claude-acp"
         let id = make(title: title, project: project, backend: backend, model: model, effort: effort ?? harnesses.usualEffort(of: model, on: backend), mode: mode)
-        for (prompt, steps) in turns {
-            append(.prompt, ["prompt": [["type": "text", "text": .string(prompt)]]], to: id)
+        for (number, (text, steps)) in turns.enumerated() {
+            let own = number < pictures.count ? pictures[number] : []
+            for photo in own { _ = photos.take(photo.jpeg) }
+            let named = own.enumerated().map { Attachment(sha256: $1.sha256, name: "Photo \($0 + 1).jpg") }
+            append(.prompt, ["prompt": photos.blocks(NewPrompt(text: text, attachments: named))], to: id)
             for step in steps { await play(step, in: id, isPast: true) }
             append(.turnEnded, ["stopReason": "end_turn"], to: id)
         }

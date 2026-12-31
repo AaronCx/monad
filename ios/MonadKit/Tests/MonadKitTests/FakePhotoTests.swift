@@ -131,6 +131,18 @@ import Testing
         #expect(await phone.studio.log(of: session).last { $0.kind == .prompt }?.payload["prompt"]?.array?.count == 5)
     }
 
+    /// A conversation can have photos from before the phone was paired.
+    @Test func thePastCanHavePhotos() async throws {
+        let phone = try await Phone()
+        let session = await phone.studio.tell("Chat", turns: [("Look", [.say("I see it.")]), ("", []), ("Thanks", [])], pictures: [[Self.one, Self.two], [Self.two]])
+        let messages = await phone.studio.log(of: session).filter { $0.kind == .prompt }.compactMap { $0.payload["prompt"]?.array }
+        try #require(messages.count == 3)
+        #expect(messages[0].compactMap { $0["uri"]?.string } == [Self.one, Self.two].map { "monad-attachment:\($0.sha256)" })
+        #expect(messages[0].compactMap { $0["name"]?.string } == ["Photo 1.jpg", "Photo 2.jpg"] && messages[0].last?["text"] == "Look")
+        #expect(messages[1].count == 1 && messages[2] == [["type": "text", "text": "Thanks"]])
+        #expect(try await phone.client.photo(Self.two.sha256) == Self.two)
+    }
+
     // MARK: One that is gone
 
     /// What a message says is known by its id, and then nobody looks for its photos any more.
