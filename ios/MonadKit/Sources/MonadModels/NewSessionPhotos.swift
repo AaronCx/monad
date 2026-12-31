@@ -3,6 +3,8 @@ import MonadKit
 
 /// The photos that a session starts with. They go to the computer first, and what a finger is asked for is read again after that.
 extension NewSessionModel {
+    public var computer: MachineModel? { machine }
+
     /// Whether photos can go with the start.
     public var photoOffer: PhotoOffer {
         guard let info = machine?.info else { return .off(.notSaid) }
