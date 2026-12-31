@@ -272,6 +272,31 @@ import Testing
         await here.app.end()
     }
 
+    /// The answer about a queue can overtake the stream, which names the same one at its beginning. That is no news of it then, and whoever shows the
+    /// messages does not read them anew.
+    @Test func aQueueThatTheStreamNamesBehindTheAnswerIsNoNews() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a"), other = await studio.tell("b")
+        let here = try await phone(with: studio), machine = here.machine
+        try await here.isOnline(atHome: true)
+        let talk = machine.conversation(session)
+        await talk.open()
+        await studio.setQueueSample(in: session, signatures: true, held: true, rows: [("p1", "later", true)])
+        try await eventually("on hold") { talk.link == .live && machine.heldIds(in: session) == ["p1"] }
+        await studio.withhold("queue")
+        here.home.set(isHome: false)
+        await studio.setQueueSample(in: session, signatures: true, held: true, rows: [("p2", "later", true)])
+        await here.app.networkChanged()
+        try await eventually("the answer is there") { machine.heldIds(in: session) == ["p2"] }
+        let revision = talk.queueRevision
+        await studio.withhold(nil)
+        for (one, id) in [(session, "p2"), (other, "q1")] { await studio.setQueueSample(in: one, signatures: true, held: true, rows: [(id, "later", true)]) }
+        try await eventually("told") { machine.heldIds(in: other) == ["q1"] }
+        #expect(talk.queueRevision == revision && machine.heldIds(in: session) == ["p2"])
+        await talk.close()
+        await here.app.end()
+    }
+
     private func say(_ word: String, in session: String, on studio: FakeMachine) async {
         await studio.add(.update, ["update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": .string("\(word) ")]]], to: session)
     }
