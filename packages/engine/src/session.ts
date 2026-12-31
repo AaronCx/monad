@@ -2514,7 +2514,7 @@ export class SessionManager {
     } else if (error instanceof NotSentError) {
       said = `${whyNotSent(error.kept.switching ? { why: "switchFailed" } : error.kept)} ${isSent ? "It is sent now." : whatSends()}`;
     } else if (!goesOn) {
-      said = `${why}. ${refused ? "" : "The message was not sent. "}${whatSends(option)}`;
+      said = `${why}${why.endsWith(".") ? "" : "."} ${refused ? "" : "The message was not sent. "}${whatSends(option)}`;
     }
     const payload: ErrorPayload | OptionRefusedPayload = {
       message: said,
@@ -2541,7 +2541,8 @@ export class SessionManager {
    */
   private whatSends(record: SessionRecord, message: SubmittedPrompt, writable: boolean, unasked: boolean, refused?: SessionOptionError["option"]): string {
     // A model that has no effort leaves none to choose. There any model helps, the same one named again too.
-    const other = refused === "effort" ? "another effort or a model" : "another model";
+    const keepsModel = parseBackendId(record.backend)?.kind === "claude-local";
+    const other = refused === "effort" ? "another effort or a model" : keepsModel ? "its model again" : "another model";
     const waits = refused ? `The message waits: choose ${other}` : "It waits";
     if (!writable) {
       const unsigned = message.signed ? "" : " In fix mode take it back instead and send it again: it has no signature.";
