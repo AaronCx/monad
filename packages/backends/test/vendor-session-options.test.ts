@@ -10,6 +10,7 @@ import {
   createClaudeBackend,
   defaultChildEnv,
   refusingRules,
+  vendorHasUltracode,
   vendorMayLoadProjectInstructions,
   vendorSessionMeta,
 } from "../src/index.ts";
@@ -94,9 +95,18 @@ const EVERY = {
   allowDangerouslySkipPermissions: false,
 };
 
+/** What the adapter is to tell monad on of what Claude Code says: by it an answer lasts as long as its workflow (vendor-workflow.test.ts). */
+const TOLD_ON = {
+  emitRawSDKMessages: [
+    { type: "system", subtype: "background_tasks_changed" },
+    { type: "system", subtype: "session_state_changed" },
+  ],
+};
+
 /** The options of an interactive session that the computer started in the user's own folder: with the user's own servers. */
 const OWN_FOLDER_META = {
   claudeCode: {
+    ...TOLD_ON,
     options: {
       settings: { ...SETTINGS, ...ASKING, env: { ...ASKING_ENV, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" } },
       ...EVERY,
@@ -106,11 +116,12 @@ const OWN_FOLDER_META = {
 };
 
 /** The same without those servers: a fix session, or one that a phone started. */
-const INSTRUCTED_META = { claudeCode: { options: { ...OWN_FOLDER_META.claudeCode.options, strictMcpConfig: true } } };
+const INSTRUCTED_META = { claudeCode: { ...TOLD_ON, options: { ...OWN_FOLDER_META.claudeCode.options, strictMcpConfig: true } } };
 
 /** The options where the project's instructions do not count: with a PR, or in a folder that is not the user's own. */
 const USER_TIER_ONLY_META = {
   claudeCode: {
+    ...TOLD_ON,
     options: {
       settings: { ...SETTINGS, ...ASKING, env: ASKING_ENV },
       ...EVERY,
@@ -128,6 +139,7 @@ const REVIEW_ASKS = ["Bash", ...ASKS, ...REVIEW_TOOLS];
 /** The options of a trusted review, whose policy answers whatever asks: none of the user's allow rules counts there. */
 const REVIEW_META = {
   claudeCode: {
+    ...TOLD_ON,
     options: {
       settings: { ...SETTINGS, autoMemoryEnabled: false, agent: "", env: ENV },
       ...EVERY,
@@ -149,6 +161,7 @@ function untrusted(meta: typeof USER_TIER_ONLY_META | typeof INSTRUCTED_META | t
   const { options } = meta.claudeCode;
   return {
     claudeCode: {
+      ...TOLD_ON,
       options: {
         ...options,
         settings: { ...options.settings, includeGitInstructions: false },
@@ -159,11 +172,20 @@ function untrusted(meta: typeof USER_TIER_ONLY_META | typeof INSTRUCTED_META | t
 }
 const UNTRUSTED_META = untrusted(USER_TIER_ONLY_META);
 const COPY_META = untrusted(INSTRUCTED_META);
+
+/**
+ * With the tool Workflow, and a question before anything is read in a worktree that an agent of a workflow has: a chat and a copy, while a
+ * person is asked.
+ */
+function withWorkflows({ claudeCode: { options } }: ReturnType<typeof untrusted>) {
+  const settings = { ...options.settings, permissions: { ask: ["Bash", ...ASKS, "Read(//**/.claude/worktrees/**)"] } };
+  return { claudeCode: { ...TOLD_ON, options: { ...options, settings, disallowedTools: ["Agent", "EnterWorktree"] } } };
+}
 /** And of a review none of the user's own instructions, which a stranger's pull request could have it write down. */
 const UNTRUSTED_REVIEW_META = (() => {
   const { options } = untrusted(REVIEW_META).claudeCode;
   const settings = { ...options.settings, outputStyle: "monad: none of the user's", language: "", env: { ...ENV, CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" } };
-  return { claudeCode: { options: { ...options, settings } } };
+  return { claudeCode: { ...TOLD_ON, options: { ...options, settings } } };
 })();
 
 interface RecordedOpen {
@@ -230,18 +252,21 @@ function managerOver(store: SessionStore, ...flags: string[]): SessionManager {
       env: { ...defaultChildEnv({}), HOME: home, USERPROFILE: home },
       startedByPhone: (id) => store.writing.startedByPhone(id),
       copiedFrom: (id) => store.writing.copiedFrom(id),
+      isChat: (id) => store.writing.origin(id)?.kind === "chat",
     }),
   });
   cleanups.push(() => manager.shutdown());
   return manager;
 }
 
-/** Notes a session as monadd does when a phone starts one, with the folder that its own is a copy of, if it is one. */
-function noteStart(store: SessionStore, sessionId: string, cwd: string, copyOf?: string): void {
+type OriginKind = NonNullable<ReturnType<SessionStore["writing"]["origin"]>>["kind"];
+
+/** Notes a session as monadd does when a phone starts one: in which folder, and of which one its own is a copy, if it is one. */
+function noteStart(store: SessionStore, sessionId: string, cwd: string, origin?: { kind: Exclude<OriginKind, "copy"> } | { kind: "copy"; of: string }): void {
   store.writing.recordStart({ deviceId: "phone", promptId: "first", bodySha256: "", sessionId });
-  if (copyOf !== undefined) {
-    const { id } = store.writing.addProject(copyOf, "app");
-    store.writing.setOrigin({ sessionId, kind: "copy", path: cwd, projectId: id });
+  if (origin) {
+    const projectId = origin.kind === "copy" ? store.writing.addProject(origin.of, "app").id : undefined;
+    store.writing.setOrigin({ sessionId, kind: origin.kind, path: cwd, projectId });
   }
 }
 
@@ -305,7 +330,9 @@ describe("what counts of the user's and the project's configuration (decision re
         expect(refusingRules(session, cwd, { HOME: home, USERPROFILE: home }).deny).toEqual(what === "user's rules" ? ["Read(user)"] : rules);
         const own = what.includes("servers") ? OWN_FOLDER_META : instructions ? INSTRUCTED_META : USER_TIER_ONLY_META;
         const [meta, strangers] = mode === "review" ? [REVIEW_META, UNTRUSTED_REVIEW_META] : [own, untrusted(own as typeof INSTRUCTED_META)];
-        expect(vendorSessionMeta(session)).toEqual(trust === "trusted" ? meta : strangers);
+        const hasWorkflows = mode === "interactive" && pr === undefined && copiedFrom !== undefined;
+        expect(vendorHasUltracode(session)).toBe(mode === "interactive" && pr === undefined && (trust === "trusted" || copiedFrom !== undefined));
+        expect(vendorSessionMeta(session)).toEqual(trust === "trusted" ? meta : hasWorkflows ? withWorkflows(COPY_META) : strangers);
       });
     }
   }
@@ -325,14 +352,19 @@ describe("session options on create and on restore", () => {
     mode: SessionMode;
     trust: TrustLevel;
     pr?: SessionPr;
-    fromPhone?: "folder" | "copy";
+    /** The kind of the folder that monadd noted, or that it noted none. */
+    fromPhone?: OriginKind | "no folder";
     meta: unknown;
   }> = [
     { label: "interactive", mode: "interactive", trust: "trusted", meta: OWN_FOLDER_META },
-    { label: "interactive, from a phone", mode: "interactive", trust: "trusted", fromPhone: "folder", meta: INSTRUCTED_META },
-    { label: "interactive, from a phone in a copy", mode: "interactive", trust: "untrusted", fromPhone: "copy", meta: COPY_META },
+    { label: "interactive, from a phone", mode: "interactive", trust: "trusted", fromPhone: "no folder", meta: INSTRUCTED_META },
+    { label: "interactive, from a phone in a copy", mode: "interactive", trust: "untrusted", fromPhone: "copy", meta: withWorkflows(COPY_META) },
+    { label: "interactive, from a phone in a chat", mode: "interactive", trust: "untrusted", fromPhone: "chat", meta: withWorkflows(UNTRUSTED_META) },
+    { label: "interactive, from a phone in a picked repository", mode: "interactive", trust: "untrusted", fromPhone: "repository", meta: UNTRUSTED_META },
+    { label: "interactive, from a phone in a picked folder", mode: "interactive", trust: "untrusted", fromPhone: "folder", meta: UNTRUSTED_META },
+    { label: "fix, from a phone in a chat", mode: "fix", trust: "untrusted", fromPhone: "chat", meta: UNTRUSTED_META },
     { label: "fix, from a phone in a copy", mode: "fix", trust: "untrusted", fromPhone: "copy", meta: COPY_META },
-    { label: "interactive, from a phone in no folder of the user's", mode: "interactive", trust: "untrusted", fromPhone: "folder", meta: UNTRUSTED_META },
+    { label: "interactive, from a phone in no folder of the user's", mode: "interactive", trust: "untrusted", fromPhone: "no folder", meta: UNTRUSTED_META },
     { label: "review, trusted", mode: "review", trust: "trusted", pr: PR, meta: REVIEW_META },
     {
       label: "review, untrusted",
@@ -352,7 +384,7 @@ describe("session options on create and on restore", () => {
       const first = managerOver(store);
       const record = first.createRecord({ cwd, mode, trust, pr });
       if (fromPhone) {
-        noteStart(store, record.id, cwd, fromPhone === "copy" ? tempDir("monad-vendor-options-") : undefined);
+        noteStart(store, record.id, cwd, fromPhone === "copy" ? { kind: fromPhone, of: tempDir("monad-vendor-options-") } : fromPhone === "no folder" ? undefined : { kind: fromPhone });
       }
       await first.activate(record.id);
       await first.shutdown();
@@ -393,7 +425,7 @@ describe.skipIf(process.platform === "win32")("instructions that a link leads ou
 
   test("are left out, and the log says which, but the user's own servers stay", async () => {
     const { additionalDirectories: _left, ...options } = OWN_FOLDER_META.claudeCode.options;
-    const meta = { claudeCode: { options: { ...options, settings: { ...options.settings, env: ASKING_ENV } } } };
+    const meta = { claudeCode: { ...TOLD_ON, options: { ...options, settings: { ...options.settings, env: ASKING_ENV } } } };
     const links = [
       ["CLAUDE.md", "../elsewhere/CLAUDE.md"],
       ["CLAUDE.md", "<cwd>/../elsewhere/CLAUDE.md"],
@@ -469,7 +501,7 @@ describe("the project's own rules", () => {
     const { fromPhone, ...fields } = session;
     const { id } = manager.createRecord({ cwd, ...fields });
     if (fromPhone) {
-      noteStart(store, id, cwd, copyOf);
+      noteStart(store, id, cwd, copyOf === undefined ? undefined : { kind: "copy", of: copyOf });
     }
     await manager.activate(id);
     const { claudeCode } = recordedOpens(cwd)[0]?._meta as typeof REVIEW_META;
@@ -718,6 +750,23 @@ describe("a mode switch that changes the options reopens the vendor session", ()
       });
       expect(response.stopReason).toBe("end_turn");
       expect(recordedOpens(cwd)).toHaveLength(2);
+    });
+  }
+
+  for (const [kind, asked, fixing] of [
+    ["chat", withWorkflows(UNTRUSTED_META), UNTRUSTED_META],
+    ["copy", withWorkflows(COPY_META), COPY_META],
+  ] as const) {
+    test(`a ${kind} of a phone's to fix mode, where it has no workflows, and back`, async () => {
+      const cwd = tempDir("monad-vendor-options-");
+      const store = memoryStore();
+      const manager = managerOver(store);
+      const { id } = manager.createRecord({ cwd, mode: "interactive", trust: "untrusted" });
+      noteStart(store, id, cwd, kind === "copy" ? { kind, of: tempDir("monad-vendor-options-") } : { kind });
+      await manager.activate(id);
+      await manager.setMode(id, "fix");
+      await manager.setMode(id, "interactive");
+      expect(recordedOpens(cwd).map(({ method, _meta }) => [method, _meta])).toEqual([["session/new", asked], ["session/load", fixing], ["session/load", asked]]);
     });
   }
 

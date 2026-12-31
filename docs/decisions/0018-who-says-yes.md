@@ -107,8 +107,11 @@ on loopback that plays the judge too. `packages/backends/test/vendor-auto.test.t
   ends that was left in the background. For that reason the shell tool has no choice to leave one there
   (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`): it would end with the answer, and the model would take it for running. And the tools
   that say that something comes later are not there: `ScheduleWakeup`, `CronCreate`, `Monitor` and `Workflow` (`COMES_LATER`). They did ask a
-  person, but nobody could keep what they promise: MEASURED, a `Workflow` that was allowed said `launched in background`, and never ran. A
-  program that a command starts and leaves (`nohup ... &`) goes on.
+  person, but nobody could keep what they promise: MEASURED, a `Workflow` that was allowed said `launched in background`, and never ran,
+  because the process ended with the answer. That is so only where Claude decides. In a session that asks, and in one where nothing asks,
+  the process goes on, and so did its agents, also after the answer: MEASURED 2026-12-30. There the answer lasts as long as the workflow
+  since then (record 0007, "An answer lasts as long as its workflow"). In `auto` it would now too, but what the judge makes of a workflow
+  and of its agents was not looked at, so `Workflow` stays away here. A program that a command starts and leaves (`nohup ... &`) goes on.
 - **What Claude ran in the background before that** ends as the first message goes out for which it decides, with the process that had
   begun it. The sentence at the start says so.
 - **What that costs the person in time.** MEASURED on one Mac, eight messages in a row with nothing else running: a message
@@ -253,9 +256,18 @@ In `skip` alone. `SessionManager.answersItself` decides it at every question. Al
 - the session still has `skip`, a phone chose it in this same monadd, and all of the table above still holds;
 - neither the session nor monadd is closing.
 
+**An answer that started a workflow runs until that is over** and Claude has said what came of it (record 0007), so what the agents of the
+workflow want to do is answered like all else in that answer. When a message goes out meanwhile, its answer runs in place of the first, and
+from then on it is that message, its signature and its phone that count for them. What they ask between the two waits until the message is out
+(`LiveSession.goingOut`): then that decides, and where it was not sent, a person does. And Claude can start the next workflow because of what the
+first one found. So **where nothing asks one message can start one workflow after another**, each with many agents, until they are over
+or somebody presses Stop, which ends them all. monad has no limit of its own for that. The effort `ultracode` (record 0014) makes that the rule and
+not the exception: it tells Claude to start a workflow for each larger task.
+
 At every other moment the question goes to a person. Claude Code goes on by itself more often than one thinks: when a command
 ends that it had left in the background, it starts to work again with no message from anybody, and then what it wants to do
-is a question on the phone. A question that was open as the phone chose `skip` stays a person's, and so does one of a session that
+is a question on the phone. A workflow that it starts then is one too, and so is what each of its agents wants to do (MEASURED for the
+workflow). A question that was open as the phone chose `skip` stays a person's, and so does one of a session that
 another monadd serves.
 
 While an answer runs, nothing can switch to `skip`: nobody chose it for what that answer does. The session must rest, which
@@ -489,7 +501,10 @@ for each change in a session.
 - What Claude reads. No judge looks at it, wherever the file is, and what was read is in the next request to Anthropic, as in every session. That it
   goes somewhere else needs a command, which the judge sees, or an address, which a person is asked about.
 - Other sessions that read what it wrote. A later session in that folder follows a `CLAUDE.md` that this one changed.
-- A command that ends in the middle of the next answer and makes Claude go on by itself: what it does then counts as that answer.
+- A command that ends in the middle of the next answer and makes Claude go on by itself: what it does then counts as that answer. So does
+  a workflow that Claude started by itself between two answers, from the next message on until it is over.
+- What a workflow costs. No question says how many agents it will have, and the phone reads only that its answer runs, and that the tokens it
+  shows are too few.
 - What needs no signature elsewhere needs none here: every paired phone can stop an answer, close the session, choose its
   model and take a waiting message back.
 - An older monad on the same database. It does not know the field, so every session asks there. It does not know the event
@@ -523,5 +538,6 @@ start; and a phone that begins a session in monad's own loop, whose files are re
 middle of the answer, requests that were signed before that, and what a window at the computer hears of it), `packages/protocol/test/app-modes.test.ts` (the shapes, and that the
 examples are what they say), `checks-question.test.ts` (a run
 of monad's checks, and what of it starts once the yes is over), `packages/backends/test/vendor-asks.test.ts` (the pinned Claude Code against a fake model: every call that acts,
-and what it does by itself after an answer), `native/nothing-asks.test.ts` (monad's own loop), `apps/cli/test/permissions.test.ts`
+and what it does by itself after an answer), `vendor-workflow.test.ts` (the agents of a workflow where nothing asks, and after "ask again"; a
+workflow that Claude starts by itself), `native/nothing-asks.test.ts` (monad's own loop), `apps/cli/test/permissions.test.ts`
 (the commands, a real monadd with its database in another place among them), `render.test.ts` (what a window prints).

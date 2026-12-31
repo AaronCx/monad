@@ -184,7 +184,10 @@ These add to the Decision above; they are RULEs unless marked otherwise.
 4. When a mode switch needs other session options. claude.ts, `needsReopenFor`: it compares
    vendorSessionMeta for the new mode with the options the session opened with. They differ for
    every switch to or from a review (since 2026-12-22), and for a trusted session without a pull
-   request that a computer started moving between interactive and fix. SessionManager.setMode then stops that backend and starts a new one through the
+   request that a computer started moving between interactive and fix; since 2026-12-30 also for a chat and a session in
+   its own copy that do that, since they have the tool `Workflow` in the first alone (record 0009). Theirs was a set_mode in place before. What
+   the new way costs them: the switch is refused as long as a workflow runs, and what Claude left running in the background ends with the
+   old process. SessionManager.setMode then stops that backend and starts a new one through the
    factory (a new adapter process, session/load with the new options, then set_mode) while
    holding the prompt lock, so it is refused while a turn runs. Every other switch is a set_mode
    in place, and AcpClientBackend refuses an in-place switch that would need a reopen. A reopen
@@ -731,7 +734,7 @@ at every block, passes over white space and characters that show nothing, and ta
 What needed no refusal: `/add-dir`, `/permissions`, `/hooks`, `/login`, `/logout` and `/memory` are "not
 available in this environment"; `!command` and `# note` reach the model as words; `/model` and `/effort`
 hold for the conversation, but where a model was chosen for the session monad sets that one again (record 0014, "What
-the vendor gets"); `/agents` only prints; `/clear` is refused by the adapter; a command of the
+the vendor gets"; `/effort ultracode` and the word in a message, "Ultracode" there); `/agents` only prints; `/clear` is refused by the adapter; a command of the
 user's own with shell text ends with a message.
 
 What it costs:
@@ -997,3 +1000,58 @@ Limits:
 - An MCP server can offer skills, and Claude Code's own terminal gives them to the model. MEASURED: a session of monad's
   does not ask a server for them, and a test fails when it does. That is the vendor's choice. No setting of monad's
   holds it.
+
+## An answer lasts as long as its workflow (2026-12-30)
+
+Claude Code's tool `Workflow` starts a script that has agents work, many of them at once. The tool says that the workflow was `launched in
+background`, Claude ends its answer, and the agents begin then. Once the workflow is over Claude Code wakes by itself and says what came of
+it. So far that all fell between two answers: MEASURED with the pinned pair (claude-agent-acp 0.119.2, Claude Code 2.1.355), the session
+said that it rests while its agents asked and changed files, a Stop reached nothing, the idle end could take the program away from under
+them, and where nothing asks (record 0018) each of their calls was a question all the same.
+
+DECISION: the turn lasts until the workflow is over and Claude has said what came of it. The session runs until then, a Stop ends the
+workflow with the turn, what the agents want to do is answered as in any turn, and the report belongs to the answer.
+
+- **How monad knows.** It asks the adapter to pass two messages of Claude Code on (`emitRawSDKMessages` beside the options, `TOLD_ON` in
+  claude.ts): the list of what works in the background, and whether Claude Code is idle. Idle is what it says once no workflow runs and
+  the last report is out. MEASURED: it says so also while a command runs in the background, so a session with a server in the background
+  rests as before. The turn waits for the next idle since a workflow was seen, not for the list to be empty: a workflow that fails at
+  once is over before the answer is, and its report comes later.
+- **It ends early for a message.** A workflow can take hours, and nobody who writes meanwhile should wait for that. As soon as a message
+  waits that may go out now, or the words that go with a no to an agent, the turn ends and that message is sent. So it does for one that
+  somebody types at the computer. MEASURED: Claude answers it while the workflow goes on, and a question of an agent stays open over it. The next
+  turn lasts in place of the first, since the workflow still runs. That holds once Claude has answered: a message waits for the answer
+  itself, as ever, and for a helper agent in the background (below). After a Stop nothing goes out before the workflow is over.
+- **What an agent asks while the next message goes out** waits until that is out. Claude Code first gets the model and the effort of the
+  message, where those are others, and until then nothing says for whom the agents work. MEASURED before: where nothing asks, a person was asked
+  then, and the agent waited for them. Where that message is taken back it waits for the one behind it, and with nothing to send a person is
+  asked.
+- **A Stop** reaches the workflow through the adapter, which stops each one (READ, and MEASURED: nothing of it goes on). The turn ends as
+  Claude Code is idle, and a command that an agent ran is gone some milliseconds later (MEASURED: 38 at most in 120 runs). One that does not get
+  there within 30 seconds loses its program, as the adapter gives up an answer after as long.
+- **When a program ends by itself.** The turn fails with `The agent's program ended while a workflow ran. What its agents changed stays. Ask
+  Claude to take the workflow up again.`, and what waits is a person's to send. MEASURED: Claude Code can also end while its adapter goes on,
+  which says so only of an answer that runs. Where Claude Code was killed the adapter has the session no more; where it ended as if all was well
+  (SIGINT) `session/status` still says `open`, a Stop reaches nothing, and every message fails. So as long as a workflow runs monad has
+  the adapter set an option that there is not, once a second. That changes nothing, and it is refused for the option (-32602) only while Claude Code
+  is there. After any other refusal monad ends the adapter.
+- **When monadd ends, or somebody closes the session,** the turn is cancelled, with no word of that error. Only where a close comes while the next
+  message is still on its way to Claude Code does the log have the error of the connection, as for any message that a close meets there. The next
+  monadd takes nothing of the workflow up by itself.
+- **The tokens** that the agents use after Claude has answered are not in that answer, so those of the turn are said to be too few
+  (`partial`, record 0014, which has where they turn up).
+
+What this does not cover:
+
+- An editor that lets nobody write while an answer runs does so for as long as the workflow does, and one that stops the answer for a new message
+  ends the workflow with it. The protocol has no word for an answer that is there and only lasts.
+- A message that ends the turn and then cannot be sent (its model is gone, say) leaves the workflow running between two answers: what its
+  agents want to do is then a question, and the next message lasts as long as the workflow again. The turn of one that is taken back just then
+  lasts on.
+- A workflow that Claude starts between two answers, because a command of its had ended: a person is asked (record 0018). The turn of the
+  next message lasts for it.
+- A helper agent in the background (`Agent` with `run_in_background`, only where the session is trusted). There the adapter itself
+  holds the answer back until the helper is over, as before. MEASURED: a message waits for that, also beside a workflow that still runs then.
+
+`packages/backends/test/vendor-workflow.test.ts` holds this against the pinned Claude Code, and `packages/engine/test/unfinished.test.ts` what
+ends such a turn, and what does not, with a made-up one.

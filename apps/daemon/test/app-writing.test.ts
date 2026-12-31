@@ -17,6 +17,7 @@ import {
   QueueWithSignaturesSchema,
   SessionSummarySchema,
   sha256Hex,
+  ULTRACODE,
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
@@ -315,6 +316,25 @@ describe("starting a session", () => {
     // A chat has a folder of monad's own, without settings.
     const chat = await start(phone, newSession({ id: "chat", text: "no" }, choice));
     expect([chat.status, chat.json.error.code]).toEqual([400, "model_unavailable"]);
+  });
+
+  test("takes ultracode for a chat, a project and a copy of it, and not for fix mode, also where the list has it", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    s.store.writing.setCatalog("claude-acp", { models: [{ id: "opus", name: "Opus", efforts: ["xhigh", ULTRACODE] }] });
+    const choice = { model: "opus", effort: ULTRACODE };
+    for (const [index, where] of [{}, { projectId: project.id }, { projectId: project.id, ownCopy: true }].entries()) {
+      const { status, json } = await start(phone, newSession({ id: `ultracode-${index}`, text: "yes" }, { ...where, ...choice }));
+      expect([status, json.effort]).toEqual([200, ULTRACODE]);
+    }
+    const sessions = s.manager.list().length;
+    const fix = await start(phone, newSession({ id: "fix", text: "no" }, { projectId: project.id, mode: "fix", ownCopy: true, ...choice }));
+    expect([fix.status, fix.json.error]).toEqual([
+      400,
+      { code: "effort_unavailable", message: "Ultracode is not there in fix mode, in a picked folder, or where Claude decides by itself." },
+    ]);
+    expect(s.manager.list()).toHaveLength(sessions);
   });
 
   test("a copy that git cannot make: the phone hears whether a commit is missing, and without the copy it starts", async () => {

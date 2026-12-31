@@ -112,7 +112,9 @@ commit instructions. The vendor's EnterWorktree tool, and an Agent or Workflow a
 permission request, into `.claude/worktrees/` of the user's checkout and on a new branch of the
 user's repository: the pull request's tree written outside its worktree with no human. An untrusted
 session's vendor, and that of every review, is therefore started without those three tools, so it has no
-subagents and no workflows. A shell startup file of the user's that sets `GIT_CONFIG_COUNT`,
+subagents and no workflows. An interactive chat and an interactive session in its own copy do have Workflow: a person is asked
+about each, and before anything is read in the worktree of one of its agents (decision record 0009,
+"Workflows where a person is asked"). A shell startup file of the user's that sets `GIT_CONFIG_COUNT`,
 `XDG_CONFIG_HOME` or `GIT_CONFIG_GLOBAL` changes the settings for every command the vendor's shell
 runs; that is the user's own code, and it is not covered.
 
@@ -552,8 +554,9 @@ has the rules, "Proof on both sides".
 
 The engine under the writing (decision record 0014, "Writing"): `SessionManager.submit` starts a turn or queues a
 message, at most 20, and a message id never runs twice; a turn that ends well starts the next message in the same
-step, and a cancel, a failed turn or a restart holds the queue until a person sends or takes something back (where
-messages are signed, a signed act). A waiting message is judged again as it starts: never unsigned where messages are
+step (one whose answer started a workflow of Claude Code's lasts until that is over, or until a message waits that may go
+out, or comes from the computer: `SessionManager.outlast`, decision record 0007), and a cancel, a failed turn or a restart holds
+the queue until a person sends or takes something back (where messages are signed, a signed act). A waiting message is judged again as it starts: never unsigned where messages are
 signed (fix mode, and a picked folder that is no repository), never into a session in which nothing asks or Claude decides unless its
 signature covered that (decision record 0018), never where the phone may no longer write (the daemon's
 gate holds the queue), never from a revoked device (taken back). The

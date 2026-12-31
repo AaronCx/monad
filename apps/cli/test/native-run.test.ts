@@ -203,6 +203,24 @@ test.skipIf(process.platform === "win32")("attach to a held question leaves the 
   }
 }, 60_000);
 
+test.skipIf(process.platform === "win32")("Ctrl-C stops the turn and keeps the prompt, also behind a line that was refused meanwhile", async () => {
+  const run = inTerminal(["run", "--backend", fake.backend]);
+  try {
+    await waitFor(() => run.screen().includes("> "), "the prompt");
+    run.press("stall please\r");
+    await waitFor(() => run.screen().includes("one moment"), "the beginning of the answer");
+    run.press("two\r");
+    await waitFor(() => run.screen().includes("a prompt is already in flight"), "the refusal");
+    run.press("\x03");
+    await waitFor(() => stripVTControlCharacters(run.screen()).includes("(cancelled)\r\n"), "the turn's end");
+    run.press("hello again\r");
+    await waitFor(() => run.screen().includes("echo: hello again"), "the next turn");
+  } finally {
+    run.proc.kill("SIGKILL");
+    await run.proc.exited;
+  }
+}, 60_000);
+
 test.skipIf(process.platform === "win32")("Ctrl-C at a question stops the turn and keeps the prompt, and Ctrl-D stops it and leaves", async () => {
   const HINT = "press 1-2, or q to cancel: ";
   const status = async (id: string) => {

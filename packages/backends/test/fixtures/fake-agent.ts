@@ -96,6 +96,9 @@
  * agent_message_chunk updates after the echo, "w0 ", "w1 " and so on: a long
  * reply, for readers of the log that are cut while it is written.
  *
+ * A prompt containing "fake-agent:workflow" is answered while a workflow runs, as claude-agent-acp tells on what Claude Code says of it.
+ * It never ends, also not by a session/cancel: a Claude Code that hangs. With "fake-agent:workflow-stops" a session/cancel ends it.
+ *
  * A prompt containing "fake-agent:until-cancel" waits for a session/cancel
  * and then ends the turn "cancelled"; "fake-agent:sleep=<ms>" waits that long
  * before it answers.
@@ -118,6 +121,7 @@
  * session/set_config_option refuses a value the option does not offer, and
  * answers with every option. --no-config-options leaves them out;
  * --ignore-config-values answers set_config_option and keeps the old value.
+ * --ultracode=<on or off> adds the effort "xhigh" and a select "ultracode" that says so in a new process, both not for haiku.
  * --exit-at-config=<value> ends the process when it is asked for that value.
  * --mode-option adds a select "mode" with the mode that holds, as claude-agent-acp has it. For haiku that is "acceptEdits"
  * where "auto" was set, which the answer to set_mode does not say: so did 0.119.2 for a model without an automatic mode.
@@ -230,16 +234,20 @@ const models = (sessionId: string) => {
   );
 };
 let noEffort = false;
-const efforts = (model: string) => (noEffort ? [] : model === "haiku" ? ["default"] : ["default", "low", "medium", "high"]);
-/** Each session's model and effort. */
-const configBySession = new Map<string, { model: string; effort: string }>();
+const ultracodeAtFirst = flagValue("ultracode");
+const efforts = (model: string) =>
+  noEffort ? [] : model === "haiku" ? ["default"] : ["default", "low", "medium", "high", ...(ultracodeAtFirst === undefined ? [] : ["xhigh"])];
+/** Each session's model and effort, and whether its ultracode is on. */
+const configBySession = new Map<string, { model: string; effort: string; ultracode?: string }>();
+const FIRST = { model: "default", effort: "default", ultracode: ultracodeAtFirst };
+const ultracodes = (model: string) => (efforts(model).includes("xhigh") ? ["on", "off"] : []);
 
 /** The `configOptions` of a session, as the real vendor shapes them. */
 function configOptions(sessionId: string) {
   if (noConfigOptions) {
     return {};
   }
-  const config = configBySession.get(sessionId) ?? { model: "default", effort: "default" };
+  const config = configBySession.get(sessionId) ?? FIRST;
   const mode = currentModeBySession.get(sessionId) ?? "auto";
   return {
     configOptions: [
@@ -271,13 +279,23 @@ function configOptions(sessionId: string) {
         currentValue: config.effort,
         options: efforts(config.model).map((value) => ({ value, name: value })),
       },
-    ].filter(({ id }) => id !== "effort" || !noEffort),
+      {
+        id: "ultracode",
+        name: "Ultracode",
+        type: "select" as const,
+        category: "model_config" as const,
+        currentValue: config.ultracode ?? "off",
+        options: ultracodes(config.model).map((value) => ({ value, name: value })),
+      },
+    ].filter(({ id }) => (id !== "effort" || !noEffort) && (id !== "ultracode" || ultracodes(config.model).length > 0)),
   };
 }
 
 /** Sessions whose prompt or configuration request waits for session/cancel. */
 const cancelWaiters = new Map<string, () => void>();
 const holdNextConfig = new Set<string>();
+/** Those whose workflow a session/cancel ends. */
+const stoppable = new Set<string>();
 
 /** For --hold: waits before answering `method`, forever when no time was given. */
 async function holdIfAsked(method: string): Promise<void> {
@@ -932,8 +950,8 @@ const app = agent({ name: "fake-agent" })
     if (value !== undefined && value === flagValue("exit-at-config")) {
       process.exit(3);
     }
-    const config = configBySession.get(sessionId) ?? { model: "default", effort: "default" };
-    const offered = configId === "model" ? models(sessionId) : configId === "effort" ? efforts(config.model) : [];
+    const config = configBySession.get(sessionId) ?? FIRST;
+    const offered = configId === "model" ? models(sessionId) : configId === "effort" ? efforts(config.model) : configId === "ultracode" ? ultracodes(config.model) : [];
     if (noConfigOptions || typeof value !== "string" || !offered.includes(value)) {
       throw RequestError.invalidParams(undefined, `Invalid value for ${configId}: ${String(value)}`);
     }
@@ -942,7 +960,7 @@ const app = agent({ name: "fake-agent" })
     }
     configBySession.set(
       sessionId,
-      configId === "model" ? { model: value, effort: efforts(value).includes(config.effort) ? config.effort : "default" } : { ...config, effort: value },
+      configId === "model" ? { ...config, model: value, effort: efforts(value).includes(config.effort) ? config.effort : "default" } : { ...config, [configId]: value },
     );
     const response = configOptions(sessionId);
     if (holdNextConfig.delete(sessionId) && response.configOptions) {
@@ -1037,6 +1055,13 @@ const app = agent({ name: "fake-agent" })
     if (sleep !== undefined) {
       await Bun.sleep(Number(sleep));
     }
+    if (promptText(ctx.params).includes("fake-agent:workflow")) {
+      const message = { type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "w1", task_type: "local_workflow" }] };
+      await ctx.client.notify("_claude/sdkMessage", { sessionId: ctx.params.sessionId, message });
+      if (promptText(ctx.params).includes("fake-agent:workflow-stops")) {
+        stoppable.add(ctx.params.sessionId);
+      }
+    }
     if (promptText(ctx.params).includes("fake-agent:until-cancel")) {
       await notifyUpdate(ctx.client, ctx.params.sessionId, {
         sessionUpdate: "agent_message_chunk",
@@ -1057,8 +1082,12 @@ const app = agent({ name: "fake-agent" })
     }
     return { stopReason: await runTurn(ctx.client, ctx.params) };
   })
-  .onNotification(methods.agent.session.cancel, (ctx) => {
+  .onNotification(methods.agent.session.cancel, async (ctx) => {
     log({ method: "session/cancel", sessionId: ctx.params.sessionId });
+    if (stoppable.delete(ctx.params.sessionId)) {
+      const message = { type: "system", subtype: "session_state_changed", state: "idle" };
+      await ctx.client.notify("_claude/sdkMessage", { sessionId: ctx.params.sessionId, message });
+    }
     // Most turns here are short; one that waits for a cancel ends now.
     cancelWaiters.get(ctx.params.sessionId)?.();
     cancelWaiters.delete(ctx.params.sessionId);

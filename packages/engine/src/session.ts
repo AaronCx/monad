@@ -41,6 +41,8 @@ import {
   parseBackendId,
   QUESTION_KEY_META_KEY,
   QUEUE_MAX,
+  ULTRACODE,
+  ULTRACODE_EFFORT,
 } from "@aaroncx/protocol";
 import { checksBinding } from "./checks-binding.ts";
 import {
@@ -402,6 +404,12 @@ export interface SessionBackend {
    * message is then not sent, and the backend hears again what to run on and is asked for the turn once more.
    */
   prompt(params: PromptRequest, beforeSend: (outdated?: boolean) => void): Promise<PromptResponse>;
+  /**
+   * What the vendor still works on for the answers that it has given: settles once it has nothing more to do or to say, and rejects when
+   * it goes away before. Undefined where there is nothing. Asked as an answer is there, whose turn lasts as long (SessionManager.outlast).
+   * Optional: absent for a backend that has done all when it answers.
+   */
+  unfinished?(): Promise<void> | undefined;
   cancel(): Promise<void>;
   close(): Promise<void>;
   /**
@@ -528,6 +536,7 @@ export type BackendFactory = (
 /** A turn and a mode switch that reopens the backend exclude each other. Only the turn runs a prompt. */
 class PromptLock {
   private owner?: "turn" | "reopen";
+  private freed = Promise.withResolvers<void>();
 
   get held(): boolean {
     return this.owner !== undefined;
@@ -547,6 +556,13 @@ class PromptLock {
 
   release(): void {
     this.owner = undefined;
+    this.freed.resolve();
+    this.freed = Promise.withResolvers();
+  }
+
+  /** Settles with the next release. */
+  get released(): Promise<void> {
+    return this.freed.promise;
   }
 }
 
@@ -663,6 +679,13 @@ interface LiveSession {
   switching?: { to: SessionMode; from?: SessionMode; chose: boolean; undo?: () => void; stopped?: SessionBackend };
   /** The phone's message whose answer runs, and nothing at any other time: by it monad may say yes there (answersItself). */
   message?: SubmittedPrompt;
+  /** While the answer is there and its turn lasts on (outlast): ends the turn where a message that waits may go out now, or for a prompt that is here. */
+  letGo?: (isHere?: boolean) => void;
+  /**
+   * While a message goes out to a vendor that still works on for the one before (outlast), which can take a while where it sets another
+   * model: who answers what its agents ask is as for that message, so it waits until that is out, or was not sent. True: until a Stop.
+   */
+  goingOut?: ReturnType<typeof Promise.withResolvers<boolean>>;
   /**
    * When it asks again, where nothing asks and no message goes out until then; and the timer for that. While an answer runs
    * it is the time from before, which counts again when the message of that did not go out.
@@ -1292,6 +1315,9 @@ export class SessionManager {
           store(before);
         }
       };
+      if (mode !== "interactive") {
+        this.leaveUltracode(id); // Before the vendor is opened again, and for good if the switch fails.
+      }
       store(mode);
       if (backend) {
         try {
@@ -1542,7 +1568,8 @@ export class SessionManager {
    * Runs one prompt turn. Appends the prompt verbatim, forwards it to the
    * backend, and appends turn_ended with the backend's stopReason. A second
    * prompt while one is in flight fails with a JSON-RPC error: the ACP path
-   * does not queue (a phone's messages do, submit). options.beforeTurnEnded
+   * does not queue (a phone's messages do, submit). But one whose answer is there, and that only lasts as long as a
+   * workflow, ends for it (outlast). options.beforeTurnEnded
    * runs after the backend's turn resolves but before turn_ended is appended;
    * the review playbook uses it to place its review_report event inside the
    * turn (it must never throw). A prompt is a person sending something, so a
@@ -1569,7 +1596,13 @@ export class SessionManager {
       throw new RequestError(INVALID_PARAMS_ERROR_CODE, onlyFromThePhone(id, now), { sessionId: id }); // It has no signature.
     }
     this.endAbandoned(id);
-    if (!session.promptLock.tryAcquire("turn")) {
+    let isStopped = false;
+    if (session.letGo && !session.cancelled) {
+      const { released } = session.promptLock;
+      session.letGo(true);
+      isStopped = await released.then(() => session.cancelled === true); // A Stop or a close right behind this prompt is for it, too.
+    }
+    if (isStopped || !session.promptLock.tryAcquire("turn")) {
       throw new RequestError(
         PROMPT_IN_FLIGHT_ERROR_CODE,
         "a prompt is already in flight for this session; wait for the turn to end",
@@ -1850,8 +1883,22 @@ export class SessionManager {
       }
       throw error;
     }
+    if (to === "auto") {
+      this.leaveUltracode(id, { kind: "device", ...by });
+    }
     this.waitsAnew(session);
     return "changed";
+  }
+
+  /**
+   * A session that goes where it cannot have ULTRACODE keeps of that the effort that it runs at, as if a person had chosen it. Its next message
+   * would be refused otherwise.
+   */
+  private leaveUltracode(id: SessionId, by?: Answerer): void {
+    const record = this.mustGet(id);
+    if (record.effort === ULTRACODE) {
+      this.setOptions(id, { ...runOptions(record), effort: ULTRACODE_EFFORT }, by);
+    }
   }
 
   /**
@@ -2055,6 +2102,7 @@ export class SessionManager {
         this.goOn(session);
       }
       this.waitsAnew(session);
+      session.letGo?.(); // What waited until the session asks may go out now.
     }
     return true;
   }
@@ -2160,6 +2208,7 @@ export class SessionManager {
       session.vendorModeRestores = undefined;
       session.cancelled = false;
       session.sent = false;
+      session.goingOut = session.backend?.unfinished?.() && Promise.withResolvers();
       session.shortened = false;
       session.actedAfterCancel = false;
       session.wordsWithDenials = undefined;
@@ -2229,6 +2278,7 @@ export class SessionManager {
       }
       session.sent = true;
       session.sentOn = runsOn;
+      this.wentOut(session);
       if (deciding) {
         looks = setInterval(() => this.checkDeciding(session), this.lookAtDecidingMs);
         looks.unref?.();
@@ -2278,6 +2328,10 @@ export class SessionManager {
           response = { stopReason: "cancelled" };
         }
       }
+      const unfinished = given.unfinished?.();
+      if (unfinished) {
+        response = await this.outlast(session, response, unfinished);
+      }
       if (isOver(session)) {
         return response; // The close said how this turn ended.
       }
@@ -2317,6 +2371,38 @@ export class SessionManager {
       clearInterval(looks);
       this.finishTurn(id, session, ended);
     }
+  }
+
+  /**
+   * An answer lasts as long as what the vendor still works on for it, a workflow of Claude Code's (decision record 0007): until then the
+   * session runs, a Stop ends it, and who says yes is as for the message. It ends before that as soon as something waits that may go
+   * out now, or for a prompt of the computer's, since a workflow can take hours: the next answer lasts in its place, because the vendor is
+   * not done yet. So does the turn of one that was taken back before it was sent. Not after a Stop, which ends the workflow too.
+   */
+  private async outlast(session: LiveSession, response: PromptResponse, unfinished: Promise<void>): Promise<PromptResponse> {
+    const goesOn = Promise.withResolvers<void>();
+    if (!this.nextMayGo(session)) {
+      this.wentOut(session);
+    }
+    session.letGo = (isHere = false) => {
+      // As finishTurn has it: after another end only what goes with a no is sent.
+      const isGood = response.stopReason === "end_turn" || !session.sent || this.wordsThatWait(session) !== undefined;
+      if (!session.cancelled && (isHere || (isGood && this.nextMayGo(session)))) {
+        goesOn.resolve();
+      }
+    };
+    const isStopped = () => session.cancelled === true || this.shuttingDown;
+    try {
+      session.letGo();
+      await Promise.race([unfinished, goesOn.promise]);
+    } catch (error) {
+      if (!isStopped()) {
+        throw error; // Otherwise the vendor went away because it was ended.
+      }
+    } finally {
+      session.letGo = undefined;
+    }
+    return isStopped() ? { ...response, stopReason: "cancelled" } : response;
   }
 
   /**
@@ -2576,6 +2662,7 @@ export class SessionManager {
    * Never throws: it runs where a turn ends.
    */
   private finishTurn(id: SessionId, session: LiveSession, ended: "ok" | "stopped" | "failed"): void {
+    this.wentOut(session);
     session.promptLock.release();
     session.lastTurnAt = Date.now();
     session.checksAllowed = [];
@@ -2611,6 +2698,12 @@ export class SessionManager {
     }
   }
 
+  /** The message of the turn is out, or was not sent: what waited for that is asked now (LiveSession.goingOut). */
+  private wentOut(session: LiveSession): void {
+    session.goingOut?.resolve(false);
+    session.goingOut = undefined;
+  }
+
   /** What a person wrote with a no in the turn that runs, and that still waits. */
   private wordsThatWait({ id, wordsWithDenials }: LiveSession): string | undefined {
     return wordsWithDenials?.find((promptId) => this.store.writing.promptRow(id, promptId)?.state === "queued");
@@ -2618,8 +2711,13 @@ export class SessionManager {
 
   /** Whether finishTurn will go on with them (BackendHooks.wordsFollow), as things stand. */
   private wordsFollow(session: LiveSession): boolean {
-    if (this.wordsThatWait(session) === undefined || this.store.writing.held(session.id)) {
-      return false; // A cancel holds them too.
+    return this.wordsThatWait(session) !== undefined && this.nextMayGo(session);
+  }
+
+  /** Whether a message waits that may go out now. */
+  private nextMayGo(session: LiveSession): boolean {
+    if (this.store.writing.held(session.id)) {
+      return false; // As after a cancel.
     }
     // startNext takes back what is over, and goes on behind it.
     const next = this.store.writing.queue(session.id).find((message) => this.keepsBack(session, message)?.why !== "over");
@@ -2793,6 +2891,7 @@ export class SessionManager {
       this.holdQueue(id, run);
     }
     try {
+      session?.goingOut?.resolve(true);
       this.policy.cancel(id, by);
     } finally {
       await session?.backend?.cancel();
@@ -3418,6 +3517,9 @@ export class SessionManager {
   }
 
   private changed(change: SessionChange): void {
+    if (change.kind === "queue") {
+      this.live.get(change.sessionId)?.letGo?.();
+    }
     for (const observer of this.observers) {
       try {
         observer(change);
@@ -3498,6 +3600,11 @@ export class SessionManager {
           }
         }),
         requestPermission: (params, signal) => {
+          if (session.goingOut) {
+            return session.goingOut.promise.then((isStopped) =>
+              isStopped || signal?.aborted ? { outcome: { outcome: "cancelled" } } : hooks.requestPermission(params, signal),
+            );
+          }
           if (isOver(session)) {
             return Promise.resolve({ outcome: { outcome: "cancelled" } });
           }

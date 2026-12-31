@@ -274,8 +274,8 @@ export class InteractiveSession implements PermissionPrompter {
   private readonly folder: string;
   private rl?: readline.Interface;
   private state: InputState = "idle";
-  /** Whether a turn sent from here runs. A question can outlive it: the state after one follows from this, not from before it. */
-  private turnRuns = false;
+  /** How many turns sent from here run or are refused. A question can outlive them: the state after one follows from this, not from before it. */
+  private turns = 0;
   /** The turn ended while a question was on the screen: the prompt comes after the last one. */
   private promptDue = false;
   /** Takes the line that answers; undefined when stdin ended before one came. */
@@ -371,20 +371,18 @@ export class InteractiveSession implements PermissionPrompter {
           this.permissionResolve?.(line);
           return;
         }
-        if (this.state === "turn") {
-          this.renderer.line(this.renderer.dim("(a turn is in flight; wait for it to end)"));
-          rl.prompt();
-          return;
-        }
         if (!line) {
           rl.prompt();
           return;
         }
+        // Also while a turn runs: monadd ends one that only lasts for a workflow, and refuses the line in any other.
         this.state = "turn";
-        this.turnRuns = true;
-        currentTurn = this.sendPrompt(line).finally(() => {
-          this.turnRuns = false;
-          currentTurn = undefined;
+        this.turns += 1;
+        const turn = this.sendPrompt(line).finally(() => {
+          this.turns -= 1;
+          if (this.turns > 0) {
+            return;
+          }
           if (this.state === "permission") {
             this.promptDue = true; // The next line answers the question.
             return;
@@ -394,6 +392,7 @@ export class InteractiveSession implements PermissionPrompter {
             rl.prompt();
           }
         });
+        currentTurn = Promise.all([currentTurn, turn]);
       });
       rl.on("close", () => {
         this.closing = true;
@@ -558,7 +557,7 @@ export class InteractiveSession implements PermissionPrompter {
         this.renderer.line(`pick 1-${options.length}, or q to cancel`);
       }
     } finally {
-      this.state = this.turnRuns ? "turn" : "idle";
+      this.state = this.turns > 0 ? "turn" : "idle";
       this.renderer.flush();
     }
   }

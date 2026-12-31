@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
-import { type DaemonInfo, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionOptionsSchema } from "@aaroncx/protocol";
+import { type DaemonInfo, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionOptionsSchema, ULTRACODE } from "@aaroncx/protocol";
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
@@ -47,7 +47,7 @@ afterEach(async () => {
 });
 
 const vendorLog = () => join(root, "vendor.jsonl");
-function vendorCalls(): Array<{ pid: number; method: string; text?: string; model?: string; effort?: string }> {
+function vendorCalls(): Array<{ pid: number; method: string; text?: string; model?: string; effort?: string; ultracode?: string }> {
   return existsSync(vendorLog())
     ? readFileSync(vendorLog(), "utf8")
         .split("\n")
@@ -159,6 +159,32 @@ test("a chat with Claude: chosen while its process sleeps, kept over a restart, 
     ["two", "sonnet", "default"],
     ["three", "sonnet", "low"],
     ["four", "opus", "low"],
+  ]);
+});
+
+test("a chat with ultracode: started with it, after a restart, and off with another effort", async () => {
+  // The person has it on in Claude Code's own settings, so each of its processes begins with it.
+  let phone = await pairedPhone(await boot("--ultracode=on"));
+  const id = await chat(phone, { backend: "claude-acp", model: "opus", effort: ULTRACODE }, "one");
+  const efforts = ["default", "low", "medium", "high", "xhigh", ULTRACODE];
+  const effortsOf = (models: Array<{ id: string; efforts?: string[] }>) => models.find((model) => model.id === "opus")?.efforts;
+  expect(effortsOf((await phone.machine()).json.backends[0].models)).toEqual(efforts);
+  const answer = SessionOptionsSchema.parse((await phone.send("GET", `/app/v1/sessions/${id}/options`)).json);
+  expect([answer.effort, effortsOf(answer.models)]).toEqual([ULTRACODE, efforts]);
+
+  phone = await restart(phone, "--ultracode=off");
+  await say(phone, id, "second", "two");
+  await waitFor(() => vendorRan().length === 2, "the second message", 60_000);
+  await idle(phone, id);
+  phone = await restart(phone, "--ultracode=on");
+  expect(await options(phone, id, { effort: "low" })).toMatchObject({ model: "opus", effort: "low" });
+  await say(phone, id, "third", "three");
+  await waitFor(() => vendorRan().length === 3, "the third message", 60_000);
+  await idle(phone, id);
+  expect(vendorCalls().flatMap(({ method, text, effort, ultracode }) => (method === "session/prompt" ? [[text, effort, ultracode]] : []))).toEqual([
+    ["one", "xhigh", "on"],
+    ["two", "xhigh", "on"],
+    ["three", "low", "off"],
   ]);
 });
 

@@ -280,7 +280,7 @@ killed (packages/backends/test/vendor-shutdown.test.ts).
 
 An untrusted session's vendor gets `GIT_CONFIG_COUNT` with git settings in its environment
 (vendorGitEnv), and starts with `includeGitInstructions: false` and without the `Agent`,
-`EnterWorktree` and `Workflow` tools (vendorSessionMeta). Decision record 0009, Re-verified for R1
+`EnterWorktree` and `Workflow` tools (vendorSessionMeta; a chat and a copy have `Workflow` since 2026-12-30). Decision record 0009, Re-verified for R1
 Unit 2, has why and the measurements. They are passed the way the session options above are, so
 the adapter still gets HOME-and-PATH plus these variables on POSIX, and the Windows list plus
 these variables on Windows. On a git older than 2.38, which ignores some of those settings, an

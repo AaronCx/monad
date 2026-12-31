@@ -888,6 +888,33 @@ there holds from the next message on (record 0011, "Another model").
   (`not_writable`) that is not closed (`session_closed`), and a device has ten a minute (`OPTION_CHANGES_PER_MINUTE`, then
   429 `too_many_changes`).
 
+**Ultracode** (2026-12-30) is one more effort, `"ultracode"`, behind the others of a Claude model. It is what Claude Code's own
+`--effort ultracode` is: the model runs at the effort `xhigh`, and Claude Code tells it to do each larger task with a workflow, whatever that
+costs. There is no field and no capability for it: it stands in `efforts`, in the body of a start or of `PUT .../options`, in the summary and in
+`options_changed` where any effort stands, and an app that has never heard of it shows it as one more word of the list.
+
+- *What Claude gets.* The effort `xhigh`, and its session option `ultracode` set to `on`. Any other effort sets that to `off`. Both are set again
+  like the model, before every message and in every new process, because Claude Code forgets the option with its process. Where no
+  effort was chosen both are left to it, and what monad had set is given back. MEASURED against the pinned Claude Code
+  (`packages/backends/test/vendor-ultracode.test.ts`): the effort of each request, and what the model was told, after each such change.
+- *Which models have it.* Those of which Claude Code says so while they run: they have `xhigh`, and the person's plan and settings leave workflows on.
+  It is learned like the efforts, so a model has it in the list once it ran here after this change. A message to a model without it waits, as with
+  any effort that is refused.
+- *Which sessions can have it.* The ones that have workflows and are for work with a person: a session in a registered folder, also where nothing
+  asks, one in a copy of it, and a chat (the last two always ask, record 0018). Not fix mode, not a review, not a pull request, not a picked folder,
+  and not where Claude decides by itself. The rule is `vendorHasUltracode` in `claude.ts`. Claude Code offers the option in those too, and would tell
+  the model to use a tool that most of them do not have (a fix session in the person's own folder does). So a session's
+  own list leaves it out, a start and a choice with it are `effort_unavailable` with `Ultracode is not there in fix mode, in a picked folder, or where
+  Claude decides by itself.`, and its backend refuses it once more. The machine's list is for every start, so it has it.
+- *A session that becomes one of those* goes on at `xhigh`: a switch to fix mode or to a review, and the choice that Claude decides, make that change
+  with an `options_changed` of whoever did it. It stays, also when the switch fails and when the session goes back.
+- *The person's own settings.* `"ultracode": true` in Claude Code's settings starts every process with it on. That counts where nobody chose an effort, as before.
+  Beside a chosen one, and in a session that cannot have it, monad turns it off.
+- *What monad does not see.* `/effort ultracode` typed as a message tells the model the same, while the option goes on saying `off` and the phone
+  shows the effort as before, until another effort is chosen or the process ends. And the word `ultracode` anywhere in a message has Claude Code tell the
+  model to use workflows for that one message. MEASURED, both also in a session without the tool, where it comes to nothing. A person wrote it, so monad leaves it.
+- *Who may.* As with any effort no signature is needed, so somebody with the phone's token alone can make the next message dearer. In a start it is signed with the rest.
+
 **Another provider in a session** (capability `providers-v1`). A chat on monad's own loop can go on at any model of the
 machine's list that is monad's own, whoever runs it. Record 0017 says who may get a chat and why; this is the wire.
 
@@ -1332,6 +1359,10 @@ monadd was killed, before the harness had answered the stop; and one of a monadd
 - a step of monad's own loop whose server gave no count, or 0, for example because the time was over (`monad.sh/usagePartial` in the answer);
 - a turn in which Codex or opencode shortened the conversation by itself. Their answers leave out what that used, and only an update in
   the turn says that it happened (`shortensUnsaid`);
+- an answer of Claude Code during which a workflow ran (record 0007): the answer has nothing of what the agents used after it was given.
+  What Claude says once the workflow is over is counted as one more turn that is not known, as below. MEASURED: what the agents had used by
+  then is in the answer to the next message, where that ended the turn or came after a Stop. So a small message after a Stop can say many
+  tokens, and nothing says why. The sum counts none twice. After a workflow that ran to its end no answer has them;
 - the first count of Claude Code after it took up a conversation from before: the adapter leaves out helpers and what Claude does on the side.
 
 **Each harness counts in its own way,** and `packages/engine/src/usage.ts` is the only place that knows how. Measured with the pinned

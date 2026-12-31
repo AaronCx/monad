@@ -27,7 +27,18 @@ import {
   SessionOptionError,
   type SetSessionModeOptions,
 } from "@aaroncx/engine";
-import { COMMANDS_META_KEY, NO_ENDS_ANSWER_META_KEY, PARTS_META_KEY, type SessionId, type SessionMode, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
+import {
+  COMMANDS_META_KEY,
+  NO_ENDS_ANSWER_META_KEY,
+  PARTS_META_KEY,
+  type SessionId,
+  type SessionMode,
+  UNREAD_META_KEY,
+  ULTRACODE,
+  ULTRACODE_EFFORT,
+  USAGE_PARTIAL_META_KEY,
+  WORKTREE_META_KEY,
+} from "@aaroncx/protocol";
 import type { AcpHarness, VendorDecides } from "./harness.ts";
 import { signalTree } from "./process-tree.ts";
 
@@ -133,6 +144,17 @@ const WORKTREE_TOOLS: unknown[] = ["EnterWorktree", "Workflow"];
  */
 const MAY_LAST: unknown[] = ["Read", "Glob", "Grep", "ExitPlanMode"];
 
+/** In what claude-agent-acp tells on the messages of Claude Code that monad wants to have (TOLD_ON in claude.ts). */
+const TOLD_ON_METHOD = "_claude/sdkMessage";
+/** How often it is looked at whether Claude Code is still there while a workflow of its runs. */
+const LOOK_AT_CLAUDE_MS = 1_000;
+/** An option that nothing has. Setting it changes nothing, and says whether Claude Code is there: only then is it the option that is wrong. */
+const NO_OPTION = "monad-is-it-there";
+const INVALID_PARAMS = -32602;
+/** How long a workflow has to end after a Stop (AcpClientBackendOptions.stopWorkflowMs). An answer the adapter itself gives up after as long. */
+const STOP_WORKFLOW_MS = 30_000;
+const WORKFLOW_LOST = "The agent's program ended while a workflow ran. What its agents changed stays. Ask Claude to take the workflow up again.";
+
 /** What claude-agent-acp says of a tool call beside ACP's own fields. */
 function claudeCodeOf(call: { _meta?: unknown }): Json {
   const claudeCode = isRecord(call._meta) ? call._meta.claudeCode : undefined;
@@ -203,6 +225,8 @@ export interface AcpClientBackendOptions {
   effortOf?: (model: string) => string | undefined;
   /** The vendor is to decide by itself, for an interactive session (decision record 0018): then it runs in that mode of its own. */
   decides?: boolean;
+  /** Whether the session can have the effort ULTRACODE in a mode. Absent means in none. */
+  hasUltracode?: (mode: SessionMode) => boolean;
   /** The session's log says last that it is in the mode in which the vendor plans (VendorDecides.planMode). One that decides by itself stays there. */
   plans?: boolean;
   /**
@@ -240,6 +264,8 @@ export interface AcpClientBackendOptions {
    * never. claude.ts derives it from the same vendorSessionMeta.
    */
   needsReopenFor?: (mode: SessionMode) => boolean;
+  /** How long a workflow has to end after a Stop, before the vendor is ended (STOP_WORKFLOW_MS when absent). Injectable for tests. */
+  stopWorkflowMs?: number;
   /**
    * The BackendFactory's signal, aborted when monad shuts down or the session
    * is closed before the factory has handed this backend back. Once it is aborted no vendor is
@@ -408,17 +434,27 @@ export class AcpClientBackend implements SessionBackend {
   private wantedOptions: { model?: string; effort?: string } = {};
   /** Whether monad set an effort in this vendor process, which stays there until another one is set. */
   private effortSet = false;
+  /** What the vendor's option for ULTRACODE said before monad changed it in this process. */
+  private ownUltracode?: string;
   /** Whether the vendor called one of WORKTREE_TOOLS. A refused call counts too: a card that says too much is not wrong. */
   private mayHaveLeftFolder = false;
+  /**
+   * There since Claude Code had a workflow, until it is idle (unfinished). Not only while one runs: one that fails at once is over before
+   * the answer that started it, and Claude still says what came of it.
+   */
+  private workflow?: ReturnType<typeof Promise.withResolvers<void>>;
+  /** Whether there was one at some time since the last message went out. */
+  private hadWorkflow = false;
 
   private constructor(options: AcpClientBackendOptions, proc: VendorProcess) {
     this.options = options;
     this.plans = options.plans ?? false;
     this.proc = proc;
-    proc.exited.then(
-      () => this.exited.abort(),
-      () => this.exited.abort(),
-    );
+    const gone = () => {
+      this.exited.abort();
+      this.workflow?.reject(new Error(WORKFLOW_LOST));
+    };
+    proc.exited.then(gone, gone);
   }
 
   /** Spawns the vendor agent, connects, and runs initialize. */
@@ -432,6 +468,9 @@ export class AcpClientBackend implements SessionBackend {
     backend.connection = client({ name: "monad-daemon" })
       .onNotification(methods.client.session.update, (ctx) => {
         backend.handleUpdate(ctx.params);
+      })
+      .onNotification(TOLD_ON_METHOD, (params: unknown) => (isRecord(params) && isRecord(params.message) ? params.message : {}), (ctx) => {
+        backend.handleToldOn(ctx.params);
       })
       .onRequest(methods.client.session.requestPermission, (ctx) =>
         backend.handlePermission(ctx.params, ctx.signal),
@@ -607,50 +646,92 @@ export class AcpClientBackend implements SessionBackend {
    */
   async applyOptions(wanted: { model?: string; effort?: string }): Promise<void> {
     this.wantedOptions = wanted;
-    const sessionId = this.requireVendorSessionId();
-    for (const name of ["model", "effort"] as const) {
-      const configId = this.options.harness.options[name];
-      const option = this.configOptions?.find((candidate) => candidate.id === configId);
-      const values = option && selectValues(option);
-      let value = wanted[name];
-      if (value === undefined && name === "effort") {
-        const own = this.ownEffort();
-        value = values?.some((offered) => offered.value === own) ? own : undefined;
-      }
-      if (value === undefined) {
-        continue;
-      }
-      if (!option || !values?.some((offered) => offered.value === value)) {
-        const offered = values?.map((entry) => entry.value).join(", ") || "none";
-        throw new SessionOptionError(name, `the vendor does not offer ${name} "${value}" (offered: ${offered})`);
-      }
-      if (option.currentValue !== value) {
-        let response: { configOptions?: SessionConfigOption[] | null };
-        try {
-          response = await this.connection.agent.request(methods.agent.session.setConfigOption, {
-            sessionId,
-            configId,
-            value,
-          });
-        } catch (error) {
-          if (!(error instanceof RequestError)) {
-            throw error; // No answer: its process ended, and another model would not help.
-          }
-          throw new SessionOptionError(name, `the vendor refused ${name} "${value}": ${errorMessage(error)}`, { cause: error });
+    if (wanted.model !== undefined) {
+      await this.setOption("model", wanted.model);
+    }
+    const efforts = this.efforts();
+    if (wanted.effort === ULTRACODE && !(this.mayHaveUltracode() && efforts.includes(ULTRACODE))) {
+      const why = this.mayHaveUltracode() ? `the vendor does not offer effort "${ULTRACODE}" (offered: ${efforts.join(", ") || "none"})` : `this session cannot have effort "${ULTRACODE}"`;
+      throw new SessionOptionError("effort", why);
+    }
+    const own = this.ownEffort();
+    const effort = wanted.effort === ULTRACODE ? ULTRACODE_EFFORT : (wanted.effort ?? (own !== undefined && efforts.includes(own) ? own : undefined));
+    if (effort !== undefined) {
+      await this.setOption("effort", effort);
+      this.effortSet = wanted.effort !== undefined;
+    }
+    await this.applyUltracode(wanted.effort);
+  }
+
+  /**
+   * The vendor's own option for ULTRACODE is on for that effort alone. The person's settings can turn it on as well: that counts where
+   * nobody chose an effort, and never where the session cannot have that one, since in most of those the model would be told to use a tool
+   * that is not there.
+   */
+  private async applyUltracode(effort: string | undefined): Promise<void> {
+    const now = this.configOptions?.find(({ id }) => id === this.options.harness.options.ultracode)?.currentValue;
+    if (typeof now !== "string") {
+      return; // Nothing has it, or not this model.
+    }
+    const value = effort === ULTRACODE ? "on" : effort !== undefined || !this.mayHaveUltracode() ? "off" : this.ownUltracode;
+    if (value !== undefined && value !== now) {
+      this.ownUltracode ??= now;
+      await this.setOption("ultracode", value);
+    }
+  }
+
+  private mayHaveUltracode(): boolean {
+    return this.appliedMode !== undefined && this.options.hasUltracode?.(this.appliedMode) === true;
+  }
+
+  /** Sets one of the vendor's options, where it has another value, and throws SessionOptionError where it does not have this one then. */
+  private async setOption(name: "model" | "effort" | "ultracode", value: string): Promise<void> {
+    const refused = (message: string, cause?: ErrorOptions) => new SessionOptionError(name === "model" ? "model" : "effort", message, cause);
+    const configId = this.options.harness.options[name];
+    const option = this.configOptions?.find((candidate) => candidate.id === configId);
+    const values = option && selectValues(option);
+    if (configId === undefined || !option || !values?.some((offered) => offered.value === value)) {
+      const offered = values?.map((entry) => entry.value).join(", ") || "none";
+      throw refused(`the vendor does not offer ${name} "${value}" (offered: ${offered})`);
+    }
+    if (option.currentValue !== value) {
+      let response: { configOptions?: SessionConfigOption[] | null };
+      try {
+        response = await this.connection.agent.request(methods.agent.session.setConfigOption, {
+          sessionId: this.requireVendorSessionId(),
+          configId,
+          value,
+        });
+      } catch (error) {
+        if (!(error instanceof RequestError)) {
+          throw error; // No answer: its process ended, and another model would not help.
         }
-        this.configOptions = response.configOptions ?? this.configOptions;
-        if (name === "model") {
-          this.noteOffer(); // The efforts of this model were not known before it ran.
-        }
+        throw refused(`the vendor refused ${name} "${value}": ${errorMessage(error)}`, { cause: error });
       }
-      const now = this.configOptions?.find((candidate) => candidate.id === configId);
-      if (now?.currentValue !== value) {
-        throw new SessionOptionError(name, `the vendor did not take ${name} "${value}"`);
-      }
-      if (name === "effort") {
-        this.effortSet = wanted.effort !== undefined;
+      this.configOptions = response.configOptions ?? this.configOptions;
+      if (name === "model") {
+        this.noteOffer(); // The efforts of this model were not known before it ran.
       }
     }
+    const now = this.configOptions?.find((candidate) => candidate.id === configId);
+    if (now?.currentValue !== value) {
+      throw refused(`the vendor did not take ${name} "${value}"`);
+    }
+  }
+
+  /**
+   * The efforts of the model that runs now, none where the vendor has no option for them. ULTRACODE is behind them where it has its own
+   * option for that, whether or not this session can have it: the machine's list learns from every session, and who shows a session's own
+   * takes it out (vendorHasUltracode).
+   */
+  private efforts(): string[] {
+    const { effort, ultracode } = this.options.harness.options;
+    const valuesOf = (id: string | undefined) => {
+      const option = this.configOptions?.find((candidate) => candidate.id === id);
+      return (option && selectValues(option))?.map(({ value }) => value) ?? [];
+    };
+    const efforts = valuesOf(effort);
+    return efforts.includes(ULTRACODE_EFFORT) && valuesOf(ultracode).includes("on") ? [...efforts, ULTRACODE] : efforts;
   }
 
   /** The effort that a session without one of its own gets, or undefined where the vendor has that already. */
@@ -674,8 +755,7 @@ export class AcpClientBackend implements SessionBackend {
   }
 
   /**
-   * What the vendor offers of models and efforts, from its config options: the efforts of its current model, which has
-   * none where the vendor has no option for them.
+   * What the vendor offers of models and efforts, from its config options: the efforts of its current model alone.
    */
   offer(): BackendOffer | undefined {
     const { options: ids } = this.options.harness;
@@ -684,8 +764,7 @@ export class AcpClientBackend implements SessionBackend {
     if (!model || !models) {
       return undefined;
     }
-    const effort = this.configOptions?.find((option) => option.id === ids.effort);
-    const efforts = (effort && selectValues(effort))?.map((entry) => entry.value) ?? [];
+    const efforts = this.efforts();
     return {
       models: models.map((entry) => ({
         id: entry.value,
@@ -741,16 +820,29 @@ export class AcpClientBackend implements SessionBackend {
       this.plans = false;
       this.options.hooks.onUpdate({ sessionId: this.options.monadSessionId, update: { sessionUpdate: "current_mode_update", currentModeId: this.modeId } });
     }
-    return await this.connection.agent.request(methods.agent.session.prompt, {
+    this.hadWorkflow = this.workflow !== undefined;
+    const response = await this.connection.agent.request(methods.agent.session.prompt, {
       ...params,
       sessionId: this.requireVendorSessionId(),
     });
+    // Without what the agents of a workflow use from here on, and what Claude says of it afterwards. The answer to the next message has it, if
+    // the workflow still runs then or was stopped, and none if it had ended (measured on 0.119.2).
+    return this.hadWorkflow ? { ...response, _meta: { ...response._meta, [USAGE_PARTIAL_META_KEY]: true } } : response;
   }
 
-  /** Cancels the in-flight turn (fire-and-forget notification per ACP). */
+  /** See SessionBackend.unfinished: Claude Code's answer says that a workflow was started, and its agents begin to work then. */
+  unfinished(): Promise<void> | undefined {
+    return this.workflow?.promise;
+  }
+
+  /** Cancels the in-flight turn (fire-and-forget notification per ACP), and the workflow that it lasts for (unfinished). */
   async cancel(): Promise<void> {
     if (!this.vendorSessionId) {
       return;
+    }
+    const { workflow } = this;
+    if (workflow) {
+      setTimeout(() => (this.workflow === workflow ? this.close() : undefined), this.options.stopWorkflowMs ?? STOP_WORKFLOW_MS).unref?.();
     }
     await this.connection.agent.notify(methods.agent.session.cancel, {
       sessionId: this.vendorSessionId,
@@ -771,6 +863,36 @@ export class AcpClientBackend implements SessionBackend {
   private async stop(): Promise<void> {
     this.connection?.close();
     await endVendor(this.proc);
+  }
+
+  private handleToldOn({ subtype, state, tasks }: Json): void {
+    if (subtype === "background_tasks_changed" && Array.isArray(tasks) && tasks.some((task) => isRecord(task) && task.task_type === "local_workflow")) {
+      this.hadWorkflow = true;
+      this.workflow ??= this.beginWorkflow();
+    } else if (subtype === "session_state_changed" && state === "idle") {
+      this.workflow?.resolve();
+      this.workflow = undefined;
+    }
+  }
+
+  /**
+   * Claude Code can end while its adapter goes on, which says so of an answer and otherwise nowhere, and a Stop comes to nothing then
+   * (measured on 0.119.2). `session/status` does not tell: it is still "open" where Claude Code ended without an error. So the adapter is
+   * asked for something that needs Claude Code (NO_OPTION), and ended too, and the next message starts both again.
+   */
+  private beginWorkflow(): NonNullable<AcpClientBackend["workflow"]> {
+    const workflow = Promise.withResolvers<void>();
+    const sessionId = this.requireVendorSessionId();
+    const look = setInterval(() => {
+      this.connection.agent.request(methods.agent.session.setConfigOption, { sessionId, configId: NO_OPTION, value: "" }).catch((error) => {
+        const isGone = error instanceof RequestError && error.code !== INVALID_PARAMS;
+        return isGone ? this.close() : undefined; // Of the adapter's own end monad hears otherwise.
+      });
+    }, LOOK_AT_CLAUDE_MS);
+    look.unref?.();
+    const over = () => clearInterval(look);
+    workflow.promise.then(over, over); // Between two answers nobody else hears of its end.
+    return workflow;
   }
 
   private handleUpdate(params: SessionNotification): void {

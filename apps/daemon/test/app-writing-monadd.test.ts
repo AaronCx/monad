@@ -56,6 +56,7 @@ interface Logged {
       settingSources?: string[];
       strictMcpConfig?: boolean;
       additionalDirectories?: string[];
+      disallowedTools?: string[];
       managedSettings?: { permissions: { deny: string[] } };
     };
   };
@@ -230,7 +231,7 @@ describe("writing to a real monadd", () => {
     computer.connection.close();
   });
 
-  test("so is one in a copy, in both modes, with the rules that git does not carry into it; a chat has none", async () => {
+  test("so is one in a copy, in both modes, with the rules that git does not carry into it; a chat has none; both have workflows, but not in fix mode", async () => {
     const project = (await phone.send("GET", "/app/v1/projects")).json.projects[0];
     mkdirSync(join(folder, ".claude"));
     writeFileSync(join(folder, ".claude", "settings.local.json"), JSON.stringify({ permissions: { deny: ["Read(./mine)"] } }));
@@ -238,13 +239,13 @@ describe("writing to a real monadd", () => {
       const before = vendorCalls().length;
       const started = await signedStart(phone, { backend: "claude-acp", mode: "interactive", ...more, prompt: { id, text: id } });
       expect(started.status).toBe(200);
-      const deny = vendorCalls().slice(before).find(({ options }) => options)?.options?.options.managedSettings?.permissions.deny;
-      return [opened(before), deny?.includes("Read(./mine)")];
+      const { managedSettings, disallowedTools } = vendorCalls().slice(before).find(({ options }) => options)?.options?.options ?? {};
+      return [opened(before), managedSettings?.permissions.deny.includes("Read(./mine)"), !disallowedTools?.includes("Workflow")];
     };
     const instructed = [[["session/new", ["user"], true, ["."]]], true];
-    expect(await start("a-copy", { projectId: project.id, ownCopy: true })).toEqual(instructed);
-    expect(await start("a-fix", { projectId: project.id, ownCopy: true, mode: "fix" })).toEqual(instructed);
-    expect(await start("a-chat", {})).toEqual([[["session/new", ["user"], true, undefined]], false]);
+    expect(await start("a-copy", { projectId: project.id, ownCopy: true })).toEqual([...instructed, true]);
+    expect(await start("a-fix", { projectId: project.id, ownCopy: true, mode: "fix" })).toEqual([...instructed, false]);
+    expect(await start("a-chat", {})).toEqual([[["session/new", ["user"], true, undefined]], false, true]);
     rmSync(join(folder, ".claude"), { recursive: true });
   });
 
