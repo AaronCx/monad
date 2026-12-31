@@ -116,7 +116,8 @@ the sessions used", has the rules.
   the code attacked by two readers, with a third and a fourth who tried to refute what they found, and a fifth who read the mends. Work that Claude Code did by itself had been
   counted twice in one order of its messages and never in another; a turn whose monadd had died was lost when another one went on with the session.
 - The app's page (built 2026-12-26 on `usage-1`) has the sums by day, model, harness, project, session and computer, and says where a number is too low
-  or not known. A computer whose monad is older is named and not asked. Tried with a stand-in for the computer only, not with a real monadd.
+  or not known. A computer whose monad is older is named and not asked. Tried with a stand-in for the computer only, not with a real monadd:
+  2,015 tests of the engine and 116 UI tests on a simulated iPhone Duo pass, and 5 that turn the phone are skipped there. The pictures were looked at.
 - Not there: costs, and a command for the computer.
 
 ## A review reads only the pull request's folder
@@ -2007,8 +2008,9 @@ Limits that remain:
 
 - No iPhone, no real `monadd` and no real judge: the engine is tested with the recorded requests and answers of monadd
   (`modes-examples.json`, `auto-examples.json`, the same bytes on both sides), and the screens with a stand-in.
-- The 16 blank pictures are those of the whole sheet and of the whole pages with very large letters. They were higher than a simulator
-  can draw. A UI test starts such a session with the largest letters, but nobody has looked at these pages from top to bottom in them.
+- The 16 blank pictures were those of the whole sheet and of the whole pages with very large letters. They were higher than a simulator
+  can draw. Since the page of token counts came they are drawn half as large, a blank picture makes the run fail, and these pages were
+  looked at from top to bottom: all of their text can be read.
 - That a choice got lost is known only while the app runs. After that the session itself says what holds there. While it runs the
   sentence about it stays until "Ask me" was tapped, also when the lost request can no longer arrive.
 - The page for "Nothing asks" has a sentence about workflows, for Claude Code with the effort `ultracode`. The app was never tried with a
