@@ -524,8 +524,16 @@ holdout trial may be read, and nothing of one is kept but its row.
   10 different ones. The moment with the longer history than the model saw is not among the 11.
 - What the check does not say: that the calls are good ones. Nobody judged them. The difference between the two ways is within what chance
   gives (11 and 9 of 11). What is clear is the length: the model does not think it all over again, and that leaves more time in a trial.
-- Builds: baseline <commit>, which does not run and is what the diff is read against; change <commit>, one commit on exactly that. Both
-  open until the run is agreed on.
+- Builds: baseline 670805165b0c5a5ee95fbdb29046fb244a60f04b, which does not run and is what the diff is read against. It is `main` at
+  ca1ea6e0 with this journal, the script for the rule and its test, and nothing else. Change a2ecd875261f9022daa332abb3d46faa8279f07f, one
+  commit on exactly that, built with Bun 1.3.14, code aa1cdc5c223a181732e7ecc5b64bc407a37ecfaed18c99fbb25daf9505d03727.
+- Agreed on 2026-12-31, after the check and before the first trial: the owner said yes to the three points in which the rule differs from
+  the plan of this programme, and gave the machine with the model for the night.
+- How it is run: rounds 1 and 2 on that evening. If the look says go on, rounds 3 to 5 begin right after it and stop in the morning at the
+  end that was agreed, and what is left of them runs when the machine is free again. Nobody looks at more than the script says.
+- Before the first trial the built program went through Harbor with its public hello-world task and a stand-in for the model, which cut its
+  first answer: the turn went on, the command ran and the task's test passed. That is no trial of this build: no task of the suites, no
+  model and no row.
 - Run, and earlier runs of the same builds with the reason they do not count: not run yet.
 - Result:
 - Verdict:
