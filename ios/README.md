@@ -96,15 +96,19 @@ In the same network as a computer the app can reach it without Tailscale. For th
 `monad device expose --home` on the computer: it opens a door there for the phones that are paired. No phone is
 paired anew. The phone has to hear of it once through Tailscale. Open **Settings** and leave it open until the line
 under the computer says "In the same network, without Tailscale". From then on Tailscale can be off at home, and
-on the go everything goes through it as before. A computer with an older `monadd` has no such door. Then nothing is
-looked for, and **Settings** has no such line.
+on the go everything goes through it as before. `monad device unexpose --home` closes the door again. A computer with
+an older `monadd` has no such door. Then nothing is looked for, and **Settings** has no such line.
+
+In a house with two routers the line says "Through Tailscale" for as long as Tailscale works. Switch Tailscale off
+once to see whether the way at home works.
 
 iOS asks once whether monad may use the local network, the first time that the phone is in one network with such a
 computer. After a no everything goes through Tailscale. **Settings** says so at the computer, with a button to
 where it can be allowed.
 
 **Settings** also says when the computer named an address in the network of the phone and did not answer there. At
-home its firewall may keep the phone out.
+home its firewall may keep the phone out. While **Settings** is open the phone asks the computer for its addresses
+again and knocks once more.
 
 **How the way is chosen.** The phone knocks at the addresses of the computer that are in its own network, and looks
 whether whoever answers has the key of the pairing. Only then do requests go there, and nothing of one is sent
@@ -113,6 +117,10 @@ phone was at home right before. Once Tailscale has reached nobody either, they w
 The phone looks again when the network changes, when the app comes to the front, when you tap **Try again**, when
 the computer names other addresses, and before the request that follows a broken connection. Nothing looks by the
 clock, except **Settings** while it is open.
+
+A computer that shows its key at home can still bring nothing there. When its connection broke twice in a row, or two
+streams of news in a row came no further than their beginning, the phone goes through Tailscale until it has a reason
+to look again.
 
 The other addresses of the computer are asked only when nobody could be reached through Tailscale. Its name in
 `.local` is asked for only in a network where the phone has found it before, because everybody in a network hears

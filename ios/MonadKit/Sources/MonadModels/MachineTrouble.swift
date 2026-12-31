@@ -116,9 +116,11 @@ extension MachineModel {
         if way.isRefused { return "Through Tailscale. \(Words.notAllowed)" }
         if way.isSilent { return "Through Tailscale. It did not answer in this network. At home, its firewall may keep this phone out." }
         if way.hasHome { return "Through Tailscale" }
-        return "Through Tailscale. To reach it at home without Tailscale, run \"monad device expose --home\" on the computer. "
-            + "Keep this page open until this line changes."
+        return "Through Tailscale. To reach it at home without Tailscale, run this on the computer, and keep this page open until this line changes:"
     }
+
+    /// What `wayLine` says to run there. It stands alone, or large letters would break it at a hyphen.
+    public var wayCommand: String? { reach == .online && info?.supportsWays == true && !way.hasHome ? "monad device expose --home" : nil }
 
     /// Why nothing can be started there now. Nil when it is there.
     public var absence: String? {
