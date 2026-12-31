@@ -124,10 +124,10 @@ import Testing
         #expect(PhotoWords.behind == "Not sent yet, because of the message before it.")
         #expect(PhotoWords.behindTaken == "Not sent yet, because the message before it was taken back.")
         #expect(
-            PhotoWords.notInSight(inDoubt: false) == "A message with photos was not sent yet, because it needs your fingerprint. Go to the end and tap Again.")
+            PhotoWords.notInSight(inDoubt: false) == "A message with photos was not sent yet, because it needs your fingerprint. Tap Again while its photos are on screen.")
         #expect(
             PhotoWords.notInSight(inDoubt: true)
-                == "Not sure whether a message with photos arrived. Trying again needs your fingerprint. Go to the end and tap Again.")
+                == "Not sure whether a message with photos arrived. Trying again needs your fingerprint. Tap Again while its photos are on screen.")
         #expect(
             PhotoWords.waitsForEyes(Self.model, canChoose: true) == "qwen3.8-27b cannot see the photos of this message. Choose another model, or take it back.")
         #expect(PhotoWords.waitsForEyes(Self.model, canChoose: false) == "qwen3.8-27b cannot see the photos of this message. Take it back.")
