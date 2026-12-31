@@ -544,11 +544,11 @@ struct ChatScreen: View {
                     small("Take back") { await talk.takeBack(one.id) }.disabled(isAsked)
                 case .withdrawn:
                     Text("Taken back. Restore when the message field is empty.").foregroundStyle(Look.quiet)
-                    small("Restore") { await talk.takeBack(one.id) }.disabled(!talk.draft.isEmpty)
+                    small("Restore") { await talk.takeBack(one.id) }.disabled(!talk.isFieldEmpty)
                 case .failed(let why), .unsure(let why):
                     Text(why).foregroundStyle(Look.failed)
                     small("Again") { await talk.sendAgain(one.id) }.disabled(!talk.canSend || isAsked)
-                    small("Take back") { await talk.takeBack(one.id) }.disabled(!talk.draft.isEmpty || isAsked)
+                    small("Take back") { await talk.takeBack(one.id) }.disabled(!talk.isFieldEmpty || isAsked)
                 }
             }
         }

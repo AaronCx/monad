@@ -1,0 +1,142 @@
+import Foundation
+import Testing
+
+@testable import MonadKit
+@testable import MonadModels
+
+/// Whether photos can go with the next message, and what is said where they cannot.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct PhotoOfferTests {
+    private static let blind = "Sonnet 5.5 cannot see photos. Choose another model"
+    private static let twice = "That photo is there already."
+
+    private static func models(_ sees: [String: Bool]) -> JSONValue {
+        .array([("opus", "Opus 5.5"), ("sonnet", "Sonnet 5.5")].map { id, name in
+            var one: [String: JSONValue] = ["id": .string(id), "name": .string(name)]
+            one["seesPictures"] = sees[id].map(JSONValue.bool)
+            return .object(one)
+        })
+    }
+    /// Claude as the computer has it. `sees`: what it says of the backend, and nil where it says nothing.
+    private static func claude(_ sees: Bool?, _ ofModels: [String: Bool]) -> JSONValue {
+        var fields: [String: JSONValue] = ["id": "claude-acp", "name": "Claude", "state": "ready", "models": models(ofModels)]
+        fields["seesPictures"] = sees.map(JSONValue.bool)
+        return .object(fields)
+    }
+    private func open(_ sees: Bool?, _ ofModels: [String: Bool], on model: String = "opus") async throws -> PhotoStage {
+        try await PhotoStage(model: model, set: { await $0.set(backends: [Self.claude(sees, ofModels)]) })
+    }
+    private func change(to model: String, in stage: PhotoStage) async throws {
+        await stage.host.chooseAtTheComputer(model: model, in: stage.session)
+        try await eventually("the news") { stage.talk.summary?.model == model }
+    }
+
+    // MARK: Who sees
+
+    @Test(arguments: [
+        (true, [:], .open), (false, [:], .off(.blind)), (nil, [:], .off(.notKnown)),
+        (true, ["opus": false], .off(.blind)), (false, ["opus": true], .open), (nil, ["opus": true], .open),
+        // What is known of another one says nothing.
+        (nil, ["sonnet": true], .off(.notKnown)),
+    ] as [(Bool?, [String: Bool], PhotoOffer)])
+    func theModelCountsBeforeWhatRunsIt(sees: Bool?, ofModels: [String: Bool], offer: PhotoOffer) async throws {
+        let stage = try await open(sees, ofModels, on: "sonnet")
+        // From the list alone, while there is no answer about this session with its new model.
+        await stage.line.before("GET options", times: .max) { throw URLError(.networkConnectionLost) }
+        try await change(to: "opus", in: stage)
+        #expect(stage.talk.photoOffer == offer)
+        await stage.line.forget()
+        await stage.talk.loadOptions()
+        #expect(stage.talk.options?.model == "opus" && stage.talk.photoOffer == offer)
+        await stage.end()
+    }
+
+    /// The list is from when the app began, and that answer is of now. One of the model of before says nothing any more.
+    @Test func theAnswerOfTheSessionCountsFirst() async throws {
+        let stage = try await open(nil, ["opus": true, "sonnet": false]), gate = Gate()
+        await stage.host.set(models: Self.models(["opus": true, "sonnet": true]), ofBackend: "claude-acp")
+        await stage.line.before("GET options", times: .max) { await gate.wait() }
+        try await change(to: "sonnet", in: stage)
+        #expect(stage.talk.photoOffer == .off(.blind))
+        await gate.open()
+        try await eventually("its answer") { stage.talk.photoOffer == .open }
+        await stage.end()
+    }
+
+    /// One that is away is not too old.
+    @Test func aComputerThatHasSaidNothing() async throws {
+        let host = FakeMachine(name: "Studio"), key = SoftwareKey(), app = AppModel(environment([host]))
+        await host.set(takesPhotos: true)
+        let session = await host.tell("a")
+        try await app.add(host.device(named: "Duo", key: key), name: host.name, key: key)
+        let talk = app.machines[0].conversation(session)
+        #expect(talk.photoOffer == .off(.notSaid) && talk.whyNoMore == "Studio has not said yet whether it takes photos." && talk.photoNotice == nil)
+        await app.end()
+    }
+
+    /// There is no button for them then. They can be there from before, when somebody went back to an older monad.
+    @Test func aComputerThatIsTooOld() async throws {
+        let stage = try await PhotoStage(set: { await $0.set(takesPhotos: false) }), talk = stage.talk
+        #expect(talk.photoOffer == .none && talk.whyNoMore == nil && talk.whyNotThese == nil && talk.photoNotice == nil)
+        await stage.choose(.tiny(1))
+        #expect(talk.photoNotice == "monad on Studio is too old for photos. Update it, or take the photos out.")
+        await talk.send()
+        #expect(talk.outbox.isEmpty && talk.tray.items.count == 1)
+        await stage.end()
+    }
+
+    // MARK: What is said
+
+    /// They stay, whatever the chat runs on. Somebody can choose another model, and does not want to look for them again.
+    @Test func theyStayAndCannotBeSent() async throws {
+        let stage = try await open(nil, ["opus": true, "sonnet": false]), talk = stage.talk
+        await stage.choose(.tiny(1), .tiny(1))
+        talk.draft = "look"
+        #expect(talk.whyNotThese == nil && talk.photoNotice == Self.twice)
+        try await change(to: "sonnet", in: stage)
+        // What keeps them from going comes before what became of one.
+        #expect(talk.photoNotice == "\(Self.blind), or take the photos out." && talk.tray.items.count == 1 && talk.hasSomething)
+        await talk.send()
+        #expect(talk.outbox.isEmpty && talk.draft == "look" && talk.tray.items.count == 1)
+        #expect(await stage.requests().isEmpty)
+        try await change(to: "opus", in: stage)
+        #expect(talk.photoNotice == Self.twice)
+        await talk.send()
+        try await stage.got("look 1")
+        #expect(talk.photoNotice == nil)
+        await stage.end()
+    }
+
+    /// Only whoever tapped it reads why it does nothing, and only while that is so.
+    @Test func whyTheButtonDoesNothing() async throws {
+        let stage = try await open(nil, ["opus": true, "sonnet": false]), talk = stage.talk
+        try await change(to: "sonnet", in: stage)
+        #expect(talk.whyNoMore == "\(Self.blind)." && talk.photoNotice == nil)
+        talk.tray.asksWhy = true
+        #expect(talk.photoNotice == talk.whyNoMore)
+        try await change(to: "opus", in: stage)
+        #expect(talk.whyNoMore == nil && talk.photoNotice == nil)
+        await stage.choose(.tiny(1), .tiny(2), .tiny(3), .tiny(4), .tiny(5))
+        #expect(!talk.tray.asksWhy && talk.photoNotice == nil && talk.whyNoMore == "A message has at most 5 photos.")
+        talk.tray.asksWhy = true
+        #expect(talk.photoNotice == talk.whyNoMore)
+        talk.tray.remove(talk.tray.items[0].id)
+        #expect(talk.whyNoMore == nil && talk.photoNotice == nil && !talk.tray.asksWhy)
+        await stage.end()
+    }
+
+    /// One that waits there would reach the agent with a sentence in the place of each photo, and one that is here would only be refused again.
+    @Test func aMessageThatIsOutAlready() async throws {
+        let stage = try await open(nil, ["opus": true, "sonnet": false]), talk = stage.talk
+        await stage.send("first")
+        try await stage.got("first")
+        await stage.send("look", .tiny(1))
+        await stage.send("thanks")
+        let (look, thanks) = (talk.outbox[0], talk.outbox[1])
+        #expect(stage.states == [.queued, .queued] && talk.note(for: look) == nil && talk.whyNotAgain(look.prompt) == nil)
+        try await change(to: "sonnet", in: stage)
+        #expect(talk.note(for: look) == "Sonnet 5.5 cannot see the photos of this message. Choose another model, or take it back.")
+        #expect(talk.note(for: thanks) == nil)
+        #expect(talk.whyNotAgain(look.prompt) == "\(Self.blind) first." && talk.whyNotAgain(thanks.prompt) == nil)
+        await stage.end()
+    }
+}

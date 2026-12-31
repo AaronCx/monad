@@ -170,6 +170,9 @@ public final class MachineModel: Identifiable {
         refusedPairing()
     }
     let store: MachineStore
+    /// The photos of all its conversations. They go with the pairing.
+    @ObservationIgnored public private(set) lazy var photos = PhotoShelf(
+        client: { [weak self] in self?.client }, isHopeful: { [weak self] in self?.reach.isHopeful == true })
     private let environment: AppEnvironment
     private let transport: WaysTransport
     @ObservationIgnored private var following: Task<Void, Never>?
@@ -232,6 +235,8 @@ public final class MachineModel: Identifiable {
 
     public var now: Date { environment.now() }
     func pause(_ time: Duration) async { await environment.pause(time) }
+    func waitsOut(_ time: Duration) async { await environment.waitsOut(time) }
+    func keepsGoing() -> @MainActor @Sendable () -> Void { environment.keepsGoing() }
 
     // MARK: Staying in touch
 
@@ -325,6 +330,7 @@ public final class MachineModel: Identifiable {
             for (session, data) in kept where conversations[session]?.model == nil {
                 say(undelivered: ConversationModel.undelivered(in: data, on: name), in: session)
             }
+            try? await store.sweep(naming: ConversationModel.photos(in:))
         }
         if sessions.isEmpty, let known = try? await store.sessions() { sessions = known.filter { !$0.archived } }
         guard !Task.isCancelled, reach != .unpaired, !ended else { return }

@@ -1,0 +1,151 @@
+import CoreGraphics
+import Foundation
+import MonadKit
+
+/// Why there is no picture to be seen.
+public enum PhotoMiss: Error, Equatable, Sendable {
+    /// Nobody answered. Another try can bring it.
+    case missed
+    /// It is not on the computer any more.
+    case gone
+    /// It is no photo that this app shows.
+    case unreadable
+    /// The computer removed this phone.
+    case removed
+}
+
+/// The photos of the conversations with one computer: which of them it has, and what a screen shows of them. In memory only, so that no picture of a
+/// conversation stays on the phone.
+@MainActor public final class PhotoShelf {
+    /// In pixels, on the longest edge.
+    public nonisolated static let tile = 800, whole = 2000
+
+    private let client: () -> MachineClient?
+    private let isHopeful: () -> Bool
+    /// iOS empties both when it needs the room.
+    private let jpegs = NSCache<NSString, NSData>()
+    private let tiles = NSCache<NSString, CGImage>()
+    private let drawer = PhotoDrawer()
+    /// As far as this start of the app knows.
+    private var there: Set<String> = []
+    private var ways: [String: Task<MachineFailure?, Never>] = [:]
+    struct Asked {
+        fileprivate let id: UUID
+        let sha256: String
+        fileprivate let answer: CheckedContinuation<Result<Data, PhotoMiss>, Never>
+    }
+    /// The first one is read, and the others wait.
+    private(set) var asked: [Asked] = []
+    private var reads: Task<Void, Never>?
+
+    init(client: @escaping () -> MachineClient?, isHopeful: @escaping () -> Bool) {
+        (self.client, self.isHopeful) = (client, isHopeful)
+        (jpegs.totalCostLimit, tiles.totalCostLimit) = (16 << 20, 48 << 20)
+    }
+
+    /// Whether the computer has it, as far as this start of the app knows.
+    func isThere(_ sha256: String) -> Bool { there.contains(sha256) }
+    /// The computer said that one of them is not there.
+    func forget(_ sha256: [String]) { there.subtract(sha256) }
+
+    /// Nil also where iOS needed the room.
+    func jpeg(_ sha256: String) -> Data? { jpegs.object(forKey: sha256 as NSString) as Data? }
+    func keep(_ photo: Photo) { jpegs.setObject(photo.jpeg as NSData, forKey: photo.sha256 as NSString, cost: photo.jpeg.count) }
+
+    // MARK: To the computer
+
+    /// Goes out once for each photo: two messages with the same one wait for the same upload, and so does a second try.
+    func bring(_ photo: Photo) async throws(MachineFailure) {
+        let way = ways[photo.sha256] ?? Task {
+            defer { ways[photo.sha256] = nil }
+            do throws(MachineFailure) {
+                try await onceMore { client throws(MachineFailure) in try await client.upload(photo) }
+            } catch { return error }
+            there.insert(photo.sha256)
+            // The conversation shows it right after this.
+            keep(photo)
+            return nil
+        }
+        ways[photo.sha256] = way
+        if let failure = await way.value { throw failure }
+    }
+
+    /// Again by itself only after a line that broke. One that was too slow for 30 seconds is too slow for the next 30 too.
+    private func onceMore<Value: Sendable>(
+        _ ask: (MachineClient) async throws(MachineFailure) -> Value
+    ) async throws(MachineFailure) -> Value {
+        guard let client = client() else { throw .unpaired }
+        do throws(MachineFailure) { return try await ask(client) } catch {
+            guard [.lineBroke, .lineClosed].contains(error) else { throw error }
+            return try await ask(client)
+        }
+    }
+
+    // MARK: On a screen
+
+    /// A tile that was drawn, at once.
+    func ready(_ sha256: String) -> CGImage? { tiles.object(forKey: sha256 as NSString) }
+
+    /// `isFirst`: somebody tapped it, so it goes before the others that wait. `own`: its bytes, where a message that is not sent has them.
+    func image(_ sha256: String, longest: Int, isFirst: Bool, own: @MainActor () async -> Data?) async throws(PhotoMiss) -> CGImage {
+        if longest == Self.tile, let tile = ready(sha256) { return tile }
+        var known = jpeg(sha256)
+        if known == nil { known = await own() }
+        let jpeg = if let known { known } else { try await fetched(sha256, isFirst: isFirst) }
+        guard let image = await drawer.image(jpeg, longest: longest) else { throw .unreadable }
+        if longest == Self.tile { tiles.setObject(image, forKey: sha256 as NSString, cost: image.bytesPerRow * image.height) }
+        return image
+    }
+
+    private func fetched(_ sha256: String, isFirst: Bool) async throws(PhotoMiss) -> Data {
+        let id = UUID()
+        let said = await withTaskCancellationHandler {
+            await withCheckedContinuation { answer in
+                asked.insert(Asked(id: id, sha256: sha256, answer: answer), at: isFirst ? 0 : asked.count)
+                if reads == nil { reads = Task { await readAll() } }
+            }
+        } onCancel: {
+            // The tile left the screen, and asks nothing any more.
+            Task { @MainActor in self.end(.failure(.missed)) { $0.id == id } }
+        }
+        return try said.get()
+    }
+
+    private func end(_ said: Result<Data, PhotoMiss>, _ isMeant: (Asked) -> Bool = { _ in true }) {
+        let done = asked.filter(isMeant)
+        asked.removeAll(where: isMeant)
+        for one in done { one.answer.resume(returning: said) }
+    }
+
+    /// One after the other: several at once would not be faster, and the news go over the same line. Where the computer is away nobody is asked, and one
+    /// that gets no answer ends the rest too, or each would wait as long for the same.
+    private func readAll() async {
+        while let next = asked.first?.sha256 {
+            guard isHopeful() else {
+                end(.failure(.missed))
+                break
+            }
+            do throws(MachineFailure) {
+                let photo = try await onceMore { client throws(MachineFailure) in try await client.photo(next) }
+                there.insert(next)
+                keep(photo)
+                end(.success(photo.jpeg)) { $0.sha256 == next }
+            } catch {
+                switch error {
+                case .refused(_, "not_found", _):
+                    there.remove(next)
+                    end(.failure(.gone)) { $0.sha256 == next }
+                case .unreadable: end(.failure(.unreadable)) { $0.sha256 == next }
+                case .removed, .unpaired, .keyGone: end(.failure(.removed))
+                default: end(.failure(.missed))
+                }
+            }
+        }
+        reads = nil
+    }
+}
+
+/// Away from the main thread, and one at a time.
+private actor PhotoDrawer {
+    func image(_ jpeg: Data, longest: Int) -> CGImage? { Photo.image(jpeg, longest: longest) }
+}
