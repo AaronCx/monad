@@ -128,7 +128,8 @@ public final class WaysTransport: Transport {
         if place == .tailnet { heard(head.statusCode, on: place) }
         // It can have gone out right after the streams of that way were cut, and nobody would find it there.
         if state.withLock({ $0.place != place }) { throw MachineFailure.moved }
-        if place == .tailnet { return (head, parts) }
+        // A refusal can come in its place. That is all there, also for somebody who was cancelled: it can say that the computer removed this phone.
+        if place == .tailnet || AnswerHead(head, toStream: true) != .stream { return (head, parts) }
         return (head, AsyncThrowingStream { [self] in
             var reader = parts.makeAsyncIterator()
             do {
