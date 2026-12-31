@@ -65,7 +65,7 @@ vendorTest("a command behind a picture is one, and in front of it only words: so
 
 test("opencode and Codex name a picture as a reason only as long as the model of this message has not answered since it came", () => {
   const link = attachmentLink({ sha256: "a".repeat(64), name: "Photo 1.jpg", kind: "image/jpeg", size: 1 });
-  const [photo, words] = [[link], [{ type: "text", text: "hello" }]].map((prompt) => ({ kind: "prompt", payload: { prompt } }));
+  const [photo, words, file] = [[link], [{ type: "text", text: "hello" }], [attachmentLink({ sha256: "b".repeat(64), name: "a.txt", kind: "text/plain", size: 1 })]].map((prompt) => ({ kind: "prompt", payload: { prompt } }));
   const turn = (model: string) => ({ backend: "opencode-acp", model });
   const answered = (model = "m1", stopReason = "end_turn") => ({ kind: "turn_ended", payload: { stopReason, turn: turn(model) } });
   const failed = (message = "It failed.") => ({ kind: "error", payload: { message, turn: turn("m1") } });
@@ -74,6 +74,8 @@ test("opencode and Codex name a picture as a reason only as long as the model of
   const names = (...events: object[]) => orAPicture({ replayTurns: () => events as EventRecord[] } as unknown as BackendHooks, "Not read.") !== "";
   for (const [expected, ...events] of [
     [false, words],
+    [false, file],
+    [false, photo, answered(), file],
     [true, photo],
     [true, photo, failed(), words],
     [false, photo, answered(), words],

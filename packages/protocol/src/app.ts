@@ -127,9 +127,11 @@ export const APP_ERROR_CODES = [
   "mixed_unavailable",
   "mixed_provider_failed",
   "mixed_preview_limit",
-  // Pictures in a message (decision record 0024): what was sent is none that monad takes; one that a message names is gone.
+  // Pictures and files in a message (decision record 0024): what was sent is none that monad takes; one that a message names is gone; the
+  // words and the text files of a message are too long together, or one file is by itself.
   "attachment_refused",
   "attachment_missing",
+  "message_too_large",
   // Proof on both sides; their statuses and sentences are PROOF_ERRORS.
   "door_changed",
   "clock_differs",

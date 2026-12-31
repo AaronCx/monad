@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { AttachmentSchema, NewPromptSchema, QueueSchema, ReadAttachmentSchema, StoredAttachmentSchema } from "../src/index.ts";
 
-/** The shapes of a message with pictures (decision record 0024). */
+/** The shapes of a message with pictures and text files (decision record 0024). */
 
 const [ONE, TWO] = ["a".repeat(64), "b".repeat(64)] as const;
 const picture = (sha256: string = ONE, name = "Photo 1.jpg") => ({ sha256, name });
@@ -45,10 +45,11 @@ describe("a message with pictures", () => {
   });
 });
 
-test("what monadd tells of a picture has its kind and its size", () => {
+test("what monadd tells of a picture or a file has its kind and its size", () => {
   const stored = { sha256: ONE, kind: "image/jpeg", size: 412_345 };
   expect<unknown>(StoredAttachmentSchema.parse(stored)).toEqual(stored);
-  expect(StoredAttachmentSchema.safeParse({ ...stored, kind: "image/png" }).success).toBe(false);
+  const kinds = ["image/jpeg", "text/plain", "image/png", "application/pdf", "text/html"];
+  expect(kinds.filter((kind) => StoredAttachmentSchema.safeParse({ ...stored, kind }).success)).toEqual(["image/jpeg", "text/plain"]);
   expect<unknown>(AttachmentSchema.parse({ ...stored, name: "Photo 1.jpg" })).toEqual({ ...stored, name: "Photo 1.jpg" });
   const waits = { id: "m1", text: "", queuedAt: "2026-12-30T10:00:00.000Z", deviceId: null };
   const queue = (more: object) => ({ sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", held: false, prompts: [{ ...waits, ...more }] });

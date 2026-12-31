@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import {
   AppErrorSchema,
   appSignedText,
-  ATTACHMENT_KIND,
+  PICTURE_KIND,
   NewPromptSchema,
   NewSessionSchema,
   PromptReceiptSchema,
@@ -36,7 +36,7 @@ test("every request and answer has its shape, a picture is named by its bytes, a
     }
     if (bytes !== undefined && status === 200) {
       const picture = Buffer.from(bytes, "base64");
-      expect([name, answer]).toEqual([name, { sha256: sha256Hex(picture), kind: ATTACHMENT_KIND, size: picture.length }]);
+      expect([name, answer]).toEqual([name, { sha256: sha256Hex(picture), kind: PICTURE_KIND, size: picture.length }]);
     }
     seen.add(status === 200 ? "200" : `${status} ${answer.error.code}`);
     const fields = () => ({ method, target, machineId: examples.machineId, subjectId: examples.deviceId, nonce: examples.number, bodySha256: sha256Hex(JSON.stringify(body)) });

@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
-import { attachmentLink, type BackendHooks, BackendSetupError, monadStateDir, pictureGone, type RunOptions, type SessionBackend } from "@aaroncx/engine";
+import { attachmentGone, attachmentLink, type BackendHooks, BackendSetupError, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
 import { parseBackendId, type SessionMode, type SessionRecord, USAGE_PARTIAL_META_KEY } from "@aaroncx/protocol";
 import { type LanguageModelMiddleware, tool, wrapLanguageModel } from "ai";
 import { z } from "zod";
@@ -186,8 +186,8 @@ export class NativeBackend implements SessionBackend {
       context: (toolCallId) => ({ ...context, toolCallId }),
       onError: hooks.onError,
       picture: (picture) => {
-        const [block] = hooks.withPictures?.([attachmentLink(picture)]) ?? [];
-        return block?.type === "image" ? { type: "file", mediaType: block.mimeType, data: block.data } : pictureGone(picture);
+        const [block] = hooks.withAttachments?.([attachmentLink(picture)]) ?? [];
+        return block?.type === "image" ? { type: "file", mediaType: block.mimeType, data: block.data } : attachmentGone(picture);
       },
       onStats: options.onStats ?? (() => {}),
       ownCalls: new Set(),

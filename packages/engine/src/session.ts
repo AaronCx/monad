@@ -48,7 +48,7 @@ import {
   ULTRACODE,
   ULTRACODE_EFFORT,
 } from "@aaroncx/protocol";
-import { Attachments, attachmentLink } from "./attachments.ts";
+import { Attachments, attachmentLink, isNamedAfterFile, isTooLarge } from "./attachments.ts";
 import { checksBinding } from "./checks-binding.ts";
 import {
   type ContainmentHost,
@@ -126,6 +126,7 @@ export class SessionWriteError extends Error {
       | "queue_full"
       | "prompt_id_reused"
       | "attachment_missing"
+      | "message_too_large"
       | "not_queued"
       | "command_refused"
       | "agreement_needed"
@@ -265,7 +266,7 @@ export interface BackendOffer {
 export interface SubmittedPrompt {
   promptId: string;
   text: string;
-  /** Its pictures (attachments.ts). Absent without any. */
+  /** Its pictures and files (attachments.ts). Absent without any. */
   attachments?: Attachment[];
   deviceId?: string;
   /**
@@ -523,10 +524,10 @@ export interface BackendHooks {
    */
   replayTurns?(): EventRecord[];
   /**
-   * Blocks of a prompt in the log with the bytes of their pictures (Attachments.forAgent), for a backend that reads the log
-   * by itself. Every other one gets them in its message. Optional: absent where there are no pictures.
+   * Blocks of a prompt in the log with their pictures and the text of their files (Attachments.forAgent), for a backend that reads the
+   * log by itself. Every other one gets them in its message. Optional: absent where there are none.
    */
-  withPictures?(prompt: ContentBlock[]): ContentBlock[];
+  withAttachments?(prompt: ContentBlock[]): ContentBlock[];
   /**
    * The mode that the session's vendor was in last, as the log has it, whichever process said it. A backend says it for a vendor
    * that does not (AcpClientBackend.prompt). One that decides by itself lives for one answer, and what the next one is told of the
@@ -853,7 +854,7 @@ export interface AttachResult {
  * goes through here so subscribers always see exactly what the store saw.
  */
 export class SessionManager {
-  /** The pictures that phones sent, for the messages that name them. */
+  /** The pictures and files that phones sent, for the messages that name them. */
   readonly attachments: Attachments;
   private readonly store: SessionStore;
   private readonly policy: PermissionPolicy;
@@ -1644,8 +1645,9 @@ export class SessionManager {
    * A phone's message (decision record 0014): starts a turn when none runs, or waits in the session's queue, at
    * most QUEUE_MAX. Answers at once; the turn's result is in the log. Safe to repeat: a message id that the
    * session has had (sent, waiting or taken back) changes nothing and gives what became of it, also after a
-   * restart, and the same id with another text or other pictures is refused. A message is a person sending something, so a queue
-   * that waits for one goes on: behind it, starting with its oldest message. A new one whose pictures are not all there is refused.
+   * restart, and the same id with another text or other attachments is refused. A message is a person sending something, so a queue
+   * that waits for one goes on: behind it, starting with its oldest message. A new one is refused whose attachments are not all there, or
+   * whose words and files are too long together.
    *
    * Where nothing asks (decision record 0018), only a message that was signed for that is taken, from a phone that may
    * choose it. Words that come with a denial are taken there too, but wait until the session asks (keepsBack), and decide
@@ -1660,7 +1662,7 @@ export class SessionManager {
     const known = writing.promptRow(id, prompt.promptId);
     if (known) {
       if (known.textSha256 !== messageSha256(prompt.text, named)) {
-        throw new SessionWriteError("prompt_id_reused", "this message id was used for another text or other pictures");
+        throw new SessionWriteError("prompt_id_reused", "this message id was used for another text or other attachments");
       }
       return { state: known.state === "sent" ? "started" : known.state };
     }
@@ -1684,7 +1686,10 @@ export class SessionManager {
     if (named) {
       prompt.attachments = this.attachments.take(named);
       if (prompt.attachments === undefined) {
-        throw new SessionWriteError("attachment_missing", "a picture of the message is not on the computer any more");
+        throw new SessionWriteError("attachment_missing", "a picture or file of the message is not on the computer any more");
+      }
+      if (isTooLarge(prompt.text, prompt.attachments)) {
+        throw new SessionWriteError("message_too_large", "the words and the files of the message are too long together");
       }
     }
     this.endAbandoned(id);
@@ -2406,7 +2411,7 @@ export class SessionManager {
     }
   }
 
-  /** What the backend gets of a prompt: the pictures themselves in place of their names, and none of monad's own _meta keys. */
+  /** What the backend gets of a prompt: the pictures and the files' text in place of their names, and none of monad's own _meta keys. */
   private forVendor(params: PromptRequest): PromptRequest {
     return withoutOwnMeta({ ...params, prompt: this.attachments.forAgent(params.prompt) });
   }
@@ -3631,6 +3636,9 @@ export class SessionManager {
       };
       const hooks: BackendHooks = {
         onUpdate: whileOpen((params) => {
+          if (isNamedAfterFile(params)) {
+            return; // The log has nothing of what is in a file.
+          }
           this.appendAndPublish(id, "update", withDecider(withoutRefusedCommands(record.backend, params), deciding?.asked));
           session.shortened ||= shortensUnsaid(record.backend, params);
           if (params.update.sessionUpdate === "tool_call") {
@@ -3695,7 +3703,7 @@ export class SessionManager {
           const letOut = new Set(this.promptsLetOut(id, events).map(({ seq }) => seq));
           return events.filter(({ kind, seq }) => kind !== "prompt" || letOut.has(seq));
         },
-        withPictures: (prompt) => this.attachments.forAgent(prompt),
+        withAttachments: (prompt) => this.attachments.forAgent(prompt),
         lastVendorMode: () => this.store.lastVendorMode(id),
         noteOffer: whileOpen((offer) => {
           try {
@@ -3843,7 +3851,7 @@ function runOptions({ backend, model, effort }: SessionRecord): RunOptions {
 }
 
 /**
- * The prompt of a phone's message: its pictures and one text block, and its id and device in _meta (decision record 0014). The words
+ * The prompt of a phone's message: its pictures and files and one text block, and its id and device in _meta (decision record 0014). The words
  * come last: Claude Code takes a message for a command only by its last block (0024).
  */
 function phonePrompt(id: SessionId, prompt: SubmittedPrompt): PromptRequest {

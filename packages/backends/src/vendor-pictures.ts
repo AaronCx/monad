@@ -1,5 +1,5 @@
-import { type BackendHooks, promptPictures } from "@aaroncx/engine";
-import type { ErrorPayload, EventRecord, OptionsChangedPayload, TurnEndedPayload } from "@aaroncx/protocol";
+import { type BackendHooks, promptAttachments } from "@aaroncx/engine";
+import { type ErrorPayload, type EventRecord, type OptionsChangedPayload, PICTURE_KIND, type TurnEndedPayload } from "@aaroncx/protocol";
 
 const payloadOf = (event?: EventRecord) => (event?.payload ?? {}) as Partial<ErrorPayload & TurnEndedPayload & OptionsChangedPayload>;
 
@@ -12,7 +12,7 @@ const payloadOf = (event?: EventRecord) => (event?.payload ?? {}) as Partial<Err
 export function orAPicture(hooks: BackendHooks, unread = ""): string {
   const events = hooks.replayTurns?.() ?? [];
   const isUnread = (at: number) => payloadOf(events.slice(at + 1).find((event) => payloadOf(event).turn !== undefined)).message === unread;
-  const picture = events.findLastIndex(({ kind, payload }, at) => kind === "prompt" && promptPictures(payload).length > 0 && !isUnread(at));
+  const picture = events.findLastIndex(({ kind, payload }, at) => kind === "prompt" && promptAttachments(payload).some((each) => each.kind === PICTURE_KIND) && !isUnread(at));
   if (picture === -1) {
     return "";
   }
