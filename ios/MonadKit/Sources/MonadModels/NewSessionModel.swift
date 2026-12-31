@@ -11,7 +11,7 @@ public final class NewSessionModel: OffersModels, TakesPhotos {
     /// The photos beside it. They stay when another computer is chosen.
     public let tray = PhotoTray()
     /// Those themselves. In memory only, as the text is.
-    @ObservationIgnored var chosenPhotos: [String: Photo] = [:]
+    @ObservationIgnored var chosenPhotos: [String: any Attached] = [:]
     /// Which of them is on its way to the computer. A start goes out only after the last one.
     public internal(set) var onItsWay: PhotoOnItsWay?
     /// From the first one that goes there until the start is answered: what is said of that must not go before the finger, or lines would move then.

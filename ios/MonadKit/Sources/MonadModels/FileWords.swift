@@ -1,4 +1,5 @@
 import Foundation
+import MonadKit
 
 /// What the app says of the text files of a message.
 public enum FileWords {
@@ -23,4 +24,52 @@ public enum FileWords {
     public static func waits(_ name: String) -> String { "Text file \(name)" }
     /// Behind the names that the computer said.
     public static func andMore(_ count: Int) -> String { "and \(count) more \(count == 1 ? "file" : "files")" }
+
+    // MARK: Where one writes
+
+    /// In a sentence. A name can have 60 letters, and a sentence with all of them is hard to read.
+    static func quoted(_ name: String) -> String { Exact.quoted(Exact.cut(Exact.shown(name), to: 40)) }
+
+    /// Why one that somebody picked is not in the field. Nil for what is no reason.
+    static func why(_ miss: FileMiss, _ name: String) -> String? {
+        let name = quoted(name)
+        return switch miss {
+        case .notRead: "\(name) could not be loaded. If it is in iCloud or on a server, check the connection and choose it again."
+        case .empty: "\(name) is empty, so there is nothing to send."
+        case .noText: "\(name) is not a text file, a PDF or a picture that monad can read. A document can be saved as a PDF first."
+        case .tooLarge:
+            "\(name) has more than 100 MB, and this app does not open a PDF of that size. Save the pages that matter as a PDF of their own, and choose that."
+        case .needsPassword: "\(name) needs a password. Save a copy without one, and choose that."
+        case .keepsItsText: "\(name) does not allow anybody to copy its text."
+        case .isPicture, .asks: nil
+        }
+    }
+    /// Of a PDF about which somebody is asked. Few letters on each page is what a program that scans writes there.
+    static func scan(_ pages: Int, hasText: Bool) -> String {
+        hasText ? pages == 1 ? "Most of its page is a picture." : "Most of its pages are pictures." : pages == 1 ? "Its page is only a picture." : "It has only pictures of its pages."
+    }
+    static func notAdded(_ count: Int) -> String { "\(PhotoWords.most(.either)) \(count) \(count == 1 ? "was" : "were") not added." }
+    /// Without a number: this is said each time that it changes, and how much it is changes with every letter.
+    static let tooMuch = "The words and the files are longer than the 256 KB that a message has room for. Take a file out, keep a part of one, or write less."
+
+    // MARK: For as long as it is there
+
+    /// What a person should know of one, below the field and above its text.
+    static func lines(_ note: FileNote, _ name: String) -> [String] {
+        let name = quoted(name), (pages, empty, broken) = (note.pages, note.emptyPages, note.broken)
+        let ofPages = pages == 1 ? "The page in \(name) has" : "\(empty) of \(pages) pages in \(name) \(empty == 1 ? "has" : "have")"
+        return [
+            note.isGuessed ? "\(name) was not in UTF-8, so its letters were guessed. Open it and look whether they are right." : nil,
+            broken == 0 ? nil : broken == 1
+                ? "1 letter in \(name) could not be read. \u{201C}\u{FFFD}\u{201D} stands in its place."
+                : "\(broken) letters in \(name) could not be read. \u{201C}\u{FFFD}\u{201D} stands in their place.",
+            empty == 0 ? nil : "\(ofPages) little text in \(empty == 1 ? "it" : "them") or none. The agent does not get what is only a picture.",
+        ].compactMap(\.self)
+    }
+
+    /// What is left is rounded down, and what is too much is rounded up: nobody finds less room than was said. `left`: in bytes.
+    static func room(_ left: Int) -> String {
+        left < 0 ? "\(size(-left)) too much." : "Room for \(left < 1024 ? size(left) : kilobytes(left)) more of words and files."
+    }
+    static func kilobytes(_ bytes: Int) -> String { "\(bytes / 1024) KB" }
 }

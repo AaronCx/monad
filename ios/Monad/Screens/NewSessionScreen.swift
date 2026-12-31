@@ -342,7 +342,7 @@ struct NewSessionScreen: View {
         if let words = new.keepOpen { QuietLine(text: words) }
         whyNot
         if new.whyNotThese == nil, let notice = new.photoNotice { QuietLine(text: notice) }
-        if isLoadingLong { QuietLine(text: PhotoWords.loading) }
+        if isLoadingLong { QuietLine(text: PhotoWords.loading(new.tray.reading)) }
         if let notice = new.effortNotice { QuietLine(text: notice) }
         if let notice = new.fixNotice { QuietLine(text: notice) }
         if let notice = new.wordNotice { QuietLine(text: notice).accessibilityIdentifier("who.notice") }

@@ -76,6 +76,17 @@ import Testing
     private static let oneStays = "1 photo is on Studio already and stays there until its room is needed."
     private static let lose: Line.Event = { throw URLError(.networkConnectionLost) }
 
+    /// The words and the files of a start share one room too.
+    @Test func whatIsTooLongDoesNotStart() async throws {
+        let stage = try await StartStage(), new = stage.new
+        new.tray.show([Attachment(sha256: String(repeating: "a", count: 64), name: "build.log")], files: [String(repeating: "a", count: 64): KnownFile(size: 262_140)])
+        new.text = "look"
+        #expect(new.whyNotThese == nil && new.canStart)
+        new.text = "look!"
+        #expect(new.whyNotThese == FileWords.tooMuch && !new.canStart && new.fileLines == ["1 byte too much."])
+        await stage.app.end()
+    }
+
     // MARK: What goes out
 
     @Test func theyGoBeforeTheirSession() async throws {

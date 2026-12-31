@@ -4,6 +4,7 @@ import MonadKit
 /// The photos that a session starts with. They go to the computer first, and what a finger is asked for is read again after that.
 extension NewSessionModel {
     public var computer: MachineModel? { machine }
+    public var written: String { text }
 
     /// Whether photos can go with the start.
     public var photoOffer: PhotoOffer {
@@ -15,7 +16,7 @@ extension NewSessionModel {
 
     public var whyNotThese: String? {
         guard !tray.isEmpty, let machine else { return nil }
-        return PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: true, canLeave: machines.count > 1, .chosen)
+        return PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: true, canLeave: machines.count > 1, .chosen) ?? whyTooMuch
     }
     public var whyNoMore: String? {
         guard let machine, photoOffer != .none else { return nil }
@@ -28,7 +29,7 @@ extension NewSessionModel {
 
     public func photo(_ sha256: String, longest: Int, isFirst: Bool) async throws(PhotoMiss) -> CGImage {
         guard let machine else { throw .missed }
-        return try await machine.photos.image(sha256, longest: longest, isFirst: isFirst) { chosenPhotos[sha256]?.jpeg }
+        return try await machine.photos.image(sha256, longest: longest, isFirst: isFirst) { chosenPhotos[sha256]?.bytes }
     }
 
     func photosChanged() {
