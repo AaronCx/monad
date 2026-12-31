@@ -106,7 +106,7 @@ public struct TranscriptBuilder: Sendable {
             (tools, plan) = ([:], nil)
             var pictures: [Picture] = [], words: [String] = []
             for block in event.payload["prompt"]?.array ?? [] {
-                if let picture = Picture(block) { pictures.append(picture) } else { words.append(SessionUpdate.text(of: block)) }
+                if let picture = Picture(block) { pictures.append(picture) } else { words.append(Picture.nameOfOther(block) ?? SessionUpdate.text(of: block)) }
             }
             let text = words.joined(separator: "\n")
             begin(.prompt(text: text, id: event.payload["_meta"]?["monad.sh/promptId"]?.string), event)
