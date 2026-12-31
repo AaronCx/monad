@@ -63,6 +63,8 @@ export interface LocalClaudeOptions {
   agentSessionId?: string;
   /** The folder of an administrator's settings. */
   managed?: string;
+  /** monad's own folder. */
+  stateDir?: string;
 }
 
 const line = (value: Json) => `${JSON.stringify({ model: MODEL, created_at: "2026-12-23T10:00:00Z", done: false, ...value })}\n`;
@@ -139,6 +141,8 @@ export async function startLocalClaude(place: Place, options: LocalClaudeOptions
   const offered: unknown[] = [];
   let agentSessionId = options.agentSessionId;
   const through = `http://127.0.0.1:${proxy.port}`;
+  const { stateDir = join(place.root, "monad") } = options;
+  mkdirSync(stateDir, { recursive: true });
   const start = createClaudeLocalBackend({
     localModel: async () => ({
       address: `http://127.0.0.1:${monadd.port}/claude/s`,
@@ -147,7 +151,7 @@ export async function startLocalClaude(place: Place, options: LocalClaudeOptions
       size: options.size ?? SIZE,
       answer: options.answer ?? 10_000,
     }),
-    commandEnvFile: join(place.root, "claude-local-command-env.sh"),
+    stateDir,
     managed: options.managed ?? join(place.root, "administrator"),
     stderr: "ignore",
     env: {

@@ -467,7 +467,7 @@ function inBoth(folder: string, rule: string): string[] {
 }
 
 /** A folder as a rule names it. The vendor writes C:\Users as /c/Users. A sign of a pattern in its name cannot be escaped: "?" is any. */
-function inRule(folder: string): string {
+export function inRule(folder: string): string {
   return folder.replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`).replaceAll(sep, "/").replace(/[*?[\]\\]/g, "?");
 }
 

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { methods } from "@agentclientprotocol/sdk";
 import { deriveClaudeDoorToken } from "@aaroncx/engine";
 import { BACKEND_META_KEY, type MachineBackend, MachineResponseSchema, MODEL_META_KEY, SessionOptionsSchema, UsageSchema } from "@aaroncx/protocol";
 import { MODEL, ollamaThatDoes } from "../../../packages/backends/test/fixtures/claude-local.ts";
-import { VENDOR } from "../../../packages/backends/test/fixtures/real-vendor.ts";
+import { type ToolCall, VENDOR } from "../../../packages/backends/test/fixtures/real-vendor.ts";
 import { ClaudeLocalMonadd, LOCAL } from "./fixtures/claude-local-monadd.ts";
 import { waitFor } from "./helpers.ts";
 
@@ -119,6 +119,23 @@ describe.skipIf(VENDOR === undefined)("a chat in Claude Code on a local model", 
     const next = await m.client();
     expect(await m.say(next, id, "Which one?")).toMatchObject({ stopReason: "end_turn" });
     expect(JSON.stringify(m.bench.model.chats().at(-1)?.body.messages)).toContain("The word is plum.");
+  });
+
+  test("in a folder that holds monad's own it gets neither monadd's token nor what a phone sent to another chat", async () => {
+    const steps: ToolCall[] = [];
+    const m = await monadd(steps);
+    const { root, state, model } = m.bench;
+    const files = [join(state, "attachments", "0123"), join(state, "token")] as const;
+    mkdirSync(dirname(files[0]), { recursive: true });
+    writeFileSync(files[0], "The pin is HERON-4711.");
+    steps.push(...files.map((file_path) => ({ name: "Read", input: { file_path } })), { name: "Grep", input: { pattern: "HERON|[0-9a-f]{32}", path: root, output_mode: "content" } });
+    const by = await m.client();
+    const { sessionId } = await by.connection.agent.request(methods.agent.session.new, { cwd: root, mcpServers: [], _meta: { [BACKEND_META_KEY]: LOCAL } });
+    expect(await m.say(by, sessionId, "go")).toMatchObject({ stopReason: "end_turn" });
+    const messages: Array<{ role: string; content: string }> = model.chats().at(-1)?.body.messages;
+    const results = messages.flatMap(({ role, content }) => (role === "tool" ? [content] : []));
+    expect(results).toEqual([expect.stringContaining("denied"), expect.stringContaining("denied"), expect.any(String)]);
+    expect([results.join().includes("HERON-4711"), results.join().includes(m.daemon.token)]).toEqual([false, false]);
   });
 
   test("its door is there while the session is open, and no other session has one", async () => {

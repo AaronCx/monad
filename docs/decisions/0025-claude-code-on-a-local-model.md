@@ -58,10 +58,12 @@ never sends the person's sign-in. With the address alone it does.
 | No tool reads `~/.claude/.credentials.json`, `~/.claude.json` and the copies that Claude Code makes of the latter in `~/.claude/backups`, also through a link | The sign-in and the account |
 | No tool that reads or searches gives a chat with Claude (`~/.claude/projects/**/*.jsonl*`), what was typed or pasted in one (`history.jsonl`, `paste-cache`), or what else has text of one (`jobs`, `usage-data`, `feedback`, `debug`), came with one or was changed in one (`uploads`, `file-history`), this chat's own included. Nor the keys of the sessions that run (`sessions`) | The person agreed to give this server one chat, and not those. A command that would asks first: see "Consequences" |
 | To read anything else below `~/.claude` asks. A search that begins above that folder does not: see "Consequences" | The memory is there, and long results. Claude Code puts one of this chat there too, for the model to read, so it cannot be closed |
+| No tool that reads or searches gives anything of monad's own folder (`~/.monad`), but for the copy or the folder in which the session works | monadd's token, the keys of the phone's door, and each picture and text file that a phone sent to any chat are there. Claude Code asks about no read below the session's folder, and that can be the home folder. See "Consequences" |
 | `NO_PROXY` for this computer | A proxy of the person's would get the chat |
 | Telemetry off, by both of its switches (`CLAUDE_CODE_ENABLE_TELEMETRY` and `ENABLE_BETA_TRACING_DETAILED`), and what is not needed off | Either can send the messages to a server that collects such things |
 | `model: "default"`, an empty `ANTHROPIC_MODEL`, `availableModels: []` | With a model of the person's in their settings the requests named that one, and Claude Code took 200,000 tokens for its size |
 | `agent: ""`, no memory, no MCP servers, no command in the background | Each adds to the first request, or goes on when nobody looks |
+| `workflowKeywordTriggerEnabled: false` | With the word `ultracode` in a message Claude Code tells the model to use its tool for workflows, which is not among the six |
 | No other model where one fails | The door has one |
 | What the model holds, its longest answer (a fifth of that, 10,000 to 16,000 tokens), shortening on | Claude Code guesses 200,000 otherwise |
 | At most 8,000 tokens of a file at once | One file filled the chat |
@@ -108,6 +110,9 @@ What an answer that failed says is monad's sentence for that server, or one of i
 - **A search can show lines of the rest of `~/.claude`.** Claude Code asks about the folder in which a search begins, not about each file that it finds. So where a session's folder is the home folder, or where the person allows
   searches, one that begins above `~/.claude` shows the memory, the plans, the lists of tasks and the long results of other chats without a question. The sign-in, the account and the chats themselves stay out of it. MEASURED: a long text that somebody
   pastes into a chat is in `paste-cache` and not in the history. That `jobs`, `usage-data`, `feedback` and `debug` have text of chats is known from the names in the program alone: nobody saw it write there.
+- **Of monad's own folder the copies and chat folders of other sessions are open to a session that works in one itself.** Claude Code asks about each, as about every folder outside its own, and asks nothing where the person allows reads. MEASURED: a rule that refuses knows no exception, so
+  one for all of the folder would refuse the session its own copy too. A session anywhere else gets none of them. A yes to a command can still give the model what is in monad's folder. So can a database that `monadd --db` has in another place: that is a file like any other.
+- **An older monadd on the same database** lists such a chat, shows it and closes it, and cannot go on with it: a message is taken, and ends with an error. With the newer one the chat goes on.
 - `DISABLE_COMPACT=1` in the environment of the person's settings cannot be undone. Such a chat ends when it is full, with a sentence.
 - An LM Studio that has loaded a model with less than 49,152 tokens has no entry for it until it is unloaded.
 

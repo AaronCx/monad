@@ -289,7 +289,7 @@ const manager: SessionManager = new SessionManager({
     claude: createClaudeBackend({ ...claudeOptions, checksMcp, commandEnvFile: join(stateDir, "claude-command-env.sh") }),
     claudeLocal: createClaudeLocalBackend({
       ...claudeOptions,
-      commandEnvFile: join(stateDir, "claude-local-command-env.sh"),
+      stateDir,
       localModel: async ({ id, backend }) => ({
         ...(await harnesses.forClaude(backend, computer())),
         model: modelInId(backend) as string,

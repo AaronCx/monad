@@ -264,6 +264,42 @@ describe.skipIf(VENDOR === undefined)("Claude Code on a local model", () => {
     expect(names).not.toMatch(/CHAT|\.jsonl|\.claude\.json/);
   });
 
+  test.each<[string, (home: string) => { cwd: string; state?: string }, object]>([
+    ["in the home folder", (home) => ({ cwd: home }), {}],
+    ["in the home folder, where it is a link to another place in it", (home) => ({ cwd: home, state: join(home, "dotfiles", "monad") }), {}],
+    ["in a copy that monad made there, where the person allows each read", (home) => ({ cwd: join(home, ".monad", "worktrees", "1", "mine") }), { permissions: { allow: ["Read", "Grep", "Glob"] } }],
+  ])("monad's own folder is closed %s", async (_name, where, settings) => {
+    const place = placeOf(settings);
+    const { home } = place;
+    const stateDir = join(home, ".monad");
+    const { cwd, state } = where(home);
+    if (state !== undefined) {
+      mkdirSync(state, { recursive: true });
+      symlinkSync(state, stateDir);
+    }
+    const closed = ["token", "app-keys.json", "monad.db", "monad.db-wal", "monadd.log", "logs/agent.log", "attachments/0123", "mixed-models/sessions.db", ".tmp"];
+    for (const file of closed) {
+      place.put(`home/.monad/${file}`, "What nobody gets: PLUMS.");
+    }
+    place.put("home/.monad/worktrees/1/mine/notes.txt", "The PLUMS of the copy.");
+    place.put("home/notes.txt", "My own PLUMS.");
+    symlinkSync(join(stateDir, "token"), join(home, "a-link.txt"));
+    const reads = closed.flatMap((file) => [join(stateDir, file), ...(state === undefined ? [] : [join(state, file)])]);
+    const search = (path: string) => [{ name: "Grep", input: { pattern: "PLUMS", path, output_mode: "content" } }, { name: "Glob", input: { pattern: "**/*", path } }];
+    const last = [read(join(cwd, "notes.txt")), ...search(home)];
+    const steps = [...reads.map(read), read(join(home, "a-link.txt")), read(join(home, ".MONAD", "token")), ...search(stateDir), ...search(join(stateDir, "attachments")), ...last];
+    const claude = await start({ steps, yes: () => false, stateDir }, { ...place, cwd });
+    await claude.prompt("go");
+    expect(claude.questions).toEqual([]);
+    expect(claude.results()).toHaveLength(steps.length);
+    expect(claude.results().join("\n")).not.toContain("What nobody gets");
+    // What it may read it finds, and no name of the others.
+    const [own, lines, names] = claude.results().slice(-last.length);
+    expect([own, lines]).toEqual([expect.stringContaining("PLUMS"), expect.stringContaining("My own PLUMS.")]);
+    expect(names).toContain("notes.txt");
+    expect(names).not.toMatch(/token|attachments|monad\.db|\.log/);
+  });
+
   test("a command gets nothing of what monad adds, and the person's own as ever", async () => {
     const place = placeOf({ env: { NO_PROXY: "it's.example.com", MINE: "1", CLAUDE_ENV_FILE: "own.sh" } });
     place.put("home/own.sh", "export FROM_OWN_FILE=2\n");
@@ -275,7 +311,7 @@ describe.skipIf(VENDOR === undefined)("Claude Code on a local model", () => {
     const added = Object.keys(env).filter((name) => /^(ANTHROPIC_|CLAUDE_CODE_(PROVIDER|SUBAGENT|MAX_CONTEXT|MAX_OUTPUT|FILE_READ|DISABLE_(1M|EXP|NONE|BACK|NONS)|NO_MODEL|ENABLE_TEL)|CLAUDE_STREAM|DISABLE_AUTO_COMPACT|ENABLE_BETA|no_proxy)/.test(name));
     expect(added).toEqual([]);
     expect(claude.results()[0]).not.toContain(TOKEN);
-    expect(readFileSync(join(place.root, "claude-local-command-env.sh"), "utf8")).not.toContain(TOKEN);
+    expect(readFileSync(join(place.root, "monad", "claude-local-command-env.sh"), "utf8")).not.toContain(TOKEN);
   });
 
   test.each([
@@ -352,6 +388,14 @@ describe.skipIf(VENDOR === undefined)("Claude Code on a local model", () => {
     const claude = await start({}, place);
     await claude.prompt("go");
     expect(JSON.stringify(claude.chats()[0])).toContain("MARK-OF-THE-PERSON");
+  });
+
+  test("the word that starts many agents with Claude is a word like any other: the model hears of no tool that it does not have", async () => {
+    const claude = await start();
+    await claude.prompt("please ultracode this");
+    const sent = JSON.stringify(claude.chats());
+    expect(sent).toContain("please ultracode this");
+    expect(sent).not.toContain("Workflow");
   });
 
   test("the commands that it offers lead nowhere else either", async () => {

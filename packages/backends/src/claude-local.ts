@@ -1,5 +1,6 @@
+import { join } from "node:path";
 import { RequestError, type SessionNotification } from "@agentclientprotocol/sdk";
-import { type BackendFactory, type BackendHooks, BackendSetupError, replaceOwnFile, type SessionBackend } from "@aaroncx/engine";
+import { type BackendFactory, type BackendHooks, BackendSetupError, isPathInside, MONAD_HOME_ENV, replaceOwnFile, resolvePhysicalPath, type SessionBackend, worktreesRoot } from "@aaroncx/engine";
 import type { SessionRecord } from "@aaroncx/protocol";
 import {
   administratorsFiles,
@@ -9,6 +10,7 @@ import {
   ELSEWHERE,
   envFile,
   homeOf,
+  inRule,
   MANAGED,
   namesAddress,
   ownEnv,
@@ -118,6 +120,17 @@ const SECRET_FILES: RefusingRules = {
   ask: ["Read(~/.claude/**)"],
 };
 
+/**
+ * The same for monad's own folder, which has monadd's token, the keys of the phone's door, and what a phone sent to any chat: Claude Code asks about no
+ * read below the session's folder, and that can be the home folder. A copy of the person's folder and the folder of a chat are in `worktrees` there. A
+ * session in one gets all but `worktrees` closed, and Claude Code asks about the copies of others, as about every folder outside its own. Measured: a rule
+ * of this kind knows no exception, and takes "[^w]" for a w, so the letters that a name may begin with are there. It has a star, so it needs the real path.
+ */
+function monadsFolder(stateDir: string, cwd: string): string {
+  const isInWorktrees = isPathInside(worktreesRoot({ [MONAD_HOME_ENV]: stateDir }), cwd);
+  return `Read(/${inRule(resolvePhysicalPath(stateDir) ?? stateDir)}/${isInWorktrees ? "[a-vx-z.]*" : "**"})`;
+}
+
 const LEADS_AWAY = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|(HTTPS?|ALL)_PROXY|CLAUDE_CODE_ENABLE_TELEMETRY|ENABLE_BETA_TRACING_DETAILED)$/i;
 
 /**
@@ -170,16 +183,18 @@ function forLocal(params: SessionNotification): SessionNotification | undefined 
   }
 }
 
-export interface ClaudeLocalOptions extends Omit<ClaudeBackendOptions, "checksMcp" | "change"> {
+export interface ClaudeLocalOptions extends Omit<ClaudeBackendOptions, "checksMcp" | "change" | "commandEnvFile"> {
   /** Where the session's model is and what it takes now. Throws, in words for the person, where none can be had. */
   localModel: (session: SessionRecord, signal: AbortSignal) => Promise<LocalModel>;
-  commandEnvFile: string;
+  /** monad's own folder. */
+  stateDir: string;
   /** The folder of an administrator's settings, for a test. */
   managed?: string;
 }
 
 /** The same as createClaudeBackend, for such a session. */
-export function createClaudeLocalBackend({ localModel, managed, ...options }: ClaudeLocalOptions): BackendFactory {
+export function createClaudeLocalBackend({ localModel, stateDir, managed, ...options }: ClaudeLocalOptions): BackendFactory {
+  const commandEnvFile = join(stateDir, "claude-local-command-env.sh");
   const start = createClaudeBackend({
     ...options,
     change: async (session, hooks, env, signal) => {
@@ -197,7 +212,7 @@ export function createClaudeLocalBackend({ localModel, managed, ...options }: Cl
       }
       const local = await localModel(session, signal);
       const over = overTheirSettings(local);
-      replaceOwnFile(options.commandEnvFile, localCommandEnv(home, managed));
+      replaceOwnFile(commandEnvFile, localCommandEnv(home, managed));
       return {
         harness: CLAUDE_LOCAL_HARNESS,
         // The others as well: it asks for some things before it has read its settings.
@@ -208,12 +223,14 @@ export function createClaudeLocalBackend({ localModel, managed, ...options }: Cl
           strictMcpConfig: true,
           settings: {
             ...settings,
-            env: { ...settings.env, ...over, ANTHROPIC_MODEL: "", CLAUDE_ENV_FILE: options.commandEnvFile },
-            permissions: { ask: [...(settings.permissions?.ask ?? []), ...SECRET_FILES.ask], deny: SECRET_FILES.deny },
+            env: { ...settings.env, ...over, ANTHROPIC_MODEL: "", CLAUDE_ENV_FILE: commandEnvFile },
+            permissions: { ask: [...(settings.permissions?.ask ?? []), ...SECRET_FILES.ask], deny: [...SECRET_FILES.deny, monadsFolder(stateDir, session.cwd)] },
             // The model of its process, which is not named here. The person's own would come before it, with a size of its own.
             model: "default",
             availableModels: [],
             agent: "",
+            // A message with that word has it tell the model to use a tool that is not among the six.
+            workflowKeywordTriggerEnabled: false,
             autoMemoryEnabled: false,
             autoCompactEnabled: true,
           },

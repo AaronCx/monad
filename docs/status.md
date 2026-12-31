@@ -59,7 +59,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | A door for the home network | `feat/home-door` | built on the computer's side (`ways-v1`), its own pull request: see below. The app does not use it yet, and no iPhone has tried it |
 | Nothing asks, with Codex too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below |
 | Nothing asks, with opencode too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below. The app has the choice since #117 |
-| Claude Code on a local model | `feat/claude-local` | built on the computer's side, in two pull requests: see below. The app shows it in its list and can start it, and has nothing of its own for it |
+| Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app shows it in its list and can start it, and has nothing of its own for it |
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app does not use it yet |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7, 8 and 10 | | not started |
@@ -83,7 +83,7 @@ Built 2026-12-30 on `feat/claude-local`, on top of the next three sections. Whoe
 - **A door in monadd** stands between Claude Code and the server. It looks before each request who answers and whether the chat agreed to that, sets the size, turns pictures into a line of text, keeps the
   thinking within half of an answer, ends one that has no end, and refuses text in which a sign-in to Claude stands as it is.
 - **The start** cannot be led elsewhere by the person's settings, and does not begin where an administrator's would lead elsewhere. No tool that reads or searches
-  gives the model the sign-in or a chat with Claude, and a command that would asks first. Such a session always asks, keeps its model, and is interactive only.
+  gives the model the sign-in, a chat with Claude or what is in monad's own folder, and a command that would asks first. Such a session always asks, keeps its model, and is interactive only.
 - It is not known to be better than monad's own loop with the same model. In a trial of 8 tasks with a model of 27B, before the limits on thinking and pictures, it was not. With them three
   of the tasks ran again: the chats no longer broke, and none was solved in time.
 - Tried with the pinned Claude Code against a made-up Ollama, through the phone's door with a made-up phone, and at the command line: every setting of a person's that led elsewhere or cost room, all at once, and a model that tries for the sign-in by Read, Grep
