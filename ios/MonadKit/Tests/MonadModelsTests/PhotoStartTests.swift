@@ -277,6 +277,8 @@ import Testing
         let starting = Task { await new.start() }
         while !stage.machine.photos.isThere(Self.one.sha256) { await Task.yield() }
         for _ in 0..<later { await Task.yield() }
+        // Its answer comes from another thread, and is there before the tap this way, unread.
+        usleep(5000)
         let isInTime = new.sending != nil
         new.stopPhotos()
         #expect(await (starting.value == nil) == isInTime)
