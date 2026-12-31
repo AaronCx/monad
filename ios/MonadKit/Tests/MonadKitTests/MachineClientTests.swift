@@ -126,6 +126,19 @@ final class Counter: Transport, @unchecked Sendable {
         } catch { #expect(!error.isFinal && !error.isBrokenLine, "\(error)") }
     }
 
+    /// A later app can send more than photos. That is named and not counted as one, and this app could not send it again.
+    @Test func aWaitingMessageWithAnotherKindOfFileStaysThere() async throws {
+        let file = #"{"sha256":"\#(String(repeating: "c", count: 64))","name":"build.log","kind":"text/plain","size":3}"#
+        let photo = #"{"sha256":"\#(String(repeating: "a", count: 64))","name":"Photo a.jpg","kind":"image/jpeg","size":3}"#
+        func row(_ id: String, _ text: String, _ list: String) -> String { #"{"id":"\#(id)","text":"\#(text)","attachments":[\#(list)],"queuedAt":"","deviceId":null}"# }
+        let rows = [row("one", "", file), row("two", "Look", "\(photo),\(file)"), row("three", "Look", photo)].joined(separator: ",")
+        let client = try client(Counter((200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows))))
+        let queue = try await client.queue(in: Self.queueSession, signatures: false)
+        #expect(queue.prompts.map(\.photos) == [0, 1, 1] && queue.prompts.map(\.preview) == ["[build.log]", "[build.log]\nLook", "Look"])
+        for id in ["one", "two"] { await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) { try await client.message(ofWaiting: id, in: Self.queueSession) } }
+        #expect(try await client.message(ofWaiting: "three", in: Self.queueSession)?.photos.count == 1)
+    }
+
     /// A message without an id that can be read waits like the others, so it counts.
     @Test func theNewsOfAQueueNameItsMessages() throws {
         func queue(_ prompts: String) throws -> MachineEvent {
