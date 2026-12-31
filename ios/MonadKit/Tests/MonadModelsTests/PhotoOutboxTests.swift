@@ -164,18 +164,9 @@ import Testing
     }
 
     @Test(arguments: ["slow", "away", "left", "locked", "locked after it", "refused"]) func whyAPhotoDidNotGetThrough(what: String) async throws {
-        let isLocked = Mutex(false)
-        struct Key: RequestKey {
-            let key: SoftwareRequestKey, isLocked: @Sendable () -> Bool
-            var handle: Data { key.handle }
-            var publicKey: Data { key.publicKey }
-            func signature(for data: Data) throws(KeyMiss) -> Data {
-                if isLocked() { throw .locked }
-                return try key.signature(for: data)
-            }
-        }
+        let lock = PhoneLock()
         let stage = try await PhotoStage(phone: {
-            $0.requestKey = { handle throws(KeyMiss) in Key(key: try SoftwareRequestKey(handle: handle), isLocked: { isLocked.withLock(\.self) }) }
+            $0.requestKey = { handle throws(KeyMiss) in PhoneLock.Key(key: try SoftwareRequestKey(handle: handle), lock: lock) }
         })
         let gate = Gate(), words: String
         switch what {
@@ -189,11 +180,11 @@ import Testing
             await stage.before(upload: 1, times: 2) { await gate.wait(); throw URLError(.networkConnectionLost) }
             words = "Not sent: a photo did not get through, because the app was not open."
         case "locked":
-            isLocked.withLock { $0 = true }
+            lock.set(.locked)
             words = "The message was not sent, because this phone is locked. Unlock it and try again."
         case "locked after it":
             // The photo is there, so nobody may read that nothing was sent.
-            await stage.line.after("POST attachments") { isLocked.withLock { $0 = true } }
+            await stage.line.after("POST attachments") { lock.set(.locked) }
             words = "The message was not sent, because this phone is locked. Unlock it and try again."
         default:
             await stage.host.refuse("POST /attachments", 415, "attachment_refused")
