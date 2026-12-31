@@ -79,6 +79,7 @@ import Testing
         #expect(sending(1, 1, false, true) == "Sending the photo. Keep the app open. An earlier try may have arrived.")
         #expect(PhotoWords.title(1, of: 3) == "Photo 1 of 3" && PhotoWords.yours(1, of: 3) == "You: photo 1 of 3")
         #expect(PhotoWords.photos(1) == "1 photo" && PhotoWords.photos(2) == "2 photos")
+        #expect(PhotoWords.notShown(1) == "1 more photo is not shown here." && PhotoWords.notShown(13) == "13 more photos are not shown here.")
         #expect(PhotoWords.added(1) == "1 photo added." && PhotoWords.added(3) == "3 photos added." && PhotoWords.removed == "Photo removed.")
         #expect(PhotoWords.loading == "Loading the photos. One that is only in iCloud can take a while.")
     }

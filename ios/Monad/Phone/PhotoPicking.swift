@@ -20,11 +20,9 @@ nonisolated struct PickedPhoto: Transferable, Sendable {
         return picked.photo
     }
 
-    /// iOS puts the files there that it hands over, and one stays where the app ends in the middle of that.
-    static func removeLeftovers() {
-        let folder = URL.cachesDirectory.appending(path: "com.apple.CoreTransferable")
-        for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: file) }
-    }
+    /// iOS puts the files that it hands over into the folder that has the name of the app, and one stays where the app ends in the middle of that. There
+    /// are other things in it, which are none of this.
+    static func removeLeftovers() { Photo.removePicked(from: .cachesDirectory.appending(path: Bundle.main.bundleIdentifier!)) }
 }
 
 /// The picker of iOS. It shows the photos in a process of its own, so the app needs no permission and sees only those that are picked. It belongs to the

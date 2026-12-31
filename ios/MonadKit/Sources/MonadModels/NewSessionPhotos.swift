@@ -22,7 +22,7 @@ extension NewSessionModel {
         return PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: true, .adding) ?? (tray.room == 0 ? PhotoWords.most : nil)
     }
 
-    public func readyPhoto(_ sha256: String) -> CGImage? { machine?.photos.ready(sha256) }
+    public func readyPhoto(_ sha256: String, longest: Int) -> CGImage? { machine?.photos.ready(sha256, longest: longest) }
 
     public func photo(_ sha256: String, longest: Int, isFirst: Bool) async throws(PhotoMiss) -> CGImage {
         guard let machine else { throw .missed }

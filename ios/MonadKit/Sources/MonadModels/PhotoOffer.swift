@@ -41,9 +41,9 @@ public struct PhotoOnItsWay: Equatable, Sendable {
     var whyNotThese: String? { get }
     /// None can be added. Nil also where there is no button for it.
     var whyNoMore: String? { get }
-    /// A tile that was drawn before, at once.
-    func readyPhoto(_ sha256: String) -> CGImage?
-    /// From this phone or from the computer. `longest`: `PhotoShelf.tile` or `PhotoShelf.whole`. `isFirst`: somebody waits for this very one.
+    /// A tile that was drawn before, at once. It can be of the other size.
+    func readyPhoto(_ sha256: String, longest: Int) -> CGImage?
+    /// From this phone or from the computer. `longest`: one of the sizes of `PhotoShelf`. `isFirst`: somebody waits for this very one.
     func photo(_ sha256: String, longest: Int, isFirst: Bool) async throws(PhotoMiss) -> CGImage
 }
 

@@ -31,6 +31,18 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// What iOS had handed over when the app ended. It keeps other things of its own in the same folder.
+    @Test func whatWasPickedDoesNotStay() throws {
+        let folder = try Folder(), files = FileManager.default
+        let all = ["IMG_0001.jpeg", "IMG_0002.HEIC", "Screenshot 1.png", "raw.dng", "Cache.db", "notes.txt", "fsCachedData/one.png"]
+        try files.createDirectory(at: folder.url.appending(path: "fsCachedData"), withIntermediateDirectories: true)
+        for name in all { try Data("x".utf8).write(to: folder.url.appending(path: name)) }
+        Photo.removePicked(from: folder.url)
+        #expect(all.filter { files.fileExists(atPath: folder.url.appending(path: $0).path) } == ["Cache.db", "notes.txt", "fsCachedData/one.png"])
+        // There is none before the first choice.
+        Photo.removePicked(from: folder.url.appending(path: "nowhere"))
+    }
+
     private static func context(_ width: Int, _ height: Int) throws -> CGContext {
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         return try #require(
