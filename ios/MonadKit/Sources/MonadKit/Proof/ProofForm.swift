@@ -59,6 +59,10 @@ enum ProofForm {
 
     // MARK: Addresses
 
+    /// In the place of the address, for a computer that has none in Tailscale. Nobody has this name (RFC 2606), and nothing may ever
+    /// connect to it.
+    static let nowhere = "https://monad.invalid:7443"
+
     /// Tailscale Funnel, the public internet, can use these.
     private static let funnelPorts: Set<Int> = [443, 8443, 10000]
 
@@ -72,18 +76,28 @@ enum ProofForm {
         let scheme = "https://"
         guard address.utf8.starts(with: scheme.utf8) else { return nil }
         let parts = address.utf8.dropFirst(scheme.utf8.count).split(separator: UInt8(ascii: ":"), omittingEmptySubsequences: false)
-        guard parts.count == 2, (1...253).contains(parts[0].count), isPort(parts[1]) else { return nil }
+        guard parts.count == 2, (1...253).contains(parts[0].count), let port = port(parts[1]), !funnelPorts.contains(Int(port)) else { return nil }
         let labels = parts[0].split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
         // A last label that begins with a digit is read as an IP address, and written in another way, by some.
         guard labels.allSatisfy(isLabel), let last = labels.last?.first, !isDigit(last) else { return nil }
         return String(decoding: parts[0], as: UTF8.self)
     }
 
-    private static func isPort(_ bytes: Substring.UTF8View) -> Bool {
-        guard (1...5).contains(bytes.count), bytes.allSatisfy(isDigit), bytes.first != UInt8(ascii: "0"),
-            let port = Int(String(decoding: bytes, as: UTF8.self))
-        else { return false }
-        return port <= 65_535 && !funnelPorts.contains(port)
+    /// The addresses at home in a link, one to three and none twice, with one port behind all of them. With `takesLoopback` this device is
+    /// one too, for a test's monadd: on a phone that is the phone itself.
+    static func homes(_ text: String, takesLoopback: Bool) -> [HomeAddress]? {
+        let parts = text.utf8.split(separator: UInt8(ascii: ":"), omittingEmptySubsequences: false)
+        guard parts.count == 2, let port = port(parts[1]) else { return nil }
+        let hosts = parts[0].split(separator: UInt8(ascii: ","), omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+        guard hosts.count <= 3, Set(hosts).count == hosts.count,
+            hosts.allSatisfy({ IPv4.number($0).map { IPv4.isPrivate($0) || takesLoopback && $0 >> 24 == 127 } ?? false })
+        else { return nil }
+        return hosts.map { HomeAddress(host: $0, port: port) }
+    }
+
+    private static func port(_ bytes: Substring.UTF8View) -> UInt16? {
+        guard (1...5).contains(bytes.count), bytes.allSatisfy(isDigit), bytes.first != UInt8(ascii: "0") else { return nil }
+        return UInt16(String(decoding: bytes, as: UTF8.self))
     }
 
     private static func isLabel(_ bytes: Substring.UTF8View) -> Bool {
