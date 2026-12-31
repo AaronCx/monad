@@ -83,7 +83,7 @@ extension FakeMachine.Provider {
     }
 
     /// What is said of a server that is off.
-    private var isOff: JSONValue {
+    fileprivate var isOff: JSONValue {
         .string(isHere ? "The \(id == "openai-compatible" ? "model server" : "server \(id)") on the computer does not answer. Start it there." : "\(id) does not answer. It may be off or asleep.")
     }
 
@@ -267,8 +267,12 @@ extension FakeHarnesses {
         if settings != nil, !isSetUp(loop.provider) {
             return Complaint(option: .model, message: "monad cannot use \(loop.provider) as it is set up now. On the computer run: monad harness")
         }
-        if !comesUnasked(session, backend) { return nil }
-        return Complaint(option: .model, message: "Nobody has agreed yet that \(loop.provider) gets this chat as it is set up now. To agree, choose its model again")
+        if comesUnasked(session, backend) {
+            return Complaint(option: .model, message: "Nobody has agreed yet that \(loop.provider) gets this chat as it is set up now. To agree, choose its model again")
+        }
+        // Claude Code does not start on a server that is off. While it still runs from the message before, it takes this one too and says so at its end.
+        guard Self.isLocal(backend), let server = settings?.providers?.first(where: { $0.id == loop.provider }), !server.isRunning else { return nil }
+        return Complaint(option: nil, message: String(server.isOff.string?.dropLast() ?? ""))
     }
 }
 #endif

@@ -291,6 +291,25 @@ import Testing
         await screen.end()
     }
 
+    /// The server that the chat agreed to is only off. No choice of a model helps then, and nobody is told to make one: another message sends both.
+    @Test func whatWaitsForAServerThatIsOff() async throws {
+        let screen = try await chat(), talk = screen.talk
+        await screen.host.set(providers: Self.servers(isRunning: false))
+        talk.draft = "go"
+        await talk.send()
+        try await eventually("it waits") { talk.heldNotice != nil }
+        #expect(talk.heldNotice == "1 message waits here. Sending can start it first." && talk.waitsFor == nil)
+        #expect(talk.outbox.first.map { talk.note(for: $0) } == .some(nil))
+        let said = "The server ollama on the computer does not answer. Start it there. The message was not sent. It waits: send a message, and both are sent."
+        #expect(await screen.log(.error).last?.payload["message"] == .string(said))
+        await screen.host.set(providers: Self.servers())
+        talk.draft = "and on"
+        await talk.send()
+        try await eventually("both went out") { await screen.log(.prompt).count == 3 }
+        try await eventually("nothing waits") { talk.outbox.isEmpty && talk.heldNotice == nil }
+        await screen.end()
+    }
+
     // MARK: What was used
 
     /// The name of the harness, also while no server is on that would have an entry. The models have their own.
