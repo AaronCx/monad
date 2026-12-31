@@ -27,6 +27,25 @@ extension Photo {
     }
 }
 
+/// A disk that does nothing for a while.
+final class StillStore: Sendable {
+    private let end = DispatchSemaphore(value: 0)
+
+    /// Comes back once nobody gets anything from the store any more.
+    func stop(_ store: MachineStore) async {
+        await withCheckedContinuation { begun in Task { await store.stands(until: end) { begun.resume() } } }
+    }
+    func goOn() { end.signal() }
+}
+
+extension MachineStore {
+    /// It takes the place of whatever is asked for meanwhile. A test that gives up does not keep it for good.
+    fileprivate func stands(until end: DispatchSemaphore, _ begun: () -> Void) {
+        begun()
+        _ = end.wait(timeout: .now() + 30)
+    }
+}
+
 /// A conversation on a phone that sends photos. "first" waits for an answer there, and everything else is over at once.
 @MainActor struct PhotoStage {
     /// The screen of the conversation.
