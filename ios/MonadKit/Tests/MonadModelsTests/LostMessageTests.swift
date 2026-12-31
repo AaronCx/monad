@@ -131,9 +131,10 @@ import Testing
         let read = Read(), finger = Finger()
 
         /// `kept`: where the phone has its files, for one that starts again.
-        init(mode: SessionSummary.Mode = .interactive, isOlder: Bool = false, kept: URL? = nil) async throws {
+        init(mode: SessionSummary.Mode = .interactive, isOlder: Bool = false, kept: URL? = nil, takesPhotos: Bool = false) async throws {
             host = FakeMachine(name: "Studio") { [.say("ok \($0)")] }
             if isOlder { await host.set(harnessCapabilities: ["harness-v1", "options-v1", "providers-v1"]) }
+            await host.set(takesPhotos: takesPhotos)
             session = await host.tell("a", mode: mode)
             phone = try await Self.phone("Duo", host, session, read, finger, folder: kept)
         }
@@ -283,6 +284,25 @@ import Testing
     }
 
     // MARK: Once more
+
+    /// In their order, because another phone can send the very same message. This phone keeps them no more, and need not.
+    @Test func itsPhotosGoWithItOnceMore() async throws {
+        let stage = try await Stage(takesPhotos: true), talk = stage.phone.talk
+        await talk.tray.add([{ .tiny(2) }, { .tiny(1) }])
+        try await stage.lose()
+        try await stage.offersIt()
+        let row = stage.phone.last, photos = try #require(talk.items.last { $0.row.isPrompt }?.row.prompt).photos
+        #expect(photos.map(\.sha256) == [Photo.tiny(2).sha256, Photo.tiny(1).sha256])
+        let air = try await Stage.phone("Air", stage.host, stage.session)
+        try await eventually("it can be sent again there") { air.talk.lost(row) == .again }
+        await air.talk.sendAnew(row)
+        try await stage.phone.isShown(["go"])
+        #expect(await stage.ids().last == "again-\(row)" && air.talk.problem == nil)
+        #expect(talk.items.last { $0.row.isPrompt }?.row.prompt?.photos == photos)
+        #expect(await stage.count("POST /attachments") == 2)
+        await air.app.end()
+        await stage.end()
+    }
 
     /// The same text to the byte, in a new message of which every phone knows the id, and what is being written stays.
     @Test func itGoesOutOnceMoreAsOneMessage() async throws {

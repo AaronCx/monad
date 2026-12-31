@@ -92,8 +92,9 @@ private actor BadLine: Transport {
     private static let warning = "The message you took back may have arrived and may still run. Sent again unchanged, it runs only once."
 
     /// "first" waits for an answer, and everything else is over at once.
-    private func open(mode: SessionSummary.Mode = .interactive, finger: Finger = Finger()) async throws -> Screen {
+    private func open(mode: SessionSummary.Mode = .interactive, finger: Finger = Finger(), takesPhotos: Bool = false) async throws -> Screen {
         let host = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")] }
+        await host.set(takesPhotos: takesPhotos)
         let session = await host.tell("a", mode: mode)
         let line = BadLine(host)
         var services = environment([host])
@@ -180,6 +181,29 @@ private actor BadLine: Transport {
         await screen.line.set([])
         await talk.networkChanged()
         try await eventually("in the conversation") { talk.outbox.isEmpty }
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// The computer has the photos still, so they need not go there again.
+    @Test func itsPhotosComeBackWithIt() async throws {
+        let screen = try await open(takesPhotos: true)
+        let talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        await talk.tray.add([{ .tiny(2) }, { .tiny(1) }])
+        await send("delete it", in: talk)
+        let sent = try #require(talk.outbox.last)
+        #expect(sent.state == .queued && talk.tray.isEmpty)
+        await talk.takeBack(sent.id)
+        #expect(talk.draft == "delete it" && talk.tray.attachments == sent.prompt.photos && talk.tray.items.count == 2)
+        #expect(talk.tray.notice == "2 photos are on Studio already and stay there until their room is needed.")
+        try await goOn(screen)
+        await talk.send()
+        try await eventually("sent anew") { talk.items.contains { $0.row.prompt?.text == "delete it" && $0.row.prompt?.photos == sent.prompt.photos } }
+        let ids = await screen.ids()
+        #expect(ids.count == 2 && !ids.contains(sent.id))
+        #expect(await screen.count("POST /attachments") == 2)
         await talk.close()
         await screen.app.end()
     }
