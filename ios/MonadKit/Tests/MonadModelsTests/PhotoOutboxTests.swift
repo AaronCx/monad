@@ -1174,26 +1174,37 @@ import Testing
         await stage.end()
     }
 
-    /// Its square is on screen, and the photo is not in it.
-    @Test(arguments: [nil, .loading, .missed(.missed)] as [PhotoLook?]) func noFingerForAPhotoThatIsNotThereYet(look: PhotoLook?) async throws {
+    private nonisolated static let notThereYet = "A photo of this message is not to be seen here yet. Tap Again once it is."
+    private nonisolated static let didNotCome = "A photo of this message did not come through. Tap it to load it again, then tap Again."
+
+    /// Their squares are on screen, and the photos are not in them. What did not come is loaded by a tap alone, so nobody may wait for it. `looks`: of the
+    /// second photo, and of the third where there is one.
+    @Test(arguments: [
+        ([nil], notThereYet), ([.loading], notThereYet), ([.missed(.missed)], didNotCome), ([.missed(.missed), .loading], notThereYet),
+        ([.missed(.missed), .drawn], didNotCome), ([.missed(.gone)], didNotCome),
+    ] as [([PhotoLook?], String)])
+    func noFingerForAPhotoThatIsNotThereYet(looks: [PhotoLook?], words: String) async throws {
         let stage = try await PhotoStage(signs: true, phone: { $0.waitsOut = { _ in } }), talk = stage.talk, gate = Gate()
+        let others = [Self.two, Self.three].prefix(looks.count)
         await stage.before(upload: 1) { await gate.wait() }
-        let sending = try await stage.tap("look", Self.one, Self.two), id = try talk.firstBelow().id, other = UUID()
+        await stage.choose(Self.one)
+        for photo in others { await stage.choose(photo) }
+        let sending = try await stage.tap("look"), id = try talk.firstBelow().id, other = UUID()
         // As after folding: what was on the screen of before was not on this one.
         stage.talk.enter(other, isCovered: false)
         talk.leave(PhotoStage.here)
         await talk.open()
         talk.shows(.seen, for: Self.one.sha256, of: id, on: other)
-        if let look { talk.shows(look, for: Self.two.sha256, of: id, on: other) }
+        for (photo, look) in zip(others, looks) { if let look { talk.shows(look, for: photo.sha256, of: id, on: other) } }
         talk.sees(id, true, on: other, by: PhotoStage.row)
         await talk.close()
         await gate.open()
         await sending.value
         #expect(stage.states == [Self.notAsked] && stage.asked.reasons.isEmpty)
-        #expect(talk.problem == "A photo of this message is not to be seen here yet. Tap Again once it is.")
-        talk.shows(.seen, for: Self.two.sha256, of: id, on: other)
+        #expect(talk.problem == words)
+        for photo in others { talk.shows(.seen, for: photo.sha256, of: id, on: other) }
         await talk.sendAgain(id)
-        try await stage.got("look 1 2")
+        try await stage.got(looks.count == 1 ? "look 1 2" : "look 1 2 3")
         #expect(stage.asked.reasons.count == 1 && talk.problem == nil)
         await stage.end()
     }

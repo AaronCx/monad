@@ -395,8 +395,9 @@ fingerprint, it is asked for after the last photo, and only once you could see w
 screen in this conversation, at least half of it and as a picture, and at least half of the place of the photos is
 on screen at that moment. They need not all fit at once: scroll to each, then tap **Again**. The keyboard closes
 when you send such a message, to make room. While a photo is still loading, or did not load, the app says so and
-asks for no fingerprint. When a photo cannot be shown on this phone at all, or is neither here nor on the computer
-any more, take the message back, take that photo out, and send the rest.
+asks for no fingerprint. Tap a photo that did not load, and the app loads it again. When a photo cannot be shown on
+this phone at all, or is neither here nor on the computer any more, take the message back, take that photo out, and
+send the rest.
 
 A new session asks for your fingerprint after the last photo too, while its sheet, or its page about who gets
 the chat, is on screen. Until the message is out **Take back** gives you words and photos back, and in a new

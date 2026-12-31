@@ -155,8 +155,10 @@ public enum PhotoWords {
             ? "Not sure whether a message with photos arrived. Trying again needs your fingerprint. Tap Again while its photos are on screen."
             : "A message with photos was not sent yet, because it needs your fingerprint. Tap Again while its photos are on screen."
     }
-    /// The message is there, and a photo of it is not: it is on its way, or did not come.
+    /// The message is there, and a photo of it is still on its way.
     static let notThereYet = "A photo of this message is not to be seen here yet. Tap Again once it is."
+    /// One did not come, and only a tap on it asks for it once more.
+    static let didNotCome = "A photo of this message did not come through. Tap it to load it again, then tap Again."
     /// They are all there, and somebody has to go up or down for some.
     static let notEachSeen = "Not every photo of this message was on screen yet. Look at each, then tap Again."
     /// It is none that this app shows, so there is nothing to wait for.
