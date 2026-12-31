@@ -7,8 +7,8 @@ import Testing
 /// What the log says of a message that the agent did not get, and what a tap can do about it.
 @Suite struct LostMessageRuleTests {
     private static func event(_ seq: Int64, _ kind: LogEvent.Kind, _ payload: JSONValue) -> LogEvent { LogEvent(seq: seq, kind: kind, payload: payload) }
-    private static func asks(_ seq: Int64, id: String? = "p") -> LogEvent {
-        var fields: [String: JSONValue] = ["prompt": [["type": "text", "text": "go"]]]
+    private static func asks(_ seq: Int64, id: String? = "p", with files: [JSONValue] = []) -> LogEvent {
+        var fields: [String: JSONValue] = ["prompt": .array(files + [["type": "text", "text": "go"]])]
         fields["_meta"] = id.map { ["monad.sh/promptId": .string($0)] }
         return event(seq, .prompt, .object(fields))
     }
@@ -71,6 +71,23 @@ import Testing
         #expect(try Self.lost(known + [Self.chooses(4, "native:pc/a", agreed: "It gets it.")]) == .chooseFirst)
         #expect(try Self.lost(known + [Self.chooses(4, "native:pc/b")]) == .again)
         #expect(try Self.lost(known + [Self.chooses(4, "native:pc/b"), Self.chooses(5, "native:pc/a")]) == .chooseFirst)
+    }
+
+    private static func file(_ name: String, _ kind: String) -> JSONValue {
+        ["type": "resource_link", "uri": .string("monad-attachment:\(String(repeating: "a", count: 64))"), "name": .string(name), "mimeType": .string(kind)]
+    }
+
+    /// This app cannot send it, and without the file it would be another message. Another model changes nothing of that.
+    @Test func whatHasAFileOfAnotherKindIsNotSentAgain() throws {
+        let log = Self.file("build.log", "text/plain"), photo = Self.file("Photo 1.jpg", "image/jpeg")
+        for files in [[log], [photo, log]] {
+            let asks = Self.asks(2, with: files), tooLong = [asks, Self.ends(3, "max_tokens")]
+            #expect(try Self.lost([asks, Self.ends(3, "cancelled")]) == .hasOtherFile)
+            #expect(try Self.lost(tooLong) == .hasOtherFile && Self.lost(tooLong + [Self.chooses(4, "native:pc/b")]) == .hasOtherFile)
+            #expect(try Self.lost([asks, Self.fails(3, [:])]) == .none && Self.lost([asks, Self.fails(3, [:])], hasLeft: true) == .hasOtherFile)
+        }
+        #expect(try Self.lost([Self.asks(2, with: [photo]), Self.ends(3, "cancelled")]) == .again)
+        #expect(LostMessage.hasOtherFile.words == "The agent did not get this. The message has a file that this app cannot send.")
     }
 
     /// The pages come from the end back, so the last one of all is known first.
@@ -369,6 +386,25 @@ import Testing
         #expect(await stage.prompts() == ["go", "go"])
         #expect(await stage.ids().last == "again-\(row)")
         await air.app.end()
+        await stage.end()
+    }
+
+    /// A later app on another phone sent it, and that one can send all of it again. This one would send its name as words, and would take that id for it.
+    @Test(arguments: [false, true]) func aFileOfAnotherKindDoesNotGoAsWords(hasPhoto: Bool) async throws {
+        let stage = try await Stage(takesPhotos: true), talk = stage.phone.talk
+        func file(_ hash: String, _ name: String, _ kind: String) -> JSONValue {
+            ["type": "resource_link", "uri": .string("monad-attachment:\(hash)"), "name": .string(name), "mimeType": .string(kind), "size": 6]
+        }
+        let photo = hasPhoto ? [file(Photo.tiny(1).sha256, "Photo 1.jpg", "image/jpeg")] : []
+        let blocks = photo + [file(Photo.tiny(2).sha256, "build.log", "text/plain"), ["type": "text", "text": "Look"]]
+        await stage.host.add(.prompt, ["prompt": .array(blocks), "_meta": ["monad.sh/promptId": "theirs"]], to: stage.session)
+        let row = try #require(await stage.host.log(of: stage.session).last).seq
+        await stage.host.add(.turnEnded, ["stopReason": "cancelled", "notSent": .integer(row), "becomes": "dropped"], to: stage.session)
+        try await stage.phone.isShown(["([build.log]\nLook)"])
+        #expect(stage.phone.last == row && stage.phone.lost == .hasOtherFile)
+        await talk.sendAnew(row)
+        #expect(talk.outbox.isEmpty && talk.problem == nil)
+        #expect(await stage.count("POST /sessions/SESSION/prompt") == 0)
         await stage.end()
     }
 
