@@ -222,6 +222,8 @@ public final class NewSessionModel: OffersModels, TakesPhotos {
     /// The ids of those that may have started a session, although no answer said so. What is written now can be another one. With who was to say yes
     /// there, where that was not a person: a later try with the same id does not take that back.
     private var unsure: [String: SessionSummary.Permissions] = [:]
+    /// An earlier try can have started a session.
+    var mayHaveStarted: Bool { !unsure.isEmpty }
     /// The start that is under way went out. Before that nothing can have started.
     @ObservationIgnored private var isSent = false
     private static let earlier = "An earlier try may have started a session. Check the list of sessions."
@@ -842,7 +844,7 @@ public final class NewSessionModel: OffersModels, TakesPhotos {
 
     /// The same with that an earlier try may have started a session, where one may. On a line of its own: the words of the computer can end with a
     /// command, and nothing may be put to that.
-    func withEarlier(_ words: String) -> String { unsure.isEmpty ? words : "\(words)\n\(Self.earlier)" }
+    func withEarlier(_ words: String) -> String { !mayHaveStarted ? words : "\(words)\n\(Self.earlier)" }
 
     /// Whoever reads only that this try failed would start a second session beside one that runs. `inDoubt`: this one may have started one, in which this
     /// one says yes.
