@@ -13,12 +13,14 @@ struct PairingExamples: Decodable {
     struct Right: Decodable { var name, link: String; var pasted: Bool; var fields: Fields }
     struct Wrong: Decodable { var name, link, reason: String }
     struct Phone: Decodable { var approvalKey, requestKey, reveal: String }
+    struct Ways: Decodable { var name: String; var ways: JSONValue }
 
     var links: [Right]
     var wrongLinks, testModeLinks: [Wrong]
     var phone: Phone
     var random, digits, done: String
     var requests: [JSONValue]
+    var ways: [Ways]
     var proofText: JSONValue
 
     static func read() throws -> Self { try JSONDecoder().decode(Self.self, from: fixture("pairing-examples")) }
@@ -80,5 +82,20 @@ struct PairingExamples: Decodable {
         #expect(text.split(separator: "\n")[3] == "https://monad.invalid:7443" && fields.text == text && example.unread.isEmpty)
         #expect(link.address == ProofForm.nowhere && link.address == fields.request.address)
         #expect(link.machineId == fields.request.machineId && link.pairingId == fields.request.deviceId)
+    }
+
+    /// The computer has Tailscale by the second time. Its addresses at home are the same, and the phone hears where else it is.
+    @Test func itsWaysAreRead() throws {
+        let ways = try PairingExamples.read().ways
+        let infos = try ways.map { example in
+            let answer: JSONValue = ["id": "m", "name": "Build box", "platform": "linux", "version": "1", "capabilities": ["ways-v1"], "ways": example.ways]
+            return try JSONText.read(MachineInfo.self, from: JSONEncoder().encode(answer))
+        }
+        try #require(infos.count == 2)
+        for info in infos {
+            #expect(info.homeAddresses == ["192.168.50.20", "10.0.0.7", "build-box.local"].map { HomeAddress(host: $0, port: 7333) } && info.relay == nil)
+            #expect(info.ways?.map(\.kind) == [.home])
+        }
+        #expect(infos.map(\.tailnet) == [nil, TailnetAddress(host: "build-box.tail0000ab.example.ts.net", port: 7443)])
     }
 }

@@ -4,6 +4,8 @@ import Synchronization
 /// Brings the requests of one computer to it from anywhere: through Tailscale, or through a relay when nobody answers there (decision record 0023, "The
 /// relay"). `WaysTransport` has it in the place of Tailscale and knows nothing of the relay. While the computer names none, everything goes through
 /// Tailscale and nobody looks. With one, somebody knocks first: what goes out into silence is lost, and nobody can tell then whether it arrived.
+/// A computer that was paired at home can be in no Tailscale, and one can get there later or get another name there ("Pairing at home"). So that side can
+/// change, and it can be nowhere: then nobody knocks there, and without a relay whoever asks hears at once that nobody can be reached.
 public final class AwayTransport: Transport {
     /// Tailscale has so long by itself, because it often has to wake up first. A no ends it at once, and where the relay was used last both are asked at once.
     static let headStart = Duration.seconds(2)
@@ -23,7 +25,21 @@ public final class AwayTransport: Transport {
     /// `again`: there is a reason to ask those once more who said no.
     private enum News { case yes(Side), no(Side), headStartIsOver, again, over }
 
+    /// Tailscale's side as it is now.
+    private struct Tailnet {
+        /// Nil: the computer is not in it. `line` is one to nobody then.
+        let address: String?
+        let line: any Transport
+        /// How many there were before. What becomes of one that was left says nothing of the next one.
+        var number = 0
+    }
+    /// What one request goes out on, which of Tailscale's lines there was by then, and how often home had taken over.
+    private struct Given { let side: Side, line: any Transport, tailnet: Int, moves: Int }
+
     private struct State {
+        /// Where the computer says that it is in Tailscale. Nil: at the address of the pairing, or nowhere.
+        var named: TailnetAddress?
+        var tailnet: Tailnet
         /// Nil also for one that has another name than this computer.
         var relay: RelayAddress?
         /// To that relay, from its first yes on.
@@ -63,84 +79,100 @@ public final class AwayTransport: Transport {
             return Array(waiting.values)
         }
         mutating func startOver() { (first, failures, without) = (nil, 0, nil) }
+
+        func given(_ side: Side) -> Given {
+            Given(side: side, line: side == .relay ? line ?? tailnet.line : tailnet.line, tailnet: tailnet.number, moves: moves)
+        }
+        /// Whether requests still go there.
+        func goes(by given: Given) -> Bool { side == given.side && (side == .relay || tailnet.number == given.tailnet) }
     }
 
-    private let tailnet: any Transport
-    /// The address of the pairing. It is in Tailscale.
-    private let address: String
+    /// At the address of the pairing, or nowhere when that is none.
+    private let paired: Tailnet
     private let signKey: Data
     private let net: HomeNet
-    /// `relay` or `isRelay` is another one.
+    /// `relay`, `tailnet` or `isRelay` is another one.
     private let onChange: @Sendable () -> Void
     private let state: Mutex<State>
 
+    /// `line` goes to the address of the pairing. `named`: where the computer said last that it is in Tailscale.
     public init(
-        tailnet: any Transport, address: String, signKey: Data, relay: RelayAddress?, net: HomeNet, onChange: @escaping @Sendable () -> Void = {}
+        tailnet line: any Transport, address: String, named: TailnetAddress? = nil, signKey: Data, relay: RelayAddress?, net: HomeNet,
+        onChange: @escaping @Sendable () -> Void = {}
     ) {
-        (self.tailnet, self.address, self.signKey, self.net, self.onChange) = (tailnet, address, signKey, net, onChange)
-        state = Mutex(State(relay: relay.flatMap { $0.fits(signKey) ? $0 : nil }))
-        tailnet.onBreak { [weak self] in self?.broke(.tailnet, $0) }
+        (self.signKey, self.net, self.onChange) = (signKey, net, onChange)
+        paired = ProofForm.host(of: address) == ProofForm.nowhereHost ? Tailnet(address: nil, line: Nowhere()) : Tailnet(address: address, line: line)
+        state = Mutex(State(tailnet: paired, relay: relay.flatMap { $0.fits(signKey) ? $0 : nil }))
+        let taken = taken(named)
+        state.withLock { adopt(taken, in: &$0) }
     }
 
     /// The one that the computer named.
     public var relay: RelayAddress? { state.withLock { $0.relay } }
+    /// The same in Tailscale. Nil also while that is the address of the pairing.
+    public var tailnet: TailnetAddress? { state.withLock { $0.named } }
+    /// The computer is in Tailscale, as far as this phone knows.
+    public var hasTailnet: Bool { state.withLock { $0.tailnet.address != nil } }
     /// Requests that do not go home go there.
     public var isRelay: Bool { state.withLock { $0.side == .relay } }
 
     // MARK: Requests
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        try await go { side, line in
-            let answer = try await line.send(request)
-            heard(answer.1.statusCode, on: side)
+        try await go { given in
+            let answer = try await given.line.send(request)
+            heard(answer.1.statusCode, on: given)
             return answer
         }
     }
 
     public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
-        try await go { side, line in
-            let answer = try await line.open(request)
-            heard(answer.0.statusCode, on: side)
+        try await go { given in
+            let answer = try await given.line.open(request)
+            heard(answer.0.statusCode, on: given)
             // It can have gone out right after the streams of that side were cut, and nobody would find it there.
-            if state.withLock({ $0.side != side }), AnswerHead(answer.0, toStream: true) == .stream { throw MachineFailure.moved }
+            if state.withLock({ !$0.goes(by: given) }), AnswerHead(answer.0, toStream: true) == .stream { throw MachineFailure.moved }
             return answer
         }
     }
 
     /// Once more, after another look, when no connection was made: nothing went out then, so nothing can run twice. After anything else whoever asked
     /// decides.
-    private func go<Answer>(_ ask: (Side, any Transport) async throws -> Answer) async throws -> Answer {
-        let (side, line, moves) = try await line()
+    private func go<Answer>(_ ask: (Given) async throws -> Answer) async throws -> Answer {
+        let given = try await line()
         do {
-            return try await ask(side, line)
-        } catch let error as URLError where error.saysNobodyIsThere && relay != nil {
+            return try await ask(given)
+        } catch let error as URLError where error.saysNobodyIsThere && hasMore(than: given) {
             // Home was found meanwhile. Nobody would end another look for this one, which can go there at once.
-            if state.withLock({ $0.moves != moves }) { throw MachineFailure.moved }
-            let (side, line, _) = try await self.line()
+            if state.withLock({ $0.moves != given.moves }) { throw MachineFailure.moved }
+            let given = try await line()
             do {
-                return try await ask(side, line)
-            } catch let error as URLError where error.saysNobodyIsThere {
-                // Before whoever asked hears of it, as with a line.
+                return try await ask(given)
+            } catch let error as URLError where error.saysNobodyIsThere && hasMore(than: given) {
+                // Before whoever asked hears of it, as with a line. The only one there is has told it itself.
                 state.withLock { $0.isTold }(.notMade)
                 throw error
             }
         }
     }
 
-    /// Where the next request goes, and how often home had taken over by then. A computer without a relay costs one look at a lock.
-    private func line() async throws -> (Side, any Transport, moves: Int) {
+    /// Somebody else can be asked for what reached nobody there, or the same one once more behind another look.
+    private func hasMore(than given: Given) -> Bool { state.withLock { $0.relay != nil || $0.tailnet.number != given.tailnet } }
+
+    /// Where the next request goes. A computer without a relay costs one look at a lock.
+    private func line() async throws -> Given {
         let id = UUID()
         while true {
-            let (line, wait) = change { state -> ((Side, any Transport, moves: Int)?, AsyncStream<Word>?) in
+            let (given, wait) = change { state -> (Given?, AsyncStream<Word>?) in
                 state.isUsed = true
-                guard state.relay != nil, !state.isClosed else { return ((.tailnet, tailnet, state.moves), nil) }
+                guard state.relay != nil, !state.isClosed else { return (state.given(.tailnet), nil) }
                 if state.phase == .unsure { begin(&state, in: net.networks()) }
-                guard state.phase == .looking else { return ((state.side, state.side == .relay ? state.line ?? tailnet : tailnet, state.moves), nil) }
+                guard state.phase == .looking else { return (state.given(state.side), nil) }
                 let (stream, out) = AsyncStream<Word>.makeStream()
                 state.waiting[id] = out
                 return (nil, stream)
             }
-            if let line { return line }
+            if let given { return given }
             var word = Word.nobody
             if let wait { for await one in wait { word = one } }
             if Task.isCancelled {
@@ -168,7 +200,7 @@ public final class AwayTransport: Transport {
             // A look in which the one before was asked says nothing of this one.
             if state.side == .relay || state.phase == .looking { rest(&state) }
             // It can be that nobody looks from now on, and what was left there can be dead without a word.
-            if state.side == .relay { tailnet.renew() }
+            if state.side == .relay { state.tailnet.line.renew() }
             state.side = .tailnet
             return (line, state.letGo())
         }
@@ -177,6 +209,37 @@ public final class AwayTransport: Transport {
         line?.cut(.streams)
         tell(.again, waiting)
         onChange()
+    }
+
+    /// Where the computer is in Tailscale now, when that is not the address that this phone signs. Nil: it names no other one.
+    public func set(tailnet named: TailnetAddress?) {
+        let named = taken(named)
+        let changed = state.withLock { state -> (left: any Transport, waiting: [AsyncStream<Word>.Continuation])? in
+            guard named != state.named, !state.isClosed else { return nil }
+            let left = state.tailnet.line
+            adopt(named, in: &state)
+            state.startOver()
+            // A look in which the one before was asked says nothing of this one, also when the relay is in use and that one is asked behind it.
+            rest(&state)
+            return (left, state.letGo())
+        }
+        guard let changed else { return }
+        // What is under way there can still end well.
+        changed.left.cut(.streams)
+        tell(.again, changed.waiting)
+        onChange()
+    }
+
+    /// Nil for what cannot be in Tailscale, and for the address of the pairing, which has its line.
+    private func taken(_ named: TailnetAddress?) -> TailnetAddress? { named.flatMap { $0.isGood && $0.address != paired.address ? $0 : nil } }
+
+    private func adopt(_ named: TailnetAddress?, in state: inout State) {
+        let number = state.tailnet.number + 1
+        // The line to the address of the pairing is one from before, and can be dead without a word. This is done before anybody can ask there.
+        if named == nil, state.named != nil { paired.line.renew() }
+        state.named = named
+        state.tailnet = Tailnet(address: named?.address ?? paired.address, line: named.map(net.tailnetLine) ?? paired.line, number: number)
+        state.tailnet.line.onBreak { [weak self] in self?.broke(.tailnet, $0, number) }
     }
 
     /// The network changed, the app came to the front, or somebody tapped "Try again". `isAtHome`: requests go home now, so nobody is asked before somebody
@@ -201,8 +264,10 @@ public final class AwayTransport: Transport {
         }
     }
 
-    private func broke(_ side: Side, _ how: Break) {
+    /// `number`: which of Tailscale's lines it was.
+    private func broke(_ side: Side, _ how: Break, _ number: Int? = nil) {
         let isTold = state.withLock { state -> (@Sendable (Break) -> Void)? in
+            if let number, number != state.tailnet.number { return nil }
             guard state.relay != nil else { return state.isTold }
             if side == .relay, how == .notMade { state.askedRelay = net.now() }
             // Whoever was left before says nothing new.
@@ -218,12 +283,12 @@ public final class AwayTransport: Transport {
         isTold?(how)
     }
 
-    private func heard(_ status: Int, on side: Side) {
+    private func heard(_ status: Int, on given: Given) {
         state.withLock { state in
-            guard state.relay != nil, side == state.side else { return }
-            guard side == .tailnet, 502...504 ~= status else {
+            guard state.relay != nil, state.goes(by: given) else { return }
+            guard given.side == .tailnet, 502...504 ~= status else {
                 state.failures = 0
-                if side == .tailnet { state.startOver() }
+                if given.side == .tailnet { state.startOver() }
                 return
             }
             guard state.phase == .sure else { return }
@@ -238,11 +303,11 @@ public final class AwayTransport: Transport {
 
     /// The way at home took over.
     public func cut(_ what: Cut) {
-        let (line, waiting) = state.withLock { state in
+        let (tailnet, line, waiting) = state.withLock { state in
             state.moves += 1
             // Nobody needs the end of that look now, and the relay does not have to hear of it.
             if state.phase == .looking { rest(&state) }
-            return (state.line, state.letGo())
+            return (state.tailnet.line, state.line, state.letGo())
         }
         tailnet.cut(what)
         line?.cut(what)
@@ -252,13 +317,14 @@ public final class AwayTransport: Transport {
     public func onBreak(_ call: @escaping @Sendable (Break) -> Void) { state.withLock { $0.isTold = call } }
 
     public func close() {
-        let (line, waiting) = state.withLock { state in
+        let (tailnet, line, waiting) = state.withLock { state in
             state.isClosed = true
             rest(&state)
-            return (state.line, state.letGo())
+            return (state.tailnet.line, state.line, state.letGo())
         }
         line?.close()
         tailnet.close()
+        paired.line.close()
         tell(.again, waiting)
     }
 
@@ -297,12 +363,13 @@ public final class AwayTransport: Transport {
         let (news, out) = AsyncStream<News>.makeStream()
         state.news = out
         let (look, first, isTogether) = (state.look, state.first ?? .tailnet, state.first == nil && state.side == .relay)
-        state.looking = Task { [self] in await self.look(look, relay, first, isTogether: isTogether, news, out) }
+        state.looking = Task { [self, tailnet = state.tailnet.address] in await self.look(look, tailnet, relay, first, isTogether: isTogether, news, out) }
     }
 
     /// The first who says yes is taken. Only Tailscale can still come behind the relay: it may just have had to wake up, and is the better one then.
     private func look(
-        _ look: Int, _ relay: RelayAddress, _ first: Side, isTogether: Bool, _ news: AsyncStream<News>, _ out: AsyncStream<News>.Continuation
+        _ look: Int, _ tailnet: String?, _ relay: RelayAddress, _ first: Side, isTogether: Bool, _ news: AsyncStream<News>,
+        _ out: AsyncStream<News>.Continuation
     ) async {
         await withTaskGroup(of: Void.self) { group in
             defer { group.cancelAll() }
@@ -311,7 +378,7 @@ public final class AwayTransport: Transport {
             func ask(_ side: Side) {
                 guard asked.insert(side).inserted else { return }
                 open.insert(side)
-                group.addTask { out.yield(await self.knock(side, relay) ? .yes(side) : .no(side)) }
+                group.addTask { out.yield(await self.knock(side, tailnet, relay) ? .yes(side) : .no(side)) }
             }
             ask(first)
             if isTogether { ask(first.other) }
@@ -345,8 +412,12 @@ public final class AwayTransport: Transport {
         }
     }
 
-    private func knock(_ side: Side, _ relay: RelayAddress) async -> Bool {
-        guard side == .relay else { return await net.knockAtTailnet(address) }
+    private func knock(_ side: Side, _ tailnet: String?, _ relay: RelayAddress) async -> Bool {
+        if side == .tailnet {
+            // It is no at once where the computer is not in it, so the relay has no time to wait for.
+            guard let tailnet else { return false }
+            return await net.knockAtTailnet(tailnet)
+        }
         // Twice: its no can mean that it was asked too often just now, or that the computer's line broke and comes back in a moment.
         for _ in 0..<2 {
             // Noted in the same moment, or a look that was ended just now and the next one could both ask. One that is over takes no second from the next one.
@@ -370,7 +441,7 @@ public final class AwayTransport: Transport {
     private func ended(_ look: Int, _ found: Side?) {
         let done = state.withLock { state -> (() -> Void)? in
             guard look == state.look, let relay = state.relay else { return nil }
-            let waiting = state.letGo(), before = state.side, line = state.line
+            let waiting = state.letGo(), before = state.side, line = state.line, tailnet = state.tailnet.line
             guard let found else {
                 state.phase = .unsure
                 return { [isTold = state.isTold, self] in
@@ -402,4 +473,21 @@ public final class AwayTransport: Transport {
     }
 
     private func isIn(_ line: (any Transport & AnyObject)?) -> Bool { line != nil && state.withLock { $0.line === line } }
+}
+
+/// In the place of Tailscale for a computer that is not in it. It says what a line says that reaches nobody, and at once.
+private final class Nowhere: Transport {
+    private let state = Mutex<(isTold: @Sendable (Break) -> Void, isClosed: Bool)>(({ _ in }, false))
+
+    func send(_: URLRequest) async throws -> (Data, HTTPURLResponse) { throw nobody() }
+    func open(_: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { throw nobody() }
+    func close() { state.withLock { $0.isClosed = true } }
+    func onBreak(_ call: @escaping @Sendable (Break) -> Void) { state.withLock { $0.isTold = call } }
+
+    private func nobody() -> URLError {
+        let (isTold, isClosed) = state.withLock { $0 }
+        if isClosed { return URLError(.cancelled) }
+        isTold(.notMade)
+        return URLError(.cannotConnectToHost)
+    }
 }

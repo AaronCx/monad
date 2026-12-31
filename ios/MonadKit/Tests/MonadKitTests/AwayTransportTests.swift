@@ -5,6 +5,8 @@ import Testing
 @testable import MonadKit
 
 private let tailnet = "tailnet", relay = "relay.example.net", otherRelay = "other.example.net", home = "192.168.50.20"
+/// Where the computer says later that it is in Tailscale. Those who are there have the whole address as their name.
+private let newName = "https://studio-2.example.ts.net:7443", otherName = "https://studio.example.ts.net:7444"
 
 /// A phone on its way, and who answers there. Time goes by when the test says so.
 private final class Road: Sendable {
@@ -27,12 +29,15 @@ private final class Road: Sendable {
     }
 
     static let address = "https://studio.example.ts.net:7332"
+    /// In the place of an address, for a computer that was paired at home and has no Tailscale.
+    static let nowhere = "https://monad.invalid:7443"
     static let signKey = Data([4] + [UInt8](repeating: 7, count: 64))
     /// A cafe, a house, and the cable in it.
     static let cafe = PhoneNetwork(address: 0x0A01_0200, mask: 0xFFFF_FF00)
     static let house = PhoneNetwork(address: 0xC0A8_3200, mask: 0xFFFF_FF00)
     static let cable = PhoneNetwork(address: 0x0A09_0800, mask: 0xFFFF_FF00)
     static func address(of host: String) -> RelayAddress { RelayAddress(host: host, port: 7334, name: RelayAddress.name(of: signKey)) }
+    static func named(_ address: String) -> TailnetAddress { TailnetAddress(host: URL(string: address)!.host()!, port: UInt16(URL(string: address)!.port!)) }
 
     let clock = ManualClock()
     let tailnetLine = NotingLine(tailnet)
@@ -90,6 +95,7 @@ private final class Road: Sendable {
         net.knockAtTailnet = { [self] address in await knock(address == Self.address ? tailnet : address) }
         net.knockAtRelay = { [self] at, key in await knock(at.fits(key) ? at.host : at.name) }
         net.relayLine = { [self] at, _ in line(to: at.host) }
+        net.tailnetLine = { [self] at in line(to: at.address) }
         net.pause = { [self] time in
             state.withLock { $0.pauses.begun += 1 }
             defer { state.withLock { $0.pauses.over += 1 } }
@@ -106,13 +112,13 @@ private final class Road: Sendable {
     /// over, as one that woke up in the same moment.
     func away(
         _ host: String? = relay, over line: (any Transport)? = nil, sleepsOn: Bool = false,
-        lines: (@Sendable (_ host: String) -> any Transport & AnyObject)? = nil
+        lines: (@Sendable (_ host: String) -> any Transport & AnyObject)? = nil, address: String = address, named: String? = nil
     ) -> AwayTransport {
         var net = net
         if sleepsOn { net.pause = { [pause = net.pause] time in try await time > .seconds(1) ? pause(time) : Task { try await pause(time) }.value } }
         if let lines { net.relayLine = { at, _ in lines(at.host) } }
         let away = AwayTransport(
-            tailnet: line ?? tailnetLine, address: Self.address, signKey: Self.signKey, relay: host.map(Self.address), net: net
+            tailnet: line ?? tailnetLine, address: address, named: named.map(Self.named), signKey: Self.signKey, relay: host.map(Self.address), net: net
         ) { [self] in state.withLock { $0.changes += 1 } }
         away.onBreak { [self] how in state.withLock { $0.told.append(how) } }
         return away
@@ -122,6 +128,23 @@ private final class Road: Sendable {
     func ways() -> (WaysTransport, AwayTransport) {
         let away = away()
         return (WaysTransport(tailnet: away, signKey: Self.signKey, homes: SavedHomes(addresses: [HomeAddress(host: home, port: 7333)]), net: net), away)
+    }
+
+    /// The same for one that was paired at home and has no Tailscale. `line`: what is made to it anywhere.
+    func alone(
+        _ relay: String? = nil, address: String = nowhere, line: (@Sendable (_ to: String) -> any Transport & AnyObject)? = nil
+    ) -> (WaysTransport, AwayTransport) {
+        var net = net
+        if let line {
+            net.line = { at, _ in line(at.host) }
+            net.relayLine = { at, _ in line(at.host) }
+            net.tailnetLine = { at in line(at.address) }
+        }
+        let away = AwayTransport(
+            tailnet: line?(tailnet) ?? tailnetLine, address: address, signKey: Self.signKey, relay: relay.map(Self.address), net: net)
+        let homes = SavedHomes(addresses: [HomeAddress(host: home, port: 7333)], networks: [Self.house])
+        let isAlone = !away.hasTailnet && away.relay == nil
+        return (WaysTransport(tailnet: away, signKey: Self.signKey, homes: homes, isAlone: isAlone, net: net), away)
     }
 
     /// So many pauses have begun until now, and so many of them go on. One look has two, its head start and its end. Each time that the relay gets its second
@@ -226,7 +249,7 @@ private final class RoughLine: Transport {
         let end = state.withLock { state in
             let some = [End.answer, .answer, .noMonadd, .nobody, .broke, .late].randomElement(using: &state.dice)!
             let end = state.isCut ? .isCut : state.isGood ? .answer : some
-            state.sent.append((request.url!.lastPathComponent, end))
+            state.sent.append((request.url!.lastPathComponent + (request.url!.query().map { "?\($0)" } ?? ""), end))
             return end
         }
         switch end {
@@ -272,6 +295,15 @@ private final class RoughLine: Transport {
         return (head, stream)
     }
     func onBreak(_ call: @escaping @Sendable (Break) -> Void) { state.withLock { $0.isTold = call } }
+    /// The connections of all that is open are gone.
+    func breakStreams() {
+        let (streams, isTold) = state.withLock { state in
+            defer { state.streams = [] }
+            return (state.streams, state.isTold)
+        }
+        isTold(.broke)
+        streams.forEach { $0.finish(throwing: URLError(.networkConnectionLost)) }
+    }
     func cut(_ what: Cut) {
         let streams = state.withLock { state in
             if what == .all { state.isCut = true }
@@ -1237,6 +1269,321 @@ private final class RoughLine: Transport {
         away.close()
     }
 
+    // MARK: Where the computer is in Tailscale, and whether it is there
+
+    /// It was paired at home. Nobody waits for a Tailscale that it does not have, and nobody knocks there: no name for that exists.
+    @Test func withoutTailscaleTheRelayIsAskedAlone() async throws {
+        let road = Road(), away = road.away(address: Road.nowhere)
+        #expect(!away.hasTailnet && away.tailnet == nil)
+        let first = Task { try await away.ask("message") }
+        // No time has gone by.
+        try await eventually("the relay is asked") { road.asked == [relay] }
+        try await road.waits(2, of: 2)
+        road.says(relay, true)
+        #expect(try await first.end == relay)
+        let line = try road.firstLine
+        // A reason to look, and then two breaks in a row: it stays the only one.
+        try await road.rests(after: 2)
+        away.lookAgain(isAtHome: false)
+        #expect(try await away.ask() == relay)
+        line.from(now: .breaks(.broke))
+        for _ in 0..<2 {
+            try await road.rests(after: 2 * road.looks)
+            #expect(await away.ask(times: 1) == ["-"])
+        }
+        line.from(now: .answers(200))
+        try await road.rests(after: 2 * road.looks)
+        #expect(try await away.ask() == relay)
+        #expect(road.told == [.broke, .broke] && line.renews == 3)
+        // It says no twice, and with that nobody is there.
+        try await road.rests(after: 2 * road.looks)
+        road.says(relay, false)
+        line.tell(.broke)
+        let last = Task { try await away.ask("message") }
+        try await road.pass(1000, waiting: 3, of: 11)
+        await #expect(throws: URLError(.cannotConnectToHost)) { try await last.end }
+        #expect(road.told == [.broke, .broke, .broke, .notMade] && line.sent.count { $0 == "message" } == 1)
+        #expect(Set(road.knocks) == [relay] && road.tailnetLine.sent.isEmpty && road.lines.count == 1 && away.isRelay)
+        away.close()
+    }
+
+    /// Nobody knocks and nobody waits, and the one above hears it before whoever asked: it looks at home then.
+    @Test func withNeitherTheAnswerIsThereAtOnce() async throws {
+        let road = Road([tailnet: true, relay: true]), away = road.away(nil, address: Road.nowhere)
+        for count in 1...3 {
+            do {
+                if count == 2 { _ = try await away.stream() } else { _ = try await away.ask("message") }
+                Issue.record("somebody answered")
+            } catch {
+                #expect(error as? URLError == URLError(.cannotConnectToHost))
+                #expect(road.told == Array(repeating: .notMade, count: count))
+            }
+        }
+        away.lookAgain(isAtHome: false)
+        away.cut(.streams)
+        #expect(await away.ask(times: 1) == ["-"] && road.told.count == 4)
+        #expect(road.looks == 0 && road.knocks.isEmpty && road.tailnetLine.sent.isEmpty && road.lines.isEmpty && road.changes == 0 && !away.isRelay)
+        away.close()
+        await #expect(throws: URLError(.cancelled)) { try await away.ask() }
+        #expect(road.told.count == 4)
+    }
+
+    /// What the computer says is a line of its own, and what it said before the app was closed too. The address of the pairing is none that it would name, and
+    /// anything out of Tailscale is somebody else's.
+    @Test func onlyAnotherAddressInTailscaleIsTaken() async throws {
+        let road = Road(), away = road.away(nil)
+        let strange = [TailnetAddress(host: "studio.example.org", port: 7443), TailnetAddress(host: "studio.example.ts.net", port: 443)]
+        for one in strange + [Road.named(Road.address), .init(host: "monad.invalid", port: 7443)] {
+            away.set(tailnet: one)
+            #expect(away.tailnet == nil && away.hasTailnet, "\(one)")
+        }
+        #expect(try await away.ask() == tailnet && road.changes == 0 && road.tailnetLine.renews == 0 && road.tailnetLine.cuts.isEmpty)
+        for address in [Road.address, Road.nowhere] {
+            #expect(road.tailnetLine.isClosed == (address == Road.nowhere))
+            let kept = road.away(nil, address: address, named: newName)
+            #expect(kept.hasTailnet && kept.tailnet == Road.named(newName))
+            #expect(try await kept.ask() == newName)
+            kept.close()
+            // The one of the pairing too: what went there before the name came can still be under way.
+            #expect(road.lines.last?.isClosed == true && road.tailnetLine.isClosed)
+        }
+        let kept = AwayTransport(tailnet: road.tailnetLine, address: Road.nowhere, named: strange[0], signKey: Road.signKey, relay: nil, net: .none)
+        #expect(kept.tailnet == nil && !kept.hasTailnet)
+        for one in [away, kept] { one.close() }
+    }
+
+    /// Somebody switches Tailscale on at the computer. The phone hears of it at home, and has that way from then on.
+    @Test func theComputerGetsTailscale() async throws {
+        let road = Road([tailnet: true]), away = road.away(nil, address: Road.nowhere)
+        #expect(await away.ask(times: 1) == ["-"])
+        away.set(tailnet: Road.named(newName))
+        #expect(away.hasTailnet && away.tailnet == Road.named(newName) && road.changes == 1)
+        // The only way needs no knock. A break there is told as it comes.
+        #expect(try await away.ask() == newName)
+        let line = try road.firstLine
+        away.set(tailnet: Road.named(newName))
+        #expect(road.changes == 1 && road.lines.count == 1 && line.cuts.isEmpty)
+        line.from(now: .breaks(.notMade))
+        #expect(await away.ask(times: 1) == ["-"])
+        #expect(line.sent == ["x", "x"] && road.told == [.notMade, .notMade] && road.looks == 0 && road.knocks.isEmpty)
+        #expect(road.tailnetLine.sent.isEmpty)
+        away.close()
+        #expect(line.isClosed)
+    }
+
+    /// The same for one that had a relay. What is under way there goes on, and Tailscale takes over once it has said yes.
+    @Test func behindARelayTheComputerGetsTailscale() async throws {
+        let road = Road([relay: true]), away = road.away(address: Road.nowhere)
+        let stream = try await Reader(away.stream()), line = try road.firstLine
+        line.from(now: .holds)
+        let message = Task { try await away.ask("message") }
+        try await eventually("a message") { line.sent.last == "message" }
+        try await road.rests(after: 2)
+        road.silence(relay)
+        away.set(tailnet: Road.named(newName))
+        line.say("more", on: "stream")
+        try await stream.has(2)
+        #expect(away.isRelay && line.cuts.isEmpty && road.knocks == [relay])
+        // The next one finds out who is there. Both are asked at once, since the relay was used last.
+        let next = Task { try await away.ask("next") }
+        try await eventually("both are asked") { road.asked == [newName, relay] }
+        road.says(newName, true)
+        #expect(try await next.end == newName)
+        #expect(try await stream.task.end == "moved" && line.cuts == [.streams])
+        line.letGo("message")
+        #expect(try await message.end == relay)
+        #expect(line.sent == ["stream", "message"] && road.lines.last?.sent == ["next"] && road.told.isEmpty && !away.isRelay)
+        #expect(road.tailnetLine.sent.isEmpty && !road.knocks.contains(Road.nowhere))
+        away.close()
+    }
+
+    /// Whoever waits for a relay that says nothing hears of it, and does not wait on.
+    @Test func whoeverWaitsHearsOfTheNewAddress() async throws {
+        let road = Road(), away = road.away(address: Road.nowhere)
+        let message = Task { try await away.ask("message") }
+        try await road.waits(2, of: 2, knocks: 1)
+        road.says(newName, true)
+        away.set(tailnet: Road.named(newName))
+        #expect(try await message.end == newName)
+        #expect(road.tailnetLine.sent.isEmpty && road.told.isEmpty && road.lines.map(\.sent) == [["message"]])
+        try await road.waits(0, of: 4)
+        try await eventually("nobody is asked") { road.asked.isEmpty }
+        away.close()
+    }
+
+    /// Somebody gives it another name in Tailscale. What is under way at the old one can still end well there, and what becomes of it says nothing of the
+    /// new one.
+    @Test(arguments: [true, false]) func itIsRenamed(hasRelay: Bool) async throws {
+        let road = Road([tailnet: true, newName: true, relay: true]), away = road.away(hasRelay ? relay : nil), old = road.tailnetLine
+        let stream = try await Reader(away.stream())
+        old.from(now: .holds)
+        let pages = ["one", "two", "three"].map { path in Task { try await status(away, path) } }
+        try await eventually("all are under way") { old.sent.count == 4 }
+        away.set(tailnet: Road.named(newName))
+        #expect(try await stream.task.end == "moved" && old.cuts == [.streams])
+        #expect(try await Reader(away.stream()).line == newName)
+        let knocks = hasRelay ? [tailnet, newName] : [], line = try road.firstLine
+        // A break, a refusal and an answer of the old one, and each of them would be a reason to look, or the end of a count.
+        old.breakAll("one")
+        await #expect(throws: URLError(.networkConnectionLost)) { try await pages[0].end }
+        old.letGo("two", 502)
+        #expect(try await pages[1].end == 502)
+        #expect(try await away.ask() == newName)
+        old.letGo("three")
+        #expect(try await pages[2].end == 200)
+        #expect(road.knocks == knocks && road.told.isEmpty && line.sent == ["stream", "x"] && !away.isRelay)
+        // One more name, and then the one of the pairing again. That line is the one from before, and could be dead without a word.
+        road.says(otherName, true)
+        away.set(tailnet: Road.named(otherName))
+        #expect(try await away.ask() == otherName && line.cuts == [.streams])
+        #expect(old.renews == 0)
+        away.set(tailnet: nil)
+        old.from(now: .answers(200))
+        #expect(try await away.ask() == tailnet)
+        #expect(old.renews == 1 && away.tailnet == nil && away.hasTailnet && road.changes == 3)
+        old.tell(.broke)
+        #expect(road.told == [.broke])
+        away.close()
+        #expect(old.isClosed)
+    }
+
+    enum Before: CaseIterable { case twoBreaks, oneBreak, noMonadd }
+
+    /// Two breaks in a row, or ten seconds without a monadd, and the relay has the first word. What was at the old name does not add up with what is at the
+    /// new one.
+    @Test(arguments: Before.allCases) func whatTheOldNameLostSaysNothingOfTheNewOne(before: Before) async throws {
+        let road = Road([tailnet: true, newName: true, relay: true]), away = road.away(), old = road.tailnetLine
+        let bad = before == .noMonadd ? NotingLine.What.answers(502) : .breaks(.broke)
+        old.from(now: bad)
+        for count in 1...(before == .twoBreaks ? 2 : 1) {
+            _ = try? await status(away)
+            try await road.rests(after: 2 * count, for: .seconds(10))
+        }
+        away.set(tailnet: Road.named(newName))
+        let line = try road.firstLine
+        if before != .twoBreaks {
+            line.from(now: bad)
+            _ = try? await status(away)
+            try await road.rests(after: 4)
+            line.from(now: .answers(200))
+        }
+        #expect(try await away.ask() == newName)
+        #expect(!road.knocks.contains(relay) && Set(road.lines.map(\.name)) == [newName])
+        away.close()
+    }
+
+    /// The old name is asked when the computer has the new one. A yes of the old one would send the next request there, and it says nothing.
+    @Test func aLookAtTheOldNameIsOver() async throws {
+        let road = Road(), away = road.away()
+        let message = Task { try await away.ask("message") }
+        try await road.waits(2, of: 2, knocks: 1)
+        away.set(tailnet: Road.named(newName))
+        try await eventually("the new one is asked") { road.asked == [newName] }
+        road.says(tailnet, true)
+        try await road.waits(2, of: 4, knocks: 2)
+        #expect(road.lines.first?.sent.isEmpty == true)
+        road.says(newName, true)
+        #expect(try await message.end == newName)
+        #expect(road.knocks == [tailnet, newName] && road.tailnetLine.sent.isEmpty && road.told.isEmpty)
+        away.close()
+    }
+
+    /// The same where the relay is in use and Tailscale is still asked behind it.
+    @Test func aLateYesOfTheOldNameDoesNotCount() async throws {
+        let road = Road([relay: true]), away = road.away()
+        let opening = Task { try await Reader(away.stream()) }
+        try await road.pass(2000, waiting: 2, of: 2, knocks: 1)
+        let stream = try await opening.end
+        try await road.pass(1000, waiting: 1, of: 2)
+        away.set(tailnet: Road.named(newName))
+        road.says(tailnet, true)
+        try await road.waits(0, of: 2)
+        try road.firstLine.say("more", on: "stream")
+        try await stream.has(2)
+        #expect(away.isRelay)
+        #expect(try await away.ask() == relay)
+        try await eventually("the new one is asked") { road.asked == [newName] }
+        #expect(road.tailnetLine.sent.isEmpty && road.tailnetLine.cuts == [.streams, .streams])
+        away.close()
+    }
+
+    /// Nothing of it went out, so it cannot run twice. Whatever else becomes of it there is for whoever asked.
+    @Test(arguments: [Break.notMade, .broke]) func whatReachedNobodyAtTheOldNameGoesToTheNewOne(how: Break) async throws {
+        for isThere in [true, false] {
+            let road = Road(), away = road.away(nil), old = road.tailnetLine
+            old.from(now: .holds)
+            let message = Task { try await away.ask("message") }
+            try await eventually("a message") { old.sent == ["message"] }
+            away.set(tailnet: Road.named(newName))
+            let line = try road.firstLine
+            if !isThere { line.from(now: .breaks(.notMade)) }
+            old.breakAll("message", how)
+            switch (how, isThere) {
+            case (.notMade, true): #expect(try await message.end == newName)
+            case (.notMade, false): await #expect(throws: URLError(.cannotConnectToHost)) { try await message.end }
+            case (.broke, _): await #expect(throws: URLError(.networkConnectionLost)) { try await message.end }
+            }
+            #expect(line.sent == (how == .notMade ? ["message"] : []) && old.sent == ["message"])
+            // It is told once, and only where nobody was found at the end.
+            #expect(road.told == (how == .notMade && !isThere ? [.notMade] : []))
+            away.close()
+        }
+    }
+
+    /// It was given its line before the change, and went out on it after that. Nobody would find it there.
+    @Test(arguments: [200, 401]) func aStreamThatComesTooLateForTheNewNameMovesToo(status: Int) async throws {
+        let road = Road(), away = road.away(nil), old = road.tailnetLine
+        old.before { away.set(tailnet: Road.named(newName)) }
+        old.from(now: .answers(status))
+        let request = URLRequest(url: URL(string: "\(Road.address)/stream")!)
+        if status == 200 {
+            await #expect(throws: MachineFailure.moved) { try await away.open(request) }
+        } else {
+            #expect(try await away.open(request).0.statusCode == status)
+        }
+        #expect(old.sent == ["stream"])
+        #expect(try await Reader(away.stream()).line == newName)
+        away.close()
+    }
+
+    /// Tailscale is gone at the computer. With a relay that one is asked without the time that a Tailscale has to wake up, and without one nobody is there.
+    @Test(arguments: [true, false]) func itLosesIt(hasRelay: Bool) async throws {
+        let road = Road([newName: true]), away = road.away(hasRelay ? relay : nil, address: Road.nowhere, named: newName)
+        let stream = try await Reader(away.stream()), line = try road.firstLine
+        line.from(now: .holds)
+        let message = Task { try await away.ask("message") }
+        try await eventually("a message") { line.sent.last == "message" }
+        if hasRelay { try await road.waits(0, of: 2) }
+        road.says(relay, true)
+        away.set(tailnet: nil)
+        #expect(try await stream.task.end == "moved" && line.cuts == [.streams])
+        #expect(!away.hasTailnet && away.tailnet == nil && road.changes == 1)
+        if hasRelay {
+            #expect(try await Reader(away.stream()).line == relay)
+            #expect(away.isRelay && road.knocks == [newName, relay] && road.told.isEmpty)
+        } else {
+            await #expect(throws: URLError(.cannotConnectToHost)) { try await away.stream() }
+            #expect(road.knocks.isEmpty && road.told == [.notMade])
+        }
+        line.letGo("message")
+        #expect(try await message.end == newName)
+        #expect(road.clock.now.offset == .zero && road.tailnetLine.sent.isEmpty && line.sent == ["stream", "message"])
+        away.close()
+    }
+
+    /// The computer was removed while somebody waited, and an answer from before names another address then.
+    @Test func whenItIsClosedNoAddressIsTaken() async throws {
+        let road = Road(), away = road.away(address: Road.nowhere)
+        let message = Task { try await away.ask("message") }
+        try await road.waits(2, of: 2, knocks: 1)
+        away.close()
+        await #expect(throws: URLError(.cancelled)) { try await message.end }
+        away.set(tailnet: Road.named(newName))
+        await #expect(throws: URLError(.cancelled)) { try await away.ask() }
+        #expect(road.lines.isEmpty && road.changes == 0 && road.told.isEmpty && !away.hasTailnet)
+        try await eventually("nobody is asked") { road.asked.isEmpty }
+    }
+
     // MARK: What the computer says, and the end
 
     /// The person switched the relay off at the computer.
@@ -1373,6 +1720,103 @@ private final class RoughLine: Transport {
     }
 }
 
+/// The whole of it at once and in any order: a computer at home, in Tailscale by one name or another, behind a relay or nowhere, which says so in between.
+@Suite(.timeLimit(.minutes(1))) struct RoughHouseTests {
+    /// Those that were made to it.
+    private final class Lines: Sendable {
+        private let state: Mutex<(lines: [RoughLine], dice: Dice, isGood: Bool)>
+        init(_ dice: Dice) { state = Mutex(([], dice, false)) }
+
+        var all: [RoughLine] { state.withLock { $0.lines } }
+        func line(to name: String) -> RoughLine {
+            let (line, isGood) = state.withLock { state in
+                state.lines.append(RoughLine(name, Dice(state: state.dice.next())))
+                return (state.lines[state.lines.count - 1], state.isGood)
+            }
+            if isGood { line.isGood() }
+            return line
+        }
+        /// From now on each one answers, also those that are made later.
+        func areGood() {
+            state.withLock { $0.isGood = true }
+            all.forEach { $0.isGood() }
+        }
+    }
+
+    /// Each message ends. None goes out again that can have arrived, and whoever hears that nobody was there has nothing under way. At the end the next one
+    /// gets there.
+    @Test(arguments: 0..<200) func eachMessageEndsAndNoneRunsTwice(seed: UInt64) async throws {
+        var dice = Dice(state: seed + 1)
+        let road = Road(in: [Road.house]), lines = Lines(Dice(state: dice.next())), hosts = [home, tailnet, newName, otherName, relay, otherRelay]
+        // The dice begin alike in each of these runs.
+        let (ways, away) = road.alone(seed % 4 < 2 ? nil : relay, address: seed % 2 == 0 ? Road.nowhere : Road.address) { lines.line(to: $0) }
+        func says(home: Bool, tailnet: String?, relay: String?) {
+            away.set(tailnet: tailnet.map(Road.named))
+            away.set(relay: relay.map(Road.address))
+            ways.set(isAlone: !away.hasTailnet && away.relay == nil)
+            ways.set(addresses: home ? [HomeAddress(host: MonadKitTests.home, port: 7333)] : [])
+        }
+        var messages: [String: Task<String, any Error>] = [:], streams: [Task<Void, Never>] = []
+        let ended = Mutex<Set<String>>([])
+        for step in 0..<80 {
+            switch Int.random(in: 0..<24, using: &dice) {
+            case 0..<7:
+                // Few things and many tries of each, since what home loses twice goes another way.
+                let path = "\(["page", "message"].randomElement(using: &dice)!)?\(step)"
+                messages[path] = Task {
+                    defer { ended.withLock { _ = $0.insert(path) } }
+                    return try await ways.ask(path)
+                }
+                if Int.random(in: 0..<10, using: &dice) == 0 { messages[path]?.cancel() }
+            case 7: streams.append(Task { _ = try? await ways.stream().first { _ in false } })
+            case 8, 9, 10: road.says(hosts.randomElement(using: &dice)!, Bool.random(using: &dice))
+            case 11: road.silence(hosts.randomElement(using: &dice)!)
+            case 12, 13:
+                road.go(to: [Road.house, Road.house, Road.cable, nil].randomElement(using: &dice)!)
+                away.lookAgain(isAtHome: ways.now.isHome)
+                ways.lookAgain()
+            case 14, 15:
+                says(
+                    home: Int.random(in: 0..<4, using: &dice) > 0, tailnet: [newName, otherName, nil, nil].randomElement(using: &dice)!,
+                    relay: [relay, otherRelay, nil, nil].randomElement(using: &dice)!)
+            case 16: lines.all.randomElement(using: &dice)?.letGo()
+            case 17: lines.all.randomElement(using: &dice)?.breakStreams()
+            default: road.clock.advance(by: .milliseconds(Int.random(in: 0..<4000, using: &dice)))
+            }
+            for _ in 0..<Int.random(in: 0..<30, using: &dice) { await Task.yield() }
+        }
+
+        lines.areGood()
+        for who in hosts { road.says(who, true) }
+        try await eventually("each has ended") {
+            road.clock.advance(by: .milliseconds(500))
+            return ended.withLock { $0.count } == messages.count
+        }
+        for (path, message) in messages {
+            let ends = lines.all.flatMap { $0.ends(of: path) }, out = ends.count { $0 != .nobody }
+            #expect(out <= 1, "\(path): \(ends)")
+            switch await message.result {
+            case .success: #expect(out == 1, "\(path): \(ends)")
+            case .failure(let error):
+                let isNobody = (error as? URLError)?.code == .cannotConnectToHost || error as? MachineFailure == .moved
+                #expect(out == 0 || !isNobody, "\(path): \(ends)")
+            }
+        }
+        // The phone comes home to a computer that has nothing else.
+        says(home: true, tailnet: nil, relay: nil)
+        // From outside, or a look from before could still go on, with a no from before on its way.
+        for networks in [nil, Road.house] {
+            road.go(to: networks)
+            away.lookAgain(isAtHome: ways.now.isHome)
+            ways.lookAgain()
+        }
+        #expect(try await ways.ask("last") == (ways.now.isHome ? home : tailnet))
+        if seed % 2 == 0 { #expect(ways.now.isHome) }
+        for stream in streams { stream.cancel() }
+        ways.close()
+    }
+}
+
 /// The whole way: `WaysTransport` as it is, with this one in the place of Tailscale.
 @Suite(.timeLimit(.minutes(1))) struct HomeOrAwayTests {
     /// As the app does it when iOS tells of another network.
@@ -1459,6 +1903,60 @@ private final class RoughLine: Transport {
         road.tailnetLine.from(now: .breaks(.notMade))
         #expect(await ways.ask(times: 5) == Array(repeating: relay, count: 5))
         #expect(road.knocks == [tailnet, tailnet, relay])
+        ways.close()
+    }
+
+    /// As the app does it when the computer says where it is.
+    private func says(_ ways: WaysTransport, _ away: AwayTransport, tailnet: String? = nil, relay: String? = nil) {
+        away.set(tailnet: tailnet.map(Road.named))
+        away.set(relay: relay.map(Road.address))
+        ways.set(isAlone: !away.hasTailnet && away.relay == nil)
+    }
+
+    /// It was paired at home and is nowhere else. Its door needs longer than usual, and nothing goes out to nowhere meanwhile. In Tailscale later the phone
+    /// finds it on the go too.
+    @Test func whoWasPairedAtHomeIsFoundOnTheGoLater() async throws {
+        let road = Road([newName: true], in: [Road.house]), (ways, away) = road.alone()
+        let message = Task { try await ways.ask("message") }
+        try await road.pass(600, waiting: 2, of: 2)
+        try await road.waits(1, of: 2)
+        road.says(home, true)
+        #expect(try await message.end == home)
+        // On the go nobody is asked, and whoever asks hears it at once.
+        let first = try await Reader(ways.stream())
+        road.go()
+        lookAgain(ways, away)
+        #expect(try await first.task.end == "moved")
+        #expect(await ways.ask(times: 3) == ["-", "-", "-"])
+        #expect(road.knocks == [home] && road.lines.map(\.sent) == [["message", "stream"]] && road.clock.now.offset == .milliseconds(600))
+        // At home it says that it is in Tailscale now. That changes nothing there.
+        road.go(to: Road.house)
+        lookAgain(ways, away)
+        let second = try await Reader(ways.stream())
+        says(ways, away, tailnet: newName)
+        #expect(try await ways.ask() == home && ways.now.isHome)
+        road.go()
+        lookAgain(ways, away)
+        #expect(try await second.task.end == "moved")
+        #expect(try await Reader(ways.stream()).line == newName)
+        #expect(try await ways.ask() == newName)
+        #expect(road.knocks == [home, home] && road.tailnetLine.sent.isEmpty)
+        ways.close()
+    }
+
+    /// What home lost twice came through the relay, and so did all else. Then somebody switches the relay off at the computer.
+    @Test func whoLosesItsRelayIsAskedAtHomeAgain() async throws {
+        let road = Road([home: true, relay: true], in: [Road.house]), (ways, away) = road.alone(relay)
+        #expect(try await ways.ask() == home)
+        try road.firstLine.loses("page")
+        #expect(await ways.ask("page", times: 3) == ["-", "-", relay])
+        let stream = try await Reader(ways.stream())
+        #expect(stream.line == relay && !ways.now.isHome)
+        says(ways, away)
+        #expect(try await stream.task.end == "moved")
+        #expect(try await Reader(ways.stream()).line == home)
+        #expect(await ways.ask(times: 2) == [home, home] && ways.now.isHome)
+        #expect(!road.knocks.contains(Road.nowhere) && road.tailnetLine.sent.isEmpty)
         ways.close()
     }
 }

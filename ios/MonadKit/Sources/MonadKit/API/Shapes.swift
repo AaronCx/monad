@@ -122,6 +122,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public var ways: [Way]? = nil
     /// The relay that it calls (decision record 0023, "The relay"). Nil also where it is written in a form that this version does not know.
     public var relay: RelayAddress? = nil
+    /// Where it is in Tailscale, when that is not the address that this phone signs (decision record 0023, "Pairing at home").
+    public var tailnet: TailnetAddress? = nil
 
     /// Its backends say to which harness they belong, and why one is not ready.
     public var supportsHarnesses: Bool { capabilities.contains("harness-v1") }
@@ -175,7 +177,8 @@ extension MachineInfo {
             capabilities: try fields.decode([String].self, forKey: .capabilities),
             backends: try fields.decodeIfPresent(Lenient<Backend>.self, forKey: .backends)?.items,
             ways: (try? fields.decodeIfPresent(Lenient<Way>.self, forKey: .ways))?.items,
-            relay: (try? fields.decodeIfPresent(Lenient<RelayWay>.self, forKey: .ways))?.items.map(\.address).first(where: \.isGood))
+            relay: (try? fields.decodeIfPresent(Lenient<RelayWay>.self, forKey: .ways))?.items.map(\.address).first(where: \.isGood),
+            tailnet: (try? fields.decodeIfPresent(Lenient<TailnetWay>.self, forKey: .ways))?.items.map(\.address).first(where: \.isGood))
     }
 
     /// One of `ways` of the kind `relay`.
@@ -184,6 +187,14 @@ extension MachineInfo {
         var kind: Kind
         var host: String, port: UInt16, name: String
         var address: RelayAddress { RelayAddress(host: host, port: port, name: name) }
+    }
+
+    /// One of the kind `tailnet`.
+    private struct TailnetWay: Decodable {
+        enum Kind: String, Decodable { case tailnet }
+        var kind: Kind
+        var host: String, port: UInt16
+        var address: TailnetAddress { TailnetAddress(host: host, port: port) }
     }
 
     /// Where it is in the network that it shares with this phone, in its own order. What cannot be there is left out, and so is what is more than any

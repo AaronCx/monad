@@ -28,10 +28,25 @@ public struct SavedHomes: Codable, Hashable, Sendable {
     public var networks: [PhoneNetwork]
     /// For a phone that is elsewhere.
     public var relay: RelayAddress? = nil
+    /// Where it is in Tailscale, when that is not the address of its pairing.
+    public var tailnet: TailnetAddress? = nil
 
-    public init(addresses: [HomeAddress] = [], networks: [PhoneNetwork] = [], relay: RelayAddress? = nil) {
-        (self.addresses, self.networks, self.relay) = (addresses, networks, relay)
+    public init(addresses: [HomeAddress] = [], networks: [PhoneNetwork] = [], relay: RelayAddress? = nil, tailnet: TailnetAddress? = nil) {
+        (self.addresses, self.networks, self.relay, self.tailnet) = (addresses, networks, relay, tailnet)
     }
+}
+
+/// Where a computer is in Tailscale when that is not the address of its pairing: it had none then, or it has another name or port by now (decision record 0023,
+/// "Pairing at home"). Only the connection goes there. What is signed and sealed keeps the address of the pairing.
+public struct TailnetAddress: Codable, Hashable, Sendable {
+    public var host: String
+    public var port: UInt16
+
+    public init(host: String, port: UInt16) { (self.host, self.port) = (host, port) }
+
+    var address: String { "https://\(host):\(port)" }
+    /// By the rule for the address in a link, in every build.
+    var isGood: Bool { ProofForm.isTailnetAddress(address) }
 }
 
 /// A relay to which the computer keeps a line, and what it is called there (decision record 0023, "The relay").
@@ -74,7 +89,7 @@ extension SavedHomes {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             addresses: (try? fields.decode([HomeAddress].self, forKey: .addresses)) ?? [], networks: (try? fields.decode([PhoneNetwork].self, forKey: .networks)) ?? [],
-            relay: try? fields.decodeIfPresent(RelayAddress.self, forKey: .relay))
+            relay: try? fields.decodeIfPresent(RelayAddress.self, forKey: .relay), tailnet: try? fields.decodeIfPresent(TailnetAddress.self, forKey: .tailnet))
     }
 
     /// The computer has shown its key at this one, and `networks` are those that the phone is in. Gives the ones that lead there: for a name and for an
@@ -132,6 +147,7 @@ public struct HomeNet: Sendable {
     /// Whether the one with this key is behind the relay.
     public var knockAtRelay: @Sendable (RelayAddress, _ signKey: Data) async -> Bool = { _, _ in false }
     public var relayLine: @Sendable (RelayAddress, _ signKey: Data) -> any Transport & AnyObject = { NetworkTransport(relay: $0, signKey: $1) }
+    public var tailnetLine: @Sendable (TailnetAddress) -> any Transport & AnyObject = { NetworkTransport(tailnet: $0) }
     /// A relay hangs up without a word when it is asked too often within a second, and never says that this was why.
     public var relayGap = Duration.seconds(1)
     public var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }

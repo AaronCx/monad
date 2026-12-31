@@ -73,6 +73,12 @@ public final class NetworkTransport: Transport {
             largestAnswer: ProofLimit.sealedAnswer, patience: patience, silence: silence, otherAddress: "https://\(home.host):\(home.port)", signKey: signKey)
     }
 
+    /// To a computer whose address in Tailscale is another one than that of its pairing. The system checks its name and its certificate there, as it does for
+    /// that one.
+    convenience init(tailnet: TailnetAddress, patience: TimeInterval = 20, silence: Duration = longestSilence) {
+        self.init(largestAnswer: ProofLimit.sealedAnswer, patience: patience, silence: silence, otherAddress: tailnet.address)
+    }
+
     #if DEBUG
     /// For a monadd in test mode, which listens on this device and has no Tailscale in front of it.
     public convenience init(loopbackPort: UInt16) {
