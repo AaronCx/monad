@@ -101,8 +101,17 @@ public struct Picture: Codable, Hashable, Sendable {
 
     /// Nil for a block that is no photo. The words are one, and any other link can be.
     init?(_ block: JSONValue) {
-        guard block["type"]?.string == "resource_link", let hash = Self.hash(in: block["uri"]?.string ?? "") else { return nil }
+        guard block["type"]?.string == "resource_link", let hash = Self.hash(in: block["uri"]?.string ?? ""), Self.isKind(block["mimeType"]) else { return nil }
         (sha256, name, size) = (hash, block["name"]?.string ?? "", block["size"]?.integer)
+    }
+
+    /// Whether this is the kind of a photo. A later app can send other files the same way. Nil is of a computer that has only photos.
+    static func isKind(_ kind: JSONValue?) -> Bool { kind.map { $0 == "image/jpeg" } ?? true }
+
+    /// What stands for a file of another kind: its name, because the address says nothing to anybody. Nil for any other block.
+    static func nameOfOther(_ block: JSONValue) -> String? {
+        guard block["type"]?.string == "resource_link", hash(in: block["uri"]?.string ?? "") != nil, !isKind(block["mimeType"]) else { return nil }
+        return "[\(block["name"]?.string ?? "file")]"
     }
 
     private init(_ sha256: String, at place: Int) { (self.sha256, name) = (sha256, "Photo \(place).jpg") }
