@@ -170,6 +170,39 @@ import Testing
         await here.app.end()
     }
 
+    /// Somebody opens the list of the waiting messages when the phone has left the house, and iOS has not said so yet. That request ends with the line. The
+    /// queue is as it was, so nothing else would have the page read it again.
+    @Test func aListThatWasAskedForOnTheWayIsReadAgain() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let here = try await phone(with: studio), machine = here.machine
+        try await here.isOnline(atHome: true)
+        let talk = machine.conversation(session)
+        await talk.open()
+        await studio.setQueueSample(in: session, signatures: true, held: true, rows: [("p1", "later", true)])
+        try await eventually("live") { talk.link == .live && talk.heldNotice != nil }
+        let line = try #require(here.home.lines.last), page = WaitingMessagesModel(talk)
+        here.home.set(isHome: false)
+        page.show()
+        // As the screen does it: once for each key.
+        var key = page.read
+        let first = Task { [key] in await page.load(key) }
+        try await eventually("it is on its way") { line.sent.contains("GET /sessions/\(session)/queue") }
+        await here.app.networkChanged()
+        await first.value
+        try await eventually("read") {
+            if page.read != key {
+                key = page.read
+                await page.load(key)
+            }
+            return if case .ready(let queue) = page.state { queue.prompts.map(\.id) == ["p1"] } else { false }
+        }
+        try await here.isOnline(atHome: false)
+        #expect(machine.reach == .online && talk.link == .live)
+        await talk.close()
+        await here.app.end()
+    }
+
     /// The network goes, the line breaks with it, and iOS says so only later. That is not felt either.
     @Test func aLineAtHomeThatBreaksFirstIsNotFelt() async throws {
         let studio = FakeMachine(name: "Studio")

@@ -78,6 +78,8 @@ public final class MachineModel: Identifiable {
     /// The sessions whose queue is known from before the move, and of which the new stream has said nothing yet.
     @ObservationIgnored private var unnamed: Set<String> = []
     @ObservationIgnored private var askingForQueues: Task<Void, Never>?
+    /// How often its feed was opened, also after a move. What failed before that is worth another try.
+    private(set) var feeds = 0
     /// The stream is open, though not everything may have been read since.
     @ObservationIgnored private var isStreamOpen = false
     private var queueVerification: UUID?
@@ -351,6 +353,7 @@ public final class MachineModel: Identifiable {
                     // After a move it goes on instead: the same pairing said all of it.
                     if queueVerification != nil, !isMoving { queueVerification = UUID() }
                     (machineFeedOpen, isMoving) = (true, false)
+                    feeds += 1
                     askForQueues()
                     // Nobody tells what was changed while there was no line.
                     if info?.supportsDetails == true { folderNews += 1 }
