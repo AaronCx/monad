@@ -48,8 +48,8 @@ extension MachineStore {
 
 /// A conversation on a phone that sends photos. "first" waits for an answer there, and everything else is over at once.
 @MainActor struct PhotoStage {
-    /// The screen of the conversation.
-    nonisolated static let here = UUID()
+    /// The screen of the conversation, and the row of a message there.
+    nonisolated static let here = UUID(), row = UUID()
 
     let host: FakeMachine
     let line: Line
@@ -131,7 +131,7 @@ extension MachineStore {
         talk.draft = text
         let sending = Task { await talk.send() }
         try await eventually("sent") { talk.isFieldEmpty && !talk.outbox.isEmpty }
-        if isSeen { try talk.sees(#require(talk.outbox.last).id, true, on: Self.here) }
+        if isSeen { try talk.sees(#require(talk.outbox.last).id, true, on: Self.here, by: Self.row) }
         return sending
     }
 

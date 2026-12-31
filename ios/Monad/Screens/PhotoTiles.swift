@@ -161,8 +161,8 @@ struct SaidWithPhotos: View {
     var lost: String?
     /// Beside photos the words scroll in themselves where they are higher.
     var highestWords: CGFloat?
-    /// Whether the photos are on screen, each time that this changes.
-    var sees: ((Bool) -> Void)?
+    /// Whether the photos are on screen, each time that this changes, and which row says so.
+    var sees: ((Bool, _ row: UUID) -> Void)?
     /// All of a row are drawn at once, and the log of a computer can name any number. What is not sent yet shows each: nobody signs what is not there.
     private static let most = 20
 
@@ -200,24 +200,26 @@ struct SaidWithPhotos: View {
 }
 
 private struct SaysWhetherItIsSeen: ViewModifier {
-    var says: (Bool) -> Void
+    var says: (Bool, UUID) -> Void
     @State private var isIn = false
+    /// Another one that shows the same can be there before this one has gone.
+    @State private var row = UUID()
 
     func body(content: Content) -> some View {
         content
             .onScrollVisibilityChange(threshold: 0.5) {
                 isIn = $0
-                says($0)
+                says($0, row)
             }
             // iOS can take a row away and put it back, and says nothing of the second. What it said last is so again then.
-            .onAppear { says(isIn) }
-            .onDisappear { says(false) }
+            .onAppear { says(isIn, row) }
+            .onDisappear { says(false, row) }
     }
 }
 
 extension View {
     /// Of something in a list that scrolls: whether at least half of it is on screen, each time that this changes.
-    func saysWhetherItIsSeen(_ says: @escaping (Bool) -> Void) -> some View { modifier(SaysWhetherItIsSeen(says: says)) }
+    func saysWhetherItIsSeen(_ says: @escaping (Bool, _ row: UUID) -> Void) -> some View { modifier(SaysWhetherItIsSeen(says: says)) }
 }
 
 // MARK: On a screen
