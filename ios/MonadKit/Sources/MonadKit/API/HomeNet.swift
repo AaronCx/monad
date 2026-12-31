@@ -76,6 +76,14 @@ extension SavedHomes {
             addresses: (try? fields.decode([HomeAddress].self, forKey: .addresses)) ?? [], networks: (try? fields.decode([PhoneNetwork].self, forKey: .networks)) ?? [],
             relay: try? fields.decodeIfPresent(RelayAddress.self, forKey: .relay))
     }
+
+    /// The computer has shown its key at this one, and `networks` are those that the phone is in. Gives the ones that lead there: for a name and for an
+    /// address behind a router nobody knows which of them it is.
+    mutating func found(at host: String, in networks: [PhoneNetwork]) -> [PhoneNetwork] {
+        let its = networks.filter { $0.has(host) }, here = its.isEmpty ? networks : its
+        self.networks = (self.networks.filter { !here.contains($0) } + here).suffix(8)
+        return here
+    }
 }
 
 /// A network that this phone is in. `address` is the one of the network.
@@ -144,7 +152,7 @@ public struct HomeNet: Sendable {
             })
         })
         phone.knockAtTailnet = { address in
-            guard let url = URL(string: address), let host = url.host(), let port = url.port.flatMap(UInt16.init) else { return false }
+            guard let (host, port) = inTailnet(address) else { return false }
             return await knock(host, port, nil)
         }
         phone.knockAtRelay = { relay, signKey in await knock(relay.name, 7333, signKey, goes: relay.lead) }
@@ -164,6 +172,13 @@ public struct HomeNet: Sendable {
         return test
     }
     #endif
+
+    /// Where a greeting for this address goes. Nil for the one of a computer without Tailscale: nobody has that name, and no server for names has to hear
+    /// of it.
+    static func inTailnet(_ address: String) -> (host: String, port: UInt16)? {
+        guard let url = URL(string: address), let host = url.host(), host != ProofForm.nowhereHost, let port = url.port.flatMap(UInt16.init) else { return nil }
+        return (host, port)
+    }
 
     /// The private networks that this phone is in, by what each can do and not by its name, about which Apple promises nothing. Mobile data and a VPN are
     /// lines from one point to another.

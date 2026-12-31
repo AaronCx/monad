@@ -149,7 +149,10 @@ public final class NetworkTransport: Transport {
     }
 
     private func begin(_ request: URLRequest, _ body: BodyBuffer) async throws -> (HTTPURLResponse, BodyReader) {
-        let (task, session) = try requests.make(prepared(request, isStream: body.isStream), body: body)
+        let request = prepared(request, isStream: body.isStream)
+        // Nobody has this name, and no server for names has to hear of it either.
+        guard request.url?.host() != ProofForm.nowhereHost else { throw URLError(.cannotConnectToHost) }
+        let (task, session) = try requests.make(request, body: body)
         let reader = BodyReader(transport: self, session: session, task: task, body: body)
         let head = try await listen(to: body, on: session, ifSilent: .notMade) {
             try await withCheckedThrowingContinuation { requests.start(task, body, head: $0) }

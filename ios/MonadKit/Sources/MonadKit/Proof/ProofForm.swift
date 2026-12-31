@@ -61,7 +61,8 @@ enum ProofForm {
 
     /// In the place of the address, for a computer that has none in Tailscale. Nobody has this name (RFC 2606), and nothing may ever
     /// connect to it.
-    static let nowhere = "https://monad.invalid:7443"
+    static let nowhere = "https://\(nowhereHost):7443"
+    static let nowhereHost = "monad.invalid"
 
     /// Tailscale Funnel, the public internet, can use these.
     private static let funnelPorts: Set<Int> = [443, 8443, 10000]

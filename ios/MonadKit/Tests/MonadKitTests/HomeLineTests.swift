@@ -124,6 +124,14 @@ import Testing
         #expect(await !HomeNet.phone.knock(HomeAddress(host: "127.0.0.1", port: 1), signKey) {})
     }
 
+    /// The address of a computer without Tailscale. No server for names hears of it.
+    @Test func nobodyIsGreetedInTailscaleForAComputerWithoutIt() async throws {
+        let somebody = try #require(HomeNet.inTailnet(Self.address))
+        #expect(somebody == ("studio.example.ts.net", 7332))
+        #expect(HomeNet.inTailnet("https://monad.invalid:7443") == nil)
+        #expect(await !HomeNet.phone.knockAtTailnet("https://monad.invalid:7443"))
+    }
+
     /// Whoever is there says nothing, as an address does that nobody has.
     @Test func aKnockGoesOnUntilSomebodyEndsIt() async throws {
         let server = try Server { _, _ in }

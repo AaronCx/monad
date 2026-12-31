@@ -272,13 +272,15 @@ public struct PairingRecord: Hashable, Sendable {
     /// The handles of the phone's own.
     public let approvalKey: Data
     public let requestKey: Data
-    /// The first part of the host, until the computer said its name.
+    /// The address at home that answered, or else the first part of its name in Tailscale. Until the computer said its own name.
     public let name: String
 
-    init?(_ item: PairingItem, deviceId: String) {
-        guard ProofForm.isId(deviceId), let door = item.door, let name = item.link.host.split(separator: ".").first else { return nil }
+    /// `home`: where it answered last, when that was at home.
+    init?(_ item: PairingItem, deviceId: String, at home: HomeAddress? = nil) {
+        guard ProofForm.isId(deviceId), let door = item.door else { return nil }
+        let name = home?.host ?? item.link.name?.split(separator: ".").first.map(String.init) ?? item.link.host
         (machineId, address, signKey, agreeKey) = (item.link.machineId, item.link.address, item.link.signKey, item.link.agreeKey)
-        (self.deviceId, self.door, self.name) = (deviceId, door, String(name))
+        (self.deviceId, self.door, self.name) = (deviceId, door, name)
         (approvalKey, requestKey) = (item.keys.approval.handle, item.keys.request.handle)
     }
 }

@@ -469,8 +469,7 @@ public final class WaysTransport: Transport {
         change { state in
             guard look == state.look else { return }
             if !state.now.isHome { state.ends.append((tailnet, .streams)) }
-            // For a name and for an address behind a router nobody knows which of them it is.
-            let its = networks.filter { $0.has(address.host) }, here = its.isEmpty ? networks : its
+            let here = state.homes.found(at: address.host, in: networks)
             if state.home?.address == address {
                 // The knock was a new connection. An old one can be dead without a word.
                 state.home?.line.renew()
@@ -482,7 +481,6 @@ public final class WaysTransport: Transport {
                 line.onBreak { [weak self, number = state.lines] in self?.broke(.home(number), $0) }
                 state.home = Home(number: state.lines, address: address, line: line, networks: here)
             }
-            state.homes.networks = (state.homes.networks.filter { !here.contains($0) } + here).suffix(8)
             (state.phase, state.looking) = (.sure, nil)
             (state.now.isHome, state.now.isRefused, state.now.isSilent) = (true, false, false)
         }

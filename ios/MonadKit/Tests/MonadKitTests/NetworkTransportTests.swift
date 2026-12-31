@@ -161,6 +161,30 @@ let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         transport.close()
     }
 
+    /// That is the address of a computer without Tailscale, and nobody has this name. So no server for names is asked, and nobody hears of a broken line.
+    @Test(.timeLimit(.minutes(1))) func nobodyConnectsToNowhere() async throws {
+        let server = try Server { _, connection in send("HTTP/1.1 200 OK\r\n\(signed)Content-Length: 2\r\n\r\nhi", connection) }
+        defer { server.stop() }
+        let somewhere = URLRequest(url: try await server.start())
+        let transport = NetworkTransport(), told = Told()
+        transport.onBreak(told.hear)
+        for method in ["GET", "POST"] {
+            var request = URLRequest(url: try #require(URL(string: "https://monad.invalid:7443/app/v1/pair")))
+            request.httpMethod = method
+            await #expect(throws: URLError(.cannotConnectToHost)) { try await transport.send(request) }
+            await #expect(throws: URLError(.cannotConnectToHost)) { try await transport.open(request) }
+        }
+        #expect(told.breaks == [])
+        // A session counts its tasks, and there was none before this one.
+        #expect(try await transport.send(somewhere).0 == Data("hi".utf8))
+        #expect(transport.session.dataTask(with: somewhere).taskIdentifier == 2)
+        transport.close()
+        // At home the way has an address of its own, and the request is still signed for that name.
+        let port = try #require(server.port), home = NetworkTransport(loopbackPort: port)
+        #expect(try await home.send(URLRequest(url: #require(URL(string: "https://monad.invalid:7443/x")))).0 == Data("hi".utf8))
+        home.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func afterItWasClosedEverythingFails() async throws {
         let server = try Server { _, connection in send("HTTP/1.1 200 OK\r\n\(signed)Content-Length: 2\r\n\r\nhi", connection) }
         defer { server.stop() }

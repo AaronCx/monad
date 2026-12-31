@@ -11,7 +11,7 @@ WIDTH ?= 16
 # of LONG go through very long texts and very many orders, and keep every processor busy for up to a minute. None of LONG has a limit of time,
 # and many of the others have one of a minute. So LINES and LONG run by themselves. All others follow, and all four parts run and count, also
 # when one fails.
-LINES = ^MonadKitTests\.(NetworkTransportTests|HomeLineTests|RelayLineTests)/
+LINES = ^MonadKitTests\.(NetworkTransportTests|HomeLineTests|RelayLineTests|PairingLineAtHomeTests)/
 LONG = ^MonadKitTests\.(MarkdownTests|ExactTests|PairingInAnyOrderTests|PartsTests)/
 test: export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = $(WIDTH)
 test:
