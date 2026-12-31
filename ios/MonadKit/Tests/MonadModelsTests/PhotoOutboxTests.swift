@@ -402,6 +402,23 @@ import Testing
         await next.end()
     }
 
+    /// Whoever starts the app after it ended must not read that a message was not sent which can have arrived. So the disk has to say it before that goes out.
+    @Test func nothingGoesOutBeforeTheDiskSaysSo() async throws {
+        let stage = try await PhotoStage(), store = stage.machine.store, still = StillStore(), isOut = Mutex(false)
+        await stage.line.after("POST attachments") { await still.stop(store) }
+        await stage.line.before("POST prompt") { isOut.withLock { $0 = true } }
+        let sending = try await stage.tap("look", Self.one)
+        try await eventually("its turn") { stage.states == [.sending] }
+        // It would be out long before that.
+        for _ in 0..<100 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(!isOut.withLock { $0 })
+        still.goOn()
+        await sending.value
+        #expect(isOut.withLock { $0 })
+        try await stage.got("look 1")
+        await stage.end()
+    }
+
     @Test func anEndWhileTheMessageIsOnItsWayLeavesOne() async throws {
         let stage = try await PhotoStage(), gate = Gate(), (store, session) = (stage.machine.store, stage.session)
         // The disk says so before it goes out.
@@ -538,6 +555,127 @@ import Testing
             await stage.talk.sendAgain(try stage.talk.firstBelow().id)
             try await eventually(Comment(rawValue: text)) { await stage.messages().last == text && stage.talk.outbox.count == (text == "look 1" ? 1 : 0) }
         }
+        await stage.end()
+    }
+
+    /// The words behind it were written after it, and it is in the field again. A message without photos lets the next one go, as before.
+    @Test(arguments: [false, true]) func whatStandsBehindOneThatIsTakenBackStaysToo(signs: Bool) async throws {
+        let stage = try await PhotoStage(signs: signs), gate = Gate()
+        await stage.before(upload: 1) { await gate.wait() }
+        let first = try await stage.tap("look", Self.one)
+        try await eventually("on its way") { await gate.isWaitedFor }
+        let second = try await stage.tap("and the second one?")
+        await stage.talk.takeBack(try stage.talk.firstBelow().id)
+        // It would go out right after that, or ask for the finger.
+        await second.value
+        #expect(stage.states == [signs ? Self.notAsked : .failed("Not sent yet, because the message before it was taken back.")])
+        #expect(stage.talk.draft == "look" && stage.talk.tray.items.count == 1)
+        await gate.open()
+        await first.value
+        #expect(await stage.messages().isEmpty && stage.asked.reasons.isEmpty)
+        // In the order that the person wants now.
+        await stage.talk.send()
+        try await stage.got("look 1")
+        await stage.talk.sendAgain(try stage.talk.firstBelow().id)
+        try await stage.got("look 1", "and the second one?")
+        await stage.end()
+    }
+
+    /// It arrived without an answer, and another phone took it back since. So it never gets to the agent, and the words behind it have no photos to go with.
+    @Test func whatStandsBehindOneThatAnotherPhoneTookBackStaysToo() async throws {
+        let stage = try await PhotoStage(), gate = Gate(), key = SoftwareKey()
+        let air = try #require(MachineClient(await stage.host.device(named: "Air", key: key), key: key, transport: stage.host))
+        await stage.send("first")
+        try await stage.got("first")
+        await stage.line.after("POST prompt", Self.lose)
+        await stage.send("look", Self.one)
+        #expect(stage.states == [Self.unsure])
+        let id = try stage.talk.firstBelow().id
+        try await air.withdraw(prompt: id, from: stage.session)
+        await stage.line.before("POST prompt") { await gate.wait() }
+        let again = Task { await stage.talk.sendAgain(id) }
+        try await eventually("on its way") { await gate.isWaitedFor }
+        let behind = try await stage.tap("and the second one?")
+        await gate.open()
+        _ = await (again.value, behind.value)
+        #expect(stage.talk.draft == "look" && stage.talk.tray.items.count == 1)
+        #expect(stage.states == [.failed("Not sent yet, because the message before it was taken back.")])
+        await stage.end()
+    }
+
+    /// The same where the computer has not that photo any more.
+    @Test(arguments: [false, true]) func whatStandsBehindOneWhosePhotoIsGoneStaysToo(signs: Bool) async throws {
+        let stage = try await PhotoStage(signs: signs), gate = Gate()
+        try await stage.tap("look", Self.one).value
+        try await stage.got("look 1")
+        await stage.host.forget(photo: Self.one.sha256)
+        await stage.line.before("POST prompt") { await gate.wait() }
+        let first = try await stage.tap("and now", Self.one)
+        try await eventually("on its way") { await gate.isWaitedFor }
+        let second = try await stage.tap("and this?")
+        await gate.open()
+        _ = await (first.value, second.value)
+        let missing = State.failed("A photo of this message was not on Studio any more. Tap Again to send it once more.")
+        #expect(stage.states == [missing, signs ? Self.notAsked : .failed("Not sent yet, because of the message before it.")])
+        #expect(await stage.messages() == ["look 1"])
+        // One for each that went out.
+        #expect(stage.asked.reasons.count == (signs ? 2 : 0))
+        await stage.end()
+    }
+
+    // MARK: Made anew
+
+    /// The computer gave it back and would not take the same one again, so another one goes out in its place. As words alone it would say nothing.
+    @Test func whatIsMadeAnewHasItsPhotos() async throws {
+        let stage = try await PhotoStage()
+        await stage.send("first")
+        try await stage.got("first")
+        await stage.line.after("POST prompt", Self.lose)
+        await stage.send("look", Self.two, Self.one)
+        #expect(stage.states == [Self.unsure])
+        let old = try stage.talk.firstBelow().id
+        await stage.host.set(isReachable: false)
+        await stage.talk.takeBack(old)
+        #expect(stage.talk.draft == "look" && stage.talk.takenNotice != nil)
+        // The app asks for it as soon as the computer is there, and has no answer yet when the same goes out once more.
+        await stage.host.hold("/queue/\(old)")
+        await stage.host.set(isReachable: true)
+        try await eventually("it is asked for") { await stage.host.isHolding }
+        let again = Task { await stage.talk.send() }
+        try await eventually("sent") { stage.talk.outbox.map(\.id) == [old] }
+        await stage.host.letGo()
+        await again.value
+        #expect(stage.states == [.queued])
+        let one = try stage.talk.firstBelow()
+        #expect(one.id != old && one.prompt.text == "look" && one.prompt.photos.map(\.sha256) == [Self.two.sha256, Self.one.sha256])
+        await stage.host.answerAtTheComputer(try #require(await stage.host.open().first).key, yes: true)
+        try await stage.got("first", "look 2 1")
+        #expect(await stage.uploads() == 2)
+        await stage.end()
+    }
+
+    /// Nobody got it, and its row is on an older page. So it stands below the conversation again, as a new one.
+    @Test func whatWasLostFurtherUpHasItsPhotos() async throws {
+        let stage = try await PhotoStage(), host = stage.host
+        await host.holdVendor()
+        await host.withhold("event")
+        await stage.send("look", Self.two, Self.one)
+        #expect(stage.states == [.sent])
+        await host.endNext(.failed("The agent ended."))
+        await host.letVendorGo()
+        try await eventually("over") { [.turnEnded, .error].contains(await host.log(of: stage.session).last?.kind) }
+        let row = try #require(await host.log(of: stage.session).last { $0.kind == .prompt }).seq
+        for number in 0..<700 { await host.add(.prompt, ["prompt": [["type": "text", "text": .string("\(number)")]]], to: stage.session) }
+        await stage.talk.close()
+        try await stage.machine.store.forget(session: stage.session)
+        await host.withhold(nil)
+        await stage.talk.open()
+        try await eventually("known") { stage.states == [.failed("This message does not wait on Studio any more.")] }
+        let one = try stage.talk.firstBelow()
+        #expect(one.id == "again-\(row)" && one.prompt.text == "look" && one.prompt.photos.map(\.sha256) == [Self.two.sha256, Self.one.sha256])
+        try await eventually("live") { stage.talk.link == .live && stage.talk.canSend }
+        await stage.talk.sendAgain(one.id)
+        try await eventually("the agent has it") { await stage.messages().last == "look 2 1" }
         await stage.end()
     }
 

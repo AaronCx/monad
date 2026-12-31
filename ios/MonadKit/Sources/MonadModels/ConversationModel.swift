@@ -1519,8 +1519,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     /// means nothing without the photos before it.
     private func heldBack(behind place: Place) -> [Place] { place.word == .ask && place.photosFor == nil ? [] : outOfLine(behind: place) }
 
-    /// What stands at them. Each can have been taken back meanwhile.
-    private func stay(_ others: [Place], after place: Place) {
+    /// What stands at them. Each can have been taken back meanwhile. `why`: where that message had photos and nobody has to sign.
+    private func stay(_ others: [Place], after place: Place, _ why: String = PhotoWords.behind) {
         for other in others {
             guard case .waiting? = outbox.first(where: { $0.id == other.message })?.state else { continue }
             if let whyKept {
@@ -1529,7 +1529,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
                 // It asks by now, and nobody has to be told of a finger.
                 keepBack(other)
             } else if place.photosFor != nil, !isSigned {
-                set(unsent(other, PhotoWords.behind), of: other.message)
+                set(unsent(other, why), of: other.message)
             } else { needsFinger(other) }
         }
     }
@@ -1588,6 +1588,13 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         next.turn = nil
     }
 
+    /// For one that somebody took back. What was written after its photos would go out without them.
+    private func leaveTakenBack(_ place: Place) {
+        let others = place.photosFor == nil ? [] : outOfLine(behind: place)
+        leave(place)
+        stay(others, after: place, PhotoWords.behindTaken)
+    }
+
     /// Said until the computer can be asked, or until the message is in the conversation.
     public var takenNotice: String? {
         switch taken.count(where: \.mayRun) {
@@ -1607,7 +1614,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         }
         problem = nil
         if case .waiting(let isUnsure) = one.state {
-            line.first { $0.message == id }.map(leave)
+            line.first { $0.message == id }.map(leaveTakenBack)
             // It is nowhere but here, so there is nobody to ask.
             guard isUnsure else { return giveBack(one, mayRun: false) }
             one.state = .unsure(Self.unsure)
@@ -2136,7 +2143,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
                 one.prompt, to: session, word: word, reason: !isSigned ? nil : word == .ask ? folder : AskingWords.reason(ofMessageFor: word, on: machine.name),
                 ifCurrent: { self.goesOn(place) }, mayAsk: { self.isOnScreen && self.isInSight(place) }, onSending: { place.isOut = $0 })
             // With an answer it has its place on the computer. What is asked for from here on is for its row alone.
-            leave(place)
+            if receipt.id == one.id, receipt.state == .withdrawn { leaveTakenBack(place) } else { leave(place) }
             // It can be in the log already, and what that says of it is newer.
             let isOpen = outbox.contains { $0.id == one.id && $0.state == .sending }
             guard receipt.id == one.id else {

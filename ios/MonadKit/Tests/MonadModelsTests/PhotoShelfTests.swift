@@ -150,6 +150,20 @@ import Testing
         #expect(await stage.tile(3).value == .failure(.removed))
     }
 
+    /// The next message with it brings it there again, and does not find that out only when its turn comes.
+    @Test func whatTheComputerLostIsNotThere() async throws {
+        let stage = try await Stage(), gate = Gate(), photo = stage.photos[0]
+        await stage.line.before("POST read") { await gate.wait() }
+        let tile = stage.tile(0)
+        try await eventually("asked for") { await gate.isWaitedFor }
+        try await stage.shelf.bring(photo)
+        #expect(stage.shelf.isThere(photo.sha256))
+        await stage.host.forget(photo: photo.sha256)
+        await gate.open()
+        #expect(await tile.value == .failure(.gone))
+        #expect(!stage.shelf.isThere(photo.sha256))
+    }
+
     /// The bytes of a message that is not sent are only here.
     @Test func whatIsHereIsNotAskedFor() async throws {
         let stage = try await Stage()
