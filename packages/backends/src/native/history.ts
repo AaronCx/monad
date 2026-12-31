@@ -291,7 +291,11 @@ export function messagesFromLog(
     }
     if (event?.sessionUpdate === "agent_message_chunk") {
       if (step.messageId !== undefined && step.messageId !== event.messageId) {
-        flush();
+        if (step.calls.size > 0) {
+          flush();
+        } else {
+          step.text = ""; // That answer broke off and was asked for again, without its words. Some chat templates refuse two in a row.
+        }
       }
       step.messageId = event.messageId;
       step.text += event.content.text;

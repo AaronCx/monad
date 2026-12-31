@@ -42,6 +42,8 @@ token does not, and no header goes any further. A phone cannot reach it. What it
 8. **It calls every failure a wrong request** (`invalid_request_error`), so that Claude Code asks once and not eleven times. What goes away by itself was tried again before. Only `prompt is too long` has another meaning
    there: Claude Code shortens the chat then and asks again. A request of more than 32 MiB is called that as well. It is so large by its pictures, and MEASURED (with a lower limit): Claude Code leaves the old ones out and goes on, where
    after a sentence of monad's own every later message failed.
+9. **It asks again where the model wrote a tool call that nobody can read,** by the rules of monad's own loop (record 0011, "Retries"). Claude Code has the beginning of the answer by then, so the next one goes on in it behind a blank line. The tokens of the answer that broke off are not in what Claude Code
+   counts, and the count of the turn does not say so.
 
 A request without tools is refused before a model hears of it. Those are Claude Code's own small ones, such as one for a title, and a server with one place for a chat forgets the big one for it.
 
