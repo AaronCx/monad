@@ -13,5 +13,6 @@ export * from "./events.ts";
 export * from "./letters.ts";
 export * from "./meta.ts";
 export * from "./mixed.ts";
+export * from "./relay.ts";
 export * from "./search.ts";
 export * from "./session.ts";

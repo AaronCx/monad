@@ -41,9 +41,11 @@ export interface PairingControl {
   cancel(id: string): Promise<Answer<{ status: PairingStatus }>>;
   devices(): Promise<DeviceSummary[]>;
   revoke(id: string): Promise<Answer<{ device: DeviceSummary }>>;
-  /** Whether the door for the home network may be open, and how it stands (decision record 0023). */
+  /** Whether the door for the home network may be open, which relay monadd calls, and how both stand (decision record 0023). */
   ways(): Promise<Answer<{ ways: WaysResponse }>>;
   setHome(home: boolean): Promise<Answer<{ ways: WaysResponse }>>;
+  /** Which relay monadd calls, "<host>:<port>", or null for none. */
+  setRelay(relay: string | null): Promise<Answer<{ ways: WaysResponse }>>;
 }
 
 /** One request to the control API: its status, and its answer when that is JSON. */
@@ -132,5 +134,6 @@ export function daemonPairingControl(handle: DaemonHandle): PairingControl {
     },
     ways: () => ways("GET"),
     setHome: (home) => ways("PUT", { home }),
+    setRelay: (relay) => ways("PUT", { relay }),
   };
 }

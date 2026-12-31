@@ -45,6 +45,7 @@ import {
   TIME_HEADER,
   toBase64Url,
 } from "@aaroncx/protocol";
+import { throughRelay } from "./through-relay.ts";
 import { connectTrusting, shownCertificate } from "./tls-client.ts";
 
 /**
@@ -57,8 +58,8 @@ import { connectTrusting, shownCertificate } from "./tls-client.ts";
  * mixes up the names of headers (Bun 1.3.10), and fetch rewrites targets, joins doubled headers, and can neither stop in
  * the middle of a body nor stop reading. A monadd accepts its software keys only in test mode (MONAD_APP_TEST=1).
  *
- * At an https URL it is at the door for the home network (decision record 0023), and sends nothing before the certificate
- * there has the key that it knows from the pairing. It looks at it with one connection, and speaks with a second one that takes only that certificate.
+ * At an https URL it is at a door of monad's own (decision record 0023), and sends nothing before the certificate there has the
+ * key that it knows from the pairing. It looks at it with one connection, and speaks with a second one that takes only that certificate.
  */
 
 /** What of an answer does not fit: the four checks of 0014, in their order. */
@@ -337,7 +338,7 @@ const KEPT_MS = 2_000;
 
 /** One connection, for one request at a time. */
 export class Connection {
-  /** Not there yet while the phone looks at the certificate of the door for the home network. */
+  /** Not there yet while the phone looks at the certificate of a door of monad's own. */
   private socket: Socket | undefined;
   private readonly pinned: Promise<void> | undefined;
   private closed = false;
@@ -348,10 +349,11 @@ export class Connection {
   private done = false;
   private usedAt = 0;
 
-  constructor(url: URL, signKey?: string) {
+  /** `relay` is the port on 127.0.0.1 of the relay that leads to `url`. */
+  constructor(url: URL, signKey?: string, relay?: number) {
     const port = Number(url.port);
     if (url.protocol === "https:") {
-      this.pinned = this.openAtHome(port, signKey);
+      this.pinned = this.openPinned(async () => (relay === undefined ? port : throughRelay(relay, url.hostname)), signKey);
       this.pinned.catch(() => {});
     } else {
       this.take(connect(port, url.hostname));
@@ -359,17 +361,21 @@ export class Connection {
   }
 
   /** Compares the key first, and then takes the certificate that it saw and no other one. */
-  private async openAtHome(port: number, signKey: string | undefined): Promise<void> {
-    const shown = await shownCertificate(port);
+  private async openPinned(dial: () => Promise<number | Socket>, signKey: string | undefined): Promise<void> {
+    const shown = await shownCertificate(await dial());
     const spki = shown.publicKey.export({ format: "der", type: "spki" });
     if (toBase64Url(spki.subarray(-65)) !== signKey) {
       throw new Error("no answer: the certificate has another key");
     }
+    const way = await dial();
     const ended = new Error("no answer: the connection ended before one came");
     if (this.closed) {
+      if (typeof way !== "number") {
+        way.destroy();
+      }
       throw ended;
     }
-    const socket = this.take(connectTrusting(port, shown.toString()));
+    const socket = this.take(connectTrusting(way, shown.toString()));
     await new Promise<void>((resolve, reject) => {
       socket.once("secureConnect", () => resolve());
       socket.once("close", () => reject(this.failure ?? ended));
@@ -649,6 +655,8 @@ export class TestPhone {
   readonly baseUrl: URL;
   login: string | null;
   host: string;
+  /** The port on 127.0.0.1 of the relay that it goes through, if it does. */
+  relay?: number;
 
   // What the phone makes for one code, and keeps with it.
   approvalKey!: PhoneKey;
@@ -695,6 +703,11 @@ export class TestPhone {
   /** The same phone at the door for the home network, which it calls by its address there. Nothing adds a login on that way. */
   atHome(port: number): TestPhone {
     return Object.assign(this.at(`https://127.0.0.1:${port}`), { host: `127.0.0.1:${port}`, login: null });
+  }
+
+  /** The same phone far away, which asks the relay on that port for the computer by its name there. */
+  overRelay(relay: number, name: string): TestPhone {
+    return Object.assign(this.at(`https://${name}:7333`), { host: `${name}:7333`, login: null, relay });
   }
 
   // ------------------------------------------------------------ requests
@@ -812,7 +825,7 @@ export class TestPhone {
       }
       kept.close();
     }
-    return new Connection(this.baseUrl, this.link?.signKey);
+    return new Connection(this.baseUrl, this.link?.signKey, this.relay);
   }
 
   /** An answer that is no stream: read whole, and then checked. */

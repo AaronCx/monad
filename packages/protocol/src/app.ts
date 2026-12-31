@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isIPv4, isIPv6 } from "node:net";
 import { z } from "zod";
 import { MachineBackendSchema } from "./app-writing.ts";
 import { displayNameSchema } from "./display-name.ts";
@@ -65,7 +66,8 @@ export const APP_CAPABILITIES = [
   "auto-v1",
   // Milestone 5: what the sessions used by day, model, folder and session, and in the event that ends a turn what that one used (`turn`).
   "usage-v1",
-  // In the machine's answer: the ways to this computer besides the address of the pairing (`ways`, decision record 0023).
+  // In the machine's answer: the ways to this computer besides the address of the pairing (`ways`, decision record 0023), by the
+  // home network and by a relay.
   "ways-v1",
   // Pictures in a message (decision record 0024): sent alone and read again, `attachments` in a message and in one that waits,
   // and which backends, models and sessions see them (`seesPictures`).
@@ -230,6 +232,9 @@ export const P256PublicKeySchema = z
     { error: "expected a P-256 public key in X9.63 uncompressed form, base64url" },
   );
 
+/** A computer's name at a relay (relay.ts): "m-" and the first 32 hex digits of the SHA-256 of its sign key's 65 bytes. */
+export const RelayNameSchema = z.string().regex(/^m-[0-9a-f]{32}$/);
+
 /** Where the phone keeps its private key. "software" is accepted only by a monadd started in test mode. */
 export const KeyKindSchema = z.enum(["secure-enclave", "software"]);
 export type KeyKind = z.infer<typeof KeyKindSchema>;
@@ -316,7 +321,24 @@ export const AppAddressSchema = z.string().refine(
   { error: "expected https://<host>:<port>, with a port other than 443, 8443 and 10000" },
 );
 
-/** $MONAD_HOME/app.json: written by monadd (machine id, home) and `monad device expose` (address), 0600. */
+const NAME_OF_HOST = new RegExp(`^${HOST}$`);
+
+export interface RelayPlace {
+  host: string;
+  port: number;
+}
+
+/** The host and the port of a relay, or undefined unless `text` is "<host>:<port>". An IPv6 address stands in brackets there. */
+export function relayPlace(text: string): RelayPlace | undefined {
+  const [, name = "", six = "", port = ""] = /^(?:([^[\]:]+)|\[([0-9a-f:.]+)\]):([1-9][0-9]{0,4})$/.exec(text) ?? [];
+  const fits = isIPv6(six) || isIPv4(name) || (NAME_OF_HOST.test(name) && name.length <= 253);
+  return fits && Number(port) <= 65_535 ? { host: name || six, port: Number(port) } : undefined;
+}
+
+/** Where paired phones and this computer find the person's own relay (decision record 0023). */
+export const RelayAddressSchema = z.string().refine((text) => relayPlace(text) !== undefined, { error: "expected <host>:<port>" });
+
+/** $MONAD_HOME/app.json: written by monadd (machine id, home, relay) and `monad device expose` (address), 0600. */
 export const AppConfigSchema = z.strictObject({
   machineId: MachineIdSchema,
   address: AppAddressSchema.optional(),
@@ -324,7 +346,9 @@ export const AppConfigSchema = z.strictObject({
   name: MachineNameSchema.optional(),
   /** The door for the home network may open (decision record 0023). Absent is no, and is what an older monadd can read. */
   home: z.boolean().optional(),
-  /** `address` is not published any more, and stays for as long as `home` does: phones sign it on every way. */
+  /** monadd keeps a line to the relay there. Absent is none, for the same reason. */
+  relay: RelayAddressSchema.optional(),
+  /** `address` is not published any more, and stays for as long as `home` or `relay` does: phones sign it on every way. */
   withdrawn: z.boolean().optional(),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;
@@ -336,11 +360,16 @@ export const ChallengeResponseSchema = z.object({ nonce: NonceSchema, expiresInM
 export type ChallengeResponse = z.infer<typeof ChallengeResponseSchema>;
 
 /**
- * A way to this computer besides the address that every request is signed with (decision record 0023). `home`: its door for the
- * network that both are in, TLS 1.3 on `port` at each of `hosts`, which are IPv4 addresses, and a name in ".local" as the last.
- * The certificate there has the sign key of the pairing's code, and a phone compares that and nothing else.
+ * A way to this computer besides the address that every request is signed with (decision record 0023). On each of them it speaks TLS
+ * 1.3 with a certificate that has the sign key of the pairing's code, and a phone compares that and nothing else.
+ *
+ * `home`: its door for the network that both are in, on `port` at each of `hosts`, which are IPv4 addresses, and a name in ".local"
+ * as the last. `relay`: from anywhere, through the relay at `host` and `port`, which a phone asks with HTTP CONNECT for `name`.
  */
-export const WaySchema = z.object({ kind: z.literal("home"), hosts: z.array(z.string()).min(1), port: z.int().positive() });
+export const WaySchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("home"), hosts: z.array(z.string()).min(1), port: z.int().positive() }),
+  z.object({ kind: z.literal("relay"), host: z.string(), port: z.int().positive(), name: RelayNameSchema }),
+]);
 export type Way = z.infer<typeof WaySchema>;
 
 /** Answer of GET /app/v1/machine. Nothing about accounts, paths or sessions. */
@@ -353,7 +382,7 @@ export const MachineResponseSchema = z.object({
   capabilities: z.array(z.string()),
   /** What this monadd can start a session with (milestone 3b). */
   backends: z.array(MachineBackendSchema).optional(),
-  /** What is open now (`ways-v1`), so a phone forgets what is not in it any more. A kind that it does not know it leaves out. */
+  /** What is switched on now (`ways-v1`), so a phone forgets what is not in it any more. A kind that it does not know it leaves out. */
   ways: z.array(WaySchema).optional(),
 });
 export type MachineResponse = z.infer<typeof MachineResponseSchema>;
@@ -453,17 +482,36 @@ export type AppPermissions = z.infer<typeof AppPermissionsSchema>;
 export const ForbidResponseSchema = z.object({ phones: z.array(DeviceSummarySchema), sessions: z.int().nonnegative() });
 export type ForbidResponse = z.infer<typeof ForbidResponseSchema>;
 
-/** Body of PUT /v1/app/ways: whether the door for the home network may be open (decision record 0023). */
-export const SetWaysRequestSchema = z.strictObject({ home: z.boolean() });
+/**
+ * Body of PUT /v1/app/ways, which switches one of monad's own ways (decision record 0023): whether the door for the home network may be
+ * open, or where the relay is, with null for none.
+ */
+export const SetWaysRequestSchema = z.union([z.strictObject({ home: z.boolean() }), z.strictObject({ relay: RelayAddressSchema.nullable() })]);
+export type SetWaysRequest = z.infer<typeof SetWaysRequestSchema>;
 
 /**
- * Answer of GET and PUT /v1/app/ways: what the person switched on, and the ways that are open now. `closed` says why that door is not
- * open although it may be: nobody is paired, or `cannot_open` with what is in its way, which is tried again.
+ * How monadd's line to the relay stands: `here` when it found the relay on this computer and not at the address, which a router can
+ * be the reason of; `refused` when the relay does not have this computer's name. `error` is why it is `unreachable`.
+ */
+export const RelayStandingSchema = z.object({
+  address: RelayAddressSchema,
+  /** What `monad relay --allow` takes for this computer. Absent while its keys cannot be read. */
+  name: RelayNameSchema.optional(),
+  state: z.enum(["nobody_paired", "trying", "connected", "here", "refused", "unreachable"]),
+  error: z.string().optional(),
+});
+export type RelayStanding = z.infer<typeof RelayStandingSchema>;
+
+/**
+ * Answer of GET and PUT /v1/app/ways: what the person switched on, and the ways that phones are told of now. `closed` says why the door
+ * for the home network is not open although it may be: nobody is paired, or `cannot_open` with what is in its way, which is tried again.
+ * `relay` is there while one is switched on.
  */
 export const WaysResponseSchema = z.object({
   home: z.boolean(),
   ways: z.array(WaySchema),
   closed: z.object({ code: z.enum(["nobody_paired", "cannot_open"]), error: z.string() }).optional(),
+  relay: RelayStandingSchema.optional(),
 });
 export type WaysResponse = z.infer<typeof WaysResponseSchema>;
 

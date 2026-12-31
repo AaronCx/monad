@@ -2,7 +2,7 @@ import type { KeyObject } from "node:crypto";
 import { BlockList, connect, isIPv4, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import { createServer, type TLSSocket } from "node:tls";
-import { withOwnPort } from "@aaroncx/engine";
+import { firstOfMost, withOwnPort } from "@aaroncx/engine";
 import { DEVICE_HEADER } from "@aaroncx/protocol";
 import { ownCertificate } from "./certificate.ts";
 import { ANSWER_STALLED_MS, LAST_READ_MS } from "./http.ts";
@@ -84,15 +84,7 @@ export function createDirectDoor(options: DirectDoorOptions): DirectDoor {
 
   /** Above the limit the oldest goes of the address that has the most here: a flood pushes out only its own. */
   function makeRoom(): void {
-    if (waiting.size <= WAITING_MOST) {
-      return;
-    }
-    const counts = new Map<string, number>();
-    for (const address of waiting.values()) {
-      counts.set(address, (counts.get(address) ?? 0) + 1);
-    }
-    const most = Math.max(...counts.values());
-    const [oldest] = [...waiting].find(([, address]) => counts.get(address) === most) ?? [];
+    const oldest = waiting.size > WAITING_MOST ? firstOfMost(waiting) : undefined;
     if (oldest) {
       waiting.delete(oldest);
       oldest.destroy();

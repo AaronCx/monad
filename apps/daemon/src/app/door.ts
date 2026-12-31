@@ -10,7 +10,7 @@ import {
   Projects,
   readAppConfig,
   readAppKeys,
-  saveAppHome,
+  saveAppWay,
   type SessionManager,
   type SessionStore,
 } from "@aaroncx/engine";
@@ -24,6 +24,10 @@ import {
   type PermissionsChangedPayload,
   type PermissionsRefusal,
   proofPairingLink,
+  type RelayPlace,
+  type RelayStanding,
+  relayName,
+  relayPlace,
   type SessionId,
   TailnetAddressSchema,
   type Unasked,
@@ -41,6 +45,7 @@ import { NonceBook } from "./nonces.ts";
 import { PairingBook } from "./pairing.ts";
 import { OpenDoor } from "./proof.ts";
 import { AppQuestions } from "./questions.ts";
+import { openRelayLine, type RelayLine } from "./relay-line.ts";
 import type { Reply } from "./reply.ts";
 import { APP_ROUTES, type AppRoute, type AppServices, STREAM_CAPS, type StreamKind } from "./routes.ts";
 import { type AppServer, createAppServer } from "./server.ts";
@@ -107,6 +112,8 @@ export interface ControlAnswer {
 }
 
 const RETRY_MS = 30_000;
+/** So long the answer to the person who names a relay waits for the first word from it. */
+const RELAY_FIRST_MS = 5_000;
 
 /**
  * One opening of the door: the machine's keys that it answers with, and what it remembers of every request, whichever way
@@ -121,7 +128,8 @@ interface Opening {
  * monadd's second door (decision record 0014): the app listener, which runs only while a pairing is live, or ended a
  * moment ago, or a device is paired, and everything behind it. The master listener reaches it through the /v1/app routes
  * (apps/daemon/src/app/master.ts); the phone only through APP_ROUTES. While the app listener runs, and the person switched
- * it on, the same routes are behind the door for the home network too (decision record 0023).
+ * it on, the same routes are behind the door for the home network too, and behind another such door that only the line to
+ * the person's relay leads to (decision record 0023).
  */
 export class AppDoor {
   readonly devices: DeviceStore;
@@ -148,6 +156,9 @@ export class AppDoor {
   /** The door for the home network, while it is open. */
   private home: { port: number; hosts(): string[]; close(): Promise<void> } | undefined;
   private homeError: string | undefined;
+  /** The line to the person's relay with the door of its own that it leads to, while a phone is paired. */
+  private relay: { address: string; way: Way; line: RelayLine; close(): Promise<void> } | undefined;
+  private relayError: string | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private queue: Promise<void> = Promise.resolve();
   /** Answers to phones that are paired no longer and that are not out yet. */
@@ -212,23 +223,47 @@ export class AppDoor {
     return this.home?.port;
   }
 
-  /** The ways to this computer that are open now, besides its public address (decision record 0023). */
+  /**
+   * The ways to this computer besides its public address (decision record 0023). The relay is there also while the line to it
+   * is down: a phone needs it when it is away, and hears nothing new then.
+   */
   ways(): Way[] {
-    const { home } = this;
+    const { home, relay } = this;
     const hosts = home?.hosts() ?? [];
-    return home && hosts.length > 0 ? [{ kind: "home", hosts, port: home.port }] : [];
+    return [...(home && hosts.length > 0 ? [{ kind: "home" as const, hosts, port: home.port }] : []), ...(relay ? [relay.way] : [])];
   }
 
   /** GET /v1/app/ways: what the person switched on, and how it stands. */
   waysNow(): WaysResponse {
-    const ways = this.ways();
+    const relay = this.relayNow();
+    const ways = { ways: this.ways(), ...(relay ? { relay } : {}) };
     if (this.home || !this.config()?.home) {
-      return { home: this.home !== undefined, ways };
+      return { home: this.home !== undefined, ...ways };
     }
     const closed = this.needed()
       ? ({ code: "cannot_open", error: this.homeError ?? this.listenError ?? "it is not running" } as const)
       : ({ code: "nobody_paired", error: "no phone is paired" } as const);
-    return { home: true, ways, closed };
+    return { home: true, ...ways, closed };
+  }
+
+  /** The relay that the person named, and how the line to it stands. */
+  private relayNow(): RelayStanding | undefined {
+    const address = this.relay?.address ?? this.config()?.relay;
+    if (address === undefined) {
+      return undefined;
+    }
+    let name: string | undefined;
+    try {
+      const keys = this.opening?.keys ?? readAppKeys(this.keysPath);
+      name = keys && relayName(keys.signKey);
+    } catch {
+      // What is wrong with the file is in the reason below: without it the app listener does not start either.
+    }
+    const down: Pick<RelayStanding, "state" | "error"> =
+      this.devices.activeCount() > 0
+        ? { state: "unreachable", error: this.relayError ?? this.listenError ?? "it is not running" }
+        : { state: "nobody_paired" };
+    return { address, ...(name === undefined ? {} : { name }), ...(this.relay?.line.state ?? down) };
   }
 
   /** PUT /v1/app/ways: opens the door for the home network, or closes it with every connection through it. */
@@ -238,11 +273,37 @@ export class AppDoor {
       if (home && ensureAppConfig(this.options.configPath).address === undefined) {
         return NO_ADDRESS;
       }
-      saveAppHome(home, this.options.configPath);
+      saveAppWay({ home }, this.options.configPath);
     } catch (error) {
       return refusal(500, "app_config", error instanceof Error ? error.message : String(error));
     }
     await this.refresh();
+    return { status: 200, body: this.waysNow() };
+  }
+
+  /** PUT /v1/app/ways: keeps a line to the relay there, or to none, which ends every connection through it. */
+  async setRelay(relay: string | null): Promise<ControlAnswer> {
+    try {
+      if (relay !== null) {
+        if (ensureAppConfig(this.options.configPath).address === undefined) {
+          return NO_ADDRESS;
+        }
+        // The relay has to be told the computer's name, which comes from its keys. Paired phones know those that were there.
+        if (this.devices.activeCount() === 0) {
+          ensureAppKeys(this.keysPath);
+        }
+      }
+      saveAppWay({ relay }, this.options.configPath);
+    } catch (error) {
+      return refusal(500, "app_config", error instanceof Error ? error.message : String(error));
+    }
+    await this.refresh();
+    if (this.relay) {
+      const { promise: late, resolve } = Promise.withResolvers<void>();
+      const timer = setTimeout(resolve, RELAY_FIRST_MS);
+      await Promise.race([this.relay.line.tryNow(), late]);
+      clearTimeout(timer);
+    }
     return { status: 200, body: this.waysNow() };
   }
 
@@ -554,17 +615,21 @@ export class AppDoor {
     // A file that cannot be read now says nothing about the door for the home network: that stays as it is, and lets
     // nobody in without the address in the file.
     const unread = this.lastConfigError !== undefined;
+    // Both before all the rest, so that nothing which goes wrong there leaves one open.
     if (!unread && !config?.home) {
-      // Before all the rest, so that nothing which goes wrong there leaves it open.
       await this.closeHome();
     }
+    if (!unread && this.relay?.address !== config?.relay) {
+      await this.closeRelay();
+    }
+    const answered = this.lastAnswers === 0 || this.closed;
     if (!this.server && this.needed()) {
       const keys = this.readKeys();
       // Without keys every phone would be refused. With others than the phones know, none of them is paired any more.
       if (keys && this.needed()) {
         await this.listenNow(keys);
       }
-    } else if (this.server && !this.needed() && (this.lastAnswers === 0 || this.closed)) {
+    } else if (this.server && !this.needed() && answered) {
       await this.stop();
       this.log("monadd: the app listener closed: no pairing is open and no device is paired");
     }
@@ -572,6 +637,12 @@ export class AppDoor {
       this.tryAgainLater();
     } else if (this.opening && config?.home && !this.home) {
       await this.openHome(this.opening);
+    }
+    // Only for phones that are paired: nobody pairs through it.
+    if (this.relay && answered && this.devices.activeCount() === 0) {
+      await this.closeRelay();
+    } else if (this.opening && !this.relay && config?.relay !== undefined && this.devices.activeCount() > 0) {
+      await this.openRelay(this.opening, config.relay);
     }
   }
 
@@ -587,28 +658,14 @@ export class AppDoor {
 
   private async openHome(opening: Opening): Promise<void> {
     const { homeHost, homePort = HOME_DOOR_PORT } = this.options;
-    const server = this.appServer(opening, true);
     try {
-      const direct = createDirectDoor({
-        signPrivateKey: opening.keys.signPrivateKey,
-        appPort: await server.listen(0),
-        knows: (id) => this.devices.byRequestId(id) !== undefined || this.pairings.knows(id),
-      });
-      const port = await direct.listen(homePort, homeHost ?? "0.0.0.0");
+      const { port, close } = await this.openDirect(opening, homePort, homeHost ?? "0.0.0.0", (id) => this.devices.byRequestId(id) !== undefined || this.pairings.knows(id));
       // Asked for once: on a Mac another program says it.
       const name = homeHost === undefined ? localName() : undefined;
-      this.home = {
-        port,
-        hosts: () => (homeHost === undefined ? homeHosts(name) : [homeHost]),
-        close: () => {
-          direct.close();
-          return server.close();
-        },
-      };
+      this.home = { port, hosts: () => (homeHost === undefined ? homeHosts(name) : [homeHost]), close };
       this.homeError = undefined;
       this.log(`monadd: the door for the home network is open on port ${port}`);
     } catch (error) {
-      await server.close();
       const { code } = error as NodeJS.ErrnoException;
       const why = code === "EADDRINUSE" ? `port ${homePort} is in use by another program` : `port ${homePort} cannot be used (${code ?? "unknown error"})`;
       if (why !== this.homeError) {
@@ -617,6 +674,81 @@ export class AppDoor {
       this.homeError = why;
       this.tryAgainLater();
     }
+  }
+
+  /** A listener with TLS and an app server of its own behind it (direct.ts). */
+  private async openDirect(opening: Opening, port: number, host: string, knows: (id: string) => boolean): Promise<{ port: number; close(): Promise<void> }> {
+    const server = this.appServer(opening, true);
+    try {
+      const direct = createDirectDoor({ signPrivateKey: opening.keys.signPrivateKey, appPort: await server.listen(0), knows });
+      return {
+        port: await direct.listen(port, host),
+        close: () => {
+          direct.close();
+          return server.close();
+        },
+      };
+    } catch (error) {
+      await server.close();
+      throw error;
+    }
+  }
+
+  private async closeRelay(): Promise<void> {
+    const { relay } = this;
+    this.relayError = undefined;
+    if (relay) {
+      this.relay = undefined;
+      await relay.close();
+      this.log(`monadd: the line to the relay at ${relay.address} ended`);
+    }
+  }
+
+  /**
+   * To everybody who comes through the relay belongs a door of its own, on 127.0.0.1: there they all have one address, and
+   * with the door for the home network they would share its places, for a flood on one side to take from the other.
+   */
+  private async openRelay(opening: Opening, address: string): Promise<void> {
+    const { signPrivateKey, signKey } = opening.keys;
+    const [place, name] = [relayPlace(address) as RelayPlace, relayName(signKey)];
+    let door: Awaited<ReturnType<typeof this.openDirect>>;
+    try {
+      door = await this.openDirect(opening, 0, "127.0.0.1", (id) => this.devices.byRequestId(id) !== undefined);
+    } catch (error) {
+      this.relayError = `its door on this computer cannot open (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`;
+      this.tryAgainLater();
+      return;
+    }
+    let said = "";
+    const line = openRelayLine({
+      place,
+      signPrivateKey,
+      doorPort: door.port,
+      onChange: ({ state, error }) => {
+        const now = {
+          connected: "stands",
+          here: "stands. It runs on this computer, and was not found at that address from here",
+          refused: `is refused: it has to run with --allow ${name}. monadd tries again`,
+          unreachable: `does not stand: ${error}. monadd tries again`,
+          trying: "",
+        }[state];
+        // Only what is new: a relay that is away for a night is one line.
+        if (now !== said) {
+          this.log(`monadd: the line to the relay at ${address} ${now}`);
+        }
+        said = now;
+      },
+    });
+    this.relay = {
+      address,
+      way: { kind: "relay", ...place, name },
+      line,
+      close: () => {
+        line.close();
+        return door.close();
+      },
+    };
+    this.relayError = undefined;
   }
 
   /** The machine's keys. Undefined, and one log line, when paired phones wait for a file that is gone or refused. */
@@ -695,7 +827,7 @@ export class AppDoor {
   }
 
   private async stop(): Promise<void> {
-    const { server, home } = this;
+    const { server, home, relay } = this;
     if (!server) {
       return;
     }
@@ -703,11 +835,13 @@ export class AppDoor {
     this.opening = undefined;
     this.home = undefined;
     this.homeError = undefined;
+    this.relay = undefined;
+    this.relayError = undefined;
     this.listeningPort = undefined;
     this.streams.endAll("closed");
     this.logStreams.endAll("closed");
     this.connections.endAll("closed");
-    await Promise.all([server.close(), home?.close()]);
+    await Promise.all([server.close(), home?.close(), relay?.close()]);
     this.options.onListening?.(undefined);
   }
 }

@@ -35,8 +35,8 @@ Four decisions frame this record. Each is expensive to change later.
   the routes a phone may use, and that `tailscale serve` publishes over HTTPS inside the tailnet. The master
   listener stays on loopback with everything else and is never published. A route that does not exist on the
   door cannot be reached through it, whatever a check gets wrong, and the daemon token never leaves the
-  computer. Since 2026-12-30 the person can also open a TLS door for the home network in front of the same routes
-  (record 0023).
+  computer. Since 2026-12-30 the person can also open a TLS door for the home network in front of the same routes,
+  and have monadd call a relay of theirs that leads to such a door on loopback (record 0023).
 - **D3. Two keys per phone and computer, and no token.** The phone makes them for one pairing: a request key, which
   signs every request, and an approval key (D4). The computer stores their public halves, so monad's database holds
   nothing that opens a door. The computer has two keys of its own, which the phone learns from the pairing's code: with
@@ -191,7 +191,7 @@ The master listener's new routes, behind its daemon token and its loopback check
 | `DELETE /v1/app/pairing/:id` | Cancels it. A paired one is a device: revoke that instead |
 | `GET /v1/app/devices` | The devices paired now |
 | `DELETE /v1/app/devices/:id` | Revokes one |
-| `GET /v1/app/ways`, `PUT /v1/app/ways` | Whether the door for the home network may be open, and how it stands. `{"home":true}` or `{"home":false}` switches it (record 0023) |
+| `GET /v1/app/ways`, `PUT /v1/app/ways` | Whether the door for the home network may be open, which relay monadd calls, and how both stand. `{"home":true}` or `{"home":false}` switches the one, `{"relay":"<host>:<port>"}` or `{"relay":null}` the other (record 0023) |
 | `GET /v1/app/permissions` | The phones that may choose that nothing asks in a session, those that may choose that Claude decides, why nothing can choose the second on this computer, the sessions where either is so, and the path of monadd's database (record 0018). That a phone may is no route |
 | `DELETE /v1/app/permissions/skip`, `/auto` | Takes the one or the other from every phone, and the sessions in which it is so ask again |
 | `POST /v1/sessions/:id/permissions` | `{"permissions":"ask"}`: one session asks again. 403 `phone_only` for the two other words |
@@ -2194,8 +2194,8 @@ the link has the keys.
   door is open ("What it does not solve" has the last phone).
 - **One door.** A proof only says that a monadd with this key answered. A second listener with the same routes would be
   a second place to hold and to pass on to. So app routes are on the app listener and nowhere else, and a test holds the
-  master listener to that. The door for the home network (record 0023) leads to a server of its own with the same
-  table, the same checks and the same memory of what ran.
+  master listener to that. The door for the home network and the one behind a relay (record 0023) each lead to a server
+  of their own with the same table, the same checks and the same memory of what ran.
 
 **What it costs** monadd on the development Mac: about 40 microseconds to check a proof, 32 for the shared secret, 25 to
 seal and sign an answer, and 21 ms for an answer of 32 MiB.

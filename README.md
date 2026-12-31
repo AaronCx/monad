@@ -70,6 +70,8 @@ the place of a newer one, do what is true for you here:
   older `monadd` refuses the whole file and runs none of [monad's own models](#the-native-loop), also not those of an Ollama that need no entry.
 - Send the messages that wait with a picture, or take them back. An older `monadd` sends them without it, and one that is only a picture as an empty message.
 - A chat with a [local model in Claude Code](#the-models-it-can-use) can be read there and closed, and not continued. In the newer monad it goes on.
+- Switch a relay off with `monad device unexpose --relay`. With one in the settings an older `monadd` lets no phone in, whichever way it comes, and no command of the older monad
+  mends that. If you find out only then, start the newer monad once more and run it there, or take the `relay` entry out of `~/.monad/app.json`.
 
 ## Your first model
 
@@ -369,7 +371,8 @@ process has it, and shows it as busy while one does.
   the reason is in monadd's log, it is at the end of that one.
 - Both listeners bind to loopback. A phone gets in through `tailscale serve` inside your own
   tailnet, which `monad device expose` switches on when you run it, and, where you run `monad device
-  expose --home`, through monad's own door in the home network. Phone and computer prove
+  expose --home` or `--relay`, through monad's own door in the home network, or a relay of yours that
+  monadd calls. Phone and computer prove
   themselves to each other in every request and answer, and seal what they say, so another program
   that takes the port reads nothing and cannot answer in monad's place.
 - monad is MIT licensed and sends no telemetry.
@@ -694,6 +697,7 @@ On the computer:
 monad device expose              # publish the app listener inside your tailnet after confirmation
 monad device pair                # show a code; type the phone's six digits here, then the four from here on the phone
 monad device expose --home       # let paired phones in from the home network too, without Tailscale
+monad device expose --relay relay.example.net:7334   # and from anywhere, through a relay of yours
 monad device list
 ```
 
@@ -725,13 +729,52 @@ it chooses, is in [the app's README](ios/README.md#at-home-and-on-the-go). No iP
 - It is open in every private network that the computer joins, also in a cafe. Others there can see that something answers, and can
   know the computer again by it. Whoever is not paired gets nothing else.
 - The computer's firewall may have to let `monadd` take connections.
-- Pairing still needs `monad device expose`, and so does a phone that is not at home.
+- Pairing still needs `monad device expose`. A phone that is not at home needs that too, or a relay (below).
 - Before you go back to an older monad, close it: an older `monadd` refuses the settings with it, and phones reach nothing.
 
 [Decision record 0023](docs/decisions/0023-home-door.md) has the design and what it costs.
 
+**From anywhere without Tailscale: a relay of your own.** Your computer and your phone can both call out, and neither can be called. So both call
+a third place: `monad relay`, a small program that joins the two. It needs no account, and nobody runs one for you. It cannot read, change or answer anything that
+passes. Whoever runs it can see that a computer and a phone talk, when, how much, and both network addresses. The app does not use it yet.
+
+On a small server, after `bun run --cwd apps/cli build:linux-x64` here (or `build:linux-arm64`):
+
+```sh
+monad device expose --relay relay.example.net:7334              # on your computer: asks, then prints the line for the server
+scp apps/cli/dist/monad-linux-x64 me@relay.example.net:monad
+ssh -t me@relay.example.net ./monad relay --allow m-0123456789abcdef0123456789abcdef   # with the name that it printed
+```
+
+The server needs that one file and an open port 7334. With several computers, repeat `--allow`. So that it goes on when you leave and starts with the server, put the file into
+`/usr/local/bin`, write `/etc/systemd/system/monad-relay.service`, and run `sudo systemctl enable --now monad-relay`:
+
+```ini
+[Unit]
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/monad relay --allow m-0123456789abcdef0123456789abcdef
+DynamicUser=yes
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+At home it works without a server: run `monad relay` on the computer itself, have your router lead port 7334 to it, and name your home's public address in
+`expose --relay`, or a name that follows it. Nothing starts it again after a restart but you. Some providers give a home no public address of its own, and then
+only a server will do.
+
+- `monad device list` says how the line stands, and why not when it does not. `monad device unexpose --relay` switches it off.
+- `monadd` opens no port in your network for this. It calls the relay while a phone is paired, and again by itself when the line breaks.
+- Pairing still needs `monad device expose`.
+- Before you go back to an older monad, switch it off, as with `--home`.
+
 **A lost phone.** Run `monad device revoke <name or id>` on each computer: that shuts it out on every way. Remove it from your tailnet too,
-which shuts it out at once of every computer that has no door for the home network. Mark it as lost at Apple: a locked phone signs nothing.
+which shuts it out at once of every computer that has neither a door for the home network nor a relay. To stop a relay shuts out every phone that comes only through it.
+Mark it as lost at Apple: a locked phone signs nothing.
 
 The ordinary API lets a paired device read all ordinary sessions. Where it may work, you say on the
 computer. Plain chats need no folder.

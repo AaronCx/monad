@@ -40,8 +40,16 @@ struct WaysExamples: Decodable {
     }
 
     @Test func aDoorThatIsShutNamesNothing() throws {
-        let info = try Self.read(try #require(WaysExamples.read().answers.last).answer)
+        let info = try Self.read(try #require(WaysExamples.read().answers.first { $0.name.hasSuffix("was closed") }).answer)
         #expect(info.supportsWays && info.ways == [] && info.homeAddresses.isEmpty)
+    }
+
+    /// This app does not go through a relay yet. It leaves that one out and keeps the door.
+    @Test func aRelayBesideTheDoorIsLeftOut() throws {
+        let example = try #require(WaysExamples.read().answers.first { $0.name.contains("a relay") }).answer
+        #expect(example["ways"]?.array?.compactMap { $0["kind"]?.string } == ["home", "relay"])
+        #expect(try Self.written(Self.read(example)) == ["192.168.50.20:7333", "build-box.local:7333"])
+        #expect(try Self.read(example).ways?.map(\.kind) == [.home])
     }
 
     /// It knows no other way than the one of its pairing, and says nothing of it.

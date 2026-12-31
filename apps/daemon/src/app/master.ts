@@ -139,9 +139,9 @@ async function route(door: AppDoor, req: IncomingMessage, res: ServerResponse, p
     return;
   }
   if (pathname === "/v1/app/ways" && method === "PUT") {
-    const asked = await readAs(req, res, SetWaysRequestSchema, "{\"home\": true} or {\"home\": false}");
+    const asked = await readAs(req, res, SetWaysRequestSchema, "{\"home\": true}, {\"home\": false}, {\"relay\": \"<host>:<port>\"} or {\"relay\": null}");
     if (asked) {
-      send(res, await door.setHome(asked.home));
+      send(res, await ("home" in asked ? door.setHome(asked.home) : door.setRelay(asked.relay)));
     }
     return;
   }

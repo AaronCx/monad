@@ -1,4 +1,4 @@
-# 0023: A door for the home network
+# 0023: A door for the home network, and a relay to it from anywhere
 
 Date: 2026-12-30
 Status: accepted. The computer's side and the app's are built. No iPhone has used it yet.
@@ -129,3 +129,141 @@ On Bun 1.3.14, macOS:
   `packages/engine/src/own-ports.ts` takes the mark away as each of monadd's three ports opens, but not on Windows for ARM, where Bun cannot ask for it. The test in `app-home.test.ts` that starts a
   program while the door is open, and `own-ports.test.ts` for the master listener, are red on Windows without it.
 - No test listens on port 7333 or on an address of a network. No iPhone has used the door, and whether a firewall lets a monadd that starts by itself listen was not tried, on no system.
+
+## The relay
+
+Date: 2026-12-30
+Status: accepted. The computer's side is built. The app does not use it yet.
+
+### Question
+
+How does a phone reach the computer from anywhere, without Tailscale and without an account with anybody? The computer sits behind a router that lets nobody in, and the phone has another
+address every hour. Both can call out, so both can call a third place that has an address and stays there.
+
+### Decision
+
+**`monad relay --allow <name>` is that place:** a pipe for bytes, port 7334, that the person runs on a small server, or at home behind one port of the router that leads to it. The project runs
+none. It is the same program as the command, so a server needs that one file, and neither monadd nor a state directory nor a sign-in of anything there.
+
+What passes is the TLS 1.3 connection between the phone and the door above, with the key from the pairing. So **the relay is trusted with nothing**: it cannot read, change, repeat or
+answer anything, nor stand for the computer. It can hold back, cut and count, and so can everybody on the way to it. The line to it has no protection of its own, because that would hide no more than the computer's name there,
+and would cost a key more in every pairing. TLS inside TLS also broke whole transfers in Bun ("Measured" above).
+
+#### What is said there
+
+Each connection begins with a line, ended by a line feed (`packages/protocol/src/relay.ts`):
+
+```
+computer   LINE
+relay      <number>                                16 random bytes, base64url
+computer   <sign key> <signature>                  of "monad-relay-v1", a line feed and the number
+relay      ok                                      or: no, and the end
+
+phone      CONNECT m-<32 hex digits>:7333 HTTP/1.1 and headers, which count for nothing
+relay      <number>                                to the computer, on its line
+computer   DIAL <number>                           on a new connection to the same relay
+relay      HTTP/1.1 200 OK                         to the phone. From here on the two are one
+```
+
+- **A computer's name is the hash of its sign key:** `m-` and the first 32 hex digits of the SHA-256 of the 65 bytes. Nobody can take a name that is not his, nothing has to be handed out or
+  stored, and the name says nothing of the computer. It is one word without a dot, for which iOS needs no exception in the app (measured in the study).
+- The computer signs a number that the relay made for this connection, so no signature serves twice, and the words before it are in no other text that monad signs. The relay's own address is not in it, because then
+  each relay would have to know it. Who carries the words of a computer to another relay gets no more than what a relay has.
+- **CONNECT is what an iPhone's own HTTP says to a proxy.** So the app needs no wire format of monad's for it.
+- The computer opens a new connection for each of a phone, so no connection carries two, and there is nothing to share out between them.
+- An empty line every 30 seconds from both sides says that the computer's line lives. Who heard nothing for 75 seconds takes the other for gone. A new line of the same computer takes the place of the one before, which can be
+  a dead one that nobody noticed.
+
+#### What a stranger gets
+
+- **Only computers named with `--allow` get a line**, with their own key. A person can name more than one.
+- For a computer that is not named and for one that is not here the phone hears the same 502, so nobody can ask which computers there are.
+- Everything else is cut without a word: a web page's GET, a POST with a CONNECT in its body, a number that nobody waits for.
+- Ten seconds from the beginning of a connection for all that is said before it is a line or joined, and 16 KiB for all of it together. 64 connections that have not said what they are. 32 phones' connections for a computer. Above either number one goes of the address that has the most there:
+  the oldest of those that wait, and the one on which nothing moved for the longest time of those that are joined. An IPv6 address counts as its network of 64 bits, because one house has them all.
+- **From one address a computer is asked for 16 times within a second.** More are cut, and the computer hears nothing of them. It is told of a phone before it can know that another one ended, so without this limit one address
+  alone took all the places that a computer has, cut the phone's running stream there, and had it open a thousand connections a second (measured with 40 ms between relay and computer). Who leaves at once is counted too: a limit on
+  those that wait for their computer did not see him, and he kept the phone out all the same.
+- A side that reads nothing brakes the other, so the memory stays small. Joined connections on which nothing moves end after five minutes and a half, a little later than the door does it.
+- It calls nobody, writes nothing to a disk, and says when a computer comes and goes, and never an address.
+
+#### monadd's side
+
+monadd keeps one line to the relay (`apps/daemon/src/app/relay-line.ts`) while the person named one and a phone is paired, and opens one more connection for each that a phone asks for. It leads that to a door of its own.
+
+- **A door of the relay's own:** the same TLS listener and app server as for the home network, once more, on a free port of 127.0.0.1. All that comes through the relay has one address there, so with one door for
+  both the places of those that wait would be shared, and a flood on one side would take them from the other. While only the relay is on, nothing listens in the home network. What the app servers
+  remember is one: a request that ran on any way runs on none again.
+- It knows devices and no pairings. Nobody pairs through a relay: a pairing's id gets the bare 401 of every stranger there.
+- **It comes back by itself:** after 1 second, then 2, 4 and up to 60. The wait begins anew behind a line that stood for a minute. Whoever switches it on again, or asks for the same relay once more, has it try at once.
+- **After each failed try it looks on 127.0.0.1 at the same port.** Many routers do not take a connection back in that came from inside to their own outer address, and then a relay on the same computer is found all the same.
+  A relay on another machine at home needs a router that does that.
+- It signs what looks like a relay's number and nothing else. What does not talk like a relay is none, and the reason is said: no connection, no answer within ten seconds, no relay, a relay without this computer's name.
+- **Whatever is said on the line, monadd goes on for everybody else.** The line is plain, so that can be anybody on the way to the relay, not only its operator. monadd has 64 places for phones' connections there, twice what a relay
+  has. Above that it opens none and ends none, because an end takes its time and numbers can come faster. A place is free again a second after its connection ended, so there are no more than 64 in a second, however fast they are
+  cut: the system has only so many ports, and keeps each for a while. A line that says more than 1 MiB within 30 seconds is no relay's, and is cut. Measured on Linux without these three: behind 40,000 numbers in one piece a
+  request to the same process waited for 13 seconds, a relay that cut each connection took every port that the system had for that, and one that sent empty lines without end stopped the process for as long as it went on.
+- **One that left while something still waited for it is cut here at once.** Bun 1.3.14 says that it ended and sends no more to it, but it never says that the connection is over, and its time limit does not come any more
+  (measured on macOS and Linux). Without the cut each large answer that a phone broke off took one of the 64 places until monadd started again, more than 50 of 70 on each of the two. The relay joins its connections in the same way.
+- An `app.json` that cannot be read leaves the line as it is. When the last phone goes, it ends behind that phone's last answer.
+
+**Switching it on.** `"relay": "<host>:<port>"` in `app.json`, absent by default. The host is a name, an IPv4 address or an IPv6 address in brackets, and the port has to be named. `PUT /v1/app/ways` on the master listener takes
+`{"relay":"relay.example.net:7334"}` or `{"relay":null}`, one way at a time, and waits up to five seconds for the first try, so that its answer can say how it went. `relay` in the answer has the address, the computer's
+name there, and `state`: `nobody_paired`, `trying`, `connected`, `here` (found on this computer and not at the address), `refused` (it does not have this name), or `unreachable` with the reason in `error`. As with the
+other door, a computer without an address for phones is refused, that address stays in `app.json` for as long as one of the ways is on, and an older monadd refuses a file with this field: switch it off before you go back to one.
+
+**What a phone hears:** one more entry in `ways`, with everything that it needs: `{"kind":"relay","host":"relay.example.net","port":7334,"name":"m-53b713696e6d8b0db77292f50a8a90e4"}`. It asks there with CONNECT for the name, and speaks TLS
+with the computer behind the 200, with the same check of the key. The relay stands in the list also while the line to it is down: a phone that is away hears nothing new, and needs it for later. **An app that does not know this
+kind leaves it out** and keeps the others, so nothing is asked of it. A list that it drops whole for one unknown entry would be the app's fault, and `ways-examples.json` has an answer to try that with.
+
+**The command.** `monad device expose --relay <host:port>` says who can see what and what it means for a lost phone, asks, and prints the line to run on the relay's machine, with this computer's name in it. `monad device unexpose --relay`
+ends it, and what came through it, at once. `monad device list` says how it stands, with the reason of now.
+
+#### What whoever runs it can see
+
+That a computer and a phone talk, when, how much, and the network addresses of both. Never what. Whoever listens on the way there sees the same, with the computer's name.
+
+### What gets worse
+
+- **The relay stands in the internet.** Behind it stands a small amount of code of monad's own on Bun's sockets, with no HTTP server and no TLS. Run it as a user that can do nothing else.
+- **Who knows the computer's name can ask for it**, and keep its 32 places busy from enough addresses. From one address he does not get that far, unless the phone comes from the same one, as with somebody in its Wi-Fi. From
+  four, some of the phone's new connections found no place, and from sixteen its running stream was cut too (measured with 2,000 requests a second). A large network of IPv6 has as many networks of 64 bits as somebody wants.
+  He gets no further than a stranger in the home network, whose limits hold behind it. Tailscale and the network at home are not touched. The name is known to the phone, also to one that was removed, to who runs the relay, and to who
+  listens on the way: it stands in plain letters in each CONNECT.
+- **It is one more thing to keep alive.** Without it the phone has the ways that it had before.
+- **On a Mac the end of a large transfer can be lost** when its sender closes the connection right behind it. Bun 1.3.14 reads no more than 512 KiB at once while other connections wait too, and takes one that the other side has
+  ended for finished then, whatever still waits in the system (measured on macOS with 40 connections at a time to a slow reader; on Linux nothing was lost). By itself monadd closes a connection only behind a refusal, which is small, and where
+  it means to cut: a removed phone, or a way that is switched off. Otherwise it takes a client that asks for `Connection: close` and reads slowly, and TLS and the length of the answer tell him that it is not whole. The door for the home network joins its connections in the same way.
+- **A lost phone** is shut out by `monad device revoke` on each computer, as at home, and no longer by taking it out of the tailnet. The relay has one lever more: whoever stops it shuts out every phone that comes only through it,
+  on all computers at once.
+- **At home one port of the router has to lead to the relay.** Some providers give a home no public address of its own, and then it does not work there at all. Whoever scans the address finds that something listens on that port, and it says nothing to him.
+- **A line that broke without a word is noticed late:** after 75 seconds without a sign, for instance when the computer wakes up. Until then a phone waits for ten seconds and is cut.
+- **On a Mac** a monadd that calls a relay in its own network may need the system's leave for the local network. To listen needs none.
+- **Left on, it shuts every phone out of an older monadd.** That one refuses the whole `app.json`, and nothing in it mends this afterwards: each of its commands that would change the file fails on it too, and its reason names no relay. What helps then is `monad device unexpose --relay` with
+  the newer one, or to take the entry out of the file by hand.
+
+### Considered
+
+- **A relay that the project runs:** an account, or a door for everybody, and a place that sees who talks when. Not for a program that belongs to its user.
+- **An opened port that leads to the door itself:** the door would have to take public addresses, and iOS refuses its certificate for a public name (measured in the study: -1200). At home the relay does the same with one program.
+- **Punching through both routers** without a third place: that needs a third place for the first word all the same, a program of its own on both sides, and fails between two of the usual networks of mobile providers.
+- **TLS on the line to the relay:** see above.
+- **More phones on one connection of the computer:** one that reads slowly would have to be kept from holding up the others, which each connection of the system's own does by itself.
+- **One door for the home network and the relay,** which is what the study had: see "A door of the relay's own".
+- **The relay's address in the pairing's code:** the phone hears it with the ways, signed, and nobody can pair through a relay anyway.
+- **Asking the relay how it stands** instead of trying: a relay answers no questions, and a try says the same.
+
+### Tests
+
+- `apps/daemon/test/app-relay.test.ts`: monad's own relay, monadd's line and the app's routes with the test phone. What a removal, `unexpose` and an exchanged key cut on this way and leave alone on the others; one book for every way;
+  every byte that the relay saw, without a device's id, a session's id or a route in it; 32 MiB through relay and door; a flood through the relay beside a phone at home, and the other way round; that nothing listens but on loopback; and when
+  the line stands.
+- `apps/daemon/test/relay-line.test.ts`: the line by itself. What it signs, each reason, the waits, a relay on this computer, a quiet relay, one that asks without end, one that talks without end, a flood at a relay to which the way is long, and the places of phones that leave in the middle of a large answer.
+- `apps/cli/test/device-relay.test.ts` runs the commands against a real monadd, and `apps/daemon/test/app-door.test.ts` switches it there.
+- `apps/cli/test/relay.test.ts`: the relay with made-up computers and phones. Who gets a line, with another key, another signature and an old one; every limit; what a stranger hears; 32 MiB both ways at once and a slow reader on each side; each end; a quiet
+  connection and a quiet line; both IP versions on one port; and the command itself, in a home that stays empty, until Ctrl-C and SIGTERM.
+- `packages/engine/test/sockets.test.ts`: how two connections become one, and who goes when too many are there.
+- `apps/cli/test/compiled-binary.test.ts` runs the compiled program as a relay. `packages/protocol/test/relay.test.ts` has the name and what is signed.
+- Every test listens on loopback, on a port that the system gives, and calls nobody else. None on 7334.
+- Tried by hand: the compiled program in a Linux container, with no network but loopback, no rights, no environment and nothing that it could write to. Not tried: a server in the internet, a router, a phone on mobile data, and
+  the app.

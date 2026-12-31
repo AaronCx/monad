@@ -1,5 +1,5 @@
 {
-  "note": "The ways to a computer besides the address of the pairing (decision record 0023), for the tests of both sides. `answers` are answers of GET /app/v1/machine from a monadd with ways-v1, with a short list of capabilities and no backends: `ways` is what is open at that moment, so an empty list means that the phone forgets the ways that it had. An older monadd has neither ways-v1 nor `ways`. At a way of the kind `home` monadd speaks TLS 1.3 on `port` at each of `hosts`. `certificate` is what it shows there (DER in base64), and `signKey` the key `s` of that computer's pairing link, X9.63 uncompressed in base64url: the phone compares the key in the certificate with it and nothing else, neither name nor date nor who signed it, and sends nothing before they are the same. `otherKey` is that of another computer. Behind it are the routes, headers, seals and signatures of every other way, and the address that a request signs stays that of the pairing.",
+  "note": "The ways to a computer besides the address of the pairing (decision record 0023), for the tests of both sides. `answers` are answers of GET /app/v1/machine from a monadd with ways-v1, with a short list of capabilities and no backends: `ways` is what is open at that moment, so an empty list means that the phone forgets the ways that it had. An older monadd has neither ways-v1 nor `ways`. A phone leaves out a way whose `kind` it does not know, and takes the others. At a way of the kind `home` monadd speaks TLS 1.3 on `port` at each of `hosts`. At one of the kind `relay` a phone asks `host` and `port`, in plain HTTP, with CONNECT for `name` and any port, as for a proxy, and behind the 200 it is the same TLS with the same certificate: `name` is `m-` and the first 32 hex digits of the SHA-256 of `signKey`. A relay stands in the list also while it does not answer. `certificate` is what the computer shows on both (DER in base64), and `signKey` the key `s` of that computer's pairing link, X9.63 uncompressed in base64url: the phone compares the key in the certificate with it and nothing else, neither name nor date nor who signed it, and sends nothing before they are the same. `otherKey` is that of another computer. Behind it are the routes, headers, seals and signatures of every other way, and the address that a request signs stays that of the pairing.",
   "answers": [
     {
       "name": "The door for the home network is open",
@@ -39,6 +39,36 @@
           "ways-v1"
         ],
         "ways": []
+      }
+    },
+    {
+      "name": "That door, and a relay for everywhere else",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": [
+          "machine-v1",
+          "start-v1",
+          "ways-v1"
+        ],
+        "ways": [
+          {
+            "kind": "home",
+            "hosts": [
+              "192.168.50.20",
+              "build-box.local"
+            ],
+            "port": 7333
+          },
+          {
+            "kind": "relay",
+            "host": "relay.example.net",
+            "port": 7334,
+            "name": "m-53b713696e6d8b0db77292f50a8a90e4"
+          }
+        ]
       }
     }
   ],

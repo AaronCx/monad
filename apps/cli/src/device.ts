@@ -5,12 +5,13 @@ import { ensureDaemon } from "./daemon.ts";
 import { exposeDoor, parseExposeFlags, tailscaleForExpose, unexposeDoor } from "./expose.ts";
 import { exposeHome, homeLine, unexposeHome } from "./home-door.ts";
 import { pairDevice } from "./pair.ts";
+import { exposeRelay, relayLine, unexposeRelay } from "./relay-way.ts";
 import { displayText, localTime, nameKey } from "./render.ts";
 import { processTerminal, type Terminal } from "./terminal.ts";
 
 /**
  * `monad device`: pair a phone, list and revoke paired ones, and publish monad's door for phones in the
- * Tailscale network (decision record 0014) or open it in the home network (0023).
+ * Tailscale network (decision record 0014), open it in the home network, or lead a relay to it (0023).
  */
 
 export function deviceUsage(): string {
@@ -28,7 +29,10 @@ export function deviceUsage(): string {
     "                              with tailscale serve on port 7443 (asks first)",
     "  expose --home [--yes]       open monad's own door for paired phones in the home network,",
     "                              port 7333, without Tailscale (asks first)",
-    "  unexpose [--home]           undo the one or the other",
+    "  expose --relay <host:port> [--yes]",
+    "                              have monadd call a relay of yours (monad relay), through which",
+    "                              paired phones come from anywhere, without Tailscale (asks first)",
+    "  unexpose [--home | --relay] undo one of them",
   ].join("\n");
 }
 
@@ -53,9 +57,10 @@ export function aligned(rows: string[][]): string[] {
 export async function listDevices(control: PairingControl, terminal: Terminal): Promise<number> {
   const devices = await control.devices();
   terminal.write(devices.length === 0 ? "No phone is paired. monad device pair pairs one.\n" : `${deviceTable(devices).join("\n")}\n`);
-  const home = await homeLine(control);
-  if (home !== undefined) {
-    terminal.write(`${home}\n`);
+  // An older monadd knows no ways, and says so.
+  const now = await control.ways();
+  for (const line of now.ok ? [...homeLine(now.ways), ...relayLine(now.ways)] : []) {
+    terminal.write(`${line}\n`);
   }
   return 0;
 }
@@ -117,7 +122,7 @@ export async function revokeDevice(control: PairingControl, terminal: Terminal, 
     `Revoked ${displayText(revoked.device.name)} (${revoked.device.id}): its key no longer works, and its connections end within seconds.\n`,
   );
   terminal.write(
-    "If the phone is lost, revoke it on each of your computers, and remove it from your Tailscale network: that shuts it out of all of them at once, but for those with a door for the home network (monad device expose --home).\n",
+    "If the phone is lost, revoke it on each of your computers, and remove it from your Tailscale network: that shuts it out of all of them at once, but for those with a way of monad's own (monad device expose --home or --relay). To stop a relay shuts out every phone that comes through it.\n",
   );
   return 0;
 }
@@ -180,9 +185,12 @@ export async function cmdDevice(argv: string[]): Promise<number> {
       return await revokeDevice(daemonPairingControl(await ensureDaemon()), terminal, target);
     }
     case "expose": {
-      const { home, ...flags } = parseExposeFlags(rest);
+      const { home, relay, ...flags } = parseExposeFlags(rest);
       if (home) {
         return await exposeHome({ control: daemonPairingControl(await ensureDaemon()), terminal, yes: flags.yes });
+      }
+      if (relay !== undefined) {
+        return await exposeRelay({ control: daemonPairingControl(await ensureDaemon()), terminal, yes: flags.yes, address: relay });
       }
       return await exposeDoor({ ...tailscaleForExpose(), terminal, ...flags });
     }
@@ -190,8 +198,11 @@ export async function cmdDevice(argv: string[]): Promise<number> {
       if (rest.length === 1 && rest[0] === "--home") {
         return await unexposeHome({ control: daemonPairingControl(await ensureDaemon()), terminal });
       }
+      if (rest.length === 1 && rest[0] === "--relay") {
+        return await unexposeRelay({ control: daemonPairingControl(await ensureDaemon()), terminal });
+      }
       if (rest.length > 0) {
-        throw new Error("monad device unexpose takes no arguments but --home");
+        throw new Error("monad device unexpose takes no arguments but --home or --relay, one at a time");
       }
       return await unexposeDoor({ ...tailscaleForExpose(), terminal });
     case undefined:

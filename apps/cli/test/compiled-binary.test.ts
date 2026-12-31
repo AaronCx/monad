@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { everyActionAsks, FIRST_MODEL } from "../../../packages/backends/test/fixtures/codex-actions.ts";
 import { everyOpencodeActionAsks } from "../../../packages/backends/test/fixtures/opencode-actions.ts";
+import { waitFor } from "../../daemon/test/helpers.ts";
+import { caller, computerAt, connectLine, JOINED, newKey } from "./fixtures/relay-ends.ts";
 
 /**
  * The binaries `bun run build` makes take nothing from the directory they are
@@ -114,6 +116,41 @@ describe("started in a directory with a bunfig.toml and a .env", () => {
     expect([token(planted), token(own)]).toEqual([false, true]);
   }, 120_000);
 });
+
+test("a compiled monad is a relay by itself: it joins a phone and a computer, and makes nothing in its home", async () => {
+  const home = join(root, "relay-home");
+  mkdirSync(home);
+  const { MONAD_HOME: _, ...env } = process.env;
+  const key = newKey();
+  const relay = Bun.spawn([build("cli", "monad", "monad-relay"), "relay", "--port", "0", "--allow", key.name], {
+    cwd: home,
+    env: { ...env, HOME: home, USERPROFILE: home, MONAD_APP_TEST: "1" },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  try {
+    const { value } = await relay.stdout.getReader().read();
+    const port = Number(/port (\d+)/.exec(new TextDecoder().decode(value))?.[1]);
+    const computer = await computerAt(port, key);
+    const phone = caller(port, connectLine(key.name));
+    await waitFor(() => computer.numbers().length === 1, "the phone's number");
+    const end = caller(port, `DIAL ${computer.numbers()[0]}\nhello`);
+    await waitFor(() => phone.text === `${JOINED}hello`, "the computer's words");
+    phone.socket.end("and back");
+    await waitFor(() => end.over, "the phone's end");
+    expect(end.text).toBe("and back");
+    relay.kill();
+    await waitFor(() => computer.line.over, "the relay's end");
+    const code = await relay.exited;
+    // Windows has no signal that a program hears.
+    expect(process.platform === "win32" ? 0 : code).toBe(0);
+    expect(readdirSync(home)).toEqual([]);
+  } finally {
+    relay.kill("SIGKILL");
+    await relay.exited;
+  }
+}, 120_000);
 
 describe("a compiled monadd that a vendor's program starts is monad's gate: codex-acp in Codex's place (decision record 0019)", () => {
   let monadd: string;

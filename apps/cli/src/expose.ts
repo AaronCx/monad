@@ -1,5 +1,5 @@
 import { appConfigPath, readAppConfig, saveAppAddress, writeAppConfig } from "@aaroncx/engine";
-import { APP_DEFAULT_PORT, type AppConfig, TailnetAddressSchema } from "@aaroncx/protocol";
+import { APP_DEFAULT_PORT, type AppConfig, RELAY_PORT, relayPlace, TailnetAddressSchema } from "@aaroncx/protocol";
 import { pidAlive, readDaemonInfo } from "./daemon.ts";
 import {
   ADMIN_DNS_PAGE,
@@ -37,6 +37,8 @@ export interface ExposeFlags {
   yes: boolean;
   /** The door for the home network and not Tailscale's (home-door.ts). */
   home?: boolean;
+  /** A relay, "<host>:<port>", and not Tailscale (relay-way.ts). */
+  relay?: string;
   appPort?: number;
 }
 
@@ -50,6 +52,12 @@ export function parseExposeFlags(argv: string[]): ExposeFlags {
       flags.yes = true;
     } else if (arg === "--home") {
       flags.home = true;
+    } else if (arg === "--relay") {
+      const value = (argv[++i] ?? "").toLowerCase();
+      if (!relayPlace(value)) {
+        throw new Error(`--relay needs the relay's host and port, such as relay.example.net:${RELAY_PORT} or 203.0.113.5:${RELAY_PORT}, and an IPv6 address in brackets`);
+      }
+      flags.relay = value;
     } else if (arg === "--app-port") {
       const value = argv[++i] ?? "";
       const port = Number(value);
@@ -61,8 +69,11 @@ export function parseExposeFlags(argv: string[]): ExposeFlags {
       throw new Error(`unknown flag ${arg} for monad device expose`);
     }
   }
-  if (flags.home && flags.appPort !== undefined) {
-    throw new Error("--app-port is for tailscale serve, and says nothing about --home");
+  if (flags.home && flags.relay !== undefined) {
+    throw new Error("--home and --relay are two ways: name one at a time");
+  }
+  if ((flags.home || flags.relay !== undefined) && flags.appPort !== undefined) {
+    throw new Error(`--app-port is for tailscale serve, and says nothing about ${flags.home ? "--home" : "--relay"}`);
   }
   return flags;
 }
@@ -223,7 +234,7 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
 
 const ending = (port: number): string[] => ["serve", `--https=${port}`, "off"];
 
-/** Whether app.json says that monad's door is published. The address alone may stay for the home network. */
+/** Whether app.json says that monad's door is published. The address alone may stay for the ways that need no Tailscale. */
 const published = (config: AppConfig | undefined): boolean => config?.address !== undefined && !config.withdrawn;
 
 /** Of a forward to this machine while the door is not published: nothing here says that monad set it up. */
@@ -264,10 +275,16 @@ export async function unexposeDoor(deps: DoorDeps): Promise<number> {
       say(`tailscale serve does not publish port ${port}.`);
     }
   }
-  if (saved?.address !== undefined && saved.home) {
+  if (saved?.address !== undefined && (saved.home || saved.relay !== undefined)) {
     // Every request names the address, whichever way it takes, and monadd checks it against this one.
     writeAppConfig({ ...saved, withdrawn: true }, deps.configPath);
-    say("The address stays saved: paired phones name it over the home network too, and that door is still open. monad device unexpose --home closes it.");
+    say("The address stays saved, because paired phones name it on every way.");
+    if (saved.home) {
+      say("The door for the home network is still open. monad device unexpose --home closes it.");
+    }
+    if (saved.relay !== undefined) {
+      say(`monadd still calls the relay at ${saved.relay}. monad device unexpose --relay ends that.`);
+    }
     say("To pair another phone, run monad device expose first.");
   } else if (saved?.address !== undefined) {
     const { address: _, withdrawn: __, ...rest } = saved;

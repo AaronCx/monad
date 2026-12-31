@@ -36,6 +36,7 @@ import { hasJob, loadedJob, startsByItself } from "./launchd.ts";
 import { cmdMixed } from "./mixed.ts";
 import { cmdPermissions } from "./permissions.ts";
 import { cmdProject } from "./project.ts";
+import { cmdRelay } from "./relay.ts";
 import { exitPrinted, Renderer } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
 import { processTerminal } from "./terminal.ts";
@@ -87,7 +88,15 @@ function usage(): string {
     "  device expose --home [--yes]     open monad's own door for paired phones in the",
     "                                   home network (port 7333), without",
     "                                   Tailscale; asks first",
-    "  device unexpose [--home]         undo the one or the other",
+    "  device expose --relay <host:port> [--yes]",
+    "                                   have monadd call a relay of yours, through which",
+    "                                   paired phones come from anywhere, without",
+    "                                   Tailscale (asks first)",
+    "  device unexpose [--home | --relay]",
+    "                                   undo one of them",
+    "  relay --allow <name> [--port N]  run a relay here, through which paired phones",
+    "                                   reach the computers that you name, from",
+    "                                   anywhere (port 7334); needs no monadd",
     "  project add <folder> [--name <text>] [--area]",
     "                                   let paired phones start and write to",
     "                                   sessions in this git repository, or with",
@@ -475,6 +484,9 @@ try {
       break;
     case "project":
       process.exit(await cmdProject(rest));
+      break;
+    case "relay":
+      process.exit(await cmdRelay(rest));
       break;
     case "permissions":
       process.exit(await cmdPermissions(rest, resolveSession));
