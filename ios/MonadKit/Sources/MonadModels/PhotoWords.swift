@@ -127,6 +127,7 @@ public enum PhotoWords {
     }
     /// Without its photos the message before it says something else, and so would this one.
     static let behind = "Not sent yet, because of the message before it."
+    static let behindTaken = "Not sent yet, because the message before it was taken back."
     /// What a finger is for has to be there to be seen, and somebody had scrolled it away.
     static func notInSight(inDoubt: Bool) -> String {
         inDoubt
