@@ -118,6 +118,15 @@ struct PhotosExamples: Decodable {
         }
     }
 
+    /// The first message as the log has it.
+    @Test func theLogHasTheMessageAsItWasSent() throws {
+        let examples = try PhotosExamples.read(), photos = try examples.photos(), id = "9e1f0a2b-3c4d-4e5f-8a6c-000000000001"
+        let event = LogEvent(seq: 1, kind: .prompt, payload: ["prompt": examples.prompt, "_meta": ["monad.sh/promptId": .string(id)]])
+        let row = try #require(build([event]).first)
+        #expect(row.content == .prompt(text: examples.text, id: id) && row.pictures?.map(\.size) == photos.map { Int64($0.jpeg.count) })
+        #expect(row.prompt == PhotosExamples.prompt(1, examples.text, photos.map(\.sha256)))
+    }
+
     /// A computer of before refuses the field, and the outbox of before has none. So a message without photos is written as it always was.
     @Test func aMessageWithoutPhotosIsWrittenAsBefore() throws {
         let encoder = JSONEncoder()
