@@ -680,6 +680,44 @@ private struct Reader {
         ways.close()
     }
 
+    /// The same for a stream. That it begins there says nothing: a large event stalls it, and whoever reads it leaves and comes again.
+    @Test func aStreamThatTailscaleLosesTwiceIsAReasonToGoHome() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        line.loses("message")
+        #expect(await ways.ask("message", times: 2) == ["-", "-"])
+        #expect(try await ways.ask("message") == "tailnet")
+        // One that worked for a while and then breaks is as good as any other.
+        for works in [false, true, false, false] {
+            let stream = try await Reader(ways.stream())
+            #expect(stream.line == "tailnet")
+            if works {
+                place.clock.advance(by: .seconds(15))
+                place.tailnet.say("a sign of life", on: "stream")
+                try await stream.has(2)
+            }
+            place.tailnet.breakStream("stream")
+            #expect(try await stream.task.end == "lost")
+        }
+        #expect(try await Reader(ways.stream()).line == "192.168.50.20" && ways.now.isHome)
+        ways.close()
+    }
+
+    /// The connection of two at once breaks there. That is one loss, and home is no better for it.
+    @Test func whatBreaksAtOnceThroughTailscaleIsOneLoss() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        line.loses("message")
+        #expect(await ways.ask("message", times: 2) == ["-", "-"])
+        #expect(try await ways.ask("message") == "tailnet")
+        place.tailnet.from(now: .holds)
+        let pages = (0..<2).map { _ in Task { await ways.ask("page", times: 1) } }
+        try await eventually("both are under way") { place.tailnet.sent.count { $0 == "page" } == 2 }
+        place.tailnet.breakAll("page")
+        for page in pages { #expect(await page.value == ["-"]) }
+        place.tailnet.from(now: .answers(200))
+        #expect(await ways.ask(times: 2) == ["tailnet", "tailnet"])
+        ways.close()
+    }
+
     /// Home lost it twice, and then nobody was there for a moment. Nobody asks for anything else, and Tailscale does not bring it.
     @Test func whatHomeLostIsAskedThereAgainWhenTailscaleLosesIt() async throws {
         let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
