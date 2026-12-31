@@ -15,6 +15,9 @@ private final class NotingLine: Transport {
         var cuts: [Cut] = []
         var renews = 0
         var isClosed = false
+        var isCut = false
+        /// What happens before the next one goes out.
+        var before: (@Sendable () -> Void)?
         var held: [Held] = []
         var streams: [AsyncThrowingStream<Data, any Error>.Continuation] = []
         var isTold: @Sendable (Break) -> Void = { _ in }
@@ -33,6 +36,7 @@ private final class NotingLine: Transport {
 
     func from(now on: What) { state.withLock { $0.does = on } }
     func tell(_ how: Break) { state.withLock { $0.isTold }(how) }
+    func before(_ next: @escaping @Sendable () -> Void) { state.withLock { $0.before = next } }
     /// Answers whoever waits for this.
     func letGo(_ path: String) { take { $0.path == path }.forEach { $0.go.resume() } }
 
@@ -47,12 +51,17 @@ private final class NotingLine: Transport {
 
     private func go(_ request: URLRequest) async throws -> HTTPURLResponse {
         let path = request.url?.lastPathComponent ?? ""
-        let (does, isClosed) = state.withLock { state in
+        state.withLock { state in
+            defer { state.before = nil }
+            return state.before
+        }?()
+        let (does, isClosed, isCut) = state.withLock { state in
             // One that is held is noted when it can be answered and cut.
-            if case .holds = state.does, !state.isClosed {} else { state.sent.append(path) }
-            return (state.does, state.isClosed)
+            if case .holds = state.does, !state.isClosed {} else if !state.isCut { state.sent.append(path) }
+            return (state.does, state.isClosed, state.isCut)
         }
         if isClosed { throw URLError(.cancelled) }
+        if isCut { throw MachineFailure.moved }
         switch does {
         case .answers(let status): return HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         case .breaks(let how):
@@ -94,6 +103,7 @@ private final class NotingLine: Transport {
         let streams = state.withLock { state in
             defer { state.streams = [] }
             state.cuts.append(what)
+            if what == .all { state.isCut = true }
             return state.streams
         }
         streams.forEach { $0.finish(throwing: MachineFailure.moved) }
@@ -475,6 +485,18 @@ extension WaysTransport {
         #expect(line.cuts == [.all] && !ways.now.isHome)
         #expect(try await ways.ask() == "tailnet")
         #expect(place.knocks.count == 1)
+        ways.close()
+    }
+
+    /// The network went after the request had its line and before it was on it. Nothing of a message went out, so nobody has to say that it may have arrived.
+    @Test func whatDidNotGoOutAnyMoreGoesTheNextWay() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        line.before {
+            place.go()
+            ways.lookAgain()
+        }
+        #expect(try await ways.ask("message") == "tailnet")
+        #expect(line.cuts == [.all] && line.sent == ["x"] && place.tailnet.sent == ["message"])
         ways.close()
     }
 
