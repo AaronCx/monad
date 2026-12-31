@@ -110,14 +110,17 @@ extension MachineModel {
     /// By which way it is reached, for the list of computers. Nil where there is nothing to say, as with a computer that knows no other way than Tailscale.
     public var wayLine: String? {
         // Before its first answer the phone knows only what it kept.
-        guard reach != .unpaired, info?.supportsWays ?? way.hasHome else { return nil }
+        guard reach != .unpaired, info?.supportsWays ?? (way.hasHome || way.hasRelay) else { return nil }
         guard reach == .online else { return way.isRefused ? Words.notAllowed : nil }
         let way = openWay
-        if way.isHome { return "In the same network, without Tailscale" }
-        if way.isRefused { return "Through Tailscale. \(Words.notAllowed)" }
-        if way.isSilent { return "Through Tailscale. It did not answer in this network. At home, its firewall may keep this phone out." }
-        if way.hasHome { return "Through Tailscale" }
-        return "Through Tailscale. To reach it at home without Tailscale, run this on the computer, and keep this page open until this line changes:"
+        if way.isHome { return "In the same network, without Tailscale\(way.hasRelay ? ". On the go, through Tailscale or the relay." : "")" }
+        let through =
+            way.isRelay ? "Through the relay" : way.hasRelay ? "Through Tailscale, and through the relay when that does not answer" : "Through Tailscale"
+        if way.isRefused { return "\(through). \(Words.notAllowed)" }
+        if way.isSilent { return "\(through). It did not answer in this network. At home, its firewall may keep this phone out." }
+        if way.hasHome { return through }
+        let how = way.hasRelay ? "straight at home" : "at home without Tailscale"
+        return "\(through). To reach it \(how), run this on the computer, and keep this page open until this line changes:"
     }
 
     /// What `wayLine` says to run there. It stands alone, or large letters would break it at a hyphen.
@@ -129,7 +132,7 @@ extension MachineModel {
     /// The same for VoiceOver. No line names a way once the computer cannot be reached, and whoever heard of one has to hear that. Nil while the phone still
     /// connects: most breaks are over before anyone has to know.
     public var wayWords: String? {
-        guard info?.supportsWays ?? way.hasHome else { return nil }
+        guard info?.supportsWays ?? (way.hasHome || way.hasRelay) else { return nil }
         switch reach {
         case .online: return [wayLine, wayCommand].compactMap(\.self).joined(separator: " ")
         case .connecting: return nil
