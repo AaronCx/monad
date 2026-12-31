@@ -700,7 +700,8 @@ To withdraw the app listener from the tailnet, run `monad device unexpose`.
 **At home without Tailscale.** `monad device expose --home` opens a second way for the phones that you paired: TLS 1.3 on port 7333,
 with the key that the phone knows since the pairing, so nobody in the network can read along or take the computer's place. Nothing
 has to be paired again. It is off until you run that, `monad device list` says how it stands, and `monad device unexpose --home`
-closes it. The app does not use it yet. Know this before you open it:
+closes it. The app takes this way by itself where it finds the computer, and Tailscale everywhere else. What it says of that, and how
+it chooses, is in [the app's README](ios/README.md#at-home-and-on-the-go). No iPhone has used it yet. Know this before you open it:
 
 - It is open in every private network that the computer joins, also in a cafe. Others there can see that something answers, and can
   know the computer again by it. Whoever is not paired gets nothing else.
