@@ -182,16 +182,16 @@ agents, which takes longer and uses many more tokens. The app says that below th
 **Fix by itself**, with **Claude decides** or with a folder that is not registered. An older
 `monadd` names no harness, and all of its models are in one list.
 
-**Local model** is Claude Code on a model of an Ollama, LM Studio, llama.cpp or vLLM, in the place of Claude, and no
-Claude plan is used for it. The computer lists those that answer now, can use tools and hold enough text for Claude
-Code. Such a session has no efforts, no **Fix by itself**, and always asks.
-
 The models of an Ollama that runs on the computer, and of each server without a key that its owner named, are
 among them by themselves, and they come and go with that server. A server that has no model for monad is
 nothing to choose, however it stands: the computer says what to do there. No event says that the list changed,
 so the phone reads it when a screen with it opens and when you pull that down, and once more 2 s later, because
 the computer looks meanwhile. A new session looks again also when you tap a grey harness, when you come back from
 one of its pages and when you come back to the app, so what you put right at the computer shows there.
+
+**Local model** is Claude Code on a model of an Ollama, LM Studio, llama.cpp or vLLM, in the place of Claude, and no
+Claude plan is used for it. The computer lists those that answer now, can use tools and hold enough text for Claude
+Code. Such a session has no efforts, no **Fix by itself**, and always asks.
 
 Where the computer says who gets a chat on a model, that stands above the models as a title, such as
 "pc, on another computer" or "Anthropic, paid by use", and it stays there while they scroll under it. With very
@@ -245,6 +245,8 @@ on any other agent has only the models of that, and the sheet says so where anot
 
 A chat on a **Local model** keeps that model. When the computer wants a new agreement, because the model is on another
 server now, the next message waits. A tap on the model opens the same page, and the yes there sends what waits.
+While the computer does not offer the model, as when its server is off, the sheet says so, and so does the line above
+the message field when a message waits. A tap on the model looks again then. For another one you start a new session.
 
 A chat on an agent such as opencode stays with the one that gets it: another one would get all of it, so the
 computer refuses the models of any other. The sheet shows the marked model under who gets the chat, with its

@@ -138,18 +138,23 @@ import Testing
         #expect(try await chat.began() == "p1")
     }
 
-    /// Another address in the settings is somebody's word at the computer, as with monad's own loop. Without any, Claude Code gets no answer.
+    /// Another address in the settings is somebody's word at the computer, as with monad's own loop. Without any the name leads to nobody, so not to the
+    /// server that the chat agreed to, and Claude Code gets no answer.
     @Test func whatTheSettingsSayHolds() async throws {
-        var chat = try await FakeProviderTests.chat(on: Self.big, Self.settings(address: "one"))
-        await chat.studio.set(providers: Self.settings(address: "two"))
+        func settings(_ address: String) -> [Provider] { [Provider("pc", ["big:8b"], address: address, forClaude: ["big:8b"])] }
+        let backend = "claude-local:pc/big:8b"
+        var chat = try await FakeProviderTests.chat(on: backend, settings("one"))
+        await chat.studio.set(providers: settings("two"))
         _ = try await chat.send("p1")
         #expect(try await chat.next(.turnEnded).payload["stopReason"] == "end_turn")
         await chat.studio.set(providers: [])
         #expect(try await chat.phone.options(of: chat.session).models == [ModelChoice(id: "big:8b", name: "big:8b", efforts: [])])
         _ = try await chat.send("p2")
-        #expect(try await chat.next(.error).payload["message"] == "monad cannot reach ollama as it is set up now. On the computer run: monad harness")
+        #expect(
+            try await chat.next(.error).payload["message"]
+                == "The server of this model is another one now than the one that this chat agreed to, so monad sent it nothing.")
         #expect(try await chat.waiting() == "free")
-        await #expect(throws: Self.refused("model_unavailable", "That model is not offered here.")) { try await chat.phone.choose(backend: Self.big, in: chat.session) }
+        await #expect(throws: Self.refused("model_unavailable", "That model is not offered here.")) { try await chat.phone.choose(backend: backend, in: chat.session) }
     }
 }
 #endif
