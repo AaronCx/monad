@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { jpeg } from "../../engine/test/fixtures/jpeg.ts";
@@ -379,6 +379,36 @@ describe.skipIf(VENDOR === undefined)("Claude Code on a local model", () => {
   /** The pictures of each request, by the bytes that they begin with. */
   const pictures = (claude: LocalClaude) =>
     claude.chats().map(({ messages }) => messages.flatMap(({ images = [] }: { images?: string[] }) => images.map((data) => ({ "/9j/": "jpeg", iVBO: "png", R0lG: "gif", UklG: "webp" })[data.slice(0, 4)])));
+
+  test("it gets the picture of its own message, and nothing that Claude Code keeps of another chat for a while", async () => {
+    // The person allows every read, which is no yes to these.
+    const place = placeOf();
+    const temp = join(place.root, "temp");
+    mkdirSync(temp);
+    place.put("home/.claude/settings.json", { permissions: { allow: ["Read", "Grep", "Glob"] }, env: { CLAUDE_CODE_TMPDIR: temp } });
+    const steps: LocalClaudeOptions["steps"] = ["I saw it"];
+    const claude = await start({ model: SEES, steps, yes: () => false }, place);
+    await claude.prompt("what is this?", jpeg("mine", 3000));
+    expect(pictures(claude)).toEqual([["jpeg"]]);
+    // It says where it has put the picture, so the folder of a chat with Claude is the one beside it.
+    const [own = ""] = readdirSync(temp, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".jpg"));
+    expect(own).toMatch(new RegExp(`^claude-${process.getuid?.()}/[^/]+/[^/]+/images/[^/]+$`));
+    const other = join(temp, own, "../../..", "11111111-2222-3333-4444-555555555555");
+    for (const [name, data] of [["images/1.jpg", jpeg("theirs", 3000)], ["images/notes.txt", "Their PLUMS."], ["tasks/a1.output", "Their PLUMS."]] as const) {
+      mkdirSync(join(other, name, ".."), { recursive: true });
+      writeFileSync(join(other, name), data);
+    }
+    place.put("project/notes.txt", "My own PLUMS.");
+    const search = (path: string) => [{ name: "Grep", input: { pattern: "PLUMS", path, output_mode: "content" } }, { name: "Glob", input: { pattern: "**/*", path } }];
+    const calls = [...["images/1.jpg", "images/notes.txt", "tasks/a1.output"].map((name) => read(join(other, name))), ...["images", "tasks"].flatMap((name) => search(join(other, name))), ...search(place.root)];
+    steps.push(...calls, "I got none");
+    await claude.prompt("go");
+    expect(claude.questions).toEqual([]);
+    expect(claude.results()).toHaveLength(calls.length);
+    expect(claude.results().join("\n")).not.toMatch(/Their PLUMS|A picture|1\.jpg|a1\.output/);
+    expect(claude.results().at(-2)).toContain("My own PLUMS.");
+    expect(pictures(claude).at(-1)).toEqual(["jpeg"]);
+  });
 
   test("a model that sees gets the picture of a message and each that it reads, and a line for a PDF", async () => {
     const place = placeOf();

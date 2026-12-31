@@ -110,12 +110,16 @@ export function localCommandEnv(home: string, managed: string | undefined = MANA
  * long result, which Claude Code puts beside the chats. Only a rule of the first kind holds for a search that begins above that folder, so one can
  * show lines of the rest. Each holds by whatever name a call has for the file, also where the folder or the file is a link: a rule with a star in the
  * file's name does not do that, so the name alone is there as well.
+ *
+ * The last two are outside that folder: Claude Code keeps each picture of a message, and what runs in the background of a chat says, in the folder of
+ * the system for such files, and lets every session of the same project read there without a question. They hold wherever that folder is.
  */
 const SECRET_FILES: RefusingRules = {
   deny: [
     ...[".credentials.json", "backups/**", "projects/**/*.jsonl*", "history.jsonl", "history.jsonl*", "paste-cache/**", "jobs/**", "usage-data/**", "feedback/**", "uploads/**", "file-history/**", "debug/**", "sessions/**"].map((name) => `Read(~/.claude/${name})`),
     "Read(~/.claude.json)",
     "Read(~/.claude.json*)",
+    ...["images", "tasks"].map((name) => `Read(//**/claude-${process.getuid?.()}/*/*/${name}/**)`),
   ],
   ask: ["Read(~/.claude/**)"],
 };

@@ -78,6 +78,7 @@ Built 2026-12-30 on `feat/local-pictures`, on top of the sections "Pictures in a
   a picture that is read or sent again is a new one.
 - **On LM Studio** each picture is counted once and keeps its size for the rest of the chat. In monad's own loop too, more than ten in a long chat no longer take the earlier ones out for good.
 - **The phone knows it** by `seesPictures` on the entry and in the options of a session, as for every other backend. Nothing in the app has to change.
+- **The pictures of other chats stay closed to it.** Claude Code keeps each picture of a message in a temporary folder and lets every session of the same project read there. For a local model no tool that reads or searches gets one, nor what ran in the background of a chat.
 - Tried with made-up servers in the form of Ollama, LM Studio, llama.cpp and vLLM, with the pinned Claude Code on a Mac, and from a made-up phone. Not with a real model, an iPhone, or the pinned Claude Code on Linux.
 
 ## Text files in a message
