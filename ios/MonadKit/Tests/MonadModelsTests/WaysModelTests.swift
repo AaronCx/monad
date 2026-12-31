@@ -56,8 +56,9 @@ import Testing
     }
 
     /// Paired, on screen and online. `isNew`: it has not heard yet where the computer is at home. Then it begins through Tailscale, and moves while it reads.
+    /// `isAway`: the computer cannot be reached from the beginning.
     private func phone(
-        with studio: FakeMachine, homes: [HomeAddress] = [address], isNew: Bool = false, secrets: FakeSecrets = FakeSecrets(),
+        with studio: FakeMachine, homes: [HomeAddress] = [address], isNew: Bool = false, isAway: Bool = false, secrets: FakeSecrets = FakeSecrets(),
         setUp: @MainActor (FakeHome) -> Void = { _ in }
     ) async throws -> Phone {
         await studio.set(homes: homes)
@@ -75,7 +76,7 @@ import Testing
         let app = AppModel(services)
         await app.becomeActive()
         let machine = try #require(app.machine(studio.id))
-        try await eventually("online") { machine.reach == .online && machine.info != nil }
+        if !isAway { try await eventually("online") { machine.reach == .online && machine.info != nil } }
         return Phone(studio: studio, home: home, tailnet: tailnet, app: app, machine: machine, patience: patience)
     }
 
@@ -282,6 +283,47 @@ import Testing
         await here.app.end()
     }
 
+    /// Whatever is asked anew when the network changes goes where the computer is then.
+    @Test func thePhoneLooksBeforeAnythingIsAskedAnew() async throws {
+        let here = try await phone(with: FakeMachine(name: "Studio"))
+        try await here.isOnline(atHome: true)
+        let looks = here.home.looks
+        var hasBegun = false
+        let change = Task {
+            hasBegun = true
+            await here.app.networkChanged()
+        }
+        // Its turn comes when the first one waits for anybody, and by then that one has looked.
+        #expect(await Task { hasBegun ? here.home.looks : nil }.value == looks + 1)
+        await change.value
+        await here.app.end()
+    }
+
+    /// Where the computer has an address at home, Tailscale is not all that can be wrong. Whatever failed says so.
+    @Test func whateverFailsNamesBothWays() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        await studio.ask(
+            ["title": "Action", "folder": "/work", "choices": [["id": "n", "name": "No", "kind": "reject_once"]]], in: session)
+        let here = try await phone(with: studio), machine = here.machine
+        try await here.isOnline(atHome: true)
+        try await eventually("a question") { machine.questionItems.count == 1 }
+        let question = try #require(machine.questionItems.first)
+        await here.leave()
+        try await here.isOnline(atHome: false)
+        await studio.set(isReachable: false)
+        try await eventually("the line broke") { machine.reach == .connecting }
+        let words = "Studio cannot be reached. Is it awake? If it is, switch Tailscale on here and there."
+        #expect(machine.words(for: .unreachable("")) == words)
+        // While it is given time an answer goes out, and later none.
+        #expect(await machine.answer(question, yes: false) == "\(words) Not sure whether your answer arrived.")
+        here.patience.end()
+        try await eventually("away") { !machine.reach.isHopeful }
+        #expect(await machine.answer(question, yes: false) == nil)
+        #expect(machine.notice == "a: \(words) This try was not sent, but an earlier one may have arrived. Check the conversation.")
+        await here.app.end()
+    }
+
     // MARK: What the list says of it
 
     /// The command runs while the page is open, and nobody tells the phone.
@@ -340,6 +382,33 @@ import Testing
         await here.app.end()
     }
 
+    /// iOS tells of a new network in that time as well, and a knock is something that it may ask the person about.
+    @Test func nobodyKnocksWhileTheAppIsAway() async throws {
+        let here = try await phone(with: FakeMachine(name: "Studio"))
+        try await here.isOnline(atHome: true)
+        await here.app.becomeInactive()
+        let looks = here.home.looks
+        await here.app.networkChanged()
+        #expect(here.home.looks == looks)
+        await here.app.becomeActive()
+        #expect(here.home.looks > looks)
+        await here.app.end()
+    }
+
+    /// The stream asks for it all the time. Whoever looks at the line does not have to.
+    @Test func nobodyAsksForAWayToAComputerThatIsAway() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let here = try await phone(with: studio, homes: [])
+        here.patience.end()
+        await studio.set(isReachable: false)
+        try await eventually("away") { !here.machine.reach.isHopeful }
+        func asked() -> Int { here.tailnet.sent.count { $0 == "GET /machine" } }
+        let before = asked()
+        await here.machine.lookForWay()
+        #expect(asked() == before)
+        await here.app.end()
+    }
+
     @Test func theLineChangesOnceTheFirewallLetsThePhoneIn() async throws {
         let studio = FakeMachine(name: "Studio")
         await studio.set(isHomeReachable: false)
@@ -371,6 +440,29 @@ import Testing
         here.home.set(isAllowed: true)
         try await here.isOnline(atHome: true)
         #expect(here.machine.trouble == nil && here.machine.wayLine == Self.atHome)
+        await here.app.end()
+    }
+
+    /// The same at a start with Tailscale off, when the computer has said nothing yet. All that is known is what the phone kept.
+    @Test func aPhoneThatMayNotUseTheNetworkSaysSoAtAStart() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(isReachable: false)
+        let here = try await phone(with: studio, isAway: true) { $0.set(isAllowed: false) }
+        here.patience.end()
+        let notAllowed = "This phone does not let monad use the local network."
+        try await eventually("away") { !here.machine.reach.isHopeful && here.machine.wayLine == notAllowed }
+        #expect(here.machine.info == nil && here.machine.trouble?.canOpenSettings == true)
+        await here.app.end()
+    }
+
+    /// Nothing that is allowed in Settings brings back a phone that the computer removed.
+    @Test func noLineSpeaksOfAWayToAComputerThatRemovedThisPhone() async throws {
+        let here = try await phone(with: FakeMachine(name: "Studio")) { $0.set(isAllowed: false) }
+        try await eventually("not allowed") { here.machine.way.isRefused && here.machine.wayLine != nil }
+        await here.studio.revokeAll()
+        await here.machine.refresh()
+        try await eventually("removed") { here.machine.reach == .unpaired }
+        #expect(here.machine.way.isRefused && here.machine.wayLine == nil)
         await here.app.end()
     }
 
