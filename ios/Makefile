@@ -7,15 +7,18 @@ WIDTH ?= 16
 
 # The engine, on this Mac, without a simulator. Left alone, Swift Testing begins all tests of a target at once. Those of MonadModels, more than
 # 900, share the main thread, and the clock of each runs while it waits for the others: on a slow Mac that is longer than a test may take. So
-# WIDTH of them run at the same time. The tests of LINES have real connections, where nothing may be silent for longer than 20 seconds, and
-# the tests of texts without an end keep every processor busy for longer than that. So LINES run by themselves. All others follow, and all
-# three parts run and count, also when one fails.
+# WIDTH of them run at the same time. The tests of LINES have real connections, where nothing may be silent for longer than 20 seconds. Those
+# of LONG go through very long texts and very many orders, and keep every processor busy for up to a minute. None of LONG has a limit of time,
+# and many of the others have one of a minute. So LINES and LONG run by themselves. All others follow, and all four parts run and count, also
+# when one fails.
 LINES = ^MonadKitTests\.(NetworkTransportTests|HomeLineTests)/
+LONG = ^MonadKitTests\.(MarkdownTests|ExactTests|PairingInAnyOrderTests|PartsTests)/
 test: export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = $(WIDTH)
 test:
 	xcrun swift test --package-path MonadKit -j $(JOBS) --filter '^MonadModelsTests\.'; \
 	  models=$$?; xcrun swift test --package-path MonadKit -j $(JOBS) --filter '$(LINES)'; \
-	  lines=$$?; xcrun swift test --package-path MonadKit -j $(JOBS) --skip '^MonadModelsTests\.' --skip '$(LINES)' && exit $$((models + lines))
+	  lines=$$?; xcrun swift test --package-path MonadKit -j $(JOBS) --filter '$(LONG)'; \
+	  long=$$?; xcrun swift test --package-path MonadKit -j $(JOBS) --skip '^MonadModelsTests\.' --skip '$(LINES)' --skip '$(LONG)' && exit $$((models + lines + long))
 
 generate:
 	xcodegen generate --spec project.yml
