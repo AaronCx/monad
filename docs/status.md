@@ -63,7 +63,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app's side is the next row |
 | Claude Code on a local model, in the app | `feat/phone-local-models` | its own pull request: such a chat keeps its model, and agrees once more when the computer wants that. Tried with a stand-in for the computer, not with a real `monadd` and not on an iPhone |
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app's side is the next row |
-| Photos in a message, in the app | `feat/phone-photos` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried with a stand-in for the computer only, not yet with a real `monadd` and not on an iPhone |
+| Photos in a message, in the app | `feat/phone-photos-app` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried with a stand-in for the computer only, not yet with a real `monadd` and not on an iPhone |
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7, 8 and 10 | | not started |
@@ -81,7 +81,7 @@ the rules, what gets worse and what was measured.
 
 ## Photos in a message, in the app
 
-Built 2026-12-31 on `feat/phone-photos`. A person chooses up to five photos, in a conversation or for a new session, and the agent sees them. The computer's half is
+Built 2026-12-31 on `feat/phone-photos-app`. A person chooses up to five photos, in a conversation or for a new session, and the agent sees them. The computer's half is
 `photos-v1`, in a pull request of its own. [The iPhone guide](../ios/README.md#photos-in-a-message) says what a person sees.
 
 | Command | Result |
