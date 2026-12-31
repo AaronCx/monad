@@ -80,6 +80,7 @@ public struct HomeNet: Sendable {
     public var knock: @Sendable (_ at: HomeAddress, _ signKey: Data, _ refused: @escaping @Sendable () -> Void) async -> Bool
     public var line: @Sendable (_ to: HomeAddress, _ signKey: Data) -> any Transport & AnyObject = { NetworkTransport(home: $0, signKey: $1) }
     public var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    public var now: @Sendable () -> ContinuousClock.Instant = { .now }
 
     public init(
         networks: @escaping @Sendable () -> [PhoneNetwork],

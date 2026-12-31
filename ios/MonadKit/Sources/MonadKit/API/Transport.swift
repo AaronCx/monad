@@ -44,17 +44,19 @@ public final class NetworkTransport: Transport {
     private let patience: TimeInterval
     /// When a stream brought nothing for longer than this, a sign of life is missing: monadd gives one every 15 seconds.
     /// `ReconnectingStream` waits for 20 at least before it leaves, so this has to be less.
+    static let longestSilence = Duration.seconds(17)
+    /// The same, or less in a test.
     let silence: Duration
 
     public convenience init() { self.init(largestAnswer: ProofLimit.sealedAnswer) }
 
     /// Only a test has another limit, or less patience.
-    convenience init(largestAnswer: Int = ProofLimit.sealedAnswer, patience: TimeInterval = 20, silence: Duration = .seconds(17)) {
+    convenience init(largestAnswer: Int = ProofLimit.sealedAnswer, patience: TimeInterval = 20, silence: Duration = longestSilence) {
         self.init(largestAnswer: largestAnswer, patience: patience, silence: silence, otherAddress: nil)
     }
 
     /// To a computer in the network that both are in. Nothing of a request goes to anybody but the one with this key.
-    convenience init(home: HomeAddress, signKey: Data, patience: TimeInterval = 20, silence: Duration = .seconds(17)) {
+    convenience init(home: HomeAddress, signKey: Data, patience: TimeInterval = 20, silence: Duration = longestSilence) {
         self.init(
             largestAnswer: ProofLimit.sealedAnswer, patience: patience, silence: silence, otherAddress: "https://\(home.host):\(home.port)", signKey: signKey)
     }
@@ -62,7 +64,7 @@ public final class NetworkTransport: Transport {
     #if DEBUG
     /// For a monadd in test mode, which listens on this device and has no Tailscale in front of it.
     public convenience init(loopbackPort: UInt16) {
-        self.init(largestAnswer: ProofLimit.sealedAnswer, patience: 20, silence: .seconds(17), otherAddress: "http://127.0.0.1:\(loopbackPort)")
+        self.init(largestAnswer: ProofLimit.sealedAnswer, patience: 20, silence: Self.longestSilence, otherAddress: "http://127.0.0.1:\(loopbackPort)")
     }
 
     /// The port that a test gives the app when it launches it.
@@ -388,7 +390,8 @@ private class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
                 return (task, opening, opening.body.ending(.failed(Self.end(of: opening))))
             }
         }
-        // Nobody goes on before the lock is open. Swift holds up whoever is told to while his cancel handler runs, and that one can wait for this lock (`leave`).
+        // Nobody is told to go on before the lock is open. While somebody's cancel handler runs, Swift holds up whoever tells him so, and that handler
+        // can wait for this very lock (`leave`).
         for (task, opening, reader) in ended {
             opening.head?.resume(throwing: Self.end(of: opening))
             reader?.resume()

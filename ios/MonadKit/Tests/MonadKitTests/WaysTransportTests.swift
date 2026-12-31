@@ -19,7 +19,7 @@ private final class NotingLine: Transport {
         /// What happens before the next one goes out.
         var before: (@Sendable () -> Void)?
         var held: [Held] = []
-        var streams: [AsyncThrowingStream<Data, any Error>.Continuation] = []
+        var streams: [(path: String, out: AsyncThrowingStream<Data, any Error>.Continuation)] = []
         var isTold: @Sendable (Break) -> Void = { _ in }
     }
 
@@ -93,7 +93,7 @@ private final class NotingLine: Transport {
         let head = try await go(request)
         let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
         out.yield(Data(name.utf8))
-        state.withLock { $0.streams.append(out) }
+        state.withLock { $0.streams.append((request.url?.lastPathComponent ?? "", out)) }
         return (head, stream)
     }
 
@@ -109,8 +109,21 @@ private final class NotingLine: Transport {
             if what == .all { state.isCut = true }
             return state.streams
         }
-        streams.forEach { $0.finish(throwing: MachineFailure.moved) }
+        streams.forEach { $0.out.finish(throwing: MachineFailure.moved) }
         if what == .all { take { _ in true }.forEach { $0.go.resume(throwing: URLError(.networkConnectionLost)) } }
+    }
+
+    /// Something more comes on this stream.
+    func say(_ part: String, on path: String) { for one in state.withLock({ $0.streams }) where one.path == path { one.out.yield(Data(part.utf8)) } }
+
+    /// The connection of this stream is gone.
+    func breakStream(_ path: String) {
+        let streams = state.withLock { state in
+            defer { state.streams.removeAll { $0.path == path } }
+            return state.streams.filter { $0.path == path }
+        }
+        tell(.broke)
+        streams.forEach { $0.out.finish(throwing: URLError(.networkConnectionLost)) }
     }
 
     func renew() { state.withLock { $0.renews += 1 } }
@@ -208,6 +221,7 @@ private final class Place: Sendable {
             defer { state.withLock { $0.pauses.over += 1 } }
             try await clock.sleep(for: time)
         }
+        net.now = { [clock, start = ContinuousClock.now] in start + clock.now.offset }
         return net
     }
 
@@ -249,9 +263,35 @@ extension WaysTransport {
         return names
     }
 
-    fileprivate func stream() async throws -> AsyncThrowingStream<Data, any Error> {
-        try await open(URLRequest(url: URL(string: "https://studio.example.ts.net:7332/stream")!)).1
+    fileprivate func stream(_ path: String = "stream") async throws -> AsyncThrowingStream<Data, any Error> {
+        try await open(URLRequest(url: URL(string: "https://studio.example.ts.net:7332/\(path)")!)).1
     }
+}
+
+/// Whoever reads one stream, which begins with the name of the line that it came on.
+private struct Reader {
+    let line: String
+    let task: Task<String, Never>
+    private let count: Counted
+
+    private final class Counted: Sendable { let parts = Mutex<[String]>([]) }
+
+    init(_ stream: AsyncThrowingStream<Data, any Error>) async throws {
+        let count = Counted()
+        self.count = count
+        task = Task {
+            do {
+                for try await part in stream { count.parts.withLock { $0.append(String(decoding: part, as: UTF8.self)) } }
+                return "left"
+            } catch let failure as MachineFailure where failure == .moved {
+                return "moved"
+            } catch { return (error as? URLError)?.code == .networkConnectionLost ? "lost" : "\(error)" }
+        }
+        try await eventually("its beginning") { count.parts.withLock { !$0.isEmpty } }
+        line = count.parts.withLock { $0[0] }
+    }
+
+    func has(_ parts: Int) async throws { try await eventually("\(parts) parts") { count.parts.withLock { $0.count } == parts } }
 }
 
 /// By which way a request goes. No socket and no real time.
@@ -482,6 +522,150 @@ extension WaysTransport {
         }
         try await eventually("its end") { end == .closed ? line.isClosed : line.cuts == [.streams, .all] }
         await #expect(throws: URLError(end == .closed ? .cancelled : .networkConnectionLost)) { try await message.end }
+        ways.close()
+    }
+
+    /// The head and the first event are small. In a network that loses what is large, or with somebody in between who holds back the rest, each
+    /// stream begins as well as the one before and ends there. Small requests work all the while, and so does a stream that has nothing large to bring.
+    @Test(arguments: [false, true]) func aHomeWhereStreamsBringOnlyTheirBeginningIsLeft(isSilent: Bool) async throws {
+        let place = Place([Place.home], [Place.studio.host: .yes]), ways = place.ways()
+        let other = try await Reader(ways.stream("other")), line = try #require(place.lines.first)
+        var ends: [String] = []
+        func fall() async throws {
+            let stream = try await Reader(ways.stream())
+            place.clock.advance(by: .seconds(15))
+            line.say("a sign of life", on: "other")
+            try await other.has(ends.count + 2)
+            #expect(try await ways.ask() == "192.168.50.20")
+            if isSilent {
+                // As `ReconnectingStream` leaves it, and what the line says then.
+                place.clock.advance(by: .seconds(30))
+                line.tell(.broke)
+                stream.task.cancel()
+            } else {
+                line.breakStream("stream")
+            }
+            ends.append("\(stream.line): \(try await stream.task.end)")
+        }
+        try await fall()
+        try await fall()
+        // The first break is as good as a move: the next stream looks first. The second one is told, or a home like this would be asked without a pause.
+        #expect(ends == (isSilent ? ["192.168.50.20: left", "192.168.50.20: left"] : ["192.168.50.20: moved", "192.168.50.20: lost"]))
+        try #require(try await Reader(ways.stream()).line == "tailnet")
+        #expect(try await ways.ask() == "tailnet")
+        // What was open there moves as well.
+        #expect(try await other.task.end == "moved" && line.cuts == [.streams])
+        ways.close()
+    }
+
+    /// Somebody looks at a conversation for some seconds, again and again. iOS ends its connection while it holds up the app, which hears that when it
+    /// is back. So one break in each of these times says nothing against home.
+    @Test func streamsThatEndWhileTheAppIsAwayDoNotAddUp() async throws {
+        let place = Place(), ways = place.ways()
+        _ = try await atHome(place, ways)
+        for _ in 0..<4 {
+            let stream = try await Reader(ways.stream())
+            #expect(stream.line == "192.168.50.20")
+            place.clock.advance(by: .seconds(600))
+            ways.lookAgain()
+            place.lines.last?.breakStream("stream")
+            #expect(try await stream.task.end == "moved")
+        }
+        #expect(try await ways.ask() == "192.168.50.20")
+        ways.close()
+    }
+
+    /// A knock says nothing about streams. So the second one counts also while somebody looks, and whoever waits for that look goes on through Tailscale.
+    @Test func aStreamThatStallsWhileSomebodyLooksCounts() async throws {
+        let place = Place([Place.home], [Place.studio.host: .yes]), ways = place.ways()
+        let first = try await Reader(ways.stream()), line = try #require(place.lines.first)
+        line.breakStream("stream")
+        #expect(try await first.task.end == "moved")
+        let second = try await Reader(ways.stream())
+        #expect(second.line == "192.168.50.20")
+        #expect(try await ways.ask() == "192.168.50.20")
+        place.set(Place.studio, nil)
+        line.tell(.broke)
+        let asked = Task { try await ways.ask() }
+        try await eventually("a knock") { place.knocks.count == 3 }
+        line.breakStream("stream")
+        #expect(try await second.task.end == "lost")
+        #expect(try await asked.end == "tailnet")
+        #expect(place.knocks.count == 3)
+        ways.close()
+    }
+
+    /// The phone leaves the house, and the connection breaks before iOS says so. So that is a move, however often the phone comes back.
+    @Test func aStreamThatBreaksAtHomeGoesOnElsewhere() async throws {
+        let place = Place(), ways = place.ways()
+        for _ in 0..<3 {
+            place.set(Place.studio, .yes)
+            ways.lookAgain()
+            try await eventually("home") { ways.now.isHome }
+            let stream = try await Reader(ways.stream()), line = try #require(place.lines.last)
+            #expect(stream.line == "192.168.50.20")
+            place.clock.advance(by: .seconds(15))
+            line.say("a sign of life", on: "stream")
+            try await stream.has(2)
+            place.set(Place.studio, .no)
+            line.breakStream("stream")
+            #expect(try await stream.task.end == "moved")
+            #expect(try await Reader(ways.stream()).line == "tailnet")
+        }
+        // Through Tailscale it is a break like any other.
+        let stream = try await Reader(ways.stream())
+        place.tailnet.breakStream("stream")
+        #expect(try await stream.task.end == "lost")
+        ways.close()
+    }
+
+    /// It breaks at home, and the phone finds the computer there right after. That is no move. Whoever reads it counts such breaks: monadd cuts a phone
+    /// that takes too long for one event, and the next stream would begin with the same.
+    @Test func aLineThatStaysAndBreaksAgainIsNoMove() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        func fall() async throws -> String {
+            let stream = try await Reader(ways.stream())
+            #expect(stream.line == "192.168.50.20")
+            place.clock.advance(by: .seconds(15))
+            line.say("a part of it", on: "stream")
+            try await stream.has(2)
+            line.breakStream("stream")
+            return try await stream.task.end
+        }
+        #expect(try await [fall(), fall(), fall()] == ["moved", "lost", "lost"])
+        ways.lookAgain()
+        #expect(try await [fall(), fall()] == ["moved", "lost"])
+        #expect(place.lines.count == 1)
+        ways.close()
+    }
+
+    /// Somebody opens a conversation and closes it again. That says nothing against home.
+    @Test func whoeverLeavesAStreamSaysNothingAgainstHome() async throws {
+        let place = Place(), ways = place.ways()
+        _ = try await atHome(place, ways)
+        for _ in 0..<5 {
+            let stream = try await Reader(ways.stream())
+            place.clock.advance(by: .seconds(5))
+            stream.task.cancel()
+            #expect(try await stream.task.end == "left" && stream.line == "192.168.50.20")
+        }
+        #expect(place.knocks.count == 1)
+        ways.close()
+    }
+
+    /// Home cuts each stream behind its beginning, and Tailscale is off. Every other try is one that is told, with the pause that belongs to it.
+    @Test func whereStreamsOnlyBeginAndTailscaleIsOffNobodyAsksWithoutAPause() async throws {
+        let place = Place([Place.home], [Place.studio.host: .yes]), ways = place.ways()
+        place.tailnet.from(now: .breaks(.notMade))
+        var ends: [String] = []
+        for _ in 0..<8 {
+            do {
+                let stream = try await Reader(ways.stream())
+                place.lines.last?.breakStream("stream")
+                ends.append(try await stream.task.end)
+            } catch { ends.append((error as? URLError)?.code == .cannotConnectToHost ? "nobody" : "\(error)") }
+        }
+        #expect(ends == ["moved", "lost", "nobody", "lost", "nobody", "lost", "nobody", "lost"])
         ways.close()
     }
 
