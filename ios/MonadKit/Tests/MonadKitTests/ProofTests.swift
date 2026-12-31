@@ -1151,6 +1151,100 @@ extension StreamSealer {
         #expect(!test.isInTailnet && test.host == "monad-test.example")
     }
 
+    // MARK: Addresses at home
+
+    /// The first of the examples with this address and these homes. One without homes is of the second form.
+    private func text(_ address: String, _ homes: String?) throws -> String {
+        let text = try Examples.list("links")[0].text("link")
+        let other = try text.replacing(#require(ProofLink(text)).address, with: address)
+        return homes.map { other.replacing("://v2?", with: "://v3?") + "&h=" + $0 } ?? other
+    }
+
+    private static let nowhere = "https://monad.invalid:7443", studio = "https://studio.example.ts.net:7443"
+
+    /// Nobody could be found with it. That is so in a Debug build too, which takes any other address.
+    @Test func aLinkToNowhereNeedsAHome() throws {
+        for inDebug in [true, false] {
+            #expect(try ProofLink(text(Self.nowhere, nil), takesTestAddress: inDebug) == nil)
+            let link = try #require(ProofLink(text(Self.nowhere, "192.168.50.20:7333"), takesTestAddress: inDebug))
+            #expect(link.address == Self.nowhere && !link.isInTailnet && link.homes == [HomeAddress(host: "192.168.50.20", port: 7333)])
+            #expect(try ProofLink(text(Self.studio, "192.168.50.20:7333"), takesTestAddress: inDebug)?.isInTailnet == true)
+        }
+    }
+
+    @Test func nothingStandsBehindTheHome() throws {
+        let whole = try text(Self.nowhere, "192.168.50.20,10.0.0.7:7333")
+        #expect(ProofLink(whole) != nil)
+        for more in ["\n", "\r\n", " ", "\u{301}", "\u{FEFF}", "&", "&h=10.0.0.8:7333", "&x=1", "#", ",", ":", ":7333"] {
+            #expect(ProofLink(whole + more) == nil && ProofLink(more + whole) == nil, "\(more.debugDescription)")
+            #expect(ProofLink(whole.replacing("&h=", with: more + "&h=")) == nil, "\(more.debugDescription)")
+            #expect(ProofLink(whole.replacing("&h=", with: "&h=" + more)) == nil && ProofLink(whole.replacing(",", with: "," + more)) == nil, "\(more.debugDescription)")
+            #expect(ProofLink(whole.replacing(":7333", with: more + ":7333")) == nil, "\(more.debugDescription)")
+        }
+    }
+
+    /// Each in one spelling. This phone itself is a home only for a test's monadd, and no other place outside a home is one for anybody.
+    @Test func aHomeIsAnAddressOfAPrivateNetwork() throws {
+        func homes(_ text: String, inDebug: Bool) throws -> [String]? {
+            try ProofLink(self.text(Self.nowhere, text), takesTestAddress: inDebug)?.homes.map { "\($0.host):\($0.port)" }
+        }
+        for host in ["10.0.0.0", "10.255.255.255", "172.16.0.1", "172.31.255.254", "192.168.0.1", "169.254.100.200"] {
+            for inDebug in [true, false] { #expect(try homes("\(host):7333", inDebug: inDebug) == ["\(host):7333"], "\(host)") }
+        }
+        for host in ["127.0.0.1", "127.255.255.254"] {
+            #expect(try homes("\(host):7333", inDebug: true) == ["\(host):7333"] && homes("\(host):7333", inDebug: false) == nil, "\(host)")
+            #expect(try homes("10.0.0.7,\(host):7333", inDebug: false) == nil, "\(host)")
+        }
+        for host in [
+            "9.255.255.255", "11.0.0.1", "172.15.0.1", "172.32.0.1", "192.167.1.1", "169.253.1.1", "100.64.0.1", "126.0.0.1", "128.0.0.1", "0.0.0.0", "8.8.8.8",
+            "010.0.0.8", "10.0.0.010", "10.1", "+10.0.0.1", "10.0.0.1.", "10.0.0.256", "10..0.1", "0x0a.0.0.1", "10.0.0.\u{661}", "fd00::1", "studio.local", "studio", "",
+        ] {
+            for inDebug in [true, false] {
+                #expect(try homes("\(host):7333", inDebug: inDebug) == nil && homes("10.0.0.7,\(host):7333", inDebug: inDebug) == nil, "\(host)")
+            }
+        }
+        for port in [1, 80, 443, 7333, 8443, 10_000, 65_535] { #expect(try homes("10.0.0.7:\(port)", inDebug: false) == ["10.0.0.7:\(port)"], "\(port)") }
+        for port in ["", "0", "07333", "+7333", "-1", "65536", "99999", "100000", "7333.", "73a", "\u{667}"] {
+            #expect(try homes("10.0.0.7:\(port)", inDebug: true) == nil, "\(port)")
+        }
+        // In the computer's order, and one port for all.
+        #expect(try homes("192.168.50.20,10.0.0.7,10.0.0.6:1", inDebug: false) == ["192.168.50.20:1", "10.0.0.7:1", "10.0.0.6:1"])
+        for text in ["10.0.0.7", "10.0.0.7:7333:7333", "10.0.0.7:7333,10.0.0.8:7333", "10.0.0.7,10.0.0.7:7333", "10.0.0.1,10.0.0.2,10.0.0.3,10.0.0.4:7333"] {
+            #expect(try homes(text, inDebug: true) == nil, "\(text)")
+        }
+    }
+
+    @Test func aLinkOfTheScreenIsMadeAndRead() throws {
+        let link = try #require(ProofLink(text(Self.nowhere, "192.168.50.20,10.0.0.7:7333"))), computer = ProofComputer()
+        func made(_ address: String, _ homes: [HomeAddress]) -> String? {
+            computer.link(address: address, pairingId: link.pairingId, secret: link.secret, machineId: link.machineId, homes: homes)
+        }
+        for address in [Self.nowhere, Self.studio] {
+            let text = try #require(made(address, link.homes)), read = try #require(ProofLink(text))
+            #expect(text.hasPrefix("monad-pair://v3?u=\(address)&p=") && text.hasSuffix("&h=192.168.50.20,10.0.0.7:7333"))
+            #expect(read.homes == link.homes && read.address == address && read.signKey == computer.signKey && read.agreeKey == computer.agreeKey)
+        }
+        #expect(made(Self.studio, [])?.hasPrefix("monad-pair://v2?u=\(Self.studio)&p=") == true)
+        // It says one port for all of them.
+        #expect(made(Self.nowhere, [HomeAddress(host: "10.0.0.7", port: 7333), HomeAddress(host: "10.0.0.8", port: 7334)]) == nil)
+        #expect(made(Self.nowhere, []) == nil && made(Self.nowhere, [HomeAddress(host: "studio.local", port: 7333)]) == nil)
+    }
+
+    /// The constant stands for no computer, so nobody ever reads it.
+    @Test func aHostIsNamedByWhereItIs() throws {
+        for (address, homes, host, places) in [
+            (Self.nowhere, "192.168.50.20:7333", "192.168.50.20", "192.168.50.20"),
+            (Self.nowhere, "192.168.50.20,10.0.0.7:7333", "192.168.50.20 or 10.0.0.7", "192.168.50.20 or 10.0.0.7"),
+            (Self.nowhere, "192.168.50.20,10.0.0.7,10.0.0.8:7333", "192.168.50.20, 10.0.0.7 or 10.0.0.8", "192.168.50.20, 10.0.0.7 or 10.0.0.8"),
+            (Self.studio, "192.168.50.20:7333", "studio.example.ts.net", "192.168.50.20 or studio.example.ts.net"),
+            (Self.studio, "192.168.50.20,10.0.0.7:7333", "studio.example.ts.net", "192.168.50.20, 10.0.0.7 or studio.example.ts.net"),
+            (Self.studio, nil, "studio.example.ts.net", "studio.example.ts.net"),
+        ] {
+            let link = try #require(ProofLink(text(address, homes)))
+            #expect(link.host == host && link.places == places)
+        }
+    }
+
     /// By either of its two keys, and by nothing else that is in a link.
     @Test func aLinkIsOfAComputerThatIsPairedByItsKeys() throws {
         var dice = Dice(state: 4)
