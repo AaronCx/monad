@@ -151,6 +151,20 @@ public struct HomeNet: Sendable {
         return phone
     }()
 
+    #if DEBUG
+    /// For a monadd in test mode, which listens on this device: its port stands in the place of Tailscale, a relay is asked as on a phone, and nobody
+    /// looks around at home.
+    public static func test(loopbackPort: UInt16) -> HomeNet {
+        var test = none
+        test.knockAtTailnet = { address in
+            guard let url = URL(string: address) else { return false }
+            return (try? await NetworkTransport(loopbackPort: loopbackPort).send(URLRequest(url: url))) != nil
+        }
+        test.knockAtRelay = phone.knockAtRelay
+        return test
+    }
+    #endif
+
     /// The private networks that this phone is in, by what each can do and not by its name, about which Apple promises nothing. Mobile data and a VPN are
     /// lines from one point to another.
     private static func networksNow() -> [PhoneNetwork] {

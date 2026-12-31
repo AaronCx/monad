@@ -45,8 +45,7 @@ extension AppEnvironment {
             return { short.end() }
         }
         #if DEBUG
-        // The monadd of a test is on this device, and nobody has to look around for it.
-        if NetworkTransport.loopbackPort() == nil { phone.homeNet = .phone }
+        phone.homeNet = NetworkTransport.loopbackPort().map { .test(loopbackPort: $0) } ?? .phone
         #else
         phone.homeNet = .phone
         #endif
