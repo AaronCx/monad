@@ -597,6 +597,34 @@ import Testing
         await stage.end()
     }
 
+    /// An earlier try can have arrived, so a tap on "Take back" does not take it back for sure: it has started, or nobody asks because other words are in
+    /// the field. So what stands behind it may not say that it was taken back.
+    @Test(arguments: [false, true]) func whatStandsBehindOneInDoubtDoesNotSayThatItWasTakenBack(hasStarted: Bool) async throws {
+        let stage = try await PhotoStage(), talk = stage.talk, gate = Gate()
+        await stage.host.withhold("event")
+        if hasStarted { await stage.line.after("POST prompt", Self.lose) } else { await stage.line.before("POST prompt", Self.lose) }
+        await stage.send("look", Self.one)
+        #expect(stage.states == [Self.unsure])
+        let id = try talk.firstBelow().id
+        // As after a new start of the app, which does not know what is there. So the photo goes once more.
+        stage.machine.photos.forget([Self.one.sha256])
+        await stage.before(upload: 1) { await gate.wait() }
+        let again = Task { await talk.sendAgain(id) }
+        try await eventually("on its way") { await gate.isWaitedFor }
+        #expect(stage.states == [.waiting(isUnsure: true)])
+        let behind = try await stage.tap("and the second one?")
+        if !hasStarted { talk.draft = "something else" }
+        await talk.takeBack(id)
+        await behind.value
+        let itself = hasStarted ? State.sent : .unsure("Not sure whether it arrived.")
+        #expect(stage.states == [itself, .failed("Not sent yet, because of the message before it.")])
+        #expect(talk.problem == (hasStarted ? "This message has started already, so it cannot be taken back." : nil) && talk.draft == (hasStarted ? "" : "something else"))
+        await gate.open()
+        await again.value
+        #expect(await stage.messages() == (hasStarted ? ["look 1"] : []))
+        await stage.end()
+    }
+
     /// It arrived without an answer, and another phone took it back since. So it never gets to the agent, and the words behind it have no photos to go with.
     @Test func whatStandsBehindOneThatAnotherPhoneTookBackStaysToo() async throws {
         let stage = try await PhotoStage(), gate = Gate(), key = SoftwareKey()

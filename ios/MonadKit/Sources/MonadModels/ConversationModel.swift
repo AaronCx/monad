@@ -1605,11 +1605,11 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         next.turn = nil
     }
 
-    /// For one that somebody took back. What was written after its photos would go out without them.
-    private func leaveTakenBack(_ place: Place) {
+    /// For one that somebody took back. What was written after its photos would go out without them. `why`: what stands at those behind it.
+    private func leaveTakenBack(_ place: Place, _ why: String = PhotoWords.behindTaken) {
         let others = place.photosFor == nil ? [] : outOfLine(behind: place)
         leave(place)
-        stay(others, after: place, PhotoWords.behindTaken)
+        stay(others, after: place, why)
     }
 
     /// Said until the computer can be asked, or until the message is in the conversation.
@@ -1637,7 +1637,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         }
         problem = nil
         if case .waiting(let isUnsure) = one.state {
-            line.first { $0.message == id }.map(leaveTakenBack)
+            // Of one in doubt nobody knows yet whether it can be taken back.
+            if let place = line.first(where: { $0.message == id }) { leaveTakenBack(place, isUnsure ? PhotoWords.behind : PhotoWords.behindTaken) }
             // It is nowhere but here, so there is nobody to ask.
             guard isUnsure else { return giveBack(one, mayRun: false) }
             one.state = .unsure(Self.unsure)
