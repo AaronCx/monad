@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { type BackendFactory, type OpenQuestion, questionCard, SessionManager, SessionStore } from "@aaroncx/engine";
-import type { ErrorPayload, QuestionCard, SessionRecord } from "@aaroncx/protocol";
+import type { ErrorPayload, Permissions, QuestionCard, SessionRecord } from "@aaroncx/protocol";
 import { type CodexBackendOptions, createBackendFactory, createCodexBackend } from "../../src/index.ts";
 import { type CodexBench, THIS_KIND, within } from "./codex.ts";
 
@@ -15,8 +15,12 @@ export interface CodexMonad {
   store: SessionStore;
   /** A session in the bench's folder. */
   open(more?: Partial<SessionRecord>): Promise<string>;
-  /** Sends a message as a phone does, and gives its id. */
-  send(id: string, text: string): string;
+  /** Sends a message as a phone does, and gives its id. It is signed for who says yes in the session now, unless `signedFor` says another word. */
+  send(id: string, text: string, signedFor?: Permissions): string;
+  /** A phone that the computer allows it chooses that nothing asks in a session. */
+  nothingAsks(id: string): void;
+  /** The questions of the log that have an answer: the title of each, and who gave it. */
+  answered(id: string): Array<[title: string, by: string]>;
   /** The question that waits, once one does. */
   question(id: string): Promise<{ key: string; card: QuestionCard; params: RequestPermissionRequest; isCurrent: () => boolean }>;
   /** Waits for a question and answers it. `words`: what a phone sends along with a no. */
@@ -30,6 +34,14 @@ export interface CodexMonad {
   /** Ends this monad as a monadd that stops does. */
   stop(): Promise<void>;
 }
+
+/** Waits until something is so. `what` stands in the error where that never comes. */
+export const until = (what: string, ready: () => unknown): Promise<void> =>
+  within(what, (async () => {
+    while (!ready()) {
+      await Bun.sleep(5);
+    }
+  })());
 
 let messages = 0;
 
@@ -49,13 +61,9 @@ export function monadWith(
 ): CodexMonad {
   const store = new SessionStore({ dbPath: join(bench.root, db), index: false });
   const manager = new SessionManager({ store, idleEndMs, createBackend });
+  // As where the folder is registered and the computer allows every phone every word.
+  manager.judgePermissions(() => ({ registered: true, allowed: true }));
   const waiting = (id: string): OpenQuestion | undefined => manager.questions().find(({ sessionId }) => sessionId === id);
-  const until = (what: string, ready: () => unknown) =>
-    within(what, (async () => {
-      while (!ready()) {
-        await Bun.sleep(5);
-      }
-    })());
   const question: CodexMonad["question"] = async (id) => {
     await until("a question", () => waiting(id) !== undefined || !manager.inTurn(id));
     const open = waiting(id);
@@ -69,11 +77,20 @@ export function monadWith(
     manager,
     store,
     open: async (more = {}) => (await manager.create({ cwd: bench.repo, backend: "codex-acp", ...more })).id,
-    send(id, text) {
+    send(id, text, signedFor = manager.permissionsOf(id).permissions) {
       messages += 1;
       const promptId = `message-${messages}`;
-      manager.submit(id, { promptId, text, deviceId: "phone", signed: true });
+      manager.submit(id, { promptId, text, deviceId: "phone", signed: true, permissions: signedFor });
       return promptId;
+    },
+    nothingAsks: (id) => void manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" }),
+    answered(id) {
+      const rows = store.replayKinds(id, ["permission_requested", "permission_resolved"]).map(({ payload }) => payload as Record<string, any>);
+      const by = new Map(rows.flatMap((row) => (row.by === undefined ? [] : [[row.requestSeq, row.by]])));
+      return store.replayKinds(id, ["permission_requested"]).flatMap(({ seq, payload }): Array<[string, string]> => {
+        const who = by.get(seq);
+        return who === undefined ? [] : [[(payload as RequestPermissionRequest).toolCall.title ?? "", who]];
+      });
     },
     question,
     async answer(id, kind, words) {

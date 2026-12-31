@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { execFile } from "@aaroncx/checks";
 import { Gate, GateError, type Message, sentenceOf } from "./gate.ts";
@@ -30,6 +30,8 @@ export interface GateFile {
  */
 export type ReportLine = { gate: number } | { codex: number } | { proved: string } | { given: string } | { refused: "change" } | { ended: string };
 const REPORT = "report";
+/** monad's word to the gate, a file beside its own: nothing asks in the answer to the next message. */
+const NOTHING_ASKS = "nothing-asks";
 
 /** How long Codex has to end by itself. The adapter ends the gate after two seconds. */
 const END_LIMIT_MS = 1_500;
@@ -104,8 +106,30 @@ export function endedIn(report: ReportLine[]): string | undefined {
   return report.flatMap((line) => ("ended" in line ? [line.ended] : []))[0];
 }
 
+const wordPath = (gateFile: string): string => join(dirname(gateFile), NOTHING_ASKS);
+
+/** Says before each message whether nothing asks in its answer. Also where it does: a message before it may have got no turn. */
+export function sayNothingAsks(gateFile: string, nothingAsks: boolean): void {
+  if (nothingAsks) {
+    writeFileSync(wordPath(gateFile), "");
+  } else {
+    rmSync(wordPath(gateFile), { force: true });
+  }
+}
+
+/** Whether monad has said so. It counts once: what is read is gone, and without it Codex has its sandbox. */
+function takeNothingAsks(gateFile: string): boolean {
+  try {
+    unlinkSync(wordPath(gateFile));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Stands between the adapter, on this program's own streams, and Codex, until one of them ends. */
-async function serve(file: GateFile, own: string, report: (line: ReportLine) => void): Promise<void> {
+async function serve(file: GateFile, path: string, report: (line: ReportLine) => void): Promise<void> {
+  const own = dirname(path);
   const { codex, home, folder, machine, testServer } = file;
   const strange = strangeSettings(home, machine);
   if (strange !== undefined) {
@@ -141,6 +165,7 @@ async function serve(file: GateFile, own: string, report: (line: ReportLine) => 
     folder,
     trial,
     strange: () => strangeSettings(home, machine, wrote),
+    nothingAsks: () => takeNothingAsks(path),
     toCodex: (message) => write(child.stdin, message),
     toAdapter: (message) => write(toAdapter, message),
     proved: (thread) => report({ proved: thread }),
@@ -186,7 +211,7 @@ export async function runCodexGate(path: string, words: string[]): Promise<never
   }
   report({ gate: process.pid });
   try {
-    await serve(JSON.parse(readFileSync(path, "utf8")) as GateFile, dirname(path), report);
+    await serve(JSON.parse(readFileSync(path, "utf8")) as GateFile, path, report);
   } catch (error) {
     console.error(error);
     report({ ended: sentenceOf(error) });

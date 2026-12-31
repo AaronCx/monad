@@ -394,7 +394,7 @@
   "reasons": [
     {
       "reason": "harness_cannot",
-      "message": "This agent has no judge that could decide by itself. Only Claude Code has one."
+      "message": "Only Claude Code can decide by itself in monad so far."
     },
     {
       "reason": "model_cannot",

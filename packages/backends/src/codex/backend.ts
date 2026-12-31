@@ -234,6 +234,9 @@ class CodexBackend implements SessionBackend {
           kept = error;
           throw error;
         }
+        const nothingAsks = this.hooks.nothingAsks?.() === true;
+        this.start.nothingAsks(nothingAsks);
+        this.calls.hasNoSandbox = nothingAsks;
         isSent = true;
       });
       if (response.stopReason === "cancelled" && !this.stopped && this.calls.refusedChange) {

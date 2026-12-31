@@ -170,13 +170,14 @@ found in the checkout or in `$MONAD_HOME/vendor` and never through the working d
 Decision records 0005, 0007 and 0009.
 
 A session can run with Codex (`codex-acp`, decision record 0020), when a person picks it at the computer or on a phone. It is for sessions that a person
-talks with, and everything asks there. codex-acp starts monad's gate in Codex's place, and the gate
+talks with, and everything asks there until a person has nothing ask. codex-acp starts monad's gate in Codex's place, and the gate
 starts the pinned Codex, in a home folder of monad's own. Every message between the two goes through the gate. It lets a fixed list
 of requests through, writes "ask before everything, and ask the person" into every start and turn, and lets no conversation begin
 before Codex has shown in a trial that it asks in this folder and offers its model nothing that monad does not know. It ends Codex
 when Codex did something without having asked, when it asked about two things under one name, or when monad's own settings for it changed.
 It reports each message that it lets through, so that one that Codex never had stays in the queue. Codex's own git finds no repository.
-`prepareCodexStart` refuses where the tests have not passed, and in a folder that holds monad's state directory. An installed monadd
+Where nothing asks Codex asks all the same and monad says yes, and the gate takes the sandbox away for that one turn: monad says so with a file that the gate uses up.
+`prepareCodexStart` refuses where the tests have not passed, and in a folder that holds monad's state directory or the temp folder. An installed monadd
 is the gate itself when `MONAD_CODEX_GATE` is in its environment. `src/codex/backend.ts` starts it for a session, sends no message before
 the gate has reported, and joins each call with its question, so that a card has the command or the change, the folder, and
 that a yes can count outside Codex's sandbox. It also puts what a command prints into the log in pieces while the command runs; the end
@@ -190,7 +191,7 @@ looks at the disk itself for what a person reads. In place of a shell opencode s
 an installed monadd is that gate when `MONAD_OPENCODE_GATE` is in its environment. Behind it a second lock holds where the gate's file is
 gone. Before each session opencode has to pass a trial in the same process, with monad as its model. `createOpencodeBackend` is its factory.
 opencode takes no model by itself, and the model says which provider gets the chat: so a session names one from its start on, has only that provider's
-part of opencode, and never goes to another provider (`packages/engine/src/gated-harness.ts`). `src/opencode/look.ts` says how opencode stands and which models it has,
+part of opencode, and never goes to another provider (`packages/engine/src/gated-harness.ts`). Where nothing asks opencode asks all the same, and monad says yes. `src/opencode/look.ts` says how opencode stands and which models it has,
 with no way out of the computer: a proxy that refuses is all that it reaches. What a plan of GitHub Copilot's lacks of these a session hears, and `src/opencode/told.ts` keeps it for the lists. `src/opencode/sign-in.ts` runs opencode's own sign-in for `monad harness login opencode`.
 
 A native session has no second process to contain: its tools run inside monadd. So its file tools
@@ -347,7 +348,7 @@ computer, a device by its name and id, a policy, or `agent` when nobody answered
 
 In a session in which nothing asks (decision record 0018), monad answers instead, with `policy:skip`, and only while an answer to a
 message runs that a phone signed for that, that nobody stopped, and whose phone the computer still allows it
-(`SessionManager.answersItself`). At every other moment the question is a person's. Which sessions can be one is
+(`SessionManager.answersItself`). At every other moment the question is a person's. A backend hears the same from `BackendHooks.nothingAsks`. Which sessions can be one is
 `whyItAsks` in `packages/engine/src/permissions.ts`; the event `permissions_changed` says when it begins and why it ends.
 
 In one in which Claude decides by itself, monad answers nothing: what Claude Code asks is a person's, and of every other call
@@ -514,7 +515,7 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   message, and `POST /app/v1/sessions/<id>/asking?permissions=skip`, each always signed, so that the signature covers it;
   `POST /app/v1/sessions/<id>/ask-again` is not signed, works from every paired phone, and takes back every open one-time number
   first (`AppDoor.askAgain`). A summary has `permissions`, `permissionsBy` and `permissionsUntil`, and in `mode` the same word; the
-  machine's backends and a session's options say what this phone can choose. `modes-examples.json` in `packages/protocol/src`
+  machine's backends and a session's options say what this phone can choose, and what is different where nothing asks with that harness. `modes-examples.json` in `packages/protocol/src`
   has the requests with their answers for the tests of both sides. With `auto` in place of `skip` Claude decides by itself (capability
   `auto-v1`, `auto-examples.json`);
 - small things that an app needs beside these (capability `details-v1`, decision record 0014): `shown` in a start, what the person

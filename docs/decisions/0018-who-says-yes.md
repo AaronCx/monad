@@ -39,12 +39,26 @@ questions (`bypassPermissions`) stays removed. So
 
 - the log has every command, every change and every foreign tool of such a session, as in any other;
 - it can end at once, also in the middle of an answer, with nothing to switch at the vendor;
-- it is the same for monad's own loop, which asks through the same policy.
+- it is the same for monad's own loop, which asks through the same policy, and for Codex and opencode, whose gates let nothing through
+  without that yes (records 0019 and 0021). Their own ways to say yes to everything (`--dangerously-bypass-approvals-and-sandbox`, `--auto`)
+  are not used either.
 
 A question that offers no yes for one time is cancelled, never answered with one that lasts. The plan of Claude Code is
 approved with the choice that leads back to its normal mode. What was refused without a question stays refused: a message that
 the vendor would act on by itself, a plugin, the user's deny rules, a run of monad's checks whose commands changed since the
-yes.
+yes, and what monad refuses of Codex's and of opencode's by itself: Codex's answer goes on after that, and opencode's ends. One thing
+is a question only here: an edit of opencode's of which it shows nothing, because the text that it is to replace is not there. With a
+yes opencode changes nothing and tells its model so, and the work goes on. A person is never asked that, since nobody could see what
+the yes is for.
+
+**With Codex one thing is switched all the same: its sandbox is off** for an answer in which nothing asks. A yes alone would leave it in
+there, and much would then fail with nobody to hear of it: an install, a test with temporary files, a commit after a hook. Codex asks
+once more only about what fails at once (measured). It asks before everything as ever. The gate takes the sandbox away for that one
+answer, and the next message has it back unless nothing asks there either (record 0019). So "ask again" in the middle gives the
+questions back at once, and the sandbox with the next message. The card of a question says that until then.
+
+A backend that has to do something else than ask while nothing asks hears it from monad (`BackendHooks.nothingAsks`): the same rule at
+the same moment as for a question, and never a yes of its own.
 
 One yes covers more than one step: that to a run of monad's checks, which starts several commands. Where monad gave it by itself, it
 is looked at again as each of them starts, and holds only as long as monad would say it (`SessionManager.checksRun`). So a run that is
@@ -190,7 +204,9 @@ message and each call.
   The phone hears the sentence below. The computer also names the file and the setting: `monad permissions` and
   `monad permissions allow auto` say `/home/me/.claude/settings.json sets ANTHROPIC_BASE_URL.` or `monad cannot read <file>.` after it.
 
-monad's own loop has no judge, so it has no `auto` (`harness_cannot`). Codex and opencode have neither `auto` nor `skip` yet (records 0020 and 0021).
+`auto` is there with Claude Code alone (`harness_cannot`). monad's own loop has no judge, and opencode has none: its `--auto` says yes to
+everything, which is `skip` under another name. Codex has one, but uses it only under a policy with which Codex does not ask before
+everything, and monad's gate rests on that (record 0019).
 
 ## Which sessions
 
@@ -209,8 +225,7 @@ is made. What the session is comes first, and the phone last, so that nobody is 
 | `own_copy` | a copy that monad made | A session in a copy that monad made always asks. This is only possible in the project's own folder. |
 | `picked_folder` | a folder of an area | A session in a folder that was picked on a phone always asks. This is only possible in a folder that is registered on the computer. |
 | `not_trusted` | any other that is not `trusted` | This session always asks: monad does not know whose code is in its folder. |
-| `harness_cannot` | `auto` with anything but Claude Code | This agent has no judge that could decide by itself. Only Claude Code has one. |
-| `harness_cannot` | `skip` with Codex (record 0020), and with opencode (0021) under its name | With Codex every session asks before each command and each change. That cannot be turned off yet. |
+| `harness_cannot` | `auto` with anything but Claude Code | Only Claude Code can decide by itself in monad so far. |
 | `changed_address` | `auto`, see above | This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one. |
 | `version_too_old` | `auto`, see above | The Claude Code that runs here is no version of which monad knows that it can decide by itself. |
 | `model_cannot` | `auto` with a model that turned out to have no such mode | This model has no automatic mode in Claude Code. Choose another one. |
@@ -233,7 +248,9 @@ fingerprint. That was tried on a real monadd before any of this was built.
 
 monadd has no request that allows it. The command writes into monadd's database itself, whose path monadd says, so also where that is
 another one than usual (`--db`), and then asks monadd whether it sees that. It has no flag that types the word or names a phone, and
-says no without a terminal.
+says no without a terminal. What it says before the word holds for every harness, so it also names what is different with one of them and does
+not show in the general words: that Codex then works without its sandbox. And that one message can go on for long without a question, until
+somebody presses Stop.
 
 **`auto` is a right of its own,** with its own command (`monad permissions allow auto`), its own table (`app_may_auto`) and its
 own sentence of what it means. The command refuses where nothing on this computer could use it (above), and says why.
@@ -361,7 +378,13 @@ news of the end follow.
   it: `monad permissions ask <session>` on the computer. It can stop an answer, and answer the questions that there are.
 - **What a phone can choose.** Each backend in the machine's answer and the options of each session have `permissions`:
   the three words, whether this phone can choose each, and `reason` and `message` where not. An app reads that before it
-  shows a choice, and need not know the rules.
+  shows a choice, and need not know the rules. A word that can be chosen has a `message` too where something is different with that
+  harness, for the person to read before the choice. That is `skip` with two of them. With Codex: `Codex then also works without its
+  sandbox: what it runs can do all that you can on this computer, the network included.` With opencode: `opencode has no sandbox: what it
+  runs can do all that you can on this computer, the network included. monad still refuses some things there, such as a command that is to
+  go on after the answer, and that ends the answer.` With Claude Code and monad's own loop the general words are the whole truth. What
+  holds with every harness is in no `message`, so an app says it in its own words at the choice: also that one message can go on for long
+  without a question, with Claude Code workflow after workflow, until somebody presses Stop.
 - **The queue** with `?signatures=true` says of each message which word it was signed for. A held one says in `heldFor` what it waits
   for (`details-v1`, record 0014): `asking` where asking again sends it, and `message` where it does not, as after Stop. And the
   words of a denial have `"withDenial": true` in every answer with a queue, since a phone could not else say why these were not signed
@@ -393,7 +416,8 @@ not any more, while the one that chose `auto` still may, the answer is stopped a
 | `closed` | the session is closed | This session was closed. When it is opened again, it asks. |
 
 And as it begins, with `person`: `Nothing asks in this session from now on. Only this session: what it changes stays, also for later
-sessions, and commands that it has started can go on after it asks again.`
+sessions, and commands that it has started can go on after it asks again.` With Codex the sentence about its sandbox that the phone read
+before the choice comes after that, because the log has to say that it was off.
 
 `auto` ends for the same reasons and three more:
 
@@ -488,6 +512,9 @@ for each change in a session.
 ## What this does not cover
 
 - What a session did while nothing asked. There is no list of it but the log, and nothing takes it back.
+- How long one message goes on. It can be hours, with command after command, and where an agent can start workflows of other agents, with one of
+  those after the other. With nobody asked nothing holds that up, and monad sets no limit. The hour after which a session asks again counts from
+  the end of an answer. Stop ends it, and "ask again" gives the questions back in the middle.
 - A session that is archived already. A phone can still choose there that nothing asks, with its signature, and the list of archived
   sessions says so (`permissions`); no news do. A signed choice that was stuck on its way as a session that asked was archived counts
   as well, within the minute that its number holds. Nothing runs there without another signed message.
@@ -539,5 +566,7 @@ middle of the answer, requests that were signed before that, and what a window a
 examples are what they say), `checks-question.test.ts` (a run
 of monad's checks, and what of it starts once the yes is over), `packages/backends/test/vendor-asks.test.ts` (the pinned Claude Code against a fake model: every call that acts,
 and what it does by itself after an answer), `vendor-workflow.test.ts` (the agents of a workflow where nothing asks, and after "ask again"; a
-workflow that Claude starts by itself), `native/nothing-asks.test.ts` (monad's own loop), `apps/cli/test/permissions.test.ts`
+workflow that Claude starts by itself), `native/nothing-asks.test.ts` (monad's own loop), `codex/codex-asks.test.ts` and `codex/codex-nothing-asks.test.ts` (the pinned Codex, the
+same without its sandbox, and that the next message has it back), `opencode/opencode-asks.test.ts` and
+`opencode/opencode-nothing-asks.test.ts` (the pinned opencode: every action, "ask again" and Stop in the middle of an answer), `apps/cli/test/permissions.test.ts`
 (the commands, a real monadd with its database in another place among them), `render.test.ts` (what a window prints).

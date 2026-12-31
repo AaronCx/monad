@@ -51,7 +51,8 @@ export function inScript(item: Item): Item {
   return { type: "custom_tool_call", name: "exec", input: script };
 }
 
-const said = (text: string): Item => ({ type: "message", role: "assistant", content: [{ type: "output_text", text }] });
+/** What the model says in words. */
+export const said = (text: string): Item => ({ type: "message", role: "assistant", content: [{ type: "output_text", text }] });
 
 function namesIn(tools: unknown): string[] {
   return (Array.isArray(tools) ? tools : []).flatMap((tool: Record<string, unknown>) =>

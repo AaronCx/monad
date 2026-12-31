@@ -10,7 +10,7 @@ import { ErrorPayloadSchema, type PermissionsRefusal, PermissionsRefusalSchema, 
 import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 import { checksBinding } from "../src/checks-binding.ts";
 import { DeviceStore } from "../src/devices.ts";
-import { PermissionsRefusedError, permissionsJudge, type WhatAsks, whyItAsks } from "../src/permissions.ts";
+import { PermissionsRefusedError, permissionsJudge, STOPS_ASKING, stopsAsking, type WhatAsks, whyItAsks } from "../src/permissions.ts";
 import { type ChecksPlan, ModeAwarePermissionPolicy, type PermissionPolicyHooks } from "../src/policy.ts";
 import { Projects } from "../src/projects.ts";
 import { type BackendHooks, type SessionBackend, type SessionClient, SessionManager, SessionWriteError, type SubmittedPrompt } from "../src/session.ts";
@@ -234,11 +234,13 @@ describe("what can leave asking", () => {
     }
     // What the session is comes before what the phone may: allowing it on the computer would not help there.
     expect(whyItAsks("skip", { ...PLAIN, origin: "copy", allowed: false })).toBe("own_copy");
-    // Codex asks before everything, and that cannot be turned off (decision record 0020). Before what a person could change.
-    expect(whyItAsks("skip", { ...PLAIN, backend: "codex-acp", registered: false, allowed: false })).toBe("harness_cannot");
-    expect(whyItAsks("skip", { ...PLAIN, backend: "codex-acp", trust: "untrusted" })).toBe("not_trusted");
-    // opencode too (decision record 0021).
-    expect(whyItAsks("skip", { ...PLAIN, backend: "opencode-acp", registered: false, allowed: false })).toBe("harness_cannot");
+    // Codex and opencode too, by the same rules (decision records 0020 and 0021).
+    for (const backend of ["codex-acp", "opencode-acp"]) {
+      for (const [reason, about] of cases.filter(([, more]) => more.backend === undefined)) {
+        expect([backend, about, whyItAsks("skip", { ...PLAIN, backend, ...about })]).toEqual([backend, about, reason]);
+      }
+      expect(whyItAsks("skip", { ...PLAIN, backend })).toBeUndefined();
+    }
     // The others are about a judge, which nothing asks here (permissions-auto.test.ts).
     const judge = ["not_available", "harness_cannot", "model_cannot", "changed_address", "version_too_old"];
     expect(new Set([...cases.map(([reason]) => reason as string), ...judge])).toEqual(new Set(PermissionsRefusalSchema.options));
@@ -254,16 +256,21 @@ describe("what can leave asking", () => {
   test("each reason has a sentence of its own", () => {
     const said = PermissionsRefusalSchema.options.map((reason) => new PermissionsRefusedError(reason, "skip").message);
     expect(new Set(said).size).toBe(said.length);
-    expect([new PermissionsRefusedError("harness_cannot", "auto").message, new PermissionsRefusedError("harness_cannot", "skip").message]).toEqual([
-      "This agent has no judge that could decide by itself. Only Claude Code has one.",
-      "With Codex every session asks before each command and each change. That cannot be turned off yet.",
-    ]);
-    expect(new PermissionsRefusedError("harness_cannot", "skip", "opencode-acp").message).toBe(
-      "With opencode every session asks before each command and each change. That cannot be turned off yet.",
-    );
-    expect(new PermissionsRefusedError("harness_cannot", "auto", "opencode-acp").message).toBe("This agent has no judge that could decide by itself. Only Claude Code has one.");
+    expect(new PermissionsRefusedError("harness_cannot", "auto").message).toBe("Only Claude Code can decide by itself in monad so far.");
     // One ends with the command to type, without a stop behind it.
     expect(said.filter((sentence) => !/^[A-Z].*(\.|: monad permissions allow skip)$/.test(sentence))).toEqual([]);
+  });
+
+  test("as it begins the log says what holds from then on, with Codex also that its sandbox is off", () => {
+    const general =
+      "Nothing asks in this session from now on. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again.";
+    expect(["claude-acp", "native:anthropic/claude-x", "opencode-acp", "codex-acp"].map((backend) => stopsAsking("skip", backend))).toEqual([
+      general,
+      general,
+      general,
+      `${general} Codex then also works without its sandbox: what it runs can do all that you can on this computer, the network included.`,
+    ]);
+    expect(stopsAsking("auto", "claude-acp")).toBe(STOPS_ASKING.auto);
   });
 
   test("real sessions of each kind are refused with their reason, and go on asking", async () => {
@@ -387,6 +394,56 @@ describe("while nothing asks", () => {
     // The vendor itself is in the mode that asks.
     expect(backend.modes).toEqual([]);
     running.end();
+  });
+
+  test("a backend hears beforehand whether monad would say yes, by the same rule", async () => {
+    const s = await setup();
+    const [other, third] = [s.pair("Other"), s.pair("Third")];
+    s.devices.allow("skip", [other.id, third.id]);
+    /** What the backend hears, and what becomes of a question at that moment. */
+    const both = async () => [s.backend.hooks.nothingAsks?.(), await soon(s.backend.ask("touch x"))];
+    const [YES_BOTH, NO_BOTH] = [[true, YES], [false, NONE]];
+    expect(await both()).toEqual(NO_BOTH);
+    const early: unknown[] = [];
+    s.backend.beforeIt = async () => void early.push(await both());
+    const running = await s.turn();
+    expect([early, await both()]).toEqual([[NO_BOTH], YES_BOTH]);
+    // Stopped, and not over yet.
+    s.backend.onCancel = async () => void early.push(await both());
+    await s.manager.cancel(s.id);
+    expect(early.at(-1)).toEqual(NO_BOTH);
+    running.end("cancelled");
+    await idle(s);
+    // The phone whose message it is loses the right. The session itself is another phone's choice.
+    const next = await s.turn({ deviceId: other.id });
+    expect(await both()).toEqual(YES_BOTH);
+    s.devices.revoke(other.id, "computer");
+    expect(await both()).toEqual(NO_BOTH);
+    next.end();
+    await idle(s);
+    const last = await s.turn({ deviceId: third.id });
+    s.manager.askAgain(s.id);
+    expect(await both()).toEqual(NO_BOTH);
+    last.end();
+    await idle(s);
+    // Signed for asking, whatever the session's row says by then.
+    const asking = await s.turn({ permissions: "ask" });
+    s.store.setPermissions(s.id, s.store.permissionsRow(s.id), { permissions: "skip", deviceId: s.phone.id, pid: process.pid });
+    expect(await both()).toEqual(NO_BOTH);
+    asking.end();
+    await idle(s);
+    // The vendor of a session that was closed hears nothing of what holds once that is open again.
+    await s.manager.close(s.id);
+    const opened = s.manager.prompt(s.id, { sessionId: s.id, prompt: [{ type: "text", text: "from an editor" }] });
+    const another = () => s.backends.get(s.id) as Backend;
+    await until(() => another() !== s.backend && another().turns.length === 1, "the turn that opens it again");
+    another().turns[0]?.end();
+    await opened;
+    s.manager.setPermissions(s.id, "skip", s.by1);
+    s.manager.submit(s.id, s.message());
+    await until(() => another().turns.length === 2, "the turn of the new one");
+    expect([another().hooks.nothingAsks?.(), s.backend.hooks.nothingAsks?.()]).toEqual([true, false]);
+    another().turns[1]?.end();
   });
 
   test("a question without a yes for once is cancelled, never answered for good", async () => {
@@ -1324,7 +1381,8 @@ describe("a monadd that starts", () => {
     const second = open(s.at, { pid: 5151, processAlive: (pid) => pid === 4242 });
     second.manager.submit(s.id, s.message());
     await until(() => (second.backends.get(s.id)?.turns.length ?? 0) === 1, "its turn");
-    expect(await soon((second.backends.get(s.id) as Backend).ask("touch x"))).toBe(NONE);
+    const backend = second.backends.get(s.id) as Backend;
+    expect([backend.hooks.nothingAsks?.(), await soon(backend.ask("touch x"))]).toEqual([false, NONE]);
     second.backends.get(s.id)?.turns[0]?.end();
   });
 });

@@ -16,8 +16,9 @@ what it wants to do, says yes or no, stops it, and goes on with it after anythin
   way beside it. The default stays Claude Code.
 - **For sessions that a person talks with, and nothing else.** A review, a fix, a session about a pull request and a mixed one are refused with a
   sentence that names what to take. Those rest on rules that were measured on Claude Code's own tools.
-- **Everything asks.** Neither `skip` nor `auto` can be chosen (record 0018, `harness_cannot`). Only Claude Code has a judge, and
-  what a session without questions would mean with Codex's sandbox was not looked at.
+- **Everything asks, until a person chooses on a phone that nothing does** (record 0018, `skip`, since 2026-12-30). Then Codex also works without its
+  sandbox, for each answer to a message that was signed for that (record 0019). That Codex decides by itself (`auto`) cannot be chosen: it has a
+  judge, but one that works only where Codex does not ask before everything.
 - **At the computer and on a phone.** `GET /app/v1/machine` has it right after Claude Code, and a start from a phone is judged like one with
   Claude Code. At first it was only for the computer. A session from there is on the phone like every other, and a yes counts from both.
 - **A chat stays with its harness.** None goes from Codex to another one or from another one to Codex: each keeps the conversation in its own
@@ -64,13 +65,15 @@ The files can change while the question waits, and Codex goes by what is there w
 and where it is another one now, the person gets that one. This holds for a phone and for a terminal. A file that changes in the moment
 between that look and Codex's own is not seen.
 
-The two reasons:
+The three reasons:
 
 - `With a yes Codex may also run this outside its sandbox, where it can do all that you can on this computer, the network included.`
 - `Codex ran this in its sandbox after your yes, and there it failed. With another yes it runs again, outside the sandbox, where it can do all
   that you can on this computer, the network included.`
+- `Codex runs this without its sandbox, where it can do all that you can on this computer, the network included.`
 
-The first one is on every card of a command, because Codex can ask for that at once and does not say so in its question. The choices are
+The first one is on every card of a command, because Codex can ask for that at once and does not say so in its question. The third takes the place of
+both in an answer that began while nothing asked (record 0018): a person gets a question there after "ask again". The choices are
 Codex's own yes for this once and its no. The one that would last for the session is left out, as with Claude Code.
 
 ## What a command prints
@@ -143,6 +146,9 @@ The gate refuses what `/plan`, `/rename`, `/compact`, `/mcp`, `/review`, `/revie
 offered, and typed all the same they get `This command works only in Codex's own terminal.` `/status`, `/skills` and the skills that
 Codex brings along (`$name`) are there.
 
+The adapter answers `/status` by itself, and what it says of the sandbox is that of its own mode, not what the gate writes. Where nothing asks
+that would be untrue, so monad puts `**Sandbox:** off while nothing asks` in the place of that line.
+
 ## The sign-in
 
 `monad harness login codex` runs the pinned Codex's own `login --device-auth` for monad's own home: a link and a code, which a person can finish
@@ -190,7 +196,8 @@ On a Linux that forbids the sandbox Codex is `not_available`, and the list and t
 Built 2026-12-24. No capability: whether a computer offers Codex says the entry in the list, and since the same day also that it takes
 no fix and reads nothing unasked (`modes`, `readsUnasked`, record 0016).
 
-**The entry** is right after Claude Code, with the models that Codex names and the efforts of each. Only `ask` is offered in `permissions`. One
+**The entry** is right after Claude Code, with the models that Codex names and the efforts of each. `permissions` offers `ask`, and `skip` to a phone
+that the computer allows it, with the sentence that Codex then has no sandbox (record 0018, "What a phone can choose"). One
 that is not ready has no models, or, as with Claude Code, those that the last session named, where only the one that ran has its efforts.
 
 | State | When | What the person reads |
@@ -228,7 +235,7 @@ that is not ready has no models, or, as with Claude Code, those that the last se
 - **In a folder that a phone picked nothing of the folder's runs.** Codex holds every folder for untrusted and its own git finds no repository (record 0019), and
   the adapter reads nothing there. A test picks a folder with settings, hooks, rules, tool servers and git programs for both, and looks at the disk.
 - **What Codex cannot have** is refused with the sentence that the computer uses: a review and a fix (`mode_refused`), its own terminal's commands
-  (`command_refused`), and a session without questions (`permissions_refused`, `harness_cannot`).
+  (`command_refused`), and a session in which it decides by itself (`permissions_refused`, `harness_cannot`).
 - **Another agent for a chat** gets 400 `model_unavailable` and `A chat stays with the agent that it began with. For another agent start a new
   chat.` That holds for `PUT options` and for the signed agreement of record 0017, before anything is looked at.
 - **No agreement is asked for.** Who picks Codex for a new chat has chosen who gets it, as with Claude Code.
@@ -270,6 +277,7 @@ what a phone gets of a command that runs, a second question about one command, a
 ## Tests
 
 `packages/backends/test/codex/calls.test.ts` (the cards), `codex-harness.test.ts` (cards, stop, commands, model and effort through monad's session manager),
+`codex-nothing-asks.test.ts` (an answer in which nothing asks, "ask again" and Stop in the middle of it, `/status` there, and that the next one has its sandbox),
 `codex-life.test.ts` (a restart, each crash and each hang, a gate that ended Codex, each start that fails, a conversation that is broken or taken), `packages/engine/test/codex-backend.test.ts` (the
 modes, the idle end, the refused commands), `apps/daemon/test/codex-monadd.test.ts` (a real monadd, a phone and a kill of monadd),
 `app-card-codex.test.ts` (its card on a phone), `packages/backends/test/codex/codex-look.test.ts` (each state, and that a look leaves nothing behind),

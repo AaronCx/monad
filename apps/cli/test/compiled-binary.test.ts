@@ -121,7 +121,9 @@ describe("a compiled monadd that a vendor's program starts is monad's gate: code
     monadd = build("daemon", "monadd", "monadd-gate");
   }, 120_000);
 
-  everyActionAsks("agent-full-access", FIRST_MODEL, () => monadd);
+  for (const nothingAsks of [false, true]) {
+    everyActionAsks("agent-full-access", FIRST_MODEL, { program: () => monadd, nothingAsks });
+  }
   // Or that opencode starts in place of a shell (decision record 0021).
   everyOpencodeActionAsks("a compiled monadd as its gate", () => monadd);
 });

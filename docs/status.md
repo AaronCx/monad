@@ -10,8 +10,8 @@ one, once a person agreed that this provider gets it; what an Ollama, LM Studio,
 `monad model` sets up the rest. The app asks for that agreement before a start and in a chat. No real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
 of a file and foreign tool, and asking stays the default. A phone that the computer allows it can choose that one session asks
 nothing, or that Claude decides there by itself; the app has the rows and the page for that, tried with a stand-in for the computer only. A person can pick Codex for a session, at the computer or on a phone, with a
-sign-in of its own (`monad harness login codex`); everything asks there, and no real account was tried. The same holds for opencode, with a key of one of five
-companies or a ChatGPT, GitHub Copilot or SuperGrok plan (`monad harness login opencode`). The phone's general screens, the one for
+sign-in of its own (`monad harness login codex`); no real account was tried. The same holds for opencode, with a key of one of five
+companies or a ChatGPT, GitHub Copilot or SuperGrok plan (`monad harness login opencode`). Everything asks with both, until a phone chooses that nothing does. The phone's general screens, the one for
 questions among them, are in this source tree, and
 were used on simulators. The R1 brief and the app's brief are the plans; this file is where the work stands: what
 landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
@@ -57,6 +57,8 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 6b, monadd starts by itself on a Mac | `feat/daemon-install` | built, its own pull request: see below. Tried with the real launchd, not with a real restart |
 | Workflows of Claude Code, and ultracode | `feat/ultracode` | built on the computer's side, its own pull request: see below. The app needs nothing for it |
 | A door for the home network | `feat/home-door` | built on the computer's side (`ways-v1`), its own pull request: see below. The app does not use it yet, and no iPhone has tried it |
+| Nothing asks, with Codex too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below |
+| Nothing asks, with opencode too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below. The app has the choice since #117 |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7 to 10 | | not started |
 
@@ -87,6 +89,35 @@ Tailscale: TLS 1.3 on port 7333, with the key that the phone has from the pairin
 - Not tried: an iPhone, the question of iOS about the local network, a firewall, and a real network at all. The tests stay on loopback. On Windows only CI has run it.
 - On Windows an agent no longer keeps a port that monadd closed (record 0023, "Tests"). Not tried: a monadd that is killed there while a client is connected and an agent lives on. The agent may hold
   that connection, and the next monadd then finds its port in use.
+## Nothing asks, with Codex too
+
+Built 2026-12-30 on `feat/nothing-asks`, on top of the next section. The yes alone would not do it: Codex runs a command in its sandbox after a yes, and what fails there
+after a moment fails with no question, so nobody would hear of it. So an answer in which nothing asks has no sandbox. Codex asks all the same, and each thing
+is in the log.
+
+- **The gate takes the sandbox away for one turn**, by a file that monad writes or removes before each message and that the gate uses up (record 0019).
+  The next message has its sandbox again. After "ask again" in the middle of an answer the rest of it asks, and the card says that there is no sandbox.
+- **What a person reads:** the offer on the phone and the log as it begins say that Codex's sandbox is off. What `monad permissions allow skip` says before the word
+  `ALLOW` does too, and that one message can go on for long. The offer does not have the second, which holds with every harness: the app has to say it at the choice.
+- **A session whose folder holds the computer's temp folder** (`/tmp` itself, for one) starts neither with Codex nor with opencode any more: the files of each start lie there.
+- Tried with the pinned Codex against a made-up model, on a Mac with Apple's chip: the 15 actions without the sandbox, each with a no and a yes; a write outside, a temporary
+  file, the network and a commit, each after a moment; "ask again", Stop, a new monadd, a repository that wants to act by itself. Not with a real account, and not on Linux or
+  Windows by hand.
+
+## Nothing asks, with opencode too
+
+Built 2026-12-30 on `feat/nothing-asks`, from `2934ed95`. A phone could choose that nothing asks in a session with Claude Code or with monad's own loop, and was
+refused with opencode. Now it can there, by the same rules (record 0018): in the registered folder itself, with a phone that the computer allows it, each message signed.
+opencode asks as ever, and monad says yes and writes it down.
+
+- An edit whose old text is not there, or is there twice, no longer ends the answer while nothing asks: opencode tells its model, and goes on. Where a
+  person is asked it is refused as before. What else monad refuses of opencode's stays refused, and ends the answer (record 0021).
+- The word that a phone can choose has a sentence for the person now where something is different with that harness (`message` of an offer): that opencode has no
+  sandbox, and that monad still refuses some things. No capability: an app that does not know it shows nothing of it.
+- Why Claude Code alone decides by itself has a truer sentence: `Only Claude Code can decide by itself in monad so far.` The old one said that no other agent has a
+  judge, and Codex has one.
+- Tried with the pinned opencode against a made-up model: every action of the tests with a no, with a yes and with nothing asked; "ask again" and Stop in the middle
+  of an answer. Not with a real model, so how often a model asks for an edit that does not fit is not known.
 
 ## monadd starts by itself
 
@@ -448,7 +479,7 @@ does not cover.
 ### What landed
 
 - **`codex-acp`**, an id like `claude-acp`: `monad run --backend codex-acp`. Only for a session that a person talks with; a review, a fix, a
-  session of a pull request and a mixed one say what to take instead. `skip` and `auto` cannot be chosen there.
+  session of a pull request and a mixed one say what to take instead. `skip` and `auto` could not be chosen there then.
 - **Cards** with the command as it is without its shell, or the change of each file, the folder, and that a yes can count outside
   Codex's sandbox. A second question for a command that failed in the sandbox says that.
 - **`monad harness`** has Codex right after Claude Code, with its state and one next step. **`monad harness login codex`** and

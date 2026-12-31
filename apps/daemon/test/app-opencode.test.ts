@@ -1,7 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import type { GatedLook } from "@aaroncx/backends";
 import { BackendSetupError, NEEDS_MODEL, onlyTalks, STAYS_WITH_PROVIDER } from "@aaroncx/engine";
-import { MachineResponseSchema, SessionOptionsSchema } from "@aaroncx/protocol";
+import { MachineResponseSchema, type PermissionsOffer, SessionOptionsSchema } from "@aaroncx/protocol";
 import { gatedDoor, LOCAL, refusal } from "./fixtures/gated-door.ts";
 import { waitFor } from "./helpers.ts";
 
@@ -50,9 +50,37 @@ test("the machine's list has it with who gets a chat on each model, and what the
   });
   expect(permissions).toEqual([
     { id: "ask", offered: true },
-    { id: "auto", offered: false, reason: "harness_cannot", message: "This agent has no judge that could decide by itself. Only Claude Code has one." },
-    { id: "skip", offered: false, reason: "harness_cannot", message: "With opencode every session asks before each command and each change. That cannot be turned off yet." },
+    { id: "auto", offered: false, reason: "harness_cannot", message: "Only Claude Code can decide by itself in monad so far." },
+    { id: "skip", offered: false, reason: "allow_on_computer", message: "The computer does not allow this phone that yet. Type there once: monad permissions allow skip" },
   ]);
+});
+
+test("a phone that the computer allows it can have nothing ask in a project, and reads before that what is different with opencode", async () => {
+  const s = await setup();
+  s.door.devices.allow("skip", [s.phone.deviceId as string]);
+  const message =
+    "opencode has no sandbox: what it runs can do all that you can on this computer, the network included. monad still refuses some things there, such as a command that is to go on after the answer, and that ends the answer.";
+  const skip = (offers: PermissionsOffer[] = []) => offers.find(({ id }) => id === "skip");
+  const { backends = [] } = MachineResponseSchema.parse((await s.phone.machine()).json);
+  // Of the others the general words are the whole truth.
+  expect(backends.map(({ id, permissions }) => [id, skip(permissions)])).toEqual([
+    ["claude-acp", { id: "skip", offered: true }],
+    ["opencode-acp", { id: "skip", offered: true, message }],
+    [LOCAL, { id: "skip", offered: true }],
+  ]);
+  const options = async (id: string) => SessionOptionsSchema.parse((await s.phone.send("GET", `/app/v1/sessions/${id}/options`)).json);
+  const project = { projectId: s.project.id, model: CLAUDE.id };
+  const { status, json } = await s.start(project, "free", "go", "?permissions=skip");
+  expect([status, json.permissions, s.store.get(json.id)?.permissions]).toEqual([200, "skip", "skip"]);
+  expect(skip((await options(json.id)).permissions)).toEqual({ id: "skip", offered: true, message });
+  const before = s.made();
+  const elsewhere: Array<[reason: string, place: object]> = [["own_copy", { projectId: s.project.id, ownCopy: true }], ["chat", {}], ...s.inPicked.map((picked): [string, object] => ["picked_folder", picked])];
+  for (const [reason, place] of elsewhere) {
+    const refused = await s.start({ ...place, model: CLAUDE.id }, undefined, "go", "?permissions=skip");
+    expect([reason, refused.status, refused.json.error.reason]).toEqual([reason, 403, reason]);
+  }
+  expect(s.made()).toEqual(before);
+  expect(skip((await options((await s.started200({ model: CLAUDE.id })).id)).permissions)).toMatchObject({ offered: false, reason: "chat" });
 });
 
 test("a start names its model, and one that is not ready or has no such model is refused, before anything is made", async () => {

@@ -61,7 +61,7 @@ import {
   type PermissionsJudge,
   PermissionsRefusedError,
   SENDER_MAY_NOT,
-  STOPS_ASKING,
+  stopsAsking,
   whyItAsks,
 } from "./permissions.ts";
 import {
@@ -477,6 +477,12 @@ export interface BackendHooks {
    * with it. For a backend that says in the log what to do after a no. Optional, and "no" where it is absent.
    */
   wordsFollow?(): boolean;
+  /**
+   * Whether monad would say yes by itself to a question of this moment, because nothing asks (decision record 0018). For a backend
+   * that has to do something else then than ask. Never for a yes of its own: it asks as ever, and monad's yes is in the log.
+   * True only in an answer, from the moment in which its message left. Optional, and "no" where it is absent.
+   */
+  nothingAsks?(): boolean;
   /**
    * The vendor switched the session, on its own, to a mode the session's
    * monad mode does not allow (`reportedModeId` is the vendor's id), for
@@ -1651,7 +1657,7 @@ export class SessionManager {
       }
       const why = this.whyItAsks(record, now, prompt.deviceId);
       if (why !== undefined) {
-        throw new PermissionsRefusedError(why, now, record.backend);
+        throw new PermissionsRefusedError(why, now);
       }
     }
     this.endAbandoned(id);
@@ -1855,7 +1861,7 @@ export class SessionManager {
     }
     const why = this.whyItAsks(record, to, by.deviceId);
     if (why !== undefined) {
-      throw new PermissionsRefusedError(why, to, record.backend);
+      throw new PermissionsRefusedError(why, to);
     }
     const was = this.store.permissionsRow(id);
     if (was?.permissions === to && this.store.ownsRun(was, this.pid)) {
@@ -1870,7 +1876,7 @@ export class SessionManager {
       by: deviceLabel(by.name),
       deviceId: by.deviceId,
       reason: "person",
-      message: STOPS_ASKING[to],
+      message: stopsAsking(to, record.backend),
     };
     try {
       this.appendAndPublish(id, "permissions_changed", payload, () => {
@@ -3626,6 +3632,7 @@ export class SessionManager {
           this.appendAndPublish(id, "error", payload);
         }),
         wordsFollow: () => !isOver(session) && this.wordsFollow(session),
+        nothingAsks: () => !isOver(session) && this.answersItself(id) !== undefined,
         onNoJudgement: whileOpen(() => {
           if (deciding) {
             this.endPermissions(id, "harness");

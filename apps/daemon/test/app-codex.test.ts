@@ -2,8 +2,8 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { GatedLook } from "@aaroncx/backends";
-import { BackendSetupError, onlyTalks, SessionOptionError } from "@aaroncx/engine";
-import { MachineResponseSchema, SessionOptionsSchema } from "@aaroncx/protocol";
+import { BackendSetupError, onlyTalks, SessionOptionError, stopsAsking } from "@aaroncx/engine";
+import { MachineResponseSchema, type PermissionsOffer, SessionOptionsSchema } from "@aaroncx/protocol";
 import { gatedDoor, LOCAL, refusal, TALKS } from "./fixtures/gated-door.ts";
 import { waitFor } from "./helpers.ts";
 
@@ -50,12 +50,37 @@ test("the machine's list has it right after Claude, with its models, and only th
   expect(permissions?.map(({ id, offered, reason }) => [id, offered, reason])).toEqual([
     ["ask", true, undefined],
     ["auto", false, "harness_cannot"],
-    ["skip", false, "harness_cannot"],
+    ["skip", false, "allow_on_computer"],
   ]);
   // The reason that has a path in it stays at the computer.
   seen.listed = { state: "not_available", hint: "Ask there.", detail: "it is in /a/folder" };
   expect((await list())?.[1]).toEqual({ ...entry, state: "not_installed", hint: "Ask there." });
   expect(seen.looks).toBe(0);
+});
+
+test("a phone that the computer allows it can have nothing ask in a project, and reads before that, and in the log, that Codex then has no sandbox", async () => {
+  const s = await setup();
+  s.door.devices.allow("skip", [s.phone.deviceId as string]);
+  const message = "Codex then also works without its sandbox: what it runs can do all that you can on this computer, the network included.";
+  const skip = (offers: PermissionsOffer[] = []) => offers.find(({ id }) => id === "skip");
+  const { backends = [] } = MachineResponseSchema.parse((await s.phone.machine()).json);
+  expect(backends.map(({ id, permissions }) => [id, skip(permissions)])).toEqual([
+    ["claude-acp", { id: "skip", offered: true }],
+    ["codex-acp", { id: "skip", offered: true, message }],
+    [LOCAL, { id: "skip", offered: true }],
+  ]);
+  const options = async (id: string) => SessionOptionsSchema.parse((await s.phone.send("GET", `/app/v1/sessions/${id}/options`)).json);
+  const { status, json } = await s.start({ projectId: s.project.id }, "free", "go", "?permissions=skip");
+  expect([status, json.permissions, s.store.get(json.id)?.permissions]).toEqual([200, "skip", "skip"]);
+  expect(skip((await options(json.id)).permissions)).toEqual({ id: "skip", offered: true, message });
+  expect(s.store.replayKinds(json.id, ["permissions_changed"]).map(({ payload }) => payload)).toMatchObject([{ to: "skip", message: stopsAsking("skip", "codex-acp") }]);
+  const before = s.made();
+  const elsewhere: Array<[reason: string, place: object]> = [["own_copy", { projectId: s.project.id, ownCopy: true }], ["chat", {}], ...s.inPicked.map((picked): [string, object] => ["picked_folder", picked])];
+  for (const [reason, place] of elsewhere) {
+    const refused = await s.start(place, undefined, "go", "?permissions=skip");
+    expect([reason, refused.status, refused.json.error.reason]).toEqual([reason, 403, reason]);
+  }
+  expect(s.made()).toEqual(before);
 });
 
 test.each([
@@ -171,10 +196,8 @@ test("what Codex cannot have is refused with a sentence, in every folder, and no
   for (const picked of s.inPicked) {
     expect(refusal(await s.start({ ...picked, ownCopy: true }))[1]).toBe("not_registered");
   }
-  s.door.devices.allow("skip", [s.phone.deviceId as string]);
   s.door.devices.allow("auto", [s.phone.deviceId as string]);
-  const asks = "With Codex every session asks before each command and each change. That cannot be turned off yet.";
-  expect(refusal(await s.start(project, undefined, "go", "?permissions=skip"))).toEqual([403, "permissions_refused", asks]);
+  expect(refusal(await s.start(project, undefined, "go", "?permissions=skip"))[1]).toBe("permissions_refused"); // The computer does not allow it yet.
   expect(refusal(await s.start(project, undefined, "go", "?permissions=auto"))[1]).toBe("permissions_refused");
   expect(s.made()).toEqual(before);
   // Codex can take a model away after the look: that session never began, and says so each time.

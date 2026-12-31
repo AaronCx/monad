@@ -72,6 +72,16 @@ export async function stillAlive(pids: () => number[], limitMs = 10_000): Promis
   return pids().filter(alive);
 }
 
+/**
+ * Ends programs that belong together, parents first in the list, as if in one moment. Where one goes, the others end by themselves,
+ * so on a slow computer the next one was gone before its turn. Held still first, none can. The children go first, because the system
+ * sends a hangup to those of a parent that is gone. Not on Windows.
+ */
+export function killTogether(pids: number[]): void {
+  pids.forEach((pid) => process.kill(pid, "SIGSTOP"));
+  pids.toReversed().forEach((pid) => process.kill(pid, "SIGKILL"));
+}
+
 /** A zombie is not alive: in a container with no init, killed orphans are never reaped. */
 export function alive(pid: number): boolean {
   if (!WINDOWS) {

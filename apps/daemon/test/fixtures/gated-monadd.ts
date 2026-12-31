@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { methods } from "@agentclientprotocol/sdk";
-import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
+import { DeviceStore, readAppConfig, writeAppConfig } from "@aaroncx/engine";
 import {
   BACKEND_META_KEY,
   type DaemonInfo,
@@ -75,6 +75,16 @@ export class GatedMonadd<B extends Bench> {
     await this.master("POST", `/v1/app/pairing/${opened.id}/confirm`, { digits: phone.digits() });
     expect((await phone.collect()).json?.status).toBe("paired");
     return phone;
+  }
+
+  /** What `monad permissions allow skip` does for the phone once ALLOW was typed: it writes into the database itself. */
+  allowSkip(): void {
+    const devices = new DeviceStore({ dbPath: join(this.bench.state, "monad.db") });
+    try {
+      devices.allow("skip", [this.phone.deviceId as string]);
+    } finally {
+      devices.close();
+    }
   }
 
   /** Another monadd in the place of this one, which is gone, and the phone at its port. */

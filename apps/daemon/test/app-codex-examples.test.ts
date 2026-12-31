@@ -129,6 +129,7 @@ const callOf = async ({ sessionId, seq }: Question) => {
 
 /** On Windows another shell stands around each command. */
 test.skipIf(WINDOWS)("the cards, and what a phone gets of a command while it runs, are those of the example", async () => {
+  on.allowSkip();
   expect((await entry())?.permissions?.filter(({ id }) => id !== "auto")).toEqual(examples.offers.filter(({ id }: { id: string }) => id !== "auto"));
   const id = await start(...examples.cards.map(({ item }: { item: string[] }) => wanted(item)), command(examples.command));
   const cards: Array<{ name: string; item: string[]; card: object }> = [];

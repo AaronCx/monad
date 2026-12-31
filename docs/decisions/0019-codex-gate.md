@@ -38,7 +38,7 @@ goes through the gate. It is `packages/backends/src/codex`:
 | `gate.ts` | what goes through, what is written into it, what Codex has to show, what an answer can be |
 | `trial.ts` | the model server that the gate itself plays for the trial |
 | `run.ts` | the gate as a program: starts Codex, reads both sides, reports |
-| `start.ts` | what a caller uses: `prepareCodexStart`, `confirm`, `opened`, `ended`, `isRunning`, `given`, `refused`, `gone`, `dispose` |
+| `start.ts` | what a caller uses: `prepareCodexStart`, `confirm`, `opened`, `ended`, `nothingAsks`, `isRunning`, `given`, `refused`, `gone`, `dispose` |
 
 ### The pair
 
@@ -73,8 +73,9 @@ starts Bun.
   though nobody was asked.
 - `prepareCodexStart` itself refuses where the tests have not passed (below), whoever calls it.
 - It also refuses a folder that holds monad's state folder, as the home folder does, or that is in it, but for the worktrees and
-  folders that monad makes for sessions. In the sandbox a command may write in the whole folder of the session, so one yes to a
-  harmless command could change the settings that make Codex ask, or Codex itself.
+  folders that monad makes for sessions. And one that holds the computer's temp folder, `/tmp` for example, where the files of each start
+  lie. In the sandbox a command may write in the whole folder of the session, so one yes to a harmless command could change the
+  settings that make Codex ask, or Codex itself, or say to the gate that nothing asks.
 
 ### What goes through
 
@@ -97,6 +98,22 @@ next message works.
 Ask before everything, ask the person (`approvalsReviewer: "user"`), write in the folder only, no network. It is in every
 start and in every turn, so the adapter's modes change nothing. When Codex's own answer, or its news of changed settings, says
 anything wider, Codex is ended.
+
+**The sandbox can be off for one turn: where nothing asks** (record 0018). Then the turn has `dangerFullAccess` in the sandbox's place, and all
+else as ever: Codex asks before everything, and monad says yes and writes it down. Without that a yes would leave a command in the
+sandbox, and what fails there after a moment fails with no second question.
+
+- **monad says it to the gate** with an empty file, `nothing-asks`, in the start's own folder beside the gate's, as the message leaves
+  (`CodexStart.nothingAsks`). It writes the file or takes it away before every message, so one that is left behind counts for nothing. That
+  happens: `/status` gets no turn, since the adapter answers it by itself.
+- **The gate uses it up.** It takes the file away as the first thing that it does with a message, and only a file that it took away
+  counts. So one file is one turn, also where monad did not get to the next one. A file that is not there, or that does not go away,
+  leaves the sandbox on.
+- **Codex may say that it has no sandbox only of that turn.** At a start, as a conversation is opened, in the trial and after the next
+  message it ends Codex as before.
+- **Nothing in the sandbox can write that file:** the sandbox closes the temp folder, and a session whose folder is around it does not
+  start (above). A command that ran without the sandbox and goes on after "ask again" could. It has all that the person has by then, so
+  that is no new right.
 
 ### What Codex has to show before a conversation
 
@@ -192,6 +209,9 @@ the sandbox stops it, Codex can ask a second time, to run it without. A command 
 enough and it reaches the network. So a card for a command of Codex's has to say each time that it may run outside the sandbox. A no
 does nothing in either case.
 
+In an answer in which nothing asks there is no sandbox, and monad's yes is a yes to all that a command does. Where somebody has the
+session ask again in the middle of one, the rest of that answer asks a person, still without the sandbox. The card says so (record 0020).
+
 On Windows Codex has no sandbox without a setup that monad does not do. It then asks for every command all the same, and a yes
 is a yes to all that the command does.
 
@@ -248,6 +268,7 @@ is a yes to all that the command does.
 - **Say on the card where a command runs.** The title is the command alone. When `rawInput.cwd` is not the session's folder, the card has
   to show it: `rm -rf build` can be meant for any folder.
 - **Say on the card that a command may run outside the sandbox**, from the first question on.
+- **Call `nothingAsks` before each message**, with yes or no, and only once it is sure that the message leaves.
 - **Leave "always" out.** The adapter offers it for a change of a file, and the gate makes it a no.
 - **Give no tool servers, pictures or instructions.** They are dropped or refused.
 - **Without a sign-in** `session/new` fails with `Authentication required`. A sign-in through the adapter is refused. It is the pinned
@@ -272,7 +293,8 @@ The two change together, and only after all of this:
    packages is red.
 2. `CODEX_PASSED_ON` is emptied. A kind comes back when every file in `packages/backends/test/codex` and
    `apps/cli/test/compiled-binary.test.ts` has passed there: each of 15 actions in each of the adapter's modes, with a no and a yes, for
-   a model that calls its tools and for one that writes scripts, and through the compiled monadd.
+   a model that calls its tools and for one that writes scripts, and through the compiled monadd. All of them once more without the
+   sandbox: a Codex that asked less there would do things that the log does not have.
 3. The test of all requests shows new ones. They are refused by themselves. One goes onto the list only when it reads or ends
    something, and somebody has read in Codex's source that it does.
 4. New features, tools, kinds of items and files in the home end the start by themselves. Each is read in the source before it goes

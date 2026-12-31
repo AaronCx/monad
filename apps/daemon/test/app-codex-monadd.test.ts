@@ -106,6 +106,28 @@ test("a start in a project: the question is on every phone and at the computer, 
   news.close();
 });
 
+test("a start in which nothing asks, once the computer allows the phone that: all of it is done, each in the log, and a start after that asks", async () => {
+  const start = (id: string) => {
+    const body = { projectId: on.projectId, backend: "codex-acp", mode: "interactive", ownCopy: false, prompt: { id, text: "go" } };
+    return on.phone.challenge().then((nonce) => on.phone.send("POST", "/app/v1/sessions?permissions=skip", { body, nonce }));
+  };
+  expect((await start("free-too-early")).json.error.reason).toBe("allow_on_computer");
+  on.allowSkip();
+  // Late, so that the sandbox would stop the second without a word.
+  const outside = WINDOWS ? `Start-Sleep -Milliseconds 400; ${touch("..\\free-outside.txt")}` : `sleep 0.4; ${touch("../free-outside.txt")}`;
+  bench.model.next.splice(0, Number.POSITIVE_INFINITY, command(touch("free.txt")), command(outside));
+  const { json } = await start("free");
+  expect(json).toMatchObject({ backend: "codex-acp", permissions: "skip", signsMessages: true });
+  await ended(json.id);
+  expect([existsSync(join(bench.repo, "free.txt")), existsSync(join(bench.root, "free-outside.txt"))]).toEqual([true, true]);
+  const by = (await on.log(json.id)).filter(({ kind }) => kind === "permission_resolved").map(({ payload }) => payload.by);
+  expect(by).toEqual(["policy:skip", "policy:skip"]);
+  const id = await started({ projectId: on.projectId }, command(touch("asks.txt")));
+  await on.answer(await on.question(id), "decline");
+  await ended(id);
+  expect(existsSync(join(bench.repo, "asks.txt"))).toBe(false);
+});
+
 test.skipIf(WINDOWS)("a folder that a phone picked starts nothing of its own, through Codex, its adapter or git, and every command there asks", async () => {
   const picked = join(bench.root, "work", "picked");
   mkdirSync(picked);
