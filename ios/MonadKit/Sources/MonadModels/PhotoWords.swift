@@ -138,8 +138,8 @@ public enum PhotoWords {
     /// What a finger is for has to be there to be seen, and somebody had scrolled it away.
     static func notInSight(inDoubt: Bool) -> String {
         inDoubt
-            ? "Not sure whether a message with photos arrived. Trying again needs your fingerprint. Go to the end and tap Again."
-            : "A message with photos was not sent yet, because it needs your fingerprint. Go to the end and tap Again."
+            ? "Not sure whether a message with photos arrived. Trying again needs your fingerprint. Tap Again while its photos are on screen."
+            : "A message with photos was not sent yet, because it needs your fingerprint. Tap Again while its photos are on screen."
     }
     /// It waits on the computer.
     static func waitsForEyes(_ model: String, canChoose: Bool) -> String {
