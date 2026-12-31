@@ -115,11 +115,13 @@ public struct HomeNet: Sendable {
     /// Greets whoever is there, looks at the key and leaves. Nothing of a request is in it, and monadd's server does not hear of it.
     private static func knock(at home: HomeAddress, _ signKey: Data, _ refused: @escaping @Sendable () -> Void) async -> Bool {
         guard let port = NWEndpoint.Port(rawValue: home.port) else { return false }
+        // Its own: the one that all share gets no thread while Swift's threads keep every core busy, and the look ends after some seconds.
+        let queue = DispatchQueue(label: "knock")
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
         sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, done in
             done(ComputerKey.fits(sec_trust_copy_ref(trust).takeRetainedValue(), signKey))
-        }, .global())
+        }, queue)
         let parameters = NWParameters(tls: tls)
         parameters.preferNoProxies = true
         parameters.prohibitedInterfaceTypes = [.cellular]
@@ -135,7 +137,7 @@ public struct HomeNet: Sendable {
             default: break
             }
         }
-        connection.start(queue: .global())
+        connection.start(queue: queue)
         defer { connection.cancel() }
         // Whoever is cancelled gets out of this.
         for await isThere in answers { return isThere }
