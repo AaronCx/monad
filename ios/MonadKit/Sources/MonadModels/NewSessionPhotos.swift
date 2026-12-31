@@ -40,7 +40,7 @@ extension NewSessionModel {
     public func appeared() { screens += 1 }
     public func disappeared() { screens -= 1 }
 
-    /// Nobody signs photos that are not to be seen at that moment.
+    /// Nobody signs them while the sheet is not in sight. The photos can be scrolled away there, or behind the page that says who gets the chat.
     func isInSight(on machine: MachineModel) -> Bool { screens > 0 && machine.isOn && !app.lock.isLocked && !app.lock.isCovered }
 
     /// On the button that starts, while one is on its way.
