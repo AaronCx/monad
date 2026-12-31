@@ -124,6 +124,7 @@ struct FakeChat {
     /// Word for word what monadd says of the same settings, in the examples that the phone's reader is tested with.
     @Test(arguments: examples.map(\.0)) func theListSaysWhoGetsAChat(name: String) async throws {
         let studio = FakeMachine(name: "Build box", address: "build-box")
+        await studio.set(takesPhotos: true)
         await studio.set(providers: try #require(Self.examples.first { $0.0 == name }).1)
         let list = try await Self.phone(studio).machine().backends?.dropFirst().map { $0 } ?? []
         struct Examples: Decodable { struct One: Decodable { var name: String; var answer: MachineInfo }; var examples: [One] }
