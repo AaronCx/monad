@@ -233,13 +233,13 @@ describe.skipIf(VENDOR === undefined)("Claude Code on a local model", () => {
   test.each<[string, object, boolean, string[]]>([
     ["in the home folder, where none asks", {}, true, []],
     ["in another one, where the person allows them", { permissions: { allow: ["Grep", "Glob"] } }, false, []],
-    ["in the home folder, where each is a link to another place in it", {}, true, [".claude.json", ...["history.jsonl", "projects", "paste-cache", "jobs", "usage-data", "feedback"].map((name) => `.claude/${name}`)]],
+    ["in the home folder, where each is a link to another place in it", {}, true, [".claude.json", ...["history.jsonl", "projects", "paste-cache", "jobs", "usage-data", "feedback", "uploads", "file-history", "sessions"].map((name) => `.claude/${name}`)]],
   ])("a search that begins above them finds no chat with Claude and no account, %s", async (_name, settings, isAtHome, links) => {
     const place = placeOf(settings);
     // Of a chat Claude Code keeps more than the chat: what somebody pasted, copies while it writes a file anew, and what it says of one itself.
     for (const file of [
       "projects/other/CHAT.jsonl", "projects/other/CHAT/subagents/agent-1.jsonl", "projects/other/CHAT.jsonl.superseded-1", "history.jsonl", "history.jsonl.tmp.CHAT", "paste-cache/CHAT.txt",
-      "jobs/1/parent-CHAT.jsonl", "usage-data/session-meta/CHAT.json", "feedback/drafts/CHAT.md",
+      "jobs/1/parent-CHAT.jsonl", "usage-data/session-meta/CHAT.json", "feedback/drafts/CHAT.md", "uploads/1/CHAT.txt", "file-history/1/CHAT@v1", "debug/CHAT.txt", "sessions/CHAT.key",
     ]) {
       place.put(`home/.claude/${file}`, "A chat about PLUMS.");
     }

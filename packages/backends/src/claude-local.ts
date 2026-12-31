@@ -101,16 +101,17 @@ export function localCommandEnv(home: string, managed: string | undefined = MANA
 }
 
 /**
- * The files that hold the sign-in and the account, with the copies that Claude Code makes of the latter, and the chats with Claude: no tool
- * that reads or searches gives them to the model, whatever the person allows. What somebody pasted into a chat is in a folder of its own, and by
- * the names in the program there is text of chats in three more, and in files behind whose name something is added. To read anything else in its
- * folder asks, such as a long result, which Claude Code puts beside the chats. Only a rule of the first kind holds for a search that begins
- * above that folder, so one can show lines of the rest. Each holds by whatever name a call has for the file, also where the folder or the file
- * is a link: a rule with a star in the file's name does not do that, so the name alone is there as well.
+ * The files that hold the sign-in and the account, with the copies that Claude Code makes of the latter, and the chats with Claude: no tool that
+ * reads or searches gives them to the model, whatever the person allows. What somebody pasted into a chat is in a folder of its own, and by the names
+ * in the program there is text of chats in three more, and in files behind whose name something is added. Then there are files that came with a chat
+ * or were changed in one, its own notes for finding faults, and a key for each session that runs. To read anything else in its folder asks, such as a
+ * long result, which Claude Code puts beside the chats. Only a rule of the first kind holds for a search that begins above that folder, so one can
+ * show lines of the rest. Each holds by whatever name a call has for the file, also where the folder or the file is a link: a rule with a star in the
+ * file's name does not do that, so the name alone is there as well.
  */
 const SECRET_FILES: RefusingRules = {
   deny: [
-    ...[".credentials.json", "backups/**", "projects/**/*.jsonl*", "history.jsonl", "history.jsonl*", "paste-cache/**", "jobs/**", "usage-data/**", "feedback/**"].map((name) => `Read(~/.claude/${name})`),
+    ...[".credentials.json", "backups/**", "projects/**/*.jsonl*", "history.jsonl", "history.jsonl*", "paste-cache/**", "jobs/**", "usage-data/**", "feedback/**", "uploads/**", "file-history/**", "debug/**", "sessions/**"].map((name) => `Read(~/.claude/${name})`),
     "Read(~/.claude.json)",
     "Read(~/.claude.json*)",
   ],

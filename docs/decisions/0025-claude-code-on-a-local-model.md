@@ -56,7 +56,7 @@ never sends the person's sign-in. With the address alone it does.
 | Setting | Why |
 |---|---|
 | No tool reads `~/.claude/.credentials.json`, `~/.claude.json` and the copies that Claude Code makes of the latter in `~/.claude/backups`, also through a link | The sign-in and the account |
-| No tool that reads or searches gives a chat with Claude (`~/.claude/projects/**/*.jsonl*`), what was typed or pasted in one (`history.jsonl`, `paste-cache`), or what else has text of one (`jobs`, `usage-data`, `feedback`), this chat's own included | The person agreed to give this server one chat, and not those. A command that would asks first: see "Consequences" |
+| No tool that reads or searches gives a chat with Claude (`~/.claude/projects/**/*.jsonl*`), what was typed or pasted in one (`history.jsonl`, `paste-cache`), or what else has text of one (`jobs`, `usage-data`, `feedback`, `debug`), came with one or was changed in one (`uploads`, `file-history`), this chat's own included. Nor the keys of the sessions that run (`sessions`) | The person agreed to give this server one chat, and not those. A command that would asks first: see "Consequences" |
 | To read anything else below `~/.claude` asks. A search that begins above that folder does not: see "Consequences" | The memory is there, and long results. Claude Code puts one of this chat there too, for the model to read, so it cannot be closed |
 | `NO_PROXY` for this computer | A proxy of the person's would get the chat |
 | Telemetry off, by both of its switches (`CLAUDE_CODE_ENABLE_TELEMETRY` and `ENABLE_BETA_TRACING_DETAILED`), and what is not needed off | Either can send the messages to a server that collects such things |
@@ -107,7 +107,7 @@ What an answer that failed says is monad's sentence for that server, or one of i
   model has the chats and what was typed in them. The door does not catch those: nothing in them tells it what they are.
 - **A search can show lines of the rest of `~/.claude`.** Claude Code asks about the folder in which a search begins, not about each file that it finds. So where a session's folder is the home folder, or where the person allows
   searches, one that begins above `~/.claude` shows the memory, the plans, the lists of tasks and the long results of other chats without a question. The sign-in, the account and the chats themselves stay out of it. MEASURED: a long text that somebody
-  pastes into a chat is in `paste-cache` and not in the history. That `jobs`, `usage-data` and `feedback` have text of chats is known from the names in the program alone: nobody saw it write there.
+  pastes into a chat is in `paste-cache` and not in the history. That `jobs`, `usage-data`, `feedback` and `debug` have text of chats is known from the names in the program alone: nobody saw it write there.
 - `DISABLE_COMPACT=1` in the environment of the person's settings cannot be undone. Such a chat ends when it is full, with a sentence.
 - An LM Studio that has loaded a model with less than 49,152 tokens has no entry for it until it is unloaded.
 
