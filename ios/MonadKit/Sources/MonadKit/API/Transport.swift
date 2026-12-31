@@ -251,8 +251,11 @@ final class BodyBuffer: Sendable {
     /// Only the first end counts. An answer is whole with its last byte, however its request ends: that goes on until all of its
     /// own body is out, and until then somebody can leave or the time can be over. Without its last byte it is not, though
     /// URLSession says so of every answer but a 200 that broke off.
-    func end(_ end: End) {
-        change { state in
+    func end(_ end: End) { ending(end)?.resume() }
+
+    /// The same for whoever holds a lock: the reader that he gets has to go on, and may need that lock for it.
+    func ending(_ end: End) -> CheckedContinuation<Void, Never>? {
+        changing { state in
             guard state.end == nil else { return }
             if state.missing == 0 {
                 state.end = .whole
@@ -261,7 +264,7 @@ final class BodyBuffer: Sendable {
             } else {
                 state.end = end
             }
-        }
+        }.reader
     }
 
     /// Whether all of it came, also when nobody reads it any more.
@@ -296,14 +299,19 @@ final class BodyBuffer: Sendable {
     }
 
     private func change<Result: Sendable>(_ change: (inout State) -> Result) -> Result {
-        let (result, reader) = state.withLock { state in
+        let (result, reader) = changing(change)
+        reader?.resume()
+        return result
+    }
+
+    /// Gives whoever waits for that as well.
+    private func changing<Result: Sendable>(_ change: (inout State) -> Result) -> (result: Result, reader: CheckedContinuation<Void, Never>?) {
+        state.withLock { state in
             let result = change(&state)
-            guard state.hasNews else { return (result, nil as CheckedContinuation<Void, Never>?) }
+            guard state.hasNews else { return (result, nil) }
             defer { state.reader = nil }
             return (result, state.reader)
         }
-        reader?.resume()
-        return result
     }
 }
 
@@ -372,16 +380,16 @@ private class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     func cut(_ what: Cut) {
         let ended = lock.withLock {
             if what == .all { isCut = true }
-            let ended = openings.filter { what == .all || $0.value.body.isStream }
             // In here, or `start` finds neither the opening nor why it is gone.
-            for (task, opening) in ended {
-                opening.body.end(.failed(Self.moved(opening.body)))
+            return openings.filter { what == .all || $0.value.body.isStream }.map { task, opening in
                 openings[task] = nil
+                return (task, opening, opening.body.ending(.failed(Self.moved(opening.body))))
             }
-            return ended
         }
-        for (task, opening) in ended {
+        // Nobody goes on before the lock is open. Swift holds up whoever is told to while his cancel handler runs, and that one can wait for this lock (`leave`).
+        for (task, opening, reader) in ended {
             opening.head?.resume(throwing: Self.moved(opening.body))
+            reader?.resume()
             task.cancel()
         }
     }

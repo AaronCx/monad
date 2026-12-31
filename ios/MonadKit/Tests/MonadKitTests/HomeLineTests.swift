@@ -281,6 +281,39 @@ private enum Certificate {
         #expect(ends["moved"] == 200 && ends["lost", default: 0] > 0)
     }
 
+    /// Both happen when the app comes back to the screen. Swift holds up whoever is told to go on while his cancel handler runs, and that one can wait for the
+    /// lock of the line. Whoever hangs there hangs for good, so nobody in this test waits for him.
+    @Test func aStreamThatIsLeftWhileItIsCutHoldsUpNobody() async throws {
+        let server = try door()
+        defer { server.stop() }
+        let home = try await home(server)
+        let begun = Mutex(0), done = Mutex(0)
+        var dice = Dice(state: 11)
+        for round in 1...100 {
+            // Each stream counts as silent as soon as somebody leaves it.
+            let line = NetworkTransport(home: home, signKey: signKey, silence: .zero)
+            let streams = (0..<2).map { _ in
+                Task { await error { for try await _ in try await line.open(request("/stream")).1 { begun.withLock { $0 += 1 } } } }
+            }
+            try await eventually("two streams") { begun.withLock { $0 } == 2 * round }
+            // On two threads that begin at the same moment, but for so many microseconds.
+            let (start, wait) = (ContinuousClock.now + .microseconds(200), Duration.microseconds(Int.random(in: 0...40, using: &dice)))
+            DispatchQueue.global().async {
+                while ContinuousClock.now < start {}
+                for stream in streams { stream.cancel() }
+                done.withLock { $0 += 1 }
+            }
+            DispatchQueue.global().async {
+                while ContinuousClock.now < start + wait {}
+                line.cut(.streams)
+                done.withLock { $0 += 1 }
+            }
+            try await eventually("both are done in round \(round)") { done.withLock { $0 } == 2 * round }
+            for stream in streams { _ = await stream.value }
+            line.close()
+        }
+    }
+
     /// The knock was a new connection, and an old one can be dead without a word.
     @Test func aNewConnectionLeavesTheOldOneAlone() async throws {
         let late = Late(), server = try door(late: late)
