@@ -1069,7 +1069,7 @@ import Testing
         await sending.value
         #expect(stage.states == [Self.notAsked] && stage.asked.reasons.isEmpty && stage.app.notice == nil)
         #expect(stage.talk.problem == "A message with photos was not sent yet, because it needs your fingerprint. Tap Again while its photos are on screen.")
-        stage.talk.sees(id, true, on: PhotoStage.here, by: PhotoStage.row)
+        try stage.see(id)
         await stage.talk.sendAgain(id)
         try await stage.got("look 1")
         #expect(stage.asked.reasons.count == 1 && stage.talk.problem == nil)
@@ -1089,7 +1089,7 @@ import Testing
         for screen in [old, new] {
             await stage.talk.open()
             stage.talk.enter(screen, isCovered: false)
-            stage.talk.sees(id, true, on: screen, by: PhotoStage.row)
+            try stage.see(id, on: screen)
         }
         stage.talk.leave(old)
         await stage.talk.close()
@@ -1106,7 +1106,9 @@ import Testing
         await stage.before(upload: 1) { await gate.wait() }
         let sending = try await stage.tap("look", Self.one, isSeen: false), id = try stage.talk.firstBelow().id
         try await eventually("on its way") { await gate.isWaitedFor }
+        try stage.see(id)
         for row in [old, new] { stage.talk.sees(id, true, on: PhotoStage.here, by: row) }
+        stage.talk.sees(id, false, on: PhotoStage.here, by: PhotoStage.row)
         stage.talk.sees(id, false, on: PhotoStage.here, by: old)
         await gate.open()
         await sending.value
@@ -1122,13 +1124,222 @@ import Testing
         await stage.talk.open()
         stage.talk.enter(other, isCovered: false)
         let sending = try await stage.tap("look", Self.one, isSeen: false), id = try stage.talk.firstBelow().id
-        stage.talk.sees(id, true, on: other, by: PhotoStage.row)
+        try stage.see(id, on: other)
         stage.talk.leave(other)
+        #expect(stage.talk.looks.isEmpty)
         try await eventually("nobody sees it") { patience.begun == 1 }
         patience.end()
         await sending.value
         #expect(stage.states == [Self.notAsked] && stage.asked.reasons.isEmpty)
         await stage.talk.close()
+        await stage.end()
+    }
+
+    /// On a small screen five photos have no room at once. So each counts from when it was there as a picture, and some of them have to be there by then.
+    @Test(arguments: [false, true]) func eachPhotoHasToBeSeen(rowIsFirst: Bool) async throws {
+        let stage = try await PhotoStage(signs: true, phone: { $0.waitsOut = { _ in } }), talk = stage.talk, gate = Gate()
+        await stage.before(upload: 1) { await gate.wait() }
+        let sending = try await stage.tap("look", Self.one, Self.two, Self.three, isSeen: false), id = try talk.firstBelow().id
+        func shows(_ look: PhotoLook, _ photo: Photo) { talk.shows(look, for: photo.sha256, of: id, on: PhotoStage.here) }
+        if rowIsFirst { talk.sees(id, true, on: PhotoStage.here, by: PhotoStage.row) }
+        for photo in [Self.one, Self.two, Self.three] { shows(.loading, photo) }
+        // The upper ones are above the edge.
+        for photo in [Self.one, Self.two] { shows(.drawn, photo) }
+        shows(.seen, Self.three)
+        talk.sees(id, true, on: PhotoStage.here, by: PhotoStage.row)
+        await gate.open()
+        await sending.value
+        #expect(stage.states == [Self.notAsked] && stage.asked.reasons.isEmpty)
+        #expect(talk.problem == "Not every photo of this message was on screen yet. Look at each, then tap Again.")
+        // Somebody goes up to them, and the last one is below the edge then.
+        shows(.drawn, Self.three)
+        shows(.seen, Self.one)
+        await talk.sendAgain(id)
+        #expect(stage.states == [Self.notAsked] && stage.asked.reasons.isEmpty)
+        shows(.seen, Self.two)
+        // All were there, and nothing of them is by now.
+        for photo in [Self.one, Self.two] { shows(.drawn, photo) }
+        talk.sees(id, false, on: PhotoStage.here, by: PhotoStage.row)
+        await talk.sendAgain(id)
+        #expect(stage.states == [Self.notAsked] && stage.asked.reasons.isEmpty)
+        #expect(talk.problem == "A message with photos was not sent yet, because it needs your fingerprint. Tap Again while its photos are on screen.")
+        talk.sees(id, true, on: PhotoStage.here, by: PhotoStage.row)
+        await talk.sendAgain(id)
+        try await stage.got("look 1 2 3")
+        #expect(stage.asked.reasons.count == 1 && talk.problem == nil)
+        #expect(await stage.uploads() == 3)
+        // Nothing is kept of a message that has gone.
+        try await stage.tap("thanks", Self.one).value
+        #expect(talk.looks.keys.map(\.sha256) == [Self.one.sha256])
+        await stage.end()
+    }
+
+    /// Its square is on screen, and the photo is not in it.
+    @Test(arguments: [nil, .loading, .missed(.missed)] as [PhotoLook?]) func noFingerForAPhotoThatIsNotThereYet(look: PhotoLook?) async throws {
+        let stage = try await PhotoStage(signs: true, phone: { $0.waitsOut = { _ in } }), talk = stage.talk, gate = Gate()
+        await stage.before(upload: 1) { await gate.wait() }
+        let sending = try await stage.tap("look", Self.one, Self.two), id = try talk.firstBelow().id, other = UUID()
+        // As after folding: what was on the screen of before was not on this one.
+        stage.talk.enter(other, isCovered: false)
+        talk.leave(PhotoStage.here)
+        await talk.open()
+        talk.shows(.seen, for: Self.one.sha256, of: id, on: other)
+        if let look { talk.shows(look, for: Self.two.sha256, of: id, on: other) }
+        talk.sees(id, true, on: other, by: PhotoStage.row)
+        await talk.close()
+        await gate.open()
+        await sending.value
+        #expect(stage.states == [Self.notAsked] && stage.asked.reasons.isEmpty)
+        #expect(talk.problem == "A photo of this message is not to be seen here yet. Tap Again once it is.")
+        talk.shows(.seen, for: Self.two.sha256, of: id, on: other)
+        await talk.sendAgain(id)
+        try await stage.got("look 1 2")
+        #expect(stage.asked.reasons.count == 1 && talk.problem == nil)
+        await stage.end()
+    }
+
+    /// While the phone is folded there are two screens for a moment. Nobody has seen on one of them what only the other one had.
+    @Test func eachScreenCountsForItself() async throws {
+        let stage = try await PhotoStage(signs: true, phone: { $0.waitsOut = { _ in } }), talk = stage.talk, gate = Gate(), other = UUID()
+        await stage.before(upload: 1) { await gate.wait() }
+        await talk.open()
+        talk.enter(other, isCovered: false)
+        let sending = try await stage.tap("look", Self.one, Self.two, isSeen: false), id = try talk.firstBelow().id
+        for (photo, screen) in [(Self.one, PhotoStage.here), (Self.two, other)] {
+            talk.shows(.seen, for: photo.sha256, of: id, on: screen)
+            talk.sees(id, true, on: screen, by: UUID())
+        }
+        await gate.open()
+        await sending.value
+        #expect(stage.states == [Self.notAsked] && stage.asked.reasons.isEmpty)
+        talk.shows(.seen, for: Self.one.sha256, of: id, on: other)
+        await talk.sendAgain(id)
+        try await stage.got("look 1 2")
+        #expect(stage.asked.reasons.count == 1)
+        await talk.close()
+        await stage.end()
+    }
+
+    /// Another phone chose the photo, and this one gets it from the computer first.
+    @Test func whatAnotherPhoneChoseIsSeenBeforeItIsSigned() async throws {
+        let patience = Patience(), gate = Gate(), photo = try Photo.square(20, grey: 0.5)
+        let stage = try await PhotoStage(signs: true, phone: { $0.waitsOut = { _ in await patience.wait() } }), talk = stage.talk
+        let row = try await stage.lose(photo, of: "look")
+        await stage.line.before("POST read") { await gate.wait() }
+        let sending = Task { await talk.sendAnew(row) }
+        try await eventually("it is below") { !talk.outbox.isEmpty }
+        let id = try talk.firstBelow().id
+        talk.sees(id, true, on: PhotoStage.here, by: PhotoStage.row)
+        let square = Task { await stage.draw(photo, of: id) }
+        try await eventually("the photo is on its way") { await gate.isWaitedFor }
+        patience.end()
+        await sending.value
+        #expect(stage.states == [Self.notAsked] && stage.asked.reasons.isEmpty)
+        #expect(talk.problem == "A photo of this message is not to be seen here yet. Tap Again once it is.")
+        await gate.open()
+        await square.value
+        await talk.sendAgain(id)
+        try await eventually("the agent has it") { await stage.ids().last == id }
+        #expect(stage.asked.reasons.count == 1)
+        #expect(await stage.uploads() == 0)
+        await stage.end()
+    }
+
+    /// No finger brings a photo back that is neither here nor there. The phone keeps none that the computer had, and forgets them all at its end.
+    @Test func nobodySignsAPhotoThatIsNowhere() async throws {
+        let (one, two) = (try Photo.square(20, grey: 0.2), try Photo.square(20, grey: 0.6)), nowhere = PhotoWords.nowhere(on: "Studio")
+        let first = try await PhotoStage(signs: true), patience = Patience()
+        try await first.tap("first").value
+        try await first.got("first")
+        try await first.tap("look", one, two).value
+        #expect(first.states == [.queued])
+        await first.talk.takeBack(try first.talk.firstBelow().id)
+        let store = first.machine.store
+        try await eventually("it is in the field") { try await store.outbox(for: first.session).flatMap(ConversationModel.photos(in:))?.count == 2 }
+        let stage = try await first.endAndStart(phone: { $0.waitsOut = { _ in await patience.wait() } }), talk = stage.talk, before = await stage.requests()
+        await stage.host.forget(photo: two.sha256)
+        let sending = Task { await talk.send() }
+        try await eventually("sent") { !talk.outbox.isEmpty }
+        let id = try talk.firstBelow().id
+        talk.sees(id, true, on: PhotoStage.here, by: PhotoStage.row)
+        for photo in [one, two] { await stage.draw(photo, of: id) }
+        patience.end()
+        await sending.value
+        #expect(stage.states == [.failed(nowhere)] && talk.problem == nil)
+        await talk.sendAgain(id)
+        #expect(stage.states == [.failed(nowhere)] && talk.problem == nil)
+        #expect(stage.asked.reasons.isEmpty)
+        #expect(await stage.requests() == before)
+        // What it says can be done.
+        await talk.takeBack(id)
+        talk.tray.remove(try #require(talk.tray.items.last).id)
+        await talk.send()
+        try await eventually("without it") { await stage.requests() != before }
+        await stage.end()
+    }
+
+    /// The computer had it, and has room for it no more. This phone still shows it, and has only the small picture.
+    @Test func aPictureOfAPhotoThatIsNowhereIsNotSigned() async throws {
+        let patience = Patience(), photo = try Photo.square(20, grey: 0.5)
+        let stage = try await PhotoStage(signs: true, phone: { $0.waitsOut = { _ in await patience.wait() } }), talk = stage.talk
+        let row = try await stage.lose(photo, of: "look")
+        _ = try await talk.photo(photo.sha256, longest: PhotoShelf.smallTile, isFirst: false)
+        await stage.host.forget(photo: photo.sha256)
+        // As where iOS needs the room.
+        stage.machine.photos.keep(Photo(jpeg: Data(count: 20 << 20)))
+        try #require(stage.machine.photos.jpeg(photo.sha256) == nil)
+        let sending = Task { await talk.sendAnew(row) }
+        try await eventually("it is below") { !talk.outbox.isEmpty }
+        let id = try talk.firstBelow().id
+        talk.sees(id, true, on: PhotoStage.here, by: PhotoStage.row)
+        await stage.draw(photo, of: id)
+        #expect(Array(talk.looks.values) == [.seen])
+        patience.end()
+        await sending.value
+        #expect(stage.states == [.failed(PhotoWords.nowhere(on: "Studio"))] && stage.asked.reasons.isEmpty)
+        await stage.end()
+    }
+
+    /// It is no photo that this app shows, and no wait and no tap changes that. `isUnsure`: an earlier try can have arrived.
+    @Test(arguments: [false, true]) func aPhotoThatCannotBeShownIsNotSigned(isUnsure: Bool) async throws {
+        let patience = Patience()
+        let stage = try await PhotoStage(signs: true, phone: { $0.waitsOut = { _ in await patience.wait() } }), talk = stage.talk, line = stage.line
+        let why = "This message needs your fingerprint, and a photo of it cannot be shown here. Take the message back and take that photo out."
+        let row = try await stage.lose(Self.one, of: "look")
+        await line.before("POST prompt", Self.lose)
+        let sending = Task { await talk.sendAnew(row) }
+        try await eventually("it is below") { !talk.outbox.isEmpty }
+        let id = try talk.firstBelow().id
+        if isUnsure { try stage.see(id) }
+        patience.end()
+        await sending.value
+        await line.forget()
+        #expect(stage.states == [isUnsure ? Self.unsure : Self.notAsked])
+        // On the screen of now its square has a sign in it.
+        let (asked, other) = (stage.asked.reasons.count, UUID())
+        talk.enter(other, isCovered: false)
+        talk.leave(PhotoStage.here)
+        await talk.open()
+        await talk.close()
+        await stage.draw(Self.one, of: id, on: other)
+        talk.sees(id, true, on: other, by: PhotoStage.row)
+        for _ in 0..<2 {
+            await talk.sendAgain(id)
+            #expect(stage.states == [isUnsure ? .unsure("Not sure whether it arrived. \(why)") : .failed(why)] && talk.problem == nil)
+        }
+        #expect(stage.asked.reasons.count == asked)
+        await stage.end()
+    }
+
+    /// Where nobody signs, nothing of this is waited for.
+    @Test func withoutAFingerNobodyHasToSeeThem() async throws {
+        let patience = Patience()
+        let stage = try await PhotoStage(phone: { $0.waitsOut = { _ in await patience.wait() } })
+        let sending = try await stage.tap("look", Self.one, Self.two, isSeen: false), id = try stage.talk.firstBelow().id
+        stage.talk.shows(.missed(.unreadable), for: Self.one.sha256, of: id, on: PhotoStage.here)
+        await sending.value
+        try await stage.got("look 1 2")
+        #expect(patience.begun == 0 && stage.talk.problem == nil)
         await stage.end()
     }
 }

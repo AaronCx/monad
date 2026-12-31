@@ -14,6 +14,18 @@ public enum PhotoMiss: Error, Equatable, Sendable {
     case removed
 }
 
+/// What stands in the square of a photo.
+public enum PhotoLook: Equatable, Sendable {
+    /// The spinner, or nothing yet.
+    case loading
+    /// A sign.
+    case missed(PhotoMiss)
+    /// The picture.
+    case drawn
+    /// The picture, and at least half of it is on screen.
+    case seen
+}
+
 /// The photos of the conversations with one computer: which of them it has, and what a screen shows of them. In memory only, so that no picture of a
 /// conversation stays on the phone.
 @MainActor public final class PhotoShelf {
@@ -103,6 +115,12 @@ public enum PhotoMiss: Error, Equatable, Sendable {
         guard let image = await drawer.image(jpeg, longest: longest) else { throw .unreadable }
         if isTile { tiles.setObject(image, forKey: "\(sha256) \(longest)" as NSString, cost: image.bytesPerRow * image.height) }
         return image
+    }
+
+    /// Whether the computer says that it does not have it. No answer says nothing.
+    func isGone(_ sha256: String) async -> Bool {
+        do throws(PhotoMiss) { _ = try await fetched(sha256, isFirst: true) } catch { return error == .gone }
+        return false
     }
 
     private func fetched(_ sha256: String, isFirst: Bool) async throws(PhotoMiss) -> Data {
