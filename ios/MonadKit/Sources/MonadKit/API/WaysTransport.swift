@@ -81,6 +81,7 @@ public final class WaysTransport: Transport {
         /// - Whatever failed twice has one more try at home, and not two, when nobody can be reached through Tailscale, and after a reason to look. Then
         ///   streams begin anew: one that iOS ended while it held up the app says so only when that is back.
         /// - With another list of addresses all of them end.
+        /// - Where home is all there is nothing counts twice, since nobody else could bring it: each try goes there.
         var misses: [Asked: Int] = [:]
         /// Home was left because something came through Tailscale that it did not bring. Its yes to a knock changes nothing about that.
         var isPassedOver = false
@@ -90,6 +91,8 @@ public final class WaysTransport: Transport {
         var moves: Set<Asked> = []
         /// Nobody could be reached through Tailscale the last time.
         var tailnetFailed = false
+        /// The computer has no other way than home, so nobody is in Tailscale's place. Whoever goes there hears that at once.
+        var isAlone = false
         /// The addresses that are in no network of this phone were asked, and nothing has changed since.
         var hasAskedFar = false
         /// Which look is the newest, and the networks at its start. What an older one finds does not count.
@@ -116,7 +119,7 @@ public final class WaysTransport: Transport {
                 giveOneMoreTry()
                 phase = .unsure
             } else if place == self.place, misses[asked, default: 0] <= before.misses {
-                misses[asked, default: 0] += 1
+                misses[asked] = isAlone ? 1 : misses[asked, default: 0] + 1
             }
         }
 
@@ -138,9 +141,11 @@ public final class WaysTransport: Transport {
     private let onChange: @Sendable () -> Void
     private let state: Mutex<State>
 
-    public init(tailnet: any Transport, signKey: Data, homes: SavedHomes, net: HomeNet, onChange: @escaping @Sendable () -> Void = {}) {
+    public init(
+        tailnet: any Transport, signKey: Data, homes: SavedHomes, isAlone: Bool = false, net: HomeNet, onChange: @escaping @Sendable () -> Void = {}
+    ) {
         (self.tailnet, self.signKey, self.net, self.onChange) = (tailnet, signKey, net, onChange)
-        state = Mutex(State(homes: homes))
+        state = Mutex(State(homes: homes, isAlone: isAlone))
         state.withLock { $0.now.hasHome = !homes.addresses.isEmpty }
         tailnet.onBreak { [weak self] in self?.broke(.tailnet, $0) }
     }
@@ -276,6 +281,19 @@ public final class WaysTransport: Transport {
 
     // MARK: Reasons to look
 
+    /// Whether the computer has no other way than home: no Tailscale, and no relay.
+    public func set(isAlone: Bool) {
+        change { state in
+            guard isAlone != state.isAlone, !state.isClosed else { return }
+            state.isAlone = isAlone
+            // What failed was not the way that it has now.
+            guard isAlone else { return state.tailnetFailed = false }
+            state.giveOneMoreTry()
+            // Whoever waits or asks next goes where the computer still can be.
+            if !state.now.isHome { rest(&state) }
+        }
+    }
+
     /// The whole list that the computer gave now.
     public func set(addresses: [HomeAddress]) {
         change { state in
@@ -400,7 +418,7 @@ public final class WaysTransport: Transport {
         var stages = [state.home.map { [$0.address] } ?? [], near]
         if state.isPassedOver {
             stages = []
-        } else if state.tailnetFailed {
+        } else if state.tailnetFailed || state.isAlone {
             // Whoever asks for a name asks everybody around, and iOS may ask the person. So only where the computer was once found.
             let isKnown = networks.contains(where: state.homes.networks.contains)
             if isKnown || !state.hasAskedFar { stages.append(homes.filter { !$0.isName && !near.contains($0) }) }
@@ -497,10 +515,10 @@ public final class WaysTransport: Transport {
         }
     }
 
-    /// Nobody waits any longer. What was asked at home goes on there until the look has ended.
+    /// Nobody waits any longer. What was asked at home goes on there until the look has ended. Where home is all there is they do wait: elsewhere nobody is.
     private func letGo(_ look: Int) {
         change { state in
-            guard look == state.look, state.phase == .looking else { return }
+            guard look == state.look, state.phase == .looking, !state.isAlone else { return }
             state.phase = .released
             if state.now.isHome, let line = state.home?.line { state.ends.append((line, .streams)) }
             state.now.isHome = false

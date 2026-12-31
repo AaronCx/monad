@@ -185,6 +185,31 @@ let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         home.close()
     }
 
+    /// The computer has another name in Tailscale than when it was paired, or had none then. The request is signed for the address of the pairing all the same.
+    @Test func aNamedTailnetAddressIsWhereItConnects() throws {
+        let line = NetworkTransport(tailnet: TailnetAddress(host: "studio.example.ts.net", port: 7444)), paired = NetworkTransport()
+        for address in ["https://monad.invalid:7443", "https://old.example.ts.net:7443"] {
+            for target in ["/app/v1/machine", "/app/v1/sessions/a%2Fb%3F%25~._-/events?after=7&cursor=2026-12-22T01%3A02%3A03Z%7Ca", "/"] {
+                var request = URLRequest(url: try #require(URL(string: address + target)))
+                (request.httpMethod, request.httpBody) = ("POST", Data([1, 2]))
+                request.setValue("v", forHTTPHeaderField: "Monad-Proof")
+                for isStream in [false, true] {
+                    let sent = line.prepared(request, isStream: isStream), before = paired.prepared(request, isStream: isStream)
+                    #expect(sent.url?.absoluteString == "https://studio.example.ts.net:7444" + target)
+                    // All else is as on the way to the address of the pairing.
+                    #expect(sent.allHTTPHeaderFields == request.allHTTPHeaderFields && sent.httpBody == request.httpBody && sent.httpMethod == "POST")
+                    #expect(sent.timeoutInterval == before.timeoutInterval && before.url == request.url)
+                }
+            }
+        }
+        // It has the certificate of its name, which the system checks. No key of ours is asked for there, and so nobody is taken for one.
+        func whoAnswers(_ line: NetworkTransport) throws -> String { "\(type(of: try #require(line.session.delegate)))" }
+        let home = NetworkTransport(home: HomeAddress(host: "127.0.0.1", port: 1), signKey: Data([4]))
+        #expect(try whoAnswers(line) == whoAnswers(paired) && whoAnswers(line) != whoAnswers(home))
+        #expect(line.session.configuration.allowsCellularAccess && line.session.configuration.proxyConfigurations.isEmpty)
+        for one in [line, paired, home] { one.close() }
+    }
+
     @Test(.timeLimit(.minutes(1))) func afterItWasClosedEverythingFails() async throws {
         let server = try Server { _, connection in send("HTTP/1.1 200 OK\r\n\(signed)Content-Length: 2\r\n\r\nhi", connection) }
         defer { server.stop() }
