@@ -27,6 +27,9 @@ public enum PairingAnswer: Hashable, Sendable {
     case keyGone
 }
 
+/// Where a code came from. The camera sees what is on a screen in front of the person, and a text can have come from anybody.
+public enum CodeSource: Hashable, Sendable { case camera, text }
+
 /// Why a code ended on this phone. Each has a name of its own, so that the screen can say what to do now.
 public enum PairingEnd: Hashable, Sendable, CaseIterable {
     /// The four digits did not fit three times.
@@ -47,6 +50,8 @@ public enum PairingEnd: Hashable, Sendable, CaseIterable {
     case used
     /// The door does not know the code. Nobody signed that.
     case doesNotWork
+    /// Another code with the same id is not the same, so one of the two was changed. The phone cannot know which.
+    case changed
     /// What the phone had kept of it was not whole.
     case broken
     /// One of the phone's two keys for it cannot be used any more.
@@ -58,7 +63,13 @@ public enum PairingNotice: Hashable, Sendable {
     case noLink
     /// A link of the first form, without the computer's keys.
     case olderMonad
+    /// A link of a form that this app does not know yet.
+    case newerMonad
+    /// It came as a text, and only the screen of the computer may show it.
+    case cameraOnly
     case notInTailnet
+    /// A code with addresses at home whose other address is not in Tailscale, or one of which is this phone itself.
+    case leadsAway
     /// This code was taken before, and ended on this phone. The one that ended last gives its reason again.
     case endedBefore
     /// The Keychain did not answer, so the code was not taken.
@@ -107,7 +118,7 @@ public struct PairingFlow: Sendable {
         /// `notice` says why the last code ended, or what was wrong with the last text.
         case scan
         /// A computer with this id is paired already, under this name. With other keys it can be somebody else's, who changed the link. `host`
-        /// is the one that the new code leads to.
+        /// has every place that the new code leads to: nothing of it was checked yet.
         case replace(name: String, host: String, hasOtherKeys: Bool)
         case storing
         case asking
@@ -133,7 +144,7 @@ public struct PairingFlow: Sendable {
         /// What the Keychain has. Without the ended codes no code can be taken, so nil is no answer.
         case stored(StoredPairing, EndedCodes?)
         /// What the camera saw, as often as it sees it, or what was pasted.
-        case read(String)
+        case read(String, from: CodeSource = .text)
         case made(MadeKeys, number: Int)
         /// Whether a new pairing may take the place of the old one.
         case mayReplace(Bool)
@@ -190,7 +201,7 @@ public struct PairingFlow: Sendable {
     private let takesAnyHost: Bool
     /// Of the code that is under way. The question about another one stands before it.
     private var current = State.opening
-    /// As the Keychain has it, but for a door that could not be written.
+    /// As the Keychain has it, but for a door or addresses at home that could not be written.
     private var item: PairingItem?
     private var isLate = false
     private var candidate: Candidate?
@@ -254,14 +265,19 @@ public struct PairingFlow: Sendable {
 
     public var state: State {
         guard let candidate, let old = candidate.question?.old else { return current }
-        return .replace(name: old.name, host: candidate.link.host, hasOtherKeys: old.hasOtherKeys)
+        return .replace(name: old.name, host: candidate.link.places, hasOtherKeys: old.hasOtherKeys)
     }
     /// Whether nothing goes on before the person taps.
     public var isHeld: Bool { held != nil || state == .opening && trouble != nil }
     /// Whom the person pairs with.
     public var host: String? { item?.link.host }
-    /// Whether this is the code that is under way. Whoever looked for another one has only found that one again.
-    public func has(_ text: String) -> Bool { item?.text == text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Whether this is the code that is under way, in either of its two texts. Whoever looked for another one has only found that one again.
+    /// False while it has addresses at home that the phone cannot keep yet: the camera goes on, and sees it once more a moment later.
+    public func has(_ text: String, from source: CodeSource = .text) -> Bool {
+        guard let item, let link = ProofLink(source.read(text), takesTestAddress: takesAnyHost), source == .camera || !link.isForTheCameraOnly
+        else { return false }
+        return item.link.isSamePairing(as: link) && !(isNewerUnwritten && bringsHomes(link))
+    }
 
     // MARK: - What happens
 
@@ -298,7 +314,7 @@ public struct PairingFlow: Sendable {
             return awaited == nil ? tidy() : []
         case .tryAgain: return current == .opening ? [.readStore] : goOnAfterATap()
         case .stored(let stored, let ended): return open(stored, ended, now)
-        case .read(let text): return read(text.trimmingCharacters(in: .whitespacesAndNewlines), now)
+        case .read(let text, let source): return read(source.read(text), source, now)
         case .made(let keys, let number): return made(keys, number, now)
         case .mayReplace(let isYes):
             guard let candidate, let keys = candidate.question?.keys else { return [] }
@@ -368,7 +384,7 @@ public struct PairingFlow: Sendable {
             }
             (isItemLeft, last, notice) = (true, mark.map { ($0, .broken) }, .ended(.broken))
             return tidy()
-        case .item(let item) where ended.has(item.text):
+        case .item(let item) where ended.has(item.link, item.text):
             // The app was ended between the mark and the deletion. Nobody knows here why the code ended, so nothing is said.
             isItemLeft = true
             return tidy()
@@ -447,7 +463,7 @@ public struct PairingFlow: Sendable {
     /// The code is over from here on, whatever the Keychain says to it. Without a reason when it was paired, or another one was read.
     private mutating func leave(_ why: PairingEnd? = nil) {
         guard let item else { return }
-        let mark = EndedCodes.Mark(item.text, readAt: item.readAt)
+        let mark = EndedCodes.Mark(item.link, readAt: item.readAt)
         ended.add(mark)
         last = why.map { (mark, $0) }
         (isMarkMissing, isItemLeft) = (true, true)
@@ -464,28 +480,39 @@ public struct PairingFlow: Sendable {
 
     // MARK: - A code
 
-    private mutating func read(_ text: String, _ now: Int64) -> [Effect] {
+    private mutating func read(_ text: String, _ source: CodeSource, _ now: Int64) -> [Effect] {
         // It could be one that ended.
         if current == .opening {
             notice = .keychain
             return []
         }
-        // Read as in a test first, so that the person hears that it is the address. A code with addresses at home is none for this app yet.
-        guard let link = ProofLink(text, takesTestAddress: true), link.homes.isEmpty else {
-            notice = text.hasPrefix("monad-pair://v1") ? .olderMonad : .noLink
+        // Read as in a test first, so that the person hears that it is the address.
+        guard let link = ProofLink(text, takesTestAddress: true) else {
+            notice = PairingNotice(ofNoLink: text)
             return []
         }
-        guard takesAnyHost || link.isInTailnet else {
-            notice = .notInTailnet
+        guard source == .camera || !link.isForTheCameraOnly else {
+            notice = .cameraOnly
             return []
         }
-        if text == item?.text {
-            (candidate, notice) = (nil, nil)
+        guard takesAnyHost || ProofLink(text, takesTestAddress: false) != nil else {
+            notice = link.homes.isEmpty ? .notInTailnet : .leadsAway
             return []
         }
-        let mark = EndedCodes.Mark(text, readAt: now)
-        if ended.has(mark) {
-            if let last, last.mark.sha256 == mark.sha256 { notice = .ended(last.why) } else { notice = .endedBefore }
+        if let item, item.link.pairingId == link.pairingId {
+            if item.link.isSamePairing(as: link) {
+                (candidate, notice) = (nil, nil)
+                return learn(text, link)
+            }
+            // Either of the two can be the computer's own. Once the approval went out it is the one under way: the four digits had fitted.
+            guard !item.approvalWentOut else {
+                notice = .ended(.changed)
+                return []
+            }
+            return end(.changed)
+        }
+        if ended.has(link, text) {
+            if let last, last.mark.sha256 == EndedCodes.Mark(link, readAt: now).sha256 { notice = .ended(last.why) } else { notice = .endedBefore }
             return []
         }
         if text == candidate?.text || current == .storing { return [] }
@@ -553,6 +580,26 @@ public struct PairingFlow: Sendable {
         self.item = next
         number += 1
         return [.writeItem(next, number: number)]
+    }
+
+    /// The pairing began with the link to copy, and now the camera saw its code on the screen. No step waits for this either. The addresses that
+    /// it has already stay.
+    private mutating func learn(_ text: String, _ link: ProofLink) -> [Effect] {
+        guard bringsHomes(link), !isNewerUnwritten, let next = item?.with(text: text) else { return [] }
+        item = next
+        number += 1
+        return [.writeItem(next, number: number)]
+    }
+
+    private func bringsHomes(_ link: ProofLink) -> Bool { item?.link.homes.isEmpty == true && !link.homes.isEmpty }
+
+    /// The next item is being written, or could not be. What comes of the one before it now would be written over that.
+    private var isNewerUnwritten: Bool {
+        if case .random = held { return true }
+        return switch awaited?.what {
+        case .random, .entry, .approvalOut: true
+        default: false
+        }
     }
 
     private mutating func take(_ answer: PairingAnswer, to question: Question, _ door: String?) -> [Effect] {
@@ -653,6 +700,18 @@ public struct PairingFlow: Sendable {
             return hold(.ask, .notConfirmed)
         case .keyGone: return end(.keyGone)
         }
+    }
+}
+
+extension CodeSource {
+    /// White space comes with a paste. What a camera sees is a code to the byte, or none.
+    fileprivate func read(_ text: String) -> String { self == .text ? text.trimmingCharacters(in: .whitespacesAndNewlines) : text }
+}
+
+extension PairingNotice {
+    fileprivate init(ofNoLink text: String) {
+        let isNewer = text.prefixMatch(of: /monad-pair:\/\/v([4-9]|[1-9][0-9]{1,2})\?/) != nil
+        self = isNewer ? .newerMonad : text.hasPrefix("monad-pair://v1") ? .olderMonad : .noLink
     }
 }
 

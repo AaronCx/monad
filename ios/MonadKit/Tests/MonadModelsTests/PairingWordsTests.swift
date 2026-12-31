@@ -15,7 +15,7 @@ import Testing
         .fault(code: "seal_refused"), .notConfirmed, .keychain, .wrongDigits,
     ]
     private static let notices: [PairingNotice] =
-        [.noLink, .olderMonad, .notInTailnet, .endedBefore, .keychain, .noKey] + PairingEnd.allCases.map(PairingNotice.ended)
+        [.noLink, .olderMonad, .newerMonad, .cameraOnly, .notInTailnet, .leadsAway, .endedBefore, .keychain, .noKey] + PairingEnd.allCases.map(PairingNotice.ended)
 
     private static var all: [String] {
         let steps = [
@@ -62,6 +62,23 @@ import Testing
         }
     }
 
+    /// Which of the two codes was changed is not known, so neither of them is any good.
+    @Test func aCodeThatIsNotTheSameNeedsANewOne() {
+        let words = PairingWords.of(.changed)
+        for part in ["changed on its way", "Make a new code", "the computer's own screen"] { #expect(words.contains(part), "\(part)") }
+    }
+
+    /// A code that this phone does not take can be a good one, so each says what to do with it.
+    @Test func aCodeThatIsNotTakenSaysWhatToDo() {
+        for (notice, parts) in [
+            (PairingNotice.newerMonad, ["newer monad", "Update this app", "scan the code again"]),
+            (.cameraOnly, ["in front of the camera", "the computer's own screen"]),
+            (.leadsAway, ["out of your own network", "out of Tailscale", "did not take it", "your computer's own screen"]),
+        ] {
+            for part in parts { #expect(PairingWords.of(notice).contains(part), "\(part)") }
+        }
+    }
+
     /// The computer keeps the old entry beside the new one, and both have the same name. One that has other keys now has taken off all of
     /// before by itself.
     @Test func whatIsLeftOfTheOldPairingIsSaid() {
@@ -73,7 +90,9 @@ import Testing
 
     @Test func otherKeysAreNoOrdinaryQuestion() {
         for part in [
-            Self.host, "other keys than the Studio that this phone knows", "If monad was not set up anew there, the link was changed on its way", "the computer's own screen",
+            "It leads to \(Self.host).", "other keys than the Studio that this phone knows", "the computer's own screen",
+            // The person can have scanned a screen just now, so it is not only somebody else's link.
+            "If monad was not set up anew on Studio, the code was changed on its way or comes from another computer.",
             "is deleted", "drafts", "messages that were not sent",
         ] { #expect(Self.stranger.contains(part), "\(part)") }
     }

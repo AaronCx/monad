@@ -1234,6 +1234,25 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// Such a link can have come from anybody, also while the person looks for another code than the one under way.
+    @Test func aCodeOfTheScreenIsNoLinkToPaste() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await phone(with: studio)
+        let pairing = app.pairing, code = await studio.openPairing()
+        let screen = code.replacing("://v2?", with: "://v3?") + "&h=192.168.50.20:7333"
+        pairing.take(screen)
+        #expect(pairing.state == .scan && pairing.isLooking && pairing.problem == PairingWords.of(.cameraOnly))
+        pairing.take(code)
+        let six = try await theSix(pairing)
+        pairing.readAnother()
+        pairing.take(screen)
+        #expect(pairing.isLooking && pairing.six == six && pairing.problem == PairingWords.of(.cameraOnly))
+        pairing.take(code)
+        #expect(!pairing.isLooking && pairing.six == six && pairing.problem == nil)
+        #expect(await studio.requests == ["POST /pair", "POST /pair/token"])
+        await app.end()
+    }
+
     /// Whoever comes back to the screen sees the digits, and not a camera.
     @Test func theCameraIsOffWhenTheScreenOpensAgain() async throws {
         let studio = FakeMachine(name: "Studio")
