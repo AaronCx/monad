@@ -122,10 +122,11 @@ import Testing
     private static let refused = "1 message waits here. The model was not accepted. Choose another one, then "
 
     /// "first" waits for an answer, and everything else is over at once.
-    private func open(backend: String? = nil, model: String? = "opus", refuses: Set<String> = []) async throws -> Screen {
+    private func open(backend: String? = nil, model: String? = "opus", refuses: Set<String> = [], takesPhotos: Bool = false) async throws -> Screen {
         let host = FakeMachine(name: "Studio") { $0 == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \($0)")] }
         await host.set(providers: [Self.pc])
         await host.set(refusedModels: refuses)
+        await host.set(takesPhotos: takesPhotos)
         let session = await host.tell("a", backend: backend, model: model)
         let key = SoftwareKey(), own = SoftwareKey()
         let air = try #require(MachineClient(await host.device(named: "Air", key: key), key: key, transport: host))
@@ -255,6 +256,31 @@ import Testing
         #expect(try screen.talk.outbox.map(\.state) == (isFieldFull ? [.withdrawn] : []) && (!isFieldFull || screen.talk.firstBelow().prompt.text == text))
         try await eventually("no button any more") { !screen.talk.canTakeBack(row.id) }
         #expect(!screen.talk.offersTakeBack(row.id))
+        await screen.app.end()
+    }
+
+    /// It was never here, and neither were its photos. Photos alone fill the field too.
+    @Test(arguments: [false, true]) func whatAnotherPhoneSentComesWithItsPhotos(isFieldFull: Bool) async throws {
+        let screen = try await open(takesPhotos: true), talk = screen.talk
+        await screen.send("first")
+        try await eventually("the question") { await !screen.host.open().isEmpty }
+        let photos = [Photo.tiny(2), .tiny(1)]
+        for photo in photos { try await screen.air.upload(photo) }
+        let sent = NewPrompt(text: "go", attachments: photos.map { Attachment(sha256: $0.sha256, name: "One.jpg") })
+        _ = try await screen.air.send(sent, to: screen.session, reason: nil)
+        if isFieldFull { await talk.tray.add([{ .tiny(3) }]) }
+        await talk.takeBack(waiting: sent.id)
+        if isFieldFull {
+            func isBeside() -> Bool { talk.outbox.first { $0.id == sent.id }?.state == .withdrawn }
+            #expect(isBeside() && talk.draft.isEmpty && talk.tray.items.map(\.sha256) == [Photo.tiny(3).sha256])
+            // "Restore" does nothing before the field is empty.
+            await talk.takeBack(sent.id)
+            #expect(isBeside())
+            talk.tray.remove(try #require(talk.tray.items.first).id)
+            await talk.takeBack(sent.id)
+        }
+        #expect(talk.draft == "go" && talk.tray.items.map(\.sha256) == photos.map(\.sha256) && !talk.outbox.contains { $0.id == sent.id })
+        #expect(talk.problem == nil)
         await screen.app.end()
     }
 
