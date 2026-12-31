@@ -390,18 +390,21 @@ longest edge, without the place, the time and the device that the camera wrote i
 shows is not changed, so look at it before you send it.
 
 The photos go to the computer first, one after the other, and the message only when all of them are there. Keep
-the app open until then, because iOS stops an app that is not on screen. Where a message needs your fingerprint,
-it is asked for after the last photo and only while at least half of the photos are on screen. Until the message
-is out **Take back** gives you words and photos back, and in a new session **Stop** ends it before anything has
-started. When a photo does not get through, the message was not sent, and **Again** goes on with what is missing.
-A message behind it waits for you too, also after you took the one with the photos back.
+the app open until then, because iOS stops an app that is not on screen. Where a message in a conversation needs
+your fingerprint, it is asked for after the last photo and only while at least half of the photos are on screen.
+A new session asks for it after the last photo too, while its sheet, or its page about who gets the chat, is on
+screen. Until the message is out **Take back** gives you words and photos back, and in a new session **Stop**
+ends it before anything has started. When a photo does not get through, the message was not sent, and **Again**
+goes on with what is missing. A message behind it waits for you too, also after you took the one with the photos
+back.
 
 The agent gets the photos before the words. They are in a folder of monad's on the computer, and every phone
 paired with it can see them. Photos that were there before you took their message back stay there; the app
 cannot delete them. When 2 GB are full the oldest go, and the conversation says that a photo is not there any
 more. The phone keeps a photo on its own disk only until the computer has its message. What you did not send
-stays on the phone with its photos, also in a session that you archive. The photos in the conversation come from
-the computer, so while it is away their places stay empty until it is back. The words are there all the time.
+stays on the phone with its photos, also in a session that you archive. A phone without room for the photos has
+them only until the app ends or you archive the session. The photos in the conversation come from the computer,
+so while it is away their places stay empty until it is back. The words are there all the time.
 
 The computer needs `photos-v1`; without it there is no button. The button is pale where the model cannot see
 photos or the computer does not know whether it can, before a model is chosen, before the computer has said what
@@ -702,7 +705,9 @@ each tool, with neutral names and paths.
 - The app has no access to the photo library. iOS shows it, and gives the app copies of what the person chose. The app
   removes each once its smaller copy is made.
 - A signed message counts for its photos too, by the hash of each. The app shows the very bytes that it signs, not
-  cut, and asks for the finger only while at least half of the photos of that message are on screen.
+  cut. For a message in a conversation it asks for the finger only while at least half of its photos are on screen.
+  For a start the sheet in which they were chosen has to be open, and the photos can be scrolled away there or behind
+  the page that says who gets the chat.
 - What it does not know stays visible: unknown events, states and kinds are kept as they came. What it
   cannot read is shown as such, with its place in the conversation, and takes nothing else with it.
 - The same log gives the same rows, by whichever way it came: live, in pages, or with the app ended
