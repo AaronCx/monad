@@ -509,12 +509,15 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
             let file: JSONValue = ["type": "resource_link", "uri": .string("monad-attachment:\(Self.hashes[1])"), "name": "build.log", "mimeType": .string(kind), "size": 12]
             let both = try row([photo, file, words("Look")])
             #expect(both.content == .prompt(text: "[build.log]\nLook", id: "p") && both.pictures?.map(\.sha256) == [Self.hashes[0]], "\(kind)")
+            // Without the file it would be another message, so the row says that it had one.
+            #expect(both.hasOtherFile == true, "\(kind)")
             let alone = try row([file])
-            #expect(alone.content == .prompt(text: "[build.log]", id: "p") && alone.pictures == nil, "\(kind)")
+            #expect(alone.content == .prompt(text: "[build.log]", id: "p") && alone.pictures == nil && alone.hasOtherFile == true, "\(kind)")
         }
         // One that says nothing of its kind is of a computer that has only photos.
         let plain: JSONValue = ["type": "resource_link", "uri": .string("monad-attachment:\(Self.hashes[0])"), "name": "Photo 1.jpg"]
         #expect(try row([plain]).pictures?.count == 1)
+        for one in [try row([plain]), try row([photo, words("Look")]), try row([words("[build.log]\nLook")])] { #expect(one.hasOtherFile == nil) }
     }
 
     /// The words of a person are no photo, whatever is in them. That is written down, because a copy of an older app has the photos so.
