@@ -502,6 +502,21 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         #expect(try self.row([["type": "audio", "uri": .string("monad-attachment:\(Self.hashes[0])")]]).pictures == nil)
     }
 
+    /// A later app can send more than photos. What is no photo is named, and is not looked for as one.
+    @Test func whatIsNoPhotoIsNamed() throws {
+        let photo = link("monad-attachment:\(Self.hashes[0])")
+        for kind in ["text/plain", "image/heic", ""] {
+            let file: JSONValue = ["type": "resource_link", "uri": .string("monad-attachment:\(Self.hashes[1])"), "name": "build.log", "mimeType": .string(kind), "size": 12]
+            let both = try row([photo, file, words("Look")])
+            #expect(both.content == .prompt(text: "[build.log]\nLook", id: "p") && both.pictures?.map(\.sha256) == [Self.hashes[0]], "\(kind)")
+            let alone = try row([file])
+            #expect(alone.content == .prompt(text: "[build.log]", id: "p") && alone.pictures == nil, "\(kind)")
+        }
+        // One that says nothing of its kind is of a computer that has only photos.
+        let plain: JSONValue = ["type": "resource_link", "uri": .string("monad-attachment:\(Self.hashes[0])"), "name": "Photo 1.jpg"]
+        #expect(try row([plain]).pictures?.count == 1)
+    }
+
     /// The words of a person are no photo, whatever is in them. That is written down, because a copy of an older app has the photos so.
     @Test func whoeverWritesSuchAnAddressSendsNoPhoto() throws {
         let address = "monad-attachment:\(Self.hashes[0])"

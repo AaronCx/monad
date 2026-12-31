@@ -270,7 +270,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     public func message(ofWaiting id: String, in session: String) async throws(MachineFailure) -> NewPrompt? {
         let rows = try await readQueue(of: session, signatures: false).wire["prompts"]?.array
         guard let row = rows?.first(where: { $0["id"]?.string == id }), let text = row["text"]?.string else { return nil }
-        // Without its photos it would be another message, so then it stays where it is.
+        // Without its photos it would be another message, so then it stays where it is, and so does one with a file that is no photo.
+        guard row["attachments"]?.array?.allSatisfy({ Picture.isKind($0["kind"]) }) != false else { throw .unreadable("Invalid waiting queue response.") }
         let photos: [Attachment]? = try row["attachments"].map { list throws(MachineFailure) in try read(encode(list) ?? Data()) }
         return NewPrompt(id: id, text: text, attachments: photos ?? [])
     }
