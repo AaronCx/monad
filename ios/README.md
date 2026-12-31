@@ -338,8 +338,10 @@ example one that you took back, or one from another device. It is pale, with **T
 below it stands how its turn ended. As long as no other message came after it and nothing sends it any more, it has
 **Send again**. The phone then asks the computer first what became of it, and it runs once, however often and on
 however many phones you tap. When the chat is too long for its model, **Choose** stands there until another model is
-chosen, because the same one would not take it either. A row that says that a message had to wait has **Take back**
-while that waits, unless the message stands below the conversation, where it has its own.
+chosen, because the same one would not take it either. A message with a file that is no photo, from a later app on
+another device, has neither: this app would send it without the file, and it says so. A row that says that a
+message had to wait has **Take back** while that waits, unless the message stands below the conversation, where it
+has its own.
 
 Messages of one conversation go out one after the other. One that still waits on the phone has not
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,

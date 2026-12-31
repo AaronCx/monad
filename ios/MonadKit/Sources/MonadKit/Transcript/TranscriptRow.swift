@@ -22,6 +22,8 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     /// Of a message: its photos, in their order. Nil without any. Empty where its own words begin with the address of one: in a copy of an older app
     /// that is a photo, and there this is nil.
     public var pictures: [Picture]?
+    /// Of a message with a file that is no photo. A later app can send one, and this one has only its name. Nil without any.
+    public var hasOtherFile: Bool?
 
     public var id: Int64 { position }
 
