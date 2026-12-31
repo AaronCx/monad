@@ -26,6 +26,7 @@ setDefaultTimeout(60_000);
 
 const LOGIN = "owner@example.com";
 const MACHINE_ID = crypto.randomUUID();
+const ADDRESS = "https://machine.example.ts.net:7443";
 const machineKey = () => publicKeyOf(generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey);
 const KEYS = { signKey: machineKey(), agreeKey: machineKey(), fingerprint: "the fingerprint of both" };
 
@@ -60,13 +61,13 @@ function setup(options: { testMode?: boolean } = {}) {
   books.push(book);
   stores.push(devices);
   const open = (): ProofPairingLink => {
-    const answer = book.open(KEYS);
+    const answer = book.open(KEYS, ADDRESS);
     if (!("opened" in answer)) {
       throw new Error("no pairing opened");
     }
     const { id, secret } = answer.opened;
     const { signKey, agreeKey } = KEYS;
-    return { address: "https://machine.example.ts.net:7443", pairingId: id, secret, machineId: MACHINE_ID, signKey, agreeKey };
+    return { address: ADDRESS, pairingId: id, secret, machineId: MACHINE_ID, signKey, agreeKey };
   };
   const link = open();
   return {
@@ -151,7 +152,7 @@ const otherSecret = (fill: number) => toBase64Url(new Uint8Array(32).fill(fill))
 describe("PairingBook", () => {
   test("one pairing at a time; the open one comes back instead", () => {
     const { book, id } = setup();
-    const again = book.open(KEYS);
+    const again = book.open(KEYS, ADDRESS);
     expect("busy" in again && again.busy.id).toBe(id);
     expect(book.status(id)?.state).toBe("open");
   });
@@ -225,7 +226,7 @@ describe("PairingBook", () => {
     expect(ask(s, p)).toEqual({ ok: false, code: "pairing_expired" });
     expect(collect(s, p)).toEqual({ ok: false, code: "pairing_expired" });
     expect(book.confirm(id, p.digits())).toMatchObject({ ok: false, code: "not_waiting" });
-    expect(book.open(KEYS)).toHaveProperty("opened");
+    expect(book.open(KEYS, ADDRESS)).toHaveProperty("opened");
   });
 
   test("five wrong secrets burn it, and then the right one is refused too", () => {

@@ -44,6 +44,8 @@ interface Pairing {
   secret: Uint8Array;
   /** The machine's keys that the code shows. */
   keys: Pick<AppKeys, "signKey" | "agreeKey" | "fingerprint">;
+  /** The address that the code has. Its phone signs that one, and no request with another counts. */
+  address: string;
   expiresAt: number;
   state: PairingState;
   /** When it ended without a device. */
@@ -102,8 +104,8 @@ export class PairingBook {
     this.now = deps.now ?? Date.now;
   }
 
-  /** Opens a pairing under the machine's keys; while one is open, nothing changes and its status comes back instead. */
-  open(keys: Pairing["keys"]): { opened: OpenedPairing } | { busy: PairingStatus } {
+  /** Opens a pairing under the machine's keys and the address of its code; while one is open, nothing changes and its status comes back instead. */
+  open(keys: Pairing["keys"], address: string): { opened: OpenedPairing } | { busy: PairingStatus } {
     this.expire();
     if (this.current && LIVE.includes(this.current.state)) {
       return { busy: this.statusOf(this.current) };
@@ -113,6 +115,7 @@ export class PairingBook {
       id: randomUUID(),
       secret,
       keys,
+      address,
       expiresAt: this.now() + PAIRING_LIFE_MS,
       state: "open",
       wrongSecrets: 0,
@@ -139,6 +142,11 @@ export class PairingBook {
    */
   knows(id: string): boolean {
     return this.find(id) !== undefined;
+  }
+
+  /** What the phone of this pairing signs as this computer's address. */
+  addressOf(id: string): string | undefined {
+    return this.find(id)?.address;
   }
 
   /** Who may ask for the pairing: the phone that took it. Undefined for an id that nobody knows, or that nobody took. */
@@ -356,6 +364,7 @@ export class PairingBook {
       machineKeys: pairing.keys.fingerprint,
       pairingId: pairing.id,
       login,
+      address: pairing.address,
     });
     pairing.deviceId = deviceId;
     pairing.state = "paired";

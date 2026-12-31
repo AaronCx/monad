@@ -224,13 +224,20 @@ export class AppDoor {
   }
 
   /**
-   * The ways to this computer besides its public address (decision record 0023). The relay is there also while the line to it
-   * is down: a phone needs it when it is away, and hears nothing new then.
+   * The ways to this computer besides the address that a phone knows (decision record 0023). The relay is there also while the line to it
+   * is down: a phone needs it when it is away, and hears nothing new then. The address in Tailscale is news to a phone that knows
+   * another one: it was paired before the computer had this one.
    */
-  ways(): Way[] {
+  ways(device?: DeviceRecord): Way[] {
     const { home, relay } = this;
     const hosts = home?.hosts() ?? [];
-    return [...(home && hosts.length > 0 ? [{ kind: "home" as const, hosts, port: home.port }] : []), ...(relay ? [relay.way] : [])];
+    const tailnet = device?.address === undefined ? undefined : tailnetAddress(this.config());
+    const ways: Way[] = home && hosts.length > 0 ? [{ kind: "home", hosts, port: home.port }] : [];
+    if (tailnet !== undefined && tailnet !== device?.address) {
+      const { hostname, port } = new URL(tailnet);
+      ways.push({ kind: "tailnet", host: hostname, port: Number(port) });
+    }
+    return relay ? [...ways, relay.way] : ways;
   }
 
   /** GET /v1/app/ways: what the person switched on, and how it stands. */
@@ -377,7 +384,7 @@ export class AppDoor {
       return refusal(500, "app_keys", error instanceof Error ? error.message : String(error));
     }
     this.forgetOtherKeys(keys);
-    const opened = this.pairings.open(keys);
+    const opened = this.pairings.open(keys, config.address);
     if ("busy" in opened) {
       return {
         status: 409,
@@ -571,7 +578,7 @@ export class AppDoor {
       version: this.options.version,
       mixedEnabled: this.options.mixed !== undefined,
       machineName: () => this.machineName(),
-      ways: () => this.ways(),
+      ways: (device) => this.ways(device),
       devices: this.devices,
       pairings: this.pairings,
       nonces: this.nonces,
@@ -613,7 +620,7 @@ export class AppDoor {
   private async apply(): Promise<void> {
     const config = this.config();
     // A file that cannot be read now says nothing about the door for the home network: that stays as it is, and lets
-    // nobody in without the address in the file.
+    // nobody in without the machine's id in the file.
     const unread = this.lastConfigError !== undefined;
     // Both before all the rest, so that nothing which goes wrong there leaves one open.
     if (!unread && !config?.home) {
@@ -850,5 +857,8 @@ export class AppDoor {
 function refusal(status: number, code: string, error: string): ControlAnswer {
   return { status, body: { error, code } };
 }
+
+/** The address at which the app listener is published in the person's Tailscale network now. */
+const tailnetAddress = (config: AppConfig | undefined): string | undefined => (config?.withdrawn ? undefined : config?.address);
 
 const NO_ADDRESS = refusal(409, "no_address", "this computer has no address for the app yet; run `monad device expose` first");

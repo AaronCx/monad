@@ -23,8 +23,10 @@ export interface DeviceRecord {
   machineKeys?: string;
   /** The pairing that made it. */
   pairingId?: string;
-  /** Tailscale-User-Login seen at pairing. Absent only for a device paired by a monadd in test mode. */
+  /** Tailscale-User-Login seen at pairing. Absent for a device that was paired over the home network, where nobody says it. */
   login?: string;
+  /** This computer's address as the code of its pairing had it: it stands in every text that the phone signs, for good. */
+  address?: string;
   pairedAt: string;
   lastSeenAt?: string;
   revokedAt?: string;
@@ -92,6 +94,7 @@ interface DeviceRow {
   request_key: string | null;
   machine_keys: string | null;
   pairing_id: string | null;
+  address: string | null;
 }
 
 interface AuditRow {
@@ -117,6 +120,7 @@ function rowToDevice(row: DeviceRow): DeviceRecord {
     machineKeys: row.machine_keys ?? undefined,
     pairingId: row.pairing_id ?? undefined,
     login: row.login ?? undefined,
+    address: row.address ?? undefined,
     pairedAt: row.paired_at,
     lastSeenAt: row.last_seen_at ?? undefined,
     revokedAt: row.revoked_at ?? undefined,
@@ -153,7 +157,8 @@ export class DeviceStore {
         revoked_by TEXT,
         request_key TEXT,
         machine_keys TEXT,
-        pairing_id TEXT
+        pairing_id TEXT,
+        address TEXT
       );
       CREATE TABLE IF NOT EXISTS app_audit (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -177,8 +182,9 @@ export class DeviceStore {
         dropped INTEGER NOT NULL
       );
     `);
-    for (const column of ["request_key", "machine_keys", "pairing_id"]) {
-      addColumn(this.db, "app_devices", `${column} TEXT`); // A table from before the proof on both sides.
+    // A table from before the proof on both sides, or from before the address stood with the phone.
+    for (const column of ["request_key", "machine_keys", "pairing_id", "address"]) {
+      addColumn(this.db, "app_devices", `${column} TEXT`);
     }
     this.revokeTokenDevices();
   }
@@ -210,14 +216,15 @@ export class DeviceStore {
       requestKey: string;
       machineKeys: string;
       pairingId: string;
+      address: string;
     },
     now = new Date(),
   ): DeviceRecord {
     this.db
       .query(
         `INSERT INTO app_devices
-           (id, name, key_kind, public_key, login, token_hash, paired_at, request_key, machine_keys, pairing_id)
-         VALUES ($id, $name, $keyKind, $publicKey, $login, $tokenHash, $pairedAt, $requestKey, $machineKeys, $pairingId)`,
+           (id, name, key_kind, public_key, login, token_hash, paired_at, request_key, machine_keys, pairing_id, address)
+         VALUES ($id, $name, $keyKind, $publicKey, $login, $tokenHash, $pairedAt, $requestKey, $machineKeys, $pairingId, $address)`,
       )
       .run({
         id: input.id,
@@ -230,6 +237,7 @@ export class DeviceStore {
         requestKey: input.requestKey,
         machineKeys: input.machineKeys,
         pairingId: input.pairingId,
+        address: input.address,
       });
     return this.get(input.id) as DeviceRecord;
   }
@@ -253,6 +261,14 @@ export class DeviceStore {
       )
       .get({ id });
     return row ? { ...rowToDevice(row), requestKey: row.request_key } : undefined;
+  }
+
+  /**
+   * For a phone that an older monadd paired, which wrote no address down: the one with which a request of it was proven. What
+   * app.json has can be another one by now, and that would shut the phone out for good.
+   */
+  keepAddress(id: string, address: string): void {
+    this.db.query("UPDATE app_devices SET address = $address WHERE id = $id AND address IS NULL").run({ id, address });
   }
 
   /** Whether the device that this id stands for, or stood for, was revoked: its own id, or that of its pairing. */
