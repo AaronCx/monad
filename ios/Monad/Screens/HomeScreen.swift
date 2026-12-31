@@ -268,10 +268,16 @@ struct MachineNotice: View {
 
 /// Where the phone lets this app into the local network, once somebody has said no to it.
 struct OpenSettings: View {
+    /// In a row, below words that nobody can tap. Its own are too low for a finger.
+    var isInRow = false
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        Button("Open Settings") { if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) } }
+        Button {
+            if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+        } label: {
+            Text("Open Settings").frame(minHeight: isInRow ? 44 : nil, alignment: .leading).contentShape(.rect)
+        }
     }
 }
 
