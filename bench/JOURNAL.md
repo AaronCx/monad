@@ -393,7 +393,7 @@ holdout trial may be read, and nothing of one is kept but its row.
 
 ### 4. Go on after a cut thought
 
-- Date: written 2026-12-31, before any new data. Check: not yet. Run: not yet.
+- Date: written 2026-12-31, before any new data. Check: made the same day, after that was committed. Run: not yet.
 - Seen before this was written: all results of the runs 2026-12-16, 2026-12-20 and 2026-12-21, the transcripts of their dev trials and the
   model server's log. The idea comes from them, so the dev suite is now used for the fourth time. A good result here says less than one
   for an idea from elsewhere. Only the holdout has not seen it.
@@ -493,17 +493,39 @@ holdout trial may be read, and nothing of one is kept but its row.
   cuts.
 - Time: about 8 hours if it stops after round 2 and about 19 for all five rounds, by the 9.0 minutes a trial of experiment 1 took and with
   6% void tries. Pauses come on top.
-- Still open, and to be set here before the first trial:
-  - whether the thought stays in the later requests of the turn or is only in the next one. The check shows the next answer only, and the
-    loop leaves thoughts out, so only the next one is the plan;
-  - what happens when the answer that was begun is cut again. The server refuses two messages of the model at the end, so both have to
-    become one (tried with the small model: error 400);
-  - what happens when the answer was cut after its thought, in its text. The check has only answers that were cut in the thought;
-  - the line that monad writes at each event, with the tokens up to then, and the script for the verdict with its test;
-  - the place in the diff that shows that nothing changes before the first event.
-- Check: not made yet.
+- What was open when this was written, and is set now, after the check and before the first trial:
+  - The thought is only in the next request, and in no later one of the turn.
+  - When the answer that was begun is cut again, both parts become one message, and the thought of both goes back with it. A third time the
+    same. After three in a row the turn ends as cut.
+  - Where the answer was cut in its text and not in its thought, that text is the beginning, and no words are added. The check had no such
+    answer.
+  - The turn ends as before when the thought has a mark of the chat template in it, when thought and longest answer do not fit, when the
+    server refuses the request, and when the model has nothing to say behind the first words.
+  - At each event monad writes a line with the tokens up to then. Its summary has the number of events and what was used up to the first.
+    `bench/compare-cut.ts` works out the verdict from these. Its test pins the rule.
+  - A trial without an event whose tokens the proxy did not count has 0 on both sides of the token condition, because both builds are the
+    same there. With an event, a missing count goes against the change, as the rule says.
+  - The place in the diff that shows that nothing changes before the first event: in `loop.ts`, `begun` is only ever set where an answer
+    was cut without a call, and without it messages, sizes and the call to the server are the old ones. Beside reading it, 400 made-up chats
+    went through the code of `main` and that of the change: all 1,410 requests up to and with the cut one were the same.
+  - Both runs start in a worktree of the change's own commit, because the switch for it is in `bench/harbor_monad/agent.py`.
+    If at least five trials of a run have an event and no turn went on, the switch was off, and there is no verdict.
+- Check: 2026-12-31, from 14:10. The model server had to go at 14:26, because the PC was needed, and did not come back before the end
+  that was agreed. So there are 11 pairs of the 16. The rule holds from 10 on, with the same shares.
+
+  | | with the thought | without it |
+  | --- | --- | --- |
+  | a whole call, and not cut again | 11 of 11 | 9 of 11 |
+  | cut again | 0 | 2, neither inside a call |
+  | tokens of the answer, median (least to most) | 174 (50 to 519) | 2,652 (80 to 10,000) |
+  | seconds, median | 10 | 42 |
+
+  It needed 8 of 11, and at most 2 fewer than without. So the long run is worth it by the rule. The 11 requests without the thought are
+  10 different ones. The moment with the longer history than the model saw is not among the 11.
+- What the check does not say: that the calls are good ones. Nobody judged them. The difference between the two ways is within what chance
+  gives (11 and 9 of 11). What is clear is the length: the model does not think it all over again, and that leaves more time in a trial.
 - Builds: baseline <commit>, which does not run and is what the diff is read against; change <commit>, one commit on exactly that. Both
-  open until the check has decided.
+  open until the run is agreed on.
 - Run, and earlier runs of the same builds with the reason they do not count: not run yet.
 - Result:
 - Verdict:
