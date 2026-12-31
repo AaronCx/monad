@@ -89,8 +89,9 @@ struct FakeChat {
         (
             "models of a company",
             [
-                Provider("anthropic", ["claude-x"], hasKey: true), Provider("openrouter", ["anthropic/claude-x"], hasKey: true),
-                Provider("openai", ["gpt-x"], address: "a gateway", hasKey: true), Provider("pc", ["qwen3:8b"], address: "one"),
+                Provider("anthropic", ["claude-x"], hasKey: true, seesPictures: true),
+                Provider("openrouter", ["anthropic/claude-x"], hasKey: true, seesPictures: true),
+                Provider("openai", ["gpt-x"], address: "a gateway", hasKey: true), Provider("pc", ["qwen3:8b"], address: "one", seesPictures: false),
                 Provider("studio", ["llama"], address: "here", isHere: true, isRunning: false), Provider("opanai", ["gpt-x"]),
             ]
         ),

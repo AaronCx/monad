@@ -67,6 +67,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var modes: [String]?
         /// Whether its model reads files in the folder without a question where everything asks. Nil like the modes.
         public var readsUnasked: Bool?
+        /// Whether its models see photos. That of a model counts before it. Nil where the computer does not know it.
+        public var seesPictures: Bool?
         /// Who can say yes in a session with it, in a registered folder itself, and for each whether this phone may choose it. Nil from a computer
         /// without modes-v1.
         public var permissions: [PermissionOffer]?
@@ -145,8 +147,8 @@ extension MachineInfo {
 }
 
 extension MachineInfo.Backend {
-    /// What harness-v1, providers-v1 and modes-v1 brought says more of an entry that is good without it, so in a form that this version does not know it is
-    /// missing.
+    /// What harness-v1, providers-v1, modes-v1 and photos-v1 brought says more of an entry that is good without it, so in a form that this version does not
+    /// know it is missing.
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -156,6 +158,7 @@ extension MachineInfo.Backend {
             models: try fields.decodeIfPresent([ModelChoice].self, forKey: .models),
             provider: try? fields.decodeIfPresent(MachineInfo.Provider.self, forKey: .provider),
             modes: try? fields.decodeIfPresent([String].self, forKey: .modes), readsUnasked: try? fields.decodeIfPresent(Bool.self, forKey: .readsUnasked),
+            seesPictures: try? fields.decodeIfPresent(Bool.self, forKey: .seesPictures),
             permissions: (try? fields.decodeIfPresent(Lenient<PermissionOffer>.self, forKey: .permissions))?.items)
     }
 }
@@ -167,12 +170,26 @@ public struct ModelChoice: Codable, Hashable, Sendable, Identifiable {
     /// Nil when nobody knows them yet: Claude tells those of a model only once it ran. Nil too for a model of monad's own loop, and there none
     /// ever come: monadd takes no effort for it. Empty when the model has none.
     public var efforts: [String]?
+    /// Whether it sees photos. Nil where the computer says it only of its backend, or does not know it.
+    public var seesPictures: Bool?
 
-    public init(id: String, name: String, description: String? = nil, efforts: [String]? = nil) {
+    public init(id: String, name: String, description: String? = nil, efforts: [String]? = nil, seesPictures: Bool? = nil) {
         self.id = id
         self.name = name
         self.description = description
         self.efforts = efforts
+        self.seesPictures = seesPictures
+    }
+}
+
+extension ModelChoice {
+    /// What photos-v1 brought says more of a model that is good without it, so in a form that this version does not know it is missing.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try fields.decode(String.self, forKey: .id), name: try fields.decode(String.self, forKey: .name),
+            description: try fields.decodeIfPresent(String.self, forKey: .description), efforts: try fields.decodeIfPresent([String].self, forKey: .efforts),
+            seesPictures: try? fields.decodeIfPresent(Bool.self, forKey: .seesPictures))
     }
 }
 
@@ -694,6 +711,8 @@ public struct SessionOptions: Codable, Hashable, Sendable {
     public var own: [MachineInfo.Backend]?
     /// Who can say yes in this session, and for each whether this phone may choose it. Nil from a computer without modes-v1.
     public var permissions: [PermissionOffer]?
+    /// Whether what the session is on from its next message on sees photos. Nil where the computer does not know it.
+    public var seesPictures: Bool?
 }
 
 /// Whether the computer lets this phone have somebody else than a person say yes, and write where that is so already.
@@ -706,15 +725,16 @@ public struct PermissionOffer: Codable, Hashable, Sendable {
 }
 
 extension SessionOptions {
-    /// What providers-v1, details-v1 and modes-v1 brought says more of an answer that is good without it, so in a form that this version does not know it
-    /// is missing.
+    /// What providers-v1, details-v1, modes-v1 and photos-v1 brought says more of an answer that is good without it, so in a form that this version does
+    /// not know it is missing.
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             models: try fields.decode([ModelChoice].self, forKey: .models), model: try fields.decodeIfPresent(String.self, forKey: .model),
             effort: try fields.decodeIfPresent(String.self, forKey: .effort), backend: try? fields.decodeIfPresent(String.self, forKey: .backend),
             own: (try? fields.decodeIfPresent(Lenient<MachineInfo.Backend>.self, forKey: .own))?.items,
-            permissions: (try? fields.decodeIfPresent(Lenient<PermissionOffer>.self, forKey: .permissions))?.items)
+            permissions: (try? fields.decodeIfPresent(Lenient<PermissionOffer>.self, forKey: .permissions))?.items,
+            seesPictures: try? fields.decodeIfPresent(Bool.self, forKey: .seesPictures))
     }
 }
 

@@ -24,14 +24,16 @@ extension FakeMachine {
         public var leavesOut: String?
         /// Those of its models that can use no tools: they only talk.
         public var onlyTalk: Set<String>
+        /// Whether its models see photos. Nil where the computer does not know it.
+        public var seesPictures: Bool?
 
         public init(
             _ id: String, _ models: [String], address: String? = nil, isHere: Bool = false, hasKey: Bool = false, isRunning: Bool = true, unsaid: Int = 0,
-            isLoading: Bool = false, leavesOut: String? = nil, onlyTalk: Set<String> = []
+            isLoading: Bool = false, leavesOut: String? = nil, onlyTalk: Set<String> = [], seesPictures: Bool? = nil
         ) {
             (self.id, self.models, self.address, self.isHere) = (id, models, address, isHere)
             (self.hasKey, self.isRunning, self.unsaid, self.isLoading, self.leavesOut) = (hasKey, isRunning, unsaid, isLoading, leavesOut)
-            self.onlyTalk = onlyTalk
+            (self.onlyTalk, self.seesPictures) = (onlyTalk, seesPictures)
             if isFound { self.isHere = true }
         }
     }
@@ -91,6 +93,7 @@ extension FakeMachine.Provider {
         fields["provider"] = who(on: machine)
         fields["modes"] = Self.modes(onlyTalks: onlyTalk.contains(model))
         fields["readsUnasked"] = .bool(!onlyTalk.contains(model))
+        fields["seesPictures"] = seesPictures.map(JSONValue.bool)
         if isListed, !isRunning, isHere || isAsked { (fields["state"], fields["hint"]) = ("unreachable", isOff) }
         return .object(fields)
     }

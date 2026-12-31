@@ -289,6 +289,19 @@ import Testing
         #expect(try Self.options(.object(qwen.merging(["own": [7, one, ["id": "native:pc/y"]]]) { $1 })).own?.map(\.id) == ["native:pc/x"])
     }
 
+    @Test func whetherPhotosAreSeenIsReadWhereItIsSaid() throws {
+        func one(_ sees: JSONValue?) -> [String: JSONValue] { ["id": "x", "name": "x"].merging(sees.map { ["seesPictures": $0] } ?? [:]) { $1 } }
+        // Said, not known, and in a form that this version does not know.
+        for (sees, read) in [(true, true), (false, false), (nil, nil), ("yes", nil)] as [(JSONValue?, Bool?)] {
+            let backend = one(sees).merging(["state": "ready", "models": [.object(one(sees))]]) { $1 }
+            let info = try Self.read(["id": "m", "name": "Studio", "platform": "darwin", "version": "0.1.0", "capabilities": [], "backends": [.object(backend)]])
+            #expect(info.backends?.first?.seesPictures == read && info.backends?.first?.models?.first?.seesPictures == read)
+            #expect(info.backends?.first?.models?.count == 1)
+            let options = try Self.options(.object(["models": [.object(one(sees))]].merging(sees.map { ["seesPictures": $0] } ?? [:]) { $1 }))
+            #expect(options.seesPictures == read && options.models.first?.seesPictures == read)
+        }
+    }
+
     /// monadd before harness-v1 says neither what a backend belongs to nor why it is not ready.
     @Test func anOlderComputerIsReadAsBefore() throws {
         let info = try Self.read(backends: [
