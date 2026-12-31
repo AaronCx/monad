@@ -2317,6 +2317,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
             problem =
                 switch unseen(place) {
                 case nil: PhotoWords.notInSight(inDoubt: place.isUnsure)
+                // Nothing brings it by itself, so whoever waits for it waits for nothing.
+                case let looks? where !looks.contains(.loading) && looks.contains(where: \.isMissed): PhotoWords.didNotCome
                 case let looks? where looks.contains(.drawn): PhotoWords.notEachSeen
                 case _: PhotoWords.notThereYet
                 }

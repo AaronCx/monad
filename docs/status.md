@@ -143,9 +143,9 @@ Built 2026-12-31 on `feat/phone-photos`. A person chooses up to five photos, in 
 - **Nobody signs a message in a conversation before each of its photos was to be seen.** Each photo tells what stands in its place: a spinner, a sign, the picture, or the picture with
   at least half of it on screen. The app asks for the finger once each was there that last way, and while at least half of the place of all of them is on screen. They need not be there
   at the same time, because five do not fit above the keyboard of a folded phone. Each screen of a conversation counts for itself, and what it saw goes with it and with the message.
-  Without that the app asks for no finger, and says which it is: the photos are not on screen, one is not there yet, or not each was looked at. A photo that this app cannot show, or
-  that is neither on the phone nor on the computer, is said before the finger, with what to do: take the message back and that photo out. A session in which nothing is signed waits for
-  none of this.
+  Without that the app asks for no finger, and says which it is: the photos are not on screen, one is not there yet, one did not come through, or not each was looked at. What did
+  not come is loaded again by a tap on it, and the app says that too. A photo that this app cannot show, or that is neither on the phone nor on the computer, is said before the finger,
+  with what to do: take the message back and that photo out. A session in which nothing is signed waits for none of this.
 - **There is room to see them.** Long words below them scroll in a box of their own, and the keyboard closes when a message with photos is sent that needs a finger. For a start the
   sheet in which they were chosen has to be open, and the photos can be scrolled away there or behind the page that says who gets the chat.
 - **The photos of what was not sent are on the phone's disk** beside the draft and the outbox, and are written in one transaction with them. Where the disk has no room for

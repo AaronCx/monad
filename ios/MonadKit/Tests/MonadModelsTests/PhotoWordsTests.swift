@@ -150,6 +150,7 @@ import Testing
             PhotoWords.notInSight(inDoubt: true)
                 == "Not sure whether a message with photos arrived. Trying again needs your fingerprint. Tap Again while its photos are on screen.")
         #expect(PhotoWords.notThereYet == "A photo of this message is not to be seen here yet. Tap Again once it is.")
+        #expect(PhotoWords.didNotCome == "A photo of this message did not come through. Tap it to load it again, then tap Again.")
         #expect(PhotoWords.notEachSeen == "Not every photo of this message was on screen yet. Look at each, then tap Again.")
         #expect(
             PhotoWords.neverShown
