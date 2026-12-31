@@ -8,7 +8,8 @@ public protocol Transport: Sendable {
     func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>)
     /// Ends what is under way. Whatever is asked after this fails.
     func close()
-    /// Another way takes its place: `.streams` ends the streams and lets the rest go on, `.all` ends everything, and nothing more goes out on it.
+    /// Another way takes its place: `.streams` ends the streams and lets the rest go on, `.all` ends everything, and nothing more goes out on it. Streams end
+    /// with `MachineFailure.moved`, and so does a request of which nothing went out.
     func cut(_ what: Cut)
     /// What is asked from now on gets a new connection. What is under way goes on.
     func renew()
@@ -319,6 +320,7 @@ private class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private struct Opening {
         var head: CheckedContinuation<HTTPURLResponse, any Error>?
         let body: BodyBuffer
+        var hasBegun = false
         /// Whoever is at the other end is not the computer.
         var isStrange = false
     }
@@ -383,25 +385,28 @@ private class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             // In here, or `start` finds neither the opening nor why it is gone.
             return openings.filter { what == .all || $0.value.body.isStream }.map { task, opening in
                 openings[task] = nil
-                return (task, opening, opening.body.ending(.failed(Self.moved(opening.body))))
+                return (task, opening, opening.body.ending(.failed(Self.end(of: opening))))
             }
         }
         // Nobody goes on before the lock is open. Swift holds up whoever is told to while his cancel handler runs, and that one can wait for this lock (`leave`).
         for (task, opening, reader) in ended {
-            opening.head?.resume(throwing: Self.moved(opening.body))
+            opening.head?.resume(throwing: Self.end(of: opening))
             reader?.resume()
             task.cancel()
         }
     }
 
-    /// A stream is opened again on the other way. Of anything else nobody knows what became of it, as with any line that breaks.
-    private static func moved(_ body: BodyBuffer) -> any Error { body.isStream ? MachineFailure.moved : URLError(.networkConnectionLost) }
+    /// A stream is opened again on the other way, and what has not begun can go there too. Of anything else nobody knows what became of it, as with any
+    /// line that breaks.
+    private static func end(of opening: Opening) -> any Error {
+        opening.body.isStream || !opening.hasBegun ? MachineFailure.moved : URLError(.networkConnectionLost)
+    }
 
     /// A session that has ended raises an exception for a new task, so nobody may end or leave it between the look and the task.
     func make(_ request: URLRequest, body: BodyBuffer) throws -> (URLSessionDataTask, URLSession) {
         try lock.withLock {
             if isClosed { throw URLError(.cancelled) }
-            if isCut { throw Self.moved(body) }
+            if isCut { throw MachineFailure.moved }
             let task = current.dataTask(with: request)
             openings[task] = Opening(body: body)
             return (task, current)
@@ -411,6 +416,7 @@ private class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     func start(_ task: URLSessionDataTask, _ body: BodyBuffer, head: CheckedContinuation<HTTPURLResponse, any Error>) {
         let isThere = lock.withLock {
             openings[task]?.head = head
+            openings[task]?.hasBegun = true
             return openings[task] != nil
         }
         // It can be over already, when it was cut or cancelled before it began.
