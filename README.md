@@ -69,6 +69,7 @@ the place of a newer one, do what is true for you here:
 - Take every `"seesPictures"` out of `~/.monad/providers.json`. `monad model add` writes it there by itself. With one left, an
   older `monadd` refuses the whole file and runs none of [monad's own models](#the-native-loop), also not those of an Ollama that need no entry.
 - Send the messages that wait with a picture, or take them back. An older `monadd` sends them without it, and one that is only a picture as an empty message.
+- A chat with a [local model in Claude Code](#the-models-it-can-use) can be read there and closed, and not continued. In the newer monad it goes on.
 
 ## Your first model
 
@@ -156,6 +157,7 @@ line.
   to run one without the sandbox, and does not say so in its question. So every question about a command tells you: with a yes it may run outside,
   where it can do all that you can on this computer. Say yes to a command only if you would run it yourself.
 - When a command failed in the sandbox, Codex can ask again for the same one. The question says so, and that yes is for a run outside.
+  It does so only for a command that fails at once. One that the sandbox stops later just fails, and Codex reads that it was not permitted.
 - A no to a command goes back to Codex, which goes on. A no to a change ends its answer: write what you want instead.
 - Codex can write a new file over one that is there. The question then says "Replace" and shows the text that goes away. When a file changes while
   the question waits, monad asks you again after your yes.
@@ -591,6 +593,9 @@ takes its port while it is not running, gets the next message of a chat that is 
 
 A server that is off, asleep on another computer, or too busy to answer ends the turn after a few seconds with a sentence that says so. The
 message stays in the chat, and no other model gets it by itself.
+
+**Claude Code on your own model.** A model with tools that holds at least 49,152 tokens is also in the list as "Local model": Claude Code does the work there, with your model in the place of Claude, and your plan is not used.
+At the computer: `monad run --backend claude-local:ollama/<model>`. Below 65,536 tokens monad's own loop is the better choice, and nobody has shown that Claude Code does better with the same model ([decision record 0025](docs/decisions/0025-claude-code-on-a-local-model.md)).
 
 ### Changing the model in the middle of a chat
 

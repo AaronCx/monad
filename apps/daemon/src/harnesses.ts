@@ -1,9 +1,10 @@
-import { CODEX_HINTS, CODEX_UNKNOWN, type GatedLook, type Harness, type HarnessLook, HARNESSES, OPENCODE_HINTS, OPENCODE_UNKNOWN } from "@aaroncx/backends";
+import { claudeLocalUnavailable, CODEX_HINTS, CODEX_UNKNOWN, type GatedLook, type Harness, type HarnessLook, HARNESSES, OPENCODE_HINTS, OPENCODE_UNKNOWN } from "@aaroncx/backends";
 import {
   addressMark,
   type Found,
   GET_A_MODEL,
   isCloudName,
+  LEAST_FOR_CLAUDE,
   nameOf,
   type NativeSetup,
   nativeSetup,
@@ -13,9 +14,10 @@ import {
   SERVER_NAMES,
   type ServerKind,
   type ServerLook,
+  type SizeForClaude,
   wholeName,
 } from "@aaroncx/backends/native";
-import { modesToStart, type Receiver } from "@aaroncx/engine";
+import { BackendSetupError, modesToStart, type Receiver } from "@aaroncx/engine";
 import { type HarnessEntry, type MachineBackend, type ModelProvider, NATIVE_PROVIDERS, parseBackendId } from "@aaroncx/protocol";
 import { SharedReadings } from "./shared-readings.ts";
 
@@ -23,6 +25,9 @@ import { SharedReadings } from "./shared-readings.ts";
  * The list of harnesses (decision record 0016): what a session can run on, how each stands and why. A phone gets it in
  * GET /app/v1/machine without the details, and `monad harness` in GET /v1/harness with them.
  */
+
+/** Of a chat in Claude Code on a local model beside who gets it, since people know the program by its plan. */
+const IN_CLAUDE_CODE = "Claude Code does the work here, with this model in the place of Claude. Your Claude plan is not used.";
 
 /** The computer that this monadd runs on: its name for people, and the secret of its marks (addressMark). */
 export interface Computer {
@@ -34,7 +39,7 @@ export interface Computer {
  * Who gets a chat, as a phone reads it and a person agrees to it (decision record 0017). The company is named only where
  * requests go to its own address: a gateway can stand behind its name.
  */
-function providerOf(place: ProviderPlace, { machine, secret }: Computer): ModelProvider {
+function providerOf(place: ProviderPlace, { machine, secret }: Computer, inClaudeCode = false): ModelProvider {
   const { id, company, here, paid, keyed } = place;
   const who =
     company ??
@@ -47,22 +52,23 @@ function providerOf(place: ProviderPlace, { machine, secret }: Computer): ModelP
   const price = paid
     ? `You pay by use${keyed ? `, with the API key on ${machine}` : ""}. The whole chat is sent again with every message, often several times for one.`
     : "No price is known for it.";
-  const ask = `${who} ${gets}: your messages, the answers, and what the tools read and wrote, files included. ${price}`;
+  const ask = `${who} ${gets}: your messages, the answers, and what the tools read and wrote, files included. ${price}${inClaudeCode ? ` ${IN_CLAUDE_CODE}` : ""}`;
   return { id, name: company ?? id, here, paid, ask, mark: addressMark(place, secret) };
 }
 
 /**
- * Who gets a chat on this model of monad's own loop now, for the engine (SessionManagerOptions.receiverOf), in the words of
- * the list. Undefined for anything else, and where the settings give its provider no address. An id with an address of its
+ * Who gets a chat on this model of monad's own loop now, or in Claude Code on it, for the engine (SessionManagerOptions.receiverOf), in the
+ * words of the list. Undefined for anything else, and where the settings give its provider no address. An id with an address of its
  * own is nobody's to choose (decision record 0011).
  */
 export function receiverOf(backend: string, env: Record<string, string | undefined>, computer: Computer): Receiver | undefined {
   const spec = parseBackendId(backend);
-  const place = spec?.kind === "native" && spec.baseURL === undefined ? providerPlace(spec.provider, env) : undefined;
+  const isLocal = spec?.kind === "claude-local";
+  const place = isLocal || (spec?.kind === "native" && spec.baseURL === undefined) ? providerPlace(spec.provider, env) : undefined;
   if (!place) {
     return undefined;
   }
-  const { mark, ask } = providerOf(place, computer);
+  const { mark, ask } = providerOf(place, computer, isLocal);
   return { mark, ask };
 }
 
@@ -93,9 +99,31 @@ const gatedEntries = (looks: Partial<Record<GatedKind, GatedLook>>): ListedHarne
     return look === undefined ? [] : [gatedEntry(kind, look)];
   });
 
+const LOCAL = "claude-local:";
+/** The same model in monad's own loop. */
+export const inOwnLoop = (backend: string): string => (backend.startsWith(LOCAL) ? `native:${backend.slice(LOCAL.length)}` : backend);
+
+/** The entry of Claude Code on a local model, from that of the same model in monad's own loop (decision record 0025). */
+function localEntry({ id, name, models, state }: ListedHarness, place: ProviderPlace, computer: Computer, version: string | undefined): ListedHarness {
+  const own = HARNESSES["claude-local"];
+  const backend = `${LOCAL}${id.slice("native:".length)}`;
+  return {
+    id: backend,
+    name,
+    harness: { id: own.id, name: own.name },
+    provider: providerOf(place, computer, true),
+    models: models?.map((model) => ({ id: model.id, name: model.name, description: "Runs in Claude Code, in the place of Claude.", efforts: [] })),
+    modes: modesToStart(backend),
+    readsUnasked: own.readsUnasked,
+    state,
+    ...(version === undefined ? {} : { version }),
+  };
+}
+
 /**
  * The list, from what was seen. Claude is always first, Codex and opencode right after it where they are available (`gated`),
- * and monad's own loop is in it without a model too. `seen` says how a server on this computer stands.
+ * and monad's own loop is in it without a model too. Behind its models are those with which Claude Code can run. `seen` says how a
+ * server on this computer stands.
  */
 export function harnessList(
   claude: HarnessLook,
@@ -114,7 +142,9 @@ export function harnessList(
   const asked = new Map((native.servers ?? []).map(({ provider, look }) => [provider, look]));
   const first: ListedHarness = { id: "claude-acp", name: "Claude", harness: { id, name }, modes: modesToStart("claude-acp"), readsUnasked, seesPictures, ...claude };
   const list: ListedHarness[] = [first, ...gatedEntries(gated)];
-  for (const { id, model, holdsLittle, onlyTalks, seesPictures } of native.models) {
+  const local: ListedHarness[] = [];
+  const isLocalHere = claudeLocalUnavailable() === undefined && claude.state !== "not_installed";
+  for (const { id, model, holdsLittle, onlyTalks, forClaude, seesPictures } of native.models) {
     const place = places.get(providerName(id));
     const look = !place
       ? { state: "ready" as const }
@@ -130,8 +160,13 @@ export function harnessList(
     const models = [{ id: model, name, ...(marks.length > 0 ? { description: marks.join(" ") } : {}) }];
     // The loop gives one that only talks no tools, so it reads and changes nothing.
     const holds = { modes: modesToStart(id, !onlyTalks), readsUnasked: HARNESSES.native.readsUnasked && !onlyTalks, seesPictures };
-    list.push({ id, name, harness: loop, ...provider(providerName(id)), models, ...holds, ...look });
+    const entry: ListedHarness = { id, name, harness: loop, ...provider(providerName(id)), models, ...holds, ...look };
+    list.push(entry);
+    if (isLocalHere && place && forClaude && forClaude.size >= LEAST_FOR_CLAUDE) {
+      local.push(localEntry(entry, place, computer, claude.version));
+    }
   }
+  list.push(...local);
   // No session can name the ids from here on, so a start on one is refused like one on a backend that does not exist.
   for (const { provider: name, wrong } of native.unready ?? []) {
     list.push({ id: `native:${name}`, name, harness: loop, state: "not_installed", ...provider(name), ...wrong });
@@ -159,13 +194,18 @@ const ONLY_TALKS = "Only talks. It cannot read files or run commands.";
  * same, as one that was started at the computer. No server is asked whether it is there. One that cannot run is left out.
  */
 export function unlisted(ids: string[], env: Record<string, string | undefined>, computer: Computer): ListedHarness[] {
-  return harnessList({ state: "unknown" }, nativeSetup(env, ids), computer).filter(({ id }) => ids.includes(id));
+  const list = harnessList({ state: "unknown" }, nativeSetup(env, ids.map(inOwnLoop)), computer);
+  return ids.flatMap((id) => {
+    const entry = list.find((each) => each.id === inOwnLoop(id));
+    const place = id.startsWith(LOCAL) ? providerPlace(providerName(id), env) : undefined;
+    return entry === undefined ? [] : place ? [localEntry(entry, place, computer, undefined)] : id === entry.id ? [entry] : [];
+  });
 }
 
-/** The provider in the id of a model of monad's own loop. */
+/** The provider in the id of a model of monad's own loop, or of Claude Code on one. */
 function providerName(id: string): string {
   const spec = parseBackendId(id);
-  return spec?.kind === "native" ? spec.provider : "";
+  return spec && "provider" in spec ? spec.provider : "";
 }
 
 /**
@@ -374,6 +414,30 @@ export class Harnesses {
       return server.seen;
     });
     await atMost(LOOK_FOR_MS, looking);
+  }
+
+  /**
+   * What Claude Code is told of this local model, after a look at its server that begins now. Throws where it cannot run on it, with why:
+   * between the list and a start, or between two messages, a server can be off or have loaded its model with less.
+   */
+  async forClaude(backend: string, computer: Computer): Promise<SizeForClaude> {
+    await this.lookFor(backend);
+    const native = this.native((server) => server.seen);
+    const id = inOwnLoop(backend);
+    const { forClaude: found } = native.models.find((model) => model.id === id) ?? {};
+    const list = this.listed(native, computer);
+    const { state, hint, detail } = list.find((entry) => entry.id === id) ?? list.find((entry) => entry.id === `native:${providerName(backend)}`) ?? {};
+    if (state !== "ready" && hint !== undefined) {
+      throw new BackendSetupError(detail ?? hint, hint);
+    }
+    if (found && found.size >= LEAST_FOR_CLAUDE) {
+      return found;
+    }
+    const least = LEAST_FOR_CLAUDE.toLocaleString("en-US");
+    const why = found
+      ? `This model holds ${found.size.toLocaleString("en-US")} tokens as it runs now, and Claude Code needs at least ${least}. Give it more on its server, or start a new chat with another model.`
+      : `Claude Code cannot run on this model. It takes one with tools that holds at least ${least} tokens, on an Ollama, LM Studio, llama.cpp or vLLM that wants no key.`;
+    throw new BackendSetupError(why, why);
   }
 
   /** How one of the gated stands after a look that begins now. */

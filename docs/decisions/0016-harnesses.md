@@ -149,7 +149,7 @@ commands (record 0011). On Windows what the adapter started is not found any mor
 
 Capability `harness-v1`. An entry of `backends` in `GET /app/v1/machine` has, beside `id`, `name`, `state` and `models`:
 
-- `harness`: `{"id":"claude-code","name":"Claude Code"}` or `{"id":"monad","name":"monad"}`, and since records 0020 and 0021 `codex` and `opencode`. Entries of the same harness
+- `harness`: `{"id":"claude-code","name":"Claude Code"}` or `{"id":"monad","name":"monad"}`, since records 0020 and 0021 `codex` and `opencode`, and since record 0025 `{"id":"claude-local","name":"Local model"}`. Entries of the same harness
   belong together. The id stays when the name changes.
 - `hint`: plain text of monad's own, at most two sentences, where there is something to do, and for an entry that is ready where something is to be known
   about its models (opencode, record 0021). Never a path, an address, the

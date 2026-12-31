@@ -1,0 +1,125 @@
+# 0025: Claude Code on a local model
+
+Date: 2026-12-30
+Status: accepted. The computer's side is built. The app shows it in its list by itself.
+Context: Claude Code is a good program around a model, and people want to use it with one of their own. It takes any server that speaks Anthropic's Messages API, and Ollama,
+LM Studio, llama.cpp and vLLM do. Pointed straight at one of them it works for a while and then goes wrong in ways that nobody is told of.
+
+## Question
+
+How does Claude Code run on a model of the person's own server, so that the chat goes there and nowhere else, nothing of it is lost in silence, and the sign-in to Claude stays where it is?
+
+## Decision
+
+Two parts: a door in monadd that Claude Code takes for Anthropic's server, and a start of Claude Code that cannot be led around that door. The backend id is
+`claude-local:<provider>/<model>`, with the provider names of record 0017. It is the same Claude Code, with the same questions before each command and each change, the same rules, and the person's own
+`~/.claude`.
+
+What this is good for, plainly: Claude Code's way of working, with the settings and the instructions that a person has for it, and a model that costs nothing. Below 65,536 tokens monad's own loop is the better choice: its first
+request has some 750 tokens, and Claude Code's 4,400, so more of the model's room is left for the work. And **nobody has shown that a model does better in Claude Code than in monad's own loop.** In a first trial with a model
+of 27B, before the limits on thinking and pictures below, it solved 2 of 8 tasks, and monad's own loop between two and three of the same on average. With both limits three of the
+tasks ran once more, and none was solved within its 15 minutes: a picture and an endless thought no longer ended a chat, and nothing was faster, because the time goes into what the model writes.
+
+### The door
+
+`POST /claude/<sessionId>/v1/messages` on monadd's one loopback listener, beside `/mcp/<sessionId>` and with the same rules (record 0009): a token that is derived for this one session opens it, monadd's own
+token does not, and no header goes any further. A phone cannot reach it. What it does with a request (`packages/backends/src/native/claude-door.ts`, `apps/daemon/src/claude-door.ts`):
+
+1. **It compares who gets the chat with what the chat agreed to, before each request.** One message can take many requests, over hours, and `providers.json` can change meanwhile. The mark is the one of record 0017.
+2. **It takes the session's model**, whatever name the request has. Claude Code asks for Claude's names in places.
+3. **It refuses text in which a sign-in or a key of Anthropic's stands as it is** (`sk-ant-oat`, `sk-ant-ort`, `sk-ant-api` and some letters more), without repeating it. Claude Code can read its own login file, and a model that is told to can ask it to.
+   The chat ends with that, because the text stays in it. This catches an accident and no more: in another form, such as base64, the same text gets past it.
+4. **It gives the request to the client that monad's own loop has for that server.** So who answers there is asked first, the size is set where a request can set it, a chat that is too long is refused by
+   the server or by monad and never cut, and a model that an Ollama only passes on gets nothing (record 0017, "Other model servers").
+5. **It rewrites what a local server does not know.** A picture or a document, also in the answer of a tool, becomes the line `[A picture. This model cannot see pictures.]` or one like it. In the trial one picture ended a chat for
+   good: the server answered 500, Claude Code tried eleven times, and the picture stayed in the chat. Thoughts of earlier answers, cache marks and the fields that only Anthropic has are left out.
+6. **It keeps the thinking within half of the longest answer** where a server can be told a number (llama.cpp's `thinking_budget_tokens`), and turns it off for the request that shortens a chat, on Ollama, llama.cpp and vLLM.
+   Four answers of nothing but thoughts ended a turn, and two summaries took 272 and 480 seconds. What the person has set in `providerOptions` stands above the half.
+7. **It answers at once**, with the header and a sign of life, and one more every ten seconds: a server that loads a model says nothing for minutes. After ten silent minutes of the server it ends.
+   It ends an answer of more than 4 MiB too, as monad's own loop does: a server need not keep to the longest answer that it was told, and each piece is a row in monad's log. MEASURED: the next message works.
+8. **It calls every failure a wrong request** (`invalid_request_error`), so that Claude Code asks once and not eleven times. What goes away by itself was tried again before. Only `prompt is too long` has another meaning
+   there: Claude Code shortens the chat then and asks again. A request of more than 32 MiB is called that as well. It is so large by its pictures, and MEASURED (with a lower limit): Claude Code leaves the old ones out and goes on, where
+   after a sentence of monad's own every later message failed.
+
+A request without tools is refused before a model hears of it. Those are Claude Code's own small ones, such as one for a title, and a server with one place for a chat forgets the big one for it.
+
+### The start
+
+It is the start of a session with Claude (record 0007), and beside it:
+
+**In the environment of the process, and never in its arguments,** which every account of the computer can read: `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, the address of the door, the session's token, and the model's name in
+the place of each of Claude's. MEASURED: the adapter starts Claude Code a second time to ask who is signed in, and all that monad sets for the session stands in the arguments of that start. The switch is made for programs that run Claude Code inside themselves. It takes the server, the keys, the headers and the cloud providers that the person's settings name out of the way. MEASURED: with an address and a token of its own Claude Code
+never sends the person's sign-in. With the address alone it does.
+
+**In its settings for this start,** which stand above the person's, and only below an administrator's:
+
+| Setting | Why |
+|---|---|
+| No tool reads `~/.claude/.credentials.json`, `~/.claude.json` and the copies that Claude Code makes of the latter in `~/.claude/backups`, also through a link | The sign-in and the account |
+| No tool that reads or searches gives a chat with Claude (`~/.claude/projects/**/*.jsonl*`), what was typed or pasted in one (`history.jsonl`, `paste-cache`), or what else has text of one (`jobs`, `usage-data`, `feedback`, `debug`), came with one or was changed in one (`uploads`, `file-history`), this chat's own included. Nor the keys of the sessions that run (`sessions`) | The person agreed to give this server one chat, and not those. A command that would asks first: see "Consequences" |
+| To read anything else below `~/.claude` asks. A search that begins above that folder does not: see "Consequences" | The memory is there, and long results. Claude Code puts one of this chat there too, for the model to read, so it cannot be closed |
+| No tool that reads or searches gives anything of monad's own folder (`~/.monad`), but for the copy or the folder in which the session works | monadd's token, the keys of the phone's door, and each picture and text file that a phone sent to any chat are there. Claude Code asks about no read below the session's folder, and that can be the home folder. See "Consequences" |
+| `NO_PROXY` for this computer | A proxy of the person's would get the chat |
+| Telemetry off, by both of its switches (`CLAUDE_CODE_ENABLE_TELEMETRY` and `ENABLE_BETA_TRACING_DETAILED`), and what is not needed off | Either can send the messages to a server that collects such things |
+| `model: "default"`, an empty `ANTHROPIC_MODEL`, `availableModels: []` | With a model of the person's in their settings the requests named that one, and Claude Code took 200,000 tokens for its size |
+| `agent: ""`, no memory, no MCP servers, no command in the background | Each adds to the first request, or goes on when nobody looks |
+| `workflowKeywordTriggerEnabled: false` | With the word `ultracode` in a message Claude Code tells the model to use its tool for workflows, which is not among the six |
+| No other model where one fails | The door has one |
+| What the model holds, its longest answer (a fifth of that, 10,000 to 16,000 tokens), shortening on | Claude Code guesses 200,000 otherwise |
+| At most 8,000 tokens of a file at once | One file filled the chat |
+
+**Six tools:** Bash, Read, Edit, Write, Glob and Grep. With them the first request has 4,400 tokens, and 12,000 with all.
+
+**A command gets none of these names.** A `claude` that a command starts would have the address without the token, and its sign-in would go to the door. monad's file that runs before each command takes them out, and
+gives back what the person had set for `NO_PROXY`.
+
+**It does not start under an administrator's settings that lead elsewhere:** an address, a key, a helper for keys, a proxy, a cloud provider or telemetry in `managed-settings.json`, its folder or
+`remote-settings.json`. These stand above all that monad can set. NOT SEEN: settings that a device management keeps in the system.
+
+### What such a session is not
+
+- It is interactive only: no review, no fix mode, no pull request, no ultracode, no choice of an effort.
+- **It always asks.** "Nothing asks" and "Claude decides" are refused with a sentence (record 0018). A small model does odd things, and the judge of "Claude decides" is Claude.
+- **It keeps its model.** A chat with Claude does not go to a local model or back, because the first message of a chat has the person's address and what their settings say, and Claude Code signs the thoughts in it. It does not go to another local
+  model either: Claude Code is told a size as it starts.
+- It is not there on Windows yet: nothing of it was measured there.
+- `/usage`, `/cost` and `/stats` are refused in it. They show a price that Claude Code makes up.
+
+### In the list
+
+One entry for each model that monad's own loop has from an Ollama, LM Studio, llama.cpp or vLLM without a key, if the server answers now, the model has tools, and it holds at least 49,152 tokens.
+The trial ran at that size, and it is the least: Claude Code began to shorten the chat at 30,000 there. An Ollama is asked for 65,536 with each request, and an LM Studio as it loads the model, where the model
+holds that. llama.cpp and vLLM keep the size that they were started with. The numbers of `providers.json` (`contextWindow`, `maxOutputTokens`) stand above these. Nobody has to write a file or be signed in to Claude.
+
+The harness has an id of its own, `claude-local`, and the name "Local model" with a line that it runs Claude Code. The app in the store keeps one row for each harness id, and would have shown these in the place
+of Claude's. The name says nothing of Claude because Anthropic does not want its names in those of other programs' features. What runs is said below it.
+
+**Who gets the chat** is agreed to as for monad's own loop, with the same mark and the same sentence, and one more behind it: `Claude Code does the work here, with this model in the place of Claude. Your Claude plan is not used.`
+Tokens are counted under the id of the backend and the model's name, without a price.
+
+What an answer that failed says is monad's sentence for that server, or one of its own for what only Claude Code does: a chat that it cannot shorten, or an answer that came to no end.
+
+## Consequences
+
+- monad follows one more part of Claude Code, whose settings change with its versions. `packages/backends/test/claude-local.test.ts` runs the pinned one with every bad setting at once, and with a model that tries for the sign-in by
+  Read, Grep and Bash. A new version of the adapter has to pass it before it is taken.
+- **The question before a command is what protects the sign-in from commands.** Claude Code refuses a simple one that names the file, such as `cat`. One that reaches it in another way, by a pattern or in a program of its own, or
+  that wants the keychain of a Mac, asks the person, and a yes is a yes, here too. The door then refuses the text only where the sign-in stands in it as it is. A command that encodes it gets it past the door, to the model's server.
+- **A yes to a command can give the model every chat with Claude as well.** MEASURED: a `cat` of one such file is refused, and so is a `tail` after a `cd` to its folder. `grep -rh word ~/.claude` and `cat ~/.claude/projects/*/*.jsonl` ask, and after a yes the
+  model has the chats and what was typed in them. The door does not catch those: nothing in them tells it what they are.
+- **A search can show lines of the rest of `~/.claude`.** Claude Code asks about the folder in which a search begins, not about each file that it finds. So where a session's folder is the home folder, or where the person allows
+  searches, one that begins above `~/.claude` shows the memory, the plans, the lists of tasks and the long results of other chats without a question. The sign-in, the account and the chats themselves stay out of it. MEASURED: a long text that somebody
+  pastes into a chat is in `paste-cache` and not in the history. That `jobs`, `usage-data`, `feedback` and `debug` have text of chats is known from the names in the program alone: nobody saw it write there.
+- **Of monad's own folder the copies and chat folders of other sessions are open to a session that works in one itself.** Claude Code asks about each, as about every folder outside its own, and asks nothing where the person allows reads. MEASURED: a rule that refuses knows no exception, so
+  one for all of the folder would refuse the session its own copy too. A session anywhere else gets none of them. A yes to a command can still give the model what is in monad's folder. So can a database that `monadd --db` has in another place: that is a file like any other.
+- **An older monadd on the same database** lists such a chat, shows it and closes it, and cannot go on with it: a message is taken, and ends with an error. With the newer one the chat goes on.
+- `DISABLE_COMPACT=1` in the environment of the person's settings cannot be undone. Such a chat ends when it is full, with a sentence.
+- An LM Studio that has loaded a model with less than 49,152 tokens has no entry for it until it is unloaded.
+
+## What was rejected
+
+- **Claude Code straight at the server.** No request can set the size, most servers cut a chat in silence, a picture ends it, and nobody asks who answers.
+- **A listener of its own for the door.** One more port to hold, and record 0014 says one.
+- **The model's name in the settings of the start.** They are in the arguments.
+- **A copy of `~/.claude` without the sign-in.** Then it would not be the person's Claude Code, and links in it lead back.
+- **Models of other companies behind Claude Code.** Nobody asked for that yet, and each would need its price and its own rules.

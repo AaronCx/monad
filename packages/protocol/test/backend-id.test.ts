@@ -7,6 +7,7 @@ import {
   isHereUrl,
   isLoopbackUrl,
   ListSessionsResponseSchema,
+  modelInId,
   parseBackendId,
   PermissionResolvedBySchema,
   POLICY_META_KEY,
@@ -37,6 +38,8 @@ const VALID: [string, BackendSpec][] = [
   ["native:my-pc2/qwen3:8b", { kind: "native", provider: "my-pc2", model: "qwen3:8b" }],
   [`native:0${"p".repeat(31)}/x`, { kind: "native", provider: `0${"p".repeat(31)}`, model: "x" }],
   ["native:openai-compatible/a@b@https://h/v1", { ...COMPATIBLE, model: "a@b", baseURL: "https://h/v1" }],
+  ["claude-local:ollama/qwen3:8b", { kind: "claude-local", provider: "ollama", model: "qwen3:8b" }],
+  ["claude-local:my-pc2/unsloth/Qwen3-8B@q4_k_m", { kind: "claude-local", provider: "my-pc2", model: "unsloth/Qwen3-8B@q4_k_m" }],
   [`native:openai/${"m".repeat(200)}`, { kind: "native", provider: "openai", model: "m".repeat(200) }],
 ];
 
@@ -77,6 +80,13 @@ const INVALID = [
   "Codex-acp",
   "opencode",
   "opencode-acp/openai/gpt-6",
+  "claude-local",
+  "claude-local:ollama",
+  "claude-local:ollama/",
+  "claude-local:my pc/x",
+  "claude-local:ollama/qwen 3",
+  "claude-local:openai-compatible/m@http://127.0.0.1:8080/v1",
+  "claude-local:ollama/m@http://127.0.0.1:11434/v1",
   " claude-acp",
   "",
 ];
@@ -91,7 +101,11 @@ describe("backend ids", () => {
     expect(parseBackendId(id)).toBeUndefined();
     const result = BackendIdSchema.safeParse(id);
     expect(result.success).toBe(false);
-    expect(result.error?.issues[0]?.message).toStartWith('expected "claude-acp", "codex-acp", "opencode-acp" or "native:<provider>/<model>[@<base url>]"');
+    expect(result.error?.issues[0]?.message).toStartWith('expected "claude-acp", "codex-acp", "opencode-acp", "claude-local:<provider>/<model>" or "native:<provider>/<model>[@<base url>]"');
+  });
+
+  test("the model of an id that names one", () => {
+    expect(["native:openai-compatible/qwen@http://127.0.0.1:8080/v1", "claude-local:ollama/qwen3:8b", "claude-acp", "nothing"].map(modelInId)).toEqual(["qwen", "qwen3:8b", undefined, undefined]);
   });
 
   test("a base URL that only needs respelling is named in its canonical form", () => {

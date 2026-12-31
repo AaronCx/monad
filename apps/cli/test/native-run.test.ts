@@ -473,14 +473,14 @@ test("a backend monad does not know is refused before anything starts, and one m
     code: 1,
     stdout: "",
     stderr:
-      'monad: --backend: expected "claude-acp", "codex-acp", "opencode-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)\n',
+      'monad: --backend: expected "claude-acp", "codex-acp", "opencode-acp", "claude-local:<provider>/<model>" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)\n',
   });
   expect((await monad(["run", "--backend"])).stderr).toStartWith("monad: --backend: expected");
   const attach = await monad(["attach", sessionId, "--backend", fake.backend]);
   expect([attach.code, attach.stderr]).toEqual([1, "monad: --backend applies to run only\n"]);
   for (const [args, said] of [
     [["attach", sessionId, "--model", "m"], "--model applies to run only"],
-    [["run", "--backend", fake.backend, "--model", "m"], "--model: the id of a native backend has its model already"],
+    [["run", "--backend", fake.backend, "--model", "m"], "--model: the id of this backend has its model already"],
     [["run", "--backend", "claude-acp", "--model"], "--model needs the id of a model"],
     [["run", "--backend", "opencode-acp"], "opencode takes no model by itself. Pick one for this chat. Name it with --model. What there is shows: monad harness models opencode"],
   ] as const) {

@@ -81,7 +81,7 @@ export async function startTried(start: OpencodeStart, { env, id, hooks, heard, 
   let server: number | undefined;
   try {
     server = await serverOf(acp.pid, command);
-    await tryOpencode({ acp, model, commands, bait, heard });
+    await tryOpencode({ acp, model, commands, bait, heard, signal });
     return { acp, server };
   } catch (error) {
     await acp.close().catch(() => {});

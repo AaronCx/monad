@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RequestError } from "@agentclientprotocol/sdk";
+import { RequestError, type SessionConfigOption, type SessionNotification } from "@agentclientprotocol/sdk";
 import { SessionOptionError } from "@aaroncx/engine";
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_MAX } from "@aaroncx/protocol";
 import { jpeg } from "../../../engine/test/fixtures/jpeg.ts";
@@ -155,6 +155,38 @@ describe.skipIf(NOT_HERE)("the model of a session", () => {
     const chat = await OpencodeChat.open(bench, {}, bench.monad({ startLimitMs: 8_000 }));
     await Bun.sleep(8_200);
     expect((await chat.turn(["still here"])).ended).toBe("end_turn");
+  }, LIMIT);
+
+  // On a busy computer: opencode waits 5 seconds for its own parts, and answers then with the models that it has read. The settings' come last.
+  test.each<[string, number]>([
+    ["later, in the trial and in the chat itself: it starts", 2],
+    ["later in the trial, and never in the chat itself: the start is ended", 1],
+    ["never: the start is ended", 0],
+  ])("is there where opencode answers with a part of its models, and says the others %s", async (_name, whole) => {
+    const { bench } = setUp();
+    const { newSession } = AcpClientBackend.prototype;
+    let sessions = 0;
+    const spy = spyOn(AcpClientBackend.prototype, "newSession").mockImplementation(async function (this: AcpClientBackend, ...given) {
+      const id = await newSession.apply(this, given);
+      const acp = this as unknown as { configOptions: SessionConfigOption[]; handleUpdate(params: SessionNotification): void };
+      const { configOptions } = acp;
+      acp.configOptions = configOptions.map((each) => (each.id === "model" && each.type === "select" ? { ...each, options: [{ value: "anthropic/claude", name: "Claude" }] } : each));
+      sessions += 1;
+      if (sessions <= whole) {
+        setTimeout(() => acp.handleUpdate({ sessionId: id, update: { sessionUpdate: "config_option_update", configOptions } }), 300);
+      }
+      return id;
+    });
+    closers.push(() => spy.mockRestore());
+    const opened = await OpencodeChat.open(bench, {}, bench.monad(whole === 2 ? {} : { startLimitMs: 4_000 })).catch((error) => error);
+    if (whole === 2) {
+      expect([opened.message, sessions]).toEqual([undefined, 2]);
+      expect((await opened.turn(["hello"])).ended).toBe("end_turn");
+      return;
+    }
+    const shown = "opencode did not answer in time, so monad ended it. For the reason run on the computer: monad harness";
+    expect([opened instanceof SessionOptionError, opened.message, opened.shown]).toEqual([false, "opencode did not start within 4 seconds", shown]);
+    expect([programs(OPENCODE), readdirSync(join(bench.state, "opencode/gates"))]).toEqual([[], []]);
   }, LIMIT);
 
   test("is there after a sign-in: without one no session starts, and it says what to do", async () => {

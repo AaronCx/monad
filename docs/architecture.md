@@ -169,6 +169,11 @@ adapter version, the pinned one,
 found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
 Decision records 0005, 0007 and 0009.
 
+Claude Code can also run on a model of the person's own server (`claude-local:<provider>/<model>`, decision record 0025). It never talks to that server itself. `src/claude-local.ts` changes the
+start of `claude.ts` so that Claude Code takes a door of monadd's for Anthropic's server, whatever the person's settings say, and keeps the files with the sign-in and the chats with Claude from the model. It refuses to start
+under an administrator's settings that lead elsewhere. `src/native/claude-door.ts` answers such a request with the client of monad's own loop, so that who answers and the size are looked after there.
+Such a session always asks, and keeps its model.
+
 A session can run with Codex (`codex-acp`, decision record 0020), when a person picks it at the computer or on a phone. It is for sessions that a person
 talks with, and everything asks there until a person has nothing ask. codex-acp starts monad's gate in Codex's place, and the gate
 starts the pinned Codex, in a home folder of monad's own. Every message between the two goes through the gate. It lets a fixed list
@@ -305,13 +310,15 @@ every request:
   derivation never overwrites; `{ "title": null }` re-derives it from the first prompt.
   `session/list` over ACP carries the title in `SessionInfo.title`.
 - `/mcp/<sessionId>` (M2): that session's monad-checks tools over Streamable HTTP. This is the
-  one route the daemon token does NOT open. It takes only that session's derived mount token,
+  one route beside the next that the daemon token does NOT open. It takes only that session's derived mount token,
   `HMAC-SHA256(daemonToken, "mcp-mount:" + sessionId)`, because the credential is handed to the
   vendor agent and must not be monad's master one (decision record 0009). In an interactive session, and in a
   fix session that is not untrusted, a `run_checks` that would start a command of the repository is a question
   first, with the exact commands, and the mount starts only commands that a yes was for (decision record 0007).
   In fix mode the policy itself says yes to commands on the session's frozen allowlist. No session in a folder that a
   phone picked is told of its mount (decision record 0014, "Folders of an area").
+- `/claude/<sessionId>/v1/messages`: Anthropic's Messages form for that session's Claude Code, where it runs on a local model (decision record 0025). It takes only a token
+  of its own for that session, `HMAC-SHA256(daemonToken, "claude-door:" + sessionId)`.
 
 A message that the vendor or its adapter would act on by itself, with no tool call and so no question
 (`/plugin`, `/config`, `/mcp`, `/loop` and more), is refused in `SessionManager`, where every message of every client

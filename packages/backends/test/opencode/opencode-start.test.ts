@@ -215,7 +215,7 @@ describe.skipIf(NOT_HERE)("the trial", () => {
       },
     });
     closers.push(() => acp.close());
-    return await tryOpencode({ acp, model: start.trial, commands: start.commands, bait: start.bait, heard }).then(
+    return await tryOpencode({ acp, model: start.trial, commands: start.commands, bait: start.bait, heard, signal: AbortSignal.timeout(LIMIT) }).then(
       () => undefined,
       (error) => error.message,
     );

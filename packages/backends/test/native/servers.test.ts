@@ -40,7 +40,7 @@ const see = async (url: string, only?: "lm-studio" | "llama-cpp" | "vllm"): Prom
 const KINDS = ["lm-studio", "llama-cpp", "vllm"] as const;
 
 describe("LM Studio", () => {
-  test("its models with what they can do: one that is loaded with that size, any other with the one that monad loads it with", async () => {
+  test("its models with what they can do: one that is loaded with that size, any other with the one that monad loads it with and the most that it could have", async () => {
     const { url, paths } = started(
       startFakeLmStudio({
         models: {
@@ -54,8 +54,8 @@ describe("LM Studio", () => {
     const models: ServerLook = {
       is: "lm-studio",
       models: [
-        { name: "qwen3-0.6b", fits: "yes", context: 32_768, seesPictures: true },
-        { name: "unsloth/qwen3-0.6b@q4_k_m", fits: "yes", context: 4096, seesPictures: false },
+        { name: "qwen3-0.6b", fits: "yes", context: 32_768, most: 40_960, seesPictures: true },
+        { name: "unsloth/qwen3-0.6b@q4_k_m", fits: "yes", context: 4096, most: 4096, seesPictures: false },
         { name: "smollm2-135m-instruct", fits: "no-tools", context: 8192, seesPictures: false },
         { name: "text-embedding-nomic", fits: "no-chat" },
       ],
@@ -73,7 +73,7 @@ describe("LM Studio", () => {
 
   test("a model without a file on that computer can run anywhere, so it is left out", async () => {
     const { url } = started(startFakeLmStudio({ models: { one: { max: 9000, format: null }, two: { max: 9000, size: 0 }, three: { max: 9000, format: "mlx", tools: true } } }));
-    expect(await see(url)).toEqual({ is: "lm-studio", models: [{ name: "one", fits: "elsewhere" }, { name: "two", fits: "elsewhere" }, { name: "three", fits: "yes", context: 9000, seesPictures: false }] });
+    expect(await see(url)).toEqual({ is: "lm-studio", models: [{ name: "one", fits: "elsewhere" }, { name: "two", fits: "elsewhere" }, { name: "three", fits: "yes", context: 9000, most: 9000, seesPictures: false }] });
   });
 
   test("one that gives no list is too old under any name, and one that wants a token is any server under a name of the owner's", async () => {

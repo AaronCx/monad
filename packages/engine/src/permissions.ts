@@ -47,6 +47,9 @@ export type PermissionsJudge = (record: SessionRecord, deviceId: string | undefi
  * way, nothing that somebody does at the computer helps.
  */
 export function whyItAsks(to: Unasked, about: WhatAsks): PermissionsRefusal | undefined {
+  if (parseBackendId(about.backend)?.kind === "claude-local") {
+    return "harness_cannot"; // Nowhere and in no mode (decision record 0025).
+  }
   const canDecide = about.canDecide ?? "not_available";
   if (to === "auto" && canDecide === "not_available") {
     return canDecide; // Nowhere on this computer, so no other folder and no other mode helps.
@@ -105,6 +108,8 @@ const REFUSALS: Record<PermissionsRefusal, string> = {
   version_too_old: "The Claude Code that runs here is no version of which monad knows that it can decide by itself.",
 };
 
+const LOCAL_ASKS = "A local model in Claude Code always asks.";
+
 const CODEX_IS_FREE = "Codex then also works without its sandbox: what it runs can do all that you can on this computer, the network included.";
 
 /**
@@ -122,12 +127,14 @@ export function whereNothingAsks(backend: string): string | undefined {
 
 /** Somebody wanted a session to stop asking, or to write to one that did, and may not. The message is for that person. */
 export class PermissionsRefusedError extends Error {
-  /** `wanted` is the word that they wanted. The computer allows each of the two by itself. */
+  /** `wanted` is the word that they wanted. The computer allows each of the two by itself. `backend` is the session's. */
   constructor(
     readonly reason: PermissionsRefusal,
     readonly wanted: Unasked,
+    backend = "",
   ) {
-    super(reason === "allow_on_computer" ? `${REFUSALS[reason]} ${wanted}` : REFUSALS[reason]);
+    const isLocal = reason === "harness_cannot" && parseBackendId(backend)?.kind === "claude-local";
+    super(isLocal ? LOCAL_ASKS : reason === "allow_on_computer" ? `${REFUSALS[reason]} ${wanted}` : REFUSALS[reason]);
     this.name = "PermissionsRefusedError";
   }
 }

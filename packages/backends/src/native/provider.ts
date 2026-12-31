@@ -17,6 +17,7 @@ import {
   parseBackendId,
   safeBaseUrl,
 } from "@aaroncx/protocol";
+import { type SizeForClaude, sizeForClaude } from "./claude-size.ts";
 import { ChatCount } from "./lm-studio.ts";
 import { BusyServerError, elsewhere, isBroken, isCloudName, isSilence, lookAtOllama, ollamaModel, onlyToTalk, UnfitServerError, wasOther } from "./ollama.ts";
 import type { ServerLook, ServerModel } from "./found.ts";
@@ -317,7 +318,16 @@ export interface ProviderPlace {
 /** What monad's own loop can run on this computer, for the list of harnesses (decision record 0016). */
 export interface NativeSetup {
   /** The models that providers.json names and a session can run on. Of one whose size it does not say nothing is known here. */
-  models: Array<{ id: string; model: string; holdsLittle?: true; onlyTalks?: true; /** Absent where nobody says it. */ seesPictures?: boolean }>;
+  models: Array<{
+    id: string;
+    model: string;
+    holdsLittle?: true;
+    onlyTalks?: true;
+    /** Where its server says what it holds. */
+    forClaude?: SizeForClaude;
+    /** Absent where nobody says it. */
+    seesPictures?: boolean;
+  }>;
   /** The providers of those that none can run on: the key and the address are the provider's, so all have one reason. */
   unready?: Array<{ provider: string; wrong: Wrong }>;
   /** The servers that were asked for their models, but for one that nobody uses and that is not there; `look` is what came. */
@@ -387,6 +397,7 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
   const configured = secretKeys(config, env);
   const { servers, barred } = found ? foundServers(config, env, found) : { servers: [], barred: [] };
   const inFile = new Set(named.map(oneName));
+  const seenAt = new Map(servers.map(({ place, look }) => [place.id, look]));
   /** What each is, by a server's own word. */
   const said = new Map<string, ServerModel>(
     servers.flatMap(({ place, look }) => (look && "models" in look ? look.models.map((model) => [oneName(`${place.id}/${model.name}`), model] as const) : [])),
@@ -416,11 +427,15 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
       places.set(spec.provider, placeOf(spec.provider, config, env));
       try {
         buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
-        const { contextWindow = DEFAULT_CONTEXT_WINDOW, seesPictures: inFile } = config.models?.[name] ?? {};
-        const { context = contextWindow, fits, seesPictures = inFile } = said.get(oneName(name)) ?? alone.get(spec.provider) ?? {};
+        const own = config.models?.[name] ?? {};
+        const { contextWindow = DEFAULT_CONTEXT_WINDOW } = own;
+        const seen = said.get(oneName(name)) ?? alone.get(spec.provider);
+        const { context = contextWindow, fits, seesPictures = own.seesPictures } = seen ?? {};
         const holdsLittle = Math.min(contextWindow, context) < LITTLE_TEXT;
+        const server = seenAt.get(spec.provider);
+        const forClaude = seen && server && !("loading" in server && server.loading) ? sizeForClaude(server.is, seen, own) : undefined;
         const can = { ...(fits === "no-tools" ? { onlyTalks: true as const } : {}), ...(seesPictures === undefined ? {} : { seesPictures }) };
-        models.push({ id, model: spec.model, ...(holdsLittle ? { holdsLittle } : {}), ...can });
+        models.push({ id, model: spec.model, ...(holdsLittle ? { holdsLittle } : {}), ...can, ...(forClaude && { forClaude }) });
       } catch (error) {
         const { names: others = [], why = (error as Error).message } = cannotRun.get(spec.provider) ?? {};
         cannotRun.set(spec.provider, { names: [...others, name], why });
@@ -708,6 +723,8 @@ export interface NativeModel {
    * same again before every further request of the turn.
    */
   look?: (signal: AbortSignal, how?: Looking) => Promise<NativeModel["settings"]>;
+  /** Which of the servers that monad knows the last look found; undefined before one, and of any other. */
+  server?: () => ServerKind | typeof OLLAMA | undefined;
   /** Whether the server's chat template may take no two calls at once (callsApart in history.ts). */
   oneCallEach: boolean;
   baseURL: string;
@@ -765,13 +782,14 @@ export const isOpenToRead = (baseURL: string) => baseURL.startsWith("http:") && 
 
 /**
  * The model an id names. A key goes only to the base URL it is configured for, and never in the clear. `oneCall` is for
- * a mixed turn, which has no tools and nothing before or after it: it asks as a gateway is asked.
+ * a mixed turn, which has no tools and nothing before or after it: it asks as a gateway is asked. `usualSize` is what an Ollama and
+ * an LM Studio are asked for where the file says nothing, and never more than the model holds.
  */
 export function buildNativeModel(
   spec: NativeSpec,
   config: ProvidersConfig,
   env: Env,
-  options: { idBaseUrl: "any" | "loopback-or-configured"; fetch?: typeof fetch; oneCall?: boolean },
+  options: { idBaseUrl: "any" | "loopback-or-configured"; fetch?: typeof fetch; oneCall?: boolean; usualSize?: number },
 ): NativeModel {
   const { provider } = spec;
   const path = providersPath(env);
@@ -825,7 +843,8 @@ export function buildNativeModel(
   const { contextWindow = usual, ...set } = entry;
   const usualModel = models[dialect]()(spec.model);
   const isOpen = apiKey === undefined || isPlaceholder(apiKey);
-  const settings = dialect === OLLAMA ? ollamaSettings(entry) : {
+  const { usualSize = DEFAULT_CONTEXT_WINDOW } = options;
+  const settings = dialect === OLLAMA ? ollamaSettings(entry, usualSize) : {
     contextWindow,
     maxOutputTokens: set.maxOutputTokens ?? Math.min(LONGEST_ANSWER, Math.floor(contextWindow / 2)),
     seesPictures: set.seesPictures,
@@ -882,7 +901,7 @@ export function buildNativeModel(
     };
     const asOneOfThese = async (only = kind): Promise<Seen | undefined> => {
       const isInFile = Object.hasOwn(config.models ?? {}, `${provider}/${spec.model}`);
-      const found = await lookForChat({ model: spec.model, only, isInFile, size: entry.contextWindow, isForFiles }, server, signal);
+      const found = await lookForChat({ model: spec.model, only, isInFile, size: entry.contextWindow ?? options.usualSize, isForFiles }, server, signal);
       return found && { is: found.ready.kind, model: asOthers(`${root.replace(/\/$/, "")}/v1`)(spec.model), settings: serverSettings(entry, found.ready), ...found };
     };
     if (kind || (isUnknown && (expected ? expected !== OLLAMA : isKnownKind(server)))) {
@@ -925,15 +944,15 @@ export function buildNativeModel(
       throw onlyToTalk();
     }
     const seesPictures = shown.capabilities?.includes("vision") ?? entry.seesPictures;
-    return known({ is: OLLAMA, model: asOllama(spec.model), settings: { ...ollamaSettings(entry, shown.context), onlyTalks, seesPictures }, leave: () => {} });
+    return known({ is: OLLAMA, model: asOllama(spec.model), settings: { ...ollamaSettings(entry, usualSize, shown.context), onlyTalks, seesPictures }, leave: () => {} });
   };
-  const { look, model } = lookedAt(usualModel, see, count);
+  const { look, model, server } = lookedAt(usualModel, see, count);
   return {
     ...(asCompany ? keepThinking(usualModel) : { model: isAsked ? model : usualModel, thinking: undefined }),
     settings,
     // A known one on this computer takes a connection or refuses it at once, and has nothing else to be asked. For one call
     // its own limit is short enough.
-    ...(isElsewhere || isAsked || (isOpen && !(options.oneCall || isHereUrl(baseURL))) ? { look } : {}),
+    ...(isElsewhere || isAsked || (isOpen && !(options.oneCall || isHereUrl(baseURL))) ? { look, server } : {}),
     oneCallEach: dialect === "local" || dialect === OLLAMA,
     baseURL,
   };
@@ -964,7 +983,7 @@ function lookedAt(
   usual: Model,
   see: (signal: AbortSignal, how: Looking, expected?: Known) => Promise<Seen>,
   count: ChatCount,
-): Required<Pick<NativeModel, "model" | "look">> {
+): Required<Pick<NativeModel, "model" | "look" | "server">> {
   let began: { seen: Seen; how: Looking; /** For the request right behind it. */ isNew: boolean } | undefined;
   let hasFailed = false;
   const look = async (signal: AbortSignal, how: Looking = {}) => {
@@ -1008,6 +1027,7 @@ function lookedAt(
   };
   return {
     look,
+    server: () => (began && began.seen.is !== "other" ? began.seen.is : undefined),
     model: {
       specificationVersion: "v4",
       provider: usual.provider,
@@ -1137,8 +1157,8 @@ function checked(ready: Ready | undefined, read: ((tokens: number) => void) | un
  * an estimate and Ollama refuses a chat that is over. A quarter is the longest answer, so that whole files fit beside it
  * into a small one. The person's own number for that counts up to half of the size.
  */
-function ollamaSettings(entry: z.infer<typeof ModelEntry>, maximum = Number.POSITIVE_INFINITY): NativeModel["settings"] {
-  const { contextWindow = DEFAULT_CONTEXT_WINDOW, maxOutputTokens, providerOptions } = entry;
+function ollamaSettings(entry: z.infer<typeof ModelEntry>, usualSize: number, maximum = Number.POSITIVE_INFINITY): NativeModel["settings"] {
+  const { contextWindow = usualSize, maxOutputTokens, providerOptions } = entry;
   const size = Math.min(contextWindow, maximum);
   return {
     contextWindow: Math.floor(size * 0.9),

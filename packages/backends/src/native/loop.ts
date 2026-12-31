@@ -12,11 +12,11 @@ import { isTooLong, type NativeModel, type Refusal } from "./provider.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.ts";
 
 /** In one step. Every delta is a row in the log, and a server need not honor maxOutputTokens. */
-const STEP_SIZE_LIMIT = 4 * 1024 * 1024;
+export const STEP_SIZE_LIMIT = 4 * 1024 * 1024;
 /** What a call counts for in that besides its arguments: about the size of the rows that start and end it. */
 const CALL_SIZE = 1024;
 /** What a part counts for besides its text: a row is far larger than a delta of one character. */
-const PART_SIZE = 16;
+export const PART_SIZE = 16;
 /** How far SAID_LIMIT may go down. */
 const LEAST_SAID = 500;
 /** The least a token count is taken to be. A server that cuts a long prompt reports fewer than it got. */

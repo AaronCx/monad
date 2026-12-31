@@ -36,7 +36,12 @@ test("another text goes, also one that speaks of such a command", () => {
   expect(refused(link("file:///repo/config"), { type: "image", mimeType: "image/png", data: "" })).toBe(false);
 });
 
-test("only for Claude: to another agent it is a text like any other", () => {
+test("only for Claude Code, with a local model too: to another agent it is a text like any other", () => {
+  const local = "claude-local:ollama/qwen3:8b";
+  // Of a local model Claude Code makes a price up.
+  expect(["/plugin", "/usage", "/cost", "/stats", "/compact", "/context"].map((name) => refusesCommand(local, [text(name)]))).toEqual([true, true, true, true, false, false]);
+  expect(refused(text("/usage"))).toBe(false);
+  expect(commandRefusal(local)).toBe("This command is not there with a local model.");
   expect(refusesCommand("native:openai-compatible/qwen", [text("/plugin")])).toBe(false);
 });
 

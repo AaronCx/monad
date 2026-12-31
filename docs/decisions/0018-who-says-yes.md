@@ -208,6 +208,8 @@ message and each call.
 everything, which is `skip` under another name. Codex has one, but uses it only under a policy with which Codex does not ask before
 everything, and monad's gate rests on that (record 0019).
 
+Claude Code on a local model has neither `auto` nor `skip` (`harness_cannot`): its judge is Claude, and with a command that nobody is asked about the model could have the sign-in to Claude (record 0025).
+
 ## Which sessions
 
 Only an interactive session without a pull request, in the folder itself that is registered on the computer, whose kind of trust is
@@ -226,6 +228,7 @@ is made. What the session is comes first, and the phone last, so that nobody is 
 | `picked_folder` | a folder of an area | A session in a folder that was picked on a phone always asks. This is only possible in a folder that is registered on the computer. |
 | `not_trusted` | any other that is not `trusted` | This session always asks: monad does not know whose code is in its folder. |
 | `harness_cannot` | `auto` with anything but Claude Code | Only Claude Code can decide by itself in monad so far. |
+| `harness_cannot` | `auto` or `skip` with a local model in Claude Code | A local model in Claude Code always asks. |
 | `changed_address` | `auto`, see above | This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one. |
 | `version_too_old` | `auto`, see above | The Claude Code that runs here is no version of which monad knows that it can decide by itself. |
 | `model_cannot` | `auto` with a model that turned out to have no such mode | This model has no automatic mode in Claude Code. Choose another one. |

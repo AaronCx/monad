@@ -1,5 +1,6 @@
 import type { PromptResponse, SessionNotification } from "@agentclientprotocol/sdk";
-import { parseBackendId, type SessionId, type TokenCount, type Turn, TurnSchema, type TurnTokens, USAGE_PARTIAL_META_KEY, type UsageEntry } from "@aaroncx/protocol";
+import { modelInId, parseBackendId, type SessionId, type TokenCount, type Turn, TurnSchema, type TurnTokens, USAGE_PARTIAL_META_KEY, type UsageEntry } from "@aaroncx/protocol";
+import { isClaudeCode } from "./gated-harness.ts";
 import type { LoggedEvent, RunOptions } from "./store.ts";
 
 /**
@@ -22,10 +23,9 @@ type ModelRow = { model?: unknown; token_count?: (Counts & { cachedInputTokens?:
 const textOf = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
 const sizeOf = ({ input, output }: TurnTokens): number => input + output;
 
-/** What a turn says of what it ran on: the model where somebody chose one. A native session's id names it. */
+/** What a turn says of what it ran on: the model where somebody chose one, or where the id names it. */
 export function ranOn({ backend, model }: RunOptions): Turn {
-  const spec = parseBackendId(backend);
-  const chosen = model ?? (spec?.kind === "native" ? spec.model : undefined);
+  const chosen = model ?? modelInId(backend);
   return { backend, ...(chosen === undefined ? {} : { model: chosen }) };
 }
 
@@ -50,9 +50,9 @@ function tokensOf({ backend, model }: Turn, { usage, _meta }: Answer): TurnToken
   const perModel = (_meta?.quota as { model_usage?: unknown } | null | undefined)?.model_usage;
   const models: ModelRow[] = Array.isArray(perModel) ? perModel : [];
   const rows =
-    kind === "claude-acp"
+    isClaudeCode(backend)
       ? // Its `usage` is of the main conversation alone, without helpers and what it does on the side.
-        models.map((row) => rowOf(textOf(row?.model), { ...row?.token_count, cachedReadTokens: row?.token_count?.cachedInputTokens }, { cache: false, thinking: true }))
+        models.map((row) => rowOf(modelInId(backend) ?? textOf(row?.model), { ...row?.token_count, cachedReadTokens: row?.token_count?.cachedInputTokens }, { cache: false, thinking: true }))
       : usage
         ? [rowOf(model ?? textOf(models[0]?.model), usage, { cache: kind === "native", thinking: kind !== "opencode-acp" })]
         : [];

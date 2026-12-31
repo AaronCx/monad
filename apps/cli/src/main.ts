@@ -7,6 +7,7 @@ import {
   BackendIdSchema,
   MODEL_META_KEY,
   ModelIdSchema,
+  modelInId,
   parseBackendId,
   REPLAY_COUNT_META_KEY,
   type SessionMode,
@@ -52,6 +53,8 @@ function usage(): string {
     "      [--model <model>]            (Codex), by opencode-acp (opencode, which needs a",
     "                                   model: <provider>/<model>) or by monad's own loop:",
     "                                   native:<provider>/<model>[@<base url>]",
+    "                                   claude-local:<provider>/<model> runs Claude Code on",
+    "                                   a model of your own server",
     "  attach <id> [--mode review|fix]  replay a session, then follow it live",
     "  review <pr> [--full] [--post]    review a PR in its own worktree",
     "             [--fix] [--no-install] [--backend claude]",
@@ -171,8 +174,8 @@ function parseRunFlags(argv: string[]): RunFlags {
     }
   }
   const kind = parseBackendId(flags.backend ?? "claude-acp")?.kind;
-  if (kind === "native" && flags.model !== undefined) {
-    fail("--model: the id of a native backend has its model already");
+  if (modelInId(flags.backend ?? "") !== undefined && flags.model !== undefined) {
+    fail("--model: the id of this backend has its model already");
   }
   if (kind === "opencode-acp" && flags.model === undefined) {
     fail(`${NEEDS_MODEL} Name it with --model. What there is shows: monad harness models opencode`);

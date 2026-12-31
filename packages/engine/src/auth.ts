@@ -47,6 +47,14 @@ export function deriveMountToken(daemonToken: string, sessionId: string): string
 }
 
 /**
+ * The same for one session's /claude/<sessionId> door, through which its Claude Code reaches a local model (decision record 0025).
+ * Every program that this Claude Code starts could read it there, and it opens nothing else, not that session's own mount either.
+ */
+export function deriveClaudeDoorToken(daemonToken: string, sessionId: string): string {
+  return createHmac("sha256", daemonToken).update(`claude-door:${sessionId}`).digest("hex");
+}
+
+/**
  * Constant-time string comparison. Both sides are hashed first so inputs of
  * different lengths take the same time as equal-length ones.
  */

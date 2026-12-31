@@ -17,7 +17,7 @@ import {
   EVENT_PAGE_DEFAULT,
   type EventPage,
   MACHINE_STREAM_SESSIONS,
-  parseBackendId,
+  modelInId,
   SEARCH_DEFAULT,
   SEARCH_PER_SESSION,
   SESSION_PAGE_DEFAULT,
@@ -76,7 +76,6 @@ export class AppSessions {
 
   /** The summary of one listing: what a list, the machine stream and PATCH answer with. */
   summaryOf(listing: SessionListing, look = this.projects.look()): SessionSummary {
-    const backend = parseBackendId(listing.backend);
     // The one answer to whether a phone may write to it (Projects.writable), asked now, as every write asks it;
     // a list looks at the folders once for all its summaries.
     const record = this.store.get(listing.id);
@@ -102,7 +101,7 @@ export class AppSessions {
       ...(folder === undefined ? {} : { folder }),
       ...(isPicked(this.store.writing.origin(listing.id)?.kind) ? { picked: true } : {}),
       backend: listing.backend,
-      model: record?.model ?? (backend?.kind === "native" ? backend.model : null),
+      model: record?.model ?? modelInId(listing.backend) ?? null,
       effort: record?.effort ?? null,
       // Where not a person says yes, `mode` has that word too: an app of before knows no `permissions`, and takes
       // "interactive" for a session that asks.

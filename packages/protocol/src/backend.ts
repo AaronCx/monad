@@ -9,16 +9,22 @@ export const NATIVE_PROVIDERS = ["openai-compatible", "anthropic", "openai", "op
 export type NativeProvider = (typeof NATIVE_PROVIDERS)[number];
 export const NativeProviderSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
 
-/** A parsed id: `claude-acp`, `codex-acp`, `opencode-acp`, or `native:<provider>/<model>[@<base url>]`. The string is what is stored. */
+/** In an id. The second look finds the one blank that the first can overlook (letters.ts). */
+const ModelInIdSchema = z.string().regex(/^[^\s\p{Cc}]{1,200}$/u).regex(/^\S+$/);
+
+/**
+ * A parsed id: `claude-acp`, `codex-acp`, `opencode-acp`, `claude-local:<provider>/<model>`, which is Claude Code on a model of that
+ * server (decision record 0025), or `native:<provider>/<model>[@<base url>]`. The string is what is stored.
+ */
 export const BackendSpecSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("claude-acp") }),
   z.object({ kind: z.literal("codex-acp") }),
   z.object({ kind: z.literal("opencode-acp") }),
+  z.object({ kind: z.literal("claude-local"), provider: NativeProviderSchema, model: ModelInIdSchema }),
   z.object({
     kind: z.literal("native"),
     provider: NativeProviderSchema,
-    // The second look finds the one blank that the first can overlook (letters.ts).
-    model: z.string().regex(/^[^\s\p{Cc}]{1,200}$/u).regex(/^\S+$/),
+    model: ModelInIdSchema,
     /** openai-compatible only, and already past safeBaseUrl. */
     baseURL: z.string().optional(),
   }),
@@ -67,18 +73,24 @@ export function parseBackendId(id: string): BackendSpec | undefined {
   if (id === "claude-acp" || id === "codex-acp" || id === "opencode-acp") {
     return { kind: id };
   }
-  const match = /^native:([^/]+)\/(.*)$/su.exec(id);
+  const match = /^(native|claude-local):([^/]+)\/(.*)$/su.exec(id);
   if (!match) {
     return undefined;
   }
-  const rest = match[2] as string;
+  const [, kind, provider, rest = ""] = match;
   const at = rest.search(BASE_URL_START);
   const baseURL = at === -1 ? undefined : rest.slice(at + 1);
-  if (baseURL !== undefined && (match[1] !== "openai-compatible" || !safeBaseUrl(baseURL))) {
+  if (baseURL !== undefined && (kind !== "native" || provider !== "openai-compatible" || !safeBaseUrl(baseURL))) {
     return undefined;
   }
   const model = at === -1 ? rest : rest.slice(0, at);
-  return BackendSpecSchema.safeParse({ kind: "native", provider: match[1], model, baseURL }).data;
+  return BackendSpecSchema.safeParse({ kind, provider, model, baseURL }).data;
+}
+
+/** The model that an id names, with no other to choose beside it: of monad's own loop, and of Claude Code on a local model. */
+export function modelInId(id: string): string | undefined {
+  const spec = parseBackendId(id);
+  return spec && "model" in spec ? spec.model : undefined;
 }
 
 /** The grammar, and the spelling to use when only the base URL's is wrong. */
@@ -86,7 +98,7 @@ function backendIdMessage(id: unknown): string {
   const raw = typeof id === "string" ? id.split(BASE_URL_START).slice(1).join("@") : "";
   const href = parseUrl(raw)?.href;
   const hint = href && href !== raw && safeBaseUrl(href) ? `; write the base URL as ${href}` : "";
-  return `expected "claude-acp", "codex-acp", "opencode-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)${hint}`;
+  return `expected "claude-acp", "codex-acp", "opencode-acp", "claude-local:<provider>/<model>" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)${hint}`;
 }
 
 /** Strict: what a caller may ask for (session/new, CLI flags, createRecord). */

@@ -62,7 +62,7 @@ test("the sandbox policy allows once, logs who decided, and holds nothing", asyn
 test("exec serves native ids only", () => {
   const refused = (backend: string) => () => parseExecFlags(["--backend", backend, "hi"], {});
   expect(refused("claude-acp")).toThrow(
-    "monad exec runs the native loop only; claude-acp sessions run through the daemon (monad run)",
+    "monad exec runs the native loop only; every other session runs through the daemon (monad run)",
   );
   expect(refused("native:openai-compatible/m@http://127.0.0.1:9/v1?key=x")).toThrow("exec needs --backend");
   expect(() => parseExecFlags(["hi"], {})).toThrow("exec needs --backend");

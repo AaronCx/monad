@@ -54,6 +54,7 @@ import {
   PermissionsSchema,
   type ProjectList,
   type PromptReceipt,
+  modelInId,
   parseBackendId,
   type Queue,
   type QueuedPrompt,
@@ -95,6 +96,9 @@ const NO_ULTRACODE = "Ultracode is not there in fix mode, in a picked folder, or
 const NO_FIX = "This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools.";
 
 const isGated = (backend: string): boolean => gatedHarness(backend) !== undefined;
+/** Claude Code on a local model (decision record 0025), and what is said where the list does not have it. */
+const NOT_THERE = "Claude Code cannot use this local model now. Its server may be off, or it holds less text than Claude Code needs.";
+const isLocal = (backend: string): boolean => parseBackendId(backend)?.kind === "claude-local";
 
 /** Rows of one device within a minute about what it may not: a request whose signature does not hold costs it nothing. */
 const REFUSALS_IN_AUDIT_PER_MINUTE = 10;
@@ -153,7 +157,7 @@ function offers(backend: string, whyNot: (to: Unasked) => PermissionsRefusal | u
     }
     const reason = whyNot(id);
     if (reason !== undefined) {
-      return { id, offered: false, reason, message: new PermissionsRefusedError(reason, id).message };
+      return { id, offered: false, reason, message: new PermissionsRefusedError(reason, id, backend).message };
     }
     const message = id === "skip" ? whereNothingAsks(backend) : undefined;
     return { id, offered: true, ...(message === undefined ? {} : { message }) };
@@ -343,7 +347,7 @@ export class AppWriting {
       }
       if (row.failed !== undefined) {
         const [, code, more = ""] = /^(\S+) ?(.*)$/s.exec(row.failed) ?? [];
-        const why = more === "" ? undefined : code !== "permissions_refused" ? new Error(more) : permissions !== "ask" ? new PermissionsRefusedError(more as PermissionsRefusal, permissions) : undefined;
+        const why = more === "" ? undefined : code !== "permissions_refused" ? new Error(more) : permissions !== "ask" ? new PermissionsRefusedError(more as PermissionsRefusal, permissions, body.backend) : undefined;
         return no(code as AppErrorCode, why);
       }
       // Its first message is safe to send again: it is in the log already, or a crash came between. One that never
@@ -434,7 +438,7 @@ export class AppWriting {
       });
       if (why !== undefined) {
         this.refused(device, permissions, why);
-        return no("permissions_refused", new PermissionsRefusedError(why, permissions));
+        return no("permissions_refused", new PermissionsRefusedError(why, permissions, body.backend));
       }
     }
     const sessionId = Bun.randomUUIDv7();
@@ -570,7 +574,7 @@ export class AppWriting {
     const offer = this.backends().find((backend) => backend.id === body.backend);
     const spec = parseBackendId(body.backend);
     if (!offer || !spec) {
-      return no("backend_unavailable");
+      return no("backend_unavailable", isLocal(body.backend) ? new Error(NOT_THERE) : undefined);
     }
     // An agent that takes no fix was refused before the look. That a model only talks is known after it.
     if (offer.modes?.every((mode) => mode !== body.mode)) {
@@ -585,7 +589,7 @@ export class AppWriting {
     if (spec.kind === "opencode-acp" && model === undefined) {
       return no("model_unavailable", new Error(NEEDS_MODEL));
     }
-    if (spec.kind === "native") {
+    if ("model" in spec) {
       if (model !== undefined && model !== spec.model) {
         return no("model_unavailable");
       }
@@ -739,8 +743,7 @@ export class AppWriting {
   }
 
   private optionsOf(record: SessionRecord): SessionOptions {
-    const spec = parseBackendId(record.backend);
-    const model = spec?.kind === "native" ? spec.model : record.model;
+    const model = modelInId(record.backend) ?? record.model;
     const own = this.ownModels(record);
     const models = this.modelsOf(record, own);
     const entry = [...own, ...this.options.harnesses()].find(({ id }) => id === record.backend);
@@ -776,7 +779,7 @@ export class AppWriting {
   /**
    * The models a session can change to, on the harness and the provider it has. Of Claude those that its own vendor
    * named, because the settings of the session's folder decide too. Of opencode those of the provider that has the chat, with
-   * the one that it runs on where the list leaves that out. Of monad's own loop only those of the same provider
+   * the one that it runs on where the list leaves that out. Of Claude Code on a local model that one alone. Of monad's own loop only those of the same provider
    * that providers.json names or that are its `ownOnes`: another provider would get the whole conversation, and so would
    * the server of providers.json for a session whose id names an address of its own, which keeps its model.
    */
@@ -787,6 +790,9 @@ export class AppWriting {
       const { writing } = this.options.store;
       const listed = this.options.harnesses().find((entry) => entry.id === backend)?.models;
       const everywhere = listed ?? choices(writing.catalog(backend)) ?? [];
+      if (spec?.kind === "claude-local") {
+        return listed ?? [{ id: spec.model, name: spec.model, efforts: [] }];
+      }
       if (spec?.kind === "opencode-acp" && now !== undefined) {
         const its = everywhere.filter((model) => modelProvider(model.id) === modelProvider(now));
         return its.some((model) => model.id === now) ? its : [unlistedModel(now), ...its];
@@ -898,15 +904,19 @@ export class AppWriting {
    * machine's list, or of one that the session ran on (decision record 0017). With PUT options the chat has to be on that
    * provider or to have agreed to it; with the signed POST provider `agreement` is what a person agrees to. The engine
    * judges both, in the step that writes the change. How a server stands is no reason to refuse: the next message says
-   * what is wrong. A choice that a later one overtook changes nothing, and the answer says what holds.
+   * what is wrong. A choice that a later one overtook changes nothing, and the answer says what holds. Claude Code on a local model
+   * keeps that one, and a person can agree here to where it leads now.
    */
   async setBackend(device: DeviceRecord, id: SessionId, backend: string, agreement?: Receiver, choice = ++this.arrived): Promise<Outcome<SessionOptions>> {
     const before = this.changeable(device, id);
     if (!before.ok) {
       return before;
     }
-    if (isGated(before.value.backend) || isGated(backend)) {
-      return no("model_unavailable", new Error(STAYS));
+    const has = before.value.backend;
+    const isSame = isLocal(has) && backend === has;
+    if (!isSame && (isGated(has) || isGated(backend))) {
+      const why = isLocal(has) ? whyNotThisModel(has, undefined, modelInId(backend)) : undefined;
+      return no("model_unavailable", new Error(why ?? STAYS));
     }
     await this.lookFor(backend, this.ownModels(before.value));
     const found = this.changeable(device, id);
@@ -919,7 +929,8 @@ export class AppWriting {
     const [now, next] = [parseBackendId(found.value.backend), parseBackendId(backend)];
     const all = [...this.options.harnesses(), ...this.ownModels(found.value)];
     const offered = all.some((entry) => entry.id === backend && entry.models !== undefined);
-    if (now?.kind !== "native" || now.baseURL !== undefined || next?.kind !== "native" || !offered) {
+    const inLoop = now?.kind === "native" && now.baseURL === undefined && next?.kind === "native";
+    if (!(inLoop || isSame) || !next || !("model" in next) || !offered) {
       return no("model_unavailable");
     }
     if (!this.changes.has(device.id)) {
