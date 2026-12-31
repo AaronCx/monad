@@ -1,6 +1,5 @@
 import { generateKeyPairSync, type KeyObject, randomBytes } from "node:crypto";
 import { connect, type Socket } from "node:net";
-import { connect as connectTls } from "node:tls";
 import {
   ANSWER_HEADER,
   ANSWER_MAX_BYTES,
@@ -46,6 +45,7 @@ import {
   TIME_HEADER,
   toBase64Url,
 } from "@aaroncx/protocol";
+import { connectTrusting, shownCertificate } from "./tls-client.ts";
 
 /**
  * A phone for tests that proves itself and has monadd prove itself (decision record 0014, "Proof on both sides"): two
@@ -58,7 +58,7 @@ import {
  * the middle of a body nor stop reading. A monadd accepts its software keys only in test mode (MONAD_APP_TEST=1).
  *
  * At an https URL it is at the door for the home network (decision record 0023), and sends nothing before the certificate
- * there has the key that it knows from the pairing.
+ * there has the key that it knows from the pairing. It looks at it with one connection, and speaks with a second one that takes only that certificate.
  */
 
 /** What of an answer does not fit: the four checks of 0014, in their order. */
@@ -336,42 +336,53 @@ const KEPT_MS = 2_000;
 
 /** One connection, for one request at a time. */
 export class Connection {
-  private readonly socket: Socket;
+  /** Not there yet while the phone looks at the certificate of the door for the home network. */
+  private socket: Socket | undefined;
+  private readonly pinned: Promise<void> | undefined;
+  private closed = false;
   private answer: WireAnswer | undefined;
   private failure: Error | undefined;
   /** Whether the last request went out whole, and whether its answer is over. */
   private sent = false;
   private done = false;
   private usedAt = 0;
-  /** At the door for the home network: settles once its key was compared. */
-  private readonly pinned: Promise<void> | undefined;
 
   constructor(url: URL, signKey?: string) {
     const port = Number(url.port);
     if (url.protocol === "https:") {
-      const socket = connectTls({ port, host: url.hostname, rejectUnauthorized: false });
-      this.socket = socket;
-      this.pinned = new Promise((resolve, reject) => {
-        socket.once("secureConnect", () => {
-          const spki = socket.getPeerX509Certificate()?.publicKey.export({ format: "der", type: "spki" });
-          if (spki && toBase64Url(spki.subarray(-65)) === signKey) {
-            resolve();
-          } else {
-            socket.destroy();
-            reject(new Error("no answer: the certificate has another key"));
-          }
-        });
-        socket.once("close", () => reject(this.failure ?? new Error("no answer: the connection ended before one came")));
-      });
+      this.pinned = this.openAtHome(port, signKey);
       this.pinned.catch(() => {});
     } else {
-      this.socket = connect(port, url.hostname);
+      this.take(connect(port, url.hostname));
     }
-    this.socket.on("data", (bytes: Buffer) => this.answer?.feed(bytes));
-    this.socket.on("error", (error) => {
+  }
+
+  /** Compares the key first, and then takes the certificate that it saw and no other one. */
+  private async openAtHome(port: number, signKey: string | undefined): Promise<void> {
+    const shown = await shownCertificate(port);
+    const spki = shown.publicKey.export({ format: "der", type: "spki" });
+    if (toBase64Url(spki.subarray(-65)) !== signKey) {
+      throw new Error("no answer: the certificate has another key");
+    }
+    const ended = new Error("no answer: the connection ended before one came");
+    if (this.closed) {
+      throw ended;
+    }
+    const socket = this.take(connectTrusting(port, shown.toString()));
+    await new Promise<void>((resolve, reject) => {
+      socket.once("secureConnect", () => resolve());
+      socket.once("close", () => reject(this.failure ?? ended));
+    });
+  }
+
+  private take<Taken extends Socket>(socket: Taken): Taken {
+    this.socket = socket;
+    socket.on("data", (bytes: Buffer) => this.answer?.feed(bytes));
+    socket.on("error", (error) => {
       this.failure = error;
     });
-    this.socket.on("close", () => this.answer?.cut(this.failure));
+    socket.on("close", () => this.answer?.cut(this.failure));
+    return socket;
   }
 
   /** Sends a request; resolves with its answer once the head is there. */
@@ -379,17 +390,18 @@ export class Connection {
     if (this.pinned) {
       await this.pinned;
     }
+    const socket = this.socket as Socket;
     const answer = new WireAnswer(method);
     this.answer = answer;
     this.done = false;
     this.sent = hold === undefined;
-    this.socket.write(bytes.subarray(0, hold?.at));
+    socket.write(bytes.subarray(0, hold?.at));
     if (hold) {
       const sendRest = (): void => {
         this.sent = true;
-        this.socket.write(bytes.subarray(hold.at));
+        socket.write(bytes.subarray(hold.at));
         if (this.done) {
-          this.socket.end();
+          socket.end();
         }
       };
       hold.until.then(sendRest, sendRest);
@@ -406,25 +418,26 @@ export class Connection {
       return true;
     }
     if (this.sent) {
-      this.socket.end();
+      this.socket?.end();
     }
     return false;
   }
 
   get usable(): boolean {
-    return !this.socket.destroyed && this.socket.writable && Date.now() - this.usedAt < KEPT_MS;
+    return this.socket?.writable === true && !this.socket.destroyed && Date.now() - this.usedAt < KEPT_MS;
   }
 
   close(): void {
-    this.socket.destroy();
+    this.closed = true;
+    this.socket?.destroy();
   }
 
   pause(): void {
-    this.socket.pause();
+    this.socket?.pause();
   }
 
   resume(): void {
-    this.socket.resume();
+    this.socket?.resume();
   }
 }
 

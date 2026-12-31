@@ -62,6 +62,8 @@ export interface DirectDoorOptions {
 }
 
 export interface DirectDoor {
+  /** What everybody sees who connects, in PEM. */
+  readonly certificate: string;
   /** Resolves with the port. */
   listen(port: number, host: string): Promise<number>;
   /**
@@ -166,15 +168,17 @@ export function createDirectDoor(options: DirectDoorOptions): DirectDoor {
     makeRoom();
   }
 
+  const certificate = ownCertificate(signPrivateKey);
   const server = createServer({
     key: signPrivateKey.export({ format: "pem", type: "pkcs8" }),
-    cert: ownCertificate(signPrivateKey),
+    cert: certificate,
     minVersion: "TLSv1.3",
   });
   // Before the handshake. In Bun it is the TLS socket already, whose "data" is what the phone wrote.
   server.on("connection", (socket) => receive(socket as TLSSocket));
 
   return {
+    certificate,
     listen(port, host) {
       return withOwnPort(() => new Promise((resolve, reject) => {
         server.once("error", reject);

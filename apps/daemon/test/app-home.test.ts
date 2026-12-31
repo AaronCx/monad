@@ -13,7 +13,7 @@ import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
 import { LAST_READ_MS } from "../src/app/http.ts";
 import { APP_ROUTES } from "../src/app/routes.ts";
 import { type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/proof-phone.ts";
-import { tlsClient } from "./fixtures/tls-client.ts";
+import { shownCertificate, tlsClient } from "./fixtures/tls-client.ts";
 import { waitFor } from "./helpers.ts";
 
 /**
@@ -285,8 +285,10 @@ describe("what the way home takes of a request", () => {
     const other = home.at(home.baseUrl.href);
     other.link = { ...(home.link as ProofPairingLink), signKey: (home.link as ProofPairingLink).agreeKey };
     expect(await other.machine().catch((error: Error) => error.message)).toBe("no answer: the certificate has another key");
+    const port = door.homePort as number;
+    const certificate = (await shownCertificate(port)).toString();
     for (let index = 0; index < 12; index += 1) {
-      const stranger = tlsClient(door.homePort as number, `GET /app/v1/machine HTTP/1.1\r\nMonad-Device: ${crypto.randomUUID()}\r\n\r\n`);
+      const stranger = tlsClient(port, certificate, `GET /app/v1/machine HTTP/1.1\r\nMonad-Device: ${crypto.randomUUID()}\r\n\r\n`);
       cleanups.push(() => {
         stranger.socket.destroy();
       });
@@ -566,7 +568,9 @@ describe("a revocation", () => {
     const streams = [await s.home.openStream(), await s.away.openStream()];
     // An answer that is out already, on a connection that says nothing more. Its phone reads on, or does not.
     const get = () => s.home.prepare("GET", "/app/v1/machine").bytes;
-    const [reads, stopped] = [tlsClient(s.door.homePort as number, get()), tlsClient(s.door.homePort as number, get())];
+    const port = s.door.homePort as number;
+    const certificate = (await shownCertificate(port)).toString();
+    const [reads, stopped] = [tlsClient(port, certificate, get()), tlsClient(port, certificate, get())];
     cleanups.push(() => {
       reads.socket.destroy();
       stopped.socket.destroy();

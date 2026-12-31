@@ -33,6 +33,9 @@ afterEach(async () => {
   cleanups = [];
 });
 
+/** The certificate of the door at each port. */
+const shown = new Map<number, string>();
+
 /** A door, and behind it a server that hands each connection to `serve`. */
 async function openDoor(serve: (socket: Socket) => void, options: Partial<DirectDoorOptions> = {}) {
   const behind: Socket[] = [];
@@ -45,12 +48,13 @@ async function openDoor(serve: (socket: Socket) => void, options: Partial<Direct
   cleanups.push(() => new Promise((resolve) => app.close(resolve)));
   const door = createDirectDoor({ signPrivateKey: privateKey, appPort: (app.address() as AddressInfo).port, knows: (id) => id === KNOWN, ...options });
   const port = await door.listen(0, "127.0.0.1");
+  shown.set(port, door.certificate);
   cleanups.push(() => door.close());
   return { door, port, behind };
 }
 
 function client(port: number, first?: string | Uint8Array): TlsClient {
-  const made = tlsClient(port, first);
+  const made = tlsClient(port, shown.get(port) as string, first);
   cleanups.push(() => made.socket.destroy());
   return made;
 }
