@@ -22,10 +22,7 @@ jobs:
       matrix:
         # The third takes what the two before leave, also a file of tests that is new. Not those that need a real monadd (make realtest).
         include:
-          - { part: conversations, ui: "-only-testing:MonadUITests/DemoTests" }
-          - { part: starts and models, ui: "-only-testing:MonadUITests/StartTests -only-testing:MonadUITests/FolderTests -only-testing:MonadUITests/ModelListTests -only-testing:MonadUITests/SwitchTests -only-testing:MonadUITests/AgreementTests -only-testing:MonadUITests/ScrollTests" }
-          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests -skip-testing:MonadUITests/StartTests -skip-testing:MonadUITests/FolderTests -skip-testing:MonadUITests/ModelListTests -skip-testing:MonadUITests/SwitchTests -skip-testing:MonadUITests/AgreementTests -skip-testing:MonadUITests/ScrollTests -skip-testing:MonadUITests/RealComputerTests" }
-          - { part: pictures }
+          - { part: a real computer }
     name: ${{ matrix.part }}
     runs-on: xcode-27
     # The slowest of these Macs need twice the time of the others.
@@ -41,6 +38,16 @@ jobs:
           build=$("$app/Contents/Developer/usr/bin/xcodebuild" -version | awk '/^Build version/ {print $3}')
           [[ "$build" == 27A9275 ]] || { echo "$app is build $build, not 27A9275" >&2; exit 1; }
           echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.3.14"
+      - name: The computer
+        working-directory: .
+        run: |
+          bun install --frozen-lockfile
+          bun run lint
+          bun run typecheck
+          bun test apps/daemon/test/whole-computer.test.ts
       - name: An iOS 27.1 simulator runtime
         run: |
           have() { xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; print(any(r["platform"]=="iOS" and r["isAvailable"] and [int(x) for x in r["version"].split(".")][:2]==[27,1] for r in json.load(sys.stdin)["runtimes"]))'; }
@@ -60,17 +67,15 @@ jobs:
         run: |
           set -o pipefail; make build | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
       - name: Use
-        if: matrix.part != 'pictures'
         run: |
           set -o pipefail
           for _ in {1..60}; do (( $(sysctl -n vm.loadavg | awk '{print int($2)}') < 6 )) && break; sleep 10; done; sysctl -n vm.loadavg
-          make uitest UI="${{ matrix.ui }}" | grep --line-buffered -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:"
+          make realtest | grep --line-buffered -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:"
       - name: Draw
         if: matrix.part == 'pictures'
         run: scripts/gallery.sh "$RUNNER_TEMP/gallery"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        # Also when the time was over.
-        if: failure() || cancelled()
+        if: always()
         with:
           name: uitests-${{ strategy.job-index }}
           path: ios/build/UITests.xcresult
