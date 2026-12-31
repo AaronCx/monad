@@ -25,10 +25,10 @@ final class PhotoTests: XCTestCase {
     /// What the agents of the demo say to photos.
     private var answer: XCUIElement { text("I see what is on them.") }
 
-    /// A conversation that has two photos already.
-    private func openTheChat(_ more: [String]) {
+    /// "Read the whiteboard" has two photos already.
+    private func openTheChat(_ more: [String], named name: String = "Read the whiteboard") {
         launchDemo(app, more)
-        let row = app.buttons.containing(.staticText, identifier: "Read the whiteboard").firstMatch, edge = app.windows.firstMatch.frame.maxY - 110
+        let row = app.buttons.containing(.staticText, identifier: name).firstMatch, edge = app.windows.firstMatch.frame.maxY - 110
         for _ in 0..<6 {
             if row.exists && row.frame.maxY <= edge { break }
             app.scrollOn()
@@ -217,6 +217,32 @@ final class PhotoTests: XCTestCase {
         let isAnswered = answer.waitForExistence(timeout: 30)
         picture("after the tap")
         XCTAssert(isAnswered && !app.buttons["Again"].exists, "it did not go out")
+    }
+
+    /// The arrow makes the conversation anew, so the row of the message is there twice for a moment. What the old one says as it goes is not of the new one.
+    func testAPhotoGoesOutAfterTheWayToTheNewest() {
+        openTheChat(["-long", "YES", "-signs", "YES", "-losesPhoto", "YES", "-handsIn", "1"], named: "A long talk")
+        add.tap()
+        XCTAssert(tile(1, of: 1).waitForExistence(timeout: 15) && send.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        send.tap()
+        let again = app.buttons["Again"].firstMatch, newest = app.buttons["To the newest"].firstMatch
+        XCTAssert(again.waitForExistence(timeout: 30) && mine(1, of: 1).exists, "the message does not wait below")
+        mine(1, of: 1).standsStill()
+        // Beside the text, so that nothing there is tapped or chosen. On a busy Mac a drag can come to nothing.
+        let edge = app.scrollViews["conversation"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.3)).withOffset(CGVector(dx: 6, dy: 0))
+        for _ in 0..<4 {
+            edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 0, dy: 70)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            if newest.waitForExistence(timeout: 3) { break }
+        }
+        XCTAssert(newest.exists, "nobody went up")
+        picture("a little up")
+        newest.tap()
+        XCTAssert(newest.waitForNonExistence(timeout: 10), "that is not the end")
+        mine(1, of: 1).standsStill()
+        again.tap()
+        let isAnswered = answer.waitForExistence(timeout: 30)
+        picture("after the tap")
+        XCTAssert(isAnswered && !again.exists, "it did not go out")
     }
 
     // MARK: At a new session
