@@ -50,13 +50,14 @@ struct FakePermissions: Sendable {
                 let words = says[word] ?? (word == .skip ? Self.whereNothingAsks(about.backend) : nil)
                 return .object(["id": .string(word.rawValue), "offered": true].merging(words.map { ["message": .string($0)] } ?? [:]) { $1 })
             }
-            let words = Self.sentence(reason, word)
+            let words = Self.sentence(reason, word, with: about.backend)
             return ["id": .string(word.rawValue), "offered": false, "reason": .string(reason.rawValue), "message": .string(words)]
         })
     }
 
     /// What the session is comes first: where that is in the way, nothing that somebody does at the computer helps.
     func reason(against word: Word, for device: String?, about: About) -> Reason? {
+        if FakeHarnesses.isLocal(about.backend) { return .harnessCannot }
         let isAuto = word == .auto
         if isAuto, about.cannotDecide == .notAvailable { return .notAvailable }
         if about.mode != .interactive { return about.mode == .fix ? .fix : .review }
@@ -78,11 +79,11 @@ struct FakePermissions: Sendable {
         return Self.refused(.allowOnComputer, word)
     }
 
-    static func refused(_ reason: Reason, _ word: Word) -> (Int, JSONValue) {
-        (403, ["error": ["code": "permissions_refused", "message": .string(sentence(reason, word)), "reason": .string(reason.rawValue)]])
+    static func refused(_ reason: Reason, _ word: Word, with backend: String = "") -> (Int, JSONValue) {
+        (403, ["error": ["code": "permissions_refused", "message": .string(sentence(reason, word, with: backend)), "reason": .string(reason.rawValue)]])
     }
 
-    static func sentence(_ reason: Reason, _ word: Word) -> String {
+    static func sentence(_ reason: Reason, _ word: Word, with backend: String = "") -> String {
         switch reason {
         case .notAvailable: "The mode in which the agent decides by itself is not available yet."
         case .review: "A review asks for nothing and changes nothing. It stays that way."
@@ -95,7 +96,7 @@ struct FakePermissions: Sendable {
         case .notTrusted: "This session always asks: monad does not know whose code is in its folder."
         case .notRegistered: "This is only possible in a folder that is registered on the computer: monad project add <folder>."
         case .allowOnComputer: "The computer does not allow this phone that yet. Type there once: monad permissions allow \(word.rawValue)"
-        case .harnessCannot: "Only Claude Code can decide by itself in monad so far."
+        case .harnessCannot: FakeHarnesses.isLocal(backend) ? "A local model in Claude Code always asks." : "Only Claude Code can decide by itself in monad so far."
         case .modelCannot: "This model has no automatic mode in Claude Code. Choose another one."
         case .changedAddress: "This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one."
         case .versionTooOld: "The Claude Code that runs here is no version of which monad knows that it can decide by itself."

@@ -43,7 +43,7 @@ import Testing
         host = FakeMachine(name: "Studio") { _ in [.say("ok")] }
         if let list { await host.set(backends: list) } else { await host.set(providers: settings) }
         await host.set(harnessCapabilities: ["harness-v1", "options-v1", "providers-v1", "details-v1"].filter { !lacks.contains($0) })
-        session = await host.tell("a", backend: backend, model: ModelItem.isNative(backend) ? nil : model, mode: mode)
+        session = await host.tell("a", backend: backend, model: FakeHarnesses.model(in: backend) == nil ? model : nil, mode: mode)
         line = Line(host)
         let key = SoftwareKey(), own = SoftwareKey()
         air = try #require(MachineClient(await host.device(named: "Air", key: key), key: key, transport: host))
