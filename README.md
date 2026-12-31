@@ -70,6 +70,8 @@ the place of a newer one, do what is true for you here:
   older `monadd` refuses the whole file and runs none of [monad's own models](#the-native-loop), also not those of an Ollama that need no entry.
 - Send the messages that wait with a picture, or take them back. An older `monadd` sends them without it, and one that is only a picture as an empty message.
 - A chat with a [local model in Claude Code](#the-models-it-can-use) can be read there and closed, and not continued. In the newer monad it goes on.
+- Switch a relay off with `monad device unexpose --relay`. With one in the settings an older `monadd` lets no phone in, whichever way it comes, and no command of the older monad
+  mends that. If you find out only then, start the newer monad once more and run it there, or take the `relay` entry out of `~/.monad/app.json`.
 
 ## Your first model
 

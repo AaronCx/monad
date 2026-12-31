@@ -62,7 +62,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Nothing asks, with opencode too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below. The app has the choice since #117 |
 | Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app shows it in its list and can start it, and has nothing of its own for it |
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app does not use it yet |
-| A relay of one's own | `feat/relay` | built on the computer's side, in two pull requests: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
+| A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7, 8 and 10 | | not started |
 

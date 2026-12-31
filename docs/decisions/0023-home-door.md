@@ -239,6 +239,8 @@ That a computer and a phone talk, when, how much, and the network addresses of b
 - **At home one port of the router has to lead to the relay.** Some providers give a home no public address of its own, and then it does not work there at all. Whoever scans the address finds that something listens on that port, and it says nothing to him.
 - **A line that broke without a word is noticed late:** after 75 seconds without a sign, for instance when the computer wakes up. Until then a phone waits for ten seconds and is cut.
 - **On a Mac** a monadd that calls a relay in its own network may need the system's leave for the local network. To listen needs none.
+- **Left on, it shuts every phone out of an older monadd.** That one refuses the whole `app.json`, and nothing in it mends this afterwards: each of its commands that would change the file fails on it too, and its reason names no relay. What helps then is `monad device unexpose --relay` with
+  the newer one, or to take the entry out of the file by hand.
 
 ### Considered
 
