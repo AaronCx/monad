@@ -42,6 +42,8 @@ struct PhotoTile: View {
     /// It fills the square and is cut to it. Otherwise all of it can be seen: nobody sends or signs what is cut off.
     var isCut = false
     var label: String
+    /// What of it is to be seen, each time that this changes.
+    var says: ((PhotoLook) -> Void)?
     /// Here, so that nothing else is drawn anew for it.
     @State private var image: CGImage?
     @State private var miss: PhotoMiss?
@@ -88,6 +90,23 @@ struct PhotoTile: View {
                 self.image = try await photos.photo(sha256, longest: longest, isFirst: false)
             } catch { if !Task.isCancelled { self.miss = error } }
         }
+        .modifier(SaysHowItLooks(look: image != nil ? .drawn : miss.map(PhotoLook.missed) ?? .loading, says: says))
+    }
+}
+
+private struct SaysHowItLooks: ViewModifier {
+    /// What stands in its square, wherever that is.
+    var look: PhotoLook
+    var says: ((PhotoLook) -> Void)?
+    @State private var isIn = false
+    @Environment(\.isUnderSomething) private var isUnder
+
+    func body(content: Content) -> some View {
+        if let says {
+            content.onScrollVisibilityChange(threshold: 0.5) { isIn = $0 }
+                // The picture can come before the square is on screen, or after that, or under a sheet.
+                .onChange(of: look == .drawn && isIn && !isUnder ? .seen : look, initial: true) { says($1) }
+        } else { content }
     }
 }
 
@@ -163,6 +182,8 @@ struct SaidWithPhotos: View {
     var highestWords: CGFloat?
     /// Whether the photos are on screen, each time that this changes, and which row says so.
     var sees: ((Bool, _ row: UUID) -> Void)?
+    /// And what of each photo is to be seen, by its hash.
+    var shows: ((String, PhotoLook) -> Void)?
     /// All of a row are drawn at once, and the log of a computer can name any number. What is not sent yet shows each: nobody signs what is not there.
     private static let most = 20
 
@@ -187,7 +208,7 @@ struct SaidWithPhotos: View {
                     ForEach(first..<min(first + 3, shown), id: \.self) { index in
                         PhotoTile(
                             photos: photos, shown: .sent(hashes[index], number: index + 1, count: hashes.count), sha256: hashes[index], edge: edge, isCut: isCut,
-                            label: PhotoWords.yours(index + 1, of: hashes.count))
+                            label: PhotoWords.yours(index + 1, of: hashes.count), says: shows.map { shows in { shows(hashes[index], $0) } })
                     }
                 }
             }

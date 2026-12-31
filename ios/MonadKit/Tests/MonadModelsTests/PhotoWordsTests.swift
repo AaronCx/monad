@@ -149,6 +149,11 @@ import Testing
         #expect(
             PhotoWords.notInSight(inDoubt: true)
                 == "Not sure whether a message with photos arrived. Trying again needs your fingerprint. Tap Again while its photos are on screen.")
+        #expect(PhotoWords.notThereYet == "A photo of this message is not to be seen here yet. Tap Again once it is.")
+        #expect(PhotoWords.notEachSeen == "Not every photo of this message was on screen yet. Look at each, then tap Again.")
+        #expect(
+            PhotoWords.neverShown
+                == "This message needs your fingerprint, and a photo of it cannot be shown here. Take the message back and take that photo out.")
         #expect(
             PhotoWords.waitsForEyes(Self.model, canChoose: true) == "qwen3.8-27b cannot see the photos of this message. Choose another model, or take it back.")
         #expect(PhotoWords.waitsForEyes(Self.model, canChoose: false) == "qwen3.8-27b cannot see the photos of this message. Take it back.")

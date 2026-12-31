@@ -155,6 +155,12 @@ public enum PhotoWords {
             ? "Not sure whether a message with photos arrived. Trying again needs your fingerprint. Tap Again while its photos are on screen."
             : "A message with photos was not sent yet, because it needs your fingerprint. Tap Again while its photos are on screen."
     }
+    /// The message is there, and a photo of it is not: it is on its way, or did not come.
+    static let notThereYet = "A photo of this message is not to be seen here yet. Tap Again once it is."
+    /// They are all there, and somebody has to go up or down for some.
+    static let notEachSeen = "Not every photo of this message was on screen yet. Look at each, then tap Again."
+    /// It is none that this app shows, so there is nothing to wait for.
+    static let neverShown = "This message needs your fingerprint, and a photo of it cannot be shown here. Take the message back and take that photo out."
     /// It waits on the computer. `keepsModel` as above.
     static func waitsForEyes(_ model: String, canChoose: Bool, keepsModel: Bool = false) -> String {
         let help = keepsModel ? "Take it back. \(elsewhere)." : canChoose ? "Choose another model, or take it back." : "Take it back."
