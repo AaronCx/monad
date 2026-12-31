@@ -134,6 +134,7 @@ public final class FakeHome: Sendable {
     private struct State {
         var isHome = true
         var isAllowed = true
+        var looks = 0
         var lines: [FakeLine] = []
         /// Knocks that iOS does not let through.
         var refused: [AsyncStream<Void>.Continuation] = []
@@ -146,6 +147,8 @@ public final class FakeHome: Sendable {
 
     /// Those that were made to a computer here, the newest last.
     public var lines: [FakeLine] { state.withLock { $0.lines } }
+    /// How often the phone looked in which networks it is. Each look for a computer begins so.
+    public var looks: Int { state.withLock { $0.looks } }
 
     /// iOS says so with `networkChanged`, and until then a line that is open is dead without a word.
     public func set(isHome: Bool) {
@@ -168,7 +171,13 @@ public final class FakeHome: Sendable {
 
     public var net: HomeNet {
         var net = HomeNet(
-            networks: { [self] in state.withLock { $0.isHome } ? [PhoneNetwork(address: 0xC0A8_3200, mask: 0xFFFF_FF00)] : [] },
+            networks: { [self] in
+                let isHome = state.withLock { state in
+                    state.looks += 1
+                    return state.isHome
+                }
+                return isHome ? [PhoneNetwork(address: 0xC0A8_3200, mask: 0xFFFF_FF00)] : []
+            },
             knock: { [self] address, signKey, refused in
                 let (isLetThrough, out) = AsyncStream<Void>.makeStream()
                 let isAllowed = state.withLock { state in
