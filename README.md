@@ -63,7 +63,7 @@ offered to no phone and not printed: a key goes under `providers`.
 
 ### Before you go back to an older monad
 
-Your sessions stay, and so do your paired phones. But an older `monadd` does not know all that a newer one writes. So before you put an older build in
+Your sessions stay, and so do the phones that were paired over Tailscale. But an older `monadd` does not know all that a newer one writes. So before you put an older build in
 the place of a newer one, do what is true for you here:
 
 - Take every `"seesPictures"` out of `~/.monad/providers.json`. `monad model add` writes it there by itself. With one left, an
@@ -72,6 +72,8 @@ the place of a newer one, do what is true for you here:
 - A chat with a [local model in Claude Code](#the-models-it-can-use) can be read there and closed, and not continued. In the newer monad it goes on.
 - Switch a relay off with `monad device unexpose --relay`. With one in the settings an older `monadd` lets no phone in, whichever way it comes, and no command of the older monad
   mends that. If you find out only then, start the newer monad once more and run it there, or take the `relay` entry out of `~/.monad/app.json`.
+- A phone that was paired without Tailscale is shut out for as long as the older monad runs, unless that computer has Tailscale and the phone is paired anew. With the newer one it gets in as before.
+- A monad from before the door for the network at home refuses the settings with it, so that phones reach nothing. Close it first with `monad device unexpose --home`.
 
 ## Your first model
 
@@ -736,7 +738,7 @@ works in it as before. No iPhone has used any of this yet. Know this before you 
   know the computer again by it. Whoever is not paired gets nothing else.
 - The computer's firewall may have to let `monadd` take connections.
 - A phone that is not at home needs Tailscale (`monad device expose`) or a relay (below). It hears of either when it reaches the computer at home, and needs no new pairing for it.
-- Before you go back to an older monad, close it: an older `monadd` refuses the settings with it, and phones reach nothing.
+- [Before you go back to an older monad](#before-you-go-back-to-an-older-monad), read what becomes of this door there, and of a phone that was paired without Tailscale.
 
 [Decision record 0023](docs/decisions/0023-home-door.md) has the design and what it costs.
 
@@ -776,7 +778,7 @@ only a server will do.
 - `monad device list` says how the line stands, and why not when it does not. `monad device unexpose --relay` switches it off.
 - `monadd` opens no port in your network for this. It calls the relay while a phone is paired, and again by itself when the line breaks.
 - No phone pairs through a relay. For that it has to be at home (`expose --home`) or in your tailnet.
-- Before you go back to an older monad, switch it off, as with `--home`.
+- [Before you go back to an older monad](#before-you-go-back-to-an-older-monad), switch it off.
 
 **A lost phone.** Run `monad device revoke <name or id>` on each computer: that shuts it out on every way. Remove it from your tailnet too,
 which shuts it out at once of every computer that has neither a door for the home network nor a relay. To stop a relay shuts out every phone that comes only through it.

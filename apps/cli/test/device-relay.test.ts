@@ -10,6 +10,7 @@ import { bootDaemon, type TestDaemon, waitFor } from "../../daemon/test/helpers.
 import { type Answer, daemonPairingControl, type PairingControl } from "../src/app-control.ts";
 import { listDevices } from "../src/device.ts";
 import { parseExposeFlags, unexposeDoor } from "../src/expose.ts";
+import { PAIR_FAILED, pairDevice } from "../src/pair.ts";
 import { createRelay, type Relay } from "../src/relay.ts";
 import { exposeRelay, unexposeRelay } from "../src/relay-way.ts";
 import { FakeTerminal } from "./fixtures/fake-terminal.ts";
@@ -114,7 +115,9 @@ describe("against monadd", () => {
     expect(terminal.output).toEndWith(`monadd calls the relay at ${address} as soon as a phone is paired.\nNext: monad device pair. No phone pairs through a relay, so for that monad device expose --home or monad device expose has to be on.\nmonad device unexpose --relay switches it off.\n`);
     expect((await monad("list")).out).toBe(`No phone is paired. monad device pair pairs one.\nmonadd calls the relay at ${address} as soon as a phone is paired.\n`);
     // As it says: with the relay alone there is no code.
-    expect(await control.openPairing()).toMatchObject({ ok: false, code: "no_address" });
+    const pairing = new FakeTerminal();
+    expect(await pairDevice({ control, terminal: pairing })).toBe(PAIR_FAILED);
+    expect(pairing.output).toStartWith("No phone pairs through a relay. To pair one, open one of these ways, then run monad device pair again:\n  monad device expose --home ");
     writeAppConfig({ ...(readAppConfig(join(home, "app.json")) as AppConfig), address: ADDRESS }, join(home, "app.json"));
     phone = await pairedPhone();
     expect(name).toBe(relayName(phone.link?.signKey as string));

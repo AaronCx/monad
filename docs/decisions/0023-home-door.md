@@ -60,7 +60,7 @@ A stream has a sign of life every 15 seconds.
 and leaves the connections over Tailscale alone. A port that is taken is logged once and tried again every 30 seconds, and the rest goes on.
 An `app.json` that cannot be read now changes nothing here and is read again as often: without the machine's id in it nobody gets in anyway.
 
-An older monadd does not know `home` and refuses the whole file, so that phones reach nothing. Switch it off before you go back to one.
+A monadd from before this door does not know `home` and refuses the whole file, so that phones reach nothing. Switch it off before you go back to such a one. One that has the door and not the pairing at home keeps it open ("Pairing at home", under "What gets worse").
 
 ### What the phone and the computer hear of it
 
@@ -358,7 +358,8 @@ Who wants the login for such a phone pairs it anew with the link of Tailscale's 
 - **A code on the screen is worth more to somebody in the same network** than one of Tailscale's way was, because he needs no place in the tailnet. He can take it and so be in the way. He gets no further.
 - **It works only where the phone reaches the computer.** Many guest networks keep their devices apart, and the computer's firewall can be in the way. The terminal says where the phone has to be and names the firewall.
 - **A phone that paired at home finds the computer only there**, until the computer has a relay or Tailscale and the phone was at home once more to hear of it.
-- **An older monadd** takes no `app.json` with `home` in it, and knows nothing of the constant address: a phone that paired without Tailscale has to pair anew there.
+- **An older monadd** knows nothing of the constant address and shuts out a phone that paired without Tailscale. MEASURED with the last one before this pairing: its door for the home network is open as before, and each request of such a phone gets an unsigned refusal, also when the computer has an
+  address of Tailscale's. It opens no pairing without that address. With it the phone can pair anew there, and under the newer monadd its first pairing holds again. A monadd from before the door takes no `app.json` with `home` in it at all.
 
 ### Measured
 

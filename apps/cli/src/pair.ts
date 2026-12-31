@@ -92,12 +92,12 @@ function whyEnded(status: PairingStatus): string {
 /** monadd runs on after an update, until somebody stops it. */
 const OLD_MONADD = "The running monadd cannot pair phones: it is older than this monad. Run monad daemon stop, then try again.";
 
-/** What a refused POST /v1/app/pairing means for the person at the computer. */
-export function openRefusalText(refusal: Refusal): string {
+/** What a refused POST /v1/app/pairing means for the person at the computer. With a relay a phone that is paired can well reach it. */
+export function openRefusalText(refusal: Refusal, hasRelay: boolean): string {
   switch (refusal.code) {
     case "no_address":
       return [
-        "No phone can reach this computer yet. Open one of these ways, then run monad device pair again:",
+        `${hasRelay ? "No phone pairs through a relay. To pair one, open" : "No phone can reach this computer yet. Open"} one of these ways, then run monad device pair again:`,
         "  monad device expose --home   for a phone in the same network as this computer, such as your Wi-Fi at home. It needs no account.",
         "  monad device expose          for a phone anywhere. It needs Tailscale, here and on the phone.",
       ].join("\n");
@@ -257,7 +257,8 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
       answer = await control.openPairing();
     }
     if (!answer.ok) {
-      say(openRefusalText(answer));
+      const now = await control.ways();
+      say(openRefusalText(answer, now.ok && now.ways.relay !== undefined));
       return PAIR_FAILED;
     }
     opened = answer.pairing;
