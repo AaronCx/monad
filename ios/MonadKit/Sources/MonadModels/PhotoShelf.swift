@@ -62,20 +62,20 @@ public enum PhotoLook: Equatable, Sendable {
     /// Said of the photos of what did not go out. One that is on its way can have arrived before its answer.
     func stay(_ photos: [Attachment], on machine: String) -> String? {
         let coming = photos.count { ways[$0.sha256] != nil }
-        return PhotoWords.stay(photos.count { isThere($0.sha256) } + coming, isSure: coming == 0, on: machine)
+        return PhotoWords.stay(Things(photos: photos.count { isThere($0.sha256) } + coming), isSure: coming == 0, on: machine)
     }
     /// The computer said that one of them is not there.
     func forget(_ sha256: [String]) { there.subtract(sha256) }
 
     /// Nil also where iOS needed the room.
     func jpeg(_ sha256: String) -> Data? { jpegs.object(forKey: sha256 as NSString) as Data? }
-    func keep(_ photo: Photo) { keep(photo.jpeg, of: photo.sha256) }
+    func keep(_ one: any Attached) { keep(one.bytes, of: one.sha256) }
     private func keep(_ jpeg: Data, of sha256: String) { jpegs.setObject(jpeg as NSData, forKey: sha256 as NSString, cost: jpeg.count) }
 
     // MARK: To the computer
 
-    /// Goes out once for each photo: two messages with the same one wait for the same upload, and so does a second try.
-    func bring(_ photo: Photo) async throws(MachineFailure) {
+    /// Goes out once for each photo or text file: two messages with the same one wait for the same upload, and so does a second try.
+    func bring(_ photo: any Attached) async throws(MachineFailure) {
         let way = ways[photo.sha256] ?? Task {
             defer { ways[photo.sha256] = nil }
             do throws(MachineFailure) {

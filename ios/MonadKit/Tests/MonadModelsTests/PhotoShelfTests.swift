@@ -213,9 +213,9 @@ import Testing
         try await stage.shelf.bring(photo)
         #expect(await stage.uploads() == 1)
         await stage.line.before("POST attachments", times: 2) { throw URLError(.networkConnectionLost) }
-        await #expect(throws: MachineFailure.lineBroke) { try await stage.shelf.bring(.tiny(2)) }
+        await #expect(throws: MachineFailure.lineBroke) { try await stage.shelf.bring(Photo.tiny(2)) }
         await stage.host.set(isSlow: true)
-        await #expect(throws: MachineFailure.notThrough) { try await stage.shelf.bring(.tiny(3)) }
+        await #expect(throws: MachineFailure.notThrough) { try await stage.shelf.bring(Photo.tiny(3)) }
         #expect(await stage.uploads() == 2)
         #expect(!stage.shelf.isThere(Photo.tiny(2).sha256) && !stage.shelf.isThere(Photo.tiny(3).sha256))
     }

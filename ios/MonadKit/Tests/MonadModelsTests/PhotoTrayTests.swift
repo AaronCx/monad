@@ -144,8 +144,8 @@ import Testing
     /// Neither the phone nor the computer has it any more. Chosen again it is the same one, and here again.
     @Test func whatWasNowhereIsHereAgain() async {
         let tray = PhotoTray(), one = Photo.tiny(1), two = Photo.tiny(2)
-        var kept: [Photo] = []
-        tray.made = { kept.append($0) }
+        var kept: [Photo?] = []
+        tray.made = { kept.append($0 as? Photo) }
         tray.show([Attachment(sha256: one.sha256, name: "a"), Attachment(sha256: two.sha256, name: "b")], saying: "Said")
         #expect(numbers(tray) == [1, 2] && tray.notice == "Said" && kept.isEmpty)
         tray.lost(two.sha256)
