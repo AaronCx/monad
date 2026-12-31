@@ -86,7 +86,7 @@ Built 2026-12-31 on `feat/phone-photos`. A person chooses up to five photos, in 
 
 | Command | Result |
 |---|---|
-| `make test` | 2,237 pass, 0 fail: 871 of the engine (`MonadKit`), 1,366 of what the screens know and do (`MonadModels`) |
+| `make test` | 2,255 pass, 0 fail: 872 of the engine (`MonadKit`), 1,383 of what the screens know and do (`MonadModels`) |
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the drawn photos is in the release |
 | the UI tests, the pictures of the gallery, `make realtest` | not run when this was written: they need a simulator with iOS 27, and the last one a `monadd` with `photos-v1` |
 | an iPhone | not tried |
@@ -94,23 +94,29 @@ Built 2026-12-31 on `feat/phone-photos`. A person chooses up to five photos, in 
 - **What goes out is drawn anew**: at most 2,000 pixels on its longest edge and at most 1,500,000 bytes, the right way up, without anything that the camera wrote. The same file
   gives the same bytes, and with them the same hash.
 - **The photos go first, one after the other, and then their message.** Its number and its finger come after the last photo. A break of the line is tried once more by itself,
-  and "Again" sends only what is missing. What was sent behind such a message stays on the phone with it.
+  and "Again" sends only what is missing. What was sent behind such a message stays on the phone with it, also when that one is taken back.
 - **Nothing goes to a model that cannot see**, to one of which that is not known, or to somebody else than at the tap. That is asked again before each photo and before the message.
-- **Nobody signs photos that are not on screen.** Each message tells whether something of it is to be seen, and without that the app asks for no finger.
-- **The photos of what was not sent are on the phone's disk** beside the draft and the outbox, and in the same transaction, so a full phone keeps neither half. They go with the
-  message, and are wiped from the file. Those of a conversation are not kept there.
+  Who gets a chat goes by what the computer says of it, not by its title.
+- **Nobody signs photos that are not on screen.** Each message tells whether at least half of its photos are to be seen, and without that the app asks for no finger. Long words
+  below them scroll in a box of their own, or photos and "Again" would not fit on one screen.
+- **The photos of what was not sent are on the phone's disk** beside the draft and the outbox, and are written in one transaction with them. Where the disk has no room for
+  the photos, the words are kept without them. After a new start of the app such a message does not go out alone: it says that a photo of it is gone. They go with the message, and
+  are wiped from the file. Those of a conversation are not kept there.
 - **A new session has its photos in memory only.** Its sheet cannot be pulled away while there are some, and "Stop" ends the start before anything has begun.
 
 Measured in a simulator with iOS 26.5, in a small app of its own:
 
 - The app stays active while the picker is open, with its search and without, so the lock of the app does not cover it there.
 - iOS can take a row away and put it back without saying again that it is on screen. So a row says its last word again when it comes back.
+- iOS puts the copy that it hands over into the caches of the app, in the folder with the name of the app, and one stays there when the app ends in the middle of that. So
+  pictures there are deleted at each start.
 
 What only an iPhone can show:
 
 - The lock and its cover with the picker open: after a minute elsewhere, and while it is folded and unfolded.
 - A photo that is only in iCloud, with a connection and without one. RAW, Live Photos, HDR and 48 megapixels: colours, time and memory.
-- Where iOS puts the file that it hands over, whether that is encrypted while the phone is locked, and that nothing is left there.
+- That the copy which iOS hands over is in the same folder there and none is left in it, and whether it is encrypted while the phone is locked.
+- A signed message with photos, long words and the keyboard on the outer screen, on its side: how much of the photos can be seen there above "Again".
 - Five photos on the go and in weak Wi-Fi: how long they take, and whether the conversation goes on meanwhile. One that takes longer than 30 seconds, through Tailscale.
 - Leaving the app, or locking the phone, right after "Send". Face ID after a long upload.
 - VoiceOver on a photo in the field. And whether a photographed screen can still be read at 2,000 pixels, by a person and by the model.
