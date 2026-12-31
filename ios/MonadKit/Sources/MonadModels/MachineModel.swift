@@ -69,6 +69,11 @@ public final class MachineModel: Identifiable {
     public private(set) var reach = Reach.connecting
     /// By which way requests go there.
     public private(set) var way: WayNow
+    /// The same for whoever shows it. A way that was only chosen can lead nowhere, as when the phone leaves the house with Tailscale off. So this is the one
+    /// from before until the stream is open on the new one.
+    private(set) var openWay: WayNow
+    /// What VoiceOver said last of it, or what stood there when the list of computers was opened.
+    @ObservationIgnored var saidOfWay: String?
     private(set) var accessGeneration = UUID()
     /// A reconnect has no queue event for a queue that emptied while we were away.
     private var machineFeedOpen = false
@@ -221,7 +226,7 @@ public final class MachineModel: Identifiable {
         self.store = store
         self.transport = transport
         self.environment = environment
-        way = transport.now
+        (way, openWay) = (transport.now, transport.now)
         following = Task { [weak self] in for await _ in changes { self?.wayChanged() } }
     }
 
@@ -336,6 +341,7 @@ public final class MachineModel: Identifiable {
             switch item {
             case .opened:
                 (isStreamOpen, isNewConnection) = (true, true)
+                seeWay(isOpen: true)
                 // The new stream names each queue that has messages. One that emptied meanwhile it does not name.
                 queues = isMoving ? queues.filter { conversations[$0.key]?.model != nil } : [:]
                 unnamed = Set(queues.keys)
@@ -571,9 +577,14 @@ public final class MachineModel: Identifiable {
 
     /// The newest is read, however often it changed.
     private func wayChanged() {
+        seeWay()
+        homesChanged(transport.homes)
+    }
+
+    private func seeWay(isOpen: Bool = false) {
         let now = transport.now
         if way != now { way = now }
-        homesChanged(transport.homes)
+        if isOpen || openWay.isHome == now.isHome, openWay != now { openWay = now }
     }
 
     /// For whoever looks at the line about the way. Nothing else tells that the computer opened its door for the network at home, or that its firewall lets

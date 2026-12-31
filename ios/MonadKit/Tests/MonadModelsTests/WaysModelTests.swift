@@ -23,6 +23,35 @@ import Testing
     }
 }
 
+/// The page of the computers, for somebody who has it open and hears it.
+@MainActor private final class HeardPage {
+    let voice: Voice
+    private let machine: MachineModel
+    private let heard: Heard
+    /// What it says of the way by now, as far as the page has seen it.
+    private(set) var words: String?
+    var said: [String] { heard.said }
+
+    private final class Heard { var said: [String] = [] }
+
+    init(_ machine: MachineModel) {
+        let heard = Heard()
+        (self.machine, self.heard, words) = (machine, heard, machine.wayWords)
+        voice = Voice { words, _ in heard.said.append(words) }
+        machine.showWay()
+        look()
+    }
+
+    private func look() {
+        let now = withObservationTracking { machine.wayWords } onChange: { [weak self] in Task { @MainActor in self?.look() } }
+        guard now != words else { return }
+        words = now
+        voice.say { [machine] in machine.takeWayNews() }
+    }
+
+    func has(_ words: String?) async throws { try await eventually("the page says \(words ?? "nothing")") { self.words == words } }
+}
+
 /// What a person feels of the two ways to a computer (decision record 0023): nothing, but for the line that names the way.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct WaysModelTests {
     private static let address = HomeAddress(host: "192.168.50.20", port: 7333)
@@ -90,7 +119,7 @@ import Testing
         await studio.tell("Old work")
         let first = try await phone(with: studio, isNew: true, secrets: secrets)
         try await first.isOnline(atHome: true)
-        #expect(first.machine.wayLine == Self.atHome)
+        try await eventually("the line says it") { first.machine.wayLine == Self.atHome }
         try await eventually("it is kept") {
             try first.app.savedComputer(studio.id)?.homes
                 == SavedHomes(addresses: [Self.address], networks: [PhoneNetwork(address: 0xC0A8_3200, mask: 0xFFFF_FF00)])
@@ -147,7 +176,7 @@ import Testing
         await say("three", in: session, on: studio)
         try await hasRead("One two three", talk)
         try await here.isOnline(atHome: false)
-        #expect(machine.wayLine == Self.throughTailscale)
+        try await eventually("the line says it") { machine.wayLine == Self.throughTailscale }
 
         here.home.set(isHome: true)
         await say("four", in: session, on: studio)
@@ -155,7 +184,7 @@ import Testing
         await say("five", in: session, on: studio)
         try await hasRead("One two three four five", talk)
         try await here.isOnline(atHome: true)
-        #expect(machine.wayLine == Self.atHome)
+        try await eventually("the line says it") { machine.wayLine == Self.atHome }
         #expect(reaches.all == [.online])
         #expect(links.all == [.live] && troubles.all == [nil])
         // Only the stream of the computer tells of these, and the second time after all that it says at its beginning.
@@ -383,6 +412,76 @@ import Testing
         await here.app.end()
     }
 
+    // MARK: What VoiceOver says of it
+
+    /// The page says to wait until the line changes. So the same line after a break is no news, however often there is one.
+    @Test func aLineThatComesBackIsNotSaidAgain() async throws {
+        let here = try await phone(with: FakeMachine(name: "Studio"), homes: []), page = HeardPage(here.machine)
+        let line = "\(Self.howToOpen) \(Self.command)"
+        for _ in 0..<3 {
+            await here.studio.set(isReachable: false)
+            try await page.has(nil)
+            await here.studio.set(isReachable: true)
+            try await page.has(line)
+        }
+        #expect(page.said.isEmpty, "\(page.said)")
+        await here.studio.set(homes: [Self.address])
+        await here.machine.lookForWay()
+        try await page.has(Self.atHome)
+        #expect(page.said.last == "Studio: \(Self.atHome)" && Set(page.said).count == page.said.count, "\(page.said)")
+        await here.app.end()
+    }
+
+    /// Whoever opens the page while the phone still connects reads what comes there. It interrupts nobody, once for each computer.
+    @Test func theFirstLineIsNotSaid() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(isReachable: false)
+        let here = try await phone(with: studio, homes: [], isAway: true), page = HeardPage(here.machine)
+        #expect(here.machine.reach == .connecting && page.words == nil)
+        await studio.set(isReachable: true)
+        try await page.has("\(Self.howToOpen) \(Self.command)")
+        #expect(page.said.isEmpty, "\(page.said)")
+        await here.app.end()
+    }
+
+    /// iOS asks about the local network, and its alert puts the cover up. Behind it the line says first that it is not allowed, and then that it works.
+    @Test func afterTheCoverOnlyTheNewestLineIsSaid() async throws {
+        let here = try await phone(with: FakeMachine(name: "Studio"), homes: []) { $0.set(isAllowed: false) }
+        let page = HeardPage(here.machine)
+        page.voice.isCovered = true
+        await here.studio.set(homes: [Self.address])
+        await here.machine.lookForWay()
+        try await page.has("Through Tailscale. This phone does not let monad use the local network.")
+        here.home.set(isAllowed: true)
+        try await page.has(Self.atHome)
+        #expect(page.said.isEmpty)
+        page.voice.isCovered = false
+        #expect(page.said == ["Studio: \(Self.atHome)"])
+        await here.app.end()
+    }
+
+    /// The phone leaves home with Tailscale off. Nothing ever goes through that, so no line says so, and whoever hears the page hears that the way at home is
+    /// gone.
+    @Test func noWayIsNamedBeforeAnythingCameByIt() async throws {
+        let here = try await phone(with: FakeMachine(name: "Studio"))
+        try await here.isOnline(atHome: true)
+        try await eventually("the line says it") { here.machine.wayLine == Self.atHome }
+        let page = HeardPage(here.machine), lines = Shown { here.machine.wayLine }
+        here.tailnet.set(isDead: true)
+        await here.leave()
+        try await eventually("it is given time") { !here.patience.isOver && !here.machine.way.isHome }
+        #expect(here.machine.reach == .online && here.machine.wayLine == Self.atHome)
+        here.patience.end()
+        try await page.has("Cannot be reached")
+        #expect(lines.all == [Self.atHome, nil] && page.said == ["Studio: Cannot be reached"], "\(lines.all) \(page.said)")
+        await here.comeBack()
+        try await page.has(Self.atHome)
+        #expect(page.said.last == "Studio: \(Self.atHome)" && page.said.count == 2, "\(page.said)")
+        await here.app.end()
+    }
+
+    // MARK: Where it looks
+
     /// Nobody answers at the addresses that the phone has: the computer got another one, or its door is closed again. Only the computer says which.
     @Test(arguments: [true, false]) func aPhoneThatFindsNobodyAsksWhereTheComputerIs(isClosed: Bool) async throws {
         let studio = FakeMachine(name: "Studio")
@@ -534,6 +633,7 @@ import Testing
         await studio.set(isReachable: false)
         try await eventually("away") { machine.trouble != nil }
         #expect(machine.trouble == MachineTrouble(.unreachable(""), "Studio") && machine.trouble?.canOpenSettings == false && machine.wayLine == nil)
+        #expect(machine.wayWords == nil && machine.takeWayNews() == nil)
         #expect(try asked.withLock { $0 } == 0 && app.savedComputer(studio.id)?.homes == nil)
         await app.end()
     }
