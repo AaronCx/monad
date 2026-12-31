@@ -122,45 +122,100 @@ import Testing
     /// The phone leaves the house in the middle of an answer and comes back, and iOS says so only some time after it is so.
     @Test func leavingHomeAndComingBackIsNotFelt() async throws {
         let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a"), other = await studio.tell("b")
+        let here = try await phone(with: studio), machine = here.machine
+        try await here.isOnline(atHome: true)
+        let talk = machine.conversation(session)
+        await talk.open()
+        await studio.setQueueSample(in: session, signatures: true, held: true, rows: [("p1", "later", true)])
+        try await eventually("live") { talk.link == .live && talk.heldNotice != nil }
+        let page = WaitingMessagesModel(talk)
+        page.show()
+        await page.load(page.read)
+        await say("One", in: session, on: studio)
+        try await hasRead("One", talk)
+        let reaches = Shown { machine.reach }, links = Shown { talk.link }, troubles = Shown { machine.trouble }
+        let notices = Shown { talk.heldNotice }, pages = Shown { page.state }
+
+        here.home.set(isHome: false)
+        // It goes out on a line that leads nowhere any more.
+        await say("two", in: session, on: studio)
+        await here.app.networkChanged()
+        await say("three", in: session, on: studio)
+        try await hasRead("One two three", talk)
+        try await here.isOnline(atHome: false)
+        #expect(machine.wayLine == Self.throughTailscale)
+
+        here.home.set(isHome: true)
+        await say("four", in: session, on: studio)
+        await here.app.networkChanged()
+        await say("five", in: session, on: studio)
+        try await hasRead("One two three four five", talk)
+        try await here.isOnline(atHome: true)
+        #expect(machine.wayLine == Self.atHome)
+        #expect(reaches.all == [.online])
+        #expect(links.all == [.live] && troubles.all == [nil])
+        // Only the stream of the computer tells of these, and the second time after all that it says at its beginning.
+        for id in ["q1", "q2"] {
+            await studio.setQueueSample(in: other, signatures: true, held: true, rows: [(id, "later", true)])
+            try await eventually("told of \(id)") { machine.heldIds(in: other) == [id] }
+        }
+        #expect(notices.all.count == 1 && notices.all[0] != nil, "\(notices.all)")
+        #expect(pages.all.count == 1, "\(pages.all)")
+        guard case .ready(let queue) = page.state, queue.prompts.map(\.id) == ["p1"] else { Issue.record("not there: \(page.state)"); return }
+        await talk.close()
+        await here.app.end()
+    }
+
+    /// The network goes, the line breaks with it, and iOS says so only later. That is not felt either.
+    @Test func aLineAtHomeThatBreaksFirstIsNotFelt() async throws {
+        let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("a")
         let here = try await phone(with: studio), machine = here.machine
         try await here.isOnline(atHome: true)
         let talk = machine.conversation(session)
         await talk.open()
         try await eventually("live") { talk.link == .live }
-        func say(_ word: String) async {
-            await studio.add(.update, ["update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": .string("\(word) ")]]], to: session)
-        }
-        /// What the answer is by now. It would have a word twice, or none, where an event came twice or never.
-        func hasRead(_ words: String) async throws {
-            try await eventually("read: \(words)") {
-                talk.items.compactMap { if case .agent(let text, _) = $0.row.content { text } else { nil } } == ["\(words) "]
-            }
-        }
-        await say("One")
-        try await hasRead("One")
-        let reaches = Shown { machine.reach }, links = Shown { talk.link }, troubles = Shown { machine.trouble }
-
-        here.home.set(isHome: false)
-        // It goes out on a line that leads nowhere any more.
-        await say("two")
-        await here.app.networkChanged()
-        await say("three")
-        try await hasRead("One two three")
+        await say("One", in: session, on: studio)
+        try await hasRead("One", talk)
+        let reaches = Shown { machine.reach }, links = Shown { talk.link }
+        await studio.set(isHomeReachable: false)
+        await say("two", in: session, on: studio)
+        try await hasRead("One two", talk)
         try await here.isOnline(atHome: false)
-        #expect(machine.wayLine == Self.throughTailscale)
-
-        here.home.set(isHome: true)
-        await say("four")
-        await here.app.networkChanged()
-        await say("five")
-        try await hasRead("One two three four five")
-        try await here.isOnline(atHome: true)
-        #expect(machine.wayLine == Self.atHome)
-        #expect(reaches.all == [.online])
-        #expect(links.all == [.live] && troubles.all == [nil])
+        #expect(reaches.all == [.online] && links.all == [.live], "\(reaches.all) \(links.all)")
         await talk.close()
         await here.app.end()
+    }
+
+    /// The new stream does not name a queue that emptied on the way. So the computer is asked for it, and nothing says for good that a message waits.
+    @Test func aQueueThatEmptiedOnTheWayIsNotOnHoldAnyMore() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let here = try await phone(with: studio)
+        try await here.isOnline(atHome: true)
+        let talk = here.machine.conversation(session)
+        await talk.open()
+        await studio.setQueueSample(in: session, signatures: true, held: true, rows: [("p1", "later", true)])
+        try await eventually("on hold") { talk.link == .live && talk.heldNotice != nil }
+        here.home.set(isHome: false)
+        await studio.setQueueSample(in: session, signatures: true, held: false, rows: [])
+        await here.app.networkChanged()
+        try await here.isOnline(atHome: false)
+        try await eventually("nothing waits") { talk.heldNotice == nil && here.machine.queueConnection != nil }
+        await talk.close()
+        await here.app.end()
+    }
+
+    private func say(_ word: String, in session: String, on studio: FakeMachine) async {
+        await studio.add(.update, ["update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": .string("\(word) ")]]], to: session)
+    }
+
+    /// What the answer is by now. It would have a word twice, or none, where an event came twice or never.
+    private func hasRead(_ words: String, _ talk: ConversationModel) async throws {
+        try await eventually("read: \(words)") {
+            talk.items.compactMap { if case .agent(let text, _) = $0.row.content { text } else { nil } } == ["\(words) "]
+        }
     }
 
     /// It went out right after the phone left the house. Only the computer knows whether it came there, so that is a line that broke like any other, and
@@ -199,9 +254,11 @@ import Testing
         here.tailnet.set(isDead: true)
         await here.leave()
         try await eventually("it is given time") { !here.patience.isOver }
-        #expect(here.machine.reach == .online && here.machine.trouble == nil)
+        #expect(here.machine.reach == .online && here.machine.trouble == nil && here.machine.queueConnection != nil)
         here.patience.end()
         try await eventually("away") { if case .off(_, .unreachable) = here.machine.reach { true } else { false } }
+        // What is known of the queues is from before as well.
+        #expect(here.machine.queueConnection == nil)
         #expect(here.machine.trouble?.text == "Is it awake? If it is, switch Tailscale on here and there.")
         await here.app.end()
     }
@@ -216,8 +273,8 @@ import Testing
         await here.leave()
         try await eventually("away") { if case .off(_, .noMonadd) = here.machine.reach { true } else { false } }
         here.tailnet.set(isDead: true)
-        let before = here.tailnet.sent.count
-        try await eventually("the next try hangs") { here.tailnet.sent.count > before }
+        // The next one, or one that was under way.
+        try await eventually("a try hangs") { here.tailnet.streams > 0 }
         let reaches = Shown { here.machine.reach }
         await here.comeBack()
         try await here.isOnline(atHome: true)
@@ -240,6 +297,35 @@ import Testing
         await here.studio.set(homes: [])
         await here.machine.refresh()
         try await eventually("through Tailscale") { here.machine.wayLine == Self.howToOpen }
+        await here.app.end()
+    }
+
+    /// Nobody answers at the addresses that the phone has: the computer got another one, or its door is closed again. Only the computer says which.
+    @Test(arguments: [true, false]) func aPhoneThatFindsNobodyAsksWhereTheComputerIs(isClosed: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(isHomeReachable: false)
+        let here = try await phone(with: studio)
+        try await eventually("nobody answers at home") { here.machine.way.isSilent }
+        await studio.set(isHomeReachable: true)
+        await studio.set(homes: isClosed ? [] : [HomeAddress(host: "192.168.50.66", port: 7333)])
+        await here.machine.lookForWay()
+        try await eventually("the line says it") { here.machine.wayLine == (isClosed ? Self.howToOpen : Self.atHome) }
+        await here.app.end()
+    }
+
+    /// The Keychain takes nothing while the phone is locked, and nothing else says once more where the computer is.
+    @Test func whatIsHeardOnALockedPhoneIsKeptOnceItIsUnlocked() async throws {
+        let studio = FakeMachine(name: "Studio"), secrets = FakeSecrets()
+        let here = try await phone(with: studio, homes: [], secrets: secrets)
+        secrets.set(isLocked: true)
+        await studio.set(homes: [Self.address])
+        await here.machine.lookForWay()
+        try await here.isOnline(atHome: true)
+        secrets.set(isLocked: false)
+        #expect(try here.app.savedComputer(studio.id)?.homes?.addresses.isEmpty != false)
+        await here.app.phoneUnlocked()
+        let homes = SavedHomes(addresses: [Self.address], networks: [PhoneNetwork(address: 0xC0A8_3200, mask: 0xFFFF_FF00)])
+        #expect(try here.app.savedComputer(studio.id)?.homes == homes)
         await here.app.end()
     }
 

@@ -72,12 +72,18 @@ public final class MachineModel: Identifiable {
     private(set) var accessGeneration = UUID()
     /// A reconnect has no queue event for a queue that emptied while we were away.
     private var machineFeedOpen = false
+    /// This phone cut the stream because it goes there in another way now, and the new one has not said everything yet. What the old one said is
+    /// shown until then, or all that speaks of a queue would blink.
+    @ObservationIgnored private var isMoving = false
+    /// The sessions whose queue is known from before the move, and of which the new stream has said nothing yet.
+    @ObservationIgnored private var unnamed: Set<String> = []
+    @ObservationIgnored private var askingForQueues: Task<Void, Never>?
     /// The stream is open, though not everything may have been read since.
     @ObservationIgnored private var isStreamOpen = false
     private var queueVerification: UUID?
     var queueConnection: UUID? { machineFeedOpen ? queueVerification : nil }
     /// The messages that wait in a session, and how many they are: one that this version cannot read waits too.
-    private struct Queue {
+    private struct Queue: Equatable {
         /// They wait for a person.
         var isHeld: Bool
         var count: Int
@@ -236,6 +242,8 @@ public final class MachineModel: Identifiable {
     /// key can work again between two of them.
     func phoneUnlocked() async {
         unlocks += 1
+        // The Keychain takes nothing while the phone is locked.
+        homesChanged(transport.homes)
         if missed == .locked { readAgainNow() }
         askNow()
         await stream?.phoneUnlocked()
@@ -327,7 +335,8 @@ public final class MachineModel: Identifiable {
             case .opened:
                 (isStreamOpen, isNewConnection) = (true, true)
                 // The new stream names each queue that has messages. One that emptied meanwhile it does not name.
-                queues = [:]
+                queues = isMoving ? queues.filter { conversations[$0.key]?.model != nil } : [:]
+                unnamed = Set(queues.keys)
                 // What was asked before the break can be answered as it was then, or never.
                 if let refreshing {
                     refreshing.cancel()
@@ -339,8 +348,10 @@ public final class MachineModel: Identifiable {
                 // A refresh shared across a reconnect can already have verified this pairing.
                 // Always give the new feed a fresh read identity, even in that case.
                 if !Task.isCancelled, !ended, reach != .unpaired {
-                    if queueVerification != nil { queueVerification = UUID() }
-                    machineFeedOpen = true
+                    // After a move it goes on instead: the same pairing said all of it.
+                    if queueVerification != nil, !isMoving { queueVerification = UUID() }
+                    (machineFeedOpen, isMoving) = (true, false)
+                    askForQueues()
                     // Nobody tells what was changed while there was no line.
                     if info?.supportsDetails == true { folderNews += 1 }
                 }
@@ -359,7 +370,7 @@ public final class MachineModel: Identifiable {
                 // That an open line broke does not say what is there now. Until the next try has said so, nobody answers. The same after a move, which
                 // says nothing of the computer.
                 let isBreak = failure == .moved || isStreamOpen && (failure == .lineBroke || failure == .lineClosed)
-                streamClosed()
+                streamClosed(hasMoved: failure == .moved)
                 if isBreak {
                     lose(.unreachable("The line broke, and nobody has answered since."), nextTryIn: retryIn, hasMoved: failure == .moved)
                 } else {
@@ -374,10 +385,27 @@ public final class MachineModel: Identifiable {
         if !Task.isCancelled { (loop, self.stream) = (nil, nil) }
     }
 
-    private func streamClosed() {
-        (isStreamOpen, machineFeedOpen) = (false, false)
+    private func streamClosed(hasMoved: Bool = false) {
+        isMoving = hasMoved && machineFeedOpen
+        (isStreamOpen, machineFeedOpen) = (false, isMoving)
         rereading?.cancel()
-        rereading = nil
+        askingForQueues?.cancel()
+        (rereading, askingForQueues) = (nil, nil)
+    }
+
+    /// The new stream says nothing of a queue that emptied on the way. So the computer is asked for each that it has not named yet.
+    private func askForQueues() {
+        guard !unnamed.isEmpty else { return }
+        askingForQueues = Task { [asked = unnamed] in
+            for session in asked {
+                let queue = try? await client.queue(in: session, signatures: false)
+                // News of it are newer than this.
+                guard !Task.isCancelled, unnamed.remove(session) != nil else { continue }
+                let before = queues[session]
+                if let queue { heard(queue, of: session) } else { queues[session] = nil }
+                if queues[session] != before { conversations[session]?.model?.queueChanged() }
+            }
+        }
     }
 
     /// `nextTryIn`: only where an open line broke. The computer was there right before, and no try has failed since. `hasMoved`: this phone cut that
@@ -418,6 +446,8 @@ public final class MachineModel: Identifiable {
             await waitsOut(time)
             if Task.isCancelled { return }
             losing = nil
+            // Nobody has answered on the new way.
+            if isMoving { (isMoving, machineFeedOpen) = (false, false) }
             if let lastFailure { reach = .off(since: lastSeen, lastFailure) }
         }
     }
@@ -470,7 +500,7 @@ public final class MachineModel: Identifiable {
     private func read(again: Bool) async -> Bool {
         let before = unlocks
         // What was verified in this connection stays so while the rest is read again.
-        if !again { queueVerification = nil }
+        if !again, !isMoving { queueVerification = nil }
         meanwhile = []
         // Another one can start while this one only saves what it read.
         var isReading = true
@@ -547,7 +577,9 @@ public final class MachineModel: Identifiable {
     /// this phone in now.
     public func lookForWay() async {
         guard isOn, reach == .online else { return }
-        if way.isSilent { transport.lookAgain() } else if info?.supportsWays == true, !way.hasHome { _ = await readOffer() }
+        // Nobody answers where it was: it can have another address by now, or its door is closed again.
+        if info?.supportsWays == true, way.isSilent || !way.hasHome { _ = await readOffer() }
+        if transport.now.isSilent { transport.lookAgain() }
     }
 
     /// Only what it says of itself, and so what it offers for a session: that changes while nothing else does. Whether an answer came.
@@ -648,7 +680,10 @@ public final class MachineModel: Identifiable {
         found()
         if case .queue(let session, let held, let count, let ids, let heldFor) = event {
             // All of it anew, and so without a word where this one has none.
-            queues[session] = if let held, let count { Queue(isHeld: held, count: count, ids: ids ?? [], heldFor: heldFor) } else { nil }
+            let queue: Queue? = if let held, let count { Queue(isHeld: held, count: count, ids: ids ?? [], heldFor: heldFor) } else { nil }
+            // After a move most of them are as they were, and whoever shows one would read it anew.
+            if unnamed.remove(session) != nil, queues[session] == queue { return }
+            queues[session] = queue
             conversations[session]?.model?.queueChanged()
             return
         }
