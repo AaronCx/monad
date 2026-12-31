@@ -104,6 +104,8 @@ enum Gallery {
             notice("36-notice-key-void", before: { $0.phone.loseApprovalKeys() }),
             notice("37-notice-key-gone") { $0.phone.loseRequestKeys() },
             ways("140-settings-ways"),
+            // The command stays on one line.
+            ways("140-settings-ways-large", type: .accessibility1),
             ways("141-settings-local-network", isAllowed: false),
             notice("142-unreachable-home", isAway: true, { await $0.studio.set(isReachable: false) }, before: {
                 await $0.opensDoors()
@@ -228,8 +230,8 @@ enum Gallery {
     }
 
     /// The computers of somebody whose phone reaches one of them without Tailscale, unless iOS keeps the app out of that network.
-    private static func ways(_ name: String, isAllowed: Bool = true) -> Shot {
-        Shot(name, stage: {
+    private static func ways(_ name: String, type: DynamicTypeSize = .large, isAllowed: Bool = true) -> Shot {
+        Shot(name, type: type, stage: {
             let demo = Demo(pace: .milliseconds(1), patience: .milliseconds(50))
             await demo.opensDoors()
             demo.home.set(isAllowed: isAllowed)

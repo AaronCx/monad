@@ -193,7 +193,11 @@ import Testing
         let texts = [
             (way(home: false), "Is it awake, and is Tailscale on here and there?"),
             (way(), "Is it awake? If it is, switch Tailscale on here and there."),
-            (way(silent: true), "It did not answer in this network. Is it awake, and does its firewall let monadd take connections? Or switch Tailscale on here and there."),
+            (
+                way(silent: true),
+                "It did not answer in this network. Is it awake, does monadd run there, and does its firewall let monadd take connections? "
+                    + "Or switch Tailscale on here and there."
+            ),
             (way(refused: true), "This phone does not let monad use the local network. Allow that in Settings, or switch Tailscale on here and there."),
         ]
         for (way, text) in texts {
