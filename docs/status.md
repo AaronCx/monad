@@ -56,7 +56,8 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has the page: tried with a stand-in for the computer, not with a real monadd |
 | 6b, monadd starts by itself on a Mac | `feat/daemon-install` | built, its own pull request: see below. Tried with the real launchd, not with a real restart |
 | Workflows of Claude Code, and ultracode | `feat/ultracode` | built on the computer's side, its own pull request: see below. The app says at the choice what it does, and where it cannot be |
-| A door for the home network | `feat/home-door` | built on the computer's side (`ways-v1`), its own pull request: see below. The app does not use it yet, and no iPhone has tried it |
+| A door for the home network | `feat/home-door` | built on the computer's side (`ways-v1`), its own pull request: see below. The next row uses it |
+| The way home, in the app | `feat/phone-ways` | its own pull request: see below. Tried with this door over loopback and on simulators with demo data, not on an iPhone |
 | Nothing asks, with Codex too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below |
 | Nothing asks, with opencode too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below. The app has the choice since #117 |
 | Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app shows it in its list and can start it, and has nothing of its own for it |
@@ -113,10 +114,34 @@ Built 2026-12-30 on `feat/home-door`, from `e0f9b53f`. With `monad device expose
 Tailscale: TLS 1.3 on port 7333, with the key that the phone has from the pairing. It is off until somebody runs that. Decision record 0023 has the design, what was measured and what gets worse.
 
 - Both ways share one memory of the requests that ran. Without that a request could run once on each.
-- `ways` in the machine's answer tells the phone where the door is, and `ways-examples.json` is for the app's tests. The app comes next: a transport that takes the first way with the right key.
+- `ways` in the machine's answer tells the phone where the door is, and `ways-examples.json` is for the app's tests.
 - Not tried: an iPhone, the question of iOS about the local network, a firewall, and a real network at all. The tests stay on loopback. On Windows only CI has run it.
 - On Windows an agent no longer keeps a port that monadd closed (record 0023, "Tests"). Not tried: a monadd that is killed there while a client is connected and an agent lives on. The agent may hold
   that connection, and the next monadd then finds its port in use.
+
+## The way home, in the app
+
+Built 2026-12-30 on `feat/phone-ways`. In the network that both are in, the phone goes straight to the computer, and everywhere else through Tailscale. Nobody
+chooses that by hand, and a conversation that is open goes on when the way changes. `ios/README.md`, "At home and on the go", has the rules.
+
+- `NetworkTransport` can connect to an address at home and takes nobody there but the one with the key of the pairing. `WaysTransport` stands in front of it and of
+  the way through Tailscale: it knocks, chooses, and moves the streams. What is signed and sealed is the same on both.
+- A request of which nothing went out goes out on the other way. Of any other one nobody knows what became of it, as with every line that breaks, and "Again" does
+  not start it twice.
+- A computer without a door at home costs nothing: no network is read, nobody is asked, and iOS asks the person nothing.
+- Settings has a line under each computer that says which way it goes, and what helps where the way at home does not work.
+- Tried with the real door of the row above over loopback: the right key and another one, a shut port, 40 requests at once, large bodies both ways, and a stream.
+- Read by eight readers, the last ones after the mends of the ones before. Among what they found: a lock that never opened again when a line was cut while a silent stream was left, and a home that
+  shows its key and brings nothing, which would have kept the phone from Tailscale for good.
+
+Limits that remain:
+
+- No iPhone has used it. Not known: what a person sees when iOS asks about the local network, how long the first knock takes after a long sleep, which error comes
+  first when the phone leaves the house, and a firewall.
+- Pairing needs Tailscale still.
+- In a house with two routers the phone takes the way at home only when nobody can be reached through Tailscale: it cannot see that both are in one house.
+- A conversation that comes through on neither way takes the other open ones along while the phone tries both in turn. Each of them goes on from its last event.
+
 ## Nothing asks, with Codex too
 
 Built 2026-12-30 on `feat/nothing-asks`, on top of the next section. The yes alone would not do it: Codex runs a command in its sandbox after a yes, and what fails there

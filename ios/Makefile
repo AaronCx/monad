@@ -7,10 +7,15 @@ WIDTH ?= 16
 
 # The engine, on this Mac, without a simulator. Left alone, Swift Testing begins all tests of a target at once. Those of MonadModels, more than
 # 900, share the main thread, and the clock of each runs while it waits for the others: on a slow Mac that is longer than a test may take. So
-# WIDTH of them run at the same time. All others follow, and both parts run and count, also when the first fails.
+# WIDTH of them run at the same time. The tests of LINES have real connections, where nothing may be silent for longer than 20 seconds, and
+# the tests of texts without an end keep every processor busy for longer than that. So LINES run by themselves. All others follow, and all
+# three parts run and count, also when one fails.
+LINES = ^MonadKitTests\.(NetworkTransportTests|HomeLineTests)/
+test: export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = $(WIDTH)
 test:
-	SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$(WIDTH) xcrun swift test --package-path MonadKit -j $(JOBS) --filter '^MonadModelsTests\.'; \
-	  models=$$?; xcrun swift test --package-path MonadKit -j $(JOBS) --skip '^MonadModelsTests\.' && exit $$models
+	xcrun swift test --package-path MonadKit -j $(JOBS) --filter '^MonadModelsTests\.'; \
+	  models=$$?; xcrun swift test --package-path MonadKit -j $(JOBS) --filter '$(LINES)'; \
+	  lines=$$?; xcrun swift test --package-path MonadKit -j $(JOBS) --skip '^MonadModelsTests\.' --skip '$(LINES)' && exit $$((models + lines))
 
 generate:
 	xcodegen generate --spec project.yml
@@ -38,7 +43,7 @@ realtest:
 # computers of the demo, and the way to a monadd of a test on this device. The other name shows that the look is at the right place.
 # The names of types and functions are in this file because it is not stripped. A text as short as MONAD_APP_PORT is not in it, whether
 # the code is there or not, so the look is for the name of the function that takes the port.
-DEBUG_NAMES = Software(Request)?Key|ProofComputer|Fake(Machine|Harnesses|Door|Mixed|Secrets|Network)|Demo(Phone|Terminal)|loopbackPort
+DEBUG_NAMES = Software(Request)?Key|ProofComputer|Fake(Machine|Harnesses|Door|Mixed|Secrets|Network|Home|Line)|Demo(Phone|Terminal)|loopbackPort
 release: generate
 	xcodebuild -project Monad.xcodeproj -scheme Monad -configuration Release -destination 'generic/platform=iOS Simulator' \
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) CODE_SIGNING_ALLOWED=NO build

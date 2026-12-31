@@ -295,21 +295,27 @@ private typealias Turns = Studio.Turns
         #expect(came.failure == .unpaired && studio.requests.count == 1)
     }
 
-    /// The one who asked is gone, and that the computer removed this phone is true for everybody.
-    @Test func aRemovalCountsAlsoWhenNobodyWaitsForTheStream() async {
+    /// The one who asked is gone, and that the computer removed this phone is true for everybody. The same by either way to it.
+    @Test(arguments: [false, true]) func aRemovalCountsAlsoWhenNobodyWaitsForTheStream(isAtHome: Bool) async {
         for (turn, isHeard) in [(Turns.refuses(401, "device_revoked"), true), (Turns.stranger(401, Studio.refusal("device_revoked")), false), (Turns.refuses(404, "not_found"), false)] {
             let studio = Studio { studio, request in
                 withUnsafeCurrentTask { $0?.cancel() }
                 return try await turn(studio, request)
             }
+            var net = HomeNet(networks: { [PhoneNetwork(address: 0xC0A8_3200, mask: 0xFFFF_FF00)] }) { _, _, _ in true }
+            net.line = { _, _ in studio }
+            let homes = SavedHomes(addresses: isAtHome ? [HomeAddress(host: "192.168.50.20", port: 7333)] : [])
+            let ways = WaysTransport(tailnet: studio, signKey: Data(), homes: homes, net: net)
+            defer { ways.close() }
+            let line = ProvenLine(identity: studio.identity, transport: ways, clock: studio.time.phone)
             @Sendable func open() async -> MachineFailure? {
                 do {
-                    _ = try await studio.line.open(Self.target, door: studio.door.id)
+                    _ = try await line.open(Self.target, door: studio.door.id)
                     return nil
                 } catch { return error }
             }
             let failure = await Task { await open() }.value
-            #expect((failure == .removed) == isHeard)
+            #expect(ways.now.isHome == isAtHome && (failure == .removed) == isHeard)
             if !isHeard { guard case .unreachable = failure else { Issue.record("\(String(describing: failure))"); continue } }
         }
     }

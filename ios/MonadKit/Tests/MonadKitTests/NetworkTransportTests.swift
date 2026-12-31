@@ -6,7 +6,7 @@ import Testing
 @testable import MonadKit
 
 /// A small HTTP server on this machine: it answers each path as the test says, and keeps what it was sent.
-private final class Server: @unchecked Sendable {
+final class Server: @unchecked Sendable {
     private let listener: NWListener
     /// Its own: the queue that all share gets no thread while Swift's threads keep every core busy, and those do when all tests run at once on a
     /// small Mac. Then nothing answered for longer than a request waits.
@@ -26,11 +26,12 @@ private final class Server: @unchecked Sendable {
 
     var requests: [String] { lock.withLock { heads } }
 
-    init(bodyTaken: Int? = nil, _ answer: @escaping @Sendable (String, NWConnection) -> Void) throws {
+    /// `tls`: what it is behind, as the door for the home network is.
+    init(bodyTaken: Int? = nil, tls: NWProtocolTLS.Options? = nil, _ answer: @escaping @Sendable (String, NWConnection) -> Void) throws {
         self.answer = answer
         self.bodyTaken = bodyTaken
         (closings, closed) = AsyncStream.makeStream()
-        let parameters = NWParameters.tcp
+        let parameters = NWParameters(tls: tls)
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
     }
@@ -82,7 +83,7 @@ private final class Server: @unchecked Sendable {
     }
 }
 
-private func send(_ text: String, _ connection: NWConnection) {
+func send(_ text: String, _ connection: NWConnection) {
     connection.send(content: Data(text.utf8), completion: .idempotent)
 }
 
@@ -110,7 +111,7 @@ private final class Poured: Sendable {
 private let headers = [
     "Monad-Door": ProofForm.random(16), "Monad-Answer": ProofForm.random(16), "Monad-Proof": ProofForm.random(64),
 ]
-private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
+let signed = headers.map { "\($0): \($1)\r\n" }.joined()
 
 @Suite struct NetworkTransportTests {
     @Test(.timeLimit(.minutes(1))) func aStreamArrivesAsItIsWrittenAndEndsWithItsReader() async throws {
@@ -644,6 +645,37 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         for part in ["seale", "s", ""] {
             let error = await #expect(throws: URLError.self) { try await ask(transport, base.appending(path: part), asStream: asStream) }
             #expect(error?.code == .networkConnectionLost)
+        }
+        transport.close()
+    }
+
+    /// When the network goes away iOS can say that there is none, also of a request that is out already. Nobody may take that one for one that nobody got.
+    @Test(.timeLimit(.minutes(1))) func aNetworkThatGoesAwayBreaksWhatIsUnderWay() async throws {
+        let server = try Server { path, connection in
+            if path == "/stream" { send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: one\n\n", connection) }
+        }
+        defer { server.stop() }
+        let base = try await server.start(), transport = NetworkTransport()
+        func goAway(during request: String, body: Int64 = 0) async throws {
+            try await eventually("it is there") { server.requests.contains { $0.hasPrefix(request) } }
+            let task = try #require(await transport.session.allTasks.first)
+            // iOS says so a moment later.
+            try await eventually("its body is out") { task.countOfBytesSent == body }
+            let line = try #require(transport.session.delegate as? any URLSessionTaskDelegate)
+            line.urlSession?(transport.session, task: task, didCompleteWithError: URLError(.notConnectedToInternet))
+            task.cancel()
+            try await eventually("it is over") { await transport.session.allTasks.isEmpty }
+        }
+        let (_, parts) = try await transport.open(URLRequest(url: base.appending(path: "stream")))
+        try await goAway(during: "GET /stream")
+        await #expect(throws: URLError(.networkConnectionLost)) { for try await _ in parts {} }
+        for (method, says) in [("POST", URLError.Code.networkConnectionLost), ("GET", .notConnectedToInternet)] {
+            var request = URLRequest(url: base.appending(path: "message"))
+            request.httpMethod = method
+            if method == "POST" { request.httpBody = Data("sealed".utf8) }
+            let call = Task { [request] in try await transport.send(request) }
+            try await goAway(during: "\(method) /message", body: method == "POST" ? 6 : 0)
+            await #expect(throws: URLError(says), "\(method)") { try await call.value }
         }
         transport.close()
     }

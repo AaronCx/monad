@@ -81,11 +81,26 @@ struct SettingsScreen: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(machine.name).foregroundStyle(Look.ink)
                 Text(machine.stateLine).font(.footnote).foregroundStyle(Look.quiet)
+                if let line = machine.wayLine {
+                    Text(line).font(.footnote).foregroundStyle(Look.quiet)
+                    if let command = machine.wayCommand {
+                        // On one line whatever the size of the letters. It would break at a hyphen, and whoever reads it there would type a space.
+                        Text(command).font(.footnote.monospaced().weight(.semibold)).foregroundStyle(Look.ink).lineLimit(1).minimumScaleFactor(0.3).textSelection(.enabled)
+                    }
+                    if machine.canAllowWay { OpenSettings(isInRow: true).font(.footnote.weight(.semibold)).foregroundStyle(Look.act) }
+                }
             }
             Spacer(minLength: 0)
             Button("Remove", systemImage: "trash") { removing = machine }.labelStyle(.iconOnly).foregroundStyle(Look.failed).frame(minWidth: 44, minHeight: 44)
         }
         .padding(.horizontal, Look.Gap.medium).padding(.vertical, Look.Gap.small)
+        // Somebody may have run that command just now, and no computer tells of it by itself. A new pairing makes another model of the same computer.
+        .task(id: ObjectIdentifier(machine)) {
+            machine.showWay()
+            repeat { await machine.lookForWay() } while (try? await Task.sleep(for: .seconds(5))) != nil
+        }
+        // Whoever keeps the page open for that and does not see it would not know that it changed.
+        .onChange(of: machine.wayWords) { announce(machine.takeWayNews()) }
     }
 
     private func choose(_ one: AppIcon) {

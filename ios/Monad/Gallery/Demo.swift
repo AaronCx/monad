@@ -15,6 +15,8 @@ final class Demo {
     let attic: FakeMachine
     /// Not paired. `-pairs YES` shows its terminal where a computer is added.
     let shed: FakeMachine
+    /// The network that the phone and the computers are in. Without `opensDoors` none of them is looked for there.
+    let home: FakeHome
     private(set) var sessions: [String: String] = [:]
 
     nonisolated static let now = Date(timeIntervalSince1970: 1_797_500_000 + 200)
@@ -89,24 +91,32 @@ final class Demo {
         tower = FakeMachine(name: "Tower", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a02", pace: pace, script: Self.script)
         attic = FakeMachine(name: "Attic", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a03", pace: pace)
         shed = FakeMachine(name: "Shed", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a04", pace: pace)
-        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), patience))
+        home = FakeHome([studio, tower, attic, shed])
+        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), home, patience))
     }
 
     /// The app was ended, and is started again on the same phone.
     init(again demo: Demo) {
-        (phone, studio, tower, attic, shed) = (demo.phone, demo.studio, demo.tower, demo.attic, demo.shed)
-        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), nil))
+        (phone, studio, tower, attic, shed, home) = (demo.phone, demo.studio, demo.tower, demo.attic, demo.shed, demo.home)
+        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), home, nil))
     }
 
-    private static func environment(_ phone: DemoPhone, _ network: FakeNetwork, _ patience: Duration?) -> AppEnvironment {
+    private static func environment(_ phone: DemoPhone, _ network: FakeNetwork, _ home: FakeHome, _ patience: Duration?) -> AppEnvironment {
         var environment = AppEnvironment(
-            secrets: phone.secrets, folder: nil, transport: { network }, newKey: { SoftwareKey() }, key: { try phone.approvalKey($0) },
+            secrets: phone.secrets, folder: nil, transport: { FakeLine(behind: network) }, newKey: { SoftwareKey() }, key: { try phone.approvalKey($0) },
             handle: { ($0 as? SoftwareKey)?.rawRepresentation ?? Data() }, phoneName: "Duo")
         environment.requestKey = { handle throws(KeyMiss) in try phone.requestKey(handle) }
         environment.newRequestKey = { SoftwareRequestKey() }
         environment.now = { phone.now }
+        environment.homeNet = home.net
         if let patience { environment.patience = patience }
         return environment
+    }
+
+    /// Studio has a door for this network, Tower could have one, and Attic has an older monadd.
+    func opensDoors() async {
+        await studio.set(homes: [HomeAddress(host: "192.168.50.20", port: 7333)])
+        await tower.set(homes: [])
     }
 
     /// Paired without a pairing.
@@ -307,6 +317,9 @@ struct DemoScreen: View {
     @State private var demo: Demo
     @State private var terminal: DemoTerminal?
     @State private var isReady = false
+    @State private var isHome = true
+    /// `-home YES`: the phone finds Studio in the network that both are in.
+    private let hasDoors = UserDefaults.standard.bool(forKey: "home")
     @Environment(\.scenePhase) private var phase
 
     init() {
@@ -322,6 +335,17 @@ struct DemoScreen: View {
             .modifier(Locked(lock: demo.app.lock, phase: phase))
             .environment(\.demoTerminal, terminal)
             .overlay(alignment: .topLeading) { if UserDefaults.standard.bool(forKey: "counts") { DrawnCounts() } }
+            // Not at the top: there it lies over the navigation bar, which keeps every tap for itself.
+            .overlay(alignment: .bottomTrailing) {
+                if hasDoors {
+                    ForTests(name: isHome ? "Leave home" : "Come home") {
+                        isHome.toggle()
+                        demo.home.set(isHome: isHome)
+                        // On a phone iOS says it.
+                        await demo.app.networkChanged()
+                    }
+                }
+            }
             // The UI tests wait for this: what arrives after it would move the list under their finger.
             .overlay(alignment: .topLeading) {
                 if isReady { Color.clear.frame(width: 1, height: 1).accessibilityElement().accessibilityIdentifier("demo.ready").allowsHitTesting(false) }
@@ -329,6 +353,7 @@ struct DemoScreen: View {
             .task {
                 // Behind Claude Code, as monadd names them.
                 await demo.studio.add(backend: Offered.codex(), at: 1)
+                if hasDoors { await demo.opensDoors() }
                 await demo.start()
                 switch UserDefaults.standard.string(forKey: "asks") {
                 case "long": await demo.askLong()

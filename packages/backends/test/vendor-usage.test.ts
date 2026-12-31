@@ -91,12 +91,25 @@ describe.skipIf(VENDOR === undefined)("Claude Code", () => {
     expect(used()).toEqual([{ model, input: 3330, cached: 3000, output: 15, turns: 3, unknownTurns: 1 }]);
   });
 
-  test("says it of a workflow too little: the answer that lasts as long has no word of its agents, nor of what Claude says at its end", async () => {
+  /** One workflow with an agent that asks twice, and one message after it. `hold` says which of the requests come late. */
+  async function afterWorkflow(hold: (isAgents: boolean, at: number, now: { asked: () => number; hasAnswered: () => boolean }) => boolean) {
     const { place, api, begin } = setUp([workflow("await agent('HELPER')"), helpers("true")]);
     const { store, manager } = begin();
     const { id } = await manager.create({ cwd: place.cwd, trust: "trusted" });
+    // The harness says what the session cost with the end of its answer, and not before.
+    const now = { asked: () => api.asked.length, hasAnswered: () => JSON.stringify(store.replay(id)).includes('"cost"') };
+    api.hold = async (first, at) => {
+      while (hold(first.includes("HELPER"), at, now)) {
+        await Bun.sleep(10);
+      }
+    };
     await say(manager, id, "go");
     await say(manager, id, "and now?");
+    return { store, id, api };
+  }
+
+  test("says it of a workflow too little: the answer that lasts as long has no word of what its agents use later, nor of what Claude says at its end", async () => {
+    const { store, id, api } = await afterWorkflow((isAgents, _at, { hasAnswered }) => isAgents && !hasAnswered());
     // Two requests of the answer, two of the agent, one after its report; and that of the next answer.
     const [now, model] = [new Date(), api.asked[0]?.model];
     expect(api.asked.length).toBe(6);
@@ -106,6 +119,15 @@ describe.skipIf(VENDOR === undefined)("Claude Code", () => {
       { tokens: [{ model, input: 2220, cached: 2000, cacheWrite: 20, output: 10 }], partial: true },
       { tokens: [{ model, input: 1110, cached: 1000, cacheWrite: 10, output: 5 }], partial: undefined },
     ]);
+  });
+
+  test("has what an agent of a workflow used before the answer had its last words, and says all the same that it is too little", async () => {
+    // The second request of the agent begins when its first one is over.
+    const { store, id, api } = await afterWorkflow((isAgents, at, { asked }) => !isAgents && at > 0 && asked() < 4);
+    expect(api.asked.length).toBe(6);
+    const [first, next] = turnsOf(store, id);
+    expect([first?.partial, next?.partial, next?.tokens?.[0]?.input]).toEqual([true, undefined, 1110]);
+    expect([3330, 4440]).toContain(first?.tokens?.[0]?.input as number);
   });
 
   test("says it by model, helpers included, and that it may lack some the first time after a restart", async () => {

@@ -1,0 +1,146 @@
+import Foundation
+import Network
+import Security
+
+/// Where a computer is in the network that both are in.
+public struct HomeAddress: Codable, Hashable, Sendable {
+    /// An IPv4 address, or a name in `.local`.
+    public var host: String
+    public var port: UInt16
+
+    public init(host: String, port: UInt16) { (self.host, self.port) = (host, port) }
+
+    var isName: Bool { !host.utf8.allSatisfy { $0 == UInt8(ascii: ".") || UInt8(ascii: "0")...UInt8(ascii: "9") ~= $0 } }
+
+    /// Whether a computer at home can have this one. An address of the internet is none, and a name with other dots leads to whom some server
+    /// for names says.
+    static func canBe(_ host: String) -> Bool {
+        if let number = IPv4.number(host) { return IPv4.isPrivate(number) }
+        return host.wholeMatch(of: /[a-z0-9-]{1,63}\.local/) != nil
+    }
+}
+
+/// What the phone keeps of a computer for that.
+public struct SavedHomes: Codable, Hashable, Sendable {
+    public var addresses: [HomeAddress]
+    /// Those of this phone in which one of them has shown the key of the computer.
+    public var networks: [PhoneNetwork]
+
+    public init(addresses: [HomeAddress] = [], networks: [PhoneNetwork] = []) { (self.addresses, self.networks) = (addresses, networks) }
+}
+
+extension SavedHomes {
+    /// What is missing, or of another form, is none. The computer says its addresses again.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            addresses: (try? fields.decode([HomeAddress].self, forKey: .addresses)) ?? [], networks: (try? fields.decode([PhoneNetwork].self, forKey: .networks)) ?? [])
+    }
+}
+
+/// A network that this phone is in. `address` is the one of the network.
+public struct PhoneNetwork: Codable, Hashable, Sendable {
+    var address: UInt32
+    var mask: UInt32
+
+    /// False for a name: nobody knows where it leads.
+    func has(_ host: String) -> Bool { IPv4.number(host).map { $0 & mask == address } ?? false }
+}
+
+enum IPv4 {
+    /// Nil also for a spelling that some read as another address, as with a 0 in front.
+    static func number(_ host: String) -> UInt32? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        let bytes = parts.compactMap { part in UInt8(part).flatMap { String($0) == part ? $0 : nil } }
+        guard parts.count == 4, bytes.count == 4 else { return nil }
+        return bytes.reduce(0) { $0 << 8 | UInt32($1) }
+    }
+
+    /// 10/8, 172.16/12, 192.168/16, and 169.254/16, which computers give themselves where nobody else does. The same as monadd takes at its door.
+    static func isPrivate(_ number: UInt32) -> Bool {
+        number >> 24 == 10 || number >> 20 == 0xAC1 || number >> 16 == 0xC0A8 || number >> 16 == 0xA9FE
+    }
+}
+
+/// Whether whoever is at the other end has this key. No name, no date and no issuer counts: the key came with the pairing, and nothing else did.
+enum ComputerKey {
+    /// `signKey` is X9.63, uncompressed.
+    static func fits(_ trust: SecTrust, _ signKey: Data) -> Bool {
+        guard let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first, let key = SecCertificateCopyKey(leaf),
+            let bytes = SecKeyCopyExternalRepresentation(key, nil) as Data?
+        else { return false }
+        return bytes == signKey
+    }
+}
+
+/// What the ways to a computer need from the phone it runs on. Tests and the demo have others.
+public struct HomeNet: Sendable {
+    public var networks: @Sendable () -> [PhoneNetwork]
+    /// Whether the one with this key is there. `refused`: iOS does not let it through, and the answer comes when it does, or never.
+    public var knock: @Sendable (_ at: HomeAddress, _ signKey: Data, _ refused: @escaping @Sendable () -> Void) async -> Bool
+    public var line: @Sendable (_ to: HomeAddress, _ signKey: Data) -> any Transport & AnyObject = { NetworkTransport(home: $0, signKey: $1) }
+    public var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    public var now: @Sendable () -> ContinuousClock.Instant = { .now }
+
+    public init(
+        networks: @escaping @Sendable () -> [PhoneNetwork],
+        knock: @escaping @Sendable (_ at: HomeAddress, _ signKey: Data, _ refused: @escaping @Sendable () -> Void) async -> Bool
+    ) { (self.networks, self.knock) = (networks, knock) }
+
+    /// In no network, so nobody is asked.
+    public static let none = HomeNet(networks: { [] }, knock: { _, _, _ in false })
+    public static let phone = HomeNet(networks: networksNow, knock: knock)
+
+    /// The private networks that this phone is in, by what each can do and not by its name, about which Apple promises nothing. Mobile data and a VPN are
+    /// lines from one point to another.
+    private static func networksNow() -> [PhoneNetwork] {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0, let start = first else { return [] }
+        defer { freeifaddrs(first) }
+        return sequence(first: start, next: { $0.pointee.ifa_next }).compactMap { one in
+            let flags = Int32(bitPattern: one.pointee.ifa_flags), wanted = IFF_UP | IFF_RUNNING | IFF_BROADCAST
+            guard flags & (wanted | IFF_LOOPBACK | IFF_POINTOPOINT) == wanted, let address = number(one.pointee.ifa_addr), IPv4.isPrivate(address),
+                let mask = number(one.pointee.ifa_netmask)
+            else { return nil }
+            return PhoneNetwork(address: address & mask, mask: mask)
+        }
+    }
+
+    /// Nil for what is no IPv4 address.
+    private static func number(_ address: UnsafeMutablePointer<sockaddr>?) -> UInt32? {
+        guard let address, address.pointee.sa_family == sa_family_t(AF_INET) else { return nil }
+        return address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+    }
+
+    /// Greets whoever is there, looks at the key and leaves. Nothing of a request is in it, and monadd's server does not hear of it.
+    private static func knock(at home: HomeAddress, _ signKey: Data, _ refused: @escaping @Sendable () -> Void) async -> Bool {
+        guard let port = NWEndpoint.Port(rawValue: home.port) else { return false }
+        // Its own: the one that all share gets no thread while Swift's threads keep every core busy, and the look ends after some seconds.
+        let queue = DispatchQueue(label: "knock")
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
+        sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, done in
+            done(ComputerKey.fits(sec_trust_copy_ref(trust).takeRetainedValue(), signKey))
+        }, queue)
+        let parameters = NWParameters(tls: tls)
+        parameters.preferNoProxies = true
+        parameters.prohibitedInterfaceTypes = [.cellular]
+        let connection = NWConnection(host: NWEndpoint.Host(home.host), port: port, using: parameters)
+        let (answers, out) = AsyncStream<Bool>.makeStream()
+        connection.stateUpdateHandler = { [weak connection] state in
+            switch state {
+            case .ready: out.yield(true)
+            // iOS tries it again by itself when the person allows it.
+            case .waiting where connection?.currentPath?.unsatisfiedReason == .localNetworkDenied: refused()
+            // Also for another key and for a port that is shut. It would wait for good.
+            case .waiting, .failed: out.yield(false)
+            default: break
+            }
+        }
+        connection.start(queue: queue)
+        defer { connection.cancel() }
+        // Whoever is cancelled gets out of this.
+        for await isThere in answers { return isThere }
+        return false
+    }
+}

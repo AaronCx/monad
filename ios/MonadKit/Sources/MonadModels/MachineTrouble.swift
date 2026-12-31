@@ -10,9 +10,11 @@ public struct MachineTrouble: Equatable, Sendable {
     public var canTryAgain = true
     /// Only where that can be what is wrong. Nobody should make a new pairing because a computer sleeps.
     public var canPairAgain = false
+    /// Only where the phone does not let this app into the local network, which can be allowed there.
+    public var canOpenSettings = false
 
-    init(_ failure: MachineFailure, _ name: String) {
-        (title, text, line) = ("Nothing comes from \(name)", Words.of(failure, name), "Nothing comes from it")
+    init(_ failure: MachineFailure, _ name: String, way: WayNow = WayNow()) {
+        (title, text, line) = ("Nothing comes from \(name)", Words.of(failure, name, way: way), "Nothing comes from it")
         switch failure {
         case .noMonadd:
             title = "\(name) is on, but monadd does not answer there"
@@ -24,8 +26,9 @@ public struct MachineTrouble: Equatable, Sendable {
             line = "On, but monadd does not answer there"
             canPairAgain = true
         case _ where failure.isOutOfReach:
-            (title, text, line) = ("\(name) cannot be reached", Words.isItAwake, "Cannot be reached")
+            (title, text, line) = ("\(name) cannot be reached", Words.isItAwake(way), "Cannot be reached")
             symbol = "moon.zzz"
+            canOpenSettings = way.isRefused
         case .busy: (title, text, line) = ("\(name) did not answer in time", Words.isItBusy, "Did not answer in time")
         case .stranger:
             (title, text) = ("Something else answers at the address of \(name)", Words.notShown)
@@ -90,7 +93,7 @@ extension MachineModel {
     public var trouble: MachineTrouble? {
         switch reach {
         case .online, .connecting: isKeyGone ? .cannotConfirm(on: name) : nil
-        case .off(_, let failure): MachineTrouble(failure, name)
+        case .off(_, let failure): MachineTrouble(failure, name, way: way)
         case .unpaired: MachineTrouble(.removed, name)
         }
     }
@@ -104,12 +107,57 @@ extension MachineModel {
         return trouble?.line ?? "Online\(info.map { ", monad \($0.version)" } ?? "")"
     }
 
+    /// By which way it is reached, for the list of computers. Nil where there is nothing to say, as with a computer that knows no other way than Tailscale.
+    public var wayLine: String? {
+        // Before its first answer the phone knows only what it kept.
+        guard reach != .unpaired, info?.supportsWays ?? way.hasHome else { return nil }
+        guard reach == .online else { return way.isRefused ? Words.notAllowed : nil }
+        let way = openWay
+        if way.isHome { return "In the same network, without Tailscale" }
+        if way.isRefused { return "Through Tailscale. \(Words.notAllowed)" }
+        if way.isSilent { return "Through Tailscale. It did not answer in this network. At home, its firewall may keep this phone out." }
+        if way.hasHome { return "Through Tailscale" }
+        return "Through Tailscale. To reach it at home without Tailscale, run this on the computer, and keep this page open until this line changes:"
+    }
+
+    /// What `wayLine` says to run there. It stands alone, or large letters would break it at a hyphen.
+    public var wayCommand: String? { reach == .online && info?.supportsWays == true && !openWay.hasHome ? "monad device expose --home" : nil }
+
+    /// Whether `wayLine` is about what can be allowed in Settings of this phone.
+    public var canAllowWay: Bool { (reach == .online ? openWay : way).isRefused }
+
+    /// The same for VoiceOver. No line names a way once the computer cannot be reached, and whoever heard of one has to hear that. Nil while the phone still
+    /// connects: most breaks are over before anyone has to know.
+    public var wayWords: String? {
+        guard info?.supportsWays ?? way.hasHome else { return nil }
+        switch reach {
+        case .online: return [wayLine, wayCommand].compactMap(\.self).joined(separator: " ")
+        case .connecting: return nil
+        case .off(_, let failure):
+            // Each try can fail in another way, and nobody has to hear that each time.
+            let line = failure.isOutOfReach || failure.isBrokenLine || failure == .busy ? "Cannot be reached" : stateLine
+            return wayLine.map { "\(line). \($0)" } ?? line
+        case .unpaired: return stateLine
+        }
+    }
+
+    /// The list of computers is on screen now. Whoever opens it reads what it says.
+    public func showWay() { saidOfWay = wayWords }
+
+    /// What it says since, once. The same words after a break are none, and neither are the first ones of a computer to which the phone still connected
+    /// when the list was opened.
+    public func takeWayNews() -> String? {
+        guard let wayWords, wayWords != saidOfWay else { return nil }
+        defer { saidOfWay = wayWords }
+        return saidOfWay == nil ? nil : "\(name): \(wayWords)"
+    }
+
     /// Why nothing can be started there now. Nil when it is there.
     public var absence: String? {
         switch reach {
         case .online: nil
         case .connecting: "Connecting to \(name)"
-        case .off(_, let failure): Words.of(failure, name)
+        case .off(_, let failure): Words.of(failure, name, way: way)
         case .unpaired: Words.of(.removed, name)
         }
     }

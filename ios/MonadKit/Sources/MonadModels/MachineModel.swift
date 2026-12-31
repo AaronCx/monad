@@ -58,6 +58,8 @@ public final class MachineModel: Identifiable {
     var isTwin = false
     @ObservationIgnored var renamed: () -> Void = {}
     @ObservationIgnored var onRefusal: () -> Void = {}
+    /// Where it is at home, and where this phone found it, or something else about its way is new.
+    @ObservationIgnored var homesChanged: (SavedHomes) -> Void = { _ in }
     private let host: String
     public var name: String { isTwin ? "\(nameWithHost) \u{B7} \(id.suffix(8))" : nameWithHost }
     var nameWithHost: String { isNamesake ? "\(ownName) (\(host))" : ownName }
@@ -65,15 +67,30 @@ public final class MachineModel: Identifiable {
     /// The key that a finger unlocks is void: until it is paired again, nothing can be confirmed. What needs no finger goes on.
     public let isKeyGone: Bool
     public private(set) var reach = Reach.connecting
+    /// By which way requests go there.
+    public private(set) var way: WayNow
+    /// The same for whoever shows it. A way that was only chosen can lead nowhere, as when the phone leaves the house with Tailscale off. So this is the one
+    /// from before until the stream is open on the new one.
+    private(set) var openWay: WayNow
+    /// What VoiceOver said last of it, or what stood there when the list of computers was opened.
+    @ObservationIgnored var saidOfWay: String?
     private(set) var accessGeneration = UUID()
     /// A reconnect has no queue event for a queue that emptied while we were away.
     private var machineFeedOpen = false
+    /// This phone cut the stream because it goes there in another way now, and the new one has not said everything yet. What the old one said is
+    /// shown until then, or all that speaks of a queue would blink.
+    @ObservationIgnored private var isMoving = false
+    /// The sessions whose queue is known from before the move, and of which the new stream has said nothing yet.
+    @ObservationIgnored private var unnamed: Set<String> = []
+    @ObservationIgnored private var askingForQueues: Task<Void, Never>?
+    /// How often its feed was opened, also after a move. What failed before that is worth another try.
+    private(set) var feeds = 0
     /// The stream is open, though not everything may have been read since.
     @ObservationIgnored private var isStreamOpen = false
     private var queueVerification: UUID?
     var queueConnection: UUID? { machineFeedOpen ? queueVerification : nil }
     /// The messages that wait in a session, and how many they are: one that this version cannot read waits too.
-    private struct Queue {
+    private struct Queue: Equatable {
         /// They wait for a person.
         var isHeld: Bool
         var count: Int
@@ -154,7 +171,8 @@ public final class MachineModel: Identifiable {
     }
     let store: MachineStore
     private let environment: AppEnvironment
-    private let transport: any Transport
+    private let transport: WaysTransport
+    @ObservationIgnored private var following: Task<Void, Never>?
     /// The app wants news of it. The loop can have ended by itself all the same, after a refusal for good.
     @ObservationIgnored private(set) var isOn = false
     @ObservationIgnored private var loop: Task<Void, Never>?
@@ -195,7 +213,10 @@ public final class MachineModel: Identifiable {
     init?(_ saved: SavedMachine, store: MachineStore, environment: AppEnvironment, onDoor: @escaping @Sendable (Door) -> Void = { _ in }) {
         let key = try? environment.key(saved.key)
         isKeyGone = key == nil
-        let transport = environment.transport()
+        let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let transport = WaysTransport(
+            tailnet: environment.transport(), signKey: Base64URL.decode(saved.credentials.proof.signKey) ?? Data(), homes: saved.homes ?? SavedHomes(),
+            net: environment.homeNet) { changed.yield() }
         let requestKey = KeptRequestKey(handle: saved.credentials.proof.requestKey, find: environment.requestKey)
         guard let client = MachineClient(saved.credentials, key: key ?? VoidKey(), requestKey: requestKey, transport: transport, onDoor: onDoor) else { return nil }
         (id, computerKeys) = (saved.credentials.machineId, saved.credentials.computerKeys)
@@ -205,6 +226,8 @@ public final class MachineModel: Identifiable {
         self.store = store
         self.transport = transport
         self.environment = environment
+        (way, openWay) = (transport.now, transport.now)
+        following = Task { [weak self] in for await _ in changes { self?.wayChanged() } }
     }
 
     public var now: Date { environment.now() }
@@ -226,6 +249,8 @@ public final class MachineModel: Identifiable {
     /// key can work again between two of them.
     func phoneUnlocked() async {
         unlocks += 1
+        // The Keychain takes nothing while the phone is locked.
+        homesChanged(transport.homes)
         if missed == .locked { readAgainNow() }
         askNow()
         await stream?.phoneUnlocked()
@@ -256,6 +281,8 @@ public final class MachineModel: Identifiable {
 
     public func networkChanged() async {
         guard reach != .unpaired, !ended else { return }
+        // First, so that whatever goes out now goes where the computer is now.
+        if isOn { transport.lookAgain() }
         await tryNow()
         for conversation in conversations.values { await conversation.model?.networkChanged() }
     }
@@ -286,7 +313,8 @@ public final class MachineModel: Identifiable {
         mixedGeneration = UUID()
         await stop()
         for conversation in conversations.values { await conversation.model?.end() }
-        (transport as? NetworkTransport)?.close()
+        following?.cancel()
+        transport.close()
         await store.close()
     }
 
@@ -313,8 +341,10 @@ public final class MachineModel: Identifiable {
             switch item {
             case .opened:
                 (isStreamOpen, isNewConnection) = (true, true)
+                seeWay(isOpen: true)
                 // The new stream names each queue that has messages. One that emptied meanwhile it does not name.
-                queues = [:]
+                queues = isMoving ? queues.filter { conversations[$0.key]?.model != nil } : [:]
+                unnamed = Set(queues.keys)
                 // What was asked before the break can be answered as it was then, or never.
                 if let refreshing {
                     refreshing.cancel()
@@ -326,8 +356,11 @@ public final class MachineModel: Identifiable {
                 // A refresh shared across a reconnect can already have verified this pairing.
                 // Always give the new feed a fresh read identity, even in that case.
                 if !Task.isCancelled, !ended, reach != .unpaired {
-                    if queueVerification != nil { queueVerification = UUID() }
-                    machineFeedOpen = true
+                    // After a move it goes on instead: the same pairing said all of it.
+                    if queueVerification != nil, !isMoving { queueVerification = UUID() }
+                    (machineFeedOpen, isMoving) = (true, false)
+                    feeds += 1
+                    askForQueues()
                     // Nobody tells what was changed while there was no line.
                     if info?.supportsDetails == true { folderNews += 1 }
                 }
@@ -343,10 +376,15 @@ public final class MachineModel: Identifiable {
                 losing?.cancel()
                 losing = nil
             case .lost(let failure, let retryIn):
-                // That an open line broke does not say what is there now. Until the next try has said so, nobody answers.
-                let isBreak = isStreamOpen && (failure == .lineBroke || failure == .lineClosed)
-                streamClosed()
-                if isBreak { lose(.unreachable("The line broke, and nobody has answered since."), nextTryIn: retryIn) } else { lose(failure) }
+                // That an open line broke does not say what is there now. Until the next try has said so, nobody answers. The same after a move, which
+                // says nothing of the computer.
+                let isBreak = failure == .moved || isStreamOpen && (failure == .lineBroke || failure == .lineClosed)
+                streamClosed(hasMoved: failure == .moved)
+                if isBreak {
+                    lose(.unreachable("The line broke, and nobody has answered since."), nextTryIn: retryIn, hasMoved: failure == .moved)
+                } else {
+                    lose(failure)
+                }
             case .ended(let failure):
                 streamClosed()
                 lose(failure)
@@ -356,14 +394,32 @@ public final class MachineModel: Identifiable {
         if !Task.isCancelled { (loop, self.stream) = (nil, nil) }
     }
 
-    private func streamClosed() {
-        (isStreamOpen, machineFeedOpen) = (false, false)
+    private func streamClosed(hasMoved: Bool = false) {
+        isMoving = hasMoved && machineFeedOpen
+        (isStreamOpen, machineFeedOpen) = (false, isMoving)
         rereading?.cancel()
-        rereading = nil
+        askingForQueues?.cancel()
+        (rereading, askingForQueues) = (nil, nil)
     }
 
-    /// `nextTryIn`: only where an open line broke. The computer was there right before, and no try has failed since.
-    private func lose(_ failure: MachineFailure, nextTryIn pause: Duration? = nil) {
+    /// The new stream says nothing of a queue that emptied on the way. So the computer is asked for each that it has not named yet.
+    private func askForQueues() {
+        guard !unnamed.isEmpty else { return }
+        askingForQueues = Task { [asked = unnamed] in
+            for session in asked {
+                let queue = try? await client.queue(in: session, signatures: false)
+                // News of it are newer than this.
+                guard !Task.isCancelled, unnamed.remove(session) != nil else { continue }
+                let before = queues[session]
+                if let queue { heard(queue, of: session) } else { queues[session] = nil }
+                if queues[session] != before { conversations[session]?.model?.queueChanged() }
+            }
+        }
+    }
+
+    /// `nextTryIn`: only where an open line broke. The computer was there right before, and no try has failed since. `hasMoved`: this phone cut that
+    /// line, because it goes there in another way now. All that asks whether the computer is there would blink if anybody heard of it.
+    private func lose(_ failure: MachineFailure, nextTryIn pause: Duration? = nil, hasMoved: Bool = false) {
         guard !ended, reach != .unpaired else { return }
         lastFailure = failure
         if failure.isRemoval {
@@ -383,9 +439,9 @@ public final class MachineModel: Identifiable {
             if let stream { Task { await stream.stop() } }
         } else if reach.isHopeful {
             // Most breaks are over before anyone has to know. It counts from the first try that failed, and after a break from the next one.
-            reach = .connecting
+            if !hasMoved { reach = .connecting }
             if losing == nil || losesAfterPause || pause != nil { giveTime(after: pause) }
-        } else {
+        } else if !hasMoved {
             reach = .off(since: lastSeen, failure)
         }
     }
@@ -399,6 +455,8 @@ public final class MachineModel: Identifiable {
             await waitsOut(time)
             if Task.isCancelled { return }
             losing = nil
+            // Nobody has answered on the new way.
+            if isMoving { (isMoving, machineFeedOpen) = (false, false) }
             if let lastFailure { reach = .off(since: lastSeen, lastFailure) }
         }
     }
@@ -451,7 +509,7 @@ public final class MachineModel: Identifiable {
     private func read(again: Bool) async -> Bool {
         let before = unlocks
         // What was verified in this connection stays so while the rest is read again.
-        if !again { queueVerification = nil }
+        if !again, !isMoving { queueVerification = nil }
         meanwhile = []
         // Another one can start while this one only saves what it read.
         var isReading = true
@@ -517,6 +575,27 @@ public final class MachineModel: Identifiable {
         }
     }
 
+    /// The newest is read, however often it changed.
+    private func wayChanged() {
+        seeWay()
+        homesChanged(transport.homes)
+    }
+
+    private func seeWay(isOpen: Bool = false) {
+        let now = transport.now
+        if way != now { way = now }
+        if isOpen || openWay.isHome == now.isHome, openWay != now { openWay = now }
+    }
+
+    /// For whoever looks at the line about the way. Nothing else tells that the computer opened its door for the network at home, or that its firewall lets
+    /// this phone in now.
+    public func lookForWay() async {
+        guard isOn, reach == .online else { return }
+        // Nobody answers where it was: it can have another address by now, or its door is closed again.
+        if info?.supportsWays == true, way.isSilent || !way.hasHome { _ = await readOffer() }
+        if transport.now.isSilent { transport.lookAgain() }
+    }
+
     /// Only what it says of itself, and so what it offers for a session: that changes while nothing else does. Whether an answer came.
     func readOffer() async -> Bool { await askForOffer() == nil }
 
@@ -535,6 +614,7 @@ public final class MachineModel: Identifiable {
         guard infoOrder.takes(asked) else { return }
         if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
         self.info = info
+        transport.set(addresses: info.homeAddresses)
         // It stands in what a finger confirms. monadd checks the name in its settings, and sends that of a host as it is.
         let name = DeviceName.clean(info.name, fallback: ownName, atMost: 64)
         if name != ownName {
@@ -605,7 +685,7 @@ public final class MachineModel: Identifiable {
     func words(for failure: MachineFailure, as shown: String? = nil) -> String {
         // The computer speaks of a question there, and that is not what this was. An answer to one has its words in `answer`.
         if case .refused(_, "nonce_refused", _) = failure { return info?.supportsModes == true ? AskingWords.didNotCount : "That took too long. Try it once more." }
-        return Words.of(failure == .unpaired && reach == .unpaired ? .removed : asKnown(failure), shown ?? name)
+        return Words.of(failure == .unpaired && reach == .unpaired ? .removed : asKnown(failure), shown ?? name, way: way)
     }
 
     func refusedPairing() { lose(.removed) }
@@ -614,7 +694,10 @@ public final class MachineModel: Identifiable {
         found()
         if case .queue(let session, let held, let count, let ids, let heldFor) = event {
             // All of it anew, and so without a word where this one has none.
-            queues[session] = if let held, let count { Queue(isHeld: held, count: count, ids: ids ?? [], heldFor: heldFor) } else { nil }
+            let queue: Queue? = if let held, let count { Queue(isHeld: held, count: count, ids: ids ?? [], heldFor: heldFor) } else { nil }
+            // After a move most of them are as they were, and whoever shows one would read it anew.
+            if unnamed.remove(session) != nil, queues[session] == queue { return }
+            queues[session] = queue
             conversations[session]?.model?.queueChanged()
             return
         }
@@ -894,7 +977,7 @@ public final class MachineModel: Identifiable {
         func notSent() -> String {
             let why = if case .off(_, let failure) = reach { failure } else { lastFailure ?? .unreachable("") }
             let what = isRetry ? notThisTry : "Nothing was sent.\(note == nil ? "" : " Your note was not sent either.")"
-            return "\(item.session): \(Self.sentence(Words.of(why, name))) \(what)"
+            return "\(item.session): \(Self.sentence(Words.of(why, name, way: way))) \(what)"
         }
         answerNotice = nil
         if isKeyGone {
@@ -965,7 +1048,7 @@ public final class MachineModel: Identifiable {
                 addNote()
                 return nil
             }
-            var words = Words.of(asKnown(error), name)
+            var words = Words.of(asKnown(error), name, way: way)
             if isUnsure {
                 let doubt = "Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
                 words = error.isDoubt ? doubt : "\(Self.sentence(words)) \(doubt)"

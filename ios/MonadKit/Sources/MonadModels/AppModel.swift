@@ -103,6 +103,7 @@ public final class AppModel {
             self?.nameApart()
             self?.remember(name: machine?.plainName, of: phone)
         }
+        machine.homesChanged = { [weak self] in self?.remember(homes: $0, of: phone) }
         machine.onRefusal = { [weak self, weak machine] in
             guard let self, let machine, self.machine(machine.id) === machine, hits != nil else { return }
             hits?.removeAll { $0.machineId == machine.id }
@@ -208,14 +209,19 @@ public final class AppModel {
 
     /// Writes down what a computer said since it was paired. Whatever writes there reads it, changes it and writes it without an `await` in
     /// between, or two of them would lose what the first one wrote. `phone` is what this one was there when it heard it: a newer pairing
-    /// with the same computer keeps its own. What cannot be written now is asked for once more after the next start.
-    func remember(door: String? = nil, name: String? = nil, of phone: Credentials) {
+    /// with the same computer keeps its own. What cannot be written now is asked for once more after the next start,
+    /// and where it is at home also when the phone is unlocked.
+    func remember(door: String? = nil, name: String? = nil, homes: SavedHomes? = nil, of phone: Credentials) {
         guard var all = try? savedNow(),
             let index = all.firstIndex(where: { $0.credentials.machineId == phone.machineId && $0.credentials.deviceId == phone.deviceId })
         else { return }
+        let before = all[index]
         if let door { all[index].credentials = all[index].credentials.with(door: door) }
         if let name { all[index].name = name }
-        guard let data = try? JSONEncoder().encode(all), (try? environment.secrets.write(data, as: Self.place)) != nil else { return }
+        // A computer that knows no other way stays without them.
+        if let homes, homes != all[index].homes ?? SavedHomes() { all[index].homes = homes }
+        // Every answer of the computer says where it is at home.
+        guard all[index] != before, let data = try? JSONEncoder().encode(all), (try? environment.secrets.write(data, as: Self.place)) != nil else { return }
         saved = all
     }
 
