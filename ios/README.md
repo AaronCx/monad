@@ -673,7 +673,7 @@ make realtest  # the app against a real monadd on this Mac, with Claude Code, Co
 `make realtest` starts a computer of its own, with a home folder that goes at the end. The agents are the real, pinned programs. The
 models behind them are pretend servers on loopback that do what the test says, so nobody is signed in anywhere and nothing leaves the
 Mac. The app pairs by the link and the digits as a person would. The commands that the tests have the agents run are real ones, in a
-made-up project: each writes one small file.
+made-up project: each writes one small file. One test comes in through monad's own relay, which runs on the same Mac.
 
 Launch the Debug simulator app with `-demo YES` to use in-memory computers. Start at step 2
 of the [mixed text walkthrough](#try-a-mixed-text-session) and choose **Studio**. Leave **Project**

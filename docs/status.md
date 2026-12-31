@@ -66,7 +66,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app's side is the next row |
 | Photos in a message, in the app | `feat/phone-photos-app` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried in a simulator, also with a real `monadd` and a made-up model, not on an iPhone |
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one: see below. The next row uses it |
-| The way through a relay, in the app | `feat/phone-relay` | its own pull request: see below. Tried with monad's own relay and a real `monadd` over loopback, not on a simulator and not on an iPhone |
+| The way through a relay, in the app | `feat/phone-relay` | its own pull request: see below. Tried in a simulator with monad's own relay and a real `monadd`, all on one Mac, not on an iPhone |
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
 | A trial with real models | `fix/real-models` | its own pull request: see below. On one computer with Ollama, not from a phone |
@@ -325,11 +325,13 @@ hand, and a conversation that is open goes on when the way changes. `ios/README.
 - Photos go that way too, up and down. Settings names the way that is used, and says what to look at where neither Tailscale nor the relay answers.
 - Tried by hand on a Mac, with monad's own relay and a real `monadd` of the same source on loopback and the app's own model without its screens: paired, Tailscale gone in the middle of an answer of 4000 pieces, each of which came once and in order,
   a message, a photo of 1.5 MB up and down, 30 requests at once, the relay gone and back, Tailscale back, the relay switched off at the computer, and the phone taken off there while it came through the relay. Tailscale was a stand-in in that.
+- `make realtest`, `testThroughARelay`, passes: the whole app in a simulated iPhone Duo with iOS 27.1, with the same relay and `monadd` on the same Mac, and nobody at the place of Tailscale. Settings names the relay, a session starts, a
+  question is asked and allowed, a photo arrives, the app says that it is not connected while the relay is gone, and finds it again by itself. Each of the three messages is in the computer's log once. The model behind it is made up.
 
 Limits that remain:
 
-- No iPhone and no simulator has used it: the test of the screens for it was only compiled. Not known: what iOS's App Transport Security says of the computer's name at a relay, whether iOS says as reliably as macOS that
-  no connection was made, how long Tailscale takes to wake up, and mobile data. A real server and a router were not tried either.
+- No iPhone has used it. A simulator has the network of its Mac, so it is not known whether an iPhone says as reliably that no connection was made, how long Tailscale takes to wake up there, and how mobile data does. A real
+  server and a router were not tried either.
 - Pairing needs Tailscale still, and a phone hears of a relay only when it reaches the computer in another way first.
 - A phone that is signed in to Tailscale with another account than at the pairing is refused there and does not try the relay by itself.
 - After a longer stop of `monadd` the phone can stay on the relay until its next reason to look, also when Tailscale works.

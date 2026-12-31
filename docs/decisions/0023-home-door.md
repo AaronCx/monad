@@ -133,7 +133,7 @@ On Bun 1.3.14, macOS:
 ## The relay
 
 Date: 2026-12-30
-Status: accepted. The computer's side is built. The app does not use it yet.
+Status: accepted. Both sides are built. No iPhone has used it yet.
 
 ### Question
 
@@ -266,8 +266,8 @@ That a computer and a phone talk, when, how much, and the network addresses of b
 - `packages/engine/test/sockets.test.ts`: how two connections become one, and who goes when too many are there.
 - `apps/cli/test/compiled-binary.test.ts` runs the compiled program as a relay. `packages/protocol/test/relay.test.ts` has the name and what is signed.
 - Every test listens on loopback, on a port that the system gives, and calls nobody else. None on 7334.
-- Tried by hand: the compiled program in a Linux container, with no network but loopback, no rights, no environment and nothing that it could write to. Not tried: a server in the internet, a router, a phone on mobile data, and
-  the app.
+- Tried by hand: the compiled program in a Linux container, with no network but loopback, no rights, no environment and nothing that it could write to. Not tried: a server in the internet, a router, and a phone on
+  mobile data. The app came in through monad's own relay to a real monadd in a simulator, all on one Mac (`make realtest`).
 
 ## Pairing at home
 
