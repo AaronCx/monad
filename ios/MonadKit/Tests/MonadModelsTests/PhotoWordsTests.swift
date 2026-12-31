@@ -63,6 +63,26 @@ import Testing
         #expect(why(.off(.blind)) == "qwen3.8-27b cannot see photos. Choose another model, or take the photos out.")
     }
 
+    /// Another model is only in another session, whether or not the computer can be asked now.
+    @Test(arguments: [false, true]) func whereTheChatKeepsItsModel(canChoose: Bool) {
+        func why(_ offer: PhotoOffer, _ moment: PhotoWords.Moment) -> String? {
+            PhotoWords.why(offer, Self.model, on: Self.studio, canChoose: canChoose, keepsModel: true, moment)
+        }
+        let elsewhere = "For photos start a new session with another model", off = "qwen3.8-27b is not offered on Studio now. Its server may be off. For another model start a new session."
+        for (offer, fact) in [(PhotoOffer.off(.blind), "qwen3.8-27b cannot see photos."), (.off(.notKnown), "Studio does not know whether qwen3.8-27b can see photos.")] {
+            #expect(why(offer, .adding) == "\(fact) \(elsewhere).")
+            #expect(why(offer, .chosen) == "\(fact) \(elsewhere), or take them out.")
+            #expect(why(offer, .again) == "\(fact) \(elsewhere).")
+        }
+        for moment in [PhotoWords.Moment.adding, .chosen, .again] { #expect(why(.off(.notOffered), moment) == off) }
+        // What has nothing to do with the model is as anywhere.
+        #expect(why(.none, .chosen) == "monad on Studio is too old for photos. Update it, or take the photos out.")
+        #expect(why(.off(.notSaid), .adding) == "Studio has not said yet whether it takes photos.")
+        #expect(
+            PhotoWords.waitsForEyes(Self.model, canChoose: canChoose, keepsModel: true)
+                == "qwen3.8-27b cannot see the photos of this message. Take it back. \(elsewhere).")
+    }
+
     @Test func aModelWithoutAName() {
         #expect(PhotoWords.why(.off(.blind), nil, on: "Studio", canChoose: false, .adding) == "This model cannot see photos.")
         #expect(PhotoWords.why(.off(.notKnown), nil, on: "Studio", canChoose: false, .adding) == "Studio does not know whether this model can see photos.")

@@ -43,8 +43,14 @@ public enum PhotoWords {
 
     // MARK: Whether they can go
 
-    /// Nil where they can. `model`: its name, where it has one. `canLeave`: another computer can be chosen too.
-    static func why(_ offer: PhotoOffer, _ model: String?, on machine: String, canChoose: Bool, canLeave: Bool = false, _ moment: Moment) -> String? {
+    /// The chat keeps its model, so no other one can be chosen there.
+    private static let elsewhere = "For photos start a new session with another model"
+
+    /// Nil where they can. `model`: its name, where it has one. `keepsModel`: the chat can never have another one. `canLeave`: another computer can be
+    /// chosen too.
+    static func why(
+        _ offer: PhotoOffer, _ model: String?, on machine: String, canChoose: Bool, keepsModel: Bool = false, canLeave: Bool = false, _ moment: Moment
+    ) -> String? {
         guard let fact = fact(offer, model, on: machine) else { return nil }
         let words = model == nil && offer == .off(.blind) ? "T\(fact.dropFirst())" : fact
         let help: String? =
@@ -52,6 +58,10 @@ public enum PhotoWords {
             case (.off(.noModel), _), (.off(.notSaid), _), (.none, .adding): nil
             case (.none, .chosen): canLeave ? "Choose another computer, or take the photos out." : "Update it, or take the photos out."
             case (.none, .again): "Update it first."
+            // The person's own server can be on again soon.
+            case (.off(.notOffered), _): "For another model start a new session."
+            case (_, .chosen) where keepsModel: "\(elsewhere), or take them out."
+            case _ where keepsModel: "\(elsewhere)."
             case (_, .adding): canChoose ? "Choose another model." : nil
             case (_, .chosen): canChoose ? "Choose another model, or take the photos out." : "Take the photos out."
             case (_, .again): canChoose ? "Choose another model first." : nil
@@ -68,6 +78,7 @@ public enum PhotoWords {
         case .off(.noModel): "Choose a model first. Not every model can see photos."
         case .off(.blind): "\(model ?? "this model") cannot see photos."
         case .off(.notKnown): "\(machine) does not know whether \(model ?? "this model") can see photos."
+        case .off(.notOffered): "\(model ?? "this model") is not offered on \(machine) now. Its server may be off."
         }
     }
 
@@ -144,8 +155,9 @@ public enum PhotoWords {
             ? "Not sure whether a message with photos arrived. Trying again needs your fingerprint. Tap Again while its photos are on screen."
             : "A message with photos was not sent yet, because it needs your fingerprint. Tap Again while its photos are on screen."
     }
-    /// It waits on the computer.
-    static func waitsForEyes(_ model: String, canChoose: Bool) -> String {
-        "\(model) cannot see the photos of this message. \(canChoose ? "Choose another model, or take it back." : "Take it back.")"
+    /// It waits on the computer. `keepsModel` as above.
+    static func waitsForEyes(_ model: String, canChoose: Bool, keepsModel: Bool = false) -> String {
+        let help = keepsModel ? "Take it back. \(elsewhere)." : canChoose ? "Choose another model, or take it back." : "Take it back."
+        return "\(model) cannot see the photos of this message. \(help)"
     }
 }

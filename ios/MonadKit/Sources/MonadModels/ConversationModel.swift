@@ -491,7 +491,12 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         }
         // The computer would give the agent a sentence in the place of each photo.
         guard !one.prompt.photos.isEmpty, photoOffer == .off(.blind) else { return nil }
-        return PhotoWords.waitsForEyes(modelName, canChoose: canChoose)
+        return PhotoWords.waitsForEyes(modelName, canChoose: canChoose, keepsModel: keepsModel)
+    }
+    /// Whether a choice helps such a message. Where its model was refused, that can be the same one again. For its photos it is another one.
+    public func offersChoice(for one: Outgoing) -> Bool {
+        guard note(for: one) != nil else { return false }
+        return waitsFor?.refusal.promptId == one.id ? canChoose : wantsAnotherModel
     }
 
     /// Messages wait for a person there, from this phone or another one, and the next one that is sent goes behind them. Where
@@ -2102,24 +2107,27 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         // The answer about the options can be of the model of before.
         let isOfNow = newsBeforeOptions?.backend == summary.backend && newsBeforeOptions?.runsOn == summary.runsOn
         let ofModel = summary.model.flatMap { model in listed.first { $0.id.isSameId(model) && $0.seesPictures != nil }?.seesPictures }
-        return PhotoOffer((isOfNow ? options?.seesPictures : nil) ?? ofModel ?? entry?.seesPictures)
+        let sees = (isOfNow ? options?.seesPictures : nil) ?? ofModel ?? entry?.seesPictures
+        return sees == nil && info.isMissing(summary.backend) ? .off(.notOffered) : PhotoOffer(sees)
     }
+    /// The chat has this model for good, so nobody is told to choose another one for its photos.
+    private var keepsModel: Bool { summary.map { MachineInfo.keepsItsModel($0.backend) } ?? false }
     private var modelName: String { model.map { Exact.shown($0) } ?? "" }
 
     public var whyNotThese: String? {
         if tray.isEmpty { return nil }
-        return PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: canChoose, .chosen)
+        return PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: canChoose, keepsModel: keepsModel, .chosen)
             ?? (tray.items.contains(where: \.isGone) ? PhotoWords.goneFromTheField(machine.name) : nil)
     }
     public var whyNoMore: String? {
         if photoOffer == .none { return nil }
-        return PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: canChoose, .adding) ?? (tray.room == 0 ? PhotoWords.most : nil)
+        return PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: canChoose, keepsModel: keepsModel, .adding) ?? (tray.room == 0 ? PhotoWords.most : nil)
     }
     /// With another model it could, and one can be chosen.
-    public var wantsAnotherModel: Bool { canChoose && [.off(.blind), .off(.notKnown)].contains(photoOffer) }
+    public var wantsAnotherModel: Bool { canChoose && !keepsModel && [.off(.blind), .off(.notKnown)].contains(photoOffer) }
     /// Why a message cannot go out once more with its photos, as that is now. Another try would only bring the same refusal.
     public func whyNotAgain(_ prompt: NewPrompt) -> String? {
-        prompt.photos.isEmpty ? nil : PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: canChoose, .again)
+        prompt.photos.isEmpty ? nil : PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: canChoose, keepsModel: keepsModel, .again)
     }
 
     public func readyPhoto(_ sha256: String, longest: Int) -> CGImage? { machine.photos.ready(sha256, longest: longest) }

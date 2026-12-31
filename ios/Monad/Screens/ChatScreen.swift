@@ -578,7 +578,7 @@ struct ChatScreen: View {
                     let note = talk.note(for: one)
                     Text(note ?? FolderWords.queued(isSigned: talk.isSigned))
                         .foregroundStyle(Look.quiet)
-                    if note != nil, talk.canChoose { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
+                    if talk.offersChoice(for: one) { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
                     small("Take back") { await talk.takeBack(one.id) }.disabled(isAsked)
                 case .withdrawn:
                     Text(talk.restoresLater).foregroundStyle(Look.quiet)
