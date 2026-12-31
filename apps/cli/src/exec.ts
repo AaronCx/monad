@@ -92,6 +92,8 @@ export async function cmdExec(argv: string[]): Promise<void> {
   let flags: ExecFlags;
   let instruction: string;
   let latest: TurnStats | undefined;
+  /** What was used up to and with the first answer that was cut before any call, under the names of the line. */
+  let atFirstCut: { input_tokens: number | null; output_tokens: number | null; wall_ms: number } | null = null;
   let backend: NativeBackend | undefined;
   const summary = (status: Status) => {
     const first = latest?.firstInputTokens ?? null;
@@ -111,7 +113,7 @@ export async function cmdExec(argv: string[]): Promise<void> {
             ? Math.ceil(backend.scaffoldChars / 4)
             : Math.max(0, first - Math.ceil(instruction.length / 4)),
     };
-    return { line, diagnostics: { scaffoldEstimated: backend !== undefined && first === null } };
+    return { line, diagnostics: { scaffoldEstimated: backend !== undefined && first === null, cutAnswers: latest?.cut?.answers ?? 0, atFirstCut } };
   };
   // Written whole and renamed over the last one, so a harness that kills this process still finds a summary.
   const save = ({ line, diagnostics }: ReturnType<typeof summary>) => {
@@ -211,6 +213,12 @@ export async function cmdExec(argv: string[]): Promise<void> {
       },
       onOnlyTalks: () => console.error("monad exec: this model only talks. It cannot read files or run commands."),
       onStats: (stats) => {
+        const { cut, inputTokens, outputTokens } = stats;
+        if (cut && cut.answers !== latest?.cut?.answers) {
+          atFirstCut ??= { input_tokens: cut.first.input, output_tokens: cut.first.output, wall_ms: Math.round(Date.now() - startedAt) };
+          renderer.ensureLine();
+          console.error(`monad exec: cut answer ${cut.answers}: the output limit came before any call; tokens up to here: ${inputTokens} input, ${outputTokens} output`);
+        }
         latest = stats;
         trySave(summary("running"));
       },

@@ -5,11 +5,11 @@ import { NoSuchToolError, streamText, type ToolModelMessage, type ToolResultPart
 import { z } from "zod";
 import { type AcpOutlet, type CallOutcome, TURN_ENDED } from "./acp.ts";
 import { withFiles } from "./files.ts";
-import { callsApart, cutSaid, type History, type HistoryCall, historyName, messagesFromLog, SAID_LIMIT, stepMessages, wordsAlone } from "./history.ts";
+import { callsApart, cutSaid, type History, type HistoryCall, historyName, messagesFromLog, SAID_LIMIT, stepMessages, wellFormed, wordsAlone } from "./history.ts";
 import { CutChatError } from "./lm-studio.ts";
 import type { Secrets } from "./output.ts";
 import { PICTURE_TOKENS, picturesIn, withoutPicture } from "./pictures.ts";
-import { isTooLong, isUnreadable, type NativeModel, type Refusal, UNREADABLE_CALL, UNREADABLE_TRIES } from "./provider.ts";
+import { isRefused, isTooLong, isUnreadable, type NativeModel, type Refusal, UNREADABLE_CALL, UNREADABLE_TRIES } from "./provider.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.ts";
 
 /** In one step. Every delta is a row in the log, and a server need not honor maxOutputTokens. */
@@ -22,6 +22,12 @@ export const PART_SIZE = 16;
 const LEAST_SAID = 500;
 /** The least a token count is taken to be. A server that cuts a long prompt reports fewer than it got. */
 const TOKENS_PER_CHAR = 0.25;
+/** So often in a row a turn goes on after an answer that was cut before any call (decision record 0011, "After a cut answer"). */
+const MOST_CUTS = 3;
+/** Begins the answer of a model that had only thought: without a word behind it the server lets it think on. The next word brings its own space. */
+const FIRST_WORDS = "Let me";
+/** Marks of a chat template: behind the first the server takes the rest of a thought for the answer, and one with the second it refuses. */
+const MARKS = /<\/think>|<tool_call>/;
 
 export interface Limits {
   /** Model steps in one turn. */
@@ -47,7 +53,12 @@ const NO_TOKENS = {
   cacheTokens: null as number | null,
   cacheWriteTokens: null as number | null,
 };
-export type TurnStats = typeof NO_TOKENS & { steps: number; stop: "running" | Ending | "error" };
+export type TurnStats = typeof NO_TOKENS & {
+  steps: number;
+  stop: "running" | Ending | "error";
+  /** How many answers ended at the output limit before any call, and the totals up to and with the first. Not there until one did. */
+  cut?: { answers: number; first: { input: number | null; output: number | null } };
+};
 
 /** What every request has beside the chat. */
 export interface Kit {
@@ -119,9 +130,23 @@ interface Step {
   calls: Call[];
   /** Whether the server had begun an answer, also one of which there is no word yet. */
   hasBegun: boolean;
+  /** Whether it thinks before any word, where it had an answer to go on from: that is a new answer, and the server does not go on. */
+  isAnother?: boolean;
   usage?: LanguageModelUsage;
   finishReason?: FinishReason;
   failure?: unknown;
+  /** Where its text and its thoughts were logged. */
+  said: Chunks;
+  thoughts: Chunks;
+}
+
+type Chunks = ReturnType<AcpOutlet["chunks"]>;
+
+/** An answer that was cut, as the next request has it at its end. The model goes on behind it, and so does the log. */
+interface Begun extends Pick<Step, "said" | "thoughts"> {
+  message: ModelMessage;
+  /** What monad put behind its text. In the log only once the model goes on. */
+  words: string;
 }
 
 /** What a stream has where the server has not begun an answer. */
@@ -168,6 +193,9 @@ export class Turn {
   private counted = 0;
   /** So many of the last answers ended in a call that nobody can read. */
   private unreadable = 0;
+  /** What the next request goes on from, and how often in a row the turn did that. */
+  private begun: Begun | undefined;
+  private cuts = 0;
   private timeLeft: number;
   private runningSince = 0;
   private timer: Timer | undefined;
@@ -320,7 +348,7 @@ export class Turn {
       this.abort("max_steps", `the turn stopped after ${steps} model steps (the step limit)`);
     }
     const { oldFiles } = this.agent;
-    const tokens = this.stopped ? 0 : this.shrink(this.budget);
+    const tokens = this.stopped || this.begun ? 0 : this.shrink(this.budget); // What goes on is the same request, and there is room (goOn).
     if (tokens > this.budget) {
       let message = `the conversation no longer fits in the model's context window (${tokens} tokens)`;
       if (!this.hasAsked) {
@@ -430,21 +458,33 @@ export class Turn {
 
   /** One model call and the tool calls it asks for. Returns how the turn ends, if it does. */
   private async step(): Promise<Ending | undefined> {
-    const { agent, messages, signal } = this;
+    const { agent, messages, signal, begun } = this;
     const { thinking } = agent;
+    this.begun = undefined;
     this.stats.steps += 1;
     this.hasAsked = true;
-    const chars = this.charsIn(messages);
+    const asked = begun ? [...messages, begun.message] : messages;
+    const chars = this.charsIn(asked);
     const hasNoOther = this.shown.every((at) => agent.takenPictures.has(at));
-    const { text, calls, hasBegun, usage, finishReason, failure } = await this.stream();
+    const { text, calls, hasBegun, isAnother, usage, finishReason, failure, said, thoughts } = await this.stream(asked, begun);
+    if (begun && !hasBegun && isRefused(failure) && !signal.aborted) {
+      agent.errorText(failure); // For monadd's own log.
+      this.stats.steps -= 1; // Nothing came of it: the turn ends with the answer that was cut.
+      return "max_tokens";
+    }
     if (failure === undefined && !signal.aborted) {
       this.answered(); // One without a word is an answer too.
     }
     if (usage?.inputTokens !== undefined) {
-      if (!thinking?.sent) {
+      if (!thinking?.sent && !begun) { // The thought in it is thinner than a chat of code and numbers, and no later request has it.
         this.tellApart(usage.inputTokens, chars);
       }
       this.count(usage, usage.inputTokens);
+    }
+    const isCut = finishReason === "length" && calls.length === 0 && failure === undefined && !signal.aborted;
+    if (isCut) {
+      const { cut, inputTokens: input, outputTokens: output } = this.stats;
+      this.stats.cut = { answers: (cut?.answers ?? 0) + 1, first: cut?.first ?? { input, output } };
     }
     agent.onStats({ ...this.stats }); // Now: the calls can run for minutes.
     const finished: HistoryCall[] = [];
@@ -459,6 +499,11 @@ export class Turn {
       return undefined; // The same request goes out again. Behind these words the model would only go on with them.
     }
     this.unreadable = 0;
+    this.cuts = isCut ? this.cuts + 1 : 0;
+    this.begun = isCut && !isAnother ? this.goOn(said, thoughts, usage) : undefined;
+    if (this.begun) {
+      return undefined;
+    }
     const step = stepMessages(text, finished, agent.saidLimit);
     if (thinking && usage?.inputTokens !== undefined) {
       this.weigh(usage, thinking.sent, this.charsIn([...messages, ...step.slice(0, 1)]));
@@ -491,7 +536,26 @@ export class Turn {
       return undefined;
     }
     const endings: Partial<Record<FinishReason, Ending>> = { length: "max_tokens", "content-filter": "refusal" };
-    return endings[finishReason ?? "stop"] ?? "end_turn";
+    const saysNothing = begun !== undefined && ["", FIRST_WORDS].includes(text.trim()); // Still only the answer that was cut.
+    return endings[finishReason ?? "stop"] ?? (saysNothing ? "max_tokens" : "end_turn");
+  }
+
+  /**
+   * What the model wrote and thought in an answer that was cut, as the beginning of the next one. Undefined where the turn ends with it: the
+   * server is not known to go on from there, or there is no room for that and the longest answer. The thought is in no other request.
+   */
+  private goOn(said: Chunks, thoughts: Chunks, { inputTokens = 0, outputTokens = 0 }: Partial<LanguageModelUsage> = {}): Begun | undefined {
+    const { settings, tokensPerChar = TOKENS_PER_CHAR } = this.agent;
+    if (!settings.continuesAnswers || this.cuts > MOST_CUTS || MARKS.test(thoughts.text)) {
+      return undefined;
+    }
+    const words = said.text.trim() === "" ? FIRST_WORDS : "";
+    const content = [{ type: "reasoning" as const, text: thoughts.text }, { type: "text" as const, text: said.text + words }];
+    const message = wellFormed<ModelMessage>({ role: "assistant", content });
+    // The next request is the last one and its answer, and the server has counted both. One that counts nothing can say 0.
+    const isKnown = inputTokens > 0 && outputTokens > 0;
+    const size = isKnown ? inputTokens + outputTokens : Math.ceil(tokensPerChar * this.charsIn([...this.messages, message])) + this.sizeOfPictures();
+    return size > this.budget ? undefined : { message, words, said, thoughts };
   }
 
   /**
@@ -602,12 +666,12 @@ export class Turn {
   }
 
   /** One model call, logged as it streams. A failure is in the result: what came before it still counts. */
-  private async stream(): Promise<Step> {
+  private async stream(messages: ModelMessage[], begun?: Begun): Promise<Step> {
     const { model, settings, outlet, limits } = this.agent;
     const { instructions, toolSet } = this.kit;
     const messageId = crypto.randomUUID();
-    const text = outlet.chunks("agent_message_chunk", messageId);
-    const thoughts = outlet.chunks("agent_thought_chunk", messageId);
+    const text = begun?.said ?? outlet.chunks("agent_message_chunk", messageId);
+    const thoughts = begun?.thoughts ?? outlet.chunks("agent_thought_chunk", messageId);
     const calls: Call[] = [];
     const callFor = (providerId: string, toolName: string): Call => {
       let call = calls.find((each) => each.providerId === providerId && each.toolName === toolName && !each.made);
@@ -635,12 +699,13 @@ export class Turn {
       silence = setTimeout(() => fail(`the model server sent nothing for ${ms / 1000} s`), ms);
     };
     let size = 0;
+    let repeated = 0;
     allow(limits.firstChunkMs);
     try {
       const { stream } = streamText({
         model,
         instructions,
-        messages: this.messages,
+        messages,
         tools: toolSet,
         abortSignal: AbortSignal.any([this.signal, stop.signal]),
         maxRetries: 2,
@@ -656,6 +721,12 @@ export class Turn {
         if (!step.hasBegun && !NO_ANSWER.includes(part.type)) {
           step.hasBegun = true;
           this.answered();
+          if (begun) {
+            step.isAnother = part.type === "reasoning-start";
+            text.push(step.isAnother ? "" : begun.words);
+            // Where it has tools, llama.cpp sends the line breaks at the end of a begun text once more, two at the most (b13171).
+            repeated = (/\n{0,2}$/.exec(text.text) as RegExpExecArray)[0].length;
+          }
         }
         const delta = "text" in part ? part.text : "delta" in part ? part.delta : "";
         // A provider may send a call without deltas, or without announcing it.
@@ -668,7 +739,9 @@ export class Turn {
         }
         if (part.type === "text-delta") {
           thoughts.pause();
-          text.push(delta);
+          const fresh = delta.replace(new RegExp(`^\\n{0,${repeated}}`), "");
+          repeated = fresh === "" ? repeated - delta.length : 0;
+          text.push(fresh);
         } else if (part.type === "reasoning-delta") {
           text.pause();
           thoughts.push(delta);
@@ -702,7 +775,7 @@ export class Turn {
     }
     text.end();
     thoughts.end();
-    return { ...step, text: text.text, calls, hasBegun: step.hasBegun === true };
+    return { ...step, text: text.text, calls, hasBegun: step.hasBegun === true, said: text, thoughts };
   }
 }
 

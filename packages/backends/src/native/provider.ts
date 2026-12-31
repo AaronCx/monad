@@ -105,6 +105,11 @@ const ModelEntry = z.strictObject({
   maxOutputTokens: z.int().positive().optional(),
   /** Whether it can be shown pictures. The word of a server that says it by itself counts before this. */
   seesPictures: z.boolean().optional(),
+  /**
+   * Whether its server goes on from an answer that was begun for the model (decision record 0011, "After a cut answer"). Only for a
+   * server of the owner's that speaks OpenAI's older interface, and there it counts before what monad knows of a llama.cpp.
+   */
+  continuesAnswers: z.boolean().optional(),
   /** Passed to the provider as they are; openai-compatible puts them in the request body. */
   providerOptions: z.record(z.string(), z.json()).superRefine((options, ctx) => {
     for (const name of Object.keys(options).filter(isOwnField)) {
@@ -718,6 +723,8 @@ export interface NativeModel {
     onlyTalks?: boolean;
     /** Whether it gets the pictures of the chat. Undefined where nobody says it, and then it gets none. */
     seesPictures?: boolean;
+    /** Whether its server is known to go on from an answer that was begun for the model. */
+    continuesAnswers?: boolean;
   };
   /**
    * What has to be so before a chat goes to a server of the owner's, asked before each turn. It has nothing of the chat and
@@ -851,6 +858,7 @@ export function buildNativeModel(
     contextWindow,
     maxOutputTokens: set.maxOutputTokens ?? Math.min(LONGEST_ANSWER, Math.floor(contextWindow / 2)),
     seesPictures: set.seesPictures,
+    continuesAnswers: dialect === "local" && !asCompany ? set.continuesAnswers : undefined,
     providerOptions: { [dialect]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
   };
   // An Ollama passes such a model on whichever interface asks. Under a name that is not looked at, the tag alone says so.
@@ -1176,7 +1184,7 @@ function ollamaSettings(entry: z.infer<typeof ModelEntry>, usualSize: number, ma
  * The same for the other servers that monad knows, by the size that each says. The request has the model's own name there,
  * which can be a path. With n_keep a llama.cpp that shifts its text takes the end of a long answer away and never the chat.
  */
-function serverSettings({ contextWindow, maxOutputTokens, seesPictures: inFile, providerOptions }: z.infer<typeof ModelEntry>, ready: Ready): NativeModel["settings"] {
+function serverSettings({ contextWindow, maxOutputTokens, seesPictures: inFile, continuesAnswers, providerOptions }: z.infer<typeof ModelEntry>, ready: Ready): NativeModel["settings"] {
   const { kind, id, onlyTalks, seesPictures = inFile, size: held = contextWindow ?? DEFAULT_CONTEXT_WINDOW } = ready;
   const size = Math.min(contextWindow ?? held, held);
   return {
@@ -1185,6 +1193,7 @@ function serverSettings({ contextWindow, maxOutputTokens, seesPictures: inFile, 
     providerOptions: { local: { ...providerOptions, model: id, ...(kind === "llama-cpp" ? { n_keep: -1 } : {}) } },
     onlyTalks,
     seesPictures,
+    continuesAnswers: continuesAnswers ?? kind === "llama-cpp",
   };
 }
 
@@ -1276,6 +1285,12 @@ export const UNREADABLE_CALL = "The model wrote a tool call that cannot be read.
 
 /** So many answers in a row may break off for that. Where the server says it before an answer, the client itself asks up to twice more each time. */
 export const UNREADABLE_TRIES = 2;
+
+/** Whether the server refused a request with a 4xx, whatever for. */
+export function isRefused(error: unknown): boolean {
+  const { statusCode = 0 } = Object(causeOf(error)) as Partial<APICallError>;
+  return statusCode >= 400 && statusCode < 500;
+}
 
 /** "sure": the server says that it is for the request. "maybe": it says only that it failed, which it also does when it is in trouble. */
 export type Refusal = "sure" | "maybe";

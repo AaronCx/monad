@@ -753,6 +753,22 @@ describe("where a key goes", () => {
     const { settings } = (await requestFrom("openai-compatible/other@http://127.0.0.1:9/v1")).native;
     expect(settings).toEqual({ contextWindow: 32_768, maxOutputTokens: 8192, providerOptions: { local: {} } });
   });
+
+  test("that a server goes on from a begun answer counts for one of the owner's, and for no company and no other interface", () => {
+    const names = ["openai-compatible/m", "pc/m", "openrouter/m", "openai/m", "anthropic/m", "ollama/m"];
+    const models = Object.fromEntries(names.map((name) => [name, { continuesAnswers: true }]));
+    const keys = Object.fromEntries(["openrouter", "openai", "anthropic"].map((name) => [name, { apiKey: SECRET }]));
+    const baseURL = "http://127.0.0.1:9/v1";
+    const goesOn = (providers: object) => {
+      write({ providers, models });
+      const config = loadProvidersConfig(env);
+      return names.filter((name) => buildNativeModel(spec(name), config, env, { idBaseUrl: "any" }).settings.continuesAnswers);
+    };
+    const own = { "openai-compatible": { baseURL }, pc: { baseURL } };
+    expect(goesOn({ ...own, ...keys })).toEqual(["openai-compatible/m", "pc/m"]);
+    // A gateway behind the name of a company is a server of the owner's.
+    expect(goesOn({ ...own, ...keys, openrouter: { apiKey: SECRET, baseURL } })).toEqual(["openai-compatible/m", "pc/m", "openrouter/m"]);
+  });
 });
 
 describe("what does not start", () => {

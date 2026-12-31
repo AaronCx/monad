@@ -139,7 +139,7 @@ test("with the sandbox a write runs unasked, and the summary is the last line an
   expect(readFileSync(join(where.cwd, "held.txt"), "utf8")).toBe("held");
   expect(JSON.parse(readFileSync(summaryFile, "utf8"))).toEqual({
     ...run.summary,
-    diagnostics: { scaffoldEstimated: false },
+    diagnostics: { scaffoldEstimated: false, cutAnswers: 0, atFirstCut: null },
   });
   expect(existsSync(`${summaryFile}.tmp`)).toBe(false);
   expect(fake.requests.slice(before).map(({ path }) => path)).toEqual([
@@ -238,6 +238,43 @@ test("an answer cut at the token limit, and a refusal, are limits too: exit code
   expect([cut.code, cut.summary.status, refused.code, refused.summary.status]).toEqual([3, "max_tokens", 3, "refusal"]);
 }, 30_000);
 
+test("every answer that is cut before a call has a line on stderr and counts in the summary file, whether or not the turn goes on", async () => {
+  const where = place();
+  const summaryFile = join(where.cwd, "summary.json");
+  const args = ["--backend", fake.backend, "--summary-file", summaryFile, "length"];
+  const diagnostics = () => JSON.parse(readFileSync(summaryFile, "utf8")).diagnostics;
+  const line = (n: number) => `monad exec: cut answer ${n}: the output limit came before any call; tokens up to here: ${n * 100} input, ${n * 10} output\n`;
+  const ends = await exec(args, where);
+  expect([ends.summary.steps, ends.stderr]).toEqual([1, line(1)]);
+  // The names are those that bench/compare-cut.ts reads.
+  const atFirstCut = { input_tokens: 100, output_tokens: 10, wall_ms: expect.any(Number) };
+  expect(diagnostics()).toEqual({ scaffoldEstimated: false, cutAnswers: 1, atFirstCut });
+  mkdirSync(where.home);
+  writeFileSync(join(where.home, "providers.json"), JSON.stringify({ models: { "openai-compatible/fake": { continuesAnswers: true } } }), { mode: 0o600 });
+  const goesOn = await exec(args, where);
+  expect([goesOn.code, goesOn.summary.status, goesOn.summary.steps, goesOn.stderr]).toEqual([3, "max_tokens", 4, [1, 2, 3, 4].map(line).join("")]);
+  expect(goesOn.stdout).toStartWith(`${"cut\n".repeat(4)}(max_tokens)\n`); // Each line of the other stream begins at the start of one.
+  expect(diagnostics()).toEqual({ scaffoldEstimated: false, cutAnswers: 4, atFirstCut });
+}, 30_000);
+
+test("the numbers at the first cut answer stay as they were when it came, the time too", async () => {
+  const where = place();
+  const summaryFile = join(where.cwd, "summary.json");
+  const seen: { diagnostics: { atFirstCut: { wall_ms: number } | null }; wall_ms: number }[] = [];
+  const read = () => seen.push(JSON.parse(readFileSync(summaryFile, "utf8")));
+  const slow = startFakeOpenAI({ before: () => Bun.sleep(30).then(read) });
+  mkdirSync(where.home);
+  writeFileSync(join(where.home, "providers.json"), JSON.stringify({ models: { "openai-compatible/fake": { continuesAnswers: true } } }), { mode: 0o600 });
+  await exec(["--backend", slow.backend, "--summary-file", summaryFile, "length"], where);
+  slow.stop();
+  read();
+  const [first, ...later] = seen.map(({ diagnostics }) => diagnostics.atFirstCut);
+  expect(first).toBeNull();
+  expect(later).toEqual(Array(4).fill(later[0] as NonNullable<typeof first>));
+  expect(later[0]?.wall_ms).toBeGreaterThan(30);
+  expect(later[0]?.wall_ms).toBeLessThan((seen.at(-1)?.wall_ms ?? 0) - 90);
+}, 30_000);
+
 test("--timeout is the one clock: a shorter wall clock in providers.json does not end the run first", async () => {
   const where = place();
   mkdirSync(where.home);
@@ -256,7 +293,7 @@ test("when the server reports no usage, scaffold_tokens is an estimate and says 
   // A quarter of the characters of the instructions and the tool definitions, which are well over 400.
   expect(run.summary.scaffold_tokens).toBeGreaterThan(100);
   expect(run.stderr).toBe("monad exec: scaffold_tokens estimated (the first answer came without a count)\n");
-  expect(JSON.parse(readFileSync(summaryFile, "utf8"))).toEqual({ ...run.summary, diagnostics: { scaffoldEstimated: true } });
+  expect(JSON.parse(readFileSync(summaryFile, "utf8"))).toEqual({ ...run.summary, diagnostics: { scaffoldEstimated: true, cutAnswers: 0, atFirstCut: null } });
 }, 30_000);
 
 test("a backend that cannot start is an error, with the reason on stderr", async () => {
