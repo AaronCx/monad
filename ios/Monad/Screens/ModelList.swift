@@ -173,7 +173,7 @@ private struct StayingTitle: View {
             .overlay {
                 GeometryReader { place in
                     let down = stays ? Self.way(of: place) : 0
-                    if down > 0 { Color.clear.contentShape(.rect).padding(.top, -Self.above).offset(y: down) }
+                    if down > 0, !ProcessInfo.processInfo.arguments.contains("-titleTakesNothing") { Color.clear.contentShape(.rect).padding(.top, -Self.above).offset(y: down) }
                 }
             }
             .zIndex(1)
