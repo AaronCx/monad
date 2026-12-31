@@ -153,7 +153,9 @@ behind a port that your router passes on. Run `monad device expose --relay <host
 then prints the line to run on the other machine. [Pairing a phone](../README.md#pairing-a-phone) has an example.
 
 The phone hears of it the next time that it reaches the computer. Open **Settings** and leave it open until the line
-under the computer names the relay. Pairing still needs Tailscale. `monad device unexpose --relay` switches it off.
+under the computer names the relay. The phone knows of the relay then, and not yet whether anybody answers there: on the
+computer, `monad device list` says whether its line to the relay stands. To try the whole way, switch Wi-Fi and Tailscale off
+once and open the app. Pairing still needs Tailscale. `monad device unexpose --relay` switches the relay off.
 
 At home the phone goes straight to a computer that opened its door there, and asks no relay while that works.
 Everywhere else Tailscale is asked first. The relay is asked when Tailscale says no, or says nothing for two seconds,
@@ -185,8 +187,8 @@ sends it to each online paired computer. Changing the filter clears the query an
 If a computer removes the phone, its search results disappear. You can still read the ordinary
 messages saved on the phone. To go on, pair it again. A computer also refuses a phone that comes through
 Tailscale with another account than at the pairing. Sign in with that account again, and the app
-goes on by itself. In the same network and through a relay nobody asks for that account. The app does not resend a
-failed message.
+goes on by itself. In the same network and through a relay nobody asks for that account, but the app does not change
+to a relay for that by itself: Tailscale answers, so it has to be off first. The app does not resend a failed message.
 
 Archiving takes a session off the list. Where the session asks a person it does nothing else: its agent goes on, an
 open question still waits for an answer, and what you typed and did not send stays on the phone, with its photos. The
