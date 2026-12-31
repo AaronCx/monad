@@ -182,6 +182,10 @@ agents, which takes longer and uses many more tokens. The app says that below th
 **Fix by itself**, with **Claude decides** or with a folder that is not registered. An older
 `monadd` names no harness, and all of its models are in one list.
 
+**Local model** is Claude Code on a model of an Ollama, LM Studio, llama.cpp or vLLM, in the place of Claude, and no
+Claude plan is used for it. The computer lists those that answer now, can use tools and hold enough text for Claude
+Code. Such a session has no efforts, no **Fix by itself**, and always asks.
+
 The models of an Ollama that runs on the computer, and of each server without a key that its owner named, are
 among them by themselves, and they come and go with that server. A server that has no model for monad is
 nothing to choose, however it stands: the computer says what to do there. No event says that the list changed,
@@ -239,6 +243,9 @@ cannot be pulled away, and it is there again after you folded the phone. The con
 was agreed to. Where the model is paid by use, **, paid** stands behind its name below the message field. A chat
 on any other agent has only the models of that, and the sheet says so where another one can be chosen.
 
+A chat on a **Local model** keeps that model. When the computer wants a new agreement, because the model is on another
+server now, the next message waits. A tap on the model opens the same page, and the yes there sends what waits.
+
 A chat on an agent such as opencode stays with the one that gets it: another one would get all of it, so the
 computer refuses the models of any other. The sheet shows the marked model under who gets the chat, with its
 efforts. More than eight models are on a page there too, with the search. A tap on that page goes back to the
@@ -258,9 +265,10 @@ the check mark is where the session starts, and it is on screen above **Start** 
 read or change there. A tap on that line goes to the folders.
 
 - **A registered folder** gets a copy of its own on a new branch, unless you switch that off. Only there is fix mode,
-  and only with an agent and a model that take it. Where the computer says that one does not, as of Codex, of opencode
-  and of a model that only talks, **Fix by itself** is not on the sheet, and a session asks. When you had chosen it,
-  the app says above **Start** that it went back to **Ask me**, and stays there until you choose the fix again.
+  and only with an agent and a model that take it. Where the computer says that one does not, as of Codex, of opencode,
+  of a local model in Claude Code and of a model that only talks, **Fix by itself** is not on the sheet, and a session
+  asks. When you had chosen it, the app says above **Start** that it went back to **Ask me**, and stays there until you
+  choose the fix again.
 - **Other folder** leads to what else there is, on a computer with `folders-v1` that names an area:
   `monad project add ~/Developer --area`. In an area a tap on a row only opens it. **Use this folder** takes the one
   whose whole path stands on the page, and only once all of it was on screen. **Read on** shows the rest of a long one.

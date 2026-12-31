@@ -174,7 +174,7 @@ enum Gallery {
         case .unfolded: [shot("", unfolded)]
         // As much as the phone shows at once, and the whole page.
         case .large: [shot("", folded, .accessibility3), shot("-whole", tall(3600), .accessibility3)]
-        case .providers: [shot("", tall(2000))]
+        case .providers, .localModel: [shot("", tall(2000))]
         case .codex, .codexOff, .choose: [shot("", tall(1480)), shot("-folded", folded), shot("-large", tall(3600), .accessibility3)]
         default: [shot("", tall(1480))]
         }

@@ -9,8 +9,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var name: String
     }
 
-    /// Who gets a chat on a model of monad's own loop: all of it, with every message. A company stands behind its name only where the requests go
-    /// to its own address.
+    /// Who gets a chat on a model of monad's own loop, or on a local one in Claude Code: all of it, with every message. A company stands behind its
+    /// name only where the requests go to its own address.
     public struct Provider: Codable, Hashable, Sendable, Identifiable {
         /// The name in the id of the backend.
         public var id: String
@@ -47,8 +47,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
             public static let unknown = State(rawValue: "unknown")
         }
 
-        /// As a session names it: "claude-acp", "native:openai-compatible/qwen". Two kinds that no session can name say how monad's own loop is
-        /// set up: "native:ollama" for a server or the models of one provider, and "native".
+        /// As a session names it: "claude-acp", "native:openai-compatible/qwen", "claude-local:ollama/qwen3:8b". Two kinds that no session can name say
+        /// how monad's own loop is set up: "native:ollama" for a server or the models of one provider, and "native".
         public var id: String
         public var name: String
         public var state: State
@@ -61,7 +61,7 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var version: String?
         /// Nil where they are not known before it runs, and where none can run.
         public var models: [ModelChoice]?
-        /// Nil from a computer without providers-v1, for Claude Code, and where the settings give its name no address.
+        /// Nil from a computer without providers-v1, for Claude Code on its own models, and where the settings give its name no address.
         public var provider: Provider?
         /// How a session with it can start: "interactive", "fix". Nil from an older computer, and where no session can name it.
         public var modes: [String]?
@@ -84,9 +84,10 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         }
 
         /// Whether a model says who gets the chat, so that nobody but the person chooses one: then an id begins with who has the model. Of monad's own
-        /// loop the entry says it. `models` are those of the entry, or those that a chat on it can have.
+        /// loop and of a local model in Claude Code the entry says it, and there a slash is only a part of the name. `models` are those of the entry, or
+        /// those that a chat on it can have.
         public static func modelDecides(_ id: String, _ models: [ModelChoice]) -> Bool {
-            id.prefix { $0 != ":" } != "native" && models.contains { $0.id.contains("/") }
+            !["native", "claude-local"].contains(id.prefix { $0 != ":" }) && models.contains { $0.id.contains("/") }
         }
     }
 
@@ -139,10 +140,12 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public func backend(_ id: String) -> String { backends?.first { $0.id == id }?.name ?? id }
 
     /// What a session with this backend runs on. The list can lack its entry by now, and then another one of the same kind says it: that is
-    /// what stands before the colon. Nil from a computer without harness-v1.
+    /// what stands before the colon. A local model in Claude Code has no entry while its server is off, and then the list can have none of its kind.
+    /// Nil from a computer without harness-v1.
     public func harness(of backend: String) -> Harness? {
         func kind(_ id: String) -> Substring { id.prefix { $0 != ":" } }
         return backends?.first { $0.id == backend }?.harness ?? backends?.first { kind($0.id) == kind(backend) && $0.harness != nil }?.harness
+            ?? (kind(backend) == "claude-local" ? Harness(id: "claude-local", name: "Local model") : nil)
     }
 }
 

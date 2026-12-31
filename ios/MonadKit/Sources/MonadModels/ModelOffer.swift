@@ -12,7 +12,7 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
     public var isReady: Bool
     /// The computer cannot say whether it works. It can be chosen all the same.
     public var isUnchecked: Bool
-    /// Who gets a chat on it. Nil where the computer does not say it, and for Claude Code.
+    /// Who gets a chat on it. Nil where the computer does not say it, and for Claude Code on its own models.
     public var provider: MachineInfo.Provider?
     /// Only the chat that ran on it can go back to it.
     public var isOwn = false
@@ -21,6 +21,8 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
     /// A built-in provider can also send messages to a remote endpoint.
     public var isNative: Bool { Self.isNative(backend) }
     static func isNative(_ backend: String) -> Bool { backend.hasPrefix("native:") }
+    /// Claude Code on a local model, in the place of Claude.
+    static func isLocal(_ backend: String) -> Bool { backend.hasPrefix("claude-local:") }
     public var id: String { "\(backend) \(choice?.id ?? "")" }
 
     /// Claude Code has a value for the vendor's own effort in its lists, and that is what no effort at all means too.
@@ -64,16 +66,17 @@ extension ModelItem {
     }
 }
 
-/// The parts of the id of a model of monad's own loop, as in "native:pc/qwen".
+/// The parts of the id of a model of monad's own loop, as in "native:pc/qwen", or of a local one in Claude Code, as in "claude-local:pc/qwen".
 struct LoopModel {
     let provider, model: String
     /// A chat that was begun at the computer on an address of its own keeps its model.
     let hasAddress: Bool
 
     init?(_ backend: String) {
-        guard ModelItem.isNative(backend), let slash = backend.firstIndex(of: "/") else { return nil }
-        let rest = backend[slash...].dropFirst(), address = rest.range(of: "@http")
-        provider = String(backend[..<slash].dropFirst("native:".count))
+        let isNative = ModelItem.isNative(backend)
+        guard isNative || ModelItem.isLocal(backend), let colon = backend.firstIndex(of: ":"), let slash = backend.firstIndex(of: "/") else { return nil }
+        let rest = backend[slash...].dropFirst(), address = isNative ? rest.range(of: "@http") : nil
+        provider = String(backend[colon..<slash].dropFirst())
         (model, hasAddress) = (String(rest[..<(address?.lowerBound ?? rest.endIndex)]), address != nil)
     }
 }
