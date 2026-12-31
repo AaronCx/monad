@@ -155,7 +155,7 @@ struct FakeDoor: Sendable, KeptFromLogs {
     private static func largestBody(_ request: RequestFields) -> Int {
         let larger = [
             "POST /app/v1/sessions": 2_097_152, "POST /app/v1/sessions/:id/prompt": 2_097_152, "POST /app/v1/sessions/:id/permissions/:key": 2_097_152,
-            "POST /app/v1/mixed/:id/preview": 300_000,
+            "POST /app/v1/mixed/:id/preview": 300_000, "POST /app/v1/attachments": 1_500_000,
         ]
         let asked = "\(request.method) \(request.target.prefix { $0 != "?" })".split(separator: "/")
         return larger.first { route, _ in

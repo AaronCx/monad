@@ -63,7 +63,8 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app's side is the next row |
 | Claude Code on a local model, in the app | `feat/phone-local-models` | its own pull request: such a chat keeps its model, and agrees once more when the computer wants that. Tried with a stand-in for the computer, not with a real `monadd` and not on an iPhone |
 | Pairing without Tailscale | `feat/pair-at-home` | built on the computer's side, its own pull request: see below. The app does not read the new code yet, and no iPhone has tried it |
-| Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app does not use it yet |
+| Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app's side is the next row |
+| Photos in a message, in the app | `feat/phone-photos-app` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried in a simulator, also with a real `monadd` and a made-up model, not on an iPhone |
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
@@ -141,6 +142,69 @@ the rules, what gets worse and what was measured.
 - **The log has a name and no bytes.** The pictures are in a folder of monad's for a while: the oldest go when 2 GB are full, and a sentence stands for one that is gone.
 - `photos-examples.json` is for the app's tests. An older app shows such a message as a link, and sends none.
 - Not tried: a real model, an iPhone, and a slow line.
+
+## Photos in a message, in the app
+
+Built 2026-12-31 on `feat/phone-photos-app`. A person chooses up to five photos, in a conversation or for a new session, and the agent sees them. The computer's half is
+`photos-v1`, in a pull request of its own. [The iPhone guide](../ios/README.md#photos-in-a-message) says what a person sees.
+
+| Command | Result |
+|---|---|
+| `make test` | 2,332 pass, 0 fail: 899 of the engine (`MonadKit`), 1,433 of what the screens know and do (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the drawn photos is in the release |
+| the UI tests, in a simulated iPhone Duo with iOS 27.1 at GitHub | 131 pass, 0 fail, 7 skipped: six turn the phone, which does nothing in this simulator, and one opens the photo picker of iOS |
+| the pictures of the gallery | drawn there, and the new ones looked at in light and dark |
+| `make realtest`, `testPhotosInAMessage` | passes, at GitHub and with the relay in the app on top of this: two photos go from the app in a simulator to a real `monadd` before their message, and the app that is started anew has them from the computer. The model behind it is made up |
+| an iPhone | not tried |
+
+- **What goes out is drawn anew**: at most 2,000 pixels on its longest edge and at most 1,500,000 bytes, the right way up, without anything that the camera wrote. The same file
+  gives the same bytes, and with them the same hash.
+- **The photos go first, one after the other, and then their message.** Its number and its finger come after the last photo. A break of the line is tried once more by itself,
+  and "Again" sends only what is missing. What was sent behind such a message stays on the phone with it, also when that one is taken back.
+- **Nothing goes to a model that cannot see**, to one of which that is not known, or to somebody else than at the tap. That is asked again before each photo and before the message.
+  Who gets a chat goes by what the computer says of it, not by its title. While another model is being chosen the message waits, and can be taken back. When no answer comes to that
+  choice, nobody knows who would get the photos, so the message stays on the phone until somebody taps "Again".
+- **Nobody signs a message in a conversation before each of its photos was to be seen.** Each photo tells what stands in its place: a spinner, a sign, the picture, or the picture with
+  at least half of it on screen. The app asks for the finger once each was there that last way, and while at least half of the place of all of them is on screen. They need not be there
+  at the same time, because five do not fit above the keyboard of a folded phone. Each screen of a conversation counts for itself, and what it saw goes with it and with the message.
+  Without that the app asks for no finger, and says which it is: the photos are not on screen, one is not there yet, one did not come through, or not each was looked at. What did
+  not come is loaded again by a tap on it, and the app says that too. A photo that this app cannot show, or that is neither on the phone nor on the computer, is said before the finger,
+  with what to do: take the message back and that photo out. A session in which nothing is signed waits for none of this.
+- **There is room to see them.** Long words below them scroll in a box of their own, and the keyboard closes when a message with photos is sent that needs a finger. For a start the
+  sheet in which they were chosen has to be open, and the photos can be scrolled away there or behind the page that says who gets the chat.
+- **The photos of what was not sent are on the phone's disk** beside the draft and the outbox, and are written in one transaction with them. Where the disk has no room for
+  the photos, the words are kept without them, and the photos stay in memory until the app ends or the session is archived. After that such a message does not go out alone: it says
+  that a photo of it is gone. They go with the message, and are wiped from the file. Those of a conversation are not kept there.
+- **A new session has its photos in memory only.** Its sheet cannot be pulled away while there are some, and "Stop" ends the start before anything has begun.
+
+Measured in a simulator with iOS 26.5, in a small app of its own:
+
+- The app stays active while the picker is open, with its search and without, so the lock of the app does not cover it there.
+- iOS can take a row away and put it back without saying again that it is on screen. So a row says its last word again when it comes back.
+- iOS puts the copy that it hands over into the caches of the app, in the folder with the name of the app, and one stays there when the app ends in the middle of that. So
+  pictures there are deleted at each start.
+
+Measured on a Mac with macOS 27.2, in a small Catalyst app with those parts of the views that tell what is on screen:
+
+- "To the newest" makes the rows anew, and an old one can speak after the new one has. So each row has an identity, and takes back only what it said itself.
+- A photo is told as seen when its picture comes after its place is on screen, when it comes before that, when a sheet over it goes, and in the new row after "To the newest".
+- With 200 points above the keyboard two of five photos were seen, and all five once the keyboard had gone, also where somebody had scrolled up by 30 points before.
+
+What only an iPhone can show:
+
+- The lock and its cover with the picker open: after a minute elsewhere, and while it is folded and unfolded.
+- A photo that is only in iCloud, with a connection and without one. RAW, Live Photos, HDR and 48 megapixels: colours, time and memory.
+- That the copy which iOS hands over is in the same folder there and none is left in it, and whether it is encrypted while the phone is locked.
+- A signed message with five photos and long words on the outer screen, upright and on its side, and with the largest letters: whether each photo and "Again" can be reached there.
+- Five photos on the go and in weak Wi-Fi: how long they take, and whether the conversation goes on meanwhile. One that takes longer than 30 seconds, through Tailscale.
+- Leaving the app, or locking the phone, right after "Send". Face ID after a long upload.
+- VoiceOver on a photo in the field. And whether a photographed screen can still be read at 2,000 pixels, by a person and by the model.
+
+Limits that remain:
+
+- Photos that went up before a "Take back" stay on the computer until their room is needed: there is no request that deletes them.
+- Whoever goes back to an app of before loses the photos of messages that were not sent, and "Again" sends their words alone.
+- There is no camera button, no pasting, and no bar that shows how much of a photo has gone. Mixed sessions and the words of a no have no photos.
 
 ## Claude Code on a local model
 

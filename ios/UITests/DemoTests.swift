@@ -92,6 +92,8 @@ extension XCUIElement {
     /// What was typed can stand in the field a moment after the last key.
     func waitForValue(_ text: String) -> Bool { waits(NSPredicate(format: "value == %@", text)) }
     func waitForValue(containing text: String) -> Bool { waits(NSPredicate(format: "value CONTAINS %@", text)) }
+    /// An empty one can come as none at all.
+    func waitForNoValue() -> Bool { waits(NSPredicate(format: "value == nil OR value == ''")) }
 
     /// One look into the app takes seconds on a busy machine. The time can be over before the first one has ended, so what
     /// counts is the last look and not the clock.

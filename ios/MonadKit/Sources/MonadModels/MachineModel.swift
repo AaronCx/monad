@@ -152,6 +152,12 @@ public final class MachineModel: Identifiable {
 
     /// The sessions with a Stop that came to nothing.
     @ObservationIgnored var unstopped: [String: ConversationModel.Unstopped] = [:]
+    /// The photos of each session that the disk has not taken yet, by their hash. The conversation lets go of those that nothing there names any more.
+    @ObservationIgnored var unsaved: [String: [String: Data]] = [:]
+    /// Those of a session that is off the list go too, or memory would fill up with them. Whoever has it open can still send them.
+    private func forgetUnsaved() {
+        unsaved = unsaved.filter { session, _ in conversations[session]?.model != nil || summary(of: session)?.archived == false }
+    }
 
     private let pairedClient: MachineClient
     /// Requests, including stream reconnects, belong to one uninterrupted pairing.
@@ -170,6 +176,9 @@ public final class MachineModel: Identifiable {
         refusedPairing()
     }
     let store: MachineStore
+    /// The photos of all its conversations. They go with the pairing.
+    @ObservationIgnored public private(set) lazy var photos = PhotoShelf(
+        client: { [weak self] in self?.client }, isHopeful: { [weak self] in self?.reach.isHopeful == true })
     private let environment: AppEnvironment
     private let transport: WaysTransport
     @ObservationIgnored private var following: Task<Void, Never>?
@@ -232,6 +241,8 @@ public final class MachineModel: Identifiable {
 
     public var now: Date { environment.now() }
     func pause(_ time: Duration) async { await environment.pause(time) }
+    func waitsOut(_ time: Duration) async { await environment.waitsOut(time) }
+    func keepsGoing() -> @MainActor @Sendable () -> Void { environment.keepsGoing() }
 
     // MARK: Staying in touch
 
@@ -313,6 +324,7 @@ public final class MachineModel: Identifiable {
         mixedGeneration = UUID()
         await stop()
         for conversation in conversations.values { await conversation.model?.end() }
+        unsaved = [:]
         following?.cancel()
         transport.close()
         await store.close()
@@ -325,6 +337,7 @@ public final class MachineModel: Identifiable {
             for (session, data) in kept where conversations[session]?.model == nil {
                 say(undelivered: ConversationModel.undelivered(in: data, on: name), in: session)
             }
+            try? await store.sweep(naming: ConversationModel.photos(in:))
         }
         if sessions.isEmpty, let known = try? await store.sessions() { sessions = known.filter { !$0.archived } }
         guard !Task.isCancelled, reach != .unpaired, !ended else { return }
@@ -665,6 +678,7 @@ public final class MachineModel: Identifiable {
     private func drop(_ gone: [SessionSummary]) {
         for session in gone where conversations[session.id]?.model != nil { others[session.id] = session }
         sessions.removeAll { known in gone.contains { $0.id == known.id } }
+        forgetUnsaved()
     }
 
     /// So that they are not on the list at the next start.
@@ -796,6 +810,7 @@ public final class MachineModel: Identifiable {
         var all = sessions.filter { $0.id != summary.id }
         if !summary.archived { all.append(summary) }
         sessions = sorted(all)
+        if summary.archived { forgetUnsaved() }
         conversations[summary.id]?.model?.forgetStop()
     }
 
@@ -1308,6 +1323,7 @@ public final class MachineModel: Identifiable {
         conversations = conversations.filter { $0.value.model != nil }
         let model = ConversationModel(session: session, machine: self, backoff: environment.backoff)
         conversations[session] = Weak(model: model)
+        forgetUnsaved()
         return model
     }
 

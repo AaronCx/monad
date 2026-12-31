@@ -155,7 +155,7 @@ public actor FakeMachine: Transport {
     private var unsent: [String: (seq: Int64, message: Waiting?)] = [:]
     private var queueCapabilities = ["prompt-v1", "queue-signatures-v1"]
     private var usageCapabilities = ["usage-v1", "changes-v1"]
-    private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
+    private var promptReceipts: [String: [String: (prompt: NewPrompt, state: PromptReceipt.State)]] = [:]
     /// How the next messages end without the agent.
     private var ends: [Unreached] = []
     private var longestPage: Int?
@@ -163,6 +163,7 @@ public actor FakeMachine: Transport {
     private var starts: [String: (body: Data, word: SessionSummary.Permissions, session: String, refusal: FakeHarnesses.Refusal?)] = [:]
     private var harnesses: FakeHarnesses
     private var permissions = FakePermissions()
+    private var photos = FakePhotos()
     private var arrived = 0
     /// Of the last choice that a phone made in each session, its place among all that arrived.
     private var chosen: [String: Int] = [:]
@@ -473,16 +474,20 @@ public actor FakeMachine: Transport {
     }
 
     /// A session with a past. Without `backend` it is on the first one that has the model, and without `effort` it has a high one where there is
-    /// one. A model that is nil is the vendor's own.
+    /// one. A model that is nil is the vendor's own. `pictures`: the photos of the first message, those of the second one and so on, as if a phone
+    /// had brought them.
     @discardableResult
     public func tell(
         _ title: String?, project: String? = nil, backend: String? = nil, model: String? = "opus", effort: String? = nil, mode: SessionSummary.Mode = .interactive, context: Double? = nil,
-        pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = []
+        pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = [], pictures: [[Photo]] = []
     ) async -> String {
         let backend = backend ?? harnesses.backend(with: model) ?? "claude-acp"
         let id = make(title: title, project: project, backend: backend, model: model, effort: effort ?? harnesses.usualEffort(of: model, on: backend), mode: mode)
-        for (prompt, steps) in turns {
-            append(.prompt, ["prompt": [["type": "text", "text": .string(prompt)]]], to: id)
+        for (number, (text, steps)) in turns.enumerated() {
+            let own = number < pictures.count ? pictures[number] : []
+            for photo in own { _ = photos.take(photo.jpeg) }
+            let named = own.enumerated().map { Attachment(sha256: $1.sha256, name: "Photo \($0 + 1).jpg") }
+            append(.prompt, ["prompt": photos.blocks(NewPrompt(text: text, attachments: named))], to: id)
             for step in steps { await play(step, in: id, isPast: true) }
             append(.turnEnded, ["stopReason": "end_turn"], to: id)
         }
@@ -632,12 +637,22 @@ public actor FakeMachine: Transport {
     /// The next message that starts ends so. After several calls the next ones do, one after the other.
     public func endNext(_ how: Unreached) { ends.append(how) }
 
+    /// Until then it is a computer without photos-v1, which refuses a message that names some.
+    public func set(takesPhotos: Bool) { photos.isOn = takesPhotos }
+
+    /// From now on no photo arrives before monadd stops waiting for it. Nobody signs what it says then: it has not read who is there.
+    public func set(isSlow: Bool) { photos.isSlow = isSlow }
+
+    /// This photo had to go for others, or somebody deleted it there.
+    public func forget(photo sha256: String) { photos.forget(sha256) }
+
     /// Puts these messages into the queue, instead of what waits there. Without `signatures` it is an older computer. An id that begins with
     /// "note-", as monadd makes them, is the note of a denial.
     public func setQueueSample(in session: String, signatures: Bool, held: Bool, rows: [(id: String, text: String, recorded: Bool)]) {
         queueCapabilities = signatures ? ["prompt-v1", "queue-signatures-v1"] : ["prompt-v1"]
-        queued[session] = rows.map { Waiting(prompt: NewPrompt(id: $0.id, text: $0.text), isSigned: $0.recorded, device: nil, queuedAt: tick()) }
-        for row in rows { promptReceipts[session, default: [:]][row.id] = (row.text, .queued) }
+        let waiting = rows.map { Waiting(prompt: NewPrompt(id: $0.id, text: $0.text), isSigned: $0.recorded, device: nil, queuedAt: tick()) }
+        queued[session] = waiting
+        for one in waiting { promptReceipts[session, default: [:]][one.prompt.id] = (one.prompt, .queued) }
         if held { heldQueues.insert(session) } else { heldQueues.remove(session) }
         waitsFor[session] = nil
         queueChanged(session)
@@ -796,6 +811,7 @@ public actor FakeMachine: Transport {
     private func come(
         _ request: URLRequest, _ name: String, _ isAtHome: Bool, _ stream: inout AsyncThrowingStream<Data, any Error>?
     ) async throws -> (Data, HTTPURLResponse) {
+        if photos.isSlow, name == "POST /attachments", case .refused(let data, let head) = door.unsigned(408, "request_timeout") { return (data, head) }
         guard let index = plans.firstIndex(where: { Self.isOne(name, of: $0.route) }) else { return await admit(request, isAtHome, &stream) }
         let fate = plans[index].fate
         if case .refused = fate { return await admit(request, isAtHome, plan: index, &stream) }
@@ -993,6 +1009,8 @@ public actor FakeMachine: Transport {
     /// These bytes and no others go out: a confirmation of a mixed turn has their hash.
     private func answer(_ asking: Asking) -> (Int, Data) {
         let said = route(asking)
+        // It comes back as it was sent, and is no JSON.
+        if said.0 == 200, asking.path == ["attachments", "read"], let photo = photos.kept[asking.body["sha256"]?.string ?? ""] { return (200, photo) }
         let answer = encoded(said)
         if answer.0 == 200, asking.method == "POST", asking.path.count == 3, asking.path[0] == "mixed", asking.path[2] == "preview",
             let confirmation = said.1["confirmation"]?.string
@@ -1032,6 +1050,7 @@ public actor FakeMachine: Transport {
         "POST /sessions/*/cancel": [], "POST /sessions/*/close": [],
         "GET /sessions/*/options": [], "PUT /sessions/*/options": [], "POST /sessions/*/provider": [], "POST /sessions/*/permissions/*": [], "GET /sessions/*/changes": [],
         "GET /sessions/*/changes/*": ["version"], "GET /mixed": ["before"], "GET /mixed/destinations": [], "POST /mixed": [],
+        "POST /attachments": [], "POST /attachments/read": [],
         "GET /mixed/*": ["before", "after"], "POST /mixed/*/preview": [], "POST /mixed/*/confirm": [], "POST /mixed/*/cancel": [],
     ]
 
@@ -1043,6 +1062,7 @@ public actor FakeMachine: Transport {
             return method == "POST" && path == ["pair", "token"] ? token(asking) : nothing
         }
         if path.first == "mixed", mixed == nil { return nothing }
+        if path.first == "attachments", !photos.isOn { return nothing }
         let route = "\(method) /\(path.joined(separator: "/"))"
         guard let names = Self.routes.first(where: { Self.isOne(route, of: $0.key) })?.value else { return nothing }
         guard names.isSuperset(of: query.keys) else { return Self.invalid }
@@ -1062,7 +1082,7 @@ public actor FakeMachine: Transport {
         case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
         case ("GET", "machine", 1):
             let capabilities = ["sessions"] + usageCapabilities + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities + harnesses.capabilities
-                + (folders == nil ? [] : ["folders-v1"]) + (limits == nil ? [] : ["limits-v1"]) + (homes == nil ? [] : ["ways-v1"])
+                + (folders == nil ? [] : ["folders-v1"]) + (limits == nil ? [] : ["limits-v1"]) + (homes == nil ? [] : ["ways-v1"]) + (photos.isOn ? ["photos-v1"] : [])
             defer { harnesses.look() }
             var info: [String: JSONValue] = [
                 "id": .string(id), "name": .string(name), "platform": .string(platform), "version": "0.1.0", "capabilities": value(capabilities),
@@ -1072,7 +1092,11 @@ public actor FakeMachine: Transport {
                 }),
             ]
             if let homes { info["ways"] = value(homes.map { MachineInfo.Way(kind: .home, hosts: [$0.host], port: Int($0.port)) }) }
-            return (200, .object(info))
+            return (200, photos.said(.object(info)))
+        case ("POST", "attachments", 1): return photos.take(asking.data)
+        case ("POST", "attachments", 2):
+            guard let sha256 = body["sha256"]?.string else { return Self.invalid }
+            return photos.kept[sha256] == nil ? nothing : (200, .null)
         case ("GET", "projects", 1):
             guard let folders else { return (200, ["projects": value(projects)]) }
             return (200, ["projects": value(projects), "areas": value(folders.areas.map(\.area)), "recent": .array(folders.recent(projects: projects))])
@@ -1106,14 +1130,16 @@ public actor FakeMachine: Transport {
             guard let word = word(query) else { return Self.invalid }
             return signed {
                 // A start that comes again gives the session that the first one made, or fails like it.
-                let first = body["prompt"]?["id"]?.string ?? "", key = "\(device) \(first)", shown = body["shown"]
+                guard let prompt = photos.read(body["prompt"]) else { return Self.invalid }
+                let key = "\(device) \(prompt.id)", shown = body["shown"]
                 if let shown, !hasDetails || !Self.isShown(shown, hasFolder: body["projectId"]?.string != nil || body["folder"]?.object != nil) { return Self.invalid }
                 if let start = starts[key] {
                     guard start.body == asking.data, start.word == word else { return reused(for: start.session) }
                     if let refusal = start.refusal { return (refusal.status, refusal.body) }
                     // One that never went in goes in now.
-                    if promptReceipts[start.session]?[first] == nil {
-                        self.start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: start.session, isSigned: true, for: word, by: device)
+                    if promptReceipts[start.session]?[prompt.id] == nil {
+                        if photos.lacks(prompt) { return FakePhotos.isMissing }
+                        self.start(prompt, in: start.session, isSigned: true, for: word, by: device)
                     }
                     return (200, summary(start.session))
                 }
@@ -1124,12 +1150,13 @@ public actor FakeMachine: Transport {
                 if isFix, !isCopy || isChat { return (400, Self.refusal("mode_refused", "A phone starts interactive sessions, or fix sessions in their own copy.")) }
                 if isChat, isCopy { return Self.invalid }
                 let choice = FakeHarnesses.Choice(backend: body["backend"]?.string ?? "", model: body["model"]?.string, effort: body["effort"]?.string)
-                let text = body["prompt"]?["text"]?.string ?? ""
-                if let refusal = harnesses.refusal(of: choice, inFolder: !isChat, isFix: isFix, text: text) { return (refusal.status, refusal.body) }
+                if let refusal = harnesses.refusal(of: choice, inFolder: !isChat, isFix: isFix, text: prompt.text) { return (refusal.status, refusal.body) }
                 let project = if let ref { folders?.project(at: ref, among: projects) } else { projects.first { $0.id == named } }
                 let picked = project == nil ? ref.flatMap { folders?.folder(at: $0) } : nil
                 // Where a test named no folder at all, any is one.
                 if !isChat, project == nil, picked == nil, ref != nil || !projects.isEmpty { return Self.unseen }
+                // Before anything is made: what is refused later is refused for good.
+                if photos.lacks(prompt) { return FakePhotos.isMissing }
                 // What the person saw before the finger has to be so still. monadd registers no folder but a repository.
                 if let folder = shown?["folder"] {
                     let now = ["registered": picked == nil, "repository": picked?.isRepository != false]
@@ -1161,7 +1188,7 @@ public actor FakeMachine: Transport {
                 // While the agent starts, so the log has it before the first message.
                 if word != .ask { stopAsking(id, word, by: device) }
                 let failure = harnesses.failure(ofStarting: choice, in: id, at: place(of: id))
-                if !first.isEmpty { starts[key] = (asking.data, word, id, failure?.refusal) }
+                starts[key] = (asking.data, word, id, failure?.refusal)
                 if let (refusal, message) = failure {
                     append(.error, ["message": .string(message)], to: id)
                     close(id, by: device)
@@ -1172,7 +1199,7 @@ public actor FakeMachine: Transport {
                     askAgain(id, .restart)
                     return (500, Self.refusal("internal", "Something went wrong on the computer."))
                 }
-                start(NewPrompt(id: first, text: text), in: id, isSigned: true, for: word, by: device)
+                start(prompt, in: id, isSigned: true, for: word, by: device)
                 return (200, summary(id))
             }
         case (_, "sessions", 2...):
@@ -1209,8 +1236,7 @@ public actor FakeMachine: Transport {
                 guard query.isEmpty || includeSignatures else { return (400, Self.refusal("invalid_request", "Unsupported queue query.")) }
                 return (200, queue(of: id, includeSignatures: includeSignatures))
             case ("POST", "prompt", 3):
-                let prompt = NewPrompt(id: body["id"]?.string ?? "", text: body["text"]?.string ?? "")
-                guard let word = word(query) else { return Self.invalid }
+                guard let prompt = photos.read(body), let word = word(query) else { return Self.invalid }
                 // That word is never taken from an address that nobody signed.
                 if talk.summary.needsSignature || word != .ask {
                     if asking.approval == nil {
@@ -1367,7 +1393,7 @@ public actor FakeMachine: Transport {
         order.reversed().compactMap { id in
             guard let talk = talks[id] else { return nil }
             for event in talk.log {
-                let text = event.kind == .prompt ? event.payload["prompt"]?.array?.first?["text"]?.string : event.payload["update"]?["content"]?["text"]?.string
+                let text = event.kind == .prompt ? event.payload["prompt"]?.array?.last?["text"]?.string : event.payload["update"]?["content"]?["text"]?.string
                 guard let text, let range = text.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) else { continue }
                 return [
                     "sessionId": .string(id), "title": talk.summary.title.map(JSONValue.string) ?? .null, "kind": event.kind == .prompt ? "prompt" : "agent",
@@ -1397,13 +1423,16 @@ public actor FakeMachine: Transport {
 
     private func options(of session: String, for device: String) -> JSONValue {
         let now = talks[session]?.summary
-        var fields = value(SessionOptions(models: choice(of: session).map { harnesses.models(of: session, on: $0) } ?? [], model: now?.model, effort: now?.effort)).object ?? [:]
+        let models = choice(of: session).map { harnesses.models(of: session, on: $0) } ?? [], own = harnesses.own(of: session)
+        var fields = value(SessionOptions(models: models, model: now?.model, effort: now?.effort)).object ?? [:]
         if hasDetails { fields["backend"] = now.map { .string($0.backend) } }
-        let own = harnesses.own(of: session)
+        // What is known of the model itself counts first.
+        fields["seesPictures"] = models.first { $0.id == now?.model }?.seesPictures.map(JSONValue.bool)
+            ?? (harnesses.backends + own).first { $0["id"]?.string == now?.backend }?["seesPictures"]
         if !own.isEmpty { fields["own"] = .array(own) }
         // Nothing is chosen in a closed one.
         if hasModes, let now, now.state != .closed { fields["permissions"] = permissions.offers(to: device, about: about(now)) }
-        return .object(fields)
+        return photos.said(.object(fields))
     }
 
     /// What a phone asks for. One that is closed is called closed, although nobody can write to it either. `number`: the place of the request. While
@@ -1557,6 +1586,7 @@ public actor FakeMachine: Transport {
                 "id": .string(waiting.prompt.id), "text": .string(waiting.prompt.text), "queuedAt": .string(waiting.queuedAt),
                 "deviceId": waiting.device.map(JSONValue.string) ?? .null,
             ]
+            fields["attachments"] = photos.row(waiting.prompt)
             if hasDetails, waiting.prompt.id.hasPrefix("note-") { fields["withDenial"] = true }
             if includeSignatures {
                 fields["signatureRecorded"] = .bool(waiting.isSigned)
@@ -1595,9 +1625,7 @@ public actor FakeMachine: Transport {
         _ prompt: NewPrompt, in session: String, isSigned: Bool, for word: SessionSummary.Permissions = .ask, withDenial: Bool = false, by device: String
     ) -> (Int, JSONValue) {
         if let receipt = promptReceipts[session]?[prompt.id] {
-            guard receipt.text.utf8.elementsEqual(prompt.text.utf8) else {
-                return Self.reused
-            }
+            guard receipt.prompt.says(prompt.text, with: prompt.photos.map(\.sha256)) else { return Self.reused }
             return (200, value(PromptReceipt(id: prompt.id, state: receipt.state)))
         }
         // One that it knows already is said again also where nothing new is taken.
@@ -1617,13 +1645,14 @@ public actor FakeMachine: Transport {
             }
             if let refusal = permissions.refusal(of: word, on: device) { return refusal }
         }
+        if photos.lacks(prompt) { return FakePhotos.isMissing }
         let mayGo = now == .ask || word == now
         if turns[session] != nil || queued[session]?.isEmpty == false || !mayGo {
             guard (queued[session]?.count ?? 0) < 20 else {
                 return (409, Self.refusal("queue_full", "Too many messages wait for this session already."))
             }
             queued[session, default: []].append(Waiting(prompt: prompt, isSigned: isSigned, word: word, device: device, queuedAt: tick()))
-            promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .queued)
+            promptReceipts[session, default: [:]][prompt.id] = (prompt, .queued)
             if mayGo { release(session) }
             queueChanged(session)
             startNext(in: session)
@@ -1637,7 +1666,7 @@ public actor FakeMachine: Transport {
         guard let index = queued[session]?.firstIndex(where: { $0.prompt.id == id }),
             let waiting = queued[session]?.remove(at: index)
         else { return (409, Self.refusal("not_queued", "This message does not wait any more.")) }
-        promptReceipts[session, default: [:]][id] = (waiting.prompt.text, .withdrawn)
+        promptReceipts[session, default: [:]][id] = (waiting.prompt, .withdrawn)
         if releasesHold || queued[session]?.isEmpty == true { release(session) }
         queueChanged(session)
         if releasesHold { startNext(in: session) }
@@ -1682,9 +1711,12 @@ public actor FakeMachine: Transport {
         _ prompt: NewPrompt, in session: String, isSigned: Bool?, for word: SessionSummary.Permissions = .ask, by device: String? = nil, hasWaited: Bool = false
     ) {
         waitsFor[session] = nil
-        promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .started)
-        if talks[session]?.summary.title == nil { talks[session]?.summary.title = String(prompt.text.prefix(60)) }
-        append(.prompt, ["prompt": [["type": "text", "text": .string(prompt.text)]], "_meta": ["monad.sh/promptId": .string(prompt.id)]], to: session)
+        promptReceipts[session, default: [:]][prompt.id] = (prompt, .started)
+        if prompt.text.isEmpty {
+            // Photos alone make no title. Until the agent says something the list has their names.
+            talks[session]?.summary.lastLine = prompt.photos.map(\.name).joined(separator: ", ")
+        } else if talks[session]?.summary.title == nil { talks[session]?.summary.title = String(prompt.text.prefix(60)) }
+        append(.prompt, ["prompt": photos.blocks(prompt), "_meta": ["monad.sh/promptId": .string(prompt.id)]], to: session)
         let number = seq
         unsent[session] = (number, isSigned.map { Waiting(prompt: prompt, isSigned: $0, word: word, device: device, queuedAt: tick()) })
         if hasWaited {
@@ -1776,7 +1808,7 @@ public actor FakeMachine: Transport {
         _ message: Waiting, _ why: String, _ fields: [String: JSONValue], in session: String, goesOn: Bool = false, for reason: HeldFor? = nil
     ) {
         queued[session, default: []].insert(message, at: 0)
-        promptReceipts[session, default: [:]][message.prompt.id] = (message.prompt.text, .queued)
+        promptReceipts[session, default: [:]][message.prompt.id] = (message.prompt, .queued)
         let isSent = goesOn && keepsBack(message, in: session) == nil && !heldQueues.contains(session)
         if !goesOn { heldQueues.insert(session) }
         waitsFor[session] = reason
