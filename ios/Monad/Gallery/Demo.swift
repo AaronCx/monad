@@ -73,9 +73,13 @@ final class Demo {
         git push origin retry-uploads
         """
 
-    /// What an agent of the demo does with any message.
+    /// Drawn once, for the conversation that has them.
+    nonisolated private static let board = [DemoPhotos.whiteboard, .failure].compactMap { try? $0.photo() }
+
+    /// What an agent of the demo does with any message. At photos it only looks.
     private static let script: @Sendable (String) -> [FakeMachine.Step] = { text in
-        [
+        if text.isEmpty || text.contains("photo") { return [.say("I see what is on them. The board and the run do not agree.")] }
+        return [
             .think("Look at the code before changing it."), .say("I will look at how this works today, and then change as little as I can."),
             .call(title: "Read upload.ts", kind: "read"), .call(title: "Search for \"timeoutMs\"", kind: "search"),
             .call(title: "Edit upload.ts", kind: "edit", change: FileChange(path: "src/upload.ts", old: before, new: after)),
@@ -127,6 +131,8 @@ final class Demo {
 
     /// Fills the computers and pairs them.
     func start(only names: Set<String> = ["Studio", "Tower", "Attic"]) async {
+        // Tower and Attic are computers of before.
+        await studio.set(takesPhotos: true)
         sessions["starter"] = await studio.tell(
             "Names for a sourdough starter", context: 0.04, lastLine: "Clint Yeastwood is hard to beat, but here are nine more.", at: Self.ago(3),
             turns: [("Names for a sourdough starter?", [.say("Clint Yeastwood is hard to beat, but here are nine more.")])])
@@ -140,6 +146,10 @@ final class Demo {
         sessions["upload"] = await studio.tell("Retry uploads that time out", project: "harbor-api", context: 0.46, pinned: true)
         sessions["warm"] = await studio.tell("Warm the tile cache", project: "atlas", context: 0.22)
         sessions["clean"] = await studio.tell("Clean up old builds", project: "harbor-api", context: 0.35, at: Self.ago(20))
+        sessions["whiteboard"] = await studio.tell(
+            "Read the whiteboard", project: "harbor-api", context: 0.12, at: Self.ago(48),
+            turns: [("What does the board say about uploads, and does the run agree?", [.say("Three tries, and all of them with one key. The run does not agree: the same file sent twice still makes two.")])],
+            pictures: [Self.board])
         sessions["notes"] = await tower.tell("Tidy the release notes", project: "atlas", model: "qwen", context: 0.18, lastLine: "Done. Nine entries, two of them merged into one.", at: Self.ago(6))
         sessions["runner"] = await tower.tell("Move the build to the new runner", project: "harbor-api", context: 0.88, lastLine: "The model server did not answer", at: Self.ago(70))
         await tower.set(state: .error, of: sessions["runner"]!)
@@ -353,8 +363,11 @@ struct DemoScreen: View {
             .task {
                 // Behind Claude Code, as monadd names them.
                 await demo.studio.add(backend: Offered.codex(), at: 1)
+                // It is said of the others that they see photos.
+                await demo.studio.set(models: [["id": "qwen", "name": "Qwen3.8 27B", "seesPictures": false]], ofBackend: DemoUsage.loop)
                 if hasDoors { await demo.opensDoors() }
                 await demo.start()
+                if UserDefaults.standard.bool(forKey: "signs"), let session = demo.sessions["whiteboard"] { await demo.studio.set(signsMessages: true, of: session) }
                 switch UserDefaults.standard.string(forKey: "asks") {
                 case "long": await demo.askLong()
                 case "folder": await demo.askInLongFolder()
