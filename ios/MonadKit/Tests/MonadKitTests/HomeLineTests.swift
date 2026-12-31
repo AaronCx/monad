@@ -241,13 +241,15 @@ private enum Certificate {
         line.cut(.all)
         #expect(await error { for try await _ in body {} } as? MachineFailure == .moved)
         for call in [silent, half] { #expect((await call.value as? URLError)?.code == .networkConnectionLost) }
-        #expect((await error { _ = try await line.send(request("/x")) } as? URLError)?.code == .networkConnectionLost)
+        // Of these nothing went out, so whoever asks can go the other way with them.
+        #expect(await error { _ = try await line.send(request("/x", "POST")) } as? MachineFailure == .moved)
         #expect(await error { _ = try await line.open(request("/stream")) } as? MachineFailure == .moved)
         #expect(server.requests.count == 3 && told.breaks == [])
         line.close()
     }
 
-    /// Before the task has begun, before its head and behind it. Somebody who hears "cancelled" would think that he left himself.
+    /// Before the task has begun, before its head and behind it. Somebody who hears "cancelled" would think that he left himself. A request that "moved" is
+    /// sent once more on the other way, so the computer must not have it.
     @Test func whateverIsCutSaysWhy() async throws {
         let server = try door()
         defer { server.stop() }
@@ -266,7 +268,7 @@ private enum Certificate {
                             if isStream { for try await _ in try await line.open(request("/stream")).1 {} } else { _ = try await line.send(request("/x")) }
                         }
                         guard let error else { return isStream ? "a stream that ended" : "answered" }
-                        if isStream, error as? MachineFailure == .moved { return "moved" }
+                        if error as? MachineFailure == .moved { return isStream ? "moved" : "never out" }
                         if !isStream, (error as? URLError)?.code == .networkConnectionLost { return "lost" }
                         return "\(isStream ? "stream" : "request"): \(error)"
                     }
@@ -276,9 +278,10 @@ private enum Certificate {
                 for await end in group { ends[end, default: 0] += 1 }
             }
             line.close()
-            #expect(Set(ends.keys).isSubset(of: ["answered", "moved", "lost"]), "round \(round): \(ends)")
+            #expect(Set(ends.keys).isSubset(of: ["answered", "moved", "lost", "never out"]), "round \(round): \(ends)")
         }
         #expect(ends["moved"] == 200 && ends["lost", default: 0] > 0)
+        #expect(server.requests.count { $0.hasPrefix("GET /x ") } <= 200 - ends["never out", default: 0])
     }
 
     /// Both happen when the app comes back to the screen. Swift holds up whoever is told to go on while his cancel handler runs, and that one can wait for the

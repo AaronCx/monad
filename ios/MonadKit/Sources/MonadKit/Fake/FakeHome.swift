@@ -91,8 +91,13 @@ public final class FakeLine: Transport {
     /// Ends on a dead line only when somebody cuts it or gives up. `request`: one that goes out now.
     private func goThrough(_ request: URLRequest? = nil, isStream: Bool) async throws {
         let id = UUID(), (answer, end) = AsyncStream<Void>.makeStream()
-        let hangs = state.withLock { state in
-            if state.isCut || state.isClosed { return false }
+        let hangs = try state.withLock { state in
+            if state.isClosed { return false }
+            if state.isCut {
+                // Nothing of it goes out any more. Without one it is an answer, and what that was for has run.
+                if request != nil { throw MachineFailure.moved }
+                return false
+            }
             if let request { state.sent.append("\(request.httpMethod ?? "GET") \(request.url?.path().replacing("/app/v1", with: "", maxReplacements: 1) ?? "")") }
             if state.isDead { state.hanging[id] = (isStream, end) }
             return state.isDead
