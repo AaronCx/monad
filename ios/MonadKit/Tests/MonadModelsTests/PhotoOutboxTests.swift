@@ -1062,14 +1062,14 @@ import Testing
         await stage.before(upload: 1) { await gate.wait() }
         let sending = try await stage.tap("look", Self.one, isSeen: wasSeen), id = try stage.talk.firstBelow().id
         try await eventually("on its way") { await gate.isWaitedFor }
-        stage.talk.sees(id, false, on: PhotoStage.here)
+        stage.talk.sees(id, false, on: PhotoStage.here, by: PhotoStage.row)
         await gate.open()
         try await eventually("it can come a moment later") { patience.begun == 1 }
         patience.end()
         await sending.value
         #expect(stage.states == [Self.notAsked] && stage.asked.reasons.isEmpty && stage.app.notice == nil)
         #expect(stage.talk.problem == "A message with photos was not sent yet, because it needs your fingerprint. Tap Again while its photos are on screen.")
-        stage.talk.sees(id, true, on: PhotoStage.here)
+        stage.talk.sees(id, true, on: PhotoStage.here, by: PhotoStage.row)
         await stage.talk.sendAgain(id)
         try await stage.got("look 1")
         #expect(stage.asked.reasons.count == 1 && stage.talk.problem == nil)
@@ -1089,7 +1089,7 @@ import Testing
         for screen in [old, new] {
             await stage.talk.open()
             stage.talk.enter(screen, isCovered: false)
-            stage.talk.sees(id, true, on: screen)
+            stage.talk.sees(id, true, on: screen, by: PhotoStage.row)
         }
         stage.talk.leave(old)
         await stage.talk.close()
@@ -1100,6 +1100,21 @@ import Testing
         await stage.end()
     }
 
+    /// "To the newest" makes each row anew. The new one can be on screen before the old one has gone, and what that says last is of itself alone.
+    @Test func anOldRowTakesBackOnlyWhatItSaid() async throws {
+        let stage = try await PhotoStage(signs: true), gate = Gate(), (old, new) = (UUID(), UUID())
+        await stage.before(upload: 1) { await gate.wait() }
+        let sending = try await stage.tap("look", Self.one, isSeen: false), id = try stage.talk.firstBelow().id
+        try await eventually("on its way") { await gate.isWaitedFor }
+        for row in [old, new] { stage.talk.sees(id, true, on: PhotoStage.here, by: row) }
+        stage.talk.sees(id, false, on: PhotoStage.here, by: old)
+        await gate.open()
+        await sending.value
+        try await stage.got("look 1")
+        #expect(stage.asked.reasons.count == 1 && stage.talk.problem == nil)
+        await stage.end()
+    }
+
     /// A screen that is gone shows nothing.
     @Test func aScreenThatHasGoneShowsItNoMore() async throws {
         let patience = Patience()
@@ -1107,7 +1122,7 @@ import Testing
         await stage.talk.open()
         stage.talk.enter(other, isCovered: false)
         let sending = try await stage.tap("look", Self.one, isSeen: false), id = try stage.talk.firstBelow().id
-        stage.talk.sees(id, true, on: other)
+        stage.talk.sees(id, true, on: other, by: PhotoStage.row)
         stage.talk.leave(other)
         try await eventually("nobody sees it") { patience.begun == 1 }
         patience.end()
