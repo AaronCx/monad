@@ -13,7 +13,7 @@ import Testing
     private static let unsure = State.unsure("Not sure whether it arrived. The answer of Studio did not come through. The connection broke, or it is too slow.")
     private static let broke = State.failed("Not sent: a photo did not get through. The connection broke.")
     private static let notAsked = State.failed("Not sent yet, because it needs your fingerprint.")
-    private static let oneStays = "1 photo is on Studio already and stays there until its room is needed."
+    private static let bothMayStay = "2 photos may be on Studio already and stay there until their room is needed."
     private static let (one, two, three) = (Photo.tiny(1), Photo.tiny(2), Photo.tiny(3))
 
     private static let lose: Line.Event = { throw URLError(.networkConnectionLost) }
@@ -306,6 +306,21 @@ import Testing
 
     // MARK: Taken back, and stopped
 
+    /// It is taken back and stays below the conversation, because something else is in the field. Nobody may think that its photos are nowhere.
+    @Test func whatIsTakenBackInVainSaysWhereItsPhotosAre() async throws {
+        let stage = try await PhotoStage(), gate = Gate()
+        await stage.before(upload: 2) { await gate.wait() }
+        let sending = try await stage.tap("look", Self.one, Self.two)
+        try await eventually("the second one") { await gate.isWaitedFor }
+        stage.talk.draft = "x"
+        await stage.talk.takeBack(try stage.talk.firstBelow().id)
+        #expect(stage.states == [.failed("This message is not on Studio. \(Self.bothMayStay)")])
+        #expect(stage.talk.draft == "x" && stage.talk.tray.isEmpty)
+        await gate.open()
+        await sending.value
+        await stage.end()
+    }
+
     @Test func whatIsTakenBackIsInTheFieldWithItsPhotos() async throws {
         let stage = try await PhotoStage(), gate = Gate()
         await stage.before(upload: 2) { await gate.wait() }
@@ -314,7 +329,8 @@ import Testing
         await stage.talk.takeBack(try stage.talk.firstBelow().id)
         #expect(stage.talk.draft == "look" && stage.talk.tray.attachments.map(\.sha256) == [Self.one.sha256, Self.two.sha256])
         #expect(stage.talk.outbox.isEmpty && stage.talk.onItsWay == nil && stage.talk.takenNotice == nil)
-        #expect(stage.talk.photoNotice == Self.oneStays)
+        // The second one can be there too: only its answer is not here.
+        #expect(stage.talk.photoNotice == Self.bothMayStay)
         await gate.open()
         await sending.value
         #expect(await stage.messages().isEmpty)
@@ -373,11 +389,11 @@ import Testing
         let sending = try await stage.tap("look", Self.one, Self.two)
         try await eventually("the second one") { await gate.isWaitedFor }
         await stage.talk.stop()
-        #expect(stage.states == [.failed("\(Self.notSent) \(Self.oneStays)")] && stage.talk.onItsWay == nil)
+        #expect(stage.states == [.failed("\(Self.notSent) \(Self.bothMayStay)")] && stage.talk.onItsWay == nil)
         await gate.open()
         await sending.value
         #expect(await stage.messages().isEmpty)
-        #expect(stage.states == [.failed("\(Self.notSent) \(Self.oneStays)")])
+        #expect(stage.states == [.failed("\(Self.notSent) \(Self.bothMayStay)")])
         await stage.talk.sendAgain(try stage.talk.firstBelow().id)
         try await stage.got("look 1 2")
         #expect(await stage.uploads() == 2)
@@ -831,6 +847,20 @@ import Testing
         await sending.value
         try await stage.got("look 1 2")
         #expect(await stage.requests() == ["photo", "photo", "number", "message"] && stage.asked.reasons.count == 1)
+        await stage.end()
+    }
+
+    /// The photos are there by then, so nobody may read that nothing was sent.
+    @Test func aFingerThatIsTakenAway() async throws {
+        let stage = try await PhotoStage(signs: true)
+        stage.asked.isRefused = true
+        try await stage.tap("look", Self.one).value
+        #expect(
+            stage.states == [.failed("Not confirmed, so the message was not sent. If Face ID or Touch ID was changed on this phone, pair it with Studio again.")])
+        #expect(await stage.uploads() == 1)
+        // Without photos nothing was.
+        try await stage.tap("hello").value
+        #expect(stage.states.last == .failed("Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with Studio again."))
         await stage.end()
     }
 

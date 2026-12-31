@@ -208,6 +208,20 @@ private actor BadLine: Transport {
         await screen.app.end()
     }
 
+    /// What is in its way is said by its name: whoever sees no words in the field takes it for empty.
+    @Test func whatIsInTheWayOfIt() async throws {
+        let screen = try await open(takesPhotos: true), talk = screen.talk, words = "Taken back. Restore when the message field is empty."
+        talk.draft = "x"
+        #expect(talk.restoresLater == words)
+        await talk.tray.add([{ .tiny(1) }])
+        #expect(talk.restoresLater == words)
+        talk.draft = " \n"
+        #expect(talk.restoresLater == "Taken back. Restore when no photos are in the message field any more.")
+        talk.tray.clear()
+        #expect(talk.restoresLater == words)
+        await screen.app.end()
+    }
+
     @Test func aMessageThatNeverArrivedReturnsAsItWas() async throws {
         let screen = try await open()
         let talk = screen.talk
