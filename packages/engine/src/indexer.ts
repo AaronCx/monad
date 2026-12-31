@@ -238,8 +238,9 @@ export class SessionIndexer {
   private raw = "";
   /** Where each chunk starts in `raw`, and the event it came with. */
   private chunks: { at: number; seq: number; ts: string }[] = [];
-  /** Where in `raw` a tool call came between two chunks, which then are two messages. */
+  /** Where in `raw` another message begins: the id of its chunks is another one, or a tool call came between. */
   private breaks: number[] = [];
+  private messageId: unknown;
   /** The end of what went into rows before `raw`. */
   private context = "";
 
@@ -283,6 +284,11 @@ export class SessionIndexer {
         const chunk = agentChunkText(event);
         if (chunk !== undefined) {
           if (chunk !== "") {
+            const { messageId } = asRecord(asRecord(event.payload)?.update) ?? {};
+            if (messageId !== this.messageId) {
+              this.breakHere();
+            }
+            this.messageId = messageId;
             this.chunks.push({ at: this.raw.length, seq, ts });
             this.raw += chunk;
           }
@@ -292,8 +298,8 @@ export class SessionIndexer {
         if (update === undefined) {
           return { rows: [] };
         }
-        if (update.sessionUpdate === "tool_call" && !this.idle && this.breaks.at(-1) !== this.raw.length) {
-          this.breaks.push(this.raw.length);
+        if (update.sessionUpdate === "tool_call") {
+          this.breakHere();
         }
         const title = typeof update.title === "string" ? update.title.trim() : "";
         return { rows: rowsOf("tool", [title, ...toolCallPaths(update)].filter((part) => part !== "")) };
@@ -315,6 +321,12 @@ export class SessionIndexer {
     const rows = this.take(true);
     this.context = "";
     return rows;
+  }
+
+  private breakHere(): void {
+    if (!this.idle && this.breaks.at(-1) !== this.raw.length) {
+      this.breaks.push(this.raw.length);
+    }
   }
 
   private take(all: boolean): IndexRow[] {
