@@ -11,6 +11,8 @@ public struct Photo: Attached, Hashable {
 
     /// In bytes, as monadd has it.
     public static let most = 1_500_000
+    /// In pixels, on its longest edge.
+    static let longest = 2000
 
     public let jpeg: Data
     public let sha256: String
@@ -19,11 +21,16 @@ public struct Photo: Attached, Hashable {
     public init(jpeg: Data) { (self.jpeg, sha256) = (jpeg, SHA256.hex(jpeg)) }
 
     /// Whatever a person picked. At most 2,000 pixels on its longest edge, on white, and nothing of what the camera wrote: a new picture is drawn, and only
-    /// that is in the JPEG. It is made worse only as far as it has to be to fit.
+    /// that is in the JPEG.
     public init(file: URL) throws(Unreadable) {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-            let plain = Self.drawn(source, longest: 2000).flatMap(Self.onWhite)
+            let plain = Self.drawn(source, longest: Self.longest).flatMap(Self.onWhite)
         else { throw Unreadable() }
+        try self.init(plain: plain)
+    }
+
+    /// Of one that was drawn on white in this size. It is made worse only as far as it has to be to fit.
+    init(plain: CGImage) throws(Unreadable) {
         for quality in [0.8, 0.6, 0.4, 0.2] {
             let data = NSMutableData()
             guard let to = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { throw Unreadable() }
@@ -70,17 +77,20 @@ public struct Photo: Attached, Hashable {
             ] as CFDictionary)
     }
 
-    /// A JPEG has no clear ground, and what was clear would be black there.
     private static func onWhite(_ image: CGImage) -> CGImage? {
+        let paper = paper(image.width, image.height)
+        paper?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return paper?.makeImage()
+    }
+
+    /// White, to draw on. A JPEG has no clear ground, and what was clear would be black there.
+    static func paper(_ width: Int, _ height: Int) -> CGContext? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
             let context = CGContext(
-                data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
         else { return nil }
-        let all = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
-        context.fill(all)
-        context.draw(image, in: all)
-        return context.makeImage()
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context
     }
 }
