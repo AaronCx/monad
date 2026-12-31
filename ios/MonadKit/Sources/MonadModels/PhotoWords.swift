@@ -29,12 +29,12 @@ public enum PhotoWords {
     static let most = "A message has at most \(PhotoTray.most) photos."
     static func goneFromTheField(_ machine: String) -> String { "A photo is not on \(machine) any more. Take it out, or choose it again." }
 
-    /// Nobody may think that what was taken back or stopped is nowhere. Nil for none.
-    static func stay(_ count: Int, on machine: String) -> String? {
+    /// Nobody may think that what was taken back or stopped is nowhere. Nil for none. `isSure`: not where one of them is still on its way.
+    static func stay(_ count: Int, isSure: Bool = true, on machine: String) -> String? {
         switch count {
         case 0: nil
-        case 1: "1 photo is on \(machine) already and stays there until its room is needed."
-        default: "\(count) photos are on \(machine) already and stay there until their room is needed."
+        case 1: "1 photo \(isSure ? "is" : "may be") on \(machine) already and stays there until its room is needed."
+        default: "\(count) photos \(isSure ? "are" : "may be") on \(machine) already and stay there until their room is needed."
         }
     }
 
@@ -84,8 +84,13 @@ public enum PhotoWords {
         case .missed: isAway ? "\(machine) is away. The photo comes when it is back." : "This photo did not come through."
         case .gone: "This photo is not on \(machine) any more."
         case .unreadable: "This photo cannot be shown."
-        case .removed: "\(machine) removed this phone. Pair it again to see this photo."
+        case .removed: "This phone is not paired with \(machine) any more. Pair it again to see this photo."
         }
+    }
+
+    /// Photos of it are there by the time the finger is asked for, so it is not said that nothing was sent. `what`: what did not happen.
+    static func notConfirmed(_ what: String, on machine: String) -> String {
+        "Not confirmed, so \(what). If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."
     }
 
     // MARK: At a start

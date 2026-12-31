@@ -64,8 +64,7 @@ extension NewSessionModel {
             let said = await way.value()
             // It can have arrived in the moment of that tap.
             guard let said, onItsWay != nil else {
-                let there = PhotoWords.stay(photos.count { machine.photos.isThere($0.sha256) }, on: machine.name)
-                nothingStarted([PhotoWords.stopped, there].compactMap(\.self).joined(separator: " "))
+                nothingStarted([PhotoWords.stopped, machine.photos.stay(photos, on: machine.name)].compactMap(\.self).joined(separator: " "))
                 return false
             }
             if let failure = said {
@@ -92,6 +91,8 @@ extension NewSessionModel {
             return PhotoWords.startMissing(on: machine.name)
         case .locked: return PhotoWords.startLocked
         case .notAsked where !isInSight(on: machine): return PhotoWords.startNotInSight
+        // An earlier try can have started one, and what is said of that is the same without photos.
+        case .notConfirmed where !mayHaveStarted: return PhotoWords.notConfirmed("nothing was started", on: machine.name)
         default: return nil
         }
     }

@@ -137,15 +137,22 @@ final class PhotoTests: XCTestCase {
         XCTAssert(isIn, "\(wanted.label) cannot be reached: \(wanted.frame)")
     }
 
-    func testTheLargestLettersLeaveRoomForPhotosAndWords() {
-        openThePicture("150-photos-chosen", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        XCTAssert(tile(5, of: 5).waitForExistence(timeout: 60) && send.wait(for: \.isEnabled, toEqual: true, timeout: 30), "they are not in the field")
+    private static let largestLetters = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+    /// Where the keyboard is once it is up.
+    private func openTheKeyboard() -> CGRect {
         for _ in 0..<3 {
             composer.tap()
             if app.keyboards.firstMatch.waitForExistence(timeout: 5) { break }
         }
         let keyboard = app.keyboards.firstMatch.standsStill()
         picture("above the keyboard")
+        return keyboard
+    }
+
+    func testTheLargestLettersLeaveRoomForPhotosAndWords() {
+        openThePicture("150-photos-chosen", Self.largestLetters)
+        XCTAssert(tile(5, of: 5).waitForExistence(timeout: 60) && send.wait(for: \.isEnabled, toEqual: true, timeout: 30), "they are not in the field")
+        let keyboard = openTheKeyboard()
         let letters = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge), line = UIFont.preferredFont(forTextStyle: .body, compatibleWith: letters).lineHeight
         let field = composer.frame
         XCTAssertGreaterThanOrEqual(field.height, 2 * line - 2, "only one line is to be seen")
@@ -157,6 +164,15 @@ final class PhotoTests: XCTestCase {
             checkItsSize(wanted)
             XCTAssertLessThanOrEqual(wanted.frame.maxY, keyboard.minY, "\(wanted.label) is under the keyboard")
         }
+    }
+
+    /// What is said under the field is longest then: that a photo loads, and what sending does while an answer runs.
+    func testTheLargestLettersLeaveRoomWhilePhotosLoad() {
+        openThePicture("151-photos-loading", Self.largestLetters)
+        XCTAssert(tile(3, of: 3).waitForExistence(timeout: 60) && text("Loading the photos.").waitForExistence(timeout: 30), "nothing says that they load")
+        let keyboard = openTheKeyboard()
+        XCTAssert(composer.frame.minY >= app.frame.minY && composer.frame.maxY <= keyboard.minY, "the field is at \(composer.frame), and the keyboard at \(keyboard)")
+        XCTAssert(send.isHittable && send.frame.maxY <= keyboard.minY, "Send is at \(send.frame), and the keyboard at \(keyboard)")
     }
 
     func testAModelThatSeesNoPhotosIsNamed() {
@@ -264,7 +280,7 @@ final class PhotoTests: XCTestCase {
         XCTAssertFalse(tile(1, of: 1).exists, "it takes photos for a model that sees none")
         picture("the pale button")
         press("Claude Code")
-        XCTAssert(add.waitForValue("") && element(why).waitForNonExistence(timeout: 10), "it still says so")
+        XCTAssert(add.waitForNoValue() && element(why).waitForNonExistence(timeout: 10), "it still says so")
         goUp()
         add.tap()
         XCTAssert(tile(1, of: 1).waitForExistence(timeout: 15), "it adds none")
