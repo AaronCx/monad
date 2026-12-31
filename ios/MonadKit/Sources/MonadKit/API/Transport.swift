@@ -97,6 +97,9 @@ public final class NetworkTransport: Transport {
         } catch let error as URLError where error.code == .timedOut {
             // Whoever asks does not see that the head was there.
             throw MachineFailure.noAnswer(error, hasBegun: true)
+        } catch let error as URLError where error.code == .notConnectedToInternet {
+            // That sounds as if nothing had gone out.
+            throw URLError(.networkConnectionLost)
         }
         // Also a call that was cancelled hears what a whole answer says: it can be that the computer removed this phone.
         guard body.isWhole else { throw CancellationError() }

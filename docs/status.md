@@ -103,7 +103,7 @@ chooses that by hand, and a conversation that is open goes on when the way chang
 - A computer without a door at home costs nothing: no network is read, nobody is asked, and iOS asks the person nothing.
 - Settings has a line under each computer that says which way it goes, and what helps where the way at home does not work.
 - Tried with the real door of the row above over loopback: the right key and another one, a shut port, 40 requests at once, large bodies both ways, and a stream.
-- Read by five readers, in three rounds. Among what they found: a lock that never opened again when a line was cut while a silent stream was left, and a home that
+- Read by seven readers, the last ones after the mends of the ones before. Among what they found: a lock that never opened again when a line was cut while a silent stream was left, and a home that
   shows its key and brings nothing, which would have kept the phone from Tailscale for good.
 
 Limits that remain:
