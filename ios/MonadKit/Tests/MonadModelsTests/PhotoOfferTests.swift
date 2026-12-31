@@ -62,6 +62,18 @@ import Testing
         await stage.end()
     }
 
+    /// The news of a choice on this phone come after its answer. A model of which the computer knows nothing is not what the one of before was.
+    @Test func theAnswerToAChoiceCountsBeforeItsNews() async throws {
+        let stage = try await open(nil, ["opus": true]), talk = stage.talk
+        await stage.choose(.tiny(1))
+        #expect(talk.photoOffer == .open)
+        await stage.host.withhold("event", "session")
+        #expect(await talk.choose(model: "sonnet"))
+        #expect(talk.summary?.model == "opus" && talk.photoOffer == .off(.notKnown))
+        #expect(talk.photoNotice == "Studio does not know whether Sonnet 5.5 can see photos. Choose another model, or take the photos out.")
+        await stage.end()
+    }
+
     /// One that is away is not too old.
     @Test func aComputerThatHasSaidNothing() async throws {
         let host = FakeMachine(name: "Studio"), key = SoftwareKey(), app = AppModel(environment([host]))

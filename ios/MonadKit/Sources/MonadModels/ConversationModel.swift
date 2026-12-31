@@ -428,9 +428,9 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     }
     private var readsUnasked: Bool? { present.flatMap { entries.entry($0)?.readsUnasked } }
     /// By its name, or whose it is where nobody chose one.
-    public var model: String? {
-        guard let summary else { return nil }
-        return whoHasIt?.name ?? machine.model(of: summary) ?? machine.info?.backend(summary.backend) ?? summary.backend
+    public var model: String? { summary.map(model(of:)) }
+    private func model(of now: SessionSummary) -> String {
+        whoHasIt(now)?.name ?? machine.model(of: now) ?? machine.info?.backend(now.backend) ?? now.backend
     }
     /// Who decides what the agent may do there, in as few words as a row has room for.
     public var permissions: String { asking.map { AskingWords.permissions($0, summary?.mode) } ?? "" }
@@ -1489,9 +1489,9 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
 
     /// By what the computer says, and not by the title that stands at the chat: that one names a server only where the computer has two.
     private var runs: Runs {
-        let backend = summary?.backend
+        let now = byNow, backend = now?.backend
         return Runs(
-            backend: backend, model: summary?.model, whom: whoHasIt?.description ?? backend.flatMap(LoopModel.init)?.provider,
+            backend: backend, model: now?.model, whom: now.flatMap(whoHasIt)?.description ?? backend.flatMap(LoopModel.init)?.provider,
             address: backend.flatMap(provided)?.mark)
     }
 
@@ -2074,12 +2074,22 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
                 return false
             }
         }
+        await choiceIsOver()
         guard goesOn(place) else { return false }
         bringing = nil
         // From here on it can have arrived, and the disk has to say so before it goes out.
         set(.sending, of: place.message)
         await writing?.value
+        await choiceIsOver()
         return goesOn(place)
+    }
+
+    /// While another model is being chosen on this phone nobody knows whom a message would go to. The computer can have the choice before its answer is
+    /// here.
+    private func choiceIsOver() async {
+        if !isChoosing { return }
+        // Another one can have begun by the time that this is heard.
+        for await _ in Observations({ self.isChoosing }) where !isChoosing { return }
     }
 
     private func notThrough(_ failure: MachineFailure, inDoubt: Bool) -> Outgoing.State {
@@ -2101,18 +2111,24 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
 
     /// Whether photos can go with the next message.
     public var photoOffer: PhotoOffer {
-        guard let info = machine.info, let summary else { return .off(.notSaid) }
+        guard let info = machine.info, let now = byNow else { return .off(.notSaid) }
         guard info.supportsPhotos else { return .none }
-        let entry = info.backends?.entry(summary.backend)
-        // The answer about the options can be of the model of before.
-        let isOfNow = newsBeforeOptions?.backend == summary.backend && newsBeforeOptions?.runsOn == summary.runsOn
-        let ofModel = summary.model.flatMap { model in listed.first { $0.id.isSameId(model) && $0.seesPictures != nil }?.seesPictures }
-        let sees = (isOfNow ? options?.seesPictures : nil) ?? ofModel ?? entry?.seesPictures
-        return sees == nil && info.isMissing(summary.backend) ? .off(.notOffered) : PhotoOffer(sees)
+        let ofModel = now.model.flatMap { model in listed(now).first { $0.id.isSameId(model) && $0.seesPictures != nil }?.seesPictures }
+        let sees = (areOptionsOfNow ? options?.seesPictures : nil) ?? ofModel ?? info.backends?.entry(now.backend)?.seesPictures
+        return sees == nil && info.isMissing(now.backend) ? .off(.notOffered) : PhotoOffer(sees)
+    }
+    /// The answer about the options can be of the model of before.
+    private var areOptionsOfNow: Bool { newsBeforeOptions?.backend == summary?.backend && newsBeforeOptions?.runsOn == summary?.runsOn }
+    /// The session on what its next message runs on. The answer to a choice on this phone is here before the news of it.
+    private var byNow: SessionSummary? {
+        guard var now = summary, let options, areOptionsOfNow else { return summary }
+        // Where the options name no model, that is no change.
+        (now.backend, now.model) = (options.backend ?? now.backend, options.model ?? now.model)
+        return now
     }
     /// The chat has this model for good, so nobody is told to choose another one for its photos.
     private var keepsModel: Bool { summary.map { MachineInfo.keepsItsModel($0.backend) } ?? false }
-    private var modelName: String { model.map { Exact.shown($0) } ?? "" }
+    private var modelName: String { byNow.map { Exact.shown(model(of: $0)) } ?? "" }
 
     public var whyNotThese: String? {
         if tray.isEmpty { return nil }
@@ -2167,7 +2183,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         do {
             let receipt = try await machine.client.send(
                 one.prompt, to: session, word: word, reason: !isSigned ? nil : word == .ask ? folder : AskingWords.reason(ofMessageFor: word, on: machine.name),
-                ifCurrent: { self.goesOn(place) }, mayAsk: { self.isOnScreen && self.isInSight(place) }, onSending: { place.isOut = $0 })
+                ifCurrent: { self.goesOn(place) }, mayAsk: { self.isOnScreen && self.isInSight(place) && !(self.isChoosing && place.photosFor != nil) },
+                onSending: { place.isOut = $0 })
             // With an answer it has its place on the computer. What is asked for from here on is for its row alone.
             if receipt.id == one.id, receipt.state == .withdrawn { leaveTakenBack(place) } else { leave(place) }
             // It can be in the log already, and what that says of it is newer.
@@ -2445,14 +2462,17 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     /// What the chat is on by the last answer. An older computer says it only of the session.
     private var present: String? { options?.backend ?? summary?.backend }
     /// The models of its agent, by the list of the chat and by that of the computer.
-    private var listed: [ModelChoice] { (options?.models ?? []) + (summary.flatMap { machine.info?.backends?.entry($0.backend)?.models } ?? []) }
+    private var listed: [ModelChoice] { summary.map(listed) ?? options?.models ?? [] }
+    private func listed(_ now: SessionSummary) -> [ModelChoice] { (options?.models ?? []) + (machine.info?.backends?.entry(now.backend)?.models ?? []) }
     /// Whether its model says who gets it, so that it can go only to the others that say the same.
     private var modelDecides: Bool { summary.map { MachineInfo.Backend.modelDecides($0.backend, listed) } ?? false }
     /// Then, in the words of the computer. Nil where it does not say it of this one: the name in front of an id is no promise of anybody.
     public var whoGetsIt: String? { whoHasIt?.description.map(Exact.shown) }
     /// The entry with those words. The name beside them is of the same one, because it can say who is paid too.
-    private var whoHasIt: ModelChoice? {
-        guard modelDecides, let model = summary?.model else { return nil }
+    private var whoHasIt: ModelChoice? { summary.flatMap(whoHasIt) }
+    private func whoHasIt(_ now: SessionSummary) -> ModelChoice? {
+        let listed = listed(now)
+        guard MachineInfo.Backend.modelDecides(now.backend, listed), let model = now.model else { return nil }
         return listed.first { $0.id.isSameId(model) && $0.description != nil }
     }
     /// The page with all models is open. It ends with a choice or with the way back, and not with the sheet, which iOS closes while the phone is folded.
