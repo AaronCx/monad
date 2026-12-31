@@ -49,9 +49,9 @@ public struct PairingItem: Hashable, Sendable {
     static let life: Int64 = 300_000
     static let mostEntries = 3
 
-    /// The code, to the byte: the same code is the same text.
-    let text: String
-    let link: ProofLink
+    /// The code, to the byte. Its pairing can have another text too, the one to copy or the one on the screen.
+    private(set) var text: String
+    private(set) var link: ProofLink
     /// By this phone's clock, in milliseconds.
     let readAt: Int64
     public let keys: PairingKeys
@@ -87,6 +87,14 @@ public struct PairingItem: Hashable, Sendable {
         guard self.door != nil, ProofForm.isBytes(door, 16) else { return nil }
         var next = self
         next.door = door
+        return next
+    }
+
+    /// With the other text of its code. Nil when that is the code of another pairing, or was changed.
+    func with(text: String) -> PairingItem? {
+        guard let link = ProofLink(text), link.isSamePairing(as: self.link) else { return nil }
+        var next = self
+        (next.text, next.link) = (text, link)
         return next
     }
 
@@ -174,7 +182,9 @@ extension PairingItem {
         struct Rest: Decodable { var link: String }
         struct Time: Decodable { var readAt: Int64 }
         let readAt = (try? JSONDecoder().decode(Time.self, from: data))?.readAt ?? 0
-        return (try? JSONDecoder().decode(Rest.self, from: data)).map { EndedCodes.Mark($0.link, readAt: readAt) }
+        return (try? JSONDecoder().decode(Rest.self, from: data)).map { rest in
+            ProofLink(rest.link).map { EndedCodes.Mark($0, readAt: readAt) } ?? EndedCodes.Mark(text: rest.link, readAt: readAt)
+        }
     }
 }
 
@@ -188,11 +198,13 @@ public struct EndedCodes: Codable, Hashable, Sendable {
 
     /// Nothing in it opens anything.
     public struct Mark: Codable, Hashable, Sendable {
-        /// Of the link.
+        /// Of the pairing's id, which is the same in both texts of a code. Of the whole text where that was no link any more, and in the marks of an
+        /// app from before.
         let sha256: String
         let readAt: Int64
 
-        init(_ text: String, readAt: Int64) { (sha256, self.readAt) = (SHA256.hex(Data(text.utf8)), readAt) }
+        init(_ link: ProofLink, readAt: Int64) { self.init(text: link.pairingId, readAt: readAt) }
+        init(text: String, readAt: Int64) { (sha256, self.readAt) = (SHA256.hex(Data(text.utf8)), readAt) }
     }
 
     /// In the order in which they ended, the newest last. The clock can have been set since.
@@ -205,7 +217,11 @@ public struct EndedCodes: Codable, Hashable, Sendable {
 
     public func data() throws -> Data { try JSONEncoder().encode(self) }
 
-    func has(_ text: String) -> Bool { has(Mark(text, readAt: 0)) }
+    /// `text` is that of the link. An app from before marked the whole text, and the only one that it could read was the one to copy.
+    func has(_ link: ProofLink, _ text: String) -> Bool {
+        let fields = text.dropFirst(ProofLink.prefix.count).split(separator: "&").prefix(ProofLink.names.count)
+        return has(Mark(link, readAt: 0)) || has(Mark(text: ProofLink.prefix + fields.joined(separator: "&"), readAt: 0))
+    }
 
     func has(_ mark: Mark) -> Bool { marks.contains { $0.sha256 == mark.sha256 } }
 

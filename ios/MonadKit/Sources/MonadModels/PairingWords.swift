@@ -19,7 +19,12 @@ public enum PairingWords {
         switch notice {
         case .noLink: "This is not a code of monad. Run \"monad device pair\" on your computer and scan the code there."
         case .olderMonad: "This code is from an older monad. Update monad on your computer and make a new code."
+        case .newerMonad: "This code is from a newer monad. Update this app and scan the code again."
+        case .cameraOnly: "This link works only as a code in front of the camera. Scan it on the computer's own screen."
         case .notInTailnet: "This code does not lead to a computer in Tailscale. Scan the code on your computer's own screen."
+        case .leadsAway:
+            "This code leads out of your own network and out of Tailscale, so this phone did not take it. Scan the code on your computer's own "
+                + "screen."
         case .endedBefore: "This phone used this code before. \(anew)"
         case .keychain: "This phone could not save the code. Unlock the phone and scan it again."
         case .noKey: "This phone could not make a key. Set up a passcode and Face ID or Touch ID first."
@@ -54,6 +59,9 @@ public enum PairingWords {
         case .doesNotWork:
             "This code does not work. \(anew) If the new code does not work either, check that Tailscale on this phone is signed in with your "
                 + "account."
+        case .changed:
+            "This code says that it is the one from before, and it is not the same. One of the two was changed on its way. Make a new code and scan "
+                + "it on the computer's own screen."
         case .broken: "This phone lost the pairing that it had begun. \(anew)"
         case .keyGone: "This phone lost its key for this pairing, as it does when Face ID or Touch ID is changed. \(anew)"
         }
@@ -67,10 +75,11 @@ public enum PairingWords {
         + "The computer's own list keeps the old entry. Take it off there afterwards with \"monad device revoke\"."
 
     /// The code names a computer that is paired, and has other keys. That is so when the computer lost the file with its keys, and when
-    /// somebody changed the link. The phone cannot tell the two apart, and the person can.
+    /// somebody changed the code or made one of his own. The phone cannot tell the two apart, and the person can.
     public static func otherKeys(_ name: String) -> String { "This code has other keys than the \(name) that this phone knows." }
     public static func mayBeChanged(_ name: String, _ host: String) -> String {
-        "It leads to \(host). If monad was not set up anew there, the link was changed on its way. Scan the code on the computer's own screen. "
+        "It leads to \(host). If monad was not set up anew on \(name), the code was changed on its way or comes from another computer. "
+            + "Scan the code on the computer's own screen. "
             + "If you pair anyway, what this phone has saved of \(name) is deleted when that is done, also drafts and messages that were not sent."
     }
 
