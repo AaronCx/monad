@@ -4,7 +4,7 @@ import Foundation
 
 /// The photos that the stand-in for the computer has, and what it makes of a message that names some. The rules are monadd's: `Attachments` in
 /// packages/engine/src/attachments.ts and `NewPromptSchema` in packages/protocol/src/app-writing.ts. Not as there: none goes by itself where there
-/// are too many, and the name of one can be anything.
+/// are too many, the name of one can be anything, and a text file is refused, because the app sends none yet.
 struct FakePhotos: Sendable {
     /// Off is a computer without photos-v1: it has neither route, takes no such message, and says of no model whether it sees photos.
     var isOn = false
@@ -14,12 +14,12 @@ struct FakePhotos: Sendable {
     /// Also of those that are gone: what the log and the queue said of one stays.
     private var sizes: [String: Int] = [:]
 
-    static let isMissing = (409, FakeMachine.refusal("attachment_missing", "A picture of this message is not on the computer any more. Send it again."))
+    static let isMissing = (409, FakeMachine.refusal("attachment_missing", "A picture or file of this message is not on the computer any more. Send it again."))
 
     /// monadd looks at both ends of a file, and never into a picture.
     mutating func take(_ data: Data) -> (Int, JSONValue) {
         guard data.starts(with: [0xFF, 0xD8, 0xFF]), data.suffix(2) == Data([0xFF, 0xD9]) else {
-            return (415, FakeMachine.refusal("attachment_refused", "monad takes only whole JPEG pictures."))
+            return (415, FakeMachine.refusal("attachment_refused", "monad takes whole JPEG pictures and text files in UTF-8, and this is neither."))
         }
         let sha256 = SHA256.hex(data)
         (kept[sha256], sizes[sha256]) = (data, data.count)
