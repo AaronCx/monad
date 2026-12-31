@@ -44,9 +44,15 @@ beforeAll(async () => {
 });
 afterAll(() => on?.close());
 
-/** The same for two of one kind: times and numbers of events. */
+/**
+ * The same for two of one kind: times and numbers of events. And why Claude cannot decide by itself here, which on Windows is another
+ * reason than in the example (app-permissions-monadd.test.ts has both).
+ */
 const alike = (value: unknown): unknown =>
-  JSON.parse(JSON.stringify(value).replace(/"\d{4}-\d\d-\d\dT[\d:.]+Z"/g, '"a time"').replace(/"lastSeq":\d+/g, '"lastSeq":0'));
+  JSON.parse(
+    JSON.stringify(value).replace(/"\d{4}-\d\d-\d\dT[\d:.]+Z"/g, '"a time"').replace(/"lastSeq":\d+/g, '"lastSeq":0'),
+    (_key, part) => (part?.id === "auto" && part.offered === false ? { id: part.id, offered: part.offered } : part),
+  );
 
 test("each request gets the answer that the example has", async () => {
   const { capabilities, backends } = MachineResponseSchema.parse((await on.phone.machine()).json);
