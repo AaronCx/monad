@@ -3,8 +3,9 @@
 One entry per experiment on monad's native loop, kept or not. A change that did not help is a result too, and
 the next person should not have to find it out again.
 
-The rule below was fixed on 2026-12-13, before there was any data. `compare.ts` applies it, and a test pins it.
-Changing it after seeing a result is the one thing that would make all of this worthless.
+The first rule below was fixed on 2026-12-13, before there was any data. `compare.ts` applies it, and a test pins it.
+A second one, for one kind of change, was added on 2026-12-31, after two results. It says so itself.
+Changing a rule after seeing a result is the one thing that would make all of this worthless.
 
 ## The rule
 
@@ -58,6 +59,98 @@ holdout is for: if the dev numbers keep rising and the weekly holdout does not, 
 A run of the same two builds that was started earlier and has a verdict by now, because it was finished or
 repaired after this one, cannot be set aside. Its verdict is printed next to this one, and the change is kept only
 if both say keep.
+
+## A second rule, for going on after a cut answer
+
+Fixed on 2026-12-31. The owner agreed on that day to a test that looks only at what happens after the cut, for new
+experiments. It differs from the plan of this programme in three points: only the new build runs, it runs five trials
+of each task and not three, and tokens are counted for each passed trial and not as the median over tasks. The owner
+is asked about these three before the first trial, and without a yes to each there is no run.
+
+**It was made after two results had been seen:** experiments 1 and 2 were both dropped by the rule above, and the
+idea that this one is first used for comes from the same trials. A rule made after a result is what this journal warns
+of at its top, so this one is kept narrow:
+
+- It is only for changes that were never run before. The verdicts of experiments 1 and 2 stay as they are, and a
+  change that was dropped is not run again under this rule.
+- The first rule stays for every other change.
+- Nothing in it is changed any more, from the commit of this text on, also not after the check that experiment 4
+  begins with. Whoever wants another rule writes a new one, for an experiment that nobody has thought of yet.
+
+**The changes it is for.** Those that act only after one event, at which the old build ends the turn and the new one
+goes on: an answer that ended at the output limit with no call in it. For any other event the rule does not hold. A
+change that asks once more before a turn ends as done, for example, would have all the passes that are there anyway
+counted for it. Up to the first event both builds do the same. That has to be shown in the diff before the run, and the
+entry says where: the same system prompt, tools, messages, limits and settings until then. A change that does
+anything before the event falls under the first rule. The first rule would compare 72 trials with 72 other ones, and
+most of what it saw would be the luck of trials that the change never touched. This one compares each trial with
+itself.
+
+**The event** has no call in it, not even one that was begun. In the loop, that is an answer with the finish reason
+`length` and no call. The old build ends the turn there as `max_tokens`. An answer that was cut inside a call is no event, because monad goes on after it already: the model is
+told that its call was cut off. So events are counted from what monad itself writes down in the trial, and not from
+the server's log alone. The new build has to write a line into its transcript at every event, with the tokens used
+up to then. In 3 of the 288 trials of monad builds that stop at an event, the log showed an answer at the limit that
+was none, and one of these 3 passed. By the log alone that pass would have been credited to a change.
+
+**The run.** Only the new build runs, on the whole dev suite, five rounds: one trial of every task in each. The
+number is fixed before the run, and no round is added later. That matters. For a change that saves one cut trial in
+four, the chance of a keep is 20% with five rounds, 63% with nine and 84% with twelve, without the look described
+next. So whoever may add rounds can turn a drop into a keep.
+
+**How a trial counts.**
+
+- No event: 0. Both builds are the same there.
+- An event: the old build counts as not passed, and the new one by the end of the trial. So the trial is worth 1 if
+  it passed (a saved trial), and 0 if not.
+
+That the old build counts as not passed is what was seen: 75 trials of four monad builds ended at an event, and none
+passed. On the 18 tasks that a baseline or another harness solved it was 0 of 43, so the true share there can still be
+up to 7%, and a change that saves that few has shown nothing. The rule keeps one of that kind in about 0.1% of runs.
+
+**The look after round 2** can only stop. With fewer than 2 saved trials in the 48, the run ends and the verdict is
+drop. With 2 or more it goes on, and nothing else is decided. These trials count in the end. That is safe, because
+no look can end in a keep.
+
+**Keep the change only if both hold after round 5:**
+
+1. The one-sided sign-flip test over the tasks gives p < 0.05, with the saved trials of each task as its difference.
+2. All tokens of the run, divided by the trials that passed, are at most 1.25 times the same number with every trial
+   ended at its first event. In that second number, a trial with an event has the tokens up to and including the
+   answer that was cut, and has not passed. Tokens are input plus output, for the whole trial as the proxy counted
+   them, and up to the event from the line that monad wrote. A missing count is held against the change.
+
+Otherwise drop it. As in the first rule, there is no verdict while a trial has no valid result. A drop after round 2
+is a verdict. The first verdict on a change counts, also when the same change is put on a newer `main`: one that saves
+one cut trial in four is kept in 16% of single runs, and in at least one of four in about half. A run that was begun is
+finished or repaired. It is not begun again, and trials that have a row stay. All five rounds have the same build,
+model file, dataset version, time cap, kind of server and tasks, else there is no verdict.
+
+**What it cannot show.** No task can come out worse, because a trial that the old build gave up can only be saved or
+not. So p says no more than how many tasks had a saved trial: with five it is 1/32 = 0.031, and with four 0.063. It
+takes five tasks, however many trials were saved. And it cannot show harm. The second condition stops little: a
+change that costs as many tokens as going on did in experiment 1 and saves nothing at all meets it in 98% of
+simulated runs. The first condition is what stops such a change.
+
+**Reported beside the verdict, without deciding anything:**
+
+- the median tokens per task by the first rule, against the same trials ended at their first event;
+- the time per trial, against the same;
+- how many trials had an event, on how many tasks, and how many were saved in each round;
+- the tokens after the event of the trials that were not saved;
+- how many of the trials that were not saved ended as done, with a wrong result. The old build says honestly that it
+  was cut, so each of these is worse for whoever reads the end;
+- the trials in which the server's log and monad's own count differ about an event.
+
+**What a keep means.** Going on is better than giving up, on these tasks, with this model. It does not mean that
+monad is better on new tasks. Only the holdout can say that. It also does not mean that this way of going on is
+better than another one. A keep is merged as after the first rule.
+
+**How to run it.** Steps 1, 2, 5 and 7 of the next section hold, and so does "Never open a benchmark task". Of step
+3 only the change is built. The runner makes all trials of three tasks before it takes the next three, so the rounds
+are two runs of it: one with `--trials 2`, then the look, then one with `--trials 3`. `compare.ts` gives no verdict
+on a single build. The verdict needs a script of its own, with a test that pins this rule, and both are committed
+before the first trial. Step 7 holds with the output of that script in place of that of `compare.ts`.
 
 ## How to run one
 
@@ -205,7 +298,7 @@ holdout trial may be read, and nothing of one is kept but its row.
 
 ### 3. The model gets its thoughts back
 
-- Date: written, checked by a second reader, corrected and committed 2026-12-24. Run: not yet.
+- Date: written, checked by a second reader, corrected and committed 2026-12-24. Run: set aside on 2026-12-31, see below.
 - Seen before this was written: all results of the runs 2026-12-16, 2026-12-20 and 2026-12-21, the transcripts of their dev trials, and the
   model server's log of all six harnesses. The idea comes from them, so the dev suite suggested it, as it did for experiment 2, and it is now
   used for the third time. A good result here says less than one for an idea from elsewhere. Only the holdout has not seen it.
@@ -290,6 +383,127 @@ holdout trial may be read, and nothing of one is kept but its row.
   model whose chat template leaves earlier thoughts out would not show any of this. The benchmark has one prompt per trial, so it cannot show
   what a long chat does, where every new message begins without thoughts.
 - Builds: to be set right before the run.
+- Run, and earlier runs of the same builds with the reason they do not count: set aside on 2026-12-31 and not run. By the table
+  above it would be kept in about 1% of runs for what this entry expects of it, and in 12% to 15% if monad became as good as mini-swe-agent. It can do nothing about a first answer that is cut, and its 144 trials would take about
+  19 hours of the machine with the model. So its second readings stay unanswered. This is a reason to spend those hours on experiment 4, not
+  a result against the idea.
+- Result: none.
+- Verdict: none.
+- What it means, and what to try next: experiment 4.
+
+### 4. Go on after a cut thought
+
+- Date: written 2026-12-31, before any new data. Check: not yet. Run: not yet.
+- Seen before this was written: all results of the runs 2026-12-16, 2026-12-20 and 2026-12-21, the transcripts of their dev trials and the
+  model server's log. The idea comes from them, so the dev suite is now used for the fourth time. A good result here says less than one
+  for an idea from elsewhere. Only the holdout has not seen it.
+- Which rule: the second one, for going on after a cut answer. It was fixed on the same day as this entry.
+- Hypothesis: trials are lost because monad ends the turn when an answer hits the output limit (10,000 tokens here) before any call. If
+  the turn goes on with what the model had thought, some of these trials pass.
+- Change, in one sentence: after such an answer the next request ends with the model's own cut thought, closed, and the first words of an
+  answer, and the model goes on from there, at most three times in a row, where the turn ended before. The first words are needed: without
+  them the server goes on with the thought itself (tried on 2026-12-31 with llama.cpp b13171 and a small model, not yet with the real one).
+- **First step: a check that decides whether there is a long run.** It takes up to 2 hours and makes no benchmark trial. It asks for the
+  next answer in two ways, with the thought and without it. Without it, the request has the one fixed message of experiment 1 (commit
+  861fd2937) in the user's place. That way is there only to see whether the thought is needed. It gets no long run: it would be experiment 1
+  once more.
+  - Moments: 16 real answers that were cut before any call, from the dev trials of pi and opencode of 2026-12-16. These two keep the
+    thoughts and the tools' outputs, and monad's transcripts do not. They are put into monad's form, with its system prompt, its tools and
+    its way to shorten outputs. A fixed rule picks them: only tasks that somebody solved, the first cut answer of a trial, at most 3 a
+    task, in the order of the job number, and only if the request with the thought and 10,000 tokens for the answer fits into 49,152.
+    22 answers on 9 tasks were left to choose from, 19 with at most 3 a task, and the first 16 are on 8 tasks.
+  - Each moment is sent both ways once, with the settings of the benchmark. Which way comes first is drawn before.
+  - Counted for each answer: whether it has a whole call, whether it was cut again, its tokens and its seconds. A whole call has a name and
+    arguments that are a JSON object. Nothing is judged by reading.
+  - Its rule, fixed now: the long run is worth it only if, with the thought, at least 11 of the 16 answers have a whole call and were not
+    cut again, and that is at most 2 fewer than without it. Else there is no long run, and that is the result. With fewer than 16 pairs
+    when the time is over, the same share holds (68%). With fewer than 10 it says nothing. A pair is a moment with both answers.
+  - It is made once. It may go on after a break, but an answer that is there is never asked for again.
+- How often the check lets the long run begin, by the true share of answers with a whole call. Without the thought it is taken as 67%, as in
+  experiment 1:
+
+  | True share with the thought | at least 11 of 16 | and at most 2 fewer than without |
+  | --- | --- | --- |
+  | 30% | 0.2% | 0.1% |
+  | 47% | 7% | 6% |
+  | 60% | 33% | 32% |
+  | 70% | 66% | 64% |
+  | 80% | 92% | 91% |
+  | 90% | 99.7% | 99.5% |
+
+  It takes the 16 answers as independent, which they are not quite: without the thought they are only 11 different requests, because two are
+  sent three times and one twice.
+- One of the 16 moments has a longer history than the model saw when it was cut, because the other harness had shortened it.
+- What experiment 1 says about the check: of its 45 answers after a cut, 21 were not cut again, which is 47%. But that is over all tasks.
+  On the tasks that somebody solved, which are the only ones the check takes, 17 of 23 answers right after its message had a call (74%),
+  and 8 of 12 after the first cut of a trial (67%). So 11 of 16 is no high bar, and passing it does not say that the thought helps.
+- What speaks for it:
+  - In the three baselines 55 of 216 trials ended at such an answer, and none of them passed. 30 of the 55 are on the 18 tasks that a
+    baseline or another harness solved, and there half of them had more than 10 minutes left (median 615 s).
+  - Going on has saved trials: 3 of 12 on those tasks in experiment 1, and 14 of 21 in terminus-2, which goes on after a cut answer too.
+  - It takes nothing from the trials that pass today, because none of them had such an answer.
+- What speaks against it:
+  - Experiment 1 was the same idea, and it was dropped. What was written there as the next step was to make such answers rarer, not to add
+    more of them. This entry goes against that. It does follow what was written after experiment 2: the change is in what the model gets, not
+    in what it is told. Read by the second rule, experiment 1 would be a drop too: 3 saved trials on 2 tasks, p = 0.25.
+  - Experiment 1 is the only try of going on inside monad. terminus-2's 14 of 21 belong to a whole harness, without tool calls and with 60
+    s more per trial: 4 of the 14 passed only at its time limit. 8 of the 14 are on three tasks where monad had 4 of its 31 cut trials. On
+    the three tasks with 17 of monad's 31, terminus-2 saved 1 of 8 and experiment 1 saved 1 of 6. (31 with one that was cut inside a
+    call.)
+  - No run so far has handed a cut thought back. The check is the first try of it, also on this server.
+  - A call is not a saved trial. In experiment 1, 8 of 12 first cuts were followed by a call, and 3 of the 12 trials passed.
+  - Cuts may be rarer by now. The last baseline had 5 such trials on the solved tasks, the two before it 13 and 12. That can be chance.
+    Since then nine commits have changed `loop.ts`, and how often today's build is cut was not measured. The table below shows what half
+    as many would mean.
+  - Cut trials may be the harder ones. On four tasks monad passed 0 of 19 trials with a cut answer and 17 of 17 without, but these four
+    were picked after seeing that. On the other seven tasks with cuts, it passed 26 of 51 without one.
+  - A keep needs saved trials on five tasks. Such trials were on 11 of the 18 solved tasks in the baselines, but on only 6 of them more
+    than once in nine trials. The 6 tasks that no baseline and no other harness solved have 25 of the 55 and can hardly give a save. They stay in, because the rule
+    is for the whole suite.
+  - A thought is not always worth having back. A reader of some cut thoughts of pi and opencode found the plan nearly finished on three
+    tasks, but on the task that is cut most the model was reciting code from memory. This is one reader's impression, not a count.
+  - The rule cannot show harm, and its token condition stops little. Read by the first rule the median tokens per task would rise to about
+    2 times, as they did in experiment 1 (1.96 times, each trial against itself).
+  - A keep says nothing about new tasks. The weekly holdout can only show whether the numbers rise there too, and it decides nothing.
+  - It may turn an honest "cut" into a wrong "done". In experiment 1 this happened in 0 of 20 trials.
+  - The way with the thought is known to work, by reading, for llama.cpp only. Newer Claude models refuse an answer that was begun for
+    them, and for Ollama, LM Studio and vLLM nobody has looked. A server that quietly begins a new answer gives no error. So everywhere else
+    the turn would end at a cut as it does today, until somebody has looked.
+- Expected effect, with a number: +1 to +5 passed trials of 72 (+1 to +7 points), which is 2 to 8 saved trials of the 120 of the run. The
+  lower end is one in ten of the cut trials on solved tasks, the middle is what experiment 1 saved (one in four), and the upper end is
+  half of them. All tokens: about 1.2 times, by the trials of experiment 1, and 1.3 times if the thought stayed in every later request of
+  the turn.
+- How often the rule keeps a change, 40,000 draws for each line. In the last three columns one thing is different from the column "kept":
+
+  | It saves, of the cut trials on solved tasks | passed, of 72 | stopped after round 2 | kept | if the thought stays in the turn | if the saves sit on few tasks | if half as many are cut |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 2% | +0.2 | 99% | 0.0% | 0.0% | 0.0% | 0.0% |
+  | 5% | +0.5 | 96% | under 0.1% | under 0.1% | under 0.1% | 0.0% |
+  | 15% | +1.5 | 74% | 3% | 3% | 1% | 0.1% |
+  | 25%, as experiment 1 | +2.5 | 49% | 16% | 15% | 8% | 1.5% |
+  | 45% | +4.5 | 17% | 61% | 60% | 42% | 12% |
+  | 60% | +6.0 | 6% | 84% | 84% | 70% | 27% |
+
+  What it assumes: each run draws five trials for every task from its nine baseline trials, so the tasks are cut as often as they really
+  were. A cut trial on one of the 18 solved tasks is saved with the same chance everywhere, and on the other six never. What going on
+  costs is drawn from the 20 trials of experiment 1 that did. "On few tasks": every task has a chance of its own, most near none or all,
+  with the same mean. The 3 saves of experiment 1 were on 2 tasks. "Half as many are cut": as in the last baseline.
+- So the most likely verdict is drop if it does as well as experiment 1 (a keep in about 16% of runs or less), and a likely keep needs about
+  twice that. Two readers of this plan put the chance of a keep at 30% and 35%. Both used weights that are guesses, and the old number of
+  cuts.
+- Time: about 8 hours if it stops after round 2 and about 19 for all five rounds, by the 9.0 minutes a trial of experiment 1 took and with
+  6% void tries. Pauses come on top.
+- Still open, and to be set here before the first trial:
+  - whether the thought stays in the later requests of the turn or is only in the next one. The check shows the next answer only, and the
+    loop leaves thoughts out, so only the next one is the plan;
+  - what happens when the answer that was begun is cut again. The server refuses two messages of the model at the end, so both have to
+    become one (tried with the small model: error 400);
+  - what happens when the answer was cut after its thought, in its text. The check has only answers that were cut in the thought;
+  - the line that monad writes at each event, with the tokens up to then, and the script for the verdict with its test;
+  - the place in the diff that shows that nothing changes before the first event.
+- Check: not made yet.
+- Builds: baseline <commit>, which does not run and is what the diff is read against; change <commit>, one commit on exactly that. Both
+  open until the check has decided.
 - Run, and earlier runs of the same builds with the reason they do not count: not run yet.
 - Result:
 - Verdict:
