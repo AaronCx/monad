@@ -185,10 +185,11 @@ public enum ModelWords {
 
     /// The same where another choice helps. "Can" and "if": a stop or a restart of the computer lets only a message send what waits, and one that was sent
     /// before the switch to fix mode is not signed. `isMonad`: the model can be the right one, and only its provider was not set up, or nobody had
-    /// agreed to it. `isSigned`: messages are signed there, or it is not known.
-    static func notice(_ waits: ConversationModel.WaitsFor, _ count: Int, isMonad: Bool = false, isSigned: Bool = true) -> String {
+    /// agreed to it. `keepsModel`: only that one helps. `isSigned`: messages are signed there, or it is not known.
+    static func notice(_ waits: ConversationModel.WaitsFor, _ count: Int, isMonad: Bool = false, keepsModel: Bool = false, isSigned: Bool = true) -> String {
         let option = waits.refusal.refused
         let choice = switch option {
+        case _ where keepsModel: "its model again"
         case _ where isMonad: "a model, the same one or another"
         case .model: "another one"
         case .effort: "another one or a model"
