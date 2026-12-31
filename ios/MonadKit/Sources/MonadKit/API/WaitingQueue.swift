@@ -29,6 +29,8 @@ public struct WaitingQueue: Equatable, Sendable {
         public let withDenial: Bool
         /// What it was signed for. Nil where the computer does not say it, which is not that a person is asked.
         public let permissions: SessionSummary.Permissions?
+        /// How many it has. With some the preview can be empty.
+        public let photos: Int
     }
 
     public let held: Bool
@@ -68,7 +70,7 @@ public struct WaitingQueue: Equatable, Sendable {
             prompts.append(
                 Message(
                     id: id, preview: preview, signatureRecorded: signatureRecorded, deviceId: device.string, withDenial: row["withDenial"] == true,
-                    permissions: row["permissions"]?.string.map(SessionSummary.Permissions.init)))
+                    permissions: row["permissions"]?.string.map(SessionSummary.Permissions.init), photos: row["attachments"]?.array?.count ?? 0))
         }
         return Self(held: held, heldFor: held ? HeldFor(wire["heldFor"]) : nil, prompts: prompts)
     }
