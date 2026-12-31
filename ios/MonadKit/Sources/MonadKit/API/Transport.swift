@@ -1,6 +1,11 @@
 import Foundation
 import Synchronization
 
+extension URLError {
+    /// No connection was made.
+    var saysNobodyIsThere: Bool { [.cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet].contains(code) }
+}
+
 /// How requests leave the phone. Tests have one of their own.
 public protocol Transport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
@@ -97,9 +102,6 @@ public final class NetworkTransport: Transport {
         } catch let error as URLError where error.code == .timedOut {
             // Whoever asks does not see that the head was there.
             throw MachineFailure.noAnswer(error, hasBegun: true)
-        } catch let error as URLError where error.code == .notConnectedToInternet {
-            // That sounds as if nothing had gone out.
-            throw URLError(.networkConnectionLost)
         }
         // Also a call that was cancelled hears what a whole answer says: it can be that the computer removed this phone.
         guard body.isWhole else { throw CancellationError() }
@@ -464,7 +466,9 @@ private class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         let (found, isCurrent) = lock.withLock { (openings.removeValue(forKey: task), session === current) }
         guard let opening = found else { return }
-        let error = opening.isStrange ? URLError(.serverCertificateUntrusted) : error
+        var error = opening.isStrange ? URLError(.serverCertificateUntrusted) : error
+        // When the network goes away iOS can say that nobody is there, also of a request that is out already.
+        if opening.head == nil || task.countOfBytesSent > 0, let said = error as? URLError, said.saysNobodyIsThere { error = URLError(.networkConnectionLost) }
         // Before whoever asked hears of it, or he could still ask on the old connection. A break of one that was left before says nothing new.
         if isCurrent, let code = (error as? URLError)?.code, code != .cancelled {
             tell(opening.head == nil || code == .networkConnectionLost ? .broke : .notMade)
