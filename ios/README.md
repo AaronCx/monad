@@ -136,7 +136,7 @@ that broke. **Again** does not start it twice.
 **A lost phone** has to be taken off with `monad device revoke` on each computer. Taken out of the tailnet it
 still reaches those that opened their door at home, while it is unlocked and in that network.
 
-No real iPhone has used this way yet. Decision record 0023 has the design of the door.
+No real iPhone has used this way yet. [Decision record 0023](../docs/decisions/0023-home-door.md) has the design of the door.
 
 In the Debug simulator, launch with `-demo YES -home YES`: **Studio** is in the network of the phone, and **Leave
 home** takes the phone out of it.
