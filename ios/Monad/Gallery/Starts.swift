@@ -86,6 +86,11 @@ enum Offered {
         FakeMachine.Provider("lab", ["llama-5-70b"], address: "far", isRunning: false),
         FakeMachine.Provider("anthropic", ["claude-opus-5-5", "claude-sonnet-5-5"], hasKey: true),
     ]
+    /// Two servers on the computer. The smallest model holds too little text for Claude Code.
+    static let servers = [
+        FakeMachine.Provider("ollama", ["qwen3.8:27b", "gpt-oss:20b", "gemma-4:4b"], forClaude: ["qwen3.8:27b", "gpt-oss:20b"]),
+        FakeMachine.Provider("lm-studio", ["qwen/qwen3.8-27b"], forClaude: ["qwen/qwen3.8-27b"]),
+    ]
 
     private static let monad: JSONValue = ["id": "monad", "name": "monad"]
 
@@ -130,6 +135,8 @@ enum StartStep: String, CaseIterable {
     case large = "43-new-session-large"
     /// On monad's own loop, with a server that is off.
     case providers = "43-new-session-providers"
+    /// Claude Code on a model of the computer itself, which is a harness of its own beside Claude's.
+    case localModel = "43-new-session-local-model"
 
     private var offered: [JSONValue] {
         switch self {
@@ -137,6 +144,7 @@ enum StartStep: String, CaseIterable {
         case .whyNot, .modelGone, .cannotConfirm, .large: [Offered.claude(), Offered.noModel]
         case .ultracode, .ultracodeWithFix: [Offered.claude(models: [Offered.opusWithUltracode, Offered.sonnet, Offered.haiku]), Offered.codex()]
         case .codex, .effortLost: [Offered.claude(), Offered.codex(), Offered.noModel]
+        case .localModel: [Offered.claude(), Offered.codex()]
         case .codexOff: [Offered.claude(), Offered.codexIsOff, Offered.noModel]
         case .choose:
             [Offered.claude("not_signed_in", models: nil, hint: "Claude Code is not signed in. On the computer run: monad harness"), Offered.codex(), Offered.noModel]
@@ -151,6 +159,7 @@ enum StartStep: String, CaseIterable {
         let demo = Demo(pace: .milliseconds(1))
         await demo.studio.set(backends: offered)
         if self == .providers { await demo.studio.set(providers: Offered.providers) }
+        if self == .localModel { await demo.studio.set(providers: Offered.servers) }
         if self == .cannotConfirm { demo.phone.loseApprovalKeys() }
         if self == .noneWorksOlder { await demo.studio.set(harnessCapabilities: []) }
         await demo.start(only: ["Studio"])
@@ -175,6 +184,9 @@ enum StartStep: String, CaseIterable {
             new.effort = "ultracode"
             new.isFix = self == .ultracodeWithFix
         case .codex, .codexOff: new.choose(harness: "codex")
+        case .localModel:
+            new.choose(harness: "claude-local")
+            new.model = new.models.first { $0.backend == "claude-local:lm-studio/qwen/qwen3.8-27b" }
         case .choose, .noneWorks, .noneWorksOlder, .cannotConfirm, .unfolded, .providers: break
         }
         guard isReached(new) else { throw Gallery.NotReached(name: rawValue) }
@@ -197,6 +209,7 @@ enum StartStep: String, CaseIterable {
         case .cannotConfirm: new.keyNotice != nil && new.model != nil && !new.canStart
         case .unfolded: true
         case .providers: new.modelGroups.count == Offered.providers.count && new.model != nil
+        case .localModel: new.harness == "claude-local" && new.modelGroups.count == Offered.servers.count && new.whoGetsIt != nil && !new.needsPage && new.canStart
         }
     }
 }

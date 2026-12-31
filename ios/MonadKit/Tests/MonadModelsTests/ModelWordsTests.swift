@@ -35,7 +35,7 @@ import Testing
         [HeldFor.asking, .switching, nil].map {
             HeldQueue(count: count, first: "p", heldFor: $0, saysWhy: true, refused: nil, needsSignature: false, isWritable: true, isMonad: false).notice
         }
-    }
+    } + [1, 3].map(ModelWords.noticeOfMissing)
     private static let captions = ["model", "effort", "speed"].flatMap { option in
         [false, true].map { ModelWords.queued(.init(rawValue: option), canStartOthers: $0) }
     }
@@ -45,9 +45,9 @@ import Testing
         ModelWords.changedBeforeTheStart("Studio"), ModelWords.tooLateToStart, ModelWords.noHit, ModelWords.fixLost,
     ]
     private static let inASession = [
-        ModelWords.runsItsOwn("Claude Code"), ModelWords.notOffered, ModelWords.effortsNotKnown, ModelWords.noOptions("Studio"), ModelWords.fromTheNextOn,
-        ModelWords.effortLost, ModelWords.nothingChanged, ModelWords.unsure("Studio"), ModelWords.changing, ModelWords.didNotCount("Studio said no."), ModelWords.unsureChange,
-        ModelWords.unsureChange(on: "qwen", "pc"),
+        ModelWords.runsItsOwn("Claude Code"), ModelWords.notOffered, ModelWords.localNotOffered, ModelWords.effortsNotKnown, ModelWords.noOptions("Studio"),
+        ModelWords.fromTheNextOn, ModelWords.effortLost, ModelWords.nothingChanged, ModelWords.unsure("Studio"), ModelWords.changing,
+        ModelWords.didNotCount("Studio said no."), ModelWords.unsureChange, ModelWords.unsureChange(on: "qwen", "pc"),
     ]
     private static let anthropic = MachineInfo.Provider(id: "anthropic", name: "Anthropic", here: false, paid: true, ask: "", mark: "")
     private static let titles = [
@@ -214,6 +214,7 @@ import Testing
         #expect(
             Self.inASession == [
                 "Claude Code uses its own model.", "Not offered here now. Choose another one if a message is not accepted.",
+                "Not offered here now. Its server may be off. For another model start a new session.",
                 "Its efforts are known once it answered here.", "Studio did not say what can be chosen.", "This counts from the next message on.",
                 "Effort is Default again.", "That holds already, so nothing changed. Choose another one.",
                 "Not sure whether that counted. The mark shows what Studio said last.", "The model or effort is being changed.",

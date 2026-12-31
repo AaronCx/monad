@@ -420,7 +420,8 @@ public final class ConversationModel: Identifiable, OffersModels {
         guard count > 0 else { return nil }
         return HeldQueue(
             count: count, first: machine.heldIds(in: session)?.first ?? "", heldFor: machine.heldFor(in: session), saysWhy: machine.info?.supportsDetails == true,
-            refused: openRefusal, needsSignature: summary == nil ? nil : isSigned, isFree: asking?.isFree == true, isWritable: summary?.writable == true, isMonad: canChangeProvider)
+            refused: openRefusal, needsSignature: summary == nil ? nil : isSigned, isFree: asking?.isFree == true, isWritable: summary?.writable == true, isMonad: canAgree,
+            keepsModel: canAgree && !canChangeProvider, isMissing: summary.map { machine.info?.isMissing($0.backend) == true } ?? false)
     }
 
     /// Nil when none waits for another choice, as far as this phone knows. After a choice nobody knows until the computer has said it.
@@ -448,7 +449,7 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// What to say at a message that is `queued`, instead of only that. Nil when there is no more to say.
     public func note(for one: Outgoing) -> String? {
         guard one.state == .queued, let held, let refused = waitsFor?.refusal, refused.promptId == one.id else { return nil }
-        return ModelWords.queued(refused.refused, canStartOthers: held.count > 1 && held.needsSignature == false, isMonad: canChangeProvider)
+        return ModelWords.queued(refused.refused, canStartOthers: held.count > 1 && held.needsSignature == false, isMonad: canAgree)
     }
 
     /// Messages wait for a person there, from this phone or another one, and the next one that is sent goes behind them. Where
@@ -509,7 +510,7 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     /// What the app says of a row that is no message and no step. Nil for any other.
     public func note(on row: TranscriptRow) -> RowNote? {
-        var note = RowNote(row.content, info: machine.info, mine: deviceId, hasReason: canChangeProvider || modelDecides)
+        var note = RowNote(row.content, info: machine.info, mine: deviceId, hasReason: canAgree || modelDecides)
         let isNoFault = RowNote.isNoFault(row, in: window.rows)
         if row.held != nil || isNoFault {
             note?.words = row.held == nil ? ModelWords.computerSays : ModelWords.messageHeld
@@ -2130,8 +2131,8 @@ public final class ConversationModel: Identifiable, OffersModels {
     public var harness: String? { summary.flatMap { machine.info?.harness(of: $0.backend)?.name } }
     /// That of the next message, as `model` is. Nil for the vendor's own.
     public var effort: String? { ModelItem.unlessOwn(summary?.effort).map(ModelWords.name(ofEffort:)) }
-    /// Who has the chat, as the title above its model says it: the name in the id where nobody says more. Nil for Claude Code, and from a computer
-    /// without providers-v1.
+    /// Who has the chat, as the title above its model says it: the name in the id where nobody says more. Nil for Claude Code on its own models,
+    /// and from a computer without providers-v1.
     public var provider: String? {
         guard let summary, machine.info?.supportsProviders == true, let loop = LoopModel(summary.backend) else { return nil }
         return provided(summary.backend).map { ModelWords.title($0, on: machine.name, isAlone: entries.hasOneProviderHere) } ?? Exact.shown(loop.provider)
@@ -2181,6 +2182,8 @@ public final class ConversationModel: Identifiable, OffersModels {
     public var allModels: String? { modelDecides ? modelGroups.all : nil }
     /// Whether it is on the computer's own loop, where it can go to a model of any provider. Else it has only those of its own.
     private var canChangeProvider: Bool { summary.map { machine.info?.canChangeProvider(on: $0.backend) == true } ?? false }
+    /// Whether its model is named by the whole id, and somebody agrees to who gets the chat with that. It is so too where it is the only one.
+    private var canAgree: Bool { summary.map { machine.info?.canAgree(on: $0.backend) == true } ?? false }
     /// What of the sheet stays as it is while the person chooses: everything that makes something else move when it changes. What is marked does not.
     private struct OnSheet {
         var groups: [ModelGroup]
@@ -2191,7 +2194,9 @@ public final class ConversationModel: Identifiable, OffersModels {
     private var onSheet: OnSheet { choosing.frozen ?? ofNow }
     private var ofNow: OnSheet {
         let offer = offer
-        let turnNote = !isWorking ? nil : canChangeProvider ? ModelWords.nextUsesTheNewOne : ModelWords.fromTheNextOn
+        // Where it keeps its model there is nothing to choose.
+        let isFixed = offer?.modelsNote == ModelWords.keepsItsModel
+        let turnNote = !isWorking || isFixed ? nil : canChangeProvider ? ModelWords.nextUsesTheNewOne : ModelWords.fromTheNextOn
         return OnSheet(groups: offer?.groups ?? [], offer: offer, turnNote: turnNote)
     }
     /// Empty until the computer has said it.
@@ -2316,13 +2321,13 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// For the sheet, when it opens: now and a moment later, because the computer answers with what it knows and looks again meanwhile.
     public func optionsOpened() async {
         await readLists()
-        await machine.pause(.seconds(canChangeProvider ? 2 : 1))
+        await machine.pause(.seconds(canAgree ? 2 : 1))
         if !Task.isCancelled { await readLists() }
     }
 
-    /// Where the chat can go to any provider, the rows are those of the computer's list.
+    /// Where the chat can go to any provider, the rows are those of the computer's list. That says too whether a local model in Claude Code is there.
     private func readLists() async {
-        guard canChoose, canChangeProvider else { return await loadOptions() }
+        guard canChoose, canAgree else { return await loadOptions() }
         async let list = machine.readOffer()
         await loadOptions()
         _ = await list
@@ -2337,7 +2342,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         // It is there from the start, so that the sheet can end it also while the first one still waits for its answer.
         secondLook = Task { [weak self, machine] in
             await first.value
-            guard !Task.isCancelled, self?.canChangeProvider == true else { return }
+            guard !Task.isCancelled, self?.canAgree == true else { return }
             await machine.pause(.seconds(2))
             if !Task.isCancelled { await self?.readLists() }
         }
@@ -2444,10 +2449,10 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     // MARK: Who gets the chat
 
-    /// A tap on a row. Where the chat can go to any provider, the model is asked for by its whole id and with nothing else, and nothing changes
-    /// before somebody agreed that its provider gets the chat. While one is under way no other begins.
+    /// A tap on a row. Where somebody agrees to who gets the chat, the model is asked for by its whole id and with nothing else, and nothing changes
+    /// before that agreement. While one is under way no other begins.
     public func choose(_ item: ModelItem) async -> Choice {
-        guard canChangeProvider else {
+        guard canAgree else {
             guard item.isReady, let model = item.choice?.id else { return .failed }
             return await choose(model: model) ? .done : .failed
         }

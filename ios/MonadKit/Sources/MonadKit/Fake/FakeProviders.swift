@@ -24,22 +24,24 @@ extension FakeMachine {
         public var leavesOut: String?
         /// Those of its models that can use no tools: they only talk.
         public var onlyTalk: Set<String>
+        /// Those of its models that hold enough for Claude Code, which can then run on them. An older computer does not offer that.
+        public var forClaude: Set<String>
         /// Whether its models see photos. Nil where the computer does not know it.
         public var seesPictures: Bool?
 
         public init(
             _ id: String, _ models: [String], address: String? = nil, isHere: Bool = false, hasKey: Bool = false, isRunning: Bool = true, unsaid: Int = 0,
-            isLoading: Bool = false, leavesOut: String? = nil, onlyTalk: Set<String> = [], seesPictures: Bool? = nil
+            isLoading: Bool = false, leavesOut: String? = nil, onlyTalk: Set<String> = [], forClaude: Set<String> = [], seesPictures: Bool? = nil
         ) {
             (self.id, self.models, self.address, self.isHere) = (id, models, address, isHere)
             (self.hasKey, self.isRunning, self.unsaid, self.isLoading, self.leavesOut) = (hasKey, isRunning, unsaid, isLoading, leavesOut)
-            (self.onlyTalk, self.seesPictures) = (onlyTalk, seesPictures)
+            (self.onlyTalk, self.forClaude, self.seesPictures) = (onlyTalk, forClaude, seesPictures)
             if isFound { self.isHere = true }
         }
     }
 }
 
-/// In the words of monadd: `providerOf`, `harnessList`, `standing`, `unsaid`, `withoutModel`, `leftOut` and `lookAt` in
+/// In the words of monadd: `providerOf`, `localEntry`, `harnessList`, `standing`, `unsaid`, `withoutModel`, `leftOut` and `lookAt` in
 /// apps/daemon/src/harnesses.ts, `nativeSetup` and `addressMark` in packages/backends/src/native/provider.ts.
 extension FakeMachine.Provider {
     private static let companies = ["anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter"]
@@ -60,8 +62,8 @@ extension FakeMachine.Provider {
     /// Whether monadd asks it for its models. It asks nobody who wants a key.
     private var isAsked: Bool { isSetUp && !hasKey && id != "openai-compatible" }
 
-    /// Who gets a chat there. Nil without an address.
-    func who(on machine: String) -> JSONValue? {
+    /// Who gets a chat there. Nil without an address. `inClaudeCode`: that does the work, and not monad's own loop.
+    func who(on machine: String, inClaudeCode: Bool = false) -> JSONValue? {
         guard address != nil || isFound || company != nil else { return nil }
         let who = company
             ?? (id == "openai-compatible" ? "The model server that is set up in monad's settings on \(machine)"
@@ -72,15 +74,16 @@ extension FakeMachine.Provider {
         let price = isPaid
             ? "You pay by use\(hasKey ? ", with the API key on \(machine)" : ""). The whole chat is sent again with every message, often several times for one."
             : "No price is known for it."
+        let work = inClaudeCode ? " Claude Code does the work here, with this model in the place of Claude. Your Claude plan is not used." : ""
         return [
             "id": .string(id), "name": .string(company ?? id), "here": .bool(isHere), "paid": .bool(isPaid),
-            "ask": .string("\(who) \(gets): your messages, the answers, and what the tools read and wrote, files included. \(price)"),
+            "ask": .string("\(who) \(gets): your messages, the answers, and what the tools read and wrote, files included. \(price)\(work)"),
             "mark": .string(address.map { String(SHA256.hex(Data("\(machine) \($0)".utf8)).prefix(16)) } ?? Self.found[id] ?? "company"),
         ]
     }
 
     /// What is said of a server that is off.
-    private var isOff: JSONValue {
+    fileprivate var isOff: JSONValue {
         .string(isHere ? "The \(id == "openai-compatible" ? "model server" : "server \(id)") on the computer does not answer. Start it there." : "\(id) does not answer. It may be off or asleep.")
     }
 
@@ -95,6 +98,18 @@ extension FakeMachine.Provider {
         fields["readsUnasked"] = .bool(!onlyTalk.contains(model))
         fields["seesPictures"] = seesPictures.map(JSONValue.bool)
         if isListed, !isRunning, isHere || isAsked { (fields["state"], fields["hint"]) = ("unreachable", isOff) }
+        return .object(fields)
+    }
+
+    /// The same model in Claude Code. A computer whose Claude Code is not installed has none of these.
+    private func local(_ model: String, on machine: String) -> JSONValue {
+        var fields: [String: JSONValue] = [
+            "id": .string("\(FakeHarnesses.local)\(id)/\(model)"), "name": .string(model), "harness": ["id": "claude-local", "name": "Local model"],
+            "models": [["id": .string(model), "name": .string(model), "description": "Runs in Claude Code, in the place of Claude.", "efforts": []]],
+            "modes": ["interactive"], "readsUnasked": true, "state": "ready",
+        ]
+        fields["provider"] = who(on: machine, inClaudeCode: true)
+        fields["seesPictures"] = seesPictures.map(JSONValue.bool)
         return .object(fields)
     }
 
@@ -133,6 +148,7 @@ extension FakeMachine.Provider {
         guard let providers else { return none("monad cannot read its providers.json. On the computer run: monad harness") }
         // What cannot be chosen stands behind the models.
         let entries = providers.filter(\.isSetUp).flatMap { one in one.models.map { one.entry($0, on: machine) } }
+            + providers.filter { $0.isAsked && $0.isRunning }.flatMap { one in one.models.filter(one.forClaude.contains).map { one.local($0, on: machine) } }
             + providers.compactMap { $0.unready(on: machine) } + providers.compactMap { $0.server(on: machine) }
         return entries.isEmpty ? none("No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic") : entries
     }
@@ -147,10 +163,15 @@ extension FakeHarnesses {
         let agreed: String?
     }
 
-    /// Who gets a chat at this provider now. Nil where the settings give its name no address.
-    private func who(_ provider: String) -> JSONValue? {
-        if let settings { return settings.providers?.first { $0.id == provider }?.who(on: machine) }
-        return backends.first { ($0["id"]?.string).flatMap(Self.loop)?.provider == provider && $0["provider"] != nil }?["provider"]
+    /// Who gets a chat on this backend now. Nil where the settings give the name of its provider no address.
+    private func who(_ backend: String) -> JSONValue? {
+        guard let provider = Self.loop(backend)?.provider else { return nil }
+        let isLocal = Self.isLocal(backend)
+        if let settings { return settings.providers?.first { $0.id == provider }?.who(on: machine, inClaudeCode: isLocal) }
+        return backends.first { one in
+            guard let id = one["id"]?.string, Self.isLocal(id) == isLocal else { return false }
+            return Self.loop(id)?.provider == provider && one["provider"] != nil
+        }?["provider"]
     }
 
     /// A list that a test wrote itself says it by naming a model of it.
@@ -166,7 +187,7 @@ extension FakeHarnesses {
         return (ranOn[session] ?? []).compactMap { backend in
             guard !listed.contains(backend), let loop = Self.loop(backend), !loop.hasAddress, isSetUp(loop.provider) else { return nil }
             if let provider = settings?.providers?.first(where: { $0.id == loop.provider }) { return provider.entry(loop.model, on: machine, isListed: false) }
-            let who = who(loop.provider)
+            let who = who(backend)
             var fields: [String: JSONValue] = [
                 "id": .string(backend), "name": .string(loop.model), "harness": FakeMachine.Provider.harness, "state": who?["here"] == true ? "unknown" : "ready",
                 "models": [["id": .string(loop.model), "name": .string(loop.model)]], "modes": FakeMachine.Provider.modes(), "readsUnasked": true,
@@ -178,35 +199,39 @@ extension FakeHarnesses {
 
     /// It runs on this from now on.
     mutating func run(_ session: String, on backend: String) {
-        if Self.loop(backend) != nil, ranOn[session]?.contains(backend) != true { ranOn[session, default: []].append(backend) }
+        if Self.loop(backend) != nil, !Self.isLocal(backend), ranOn[session]?.contains(backend) != true { ranOn[session, default: []].append(backend) }
     }
 
     /// The provider of this has the chat from here on, wherever its name leads now.
     mutating func give(_ session: String, to backend: String) {
-        guard let loop = Self.loop(backend), !loop.hasAddress, let mark = who(loop.provider)?["mark"]?.string else { return }
+        guard let loop = Self.loop(backend), !loop.hasAddress, let mark = who(backend)?["mark"]?.string else { return }
         agreed[session, default: [:]][loop.provider] = mark
     }
 
     /// Whether the name leads to the company itself now, or to one that is found on the computer, though the chat was at a server of the settings.
-    private func comesUnasked(_ session: String, _ provider: String) -> Bool {
-        guard let last = agreed[session]?[provider], let mark = who(provider)?["mark"]?.string else { return false }
+    private func comesUnasked(_ session: String, _ backend: String) -> Bool {
+        guard let provider = Self.loop(backend)?.provider, let last = agreed[session]?[provider], let mark = who(backend)?["mark"]?.string else { return false }
         return last != mark && FakeMachine.Provider.fixedMarks.contains(mark)
     }
 
     /// Whether the list has this model, or the session its own.
     func isOffered(_ backend: String, to session: String) -> Bool { (backends + own(of: session)).contains { $0["id"]?.string == backend && $0["models"] != nil } }
 
-    /// A model of the loop by its whole id. Nil where nothing changes. `agreement`: the sentence and the mark that a person signed.
+    /// A model of the loop by its whole id. Nil where nothing changes. `agreement`: the sentence and the mark that a person signed. Claude Code on a
+    /// local model keeps that one, and there a person can agree to where it leads now.
     mutating func move(
         _ session: String, on now: Choice, to backend: String, with agreement: JSONValue? = nil, by device: String, at time: Int64
     ) throws(Refusal) -> Move? {
-        if Self.isGated(now.backend) || Self.isGated(backend) { throw .otherAgent }
+        if Self.isGated(now.backend) || Self.isGated(backend), backend != now.backend || !Self.isLocal(backend) {
+            let model = Self.model(in: backend)
+            throw Self.isLocal(now.backend) && model != nil && model != now.model ? .otherLocalModel : .otherAgent
+        }
         guard isOffered(backend, to: session), let from = Self.loop(now.backend), !from.hasAddress, let to = Self.loop(backend) else { throw .model }
         let recent = recentChanges(by: device, at: time)
         guard recent.count < 10 else { throw .tooOften }
-        let who = who(to.provider), mark = who?["mark"]?.string, moves = from.provider != to.provider
+        let who = who(backend), mark = who?["mark"]?.string, moves = from.provider != to.provider
         if moves, who == nil { throw .model }
-        let isNew = moves || agreement != nil ? agreed[session]?[to.provider] != mark : comesUnasked(session, to.provider)
+        let isNew = moves || agreement != nil ? agreed[session]?[to.provider] != mark : comesUnasked(session, backend)
         if let agreement { guard Self.isSame(agreement, who) else { throw .agreement } } else if isNew { throw .agreement }
         let next = Choice(backend: backend, model: to.model)
         if next == now, !isNew { return nil }
@@ -231,14 +256,23 @@ extension FakeHarnesses {
     /// What the settings have against a message before anybody gets it.
     func complaintOfSettings(about backend: String, in session: String) -> Complaint? {
         guard let loop = Self.loop(backend), !loop.hasAddress else { return nil }
+        // Claude Code has the message then, and gets no answer to it: the name leads to nobody, so not to the one that was agreed to.
+        if Self.isLocal(backend), settings != nil, !isSetUp(loop.provider) {
+            let message = "The server of this model is another one now than the one that this chat agreed to, so monad sent it nothing."
+            return Complaint(option: nil, message: message, hasMessage: true)
+        }
         if let settings, settings.providers == nil {
             return Complaint(option: nil, message: "monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness")
         }
         if settings != nil, !isSetUp(loop.provider) {
             return Complaint(option: .model, message: "monad cannot use \(loop.provider) as it is set up now. On the computer run: monad harness")
         }
-        if !comesUnasked(session, loop.provider) { return nil }
-        return Complaint(option: .model, message: "Nobody has agreed yet that \(loop.provider) gets this chat as it is set up now. To agree, choose its model again")
+        if comesUnasked(session, backend) {
+            return Complaint(option: .model, message: "Nobody has agreed yet that \(loop.provider) gets this chat as it is set up now. To agree, choose its model again")
+        }
+        // Claude Code does not start on a server that is off. While it still runs from the message before, it takes this one too and says so at its end.
+        guard Self.isLocal(backend), let server = settings?.providers?.first(where: { $0.id == loop.provider }), !server.isRunning else { return nil }
+        return Complaint(option: nil, message: String(server.isOff.string?.dropLast() ?? ""))
     }
 }
 #endif

@@ -508,6 +508,9 @@ private actor Machine: SessionSource {
         return .proven(stream)
     }
 
+    /// One that got all there was. Not every fifth: on a slow Mac that one can be silent for so long that the phone opens another, which has nothing to break in.
+    var isOpen: Bool { open != nil }
+
     func add(_ event: LogEvent) {
         log.append(event)
         open?.yield(frames(after: event.seq - 1))
@@ -573,7 +576,7 @@ extension AsyncThrowingStream where Element == StreamPart, Failure == any Error 
         try await eventually("all of it") { try await store.place(of: "s")?.cursor == events.last?.seq }
         // And what happens while it looks.
         let last = LogEvent(seq: 100_000, kind: .prompt, payload: ["prompt": [["type": "text", "text": "live"]]])
-        try await eventually("a connection that stays") { await machine.connections % 5 == 0 }
+        try await eventually("a connection that stays") { await machine.isOpen }
         await machine.add(last)
         try await eventually("the live one") { try await store.place(of: "s")?.cursor == 100_000 }
         await feed.stop()
