@@ -281,14 +281,14 @@ private struct ShowsPhotos: ViewModifier {
             .environment(\.largePhoto, $large).environment(\.isUnderLargePhoto, large != nil)
             .modifier(PicksPhotos(isPicking: $isPicking, photos: photos, isWriting: isWriting))
             .sheet(item: $large) { shown in NavigationStack { PhotoScreen(photos: photos, shown: shown) }.tint(Look.act) }
-            .task(id: photos.tray.making > 0) {
+            .task(id: photos.tray.isReading) {
                 isSlow = false
-                if photos.tray.making > 0, (try? await Task.sleep(for: .seconds(1))) != nil { isSlow = true }
+                if photos.tray.isReading, (try? await Task.sleep(for: .seconds(1))) != nil { isSlow = true }
             }
             // In one piece, or one would cut the other off.
             .onChange(of: News(notice: isHeld ? said : photos.photoNotice, added: photos.tray.added)) { before, now in
                 said = now.notice
-                let words = [now.added == before.added ? nil : now.added.map { PhotoWords.added($0.count) }, now.notice == before.notice ? nil : now.notice]
+                let words = [now.added == before.added ? nil : now.added?.words, now.notice == before.notice ? nil : now.notice]
                 let news = words.compactMap(\.self).joined(separator: " ")
                 if !news.isEmpty { announce(news) }
             }

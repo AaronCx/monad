@@ -36,6 +36,8 @@ public struct PhotoOnItsWay: Equatable, Sendable {
 /// Where a message with photos is written: in a conversation, and for a new one. So neither the tiles nor what is said beside them cares which it is.
 @MainActor public protocol TakesPhotos: AnyObject {
     var tray: PhotoTray { get }
+    /// The words beside them.
+    var written: String { get }
     /// The one that has them, or will have them.
     var computer: MachineModel? { get }
     var photoOffer: PhotoOffer { get }

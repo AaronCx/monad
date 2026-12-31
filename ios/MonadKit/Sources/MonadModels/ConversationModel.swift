@@ -411,7 +411,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         choosing = Shown { await machine.pause($0) }
         openPage = OpenPage { await machine.pause($0) }
         wordOpen = OpenPage { await machine.pause($0) }
-        tray.made = { [weak self] in self?.unsaved[$0.sha256] = $0.jpeg }
+        tray.made = { [weak self] in self?.unsaved[$0.sha256] = $0.bytes }
         tray.changed = { [weak self] in self?.keep() }
     }
 
@@ -908,7 +908,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
             if !isDraftLoaded {
                 if isFieldEmpty {
                     draft = kept
-                    tray.show(sent?.photos ?? [], saying: sent?.loading.map(PhotoWords.notLoadedAnyMore))
+                    tray.show(sent?.photos ?? [], saying: sent?.loading.map { PhotoWords.notLoadedAnyMore(Things(photos: $0)) })
                 }
                 outbox = (sent.map { Self.found($0, on: machine.name) } ?? []) + outbox
                 taken = (sent?.taken ?? []) + taken
@@ -1155,7 +1155,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     /// The first that there is, in the one place that it has below the field. `isLoading`: photos load for longer than a moment.
     public func underTheField(isLoading: Bool) -> String? {
         if let whyNotSend { return [whyNotSend, whyTheButtonDoesNothing].compactMap(\.self).joined(separator: " ") }
-        return photoNotice ?? (isLoading ? PhotoWords.loading : nil)
+        return photoNotice ?? (isLoading ? PhotoWords.loading(tray.reading) : nil)
     }
 
     private func take(_ news: SessionFeed<ContinuousClock>.News) async {
@@ -1675,7 +1675,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     /// At a message that was taken back while something else was in the field.
     public var restoresLater: String {
         let isOnlyPhotos = !tray.isEmpty && draft.allSatisfy(\.isWhitespace)
-        return "Taken back. Restore when \(isOnlyPhotos ? "no photos are in the message field any more" : "the message field is empty")."
+        return "Taken back. Restore when \(isOnlyPhotos ? "no \(tray.things.many) are in the message field any more" : "the message field is empty")."
     }
 
     /// Takes a message back. It is in the field again, unless something else is there.
@@ -2100,6 +2100,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     // MARK: Photos
 
     public var computer: MachineModel? { machine }
+    public var written: String { draft }
 
     /// What stands at a message while its photos are on their way. Nil for any other: that one waits for the message before it.
     public func sendingPhotos(of one: Outgoing) -> String? {
@@ -2191,7 +2192,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     public var whyNotThese: String? {
         if tray.isEmpty { return nil }
         return PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: canChoose, keepsModel: keepsModel, .chosen)
-            ?? (tray.items.contains(where: \.isGone) ? PhotoWords.goneFromTheField(machine.name) : nil)
+            ?? (tray.items.contains(where: \.isGone) ? PhotoWords.goneFromTheField(machine.name) : nil) ?? whyTooMuch
     }
     public var whyNoMore: String? {
         if photoOffer == .none { return nil }
