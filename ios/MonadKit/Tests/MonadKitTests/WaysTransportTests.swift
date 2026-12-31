@@ -97,7 +97,10 @@ private final class NotingLine: Transport {
         return (head, stream)
     }
 
-    func close() { state.withLock { $0.isClosed = true } }
+    func close() {
+        state.withLock { $0.isClosed = true }
+        take { _ in true }.forEach { $0.go.resume(throwing: URLError(.cancelled)) }
+    }
 
     func cut(_ what: Cut) {
         let streams = state.withLock { state in
@@ -441,6 +444,47 @@ extension WaysTransport {
         ways.close()
     }
 
+    /// What was still under way on the line of before breaks late. The one that stands there now is another, though its address is the same.
+    @Test func aLineThatWasLeftSaysNothingOfTheNewOne() async throws {
+        let place = Place([Place.home], [Place.studio.host: .yes]), ways = place.ways()
+        place.from(now: .breaks(.broke))
+        #expect(await ways.ask(times: 3) == ["-", "-", "tailnet"])
+        place.from(now: .answers(200))
+        ways.lookAgain()
+        try await eventually("home") { ways.now.isHome }
+        try #require(place.lines.count == 2)
+        place.lines[0].tell(.broke)
+        #expect(await ways.ask(times: 6) == Array(repeating: "192.168.50.20", count: 6))
+        #expect(place.knocks.count == 3)
+        ways.close()
+    }
+
+    enum End: CaseIterable { case closed, takenBack, elsewhere, nobodyThere }
+
+    /// It goes on there while it can end well, also when all that is asked now goes another way.
+    @Test(arguments: End.allCases) func aMessageOnALineThatWasLeftEndsWithTheWay(end: End) async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        line.from(now: .holds)
+        let message = Task { try await ways.ask("message") }
+        try await eventually("a message") { line.sent.last == "message" }
+        line.from(now: .breaks(.broke))
+        #expect(await ways.ask(times: 3) == ["-", "-", "tailnet"])
+        #expect(line.cuts == [.streams])
+        switch end {
+        case .closed: ways.close()
+        case .takenBack: ways.set(addresses: [Place.second])
+        case .elsewhere:
+            place.go(to: Place.foreign)
+            ways.lookAgain()
+        case .nobodyThere:
+            place.set(Place.studio, .no)
+            ways.lookAgain()
+        }
+        try await eventually("its end") { end == .closed ? line.isClosed : line.cuts == [.streams, .all] }
+        await #expect(throws: URLError(end == .closed ? .cancelled : .networkConnectionLost)) { try await message.end }
+        ways.close()
+    }
+
     @Test func whereNeitherWorksBothAreAskedInTurn() async throws {
         let place = Place([Place.home], [Place.studio.host: .yes]), ways = place.ways()
         place.from(now: .breaks(.broke))
@@ -623,6 +667,17 @@ extension WaysTransport {
         place.set(Place.studio, .yes)
         place.tailnet.from(now: .answers(status))
         #expect(await ways.ask(times: 2) == ["tailnet", "192.168.50.20"])
+        ways.close()
+    }
+
+    /// The same where home had broken twice. Nobody was reached through Tailscale, so that is no better.
+    @Test func whereTailscaleFindsNobodyHomeGetsOneMoreTry() async throws {
+        let place = Place([Place.home], [Place.studio.host: .yes]), ways = place.ways()
+        place.from(now: .breaks(.broke))
+        place.tailnet.from(now: .answers(502))
+        #expect(await ways.ask(times: 6) == ["-", "-", "tailnet", "-", "tailnet", "-"])
+        place.from(now: .answers(200))
+        #expect(await ways.ask(times: 3) == ["tailnet", "192.168.50.20", "192.168.50.20"])
         ways.close()
     }
 
