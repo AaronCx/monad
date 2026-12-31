@@ -908,6 +908,54 @@ import Testing
         await stage.end()
     }
 
+    /// Its photos can all be there from the tap on, or the choice begins while the disk is told that it goes out. For as long as it waits it is nowhere but
+    /// here, and says so.
+    @Test(arguments: [false, true], ["taken back", "sent", "ended"]) func whatWaitsForAChoiceCanBeTakenBack(isThere: Bool, end: String) async throws {
+        let stage = try await PhotoStage(model: nil, backend: "native:pc/qwen", set: { await $0.set(providers: [Self.server]) })
+        let talk = stage.talk, store = stage.machine.store, still = StillStore(), answer = Gate()
+        let item = try #require(talk.modelGroups.flatMap(\.items).first { $0.backend == "native:pc/gemma" }), before = isThere ? ["before 1"] : []
+        await stage.line.after("PUT options") { await answer.wait() }
+        let sending: Task<Void, Never>, choosing: Task<Void, Never>
+        if isThere {
+            await stage.send("before", Self.one)
+            try await stage.got("before 1")
+            choosing = Task { _ = await talk.choose(item) }
+            try await eventually("the choice") { await answer.isWaitedFor }
+            sending = try await stage.tap("look", Self.one)
+        } else {
+            await stage.line.after("POST attachments") { await still.stop(store) }
+            sending = try await stage.tap("look", Self.one)
+            try await eventually("its turn") { stage.states == [.sending] }
+            choosing = Task { _ = await talk.choose(item) }
+            try await eventually("the choice") { await answer.isWaitedFor }
+            still.goOn()
+        }
+        try await eventually("it waits") { stage.states == [.waiting(isUnsure: false)] }
+        let one = try talk.firstBelow()
+        #expect(talk.sendingPhotos(of: one) == "Sending the photo. Keep the app open.")
+        try await eventually("the disk has it") { try await store.outbox(for: stage.session).map { String(decoding: $0, as: UTF8.self) }?.contains(#""waiting""#) == true }
+        #expect(await stage.messages() == before)
+        switch end {
+        case "taken back":
+            await talk.takeBack(one.id)
+            #expect(stage.states.isEmpty && talk.draft == "look" && talk.tray.attachments.map(\.sha256) == [Self.one.sha256])
+        case "ended":
+            let next = try await stage.endAndStart()
+            #expect(next.states == [.failed(Self.notSent)])
+            #expect(await next.messages() == before)
+            await answer.open()
+            await next.end()
+            return
+        default: break
+        }
+        await answer.open()
+        await choosing.value
+        await sending.value
+        if end == "sent" { try await eventually("the agent has it") { await stage.messages() == before + ["look 1"] } } else { #expect(await stage.messages() == before) }
+        #expect(talk.onItsWay == nil)
+        await stage.end()
+    }
+
     /// Where each message is signed, nobody signs photos while it is open who gets them.
     @Test func noFingerWhileAChoiceIsUnderWay() async throws {
         let stage = try await PhotoStage(signs: true, model: nil, backend: "native:pc/qwen", set: { await $0.set(providers: [Self.server]) })
