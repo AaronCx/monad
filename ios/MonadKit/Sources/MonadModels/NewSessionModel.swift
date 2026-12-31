@@ -646,7 +646,8 @@ public final class NewSessionModel: OffersModels, TakesPhotos {
     /// what it said on the page or on the sheet, where it is the one that says it.
     private func isStillSo(_ read: ModelItem?, on machine: MachineModel) async -> Bool {
         if let failure = await machine.askForOffer() {
-            let words = withEarlier(machine.words(for: failure))
+            // The photos are on the computer already, so it cannot say that nothing was sent.
+            let words = withEarlier((tray.isEmpty ? nil : whyNotWithPhotos(failure, on: machine)) ?? machine.words(for: failure))
             if page == nil { outcome = Outcome(words: words) } else { page?.stays(words) }
             return false
         }
