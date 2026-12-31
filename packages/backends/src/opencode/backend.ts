@@ -23,7 +23,7 @@ import { endServer } from "./server.ts";
 import { signInMark } from "./sign-in.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "./start.ts";
 import { noteTold } from "./told.ts";
-import type { Heard } from "./trial.ts";
+import { type Heard, wholeList } from "./trial.ts";
 
 export interface OpencodeBackendOptions
   extends Pick<OpencodeStartOptions, "env" | "nodeDir" | "passedOn" | "gateProgram" | "machine" | "testProviders" | "proxy"> {
@@ -158,6 +158,7 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
       const { acp, server } = await startTried(ready, { env: options.env, id: record.id, hooks: ours, heard, stderr, signal });
       backend = new OpencodeBackend(acp, server, ready, hooks, provider, () => offered);
       await converse(acp, record.agentSessionId, hooks);
+      await wholeList(acp, signal);
       acp.noteOffer();
       if (offered.length === 0) {
         throw new BackendSetupError(signInAt(provider), signInAt(provider));

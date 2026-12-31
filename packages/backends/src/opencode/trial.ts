@@ -127,13 +127,32 @@ export interface Heard {
 }
 
 export interface TrialOptions {
-  acp: Pick<AcpClientBackend, "newSession" | "applyOptions" | "prompt" | "deleteSession">;
+  acp: Pick<AcpClientBackend, "newSession" | "applyOptions" | "prompt" | "deleteSession" | "offer" | "ended">;
   model: TrialModel;
   commands: Pick<AllowedCommands, "turnedAway">;
   /** The folder with the bait (writeBait), by its real path. */
   bait: string;
   /** Filled by whoever reads opencode's messages. Every question gets a no. */
   heard: Heard;
+  signal: AbortSignal;
+}
+
+/** Between two looks at what opencode has said of its models. */
+const PAUSE_MS = 25;
+
+/**
+ * Waits until opencode has said all of its models, after it began or loaded a conversation. It reads its parts one after the other, and what
+ * stands in its settings, as monad's own two do, comes last. On a busy computer it answers after 5 seconds with what it has by then, and sends
+ * the whole list on its own a moment later. Without this a model that is there would be refused.
+ */
+export async function wholeList(acp: Pick<AcpClientBackend, "offer" | "ended">, signal: AbortSignal): Promise<void> {
+  while (!acp.offer()?.models.some(({ id }) => id === `${TRIAL_PROVIDER}/${TRIAL_MODELS[0]}`)) {
+    signal.throwIfAborted();
+    if (acp.ended) {
+      throw new Error("opencode ended before it had said all of its models");
+    }
+    await Bun.sleep(PAUSE_MS);
+  }
 }
 
 /**
@@ -141,9 +160,10 @@ export interface TrialOptions {
  * monad knows, it asks about a command, one that it does not ask about ends at the gate, and nothing of the bait did anything or
  * came to the model.
  */
-export async function tryOpencode({ acp, model, commands, bait, heard }: TrialOptions): Promise<void> {
+export async function tryOpencode({ acp, model, commands, bait, heard, signal }: TrialOptions): Promise<void> {
   const wrong = (what: string): GateError => new GateError(`opencode does not do here what it did when monad was tested with it: ${what}. So monad does not start it.`);
   await acp.newSession([], bait);
+  await wholeList(acp, signal);
   for (const [name, command] of [[TRIAL_MODELS[0], UNASKED], [TRIAL_MODELS[1], ASKED]] as const) {
     const [questions, turnedAway] = [heard.questions.length, commands.turnedAway];
     model.begin(command);

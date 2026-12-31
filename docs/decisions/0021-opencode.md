@@ -145,6 +145,10 @@ monad as the model on a loopback port. monad is two models there, because openco
 
 Anything else ends the start with a sentence. A whole start takes one and a half to two seconds.
 
+As a conversation begins or is loaded, opencode waits 5 seconds for its own parts, and answers then with the models that it has read. On a busy computer that is a part of them. It sends the whole list on its own a moment later. So
+monad waits for that, before the trial and before the session's own conversation, until the model of the trial is in it: that one stands in the settings, which opencode reads last. Without that a chat was refused with "That model is not
+offered here", although the model was there. A list that never comes ends the start by its limit of 30 seconds.
+
 ### A question
 
 monad takes a question only when it has exactly the fields that monad knows for that tool, each of the right kind. Then it looks at the
