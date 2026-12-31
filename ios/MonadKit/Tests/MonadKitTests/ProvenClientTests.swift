@@ -351,12 +351,14 @@ private final class CountedKey: DeviceKey {
 
     /// These change nothing there, so nobody has to look at a session because of them.
     @Test func whatOnlyReadsIsNeverInDoubt() async throws {
-        let phone = try await Phone()
+        let phone = try await Phone(), photo = Photo(jpeg: Data([0xFF, 0xD8, 0xFF, 0xFF, 0xD9]))
+        await phone.machine.set(takesPhotos: true)
         let mixed = try await phone.client.startMixedSession()
         let turn = MixedTurn(destination: "synthetic-local", role: "drafter", text: "Draft")
         let reads: [(String, (MachineClient) async throws -> Void)] = [
             ("POST /search", { _ = try await $0.search("a") }), ("POST /mixed/*/preview", { _ = try await $0.previewMixedTurn(turn, in: mixed) }),
             ("POST /challenge", { _ = try await $0.startMixedSession() }), ("GET /projects", { _ = try await $0.projects() }),
+            ("POST /attachments", { try await $0.upload(photo) }), ("POST /attachments/read", { _ = try await $0.photo(photo.sha256) }),
         ]
         for (route, read) in reads {
             for _ in 0..<2 { await phone.machine.sayTwice(route) }
