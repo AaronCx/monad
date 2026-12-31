@@ -163,7 +163,7 @@ import Testing
         await next.end()
     }
 
-    @Test(arguments: ["slow", "away", "left", "locked", "refused"]) func whyAPhotoDidNotGetThrough(what: String) async throws {
+    @Test(arguments: ["slow", "away", "left", "locked", "locked after it", "refused"]) func whyAPhotoDidNotGetThrough(what: String) async throws {
         let isLocked = Mutex(false)
         struct Key: RequestKey {
             let key: SoftwareRequestKey, isLocked: @Sendable () -> Bool
@@ -191,6 +191,10 @@ import Testing
         case "locked":
             isLocked.withLock { $0 = true }
             words = "The message was not sent, because this phone is locked. Unlock it and try again."
+        case "locked after it":
+            // The photo is there, so nobody may read that nothing was sent.
+            await stage.line.after("POST attachments") { isLocked.withLock { $0 = true } }
+            words = "The message was not sent, because this phone is locked. Unlock it and try again."
         default:
             await stage.host.refuse("POST /attachments", 415, "attachment_refused")
             words = "Not sent: a photo did not get through. \(FakeMachine.sentence(of: "attachment_refused"))"
@@ -205,7 +209,7 @@ import Testing
         #expect(stage.states == [.failed(words)])
         #expect(await stage.messages().isEmpty)
         // Each of these is said after one try.
-        #expect(await stage.uploads() == (["slow", "refused"].contains(what) ? 1 : 0))
+        #expect(await stage.uploads() == (["slow", "locked after it", "refused"].contains(what) ? 1 : 0))
         await stage.end()
     }
 
