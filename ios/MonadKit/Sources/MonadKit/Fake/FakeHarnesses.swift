@@ -5,7 +5,7 @@ import Foundation
 /// `modelsOf` and `setOptions` in apps/daemon/src/app/writing.ts, `applyOptions` of the client for Claude Code, and `noteOffer` of the
 /// engine. Not as there: a harness stands as the list says and nobody looks again unless a test says what is found, no model is known but
 /// those that the list or the session names, a hint stays as a test wrote it, and of the commands that monadd does not send only those of Codex are
-/// refused. Who gets a chat is in FakeProviders.
+/// refused, and those of a local model in Claude Code. Who gets a chat is in FakeProviders.
 struct FakeHarnesses: Sendable {
     /// What a session runs on. Nil is the vendor's own.
     struct Choice: Equatable, Sendable {
@@ -15,7 +15,7 @@ struct FakeHarnesses: Sendable {
 
         /// The id of the loop names its model, so it moves with it.
         mutating func follow() {
-            if let model, let loop = FakeHarnesses.loop(backend) { backend = "native:\(loop.provider)/\(model)" }
+            if let model, let loop = FakeHarnesses.loop(backend), !FakeHarnesses.isLocal(backend) { backend = "native:\(loop.provider)/\(model)" }
         }
     }
 
@@ -42,6 +42,10 @@ struct FakeHarnesses: Sendable {
         static let otherProvider = Refusal(
             400, "model_unavailable",
             "A chat with opencode stays with the provider that it began with, because another one would get all of it. For a model of another provider start a new chat.")
+        static let notThere = Refusal(
+            400, "backend_unavailable", "Claude Code cannot use this local model now. Its server may be off, or it holds less text than Claude Code needs.")
+        static let otherLocalModel = Refusal(
+            400, "model_unavailable", "A chat with a local model in Claude Code stays with that model. For another one start a new chat.")
         static let start = Refusal(502, "start_failed", "The session's agent could not start.")
     }
 
@@ -152,14 +156,19 @@ struct FakeHarnesses: Sendable {
         backends.compactMap { $0["id"]?.string }.first { id in known(id)?.contains { $0.id == model } == true }
     }
 
-    /// Provider and model in the id of monad's own loop. Nil for any other id, and for one that names no model.
+    /// Provider and model in the id of monad's own loop, and in that of Claude Code on a local model. Nil for any other id, and for one that names no
+    /// model.
     static func loop(_ backend: String) -> (provider: String, model: String, hasAddress: Bool)? {
-        guard backend.hasPrefix("native:"), let slash = backend.firstIndex(of: "/") else { return nil }
-        let rest = backend[slash...].dropFirst(), address = rest.range(of: "@http")
-        return (String(backend[..<slash].dropFirst("native:".count)), String(rest[..<(address?.lowerBound ?? rest.endIndex)]), address != nil)
+        guard let kind = ["native:", local].first(where: backend.hasPrefix), let slash = backend.firstIndex(of: "/") else { return nil }
+        let rest = backend[slash...].dropFirst(), address = isLocal(backend) ? nil : rest.range(of: "@http")
+        return (String(backend[..<slash].dropFirst(kind.count)), String(rest[..<(address?.lowerBound ?? rest.endIndex)]), address != nil)
     }
 
-    /// The one that a session of the loop has, because its id names it.
+    /// How the id of Claude Code on a local model begins. The provider and the model follow as in one of monad's own loop.
+    static let local = "claude-local:"
+    static func isLocal(_ backend: String) -> Bool { backend.hasPrefix(local) }
+
+    /// The one that a session of the two has, because its id names it.
     static func model(in backend: String) -> String? { loop(backend)?.model }
 
     // MARK: What is there, and what is known of it
@@ -171,7 +180,7 @@ struct FakeHarnesses: Sendable {
 
     /// Somebody wrote the settings of the loop anew. What Claude Code told stays.
     mutating func set(_ providers: [FakeMachine.Provider]?) {
-        let old = backends.filter { $0["id"]?.string?.hasPrefix("native") == true }
+        let old = backends.filter { one in ["native", Self.local].contains { one["id"]?.string?.hasPrefix($0) == true } }
         for id in old.compactMap({ $0["id"]?.string }) { catalog[id] = nil }
         backends = backends.filter { !old.contains($0) } + FakeMachine.Provider.list(providers, on: machine)
         settings = Settings(providers: providers)
@@ -233,10 +242,12 @@ struct FakeHarnesses: Sendable {
             }
             return (catalog[session] ?? ownList(of: session)).map { Self.fill($0, from: everywhere) } ?? everywhere
         }
+        if Self.isLocal(backend) { return known(backend) ?? [ModelChoice(id: loop.model, name: loop.model, efforts: [])] }
         let own = ModelChoice(id: loop.model, name: loop.model)
         if loop.hasAddress { return [own] }
-        let offered = (self.own(of: session) + backends).flatMap { one in
-            Self.loop(one["id"]?.string ?? "")?.provider == loop.provider ? Self.models(one["models"]) ?? [] : []
+        let offered = (self.own(of: session) + backends).flatMap { one -> [ModelChoice] in
+            guard let id = one["id"]?.string, !Self.isLocal(id) else { return [] }
+            return Self.loop(id)?.provider == loop.provider ? Self.models(one["models"]) ?? [] : []
         }
         return offered.contains { $0.id == own.id } ? offered : [own] + offered
     }
@@ -259,7 +270,7 @@ struct FakeHarnesses: Sendable {
         let models = models(of: session, on: now), model = change.model ?? now.model
         if now.backend == Self.opencode, let next = change.model, Self.provider(of: next) != now.model.map(Self.provider) { throw .otherProvider }
         let chosen = models.first { $0.id == model }
-        if model != nil, chosen == nil { throw .model }
+        if model != nil, chosen == nil { throw Self.isLocal(now.backend) ? .otherLocalModel : .model }
         // Which model the vendor runs when nobody chose one is not known, so there any effort will do that one of them has.
         let efforts = chosen == nil ? models.flatMap { $0.efforts ?? [] } : chosen?.efforts ?? []
         if let effort = change.effort, !efforts.contains(effort) { throw .effort }
@@ -280,8 +291,10 @@ struct FakeHarnesses: Sendable {
 
     static let codex = "codex-acp", opencode = "opencode-acp"
     /// Programs behind a gate of monadd's. It looks how they stand before each start, their list holds in every folder, and a chat with one stays there.
-    private static let gated = [codex: "Codex", opencode: "opencode"]
-    static func isGated(_ backend: String) -> Bool { gated[backend] != nil }
+    private static func gated(_ backend: String) -> String? {
+        isLocal(backend) ? "A local model in Claude Code" : [codex: "Codex", opencode: "opencode"][backend]
+    }
+    static func isGated(_ backend: String) -> Bool { gated(backend) != nil }
     /// Who has a model of opencode's.
     private static func provider(of model: String) -> Substring { model.prefix { $0 != "/" } }
     private static let providers: [Substring: String] = [
@@ -297,12 +310,12 @@ struct FakeHarnesses: Sendable {
 
     /// Why nothing is made for a start. How a harness stands is no reason, because that can be old. Only at the gated ones somebody looked just now.
     func refusal(of start: Choice, inFolder: Bool, isFix: Bool, text: String) -> Refusal? {
-        let gated = Self.gated[start.backend]
+        let gated = Self.gated(start.backend), isLocal = Self.isLocal(start.backend)
         if let gated, isFix {
             return Refusal(400, "mode_refused", "\(gated) is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp.")
         }
         // An id of the loop without a model is on the list only to say that none of them can run.
-        guard let entry = entry(start.backend), !start.backend.hasPrefix("native") || entry["models"] != nil else { return .backend }
+        guard let entry = entry(start.backend), !start.backend.hasPrefix("native") || entry["models"] != nil else { return isLocal ? .notThere : .backend }
         if isFix, entry["modes"]?.array?.contains("fix") == false { return .onlyTalks }
         if gated != nil, entry["state"] != "ready" { return entry["hint"]?.string.map { Refusal(400, "backend_unavailable", $0) } ?? .backend }
         if start.backend == Self.opencode, start.model == nil { return .noModel }
@@ -310,7 +323,10 @@ struct FakeHarnesses: Sendable {
         let chosen = start.model.flatMap { model in models?.first { $0.id == model } }
         if Self.loop(start.backend) != nil {
             if start.model != nil, chosen == nil { return .model }
-            return start.effort == nil ? nil : .effort
+            if start.effort != nil { return .effort }
+            // What they say of a price Claude Code makes up there.
+            guard isLocal, text.contains(/^\s*\/(usage|cost|stats)(?!\S)/) else { return nil }
+            return Refusal(400, "command_refused", "This command is not there with a local model.")
         }
         // The settings of a folder can offer other models, so there Claude Code itself is asked.
         if inFolder, gated == nil { return nil }

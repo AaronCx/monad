@@ -831,12 +831,13 @@ public actor FakeMachine: Transport {
         }
     }
 
-    /// monadd looks for a model of its own loop that a start or a choice names and that is not in its list, and at the gated harnesses before each start.
-    /// All else is judged after that.
+    /// monadd looks for a model of its own loop that a start or a choice names and that is not in its list, and at the gated harnesses before each start,
+    /// also before a choice where that is a local model in Claude Code. All else is judged after that.
     private func lookFor(_ asking: Asking) async {
         let route = "\(asking.method) \(asking.path.last ?? "")"
         guard ["POST sessions", "PUT options", "POST provider"].contains(route), let backend = asking.body["backend"]?.string,
-            FakeHarnesses.loop(backend) != nil ? !harnesses.isOffered(backend, to: asking.path.dropFirst().first ?? "") : FakeHarnesses.isGated(backend) && route == "POST sessions"
+            FakeHarnesses.isGated(backend) ? route == "POST sessions" || FakeHarnesses.isLocal(backend)
+                : FakeHarnesses.loop(backend) != nil && !harnesses.isOffered(backend, to: asking.path.dropFirst().first ?? "")
         else { return }
         if heldLook != nil { await withCheckedContinuation { heldLook?.append($0) } }
         harnesses.look()
@@ -1145,7 +1146,7 @@ public actor FakeMachine: Transport {
                 if word != .ask {
                     var about = about(choice.backend, model: choice.model)
                     (about.mode, about.origin) = (isFix ? .fix : .interactive, isChat ? .chat : isCopy ? .copy : picked != nil ? .picked : nil)
-                    if let reason = permissions.reason(against: word, for: device, about: about) { return FakePermissions.refused(reason, word) }
+                    if let reason = permissions.reason(against: word, for: device, about: about) { return FakePermissions.refused(reason, word, with: choice.backend) }
                 }
                 let id = make(
                     title: nil, project: project?.name ?? picked?.name ?? named, backend: choice.backend, model: choice.model, effort: choice.effort,
@@ -1230,7 +1231,7 @@ public actor FakeMachine: Transport {
                     guard body == [:] else { return Self.invalid }
                     if talk.summary.state == .closed { return (409, Self.refusal("session_closed", "This session is closed.")) }
                     if let reason = permissions.reason(against: word, for: device, about: about(talk.summary)) {
-                        return FakePermissions.refused(reason, word)
+                        return FakePermissions.refused(reason, word, with: talk.summary.backend)
                     }
                     if talk.summary.permissions != word {
                         if turns[id] != nil { return (409, Self.refusal("turn_running", "The agent is still answering. Wait until it is done, or stop it first.")) }
