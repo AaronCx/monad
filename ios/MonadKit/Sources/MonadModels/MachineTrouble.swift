@@ -126,12 +126,15 @@ extension MachineModel {
     /// Whether `wayLine` is about what can be allowed in Settings of this phone.
     public var canAllowWay: Bool { (reach == .online ? openWay : way).isRefused }
 
-    /// The same for VoiceOver. There is no line once the computer cannot be reached, and whoever heard of a way has to hear that. Nil while the phone still
+    /// The same for VoiceOver. No line names a way once the computer cannot be reached, and whoever heard of one has to hear that. Nil while the phone still
     /// connects: most breaks are over before anyone has to know.
     public var wayWords: String? {
         guard info?.supportsWays ?? way.hasHome else { return nil }
-        if let wayLine { return [wayLine, wayCommand].compactMap(\.self).joined(separator: " ") }
-        return reach.isHopeful ? nil : stateLine
+        switch reach {
+        case .online: return [wayLine, wayCommand].compactMap(\.self).joined(separator: " ")
+        case .connecting: return nil
+        case .off, .unpaired: return wayLine.map { "\(stateLine). \($0)" } ?? stateLine
+        }
     }
 
     /// The list of computers is on screen now. Whoever opens it reads what it says.
