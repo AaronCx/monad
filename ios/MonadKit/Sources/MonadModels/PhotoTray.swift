@@ -22,6 +22,12 @@ public final class PhotoTray {
     public private(set) var items: [Item] = []
     /// What became of a photo. It stands until the next choice, a removed photo, or an empty field.
     public private(set) var notice: String?
+    /// How many came by the last choice. It is another one each time, also where as many came.
+    public struct Added: Equatable, Sendable {
+        public var count: Int
+        fileprivate var turn: Int
+    }
+    public private(set) var added: Added?
     /// Somebody tapped the button where it does nothing, and wants to know why.
     public var asksWhy = false
 
@@ -57,7 +63,7 @@ public final class PhotoTray {
 
     /// One after the other: a large one takes much memory until it is small.
     private func makeAll() async {
-        var (missed, twice) = (0, 0)
+        var (came, missed, twice) = (0, 0, 0)
         while !loads.isEmpty {
             let (id, load) = loads.removeFirst()
             guard items.contains(where: { $0.id == id }) else { continue }
@@ -72,11 +78,13 @@ public final class PhotoTray {
                     // It is here again.
                     items[other].isGone = false
                     made(photo)
+                    came += 1
                 } else { twice += 1 }
                 items.remove(at: index)
             } else if let photo {
                 items[index].sha256 = photo.sha256
                 made(photo)
+                came += 1
             } else {
                 items.remove(at: index)
                 missed += 1
@@ -86,6 +94,7 @@ public final class PhotoTray {
         loop = nil
         let said = [missed > 0 ? PhotoWords.notLoaded(missed) : nil, twice > 0 ? PhotoWords.thereAlready(twice) : nil].compactMap(\.self)
         if !said.isEmpty { notice = said.joined(separator: " ") }
+        if came > 0 { added = Added(count: came, turn: (added?.turn ?? 0) + 1) }
     }
 
     /// The next one is made at once, also where iOS does not hear that nobody waits for this one.

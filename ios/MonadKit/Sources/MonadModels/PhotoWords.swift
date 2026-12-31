@@ -1,14 +1,21 @@
 import MonadKit
 
 /// What the app says of the photos of a message.
-enum PhotoWords {
+public enum PhotoWords {
     /// What somebody was about to do when photos cannot go, and so what helps.
     enum Moment { case adding, chosen, again }
 
-    private static func photos(_ count: Int) -> String { count == 1 ? "1 photo" : "\(count) photos" }
+    public static func photos(_ count: Int) -> String { count == 1 ? "1 photo" : "\(count) photos" }
+    /// Above it where it is shown large, and what a tile is called.
+    public static func title(_ number: Int, of count: Int) -> String { "Photo \(number) of \(count)" }
+    /// The same in a conversation, as its words are called there.
+    public static func yours(_ number: Int, of count: Int) -> String { "You: photo \(number) of \(count)" }
 
     // MARK: Where one writes
 
+    public static let loading = "Loading the photos. One that is only in iCloud can take a while."
+    public static func added(_ count: Int) -> String { "\(photos(count)) added." }
+    public static let removed = "Photo removed."
     static func notLoaded(_ count: Int) -> String {
         count == 1
             ? "This photo could not be loaded. If it is in iCloud, check the connection and choose it again."
@@ -64,6 +71,22 @@ enum PhotoWords {
     // MARK: On their way
 
     static func sending(_ number: Int, of count: Int) -> String { count == 1 ? "Sending the photo" : "Sending photo \(number) of \(count)" }
+    /// At a message in a conversation. `inDoubt`: an earlier try can have arrived.
+    static func sending(_ way: PhotoOnItsWay, isSigned: Bool, inDoubt: Bool) -> String {
+        "\(sending(way.number, of: way.count)). Keep the app open.\(isSigned ? " Your fingerprint comes after the last one." : "")"
+            + (inDoubt ? " An earlier try may have arrived." : "")
+    }
+
+    // MARK: In the place of a photo
+
+    static func none(_ miss: PhotoMiss, isAway: Bool, on machine: String) -> String {
+        switch miss {
+        case .missed: isAway ? "\(machine) is away. The photo comes when it is back." : "This photo did not come through."
+        case .gone: "This photo is not on \(machine) any more."
+        case .unreadable: "This photo cannot be shown."
+        case .removed: "\(machine) removed this phone. Pair it again to see this photo."
+        }
+    }
 
     // MARK: At a start
 
