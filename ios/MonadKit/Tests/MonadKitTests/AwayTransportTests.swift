@@ -119,18 +119,21 @@ private final class Road: Sendable {
     }
 
     /// So many pauses have begun until now, and so many of them go on. One look has two, its head start and its end. Each time that the relay gets its second
-    /// is one more.
-    func waits(_ waiting: Int, of begun: Int) async throws {
-        try await eventually("\(waiting) of \(begun) that wait for the time") {
-            state.withLock { $0.pauses == (begun, begun - waiting) } && clock.sleeping == waiting
+    /// is one more. `knocks`: so many were asked until now. A knock begins beside the pauses, and nobody knows which of them is first.
+    func waits(_ waiting: Int, of begun: Int, knocks: Int? = nil) async throws {
+        try await eventually("\(waiting) of \(begun) that wait for the time, and \(knocks.map(String.init) ?? "any") knocks") {
+            state.withLock { $0.pauses == (begun, begun - waiting) && (knocks ?? $0.knocks.count) == $0.knocks.count } && clock.sleeping == waiting
         }
     }
 
     /// Lets time go by once that is so.
-    func pass(_ milliseconds: Int, waiting: Int, of begun: Int) async throws {
-        try await waits(waiting, of: begun)
+    func pass(_ milliseconds: Int, waiting: Int, of begun: Int, knocks: Int? = nil) async throws {
+        try await waits(waiting, of: begun, knocks: knocks)
         clock.advance(by: .milliseconds(milliseconds))
     }
+
+    /// Whoever asked can have his answer before the one above hears of the change.
+    func has(changes count: Int) async throws { try await eventually("\(count) changes") { changes == count } }
 
     /// A second, or more, in which nobody waits for anything. So the relay can be asked at once.
     func rests(after begun: Int, for time: Duration = .seconds(1)) async throws {
@@ -346,13 +349,13 @@ private final class RoughLine: Transport {
     @Test func aSilentTailscaleLosesNothing() async throws {
         let road = Road([relay: true]), away = road.away()
         let message = Task { try await away.ask("message") }, stream = Task { try await Reader(away.stream()) }
-        try await road.pass(1999, waiting: 2, of: 2)
+        try await road.pass(1999, waiting: 2, of: 2, knocks: 1)
         #expect(road.knocks == [tailnet] && road.tailnetLine.sent.isEmpty)
         road.clock.advance(by: .milliseconds(1))
         #expect(try await message.end == relay)
         #expect(try await stream.end.line == relay)
         #expect(road.knocks == [tailnet, relay] && road.lines.count == 1 && road.tailnetLine.sent.isEmpty)
-        try await eventually("one change") { road.changes == 1 }
+        try await road.has(changes: 1)
         // The one above asks nobody at home for that.
         #expect(road.told.isEmpty && away.isRelay)
         away.close()
@@ -371,7 +374,8 @@ private final class RoughLine: Transport {
     /// It can have been asked too often just now, or the computer's line to it broke and comes back. So it is asked once more, a second after its no.
     @Test func whereNobodyIsThereItIsSaidOnce() async throws {
         let road = Road([tailnet: false]), away = road.away()
-        let first = [Task { try await away.ask("message") }, Task { try await Reader(away.stream()).line }]
+        // Both wait for this look. One that came behind it would begin another one.
+        let first = [Task.immediate { try await away.ask("message") }, Task.immediate { try await Reader(away.stream()).line }]
         try await eventually("a knock") { road.asked == [relay] }
         try await road.pass(600, waiting: 2, of: 2)
         road.says(relay, false)
@@ -395,7 +399,7 @@ private final class RoughLine: Transport {
     @Test(arguments: [true, false]) func aSilentRelayHasTwelveSeconds(comes: Bool) async throws {
         let road = Road([tailnet: false]), away = road.away()
         let message = Task { try await away.ask("message") }
-        try await road.pass(2000, waiting: 2, of: 2)
+        try await road.pass(2000, waiting: 2, of: 2, knocks: 2)
         try await road.pass(8000, waiting: 1, of: 2)
         if comes {
             road.says(relay, true)
@@ -437,7 +441,7 @@ private final class RoughLine: Transport {
     @Test func whereTheRelayWasUsedLastBothAreAskedAtOnce() async throws {
         let road = Road([relay: true]), away = road.away()
         let first = Task { try await away.ask() }
-        try await road.pass(2000, waiting: 2, of: 2)
+        try await road.pass(2000, waiting: 2, of: 2, knocks: 1)
         #expect(try await first.end == relay)
         for count in 1...3 {
             try await road.pass(1000, waiting: 1, of: 2 * count)
@@ -448,9 +452,10 @@ private final class RoughLine: Transport {
             #expect(road.times(of: relay).last == now)
             // The knock was a new connection, and the old one can be dead without a word.
             #expect(road.lines.map(\.renews) == [count])
-            try await road.pass(2000, waiting: 2, of: 2 * count + 2)
+            try await road.pass(2000, waiting: 2, of: 2 * count + 2, knocks: 2 * count + 2)
         }
-        #expect(road.knocks.count == 8 && road.changes == 1)
+        try await road.has(changes: 1)
+        #expect(road.knocks.count == 8)
         away.close()
     }
 
@@ -458,7 +463,7 @@ private final class RoughLine: Transport {
     @Test func aLateYesOfTailscaleTakesOver() async throws {
         let road = Road([relay: true]), away = road.away()
         let opening = Task { try await Reader(away.stream()) }
-        try await road.pass(2000, waiting: 2, of: 2)
+        try await road.pass(2000, waiting: 2, of: 2, knocks: 1)
         let stream = try await opening.end, line = try road.firstLine
         #expect(stream.line == relay)
         line.from(now: .holds)
@@ -472,7 +477,7 @@ private final class RoughLine: Transport {
         line.letGo("message")
         #expect(try await message.end == relay)
         #expect((road.lines + [road.tailnetLine]).flatMap(\.sent) == ["stream", "message", "stream"])
-        try await eventually("two changes") { road.changes == 2 }
+        try await road.has(changes: 2)
         #expect(road.told.isEmpty && !away.isRelay)
         try await road.waits(0, of: 2)
         away.close()
@@ -481,21 +486,22 @@ private final class RoughLine: Transport {
     @Test func aLateNoChangesNothing() async throws {
         let road = Road([relay: true]), away = road.away()
         let opening = Task { try await Reader(away.stream()) }
-        try await road.pass(2000, waiting: 2, of: 2)
+        try await road.pass(2000, waiting: 2, of: 2, knocks: 1)
         let stream = try await opening.end
         road.says(tailnet, false)
         try await road.waits(0, of: 2)
         #expect(try await away.ask() == relay)
         try road.firstLine.say("more", on: "stream")
         try await stream.has(2)
-        #expect(road.knocks == [tailnet, relay] && road.changes == 1 && road.told.isEmpty)
+        try await road.has(changes: 1)
+        #expect(road.knocks == [tailnet, relay] && road.told.isEmpty)
         away.close()
     }
 
     @Test func aRelayThatIsOffTakesNothingFromASlowTailscale() async throws {
         let road = Road([relay: false]), away = road.away()
         let message = Task { try await away.ask("message") }
-        try await road.pass(2000, waiting: 2, of: 2)
+        try await road.pass(2000, waiting: 2, of: 2, knocks: 1)
         try await road.pass(1000, waiting: 2, of: 3)
         try await eventually("its second no") { road.times(of: relay).count == 2 }
         try await road.pass(600, waiting: 1, of: 3)
@@ -547,7 +553,7 @@ private final class RoughLine: Transport {
         away.lookAgain(isAtHome: false)
         #expect(try await second.task.end == "moved")
         #expect(try await away.ask() == tailnet && road.lines.map(\.cuts) == [[.streams]] && road.tailnetLine.renews == 1)
-        try await eventually("two changes") { road.changes == 2 }
+        try await road.has(changes: 2)
         #expect(road.told.isEmpty)
         away.close()
     }
@@ -558,7 +564,8 @@ private final class RoughLine: Transport {
         try await road.rests(after: 2)
         road.silence(tailnet)
         away.lookAgain(isAtHome: false)
-        let message = Task { try await away.ask("message") }
+        // It waits for this look. Behind it, it would begin another one.
+        let message = Task.immediate { try await away.ask("message") }
         try await road.pass(12_000, waiting: 2, of: 4)
         await #expect(throws: URLError(.cannotConnectToHost)) { try await message.end }
         road.tailnetLine.say("more", on: "stream")
@@ -571,7 +578,7 @@ private final class RoughLine: Transport {
     @Test func twelveReasonsAreOneLook() async throws {
         let road = Road([relay: true]), away = road.away()
         let message = Task { try await away.ask("message") }
-        try await road.waits(2, of: 2)
+        try await road.waits(2, of: 2, knocks: 1)
         for _ in 0..<12 { away.lookAgain(isAtHome: false) }
         road.clock.advance(by: .seconds(2))
         #expect(try await message.end == relay)
@@ -580,7 +587,7 @@ private final class RoughLine: Transport {
         try await road.pass(1000, waiting: 1, of: 2)
         road.silence(relay)
         for _ in 0..<12 { away.lookAgain(isAtHome: false) }
-        try await road.waits(2, of: 4)
+        try await road.waits(2, of: 4, knocks: 4)
         road.says(relay, true)
         #expect(try await away.ask() == relay)
         #expect(road.times(of: tailnet) == [.zero, .seconds(3)] && road.times(of: relay) == [.seconds(2), .seconds(3)])
@@ -607,7 +614,7 @@ private final class RoughLine: Transport {
     @Test func theRelayIsNotAskedTwiceInASecond() async throws {
         let road = Road([relay: false]), away = road.away()
         let message = Task { try await away.ask("message") }
-        try await road.pass(2000, waiting: 2, of: 2)
+        try await road.pass(2000, waiting: 2, of: 2, knocks: 1)
         try await road.pass(1000, waiting: 2, of: 3)
         try await eventually("its second no") { road.times(of: relay).count == 2 }
         road.says(relay, true)
@@ -632,27 +639,25 @@ private final class RoughLine: Transport {
     }
 
     /// The phone is in another network when the yes of before comes through. Whoever went by that would send into silence.
-    @Test func aYesOfBeforeDoesNotCount() async throws {
-        for count in 0..<60 {
-            let road = Road(in: [Road.cafe]), away = road.away()
-            let first = Task { try await away.ask() }
-            try await eventually("Tailscale is asked") { road.asked == [tailnet] }
-            road.says(tailnet, true)
-            road.silence(tailnet)
-            // It is on its way for a different time in each of them.
-            for _ in 0..<count * 50 { _ = road.looks }
-            road.go(to: Road.house)
-            away.lookAgain(isAtHome: false)
-            let probe = Task { try await away.ask("probe") }
-            try await eventually("Tailscale is asked here") { road.knocks == [tailnet, tailnet] }
-            away.cut(.streams)
-            // Whoever comes behind that looks anew, and nobody answers him.
-            first.cancel()
-            probe.cancel()
-            _ = await (first.result, probe.result)
-            #expect(!road.tailnetLine.sent.contains("probe"))
-            away.close()
-        }
+    @Test(arguments: 0..<60) func aYesOfBeforeDoesNotCount(count: Int) async throws {
+        let road = Road(in: [Road.cafe]), away = road.away()
+        let first = Task { try await away.ask() }
+        try await eventually("Tailscale is asked") { road.asked == [tailnet] }
+        road.says(tailnet, true)
+        road.silence(tailnet)
+        // It is on its way for a different time in each of them.
+        for _ in 0..<count * 50 { _ = road.looks }
+        road.go(to: Road.house)
+        away.lookAgain(isAtHome: false)
+        let probe = Task { try await away.ask("probe") }
+        try await eventually("Tailscale is asked here") { road.knocks == [tailnet, tailnet] }
+        away.cut(.streams)
+        // Whoever comes behind that looks anew, and nobody answers him.
+        first.cancel()
+        probe.cancel()
+        _ = await (first.result, probe.result)
+        #expect(!road.tailnetLine.sent.contains("probe"))
+        away.close()
     }
 
     /// Its no counts everywhere: it can mean that it was asked too often.
@@ -833,7 +838,7 @@ private final class RoughLine: Transport {
     @Test func whatWasAskedBeforeAReasonSaysNothingBehindIt() async throws {
         let road = Road([relay: true]), away = road.away()
         let first = Task { try await away.ask() }
-        try await road.pass(2000, waiting: 2, of: 2)
+        try await road.pass(2000, waiting: 2, of: 2, knocks: 1)
         #expect(try await first.end == relay)
         try await road.waits(1, of: 2)
         away.cut(.streams)
@@ -842,7 +847,8 @@ private final class RoughLine: Transport {
         try await road.rests(after: 2)
         try await eventually("nobody is asked") { road.asked.isEmpty }
         road.says(tailnet, true)
-        #expect(away.isRelay && road.changes == 1)
+        try await road.has(changes: 1)
+        #expect(away.isRelay)
         road.silence(tailnet)
         #expect(try await away.ask("message") == relay)
         #expect(road.tailnetLine.sent.isEmpty && road.times(of: relay) == [.seconds(2), .seconds(3)])
@@ -852,7 +858,8 @@ private final class RoughLine: Transport {
     /// Home was found. Whoever waits goes there, and nobody needs the end of the look.
     @Test func homeEndsTheLook() async throws {
         let road = Road([tailnet: false]), away = road.away()
-        let message = Task { try await away.ask("message") }, stream = Task { try await Reader(away.stream()).line }
+        // Both wait before home is found. Whoever came behind that would begin another look.
+        let message = Task.immediate { try await away.ask("message") }, stream = Task.immediate { try await Reader(away.stream()).line }
         try await eventually("the relay is asked") { road.asked == [relay] }
         try await road.waits(2, of: 2)
         away.cut(.streams)
@@ -930,9 +937,12 @@ private final class RoughLine: Transport {
         try await road.rests(after: 6)
         switch back {
         case .reason:
-            road.silence(relay)
+            for who in [tailnet, relay] { road.silence(who) }
             line.from(now: .answers(200))
             away.lookAgain(isAtHome: false)
+            // The relay is asked too, and that is over before it is counted below.
+            try await road.waits(2, of: 8, knocks: 5)
+            road.says(tailnet, true)
             #expect(try await away.ask() == tailnet)
         case .answer:
             road.silence(relay)
@@ -940,7 +950,7 @@ private final class RoughLine: Transport {
             try road.firstLine.tell(.broke)
             let next = Task { try await away.ask() }
             // It is still the relay's, and Tailscale is asked behind it.
-            try await road.pass(1999, waiting: 2, of: 8)
+            try await road.pass(1999, waiting: 2, of: 8, knocks: 4)
             #expect(road.knocks.last == relay)
             road.clock.advance(by: .milliseconds(1))
             #expect(try await next.end == tailnet)
@@ -1133,7 +1143,10 @@ private final class RoughLine: Transport {
         try road.firstLine.tell(.broke)
         #expect(road.told == [.broke, .broke])
         try await road.rests(after: 4)
-        #expect(try await away.ask() == relay && road.knocks.count == knocks + 2)
+        #expect(try await away.ask() == relay)
+        // Tailscale is asked beside it, and says no.
+        try await road.waits(0, of: 6)
+        #expect(road.knocks.count == knocks + 2)
         away.close()
     }
 
@@ -1150,7 +1163,7 @@ private final class RoughLine: Transport {
         line.letGo("one", 502)
         #expect(try await pages[0].end == 502)
         let next = Task { try await away.ask() }
-        try await road.pass(2000, waiting: 2, of: 4)
+        try await road.pass(2000, waiting: 2, of: 4, knocks: 2)
         try await eventually("the relay is asked") { road.asked == [tailnet, relay] }
         road.says(relay, true)
         #expect(try await next.end == relay)
@@ -1203,6 +1216,7 @@ private final class RoughLine: Transport {
         line.from(now: .holds)
         let message = Task { try await away.ask("message") }
         try await eventually("a message") { line.sent.last == "message" }
+        try await road.has(changes: 1)
         // The same one, as every answer says it.
         away.set(relay: Road.address(of: relay))
         #expect(away.isRelay && line.cuts.isEmpty && road.changes == 1)
@@ -1234,7 +1248,8 @@ private final class RoughLine: Transport {
         away.set(relay: nil)
         #expect(try await message.end == tailnet)
         try await road.waits(0, of: 4)
-        #expect(road.asked.isEmpty && road.knocks == [tailnet, relay, tailnet, otherRelay] && road.told.isEmpty)
+        try await eventually("nobody is asked") { road.asked.isEmpty }
+        #expect(road.knocks == [tailnet, relay, tailnet, otherRelay] && road.told.isEmpty)
         away.close()
     }
 
@@ -1242,7 +1257,7 @@ private final class RoughLine: Transport {
     @Test func whoeverLeavesDoesNotWaitForTheLook() async throws {
         let road = Road(), away = road.away()
         let (first, second) = (Task { try await away.ask() }, Task { try await away.ask() })
-        try await road.waits(2, of: 2)
+        try await road.waits(2, of: 2, knocks: 1)
         first.cancel()
         await #expect(throws: URLError(.cancelled)) { try await first.end }
         away.close()
@@ -1251,19 +1266,21 @@ private final class RoughLine: Transport {
         away.lookAgain(isAtHome: false)
         away.set(relay: Road.address(of: otherRelay))
         try await road.waits(0, of: 2)
-        #expect(road.tailnetLine.isClosed && road.knocks == [tailnet] && road.asked.isEmpty && road.changes == 0)
+        try await eventually("nobody is asked") { road.asked.isEmpty }
+        #expect(road.tailnetLine.isClosed && road.knocks == [tailnet] && road.changes == 0)
     }
 
     /// The computer was removed while the relay had its second, or while Tailscale was still asked behind it.
     @Test(arguments: [true, false]) func whenItIsClosedNobodyKnocksAnyMore(isRelay: Bool) async throws {
         let road = Road([relay: isRelay]), away = road.away()
         let message = Task { try await away.ask("message") }
-        try await road.pass(2000, waiting: 2, of: 2)
+        try await road.pass(2000, waiting: 2, of: 2, knocks: 1)
         if isRelay { #expect(try await message.end == relay) } else { try await road.waits(2, of: 3) }
         away.close()
         if !isRelay { await #expect(throws: URLError(.cancelled)) { try await message.end } }
         try await road.rests(after: isRelay ? 2 : 3, for: .seconds(60))
-        #expect(road.knocks == [tailnet, relay] && road.asked.isEmpty && road.lines.map(\.isClosed) == (isRelay ? [true] : []))
+        try await eventually("nobody is asked") { road.asked.isEmpty }
+        #expect(road.knocks == [tailnet, relay] && road.lines.map(\.isClosed) == (isRelay ? [true] : []))
     }
 }
 
@@ -1367,9 +1384,11 @@ private final class RoughLine: Transport {
     /// Tailscale is off, the relay says nothing, and the door at home needs longer than usual. The first ones were let go before that, and are not lost.
     @Test func aSlowDoorAtHomeLosesNothing() async throws {
         let road = Road([tailnet: false], in: [Road.house]), (ways, _) = road.ways()
-        let message = Task { try await ways.ask("message") }, stream = Task { try await Reader(ways.stream()).line }
+        let message = Task { try await ways.ask("message") }
         try await road.pass(250, waiting: 2, of: 2)
         try await eventually("the relay is asked") { road.asked == [home, relay] }
+        // Behind the message, or nobody could tell whether it waits already when home is found.
+        let stream = Task.immediate { try await Reader(ways.stream()).line }
         try await road.pass(450, waiting: 3, of: 4)
         road.says(home, true)
         #expect(try await message.end == home)
