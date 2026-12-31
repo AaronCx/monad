@@ -64,7 +64,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Claude Code on a local model, in the app | `feat/phone-local-models` | its own pull request: such a chat keeps its model, and agrees once more when the computer wants that. Tried with a stand-in for the computer, not with a real `monadd` and not on an iPhone |
 | Pairing without Tailscale | `feat/pair-at-home` | built on the computer's side, its own pull request: see below. The app does not read the new code yet, and no iPhone has tried it |
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app's side is the next row |
-| Photos in a message, in the app | `feat/phone-photos-app` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried with a stand-in for the computer only, not yet with a real `monadd` and not on an iPhone |
+| Photos in a message, in the app | `feat/phone-photos-app` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried in a simulator, also with a real `monadd` and a made-up model, not on an iPhone |
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
@@ -150,9 +150,11 @@ Built 2026-12-31 on `feat/phone-photos-app`. A person chooses up to five photos,
 
 | Command | Result |
 |---|---|
-| `make test` | 2,331 pass, 0 fail: 898 of the engine (`MonadKit`), 1,433 of what the screens know and do (`MonadModels`) |
+| `make test` | 2,332 pass, 0 fail: 899 of the engine (`MonadKit`), 1,433 of what the screens know and do (`MonadModels`) |
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the drawn photos is in the release |
-| the UI tests, the pictures of the gallery, `make realtest` | not run when this was written: they need a simulator with iOS 27, and the last one a `monadd` with `photos-v1` |
+| the UI tests, in a simulated iPhone Duo with iOS 27.1 at GitHub | 131 pass, 0 fail, 7 skipped: six turn the phone, which does nothing in this simulator, and one opens the photo picker of iOS |
+| the pictures of the gallery | drawn there, and the new ones looked at in light and dark |
+| `make realtest`, `testPhotosInAMessage` | passes, at GitHub and with the relay in the app on top of this: two photos go from the app in a simulator to a real `monadd` before their message, and the app that is started anew has them from the computer. The model behind it is made up |
 | an iPhone | not tried |
 
 - **What goes out is drawn anew**: at most 2,000 pixels on its longest edge and at most 1,500,000 bytes, the right way up, without anything that the camera wrote. The same file
