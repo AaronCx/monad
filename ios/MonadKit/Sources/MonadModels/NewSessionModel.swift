@@ -590,7 +590,7 @@ public final class NewSessionModel: OffersModels {
         // Whoever watches would hear of it each time.
         if seenLine.map({ $0.isWhole == reading.isComplete && $0.line.isSameId(line) }) != true { seenLine = (line, reading.isComplete) }
     }
-    /// Under the chosen model, whole, where there is no page for it. Nil also where the computer does not say it, and for Claude Code.
+    /// Under the chosen model, whole, where there is no page for it. Nil also where the computer does not say it, and for Claude Code on its own models.
     public var whoGetsIt: String? { needsPage ? nil : (entry?.provider?.ask).map(Exact.shown) }
 
     /// What the computer calls the entry that it runs on, where it does not say who gets the chat. The id of one is for no person.
@@ -804,7 +804,9 @@ public final class NewSessionModel: OffersModels {
         } else if page != nil, code == "nonce_refused" || !isSent && !failure.isFinal {
             page?.stays(words)
         } else {
-            let saysWhy = ["model_unavailable", "effort_unavailable"].contains(code) && !Words.saysNoReason(failure)
+            // A local model in Claude Code has no entry that could say why it is off.
+            let isLocal = model.map { ModelItem.isLocal($0.backend) } == true && code == "backend_unavailable"
+            let saysWhy = isLocal || ["model_unavailable", "effort_unavailable"].contains(code) && !Words.saysNoReason(failure)
             (page, outcome) = (nil, Outcome(words: words, about: about, isRefusal: about == .choice, saysWhy: saysWhy))
         }
     }

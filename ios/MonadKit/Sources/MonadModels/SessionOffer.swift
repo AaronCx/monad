@@ -33,7 +33,7 @@ struct SessionOffer: Equatable {
             return
         }
         // An id of monad's own loop names the model as well, and the rows have to stay the same ones when that changes.
-        let place = String(backend.prefix { $0 != "/" })
+        let place = ModelItem.isNative(backend) ? String(backend.prefix { $0 != "/" }) : backend
         var rows = options.models.map {
             var row = ModelItem($0, on: place)
             row.saysWhoGetsIt = modelDecides
@@ -64,6 +64,7 @@ struct SessionOffer: Equatable {
 
     private static func note(for backend: String, _ info: MachineInfo) -> String? {
         guard info.supportsProviders else { return nil }
+        if ModelItem.isLocal(backend) { return ModelWords.keepsItsModel }
         if ModelItem.isNative(backend) { return LoopModel(backend)?.hasAddress == true ? ModelWords.keepsItsModel : nil }
         guard let own = info.harness(of: backend) else { return nil }
         let hasAnother = info.backends?.contains { $0.canBeChosen && info.harness(of: $0.id).map { $0.id != own.id } == true }
@@ -73,7 +74,9 @@ struct SessionOffer: Equatable {
 
 extension MachineInfo {
     /// Whether a chat on this can go to a model of any provider.
-    func canChangeProvider(on backend: String) -> Bool { supportsProviders && LoopModel(backend)?.hasAddress == false }
+    func canChangeProvider(on backend: String) -> Bool { ModelItem.isNative(backend) && canAgree(on: backend) }
+    /// Whether a person can agree in the chat to who gets it, by naming its model. A local model in Claude Code stays with that one.
+    func canAgree(on backend: String) -> Bool { supportsProviders && LoopModel(backend)?.hasAddress == false }
 }
 
 /// The model and effort of the next message, as the computer goes by them: for it no effort is another one than the vendor's own by its name.
