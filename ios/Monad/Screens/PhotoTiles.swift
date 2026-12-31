@@ -163,7 +163,7 @@ struct SaidWithPhotos: View {
     var highestWords: CGFloat?
     /// Whether the photos are on screen, each time that this changes.
     var sees: ((Bool) -> Void)?
-    /// All of a row are drawn at once, and the log of a computer can name any number.
+    /// All of a row are drawn at once, and the log of a computer can name any number. What is not sent yet shows each: nobody signs what is not there.
     private static let most = 20
 
     var body: some View {
@@ -180,7 +180,7 @@ struct SaidWithPhotos: View {
     }
 
     private var tiles: some View {
-        let edge: CGFloat = hashes.count == 1 ? 180 : 96, shown = min(hashes.count, Self.most)
+        let edge: CGFloat = hashes.count == 1 ? 180 : 96, shown = sees == nil ? min(hashes.count, Self.most) : hashes.count
         return VStack(alignment: .trailing, spacing: Look.Gap.hair) {
             ForEach(Array(stride(from: 0, to: shown, by: 3)), id: \.self) { first in
                 HStack(spacing: Look.Gap.hair) {
