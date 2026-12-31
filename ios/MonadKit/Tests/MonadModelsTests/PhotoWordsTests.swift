@@ -116,6 +116,7 @@ import Testing
             PhotoWords.nowhere(on: "Studio")
                 == "A photo of this message is neither on Studio nor on this phone any more. Take the message back, take that photo out and choose it again.")
         #expect(PhotoWords.behind == "Not sent yet, because of the message before it.")
+        #expect(PhotoWords.behindTaken == "Not sent yet, because the message before it was taken back.")
         #expect(
             PhotoWords.notInSight(inDoubt: false) == "A message with photos was not sent yet, because it needs your fingerprint. Go to the end and tap Again.")
         #expect(
