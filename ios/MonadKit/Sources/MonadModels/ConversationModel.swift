@@ -381,8 +381,9 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     /// Whether something lies over it, by the word of each screen that is there: a sheet, the list, or the app's own lock. The question of the phone
     /// for a finger is nothing of that, although the app is not in front then either: the computer can want it a second time right after.
     private var covered: [UUID: Bool] = [:] { didSet { cameOnScreen() } }
-    private struct Sight: Hashable { let message: String, screen: UUID }
-    /// Which messages with photos can be seen below the conversation, by the word of each screen.
+    private struct Sight: Hashable { let message: String, screen: UUID, row: UUID }
+    /// Which messages with photos can be seen below the conversation, by the word of each row. "To the newest" makes them all anew, and then an old one
+    /// goes after the new one has spoken.
     @ObservationIgnored private var inSight: Set<Sight> = []
     /// How many notices there had been when something came to lie over the conversation. One that came later nobody has seen there.
     @ObservationIgnored private var readNotices: Int?
@@ -1017,8 +1018,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     private var isOnScreen: Bool { screens > leaving && machine.isOn && !covered.values.contains(true) }
 
     /// The outbox is below the end of the conversation, and somebody can have scrolled up while the photos went out.
-    public func sees(_ message: String, _ isSeen: Bool, on screen: UUID) {
-        let one = Sight(message: message, screen: screen)
+    public func sees(_ message: String, _ isSeen: Bool, on screen: UUID, by row: UUID) {
+        let one = Sight(message: message, screen: screen, row: row)
         if isSeen { inSight.insert(one) } else { inSight.remove(one) }
     }
 
