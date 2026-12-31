@@ -718,7 +718,7 @@ import Testing
 
     // MARK: What it runs on by then
 
-    private static let server = FakeMachine.Provider("pc", ["qwen", "llama", "phi"], address: "one", sees: ["qwen": true, "llama": false])
+    private static let server = FakeMachine.Provider("pc", ["qwen", "llama", "phi", "gemma"], address: "one", sees: ["qwen": true, "llama": false, "gemma": true])
     private static let other = FakeMachine.Provider("tower", ["grok"], address: "two", sees: ["grok": true])
 
     /// An agent that cannot see gets a sentence in the place of each photo, and nobody would tell the person.
@@ -752,6 +752,70 @@ import Testing
             #expect(await stage.messages() == ["hello"])
             #expect(stage.states == [.failed(words)])
         }
+        await stage.end()
+    }
+
+    /// The person chose another model on this very phone, and the news of the chat still have the one of before. `isAnswered`: the answer to that choice is
+    /// here. Without it nobody knows yet whom the message would go to, so it waits. `words`: nil where the new one may have the photos too.
+    @Test(arguments: [
+        ("native:pc/llama", "Not sent: llama cannot see photos."), ("native:pc/phi", "Not sent: Studio does not know whether phi can see photos."),
+        ("native:tower/grok", "Not sent: this chat runs on grok by now."), ("native:pc/gemma", nil),
+    ] as [(String, String?)], [false, true])
+    func aChoiceOnThisPhoneCountsBeforeTheNewsOfIt(choice: (backend: String, words: String?), isAnswered: Bool) async throws {
+        let stage = try await PhotoStage(model: nil, backend: "native:pc/qwen", set: { await $0.set(providers: [Self.server, Self.other]) })
+        let talk = stage.talk, (photo, answer) = (Gate(), Gate()), asks = choice.backend == "native:tower/grok"
+        await stage.before(upload: 1) { await photo.wait() }
+        let sending = try await stage.tap("look", Self.one)
+        try await eventually("on its way") { await photo.isWaitedFor }
+        await stage.host.withhold("event", "session", "queue")
+        if !isAnswered { await stage.line.after(asks ? "POST provider" : "PUT options") { await answer.wait() } }
+        let item = try #require(talk.modelGroups.flatMap(\.items).first { $0.backend == choice.backend })
+        if asks {
+            #expect(await talk.choose(item) == .asks)
+            talk.saw(.whole, of: try #require(talk.agreement).id)
+            try await eventually("it can be signed") { talk.agreement?.canSign == true }
+        }
+        let choosing = Task { if asks { _ = await talk.agree() } else { _ = await talk.choose(item) } }
+        if isAnswered { await choosing.value } else { try await eventually("the computer has it") { await answer.isWaitedFor } }
+        #expect(await stage.host.summary(of: stage.session)?.backend == choice.backend && talk.summary?.backend == "native:pc/qwen")
+        await photo.open()
+        if !isAnswered {
+            try await eventually("the photo is there") { await stage.uploads() == 1 }
+            // It would be out long before that.
+            for _ in 0..<100 { try await Task.sleep(for: .milliseconds(1)) }
+            #expect(await stage.messages().isEmpty)
+            #expect(stage.states == [.waiting(isUnsure: false)])
+            await answer.open()
+            await choosing.value
+        }
+        await sending.value
+        #expect(talk.summary?.backend == "native:pc/qwen")
+        #expect(await stage.messages() == (choice.words == nil ? ["look 1"] : []))
+        if let words = choice.words { #expect(stage.states == [.failed(words)]) }
+        await stage.end()
+    }
+
+    /// Where each message is signed, nobody signs photos while it is open who gets them.
+    @Test func noFingerWhileAChoiceIsUnderWay() async throws {
+        let stage = try await PhotoStage(signs: true, model: nil, backend: "native:pc/qwen", set: { await $0.set(providers: [Self.server]) })
+        let talk = stage.talk, (number, answer) = (Gate(), Gate())
+        await stage.line.after("POST challenge") { await number.wait() }
+        let sending = try await stage.tap("look", Self.one)
+        try await eventually("the number is on its way") { await number.isWaitedFor }
+        await stage.host.withhold("event", "session", "queue")
+        await stage.line.after("PUT options") { await answer.wait() }
+        let item = try #require(talk.modelGroups.flatMap(\.items).first { $0.backend == "native:pc/llama" })
+        let choosing = Task { await talk.choose(item) }
+        try await eventually("the computer has it") { await answer.isWaitedFor }
+        await number.open()
+        await sending.value
+        #expect(stage.states == [Self.notAsked] && stage.asked.reasons.isEmpty)
+        let again = Task { await talk.sendAgain(try talk.firstBelow().id) }
+        await answer.open()
+        #expect(await choosing.value == .done)
+        try await again.value
+        #expect(stage.states == [.failed("Not sent: llama cannot see photos.")] && stage.asked.reasons.isEmpty)
+        #expect(await stage.messages().isEmpty)
         await stage.end()
     }
 
