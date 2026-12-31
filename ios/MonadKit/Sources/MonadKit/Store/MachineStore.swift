@@ -619,7 +619,7 @@ public actor MachineStore {
 
     private func read(_ session: String, _ sql: String, _ values: SQLite.Value...) throws -> [TranscriptRow] {
         let found = try onDisk { db in try db.query(sql, values: [.text(session)] + values) { $0.blob(0) } }
-        return try found.map { try decode(TranscriptRow.self, from: $0, of: session) }
+        return try found.map { try decode(TranscriptRow.self, from: $0, of: session).withItsPictures }
     }
 
     /// When a part of a conversation cannot be read, the conversation goes, and nothing else does: not the others, and not
