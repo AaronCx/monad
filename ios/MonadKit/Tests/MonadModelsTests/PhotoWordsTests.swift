@@ -67,6 +67,29 @@ import Testing
         #expect(PhotoWords.notSent(PhotoWords.fact(.off(.blind), nil, on: "Studio") ?? "", inDoubt: false) == .failed("Not sent: this model cannot see photos."))
     }
 
+    @Test func inAConversation() {
+        func sending(_ number: Int, _ count: Int, _ isSigned: Bool, _ inDoubt: Bool) -> String {
+            PhotoWords.sending(PhotoOnItsWay(number: number, count: count), isSigned: isSigned, inDoubt: inDoubt)
+        }
+        #expect(sending(2, 5, false, false) == "Sending photo 2 of 5. Keep the app open.")
+        #expect(sending(1, 1, false, false) == "Sending the photo. Keep the app open.")
+        #expect(sending(2, 5, true, false) == "Sending photo 2 of 5. Keep the app open. Your fingerprint comes after the last one.")
+        #expect(sending(1, 1, false, true) == "Sending the photo. Keep the app open. An earlier try may have arrived.")
+        #expect(PhotoWords.title(1, of: 3) == "Photo 1 of 3" && PhotoWords.yours(1, of: 3) == "You: photo 1 of 3")
+        #expect(PhotoWords.photos(1) == "1 photo" && PhotoWords.photos(2) == "2 photos")
+        #expect(PhotoWords.added(1) == "1 photo added." && PhotoWords.added(3) == "3 photos added." && PhotoWords.removed == "Photo removed.")
+        #expect(PhotoWords.loading == "Loading the photos. One that is only in iCloud can take a while.")
+    }
+
+    @Test(arguments: [
+        (.missed, true, "Studio is away. The photo comes when it is back."), (.missed, false, "This photo did not come through."),
+        (.gone, true, "This photo is not on Studio any more."), (.unreadable, false, "This photo cannot be shown."),
+        (.removed, true, "Studio removed this phone. Pair it again to see this photo."),
+    ] as [(PhotoMiss, Bool, String)])
+    func inThePlaceOfAPhoto(miss: PhotoMiss, isAway: Bool, words: String) {
+        #expect(PhotoWords.none(miss, isAway: isAway, on: Self.studio) == words)
+    }
+
     @Test func atAStart() {
         #expect(PhotoWords.sending(2, of: 5) == "Sending photo 2 of 5")
         #expect(PhotoWords.sending(1, of: 1) == "Sending the photo")

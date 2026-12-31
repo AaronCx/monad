@@ -1103,6 +1103,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     public var showsComposer: Bool { summary?.writable != false || hasSomething }
     /// Something to send: words, or a photo.
     public var hasSomething: Bool { !tray.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// What is in the field can go out as it is.
+    public var canSendThis: Bool { hasSomething && canSend && tray.making == 0 && whyNotThese == nil }
     /// Nothing is written and nothing is chosen, so a message can come back into the field.
     public var isFieldEmpty: Bool { draft.isEmpty && tray.isEmpty }
 
@@ -1305,7 +1307,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
 
     public func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard hasSomething, canSend, tray.making == 0, whyNotThese == nil else { return }
+        guard canSendThis else { return }
         let photos = tray.attachments
         // Whoever writes on has read both.
         (problem, outcome) = (nil, nil)
@@ -2015,6 +2017,14 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
 
     // MARK: Photos
 
+    public var computer: MachineModel? { machine }
+
+    /// What stands at a message while its photos are on their way. Nil for any other: that one waits for the message before it.
+    public func sendingPhotos(of one: Outgoing) -> String? {
+        guard let onItsWay, onItsWay.message == one.id, case .waiting(let isUnsure) = one.state else { return nil }
+        return PhotoWords.sending(onItsWay, isSigned: isSigned, inDoubt: isUnsure)
+    }
+
     /// The photos go first, one after the other. None of this is the message, so a line that breaks here leaves no doubt about that. False when the
     /// message does not go out.
     private func bring(_ prompt: NewPrompt, from place: Place) async -> Bool {
@@ -2080,6 +2090,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         if photoOffer == .none { return nil }
         return PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: canChoose, .adding) ?? (tray.room == 0 ? PhotoWords.most : nil)
     }
+    /// With another model it could, and one can be chosen.
+    public var wantsAnotherModel: Bool { canChoose && [.off(.blind), .off(.notKnown)].contains(photoOffer) }
     /// Why a message cannot go out once more with its photos, as that is now. Another try would only bring the same refusal.
     public func whyNotAgain(_ prompt: NewPrompt) -> String? {
         prompt.photos.isEmpty ? nil : PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: canChoose, .again)

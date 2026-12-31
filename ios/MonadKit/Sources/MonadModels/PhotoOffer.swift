@@ -34,6 +34,8 @@ public struct PhotoOnItsWay: Equatable, Sendable {
 /// Where a message with photos is written: in a conversation, and for a new one. So neither the tiles nor what is said beside them cares which it is.
 @MainActor public protocol TakesPhotos: AnyObject {
     var tray: PhotoTray { get }
+    /// The one that has them, or will have them.
+    var computer: MachineModel? { get }
     var photoOffer: PhotoOffer { get }
     /// Photos are chosen, and they cannot go.
     var whyNotThese: String? { get }
@@ -48,6 +50,11 @@ public struct PhotoOnItsWay: Equatable, Sendable {
 extension TakesPhotos {
     /// What is said of photos where one writes: the first that there is.
     public var photoNotice: String? { whyNotThese ?? tray.notice ?? (tray.asksWhy ? whyNoMore : nil) }
+
+    /// Nobody asks it for a photo now, and it comes once this is over.
+    public var isAway: Bool { computer?.reach.isHopeful != true }
+    /// What is said in the place of a photo.
+    public func words(for miss: PhotoMiss) -> String { PhotoWords.none(miss, isAway: isAway, on: computer?.name ?? "") }
 
     /// Each is made small, one after the other. Whoever asked can go meanwhile: the computer holds a conversation only while a screen shows it, and
     /// whoever goes back to the list wants to find them.
