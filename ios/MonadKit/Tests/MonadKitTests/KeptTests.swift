@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 
@@ -128,5 +129,119 @@ import Testing
         try await store.refuse()
         await #expect(throws: (any Error).self) { try await store.save(star: nil) }
         #expect(try await store.star() == Self.star)
+    }
+
+    // MARK: Photos of what was not sent
+
+    /// Larger than a page of the database, with a word at each end by which the file can be searched.
+    private static func photo(_ word: String) -> (sha256: String, jpeg: Data) {
+        let jpeg = Data("\(word) begins".utf8) + Data(repeating: 7, count: 20_000) + Data("\(word) ends".utf8)
+        return (SHA256.hex(jpeg), jpeg)
+    }
+    private static let (whiteboard, error) = (photo("whiteboard"), photo("traceback"))
+    /// Those of the two that a session has here.
+    private func photos(_ session: String, in store: MachineStore) async throws -> [Data] {
+        var all: [Data] = []
+        for one in [Self.whiteboard, Self.error] { if let jpeg = try await store.picture(one.sha256, in: session) { all.append(jpeg) } }
+        return all
+    }
+
+    /// The version before reads the file as it is, so its table comes with the first photo, and the file stays of the same version.
+    @Test func aPhotoStaysForAsLongAsSomethingNamesIt() async throws {
+        let (one, two) = (Self.whiteboard, Self.error)
+        let store = try MachineStore(file: file, owner: "one")
+        try await store.save(draft: "Look", outbox: nil, for: "s")
+        #expect(try await photos("s", in: store) == [])
+        await store.close()
+        #expect(try ask(Self.names) == Self.tables)
+
+        let again = try MachineStore(file: file, owner: "one")
+        try await again.save(draft: "Look", outbox: nil, photos: [one.sha256: one.jpeg, two.sha256: two.jpeg], naming: [one.sha256, two.sha256], for: "s")
+        // Out of the field and into the message, without its bytes once more.
+        try await again.save(draft: "", outbox: Data("[]".utf8), naming: [one.sha256, two.sha256], for: "s")
+        await again.close()
+        #expect(try ask(Self.names) == (Self.tables + ["pictures"]).sorted() && ask("PRAGMA user_version") == ["3"] && ask("SELECT keys FROM owner") == ["one"])
+
+        let last = try MachineStore(file: file, owner: "one")
+        #expect(try await photos("s", in: last) == [one.jpeg, two.jpeg])
+        // The computer has the first one.
+        try await last.save(draft: "", outbox: Data("[]".utf8), naming: [two.sha256], for: "s")
+        #expect(try await photos("s", in: last) == [two.jpeg])
+        #expect(try !isOnDisk("whiteboard") && isOnDisk("traceback"))
+        await last.close()
+    }
+
+    /// The same photo in two conversations is there twice, or the end of one message would take it from the other.
+    @Test func eachConversationHasItsOwnPhotos() async throws {
+        let one = Self.whiteboard, store = try MachineStore(file: file, owner: "one")
+        for session in ["s", "t"] { try await store.save(draft: "", outbox: nil, photos: [one.sha256: one.jpeg], naming: [one.sha256], for: session) }
+        try await store.save(draft: "", outbox: nil, for: "s")
+        #expect(try await photos("s", in: store) == [])
+        #expect(try await photos("t", in: store) == [one.jpeg])
+        // What the computer can give again goes, and this is nowhere else.
+        try await store.forget(session: "t")
+        #expect(try await photos("t", in: store) == [one.jpeg])
+        await store.close()
+    }
+
+    /// Whoever finds the words gone and the photo there, or the other way round, has lost a message.
+    @Test func aPhotoForWhichThereIsNoRoomTakesNothingWithIt() async throws {
+        let one = Self.whiteboard, store = try MachineStore(file: file, owner: "one")
+        try await store.save(draft: "Look", outbox: nil, for: "s")
+        try await store.fill()
+        await #expect(throws: (any Error).self) {
+            try await store.save(draft: "", outbox: Data("[1]".utf8), photos: [one.sha256: one.jpeg], naming: [one.sha256], for: "s")
+        }
+        #expect(try await store.draft(for: "s") == "Look")
+        #expect(try await store.outbox(for: "s") == nil)
+        #expect(try await photos("s", in: store) == [])
+        // The words have room.
+        try await store.save(draft: "", outbox: Data("[1]".utf8), naming: [one.sha256], for: "s")
+        #expect(try await store.draft(for: "s") == "")
+        #expect(try await store.outbox(for: "s") == Data("[1]".utf8))
+        await store.close()
+    }
+
+    /// The version before writes a message without its photos and leaves them there, and nobody opens that conversation again.
+    @Test func aPhotoThatNothingNamesAnyMoreGoesAtTheStart() async throws {
+        let (one, two) = (Self.whiteboard, Self.error)
+        let store = try MachineStore(file: file, owner: "one")
+        // Nothing to look through.
+        try await store.sweep { _ in [] }
+        for session in ["named", "odd", "s", "without"] {
+            try await store.save(
+                draft: "", outbox: Data(session.utf8), photos: [one.sha256: one.jpeg, two.sha256: two.jpeg], naming: [one.sha256, two.sha256], for: session)
+        }
+        await store.close()
+        try change("DELETE FROM outbox WHERE session = 'without'")
+        let again = try MachineStore(file: file, owner: "one")
+        try await again.sweep { data in
+            switch String(decoding: data, as: UTF8.self) {
+            case "named": [one.sha256, two.sha256]
+            case "s": [two.sha256]
+            // It cannot be read.
+            default: nil
+            }
+        }
+        for (session, stay) in [("named", [one.jpeg, two.jpeg]), ("odd", [one.jpeg, two.jpeg]), ("s", [two.jpeg]), ("without", [])] {
+            #expect(try await photos(session, in: again) == stay, "\(session)")
+        }
+        try await again.sweep { _ in [two.sha256] }
+        #expect(try !isOnDisk("whiteboard") && isOnDisk("traceback"))
+        await again.close()
+    }
+
+    /// Paired with another one, the phone shows nothing of the first. Also not where the version before had the file in between: it knows five tables,
+    /// and leaves this one.
+    @Test(arguments: [true, false]) func thePhotosGoWithTheirComputer(wasThereBefore: Bool) async throws {
+        let one = Self.whiteboard, store = try MachineStore(file: file, owner: "one")
+        try await store.save(draft: "", outbox: nil, photos: [one.sha256: one.jpeg], naming: [one.sha256], for: "s")
+        await store.close()
+        #expect(try isOnDisk("whiteboard"))
+        if wasThereBefore { try change("DELETE FROM owner; INSERT INTO owner (keys) VALUES ('two')") }
+        let other = try MachineStore(file: file, owner: "two")
+        #expect(try await photos("s", in: other) == [])
+        #expect(try !isOnDisk("whiteboard"))
+        await other.close()
     }
 }
