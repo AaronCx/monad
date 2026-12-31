@@ -24,21 +24,33 @@ public final class WaysTransport: Transport {
     /// A yes that comes until then still counts.
     static let limit = Duration.seconds(3)
 
-    private enum Place: Hashable { case tailnet, home(HomeAddress) }
+    /// Home by the number of its line, and not by its address: what becomes of one that was left says nothing of a newer one to the same address.
+    private enum Place: Hashable { case tailnet, home(Int) }
     /// `unsure`: the next request looks first. `looking`: requests wait. `released`: they go through Tailscale, and the look goes on.
     private enum Phase { case unsure, looking, released, sure }
 
     private struct Home {
+        let number: Int
         let address: HomeAddress
-        let line: any Transport
+        let line: any Transport & AnyObject
         /// Those of this phone that lead there.
         var networks: [PhoneNetwork]
+    }
+
+    /// One on which something could still end well when it was left. Whatever is under way there keeps the line, and nothing else has to.
+    private struct Left {
+        weak var line: (any Transport & AnyObject)?
+        let address: HomeAddress
+        let networks: [PhoneNetwork]
     }
 
     private struct State {
         var homes: SavedHomes
         /// The last one that said yes. It stays until a look has ended, also when requests go through Tailscale meanwhile.
         var home: Home?
+        /// How many lines there were at home.
+        var lines = 0
+        var left: [Left] = []
         var phase = Phase.unsure
         /// How often it said yes in a row, broke then, and gave no answer in between.
         var breaks = 0
@@ -57,7 +69,10 @@ public final class WaysTransport: Transport {
         var now = WayNow()
         var isClosed = false
 
-        var place: Place { if now.isHome, let home { .home(home.address) } else { .tailnet } }
+        var place: Place { if now.isHome, let home { .home(home.number) } else { .tailnet } }
+
+        /// One that broke twice gets one more try, and not two.
+        mutating func forgive() { breaks = min(breaks, 1) }
     }
 
     private let tailnet: any Transport
@@ -132,6 +147,7 @@ public final class WaysTransport: Transport {
             state.homes.addresses = addresses
             (state.now.hasHome, state.now.isRefused, state.now.isSilent) = (!addresses.isEmpty, false, false)
             if let home = state.home, !addresses.contains(home.address) { leave(&state, .all) }
+            cut(&state) { !addresses.contains($0.address) }
             (state.breaks, state.hasAskedFar) = (0, false)
             if addresses.isEmpty { rest(&state) } else { begin(&state) }
         }
@@ -141,8 +157,8 @@ public final class WaysTransport: Transport {
     public func lookAgain() {
         change { state in
             guard !state.homes.addresses.isEmpty, !state.isClosed else { return }
-            // One that broke twice gets one more try, and not two.
-            (state.tailnetFailed, state.hasAskedFar, state.breaks) = (false, false, min(state.breaks, 1))
+            state.forgive()
+            (state.tailnetFailed, state.hasAskedFar) = (false, false)
             // iOS can tell of one change many times. While it asks the person, only a new knock is sure to hear the answer.
             if state.looking != nil, !state.now.isRefused, state.networks == net.networks() { return }
             begin(&state)
@@ -172,22 +188,28 @@ public final class WaysTransport: Transport {
 
     private func heard(_ status: Int, on place: Place) {
         state.withLock { state in
-            guard place == .tailnet else { return state.breaks = 0 }
+            if case .home(let number) = place {
+                if number == state.home?.number { state.breaks = 0 }
+                return
+            }
             state.tailnetFailed = false
-            // Tailscale answers so for a monadd that is not there, and the door at home can be open again before.
-            if 502...504 ~= status, state.phase == .sure { state.phase = .unsure }
+            // Tailscale answers so for a monadd that is not there, and the door at home can be open again before. So a home that broke is no worse.
+            if 502...504 ~= status, state.phase == .sure {
+                state.forgive()
+                state.phase = .unsure
+            }
         }
     }
 
     /// Whoever is done with it has to say so: a look keeps it, and while iOS asks the person that one has no end of its own.
     public func close() {
-        let (line, waiting) = state.withLock { state in
+        let (lines, waiting) = state.withLock { state in
             state.isClosed = true
             rest(&state)
             defer { state.waiting = [:] }
-            return (state.home?.line, state.waiting.values.map(\.self))
+            return ([state.home?.line] + state.left.map(\.line), state.waiting.values.map(\.self))
         }
-        line?.close()
+        lines.forEach { $0?.close() }
         tailnet.close()
         waiting.forEach { $0.finish() }
     }
@@ -210,8 +232,17 @@ public final class WaysTransport: Transport {
 
     /// `streams` where what is under way can still end well.
     private func leave(_ state: inout State, _ what: Cut) {
-        if let home = state.home { state.ends.append((home.line, what)) }
+        if let home = state.home {
+            state.ends.append((home.line, what))
+            if what == .streams { state.left = state.left.filter { $0.line != nil } + [Left(line: home.line, address: home.address, networks: home.networks)] }
+        }
         (state.home, state.now.isHome) = (nil, false)
+    }
+
+    /// What was left alone on these lines cannot end well any more.
+    private func cut(_ state: inout State, left isOver: (Left) -> Bool) {
+        state.ends += state.left.filter(isOver).compactMap { one in one.line.map { ($0, .all) } }
+        state.left.removeAll(where: isOver)
     }
 
     private func rest(_ state: inout State) {
@@ -224,6 +255,7 @@ public final class WaysTransport: Transport {
         let networks = net.networks()
         state.networks = networks
         if let home = state.home, Set(networks).isDisjoint(with: home.networks) { leave(&state, .all) }
+        cut(&state) { Set(networks).isDisjoint(with: $0.networks) }
         let homes = networks.isEmpty ? [] : state.homes.addresses
         let near = homes.filter { home in networks.contains { $0.has(home.host) } }
         // One that works is asked first, or two good addresses would take turns.
@@ -310,8 +342,9 @@ public final class WaysTransport: Transport {
             } else {
                 leave(&state, .streams)
                 let line = net.line(address, signKey)
-                line.onBreak { [weak self] in self?.broke(.home(address), $0) }
-                state.home = Home(address: address, line: line, networks: here)
+                state.lines += 1
+                line.onBreak { [weak self, number = state.lines] in self?.broke(.home(number), $0) }
+                state.home = Home(number: state.lines, address: address, line: line, networks: here)
             }
             state.homes.networks = (state.homes.networks.filter { !here.contains($0) } + here).suffix(8)
             (state.phase, state.looking) = (.sure, nil)
@@ -323,6 +356,7 @@ public final class WaysTransport: Transport {
         change { state in
             guard look == state.look else { return }
             leave(&state, .all)
+            cut(&state) { _ in true }
             state.phase = .sure
             if !isRefused { state.looking = nil }
             (state.now.isRefused, state.now.isSilent) = (isRefused, !isRefused && isNear)

@@ -78,7 +78,7 @@ public struct HomeNet: Sendable {
     public var networks: @Sendable () -> [PhoneNetwork]
     /// Whether the one with this key is there. `refused`: iOS does not let it through, and the answer comes when it does, or never.
     public var knock: @Sendable (_ at: HomeAddress, _ signKey: Data, _ refused: @escaping @Sendable () -> Void) async -> Bool
-    public var line: @Sendable (_ to: HomeAddress, _ signKey: Data) -> any Transport = { NetworkTransport(home: $0, signKey: $1) }
+    public var line: @Sendable (_ to: HomeAddress, _ signKey: Data) -> any Transport & AnyObject = { NetworkTransport(home: $0, signKey: $1) }
     public var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     public init(
