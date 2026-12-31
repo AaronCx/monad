@@ -38,9 +38,10 @@ private let address = "https://studio.example.ts.net:7332"
 /// A computer that is paired already has another address than the code that is under way.
 private let elsewhere = "https://tower.example.ts.net:7332"
 
-private func link(_ dice: inout Dice, address: String = address) throws -> String {
+private func link(_ dice: inout Dice, address: String = address, homes: [String] = []) throws -> String {
     let computer = try ProofComputer(signKey: dice.bytes(32), agreeKey: dice.bytes(32))
-    return try #require(computer.link(address: address, pairingId: dice.id(), secret: dice.text(32), machineId: dice.id()))
+    let homes = homes.map { HomeAddress(host: $0, port: 7333) }
+    return try #require(computer.link(address: address, pairingId: dice.id(), secret: dice.text(32), machineId: dice.id(), homes: homes))
 }
 
 /// A Keychain that writes down what happens to it, and can fail.
@@ -540,7 +541,10 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         _ = phone.news()
         let elsewhere = try link(&phone.dice, address: "https://monad.example:7332")
         let old = "monad-pair://v1?u=https://studio.example.ts.net:7332&p=x&s=y&m=z"
-        for (text, notice) in [("", PairingNotice.noLink), ("https://example.com", .noLink), (old, .olderMonad), (elsewhere, .notInTailnet), (elsewhere + "x", .noLink)] {
+        let atHome = try link(&phone.dice, homes: ["192.168.50.20"])
+        for (text, notice) in [
+            ("", PairingNotice.noLink), ("https://example.com", .noLink), (old, .olderMonad), (elsewhere, .notInTailnet), (elsewhere + "x", .noLink), (atHome, .noLink),
+        ] {
             phone.send(.read(text))
             #expect(phone.flow.notice == notice && phone.flow.state == .scan && phone.news() == [], "\(text)")
         }
