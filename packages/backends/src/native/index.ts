@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
-import { attachmentLink, type BackendHooks, BackendSetupError, monadStateDir, pictureGone, type RunOptions, type SessionBackend } from "@aaroncx/engine";
+import { attachmentGone, attachmentLink, type BackendHooks, BackendSetupError, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
 import { parseBackendId, type SessionMode, type SessionRecord, USAGE_PARTIAL_META_KEY } from "@aaroncx/protocol";
 import { type LanguageModelMiddleware, tool, wrapLanguageModel } from "ai";
 import { z } from "zod";
@@ -186,13 +186,18 @@ export class NativeBackend implements SessionBackend {
       context: (toolCallId) => ({ ...context, toolCallId }),
       onError: hooks.onError,
       picture: (picture) => {
-        const [block] = hooks.withPictures?.([attachmentLink(picture)]) ?? [];
-        return block?.type === "image" ? { type: "file", mediaType: block.mimeType, data: block.data } : pictureGone(picture);
+        const [block] = hooks.withAttachments?.([attachmentLink(picture)]) ?? [];
+        return block?.type === "image" ? { type: "file", mediaType: block.mimeType, data: block.data } : attachmentGone(picture);
+      },
+      file: (file) => {
+        const [block] = hooks.withAttachments?.([attachmentLink(file)]) ?? [];
+        return block?.type === "text" ? block.text : attachmentGone(file);
       },
       onStats: options.onStats ?? (() => {}),
       ownCalls: new Set(),
       elided: new Set(),
       saidLimit: SAID_LIMIT,
+      oldFiles: new Map(),
       oldPictures: 0,
       refusedPictures: new Set(),
       doubtedPictures: new Set(),
@@ -276,7 +281,7 @@ export class NativeBackend implements SessionBackend {
       return;
     }
     const runsOn = this.modelOf(backend, config);
-    this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, oldPictures: 0, refusedPictures: new Set(), doubtedPictures: new Set(), takenPictures: new Set(), pictureSizes: new Map(), tokensPerChar: undefined };
+    this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, oldFiles: new Map(), oldPictures: 0, refusedPictures: new Set(), doubtedPictures: new Set(), takenPictures: new Set(), pictureSizes: new Map(), tokensPerChar: undefined };
     this.backend = backend;
     this.configured = config;
   }

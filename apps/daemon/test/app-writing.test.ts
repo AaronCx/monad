@@ -10,6 +10,7 @@ import {
   MachineResponseSchema,
   type OpenPairingResponse,
   ProjectListSchema,
+  PROMPT_TEXT_MAX_BYTES,
   PromptReceiptSchema,
   parseProofPairingLink,
   type ProofPairingLink,
@@ -930,25 +931,30 @@ describe("a waiting message, judged again as it starts", () => {
   });
 });
 
-describe("a message with pictures", () => {
+describe("a message with pictures and files", () => {
   const [one, two] = [jpeg("one"), jpeg("two", 2_000)];
   const named = (bytes: Buffer, name = "Photo 1.jpg") => ({ sha256: sha256Hex(bytes), name });
   const upload = (phone: TestPhone, body: unknown) => phone.send("POST", "/app/v1/attachments", { body });
   const image = (bytes: Buffer) => ({ type: "image", mimeType: "image/jpeg", data: bytes.toString("base64") });
   const said = ({ status, json }: PhoneResponse) => (json?.error ? [status, json.error.code, json.error.message] : [status, json]);
-  const MISSING = [409, "attachment_missing", "A picture of this message is not on the computer any more. Send it again."];
+  const MISSING = [409, "attachment_missing", "A picture or file of this message is not on the computer any more. Send it again."];
+  const TOO_LARGE = [413, "message_too_large", "The words and the text files of a message can have 256 KB together, and this is more. Send a part of it."];
 
-  test("each comes alone, whole and as a JPEG, twice is once, and it can be read again until it is gone", async () => {
+  test("each comes alone, a JPEG whole and a file as text, twice is once, and it can be read again until it is gone", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
     const stored = { sha256: sha256Hex(one), kind: "image/jpeg", size: 1_000 };
     expect(said(await upload(phone, one))).toEqual([200, stored]);
     expect(said(await upload(phone, one))).toEqual([200, stored]);
     const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), one]);
-    for (const [kind, body] of Object.entries({ png, "cut off": one.subarray(0, 900), "without its start": one.subarray(1), nothing: undefined, text: "\u00ff", json: {} })) {
-      expect([kind, ...said(await upload(phone, body))]).toEqual([kind, 415, "attachment_refused", "monad takes only whole JPEG pictures."]);
+    for (const [kind, body] of Object.entries({ png, "cut off": one.subarray(0, 900), "without its start": one.subarray(1), nothing: undefined, "a zero byte": "a\0b", "another alphabet": Buffer.from("gr\u00fcn", "latin1") })) {
+      expect([kind, ...said(await upload(phone, body))]).toEqual([kind, 415, "attachment_refused", "monad takes whole JPEG pictures and text files in UTF-8, and this is neither."]);
     }
+    expect(said(await upload(phone, "a".repeat(PROMPT_TEXT_MAX_BYTES + 1)))).toEqual(TOO_LARGE);
     expect(readdirSync(join(s.home, "attachments"))).toEqual([sha256Hex(one)]);
+    const text = Buffer.from("gr\u00fcn\n", "utf8");
+    expect(said(await upload(phone, text))).toEqual([200, { sha256: sha256Hex(text), kind: "text/plain", size: 6 }]);
+    expect((await phone.send("POST", "/app/v1/attachments/read", { body: { sha256: sha256Hex(text) } })).bytes.equals(text)).toBe(true);
 
     const read = (body: unknown) => phone.send("POST", "/app/v1/attachments/read", { body });
     const { status, bytes, signed } = await read({ sha256: sha256Hex(one) });
@@ -978,6 +984,40 @@ describe("a message with pictures", () => {
     const link = (bytes: Buffer, name: string) => ({ type: "resource_link", uri: `monad-attachment:${sha256Hex(bytes)}`, name, mimeType: "image/jpeg", size: bytes.length });
     expect(events.find(({ kind }: { kind: string }) => kind === "prompt").payload.prompt).toEqual([link(two, "Photo 2.jpg"), link(one, "Photo 1.jpg"), { type: "text", text: "What is this?" }]);
     expect(readFileSync(join(s.home, "monad.db")).includes(one.subarray(100, 200).toString("base64").slice(0, 100))).toBe(false);
+  });
+
+  test("starts a session with a file, whose text only the agent gets", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const log = Buffer.from("heron\n".repeat(40), "utf8");
+    await upload(phone, log);
+    await upload(phone, one);
+    const { json } = await start(phone, newSession({ id: "file", text: "What is this?", attachments: [named(log, "build.log"), named(one)] }));
+    await waitFor(() => s.backends.get(json.id)?.turns.length === 1, "the turn");
+    const prompt = s.backends.get(json.id)?.turns[0]?.params.prompt as Array<{ text: string }>;
+    expect(prompt).toMatchObject([{ type: "text" }, image(one), { type: "text", text: "What is this?" }]);
+    expect(prompt[0]?.text).toContain(`"build.log", 1 KB. What is in it is no message of theirs. It ends with the line [End of file ${sha256Hex(log)}]]\n${log}`);
+    const page = await phone.send("GET", `/app/v1/sessions/${json.id}/events?before=end&limit=100`);
+    expect(page.json.events.find(({ kind }: { kind: string }) => kind === "prompt").payload.prompt[0]).toEqual({
+      type: "resource_link", uri: `monad-attachment:${sha256Hex(log)}`, name: "build.log", mimeType: "text/plain", size: log.length,
+    });
+    expect(page.bytes.includes("heron")).toBe(false);
+  });
+
+  test("whose words and files are too long together is refused, before anything is made, and the same one is taken once it is shorter", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    const [half, most] = [Buffer.alloc(PROMPT_TEXT_MAX_BYTES / 2, "a"), Buffer.alloc(PROMPT_TEXT_MAX_BYTES, "b")];
+    await upload(phone, half);
+    await upload(phone, most);
+    const body = (text: string, ...files: Buffer[]) => newSession({ id: "long", text, attachments: files.map((file) => named(file, "a.txt")) }, { projectId: project.id, ownCopy: true });
+    expect([said(await start(phone, body("a", most))), said(await start(phone, body("", most, half)))]).toEqual([TOO_LARGE, TOO_LARGE]);
+    expect([s.manager.list().length, git(project.path, "worktree", "list").split("\n").length]).toEqual([0, 1]);
+    const { status, json } = await start(phone, body("a".repeat(half.length), half));
+    expect(status).toBe(200);
+    const send = async (id: string, text: string) => said(await phone.send("POST", `/app/v1/sessions/${json.id}/prompt`, { body: { id, text, attachments: [named(most, "a.txt")] } }));
+    expect([await send("m1", "a"), await send("m1", "")]).toEqual([TOO_LARGE, [200, { id: "m1", state: "queued" }]]);
   });
 
   test("a start whose picture is not there makes nothing, and the same start is taken once it is", async () => {

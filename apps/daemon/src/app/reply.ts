@@ -102,7 +102,7 @@ export class Reply {
     }
   }
 
-  /** Bytes as they are, those of a picture. Only a request whose proof fits gets them. */
+  /** Bytes as they are, those of a picture or a file. Only a request whose proof fits gets them. */
   bytes(status: number, body: Uint8Array): void {
     if (!this.proven) {
       throw new Error("a Reply gives bytes only for a request whose proof fits");

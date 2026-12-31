@@ -13,13 +13,13 @@ import { PermissionsRefusalSchema, PermissionsSchema, SessionIdSchema, SessionMo
 
 // ---------------------------------------------------------------- limits
 
-/** The longest text of one message, in UTF-8 bytes. */
+/** The longest text of one message, in UTF-8 bytes. Since files-v1 its text files count in it. */
 export const PROMPT_TEXT_MAX_BYTES = 256 * 1024;
 /** Messages that may wait for the turn of one session to end. */
 export const QUEUE_MAX = 20;
 /**
  * The body of a start or a message may be this large: a text of PROMPT_TEXT_MAX_BYTES in JSON, where a control
- * character takes six bytes. Every other route but that of a picture (ATTACHMENT_MAX_BYTES) keeps the listener's 64 KiB.
+ * character takes six bytes. Every other route but that of an attachment (ATTACHMENT_MAX_BYTES) keeps the listener's 64 KiB.
  */
 export const WRITE_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 /** Changes of a model or an effort by one device within a minute (PUT /app/v1/sessions/:id/options); one more is refused. */
@@ -74,11 +74,12 @@ const PromptTextSchema = z
 
 /**
  * POST /app/v1/sessions/:id/prompt, and the first message of a start. NewPrompt in the phone's code. Since photos-v1 it can have
- * pictures, and only with one its text can be empty. Beside one a text of blanks is taken for empty, as Claude's interface refuses it.
+ * pictures, since files-v1 text files, and only with one of them its text can be empty. Beside one a text of blanks is taken for empty, as
+ * Claude's interface refuses it.
  */
 export const NewPromptSchema = z
   .strictObject({ id: PromptIdSchema, text: PromptTextSchema, attachments: AttachmentRefsSchema.optional() })
-  .refine(({ text, attachments }) => text !== "" || attachments !== undefined, { error: "a message has words or a picture" })
+  .refine(({ text, attachments }) => text !== "" || attachments !== undefined, { error: "a message has words or an attachment" })
   .transform((prompt) => (prompt.attachments && prompt.text.trim() === "" ? { ...prompt, text: "" } : prompt));
 export type NewPrompt = z.infer<typeof NewPromptSchema>;
 
@@ -202,7 +203,7 @@ export const QueuedPromptSchema = z.strictObject({
    * yes, so where nothing asks it waits until the session asks again. Absent on every other message.
    */
   withDenial: z.literal(true).optional(),
-  /** photos-v1: its pictures. Absent on a message without one. */
+  /** photos-v1: its pictures, and since files-v1 its text files. Absent on a message without one. */
   attachments: z.array(AttachmentSchema).optional(),
 });
 export type QueuedPrompt = z.infer<typeof QueuedPromptSchema>;

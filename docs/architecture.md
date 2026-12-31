@@ -452,7 +452,7 @@ a device, and while a device is paired, and has twenty-nine standard routes unde
 a nonce, the machine, the machine stream, remove itself, since milestone 3a the sessions, their marks, a session's log
 in pages or as a stream, and the search, since milestone 3b the registered folders and those of an area, a start, a
 message, the queue, the model and effort, another provider, who says yes, cancel and close, since milestone 4 the open questions and
-the answer to one, since milestone 5 the tokens that the sessions used, and a picture for a message and the same picture again); nothing of the master listener exists on it, and everything else is 404 for a paired phone and 401 for everybody else. A request to switch protocols
+the answer to one, since milestone 5 the tokens that the sessions used, and a picture or a text file for a message and the same one again); nothing of the master listener exists on it, and everything else is 404 for a paired phone and 401 for everybody else. A request to switch protocols
 (Upgrade) or for a tunnel (CONNECT) is cut on both listeners.
 
 Where the person switched it on (`home` in `app.json`, off by default), a phone in the same network gets to these routes without Tailscale (decision record 0023):
@@ -521,10 +521,10 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   (`packages/engine/src/projects.ts`). That last one works in the folder itself, is not trusted, asks before every
   command and change, and has no copy, no fix mode, no project's instructions and no checks
   tool (decision record 0014, "Folders of an area"). A cancel too, and ten a minute for one device;
-- pictures in a message (capability `photos-v1`, decision record 0024): `POST /app/v1/attachments` takes a JPEG as the body itself, and `POST /app/v1/attachments/read`
+- pictures and text files in a message (capabilities `photos-v1` and `files-v1`, decision record 0024): `POST /app/v1/attachments` takes a JPEG or UTF-8 text as the body itself, and `POST /app/v1/attachments/read`
   gives it back by its hash. A start and a message name at most five in `attachments`. The files are in `$MONAD_HOME/attachments` (`Attachments` in
   `packages/engine/src/attachments.ts`), 2 GB at most, the oldest going first, and the log names them as `monad-attachment:<sha256>`. `Attachments.forAgent` alone puts the bytes in, as a
-  message goes to the agent. `seesPictures` on a backend, a model and a session's options says who sees them, as far as monad knows. `photos-examples.json` has the requests with
+  message goes to the agent, those of a text file as text between two lines that say what it is and where it ends. `seesPictures` on a backend, a model and a session's options says who sees them, as far as monad knows. `photos-examples.json` and `files-examples.json` have the requests with
   their answers for the tests of both sides;
 - who says yes in a session (capability `modes-v1`, decision record 0018): `?permissions=skip` in the address of a start and of a
   message, and `POST /app/v1/sessions/<id>/asking?permissions=skip`, each always signed, so that the signature covers it;

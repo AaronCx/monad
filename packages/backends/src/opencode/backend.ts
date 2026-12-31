@@ -100,10 +100,14 @@ function no({ options }: RequestPermissionRequest): RequestPermissionResponse {
 const chosen = ({ options }: RequestPermissionRequest, { outcome }: RequestPermissionResponse): string | undefined =>
   outcome.outcome === "selected" ? options.find(({ optionId }) => optionId === outcome.optionId)?.kind : undefined;
 
-/** Whether opencode would take a message for its command `/compact` and drop what else is in it. It reads the texts as one, without the blanks around them. */
+/**
+ * Whether a message has opencode's command `/compact` and more beside it. opencode reads the texts as one, without the blanks around them. Where
+ * that begins with the command, it drops all else. Behind the text of a phone's file the command is only a word, and nobody would hear of that.
+ */
 function losesWords(prompt: PromptRequest["prompt"]): boolean {
-  const text = prompt.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n").trim();
-  return /^\/compact(?!\S)/.test(text) && (text !== "/compact" || prompt.some(({ type }) => type !== "text"));
+  const texts = prompt.flatMap((block) => (block.type === "text" ? [block.text] : []));
+  const [text, last] = [texts.join("\n").trim(), texts.at(-1)?.trim() ?? ""];
+  return [text, last].some((each) => /^\/compact(?!\S)/.test(each)) && (text !== "/compact" || prompt.some(({ type }) => type !== "text"));
 }
 
 /**

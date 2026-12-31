@@ -63,8 +63,22 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app shows it in its list and can start it, and has nothing of its own for it |
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app does not use it yet |
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
+| Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7, 8 and 10 | | not started |
+
+## Text files in a message
+
+Built 2026-12-30 on `feat/files`, on top of the next section. A log, code, a table or the text of a PDF goes the way of a picture: the same two routes, the same store, up to five of both in a message.
+Decision record 0024, "Text files", has the rules.
+
+- **What a file is, its bytes say**: a whole JPEG, or UTF-8 without a zero byte. The words and the files of a message have 256 KiB together, and more is `message_too_large`, before anything is made.
+- **The agent reads it in front of the person's words**, between two lines. The first says that it is no message of the person's and how the last one reads, and that one has the SHA-256 of the file: no file can fake its own end.
+- **The word `ultracode` does nothing in a file**, also where the person wrote nothing to it. A test counts what the pinned Claude Code sends.
+- **The log has a name and no text**, also where Claude Code or Codex would name the session after the file.
+- **monad's own loop** leaves the files of earlier messages out of a request where a model has no room for them, so a long file ends no chat, and takes no small one with it. A message whose own files have no room is not sent, and says so with both numbers and what helps (record 0017, "Text files"). With a local model in Claude Code it names the files too.
+- A PDF is the app's work: it sends the text as `Report.pdf.txt`. `files-examples.json` is for its tests.
+- Not tried: a real model, an iPhone, and a slow line.
 
 ## Pictures in a message
 
@@ -75,7 +89,7 @@ the rules, what gets worse and what was measured.
 - **monad's own loop sends them to a model that sees**, by the word of its server or of `providers.json`, the ten newest of a chat at the most. Any other model reads a sentence in the place of each. Record 0017, "Pictures".
 - **The log has a name and no bytes.** The pictures are in a folder of monad's for a while: the oldest go when 2 GB are full, and a sentence stands for one that is gone.
 - `photos-examples.json` is for the app's tests. An older app shows such a message as a link, and sends none.
-- Not tried: a real model, an iPhone, and a slow line. Text files and PDFs are no part of it.
+- Not tried: a real model, an iPhone, and a slow line.
 
 ## Claude Code on a local model
 

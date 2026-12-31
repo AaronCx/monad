@@ -542,6 +542,25 @@ messages go, and then those of the message itself. So it goes out three times at
 **In the place of a picture** the model reads one of four sentences: `[A picture was here. This model cannot see pictures.]`, `[An older picture was here. It is not sent again.]`,
 `[A picture was here. The server refused a request with it.]`, or `[The picture Photo 1.jpg is not on the computer any more.]`. The log keeps the picture's name. So a chat that goes to a model that cannot see goes on, and back on one that sees it has its pictures again.
 
+## Text files
+
+Since 2026-12-30 the loop also puts the text files of a phone's message (record 0024) in as it reads the log, for every model, in front of the words and with the lines around each that every agent gets. They are text and count as that, and a key that
+stands in one goes to nobody, as with every text of the chat. What is different from the person's own words is that they can go:
+
+- where a chat has no room, the files of earlier messages are weighed, behind the pictures and before what the model wrote is cut, and once more behind that. From the newest on, each for which there is room is in the request.
+  `[The file "build.log" was here. There is no room for it any more, so it is not sent again.]` stands for every other. So the oldest go first, a long one that goes takes no small one with it, and a small one that went before is back then. One that is
+  out counts for no less than when it went, because the server can have refused it, or have counted far more for it than for the rest;
+- a file of the message that is answered stays. **A message that has no room with its files is not sent**, and the log says so: "This message was not sent. With it the chat needs about 52,970 tokens, and there is room for 21,299 beside an answer. Send it again with a part of its files, or
+  choose a model with more room". monad asks every Ollama for 32,768 tokens unless the file says otherwise, so a larger model there would refuse the same files. Where the model itself holds enough, the end is another one: "or give this model more room with its contextWindow in
+  providers.json on the computer: it can hold 131,072". Like every message that no model had, it is out of the chat with its words, and no earlier file goes for it;
+- where the room ends only in the middle of the answer, by what the model read, the message stays in the chat: "The next message goes without the files of this one if there is still no room for them." It does too where the server refused this one as too long, for which
+  the log has the usual sentence;
+- a model with more room has all of them again that were sent.
+
+What stays: a count that is not of this kind of text never ends a turn (record 0011). So a message with a long file can go out although monad takes it for too long, and then no earlier file is beside it, small ones neither. With the next message they are weighed anew.
+
+`packages/backends/test/native/files.test.ts` has each of these.
+
 ## What no provider gets
 
 **No thoughts of another model,** and no key of another provider: record 0011.

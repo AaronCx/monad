@@ -105,7 +105,7 @@ that far: `node:http` hands it to an event of its own, where both listeners clos
   (`+` is a space, though no signed target can hold one); a name the schema does not know, a name twice, an empty name
   or a broken escape is refused with 400 `invalid_request`. A route without a schema takes no parameter at all.
 - **The body** (step 10): at most 64 KiB, or what its route declares (a start, a message and the answer to a
-  question 2 MiB, a picture 1,500,000 bytes, the preview of a mixed turn 300,000 bytes), counted before it is sealed; a declared larger length is
+  question 2 MiB, a picture or a text file 1,500,000 bytes, the preview of a mixed turn 300,000 bytes), counted before it is sealed; a declared larger length is
   refused before a byte is read. A GET has none: one that carries a body is refused.
 
 Every answer has `cache-control: no-store` and `x-content-type-options: nosniff`, and never a CORS header or
@@ -137,8 +137,8 @@ approval key signs the request too ("Signed requests").
 | `GET /app/v1/sessions/:id/events` | device | A page of a session's log (`before=`), or its stream (`after=`) (milestone 3a) |
 | `POST /app/v1/search` | device | Over titles and what was said (milestone 3a). A POST, because a target is not sealed |
 | `GET /app/v1/projects` | device | The registered folders, without their paths (milestone 3b); the areas and the folders picked last (`folders-v1`) |
-| `POST /app/v1/attachments` | device | A picture for a message, as the body itself, up to 1,500,000 bytes (`photos-v1`, record 0024) |
-| `POST /app/v1/attachments/read` | device | A picture again, by its hash (`photos-v1`). A POST like the search |
+| `POST /app/v1/attachments` | device | A picture for a message, as the body itself, up to 1,500,000 bytes (`photos-v1`, record 0024), or a text file, up to 256 KiB (`files-v1`) |
+| `POST /app/v1/attachments/read` | device | A picture or a text file again, by its hash (`photos-v1`, `files-v1`). A POST like the search |
 | `POST /app/v1/folders` | device | The names of the folders on one level of an area (`folders-v1`). A POST like the search |
 | `POST /app/v1/sessions` | device+signature | Start a session (milestone 3b); with `?permissions=skip` one in which nothing asks (`modes-v1`, record 0018), with `auto` there one in which Claude decides (`auto-v1`) |
 | `POST /app/v1/sessions/:id/prompt` | device+signature-in-fix | A message; signed when the session is in fix mode at that moment (milestone 3b), in a picked folder that is no repository, or one in which nothing asks or Claude decides, and whenever its address has another word than `ask` in `permissions` (`modes-v1`) |
@@ -601,19 +601,19 @@ has (those made on a detached HEAD would go with it), and no file is marked as n
 assume-unchanged), with `git worktree remove` without force, and keeps its branch; a review's worktree goes by force,
 as before; a chat's folder stays.
 
-**A message.** `POST /app/v1/sessions/:id/prompt {id, text}`, with `attachments` for pictures (record 0024), declared `device+signature-in-fix`: the dispatcher asks
+**A message.** `POST /app/v1/sessions/:id/prompt {id, text}`, with `attachments` for pictures and text files (record 0024), declared `device+signature-in-fix`: the dispatcher asks
 the route whether this request must be signed (the session is in fix mode at that moment, in a picked folder that was
 no repository, or one in which nothing asks or Claude decides), right before the handler, which runs in the same step,
 so the mode it was judged by is the mode it is taken in. Without the
 signature's headers it is refused with `signature_required` (401), so the phone signs and sends it again; a
 signature over another session, body or nonce is `signature_invalid`. The handler is told whether the dispatcher
-verified a signature, and a message that waits keeps it (`prompt_queue.signed`). A text has at most 256 KB; this route,
+verified a signature, and a message that waits keeps it (`prompt_queue.signed`). A text has at most 256 KB, with its text files; this route,
 the start and the answer to a question, whose denial can carry a text, take a body of 2 MiB, the listener's other
-routes 64 KiB, but for a picture and the preview of a mixed turn ("Mixed sessions"). The answer comes at once, `{"id", "state"}`, `started` or
+routes 64 KiB, but for an attachment and the preview of a mixed turn ("Mixed sessions"). The answer comes at once, `{"id", "state"}`, `started` or
 `queued`; the turn's result is in the log. The id goes into the log with the prompt as `_meta["monad.sh/promptId"]`
 and the device as `_meta["monad.sh/device"]`; the vendor gets neither. Table `app_prompts` notes every id with the
-SHA-256 of its text and pictures and what became of it, in the transaction of the prompt's append or of the queue's insert, so a
-repeat never runs twice, also after a restart: it answers `started`, `queued` or `withdrawn`, and another text or other pictures under
+SHA-256 of its text and attachments and what became of it, in the transaction of the prompt's append or of the queue's insert, so a
+repeat never runs twice, also after a restart: it answers `started`, `queued` or `withdrawn`, and another text or other attachments under
 the same id is `prompt_id_reused`. A repeat of an id the session has is answered also where the phone may no longer
 write; a new one needs `writable`. A message to Claude that begins with a command which acts without a question, as
 `/plugin` and `/config` do, is `command_refused` (400), and nothing of it is kept (decision record 0007, "Messages that act
@@ -916,6 +916,7 @@ costs. There is no field and no capability for it: it stands in `efforts`, in th
 - *What monad does not see.* `/effort ultracode` typed as a message tells the model the same, while the option goes on saying `off` and the phone
   shows the effort as before, until another effort is chosen or the process ends. And the word `ultracode` anywhere in a message has Claude Code tell the
   model to use workflows for that one message. MEASURED, both also in a session without the tool, where it comes to nothing. A person wrote it, so monad leaves it.
+  In a text file that the person attached it is only a word (record 0024, "Text files").
 - *Who may.* As with any effort no signature is needed, so somebody with the phone's token alone can make the next message dearer. In a start it is signed with the rest.
 
 **Another provider in a session** (capability `providers-v1`). A chat on monad's own loop can go on at any model of the

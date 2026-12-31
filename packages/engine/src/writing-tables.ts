@@ -25,7 +25,7 @@ import { addColumn } from "./columns.ts";
  * And four columns of `sessions`: `model`, `effort`, `queue_held` and `runner_pid`. A monad that predates them reads
  * past them. A waiting message keeps whether its device signed it (`prompt_queue.signed`), and who was to say yes in
  * the session by that signature (`prompt_queue.permissions`, decision record 0018), and that it is the words of a denial
- * (`prompt_queue.with_denial`), which only a phone that shows the queue reads. And the pictures that it names, as JSON
+ * (`prompt_queue.with_denial`), which only a phone that shows the queue reads. And the pictures and files that it names, as JSON
  * (`prompt_queue.attachments`, decision record 0024): a monad that predates them sends such a message without.
  */
 
@@ -73,7 +73,7 @@ export interface PromptRow {
 export interface QueueEntry {
   promptId: string;
   text: string;
-  /** Its pictures. Absent without any. */
+  /** Its pictures and files. Absent without any. */
   attachments?: Attachment[];
   deviceId?: string;
   queuedAt: string;
@@ -103,7 +103,7 @@ export function textSha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-/** What tells a message from another one with its id: its text, and which pictures it has. Of one without pictures it is textSha256, as ever. */
+/** What tells a message from another one with its id: its text, and which pictures and files it has. Of one without any it is textSha256, as ever. */
 export function messageSha256(text: string, attachments: ReadonlyArray<Pick<Attachment, "sha256">> = []): string {
   return attachments.length === 0 ? textSha256(text) : textSha256([...attachments.map(({ sha256 }) => sha256), textSha256(text)].join("\n"));
 }

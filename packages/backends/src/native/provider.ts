@@ -711,6 +711,8 @@ export interface NativeModel {
   settings: {
     contextWindow: number;
     maxOutputTokens: number;
+    /** The same if an Ollama were asked for all that the model holds, where that is more. */
+    whole?: { size: number; contextWindow: number; maxOutputTokens: number };
     providerOptions: NonNullable<Parameters<typeof streamText>[0]["providerOptions"]>;
     /** Its server says that it has no tools. */
     onlyTalks?: boolean;
@@ -1157,12 +1159,13 @@ function checked(ready: Ready | undefined, read: ((tokens: number) => void) | un
  * an estimate and Ollama refuses a chat that is over. A quarter is the longest answer, so that whole files fit beside it
  * into a small one. The person's own number for that counts up to half of the size.
  */
-function ollamaSettings(entry: z.infer<typeof ModelEntry>, usualSize: number, maximum = Number.POSITIVE_INFINITY): NativeModel["settings"] {
+function ollamaSettings(entry: z.infer<typeof ModelEntry>, usualSize: number, maximum?: number): NativeModel["settings"] {
   const { contextWindow = usualSize, maxOutputTokens, providerOptions } = entry;
-  const size = Math.min(contextWindow, maximum);
+  const size = Math.min(contextWindow, maximum ?? contextWindow);
+  const shares = (size: number) => ({ contextWindow: Math.floor(size * 0.9), maxOutputTokens: Math.min(maxOutputTokens ?? Math.floor(size / 4), Math.floor(size / 2)) });
   return {
-    contextWindow: Math.floor(size * 0.9),
-    maxOutputTokens: Math.min(maxOutputTokens ?? Math.floor(size / 4), Math.floor(size / 2)),
+    ...shares(size),
+    ...(maximum !== undefined && maximum > size ? { whole: { size: maximum, ...shares(maximum) } } : {}),
     providerOptions: { [OLLAMA]: { ...providerOptions, num_ctx: size } },
   };
 }

@@ -1,5 +1,5 @@
 import { findSecretSpans, redactSecretsInWindow } from "@aaroncx/checks";
-import type { EventRecord, SearchKind } from "@aaroncx/protocol";
+import type { Attachment, EventRecord, SearchKind } from "@aaroncx/protocol";
 import { attachmentOf } from "./attachments.ts";
 import { toolCallPaths, toolCallUpdate } from "./repos.ts";
 
@@ -72,10 +72,10 @@ export function promptTexts(payload: unknown): string[] {
   return texts;
 }
 
-/** The names of a prompt's pictures, in order. */
-export function promptPictures(payload: unknown): string[] {
+/** A prompt's pictures and files, in order. */
+export function promptAttachments(payload: unknown): Attachment[] {
   const prompt = asRecord(payload)?.prompt;
-  return Array.isArray(prompt) ? prompt.flatMap((block) => attachmentOf(block)?.name ?? []) : [];
+  return Array.isArray(prompt) ? prompt.flatMap((block) => attachmentOf(block) ?? []) : [];
 }
 
 /**
@@ -126,7 +126,7 @@ export function oneLine(text: string): string {
  * A session title from its first prompt: the first text block's first
  * non-empty line (after any provenance header) as one line, cut to 80
  * characters on a code point boundary with nothing appended. Undefined when
- * the prompt has no usable text, a message of pictures alone for one, so the
+ * the prompt has no usable text, a message of attachments alone for one, so the
  * next prompt gets a turn.
  *
  * The text is redacted BEFORE the line is picked and cut. Cutting first would

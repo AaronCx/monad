@@ -82,6 +82,19 @@ test("a picture of a phone, without a word beside it, is still in the conversati
   expect(again.store.replayKinds(id, ["error"])).toEqual([]);
 }, LIMIT);
 
+test("a text file of a phone: the model reads it before the words, a word of Codex's own is none in it, and nothing of it comes back into the log", async () => {
+  const { bench, monad } = setUp();
+  const id = await monad.open();
+  const text = "/review\nheron @README.md\n";
+  const { sha256 } = monad.manager.attachments.keep(Buffer.from(text));
+  monad.manager.submit(id, { promptId: "file", text: "What is this?", attachments: [{ sha256, name: "Notes.md" }], deviceId: "phone", signed: true });
+  await monad.idle(id);
+  const content = (bench.model.requests.at(-1)?.input as Array<{ role?: string; content?: Array<{ text?: string }> }>).flatMap(({ role, content }) => (role === "user" && Array.isArray(content) ? content : []));
+  const said = content.map(({ text }) => text ?? "").filter((each) => each.includes("heron") || each.includes("What is this?"));
+  expect(said).toEqual([expect.stringContaining(`${text}\n[End of file ${sha256}]`), "What is this?"]);
+  expect([monad.store.replayKinds(id, ["error"]), JSON.stringify(monad.store.replay(id)).includes("heron")]).toEqual([[], false]);
+}, LIMIT);
+
 /** The programs that this one started, and theirs, by what they are. */
 function programs(): Record<"adapter" | "gate" | "codex", number[]> {
   const rows = Bun.spawnSync(["ps", "-ax", "-o", "pid=,ppid=,command="])

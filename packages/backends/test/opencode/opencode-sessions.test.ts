@@ -246,6 +246,30 @@ describe.skipIf(NOT_HERE)("a message", () => {
     expect(chat.monad.told(chat.id).filter((each) => /^(error|notice): /.test(each))).toEqual([]);
   }, LIMIT);
 
+  test("has text files from a phone, which the model reads, and nothing of them comes back into the log", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    const { manager, store, idle, told } = chat.monad;
+    const text = "/compact\nheron @README.md\n";
+    const { sha256 } = manager.attachments.keep(Buffer.from(text));
+    const send = async (promptId: string, words: string) => {
+      manager.submit(chat.id, { promptId, text: words, attachments: [{ sha256, name: "Notes.md" }], deviceId: "phone", signed: true });
+      await idle(chat.id);
+    };
+    await send("p0", "What is this?");
+    const content = bench.model.requests.at(-1)?.messages.findLast(({ role }) => role === "user")?.content;
+    const said = typeof content === "string" ? content : (content as unknown as Array<{ text: string }>).map((part) => part.text).join("\n");
+    expect(said).toContain(`${text}\n[End of file ${sha256}]`);
+    expect(said.indexOf("What is this?", said.indexOf("[End of file", said.indexOf("heron")))).toBeGreaterThan(0);
+    expect(store.replayKinds(chat.id, ["error"])).toEqual([]);
+    // Behind a file the person's own /compact would be only a word, so it goes to nobody and says so, as with a picture.
+    const before = bench.model.requests.length;
+    await send("p1", "/compact");
+    expect(bench.model.requests).toHaveLength(before);
+    expect(told(chat.id).at(-1)).toContain("Send /compact by itself, or begin the message with another word.");
+    expect(JSON.stringify(store.replay(chat.id)).includes("heron")).toBe(false);
+  }, LIMIT);
+
   test("with a picture that cannot be read goes to no model, says so, and the chat goes on without it", async () => {
     const { bench } = setUp();
     const chat = await OpencodeChat.open(bench);
@@ -286,7 +310,7 @@ describe.skipIf(NOT_HERE)("a message that begins with opencode's own word for a 
     const text = (words: string) => ({ type: "text", text: words });
     const picture = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" };
     const why = "opencode takes a message that begins with /compact for its command to shorten the conversation, and drops all else in it. So monad did not send it. Send /compact by itself, or begin the message with another word.";
-    for (const prompt of [[text("/compact keep the port")], [text(" \n/compact\nand then write b.txt")], [text("/compact"), text("keep the port")], [text("/compact"), picture], [picture, text("/compact")]]) {
+    for (const prompt of [[text("/compact keep the port")], [text(" \n/compact\nand then write b.txt")], [text("/compact"), text("keep the port")], [text("a file"), text("/compact")], [text("/compact"), picture], [picture, text("/compact")]]) {
       expect(await send(...prompt)).toContain(why);
     }
     expect(bench.model.requests).toEqual([]);

@@ -68,7 +68,7 @@ the place of a newer one, do what is true for you here:
 
 - Take every `"seesPictures"` out of `~/.monad/providers.json`. `monad model add` writes it there by itself. With one left, an
   older `monadd` refuses the whole file and runs none of [monad's own models](#the-native-loop), also not those of an Ollama that need no entry.
-- Send the messages that wait with a picture, or take them back. An older `monadd` sends them without it, and one that is only a picture as an empty message.
+- Send the messages that wait with a picture or a text file, or take them back. An older `monadd` sends them without it, and one that is only a picture as an empty message.
 - A chat with a [local model in Claude Code](#the-models-it-can-use) can be read there and closed, and not continued. In the newer monad it goes on.
 - Switch a relay off with `monad device unexpose --relay`. With one in the settings an older `monadd` lets no phone in, whichever way it comes, and no command of the older monad
   mends that. If you find out only then, start the newer monad once more and run it there, or take the `relay` entry out of `~/.monad/app.json`.
@@ -598,6 +598,7 @@ A server that is off, asleep on another computer, or too busy to answer ends the
 message stays in the chat, and no other model gets it by itself.
 
 **Claude Code on your own model.** A model with tools that holds at least 49,152 tokens is also in the list as "Local model": Claude Code does the work there, with your model in the place of Claude, and your plan is not used.
+monad asks an Ollama or LM Studio for 65,536 tokens there, or for the model's `contextWindow` in `providers.json`, and never for more than the model holds.
 At the computer: `monad run --backend claude-local:ollama/<model>`. Below 65,536 tokens monad's own loop is the better choice, and nobody has shown that Claude Code does better with the same model ([decision record 0025](docs/decisions/0025-claude-code-on-a-local-model.md)).
 
 ### Changing the model in the middle of a chat
@@ -668,7 +669,10 @@ whose model Claude Code no longer offers waits until you choose another one. Whe
 send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too.
 
-A message can have up to five pictures, once the app sends them: Claude Code, Codex, opencode and the models of monad's own that see get them, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md).
+A message can have up to five pictures and text files, once the app sends them, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md). Claude Code, Codex, opencode and the models of monad's own that see get the pictures.
+Every model gets a text file: a log, code, a table, or the text of a PDF. The words and the files of a message can have 256 KB together.
+
+That is more than many a local model holds. monad then does not send the message, and says what helps.
 
 Select a computer before searching if the words should go only there. **All** searches every
 online paired computer. Changing the filter clears the search. When a computer removed the phone, you

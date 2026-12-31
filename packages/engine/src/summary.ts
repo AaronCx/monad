@@ -1,5 +1,5 @@
 import { redactSecretsInWindow } from "@aaroncx/checks";
-import { cutShownLine, oneLine, promptPictures, promptTexts } from "./indexer.ts";
+import { cutShownLine, oneLine, promptAttachments, promptTexts } from "./indexer.ts";
 
 /**
  * What the phone's list of sessions shows of each log (decision record 0014, milestone 3a): the last line,
@@ -190,8 +190,8 @@ export class SummaryTracker {
     this.endMessage();
     switch (event.kind) {
       case "prompt": {
-        // A message without words is its pictures.
-        this.state.lastLine = lastLineOf(promptTexts(event.payload).join("\n")) ?? lastLineOf(promptPictures(event.payload).join(", ")) ?? this.state.lastLine;
+        // A message without words is its pictures and files.
+        this.state.lastLine = lastLineOf(promptTexts(event.payload).join("\n")) ?? lastLineOf(promptAttachments(event.payload).map(({ name }) => name).join(", ")) ?? this.state.lastLine;
         this.state.outcome = "running";
         break;
       }

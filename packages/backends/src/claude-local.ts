@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { RequestError, type SessionNotification } from "@agentclientprotocol/sdk";
-import { type BackendFactory, type BackendHooks, BackendSetupError, isPathInside, MONAD_HOME_ENV, replaceOwnFile, resolvePhysicalPath, type SessionBackend, worktreesRoot } from "@aaroncx/engine";
+import { type BackendFactory, type BackendHooks, BackendSetupError, hasFileText, isPathInside, MONAD_HOME_ENV, replaceOwnFile, resolvePhysicalPath, type SessionBackend, worktreesRoot } from "@aaroncx/engine";
 import type { SessionRecord } from "@aaroncx/protocol";
 import {
   administratorsFiles,
@@ -157,9 +157,12 @@ const IN_OWN_WORDS: Array<[RegExp, string]> = [
   [/^Autocompact is thrashing/i, "This chat was full again right after Claude Code had shortened it. Start a new chat, or ask for a smaller step."],
   [/output token maximum/i, "The model used up its longest answer several times and came to no end. Ask for a smaller step, or start a new chat with another model."],
 ];
-const wordsOf = (said: string): string => {
+/** In place of the first of these, for a message that has files: a new chat with the same ones would end in the same way. */
+const TOO_LONG_WITH_FILES = "This message is too long for the model with its files. Send it again with a part of them, or start a new chat with another model.";
+const wordsOf = (said: string, hasFiles: boolean): string => {
   const plain = said.replace(/^(Internal error: )?(API Error: )?(\d{3} )?/, "");
-  return IN_OWN_WORDS.find(([sign]) => sign.test(plain))?.[1] ?? plain;
+  const words = IN_OWN_WORDS.find(([sign]) => sign.test(plain));
+  return hasFiles && words === IN_OWN_WORDS[0] ? TOO_LONG_WITH_FILES : (words?.[1] ?? plain);
 };
 
 /** Without what is only true of Claude: a price that it makes up, and other models and efforts to choose from. Undefined for what says nothing else. */
@@ -257,9 +260,9 @@ export function createClaudeLocalBackend({ localModel, stateDir, managed, ...opt
 function asLocal(backend: SessionBackend): SessionBackend {
   backend.useOptions = () => {};
   const prompt = backend.prompt.bind(backend);
-  backend.prompt = (...asked) =>
-    prompt(...asked).catch((error: unknown) => {
-      throw error instanceof RequestError ? new Error(wordsOf(error.message)) : error;
+  backend.prompt = (request, ...asked) =>
+    prompt(request, ...asked).catch((error: unknown) => {
+      throw error instanceof RequestError ? new Error(wordsOf(error.message, hasFileText(request.prompt))) : error;
     });
   return backend;
 }

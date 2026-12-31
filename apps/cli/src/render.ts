@@ -1,6 +1,6 @@
 import type { ContentBlock, SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
-import { attachmentOf, gatedHarness } from "@aaroncx/engine";
-import { cleanDisplayName, type MonadErrorNotification, modelInId, type PermissionsNotification, readableParts } from "@aaroncx/protocol";
+import { attachmentOf, gatedHarness, shownSize } from "@aaroncx/engine";
+import { cleanDisplayName, type MonadErrorNotification, modelInId, type PermissionsNotification, readableParts, TEXT_KIND } from "@aaroncx/protocol";
 import { allowsColor } from "./terminal.ts";
 
 /**
@@ -74,8 +74,8 @@ function contentText(block: ContentBlock): string {
   if (block.type === "text") {
     return displayProse(block.text);
   }
-  const picture = attachmentOf(block);
-  return picture ? `[picture ${displayLine(picture.name)}, ${Math.max(1, Math.round(picture.size / 1000))} KB]` : `[${block.type}]`;
+  const sent = attachmentOf(block);
+  return sent ? `[${sent.kind === TEXT_KIND ? "file" : "picture"} ${displayLine(sent.name)}, ${shownSize(sent)}]` : `[${block.type}]`;
 }
 
 /**

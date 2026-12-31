@@ -72,6 +72,9 @@ export const APP_CAPABILITIES = [
   // Pictures in a message (decision record 0024): sent alone and read again, `attachments` in a message and in one that waits,
   // and which backends, models and sessions see them (`seesPictures`).
   "photos-v1",
+  // Text files in a message (decision record 0024), on the same two routes and in the same `attachments`: UTF-8 without a zero byte. Any
+  // agent can read them, so nothing says who does. And the refusal of more text than a message has room for (`message_too_large`).
+  "files-v1",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */
@@ -127,9 +130,11 @@ export const APP_ERROR_CODES = [
   "mixed_unavailable",
   "mixed_provider_failed",
   "mixed_preview_limit",
-  // Pictures in a message (decision record 0024): what was sent is none that monad takes; one that a message names is gone.
+  // Pictures and files in a message (decision record 0024): what was sent is none that monad takes; one that a message names is gone; the
+  // words and the text files of a message are too long together, or one file is by itself.
   "attachment_refused",
   "attachment_missing",
+  "message_too_large",
   // Proof on both sides; their statuses and sentences are PROOF_ERRORS.
   "door_changed",
   "clock_differs",
