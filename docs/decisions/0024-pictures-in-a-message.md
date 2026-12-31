@@ -86,7 +86,7 @@ No code refuses one for that reason: a message can wait while the session goes t
 
 - Up to 2 GB more on the disk, with whatever people photograph. Whoever can read the person's files can read them, as the log.
 - **An older monadd on the same database** sends a message that waited without its pictures, because it does not know the column. One that has only pictures goes out as an empty text. A
-  session's log that has pictures it shows as links.
+  session's log that has pictures it shows as links. The README says so under "Before you go back to an older monad".
 - A picture lasts only as long as there is room. An old chat can lose what it was about.
 - **A picture that the model's server refuses ends a chat with opencode or Codex.** monad sees the beginning and the end of a picture, and nothing of what is broken between them or of what a server does not want. Both send
   the whole chat again with every message, so every later answer fails too, and monad cannot take a picture out of it. Nothing says for certain that it was the picture. So where an answer fails in a chat that has one,

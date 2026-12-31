@@ -61,6 +61,15 @@ A paired phone gets the same list without the names of models that cannot run, a
 they are not available on. A name that looks like an API key is
 offered to no phone and not printed: a key goes under `providers`.
 
+### Before you go back to an older monad
+
+Your sessions stay, and so do your paired phones. But an older `monadd` does not know all that a newer one writes. So before you put an older build in
+the place of a newer one, do what is true for you here:
+
+- Take every `"seesPictures"` out of `~/.monad/providers.json`. `monad model add` writes it there by itself. With one left, an
+  older `monadd` refuses the whole file and runs none of [monad's own models](#the-native-loop), also not those of an Ollama that need no entry.
+- Send the messages that wait with a picture, or take them back. An older `monadd` sends them without it, and one that is only a picture as an empty message.
+
 ## Your first model
 
 Claude Code is one way to work, and needs nothing more than its own login (above). monad also has a

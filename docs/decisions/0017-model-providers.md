@@ -511,7 +511,8 @@ one.
 The first three are asked in the look that monad takes anyway. No company is asked by monadd, so `monad model add` writes the answer of the two companies into the file, as it does with the sizes:
 `"seesPictures": true` or `false` in the entry of a model. A person can write it for a model of which nobody says it. What a server says itself counts more than the file.
 Where neither says it, the model gets no picture, because many servers refuse a whole chat for one, and the app would offer what does not work. A model of a company that was set up before then has no such word: `monad model add` once more adds it.
-A monadd that runs since before an update does not know the word, and refuses the whole file until it is started again.
+A monadd that runs since before an update does not know the word, and refuses the whole file until it is started again. An older one that somebody goes back to refuses it for as long as the word is in it, and then none of
+monad's own models runs, also not those that need no entry. The README says what to take out first ("Before you go back to an older monad").
 
 **What a request has.** Every request of the loop has the whole chat, and so every picture of it, read from the store each time. So:
 
