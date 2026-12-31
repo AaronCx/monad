@@ -286,7 +286,7 @@ describe.skipIf(NOT_HERE)("a message that begins with opencode's own word for a 
     const text = (words: string) => ({ type: "text", text: words });
     const picture = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" };
     const why = "opencode takes a message that begins with /compact for its command to shorten the conversation, and drops all else in it. So monad did not send it. Send /compact by itself, or begin the message with another word.";
-    for (const prompt of [[text("/compact keep the port")], [text(" \n/compact\nand then write b.txt")], [text("/compact"), text("keep the port")], [text("/compact"), picture], [picture, text("/compact")]]) {
+    for (const prompt of [[text("/compact keep the port")], [text(" \n/compact\nand then write b.txt")], [text("/compact"), text("keep the port")], [text("a file"), text("/compact")], [text("/compact"), picture], [picture, text("/compact")]]) {
       expect(await send(...prompt)).toContain(why);
     }
     expect(bench.model.requests).toEqual([]);
