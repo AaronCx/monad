@@ -196,9 +196,13 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
     private nonisolated static func kept(relay: String) -> String {
         #"{"addresses":[{"host":"10.0.0.4","port":7333}],"networks":[{"address":167772160,"mask":4278190080}],"relay":\#(relay)}"#
     }
-    private nonisolated static func known(_ relay: RelayAddress? = nil) -> SavedHomes {
-        SavedHomes(addresses: [HomeAddress(host: "10.0.0.4", port: 7333)], networks: [PhoneNetwork(address: 0x0A00_0000, mask: 0xFF00_0000)], relay: relay)
+    private nonisolated static func known(_ relay: RelayAddress? = nil, tailnet: TailnetAddress? = nil) -> SavedHomes {
+        SavedHomes(
+            addresses: [HomeAddress(host: "10.0.0.4", port: 7333)], networks: [PhoneNetwork(address: 0x0A00_0000, mask: 0xFF00_0000)], relay: relay,
+            tailnet: tailnet)
     }
+    /// The same with an address in Tailscale that the computer named later.
+    private nonisolated static func kept(tailnet: String) -> String { kept(relay: #"null,"tailnet":\#(tailnet)"#) }
 
     /// At home without Tailscale there would be no answer to learn them from. An answer says them each time, and the Keychain is not written for that.
     @Test func whereItIsAtHomeIsKeptOverAStart() async throws {
@@ -272,6 +276,9 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         (kept(relay: #"{"host":"relay.example.net","port":7334,"name":"m-0"}"#), known(RelayAddress(host: "relay.example.net", port: 7334, name: "m-0"))),
         (kept(relay: "7"), known()), (kept(relay: "null"), known()), (kept(relay: #"{"host":"relay.example.net","port":7334}"#), known()),
         (kept(relay: #"{"host":"relay.example.net","port":99999,"name":"m-0"}"#), known()),
+        (kept(tailnet: #"{"host":"studio.example.ts.net","port":7443}"#), known(tailnet: TailnetAddress(host: "studio.example.ts.net", port: 7443))),
+        (kept(tailnet: "7"), known()), (kept(tailnet: "null"), known()), (kept(tailnet: #"{"host":"studio.example.ts.net"}"#), known()),
+        (kept(tailnet: #"{"host":"studio.example.ts.net","port":99999}"#), known()), (kept(tailnet: #"{"host":7,"port":7443}"#), known()),
     ] as [(String?, SavedHomes?)])
     func homesInAnotherFormCostNoPairing(kept: String?, read: SavedHomes?) async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))

@@ -33,6 +33,8 @@ struct WaysExamples: Decodable {
         ["kind": "relay", "host": host, "port": port, "name": name]
     }
 
+    private static func tailnet(_ host: JSONValue, _ port: JSONValue = 7443) -> JSONValue { ["kind": "tailnet", "host": host, "port": port] }
+
     private static func written(_ info: MachineInfo) -> [String] { info.homeAddresses.map { "\($0.host):\($0.port)" } }
 
     @Test func anOpenDoorNamesWhereItIs() throws {
@@ -116,6 +118,50 @@ struct WaysExamples: Decodable {
             #expect(try Self.read(ways: [Self.relay("a.net", 7334, .string(name))]).relay == nil, "\(name)")
         }
         #expect(try Self.read(ways: [Self.relay("a.net", 7334, .string("m-\(digits)"))]).relay != nil)
+    }
+
+    /// It stands between the others, and only its first one that is good counts. The ordinary one of a computer is the address of the pairing, and nobody names it.
+    @Test func anAddressInTailscaleIsReadBesideTheOthers() throws {
+        let (home, relay) = (Self.home(["192.168.50.20"]), Self.relay("relay.example.net"))
+        for (ways, name) in [
+            ([home, relay], nil), ([home, Self.tailnet("studio.example.ts.net"), relay], "studio.example.ts.net"),
+            ([Self.tailnet("studio.example.org"), Self.tailnet("b.example.ts.net"), home, Self.tailnet("c.example.ts.net"), relay], "b.example.ts.net"),
+        ] as [([JSONValue], String?)] {
+            let info = try Self.read(ways: .array(ways))
+            #expect(info.tailnet == name.map { TailnetAddress(host: $0, port: 7443) })
+            #expect(Self.written(info) == ["192.168.50.20:7333"] && info.relay?.host == "relay.example.net" && info.ways?.count == 1)
+        }
+        for answer in try WaysExamples.read().answers { #expect(try Self.read(answer.answer).tailnet == nil, "\(answer.name)") }
+    }
+
+    /// The system checks the certificate of whoever is there, and only Tailscale gives such a name out. Anywhere else that would be whoever has some name. The
+    /// ports of Funnel are those of the internet.
+    @Test func onlyAnAddressInTailscaleIsKept() throws {
+        let good = ["studio.example.ts.net", "studio-2.tail0000ab.example.ts.net", "a.ts.net"]
+        let bad = [
+            "studio.example.org", "ts.net", "monad.invalid", "studio.example.ts.net.evil.example", "studio.ts.net.", "studio.example.ts.net:7443", "Studio.example.ts.net",
+            "studio.example.ts.net/x", "me@studio.example.ts.net", "https://studio.example.ts.net", "studio..ts.net", ".ts.net", "xn--stdio-kva.example.ts.net",
+            "st\u{FC}dio.example.ts.net", "studio.example.ts.net\n", " studio.example.ts.net", "100.101.102.103", "192.168.50.20", "",
+        ]
+        let (home, relay) = (Self.home(["192.168.50.20"]), Self.relay("relay.example.net"))
+        func read(_ way: JSONValue) throws -> TailnetAddress? {
+            let info = try Self.read(ways: [way, home, relay])
+            #expect(Self.written(info) == ["192.168.50.20:7333"] && info.relay?.host == "relay.example.net", "\(way)")
+            return info.tailnet
+        }
+        for host in good { #expect(try read(Self.tailnet(.string(host))) == TailnetAddress(host: host, port: 7443), "\(host)") }
+        for host in bad { #expect(try read(Self.tailnet(.string(host))) == nil, "\(host)") }
+        for port in [1, 7444, 65_535] as [Int64] { #expect(try read(Self.tailnet("studio.example.ts.net", .integer(port)))?.port == UInt16(port)) }
+        for port in [0, -1, 65_536, 443, 8443, 10_000, "7443", .null] as [JSONValue] { #expect(try read(Self.tailnet("studio.example.ts.net", port)) == nil, "\(port)") }
+        for way in [["kind": "tailnet", "port": 7443], ["kind": "tailnet", "host": "studio.example.ts.net"], Self.tailnet(7), Self.tailnet(.null)] as [JSONValue] {
+            #expect(try read(way) == nil, "\(way)")
+        }
+    }
+
+    /// As the Keychain has it. What it does not know there it reads as none: see `SavedComputersTests`.
+    @Test func whereItIsInTailscaleIsKeptWithTheRest() throws {
+        let homes = SavedHomes(addresses: [HomeAddress(host: "192.168.50.20", port: 7333)], tailnet: TailnetAddress(host: "studio.example.ts.net", port: 7443))
+        #expect(try JSONDecoder().decode(SavedHomes.self, from: JSONEncoder().encode(homes)) == homes)
     }
 
     /// Only what can be in the network of a home. Anything else would be somebody's in the internet, or one whom the phone's servers for names choose.
