@@ -67,8 +67,8 @@ struct SessionOffer: Equatable {
 
     private static func note(for backend: String, _ info: MachineInfo) -> String? {
         guard info.supportsProviders else { return nil }
-        if ModelItem.isLocal(backend) { return ModelWords.keepsItsModel }
-        if ModelItem.isNative(backend) { return LoopModel(backend)?.hasAddress == true ? ModelWords.keepsItsModel : nil }
+        if MachineInfo.keepsItsModel(backend) { return ModelWords.keepsItsModel }
+        if ModelItem.isNative(backend) { return nil }
         guard let own = info.harness(of: backend) else { return nil }
         let hasAnother = info.backends?.contains { $0.canBeChosen && info.harness(of: $0.id).map { $0.id != own.id } == true }
         return hasAnother == true ? ModelWords.runsOnlyThese(own.name) : nil
@@ -76,6 +76,8 @@ struct SessionOffer: Equatable {
 }
 
 extension MachineInfo {
+    /// Whether a chat on this can never have another model: a local one in Claude Code, and one of monad's own loop with an address of its own.
+    static func keepsItsModel(_ backend: String) -> Bool { ModelItem.isLocal(backend) || LoopModel(backend)?.hasAddress == true }
     /// Whether a chat on this can go to a model of any provider.
     func canChangeProvider(on backend: String) -> Bool { ModelItem.isNative(backend) && canAgree(on: backend) }
     /// Whether a person can agree in the chat to who gets it, by naming its model. A local model in Claude Code stays with that one.
