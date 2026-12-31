@@ -143,9 +143,9 @@ describe.skipIf(VENDOR === undefined)("a chat in Claude Code on a local model", 
     const m = await monadd([{ name: "Glob", input: { pattern: "*.nothing" } }]);
     const { state } = m.bench.model;
     const answer = state.chat;
-    state.chat = () => {
+    state.chat = (messages) => {
       writeFileSync(join(m.bench.state, "providers.json"), JSON.stringify({ providers: { ollama: { baseURL: other.url } } }), { mode: 0o600 });
-      return answer?.();
+      return answer?.(messages);
     };
     const { id } = (await start(m)).json;
     await idle(m, id);
