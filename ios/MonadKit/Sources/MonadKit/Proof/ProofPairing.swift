@@ -56,6 +56,13 @@ public struct ProofLink: Hashable, Sendable {
         (self.agreeKey, self.homes) = (agreeKey, homes)
     }
 
+    /// The same pairing of the same computer. Its code has addresses at home on the screen, and none in the link to copy, so `homes` do not
+    /// count.
+    func isSamePairing(as other: ProofLink) -> Bool {
+        func parts(_ link: ProofLink) -> [String] { [link.address, link.pairingId, link.secret, link.machineId, link.signKey, link.agreeKey] }
+        return parts(self) == parts(other)
+    }
+
     /// What the code calls the computer: its name in Tailscale, or its addresses at home where it has none. Nobody has checked it.
     public var host: String { name ?? Self.oneOf(homes.map(\.host)) }
     /// Every place that the code leads to, home first.
