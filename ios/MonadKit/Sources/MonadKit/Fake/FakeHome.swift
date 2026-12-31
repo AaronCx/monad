@@ -26,6 +26,8 @@ public final class FakeLine: Transport {
 
     /// Method and path of everything that went out on it.
     public var sent: [String] { state.withLock { $0.sent } }
+    /// How many streams are open on it, or being opened.
+    public var streams: Int { state.withLock { $0.streams.count } }
 
     /// As when the phone left that network and iOS has not said so yet: nothing gets an answer, and nobody says that anything broke. What is open now stays
     /// so for good.
