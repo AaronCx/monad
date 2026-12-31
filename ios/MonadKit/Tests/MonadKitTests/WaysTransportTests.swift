@@ -274,9 +274,9 @@ extension WaysTransport {
     }
 
     /// The same for so many, one after the other. "-" where no answer came.
-    fileprivate func ask(times: Int) async -> [String] {
+    fileprivate func ask(_ path: String = "x", times: Int) async -> [String] {
         var names: [String] = []
-        for _ in 0..<times { names.append((try? await ask()) ?? "-") }
+        for _ in 0..<times { names.append((try? await ask(path)) ?? "-") }
         return names
     }
 
@@ -661,8 +661,62 @@ private struct Reader {
         ways.close()
     }
 
+    /// Home was left for one message that it did not take in a bad moment, and what is large does not come through Tailscale. The phone does not wait for
+    /// another network or for the next time that the app comes to the front.
+    @Test func whatTailscaleLosesTwiceIsAReasonToGoHome() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        line.loses("message")
+        #expect(await ways.ask("message", times: 2) == ["-", "-"])
+        #expect(try await ways.ask("message") == "tailnet" && !ways.now.isHome)
+        place.tailnet.loses("page", hasBegun: true)
+        // One that is lost says little, and what comes ends its count.
+        #expect(await ways.ask("page", times: 1) == ["-"])
+        place.tailnet.loses("nothing")
+        #expect(await ways.ask("page", times: 1) == ["tailnet"])
+        place.tailnet.loses("page", hasBegun: true)
+        let knocks = place.knocks.count
+        #expect(await ways.ask("page", times: 3) == ["-", "-", "192.168.50.20"])
+        #expect(ways.now.isHome && place.knocks.count == knocks + 1)
+        ways.close()
+    }
+
+    /// Home lost it twice, and then nobody was there for a moment. Nobody asks for anything else, and Tailscale does not bring it.
+    @Test func whatHomeLostIsAskedThereAgainWhenTailscaleLosesIt() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        line.loses("page")
+        #expect(await ways.ask("page", times: 2) == ["-", "-"])
+        place.set(Place.studio, .no)
+        #expect(try await ways.ask() == "tailnet")
+        place.set(Place.studio, .yes)
+        place.tailnet.loses("page", hasBegun: true)
+        #expect(await ways.ask("page", times: 2) == ["-", "192.168.50.20"])
+        ways.close()
+    }
+
+    /// A message failed twice in a bad moment, and home has long been good again. With Tailscale off nothing of the next try goes out there, so whoever sends
+    /// it hears nothing of that. One whose time is over can have arrived, and only a person sends it again.
+    @Test func whatReachesNobodyThroughTailscaleGoesHomeAtOnce() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        place.tailnet.from(now: .breaks(.notMade))
+        for isOff in [true, false] {
+            line.loses("message")
+            #expect(await ways.ask("message", times: 2) == ["-", "-"])
+            line.loses("nothing")
+            #expect(Set(await ways.ask(times: 15)) == ["192.168.50.20"])
+            let sent = line.sent.count { $0 == "message" }
+            #expect(await ways.ask("message", times: 1) == [isOff ? "192.168.50.20" : "-"])
+            #expect(line.sent.count { $0 == "message" } == sent + (isOff ? 1 : 0))
+            place.tailnet.from(now: .answers(200))
+            place.tailnet.loses("message")
+        }
+        #expect(try await ways.ask("message") == "192.168.50.20")
+        #expect(place.tailnet.sent == ["message", "message"] && line.cuts.isEmpty)
+        ways.close()
+    }
+
     /// Where Tailscale does not bring it either, both are asked in turn, for just that. Nobody has to wait for the knock first, and nothing else leaves home.
-    @Test(arguments: [NotingLine.What.breaks(.notMade), .breaks(.broke), .answers(502), .answers(403)])
+    /// (Where it reaches nobody, home is asked in the same breath: see above.)
+    @Test(arguments: [NotingLine.What.breaks(.broke), .answers(502), .answers(403)])
     fileprivate func whatNeitherBringsIsAskedInTurn(tailscale: NotingLine.What) async throws {
         let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
         let other = try await Reader(ways.stream("other"))
@@ -865,15 +919,16 @@ private struct Reader {
         ways.close()
     }
 
-    @Test func whereNeitherWorksBothAreAskedInTurn() async throws {
+    /// Tailscale is off, and home breaks each connection. Each try gets there all the same, and the first one after it works again brings the answer.
+    @Test func whereTailscaleIsOffEachTryGoesHome() async throws {
         let place = Place([Place.home], [Place.studio.host: .yes]), ways = place.ways()
         place.from(now: .breaks(.broke))
         place.tailnet.from(now: .breaks(.notMade))
         #expect(await ways.ask(times: 10) == Array(repeating: "-", count: 10))
-        // Two at home, and then one here and one there.
-        #expect(place.tailnet.sent.count == 4 && place.lines.map(\.sent.count).reduce(0, +) == 6)
+        // From the third one on Tailscale is asked before.
+        #expect(place.tailnet.sent.count == 8 && place.lines.map(\.sent.count).reduce(0, +) == 10)
         place.from(now: .answers(200))
-        #expect(await ways.ask(times: 4).suffix(3) == ["192.168.50.20", "192.168.50.20", "192.168.50.20"])
+        #expect(await ways.ask(times: 4) == Array(repeating: "192.168.50.20", count: 4))
         ways.close()
     }
 
