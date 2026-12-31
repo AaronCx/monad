@@ -24,6 +24,10 @@ const FOR_THE_BOOKS = "x-anthropic-billing-header:";
 const REMINDER = "<system-reminder>";
 /** How all begins that it says there: a reminder, a line on the size of a picture, or that a call was stopped. */
 const ITS_OWN = /^\s*[<[]/;
+/** What it says of a picture that the person sent: where it lies, and of one that it made smaller how (test/claude-local.test.ts holds it to these words). */
+const LIES_IN = /^\s*\[Image: source: \S.*[\\/]images[\\/](\d+)\.\w+(?:, (original .*))?\]\s*$/;
+/** What it says of a picture that a call brought and that it made smaller. */
+const MADE_SMALLER = /^\s*\[Image: original .*\]\s*$/;
 /** What the pinned Claude Code asks for when it shortens a chat (test/claude-local.test.ts holds it to these words). */
 const ASKS_FOR_A_SUMMARY = "Your task is to create a detailed summary of the conversation";
 
@@ -142,6 +146,9 @@ function messagesOf(said: z.infer<typeof Asked>["messages"], lines: ReadonlyMap<
       output.value = `${output.value}\n\n${part.text}`;
       return;
     }
+    if (result && part.type === "text" && MADE_SMALLER.test(part.text)) {
+      return; // Its picture would stand here if the model got it.
+    }
     if (result) {
       messages.push({ role: "assistant", content: [{ type: "text", text: part.type === "text" ? UNANSWERED : GIVEN }] });
     }
@@ -152,7 +159,13 @@ function messagesOf(said: z.infer<typeof Asked>["messages"], lines: ReadonlyMap<
       const parts: (TextPart | FilePart)[] = [];
       const add = (text: string) => parts.push({ type: "text", text });
       for (const block of content.flat()) {
-        if (typeof block === "string") {
+        const [isPlace, nth, size] = (typeof block === "string" && LIES_IN.exec(block)) || [];
+        if (isPlace) {
+          // No local model may open that file, and one that tries tells the person about missing permissions.
+          if (size && content.flat().some((each) => isPicture(each) && !lines.has(each))) {
+            add(`[Image ${nth}: ${size}]`);
+          }
+        } else if (typeof block === "string") {
           add(role === "system" ? `${REMINDER}\n${block}\n</system-reminder>` : block);
         } else if (block.type === "file") {
           const line = lines.get(block);
@@ -193,7 +206,7 @@ function messagesOf(said: z.infer<typeof Asked>["messages"], lines: ReadonlyMap<
 /** One event of an answer, as Claude Code reads it. */
 export type AnswerEvent = { type: string; [field: string]: unknown };
 
-type Part = ReturnType<typeof streamText>["stream"] extends AsyncIterable<infer P> ? P : never;
+export type ModelPart = ReturnType<typeof streamText>["stream"] extends AsyncIterable<infer P> ? P : never;
 
 const STOPS: Partial<Record<FinishReason, string>> = { length: "max_tokens", "content-filter": "refusal" };
 
@@ -202,7 +215,7 @@ const STOPS: Partial<Record<FinishReason, string>> = { length: "max_tokens", "co
  * said its own number, which comes last. Throws what the server failed with, unless a whole call came before that: then there is
  * something to go on with, as in monad's own loop.
  */
-export async function* answerToClaude(parts: AsyncIterable<Part>, { model, tokens }: { model: string; tokens: () => number }): AsyncGenerator<AnswerEvent> {
+export async function* answerToClaude(parts: AsyncIterable<ModelPart>, { model, tokens }: { model: string; tokens: () => number }): AsyncGenerator<AnswerEvent> {
   const id = () => crypto.randomUUID().replaceAll("-", "");
   const message = { id: `msg_${id()}`, type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: tokens(), output_tokens: 0 } };
   let index = -1;

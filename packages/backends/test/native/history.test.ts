@@ -166,11 +166,8 @@ describe("messagesFromLog", () => {
     ] as never);
   });
 
-  test("steps of text alone are told apart by their message id", () => {
-    expect(rebuild(text("one", "m1"), text("two", "m2"))).toEqual([
-      { role: "assistant", content: [{ type: "text", text: "one" }] },
-      { role: "assistant", content: [{ type: "text", text: "two" }] },
-    ] as never);
+  test("of two answers in a row without a call only the last stands: the first broke off, and some chat templates refuse two", () => {
+    expect(rebuild(text("one", "m1"), text("two", "m2"))).toEqual([{ role: "assistant", content: [{ type: "text", text: "two" }] }]);
   });
 
   test("an invalid call keeps what can be sent back, under a name a provider takes", () => {

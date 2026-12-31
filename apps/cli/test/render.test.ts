@@ -57,6 +57,23 @@ describe("Renderer replay divider", () => {
     expect(captured.match(/--- live ---/g)).toHaveLength(1);
   });
 
+  test("another message of the agent begins a line of its own, in the replay too, and so do its thoughts", () => {
+    const renderer = new Renderer({ divider: true, thoughts: true });
+    const said = (messageId: string, text: string) => update({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } });
+    renderer.beginLive(3);
+    for (const part of [said("m1", "I "), said("m1", "look."), said("m2", "One."), said("m3", "T"), said("m3", "wo."), said("m4", "Three.")]) {
+      renderer.onUpdate(part);
+    }
+    renderer.ensureLine();
+    expect(captured.trimEnd().split("\n")).toEqual(["[replay] claude: I look.", "[replay] claude: One.", "--- live ---", "Two.", "Three."]);
+    captured = "";
+    for (const [messageId, text] of [["m5", "We "], ["m5", "read."], ["m6", "We need it."]]) {
+      renderer.onUpdate(update({ sessionUpdate: "agent_thought_chunk", messageId, content: { type: "text", text } }));
+    }
+    renderer.ensureLine();
+    expect(captured).toBe("[thought] We read.\n[thought] We need it.\n");
+  });
+
   test("a replay names the agent after the backend that served it", () => {
     for (const [backend, label] of [
       ["claude-acp", "claude"],

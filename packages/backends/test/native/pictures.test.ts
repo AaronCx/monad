@@ -193,6 +193,20 @@ describe("a request that the server refuses for a picture goes out again without
     expect(told(run)).toEqual(["the new", "the earlier"].map((which) => `${without(which)}Failed to create new sequence: failed to process inputs`));
   });
 
+  test("a call that nobody can read is no refusal, so the pictures stay", async () => {
+    const server = ollama();
+    const error = "error parsing tool call: unexpected end of JSON input";
+    const run = await on(SEES, { ollama: server.port });
+    const lines = () => new Response(`${JSON.stringify({ message: { content: "", thinking: "hm" } })}\n${JSON.stringify({ error })}\n`);
+    for (const reply of [lines, () => refuse(error, 500, SOON)]) {
+      server.state.chat = reply;
+      expect(await failed(send(run, "look", ["a"]))).toBe("The model wrote a tool call that cannot be read. Send the message again, or choose another model.");
+    }
+    server.state.chat = undefined;
+    await run.prompt("and now?");
+    expect([sentPictures(server), told(run).filter((line) => line.startsWith("notice"))]).toEqual([[1, 1, 1, 2, 2, 2, 2], []]);
+  });
+
   test("a server that takes only so many and says 500 of more, as one whose memory is full: no message is lost there either", async () => {
     const server = ollama();
     server.state.chat = (messages) => (countIn(messages) > 2 ? refuse("model runner has unexpectedly stopped", 500, SOON) : undefined);
