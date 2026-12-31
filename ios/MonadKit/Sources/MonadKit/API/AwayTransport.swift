@@ -349,15 +349,16 @@ public final class AwayTransport: Transport {
         guard side == .relay else { return await net.knockAtTailnet(address) }
         // Twice: its no can mean that it was asked too often just now, or that the computer's line broke and comes back in a moment.
         for _ in 0..<2 {
-            // Noted in the same moment, or a look that was ended just now and the next one could both ask.
+            // Noted in the same moment, or a look that was ended just now and the next one could both ask. One that is over takes no second from the next one.
             while let rest = state.withLock({ state -> Duration? in
                 let now = net.now(), rest = state.askedRelay.map { net.relayGap - $0.duration(to: now) } ?? .zero
-                if rest <= .zero { state.askedRelay = now }
+                if rest <= .zero, !Task.isCancelled { state.askedRelay = now }
                 return rest > .zero ? rest : nil
             }) {
-                // Whoever slept to the end can still belong to a look that is over, and would take that second from the next one.
+                // Whoever slept to the end can still belong to a look that is over.
                 if (try? await net.pause(rest)) == nil || Task.isCancelled { return false }
             }
+            if Task.isCancelled { return false }
             if await net.knockAtRelay(relay, signKey) { return true }
             // Whoever ended the look has not heard a no.
             if Task.isCancelled { return false }

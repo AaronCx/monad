@@ -22,6 +22,8 @@ private final class Road: Sendable {
         var told: [Break] = []
         /// How many waited for the time, and how many of them do not any more.
         var pauses = (begun: 0, over: 0)
+        /// Each time that the relay was about to be asked: whether nobody needed it any more.
+        var turns: [Bool] = []
     }
 
     static let address = "https://studio.example.ts.net:7332"
@@ -44,6 +46,7 @@ private final class Road: Sendable {
     func times(of who: String) -> [Duration] { state.withLock { $0.knocks.filter { $0.who == who }.map(\.at) } }
     /// Who is still asked.
     var asked: Set<String> { state.withLock { Set($0.open.values.map(\.who)) } }
+    var turns: [Bool] { state.withLock { $0.turns } }
     /// Those that were made, to a relay or to the computer at home.
     var lines: [NotingLine] { state.withLock { $0.lines } }
     var firstLine: NotingLine { get throws { try #require(lines.first) } }
@@ -92,7 +95,10 @@ private final class Road: Sendable {
             defer { state.withLock { $0.pauses.over += 1 } }
             try await clock.sleep(for: time)
         }
-        net.now = { [clock, start = ContinuousClock.now] in start + clock.now.offset }
+        net.now = { [self, start = ContinuousClock.now] in
+            state.withLock { $0.turns.append(Task.isCancelled) }
+            return start + clock.now.offset
+        }
         return net
     }
 
@@ -698,6 +704,30 @@ private final class RoughLine: Transport {
         #expect(try await message.end == relay)
         #expect(road.times(of: relay) == [.zero, .seconds(1)])
         away.close()
+    }
+
+    /// The next reason comes before the one who asks the relay had his first turn. That one knocks for nobody, and the next look would wait a second for it.
+    @Test func whoeverComesTooLateDoesNotAskTheRelay() async throws {
+        var late = 0
+        // Who is first is not in the hand of a test. So this goes on until it was so some times.
+        while late < 10, !Task.isCancelled {
+            let road = Road([tailnet: false, relay: true], in: [Road.cafe]), away = road.away()
+            #expect(try await away.ask() == relay)
+            try await road.rests(after: 2)
+            road.silence(relay)
+            let before = road.turns.count
+            for network in [Road.house, Road.cable] {
+                road.go(to: network)
+                away.lookAgain(isAtHome: false)
+            }
+            try await eventually("both had their turn") { road.turns.count == before + 2 }
+            if road.turns.dropFirst(before).contains(true) {
+                late += 1
+                try await eventually("the relay is asked at once") { road.asked == [relay] }
+                #expect(road.times(of: relay) == [.zero, .seconds(1)])
+            }
+            away.close()
+        }
     }
 
     /// The end of a look is no answer of the relay, so nobody waits a second for that.
