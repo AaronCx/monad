@@ -127,6 +127,8 @@ public enum PhotoWords {
     static func runsOn(_ model: String) -> String { "this chat runs on \(model) by now." }
     /// The model is the same, but not who has it: another address, or a key instead of a plan.
     static func isWithSomebodyElse(on machine: String) -> String { "\(machine) says something else by now of who gets this chat." }
+    /// Somebody chose another model since the tap, and nobody knows whether that counted.
+    static func noAnswer(on machine: String) -> String { "\(machine) did not say whether your change of the model counted." }
     /// Why a photo did not arrive. `isOn`: the app is on screen. `words`: what is said of such a failure elsewhere.
     static func notThrough(_ failure: MachineFailure, isOn: Bool, _ words: String) -> String {
         switch failure {
