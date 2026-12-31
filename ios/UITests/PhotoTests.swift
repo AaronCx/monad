@@ -209,7 +209,7 @@ final class PhotoTests: XCTestCase {
     /// The photo is above its words, and long ones would push it off the screen. Then nothing would ever send them.
     func testLongWordsLeaveThePhotoInSightWhereItIsSigned() {
         openTheChat(["-signs", "YES", "-handsIn", "1"])
-        app.write(Array(repeating: "The board is what we agreed on.", count: 14).joined(separator: " "), in: composer)
+        app.write(Array(repeating: "The photo is what we agreed on.", count: 14).joined(separator: " "), in: composer)
         add.tap()
         XCTAssert(tile(1, of: 1).waitForExistence(timeout: 15) && send.wait(for: \.isEnabled, toEqual: true, timeout: 20))
         send.tap()
