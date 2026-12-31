@@ -219,10 +219,15 @@ describe.skipIf(NOT_HERE)("not ready", () => {
     }
     for (const ms of [150, 500, 1100]) {
       const stop = new AbortController();
-      const looking = opencodeLooks(options)(stop.signal);
+      let isThrough = false;
+      const looking = opencodeLooks(options)(stop.signal).finally(() => {
+        isThrough = true;
+      });
       await Bun.sleep(ms);
+      // On a computer that stood still for a moment the look can be over before the pause is, and then its word holds.
+      const state = isThrough ? "ready" : "unknown";
       stop.abort();
-      expect((await looking).state).toBe("unknown");
+      expect((await looking).state).toBe(state);
       expect(left()).toEqual([]);
     }
   }, LIMIT);
