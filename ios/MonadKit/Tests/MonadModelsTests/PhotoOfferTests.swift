@@ -133,6 +133,41 @@ import Testing
         await stage.end()
     }
 
+    /// A tap that brings no word looks like a broken button. So the reason stands also beside whatever is said there already.
+    @Test func whyTheButtonDoesNothingIsSaidInAnyCase() async throws {
+        let stage = try await open(nil, ["opus": true, "sonnet": false]), talk = stage.talk
+        let stay = "5 photos are on Studio already and stay there until their room is needed.", full = "A message has at most 5 photos."
+        // As when a message was taken back.
+        talk.tray.show((1...5).map { Attachment(sha256: Photo.tiny($0).sha256, name: "One.jpg") }, saying: stay)
+        #expect(talk.whyNoMore == full && talk.photoNotice == stay)
+        talk.tray.asksWhy = true
+        #expect(talk.photoNotice == "\(stay) \(full)")
+        // A tile found out that one of them is nowhere.
+        let gone = "A photo is not on Studio any more. Take it out, or choose it again."
+        talk.tray.lost(Photo.tiny(1).sha256)
+        #expect(talk.photoNotice == "\(gone) \(full)")
+        // Where they cannot go at all, that is the reason too, and it stands there once.
+        try await change(to: "sonnet", in: stage)
+        #expect(talk.photoNotice == "\(Self.blind), or take the photos out.")
+        await stage.end()
+    }
+
+    /// It has one place below the field, so that what sends stays in sight above the keyboard, whatever is said.
+    @Test func whatStandsUnderTheField() async throws {
+        let stage = try await open(nil, ["opus": true, "sonnet": false]), talk = stage.talk, loading = PhotoWords.loading
+        #expect(talk.underTheField(isLoading: false) == nil && talk.underTheField(isLoading: true) == loading)
+        try await change(to: "sonnet", in: stage)
+        talk.tray.asksWhy = true
+        #expect(talk.underTheField(isLoading: true) == "\(Self.blind).")
+        await stage.host.set(isWritable: false, of: stage.session)
+        try await eventually("the news") { talk.whyNotSend != nil }
+        let why = try #require(talk.whyNotSend)
+        #expect(talk.underTheField(isLoading: true) == "\(why) Sonnet 5.5 cannot see photos.")
+        talk.tray.asksWhy = false
+        #expect(talk.underTheField(isLoading: true) == why)
+        await stage.end()
+    }
+
     /// One that waits there would reach the agent with a sentence in the place of each photo, and one that is here would only be refused again.
     @Test func aMessageThatIsOutAlready() async throws {
         let stage = try await open(nil, ["opus": true, "sonnet": false]), talk = stage.talk

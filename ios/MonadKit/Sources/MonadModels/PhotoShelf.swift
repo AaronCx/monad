@@ -10,7 +10,7 @@ public enum PhotoMiss: Error, Equatable, Sendable {
     case gone
     /// It is no photo that this app shows.
     case unreadable
-    /// The computer removed this phone.
+    /// This phone is not paired any more: the computer removed it, or its key is gone.
     case removed
 }
 
@@ -45,6 +45,11 @@ public enum PhotoMiss: Error, Equatable, Sendable {
 
     /// Whether the computer has it, as far as this start of the app knows.
     func isThere(_ sha256: String) -> Bool { there.contains(sha256) }
+    /// Said of the photos of what did not go out. One that is on its way can have arrived before its answer.
+    func stay(_ photos: [Attachment], on machine: String) -> String? {
+        let coming = photos.count { ways[$0.sha256] != nil }
+        return PhotoWords.stay(photos.count { isThere($0.sha256) } + coming, isSure: coming == 0, on: machine)
+    }
     /// The computer said that one of them is not there.
     func forget(_ sha256: [String]) { there.subtract(sha256) }
 

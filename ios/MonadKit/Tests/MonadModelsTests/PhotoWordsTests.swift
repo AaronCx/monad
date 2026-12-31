@@ -19,6 +19,8 @@ import Testing
         #expect(PhotoWords.stay(0, on: "Studio") == nil)
         #expect(PhotoWords.stay(1, on: "Studio") == "1 photo is on Studio already and stays there until its room is needed.")
         #expect(PhotoWords.stay(2, on: "Studio") == "2 photos are on Studio already and stay there until their room is needed.")
+        #expect(PhotoWords.stay(1, isSure: false, on: "Studio") == "1 photo may be on Studio already and stays there until its room is needed.")
+        #expect(PhotoWords.stay(2, isSure: false, on: "Studio") == "2 photos may be on Studio already and stay there until their room is needed.")
     }
 
     /// After a tap on the button, with photos chosen, and at a message that did not go out.
@@ -84,7 +86,7 @@ import Testing
     @Test(arguments: [
         (.missed, true, "Studio is away. The photo comes when it is back."), (.missed, false, "This photo did not come through."),
         (.gone, true, "This photo is not on Studio any more."), (.unreadable, false, "This photo cannot be shown."),
-        (.removed, true, "Studio removed this phone. Pair it again to see this photo."),
+        (.removed, true, "This phone is not paired with Studio any more. Pair it again to see this photo."),
     ] as [(PhotoMiss, Bool, String)])
     func inThePlaceOfAPhoto(miss: PhotoMiss, isAway: Bool, words: String) {
         #expect(PhotoWords.none(miss, isAway: isAway, on: Self.studio) == words)
@@ -98,6 +100,9 @@ import Testing
         #expect(PhotoWords.notStarted("a photo did not get through. The connection broke.") == "Nothing was started: a photo did not get through. The connection broke.")
         #expect(PhotoWords.startLocked == "Nothing was started, because this phone is locked. Unlock it and try again.")
         #expect(PhotoWords.startMissing(on: "Studio") == "A photo was not on Studio any more, so nothing was started. Tap Start again.")
+        #expect(
+            PhotoWords.notConfirmed("nothing was started", on: "Studio")
+                == "Not confirmed, so nothing was started. If Face ID or Touch ID was changed on this phone, pair it with Studio again.")
         #expect(PhotoWords.startNotInSight == "Nothing was started, because something else was on screen. Tap Start again.")
     }
 
