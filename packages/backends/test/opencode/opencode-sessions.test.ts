@@ -10,6 +10,7 @@ import { signOutOpencode } from "../../src/index.ts";
 import { THIS_KIND, within } from "../fixtures/codex.ts";
 import { forever, shell, tool } from "../fixtures/fake-chat.ts";
 import { NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, PATCHES, PLAIN, providerAt, signedIn } from "../fixtures/opencode.ts";
+import { killTogether } from "../native/helpers.ts";
 
 /**
  * A session with the pinned opencode through monad's own session manager (decision record 0021): what a person sees and can do
@@ -388,7 +389,7 @@ describe.skipIf(NOT_HERE)("opencode ends by itself", () => {
     bench.model.next.push(shell("echo x > made"));
     monad.send(id, "two");
     await monad.question(id);
-    programs(new RegExp(`bin/opencode ${which}`)).forEach((pid) => process.kill(pid, "SIGKILL"));
+    killTogether(programs(new RegExp(`bin/opencode ${which}`)));
     await within("the end of the answer", monad.idle(id));
     expect(monad.told(id).at(-1)).toBe(`error: ${ENDED}`);
     expect(monad.manager.openQuestions(id)).toBe(0);
@@ -471,7 +472,7 @@ describe.skipIf(NOT_HERE)("opencode ends by itself", () => {
     const chat = await OpencodeChat.open(bench);
     const answer = chat.turn([shell("echo $$ > pid; sleep 60; echo x > late")], "yes");
     await until("the command", () => bench.read("work/repo/pid")?.endsWith("\n"));
-    programs(OPENCODE).forEach((pid) => process.kill(pid, "SIGKILL"));
+    killTogether(programs(OPENCODE));
     expect((await answer).ended).toBe(ENDED);
     await until("the end of the command", () => !isRunning(Number(bench.read("work/repo/pid"))));
     await until("the end of the start's files", () => readdirSync(join(bench.state, "opencode/gates")).length === 0);
@@ -483,7 +484,7 @@ describe.skipIf(NOT_HERE)("opencode ends by itself", () => {
     if (hasOne) {
       await chat.turn(["hello"], "no", "one");
     }
-    programs(OPENCODE).forEach((pid) => process.kill(pid, "SIGKILL"));
+    killTogether(programs(OPENCODE));
     await until("the end of opencode", () => programs(OPENCODE).length === 0);
     await Bun.sleep(50); // Until this program knows it too.
     const { ended, told, requests } = await chat.turn(["hello"], "no", "two");

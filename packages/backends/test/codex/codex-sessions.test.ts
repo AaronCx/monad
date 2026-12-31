@@ -8,6 +8,7 @@ import { REFUSED } from "../../src/index.ts";
 import { type CodexBench, codexBench, type CodexSession, makeHostile } from "../fixtures/codex.ts";
 import { call, command, patch } from "../fixtures/fake-responses.ts";
 import { removeDir } from "../fixtures/remove-dir.ts";
+import { killTogether } from "../native/helpers.ts";
 
 /**
  * Decision record 0019: the ways around the question that the pinned Codex and its adapter have, and the folders in
@@ -325,7 +326,7 @@ test.skipIf(WINDOWS)("after Codex and the gate were killed, their adapter gets n
   const killed = below(session.child.pid);
   // The gate, Codex, and the program in which Codex runs a model's scripts.
   expect(killed).toHaveLength(3);
-  killed.forEach((pid) => process.kill(pid, "SIGKILL"));
+  killTogether(killed);
   const before = bench.model.requests.length;
   for (const text of ["at the crash", "after it"]) {
     expect((await session.turn([], "no", text)).ended).toStartWith("error: ");

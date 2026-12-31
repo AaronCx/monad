@@ -6,7 +6,7 @@ import { resolveCodexPair } from "../../src/codex/pair.ts";
 import { type CodexBench, codexBench, lateCodex, within } from "../fixtures/codex.ts";
 import { type CodexMonad, codexMonad } from "../fixtures/codex-monad.ts";
 import { command, patch } from "../fixtures/fake-responses.ts";
-import { stillAlive } from "../native/helpers.ts";
+import { killTogether, stillAlive } from "../native/helpers.ts";
 
 /**
  * What becomes of a session with Codex when something in it ends or cannot start (decision record 0020): a person can go on, or
@@ -81,7 +81,7 @@ function programs(): Record<"adapter" | "gate" | "codex", number[]> {
 describe.skipIf(WINDOWS)("a crash", () => {
   const ENDED = "error: Codex ended in the middle of its answer. What it did until then is done, and a command that it started can go on. Your next message starts it again.";
 
-  test.each([[["codex"]], [["gate"]], [["adapter"]], [["codex", "gate", "adapter"]]] as Array<[Array<"adapter" | "gate" | "codex">]>)(
+  test.each([[["codex"]], [["gate"]], [["adapter"]], [["adapter", "gate", "codex"]]] as Array<[Array<"adapter" | "gate" | "codex">]>)(
     "of %p in the middle of an answer: the log says so, and the next message goes on",
     async (victims) => {
       const { bench, monad } = setUp();
@@ -95,7 +95,7 @@ describe.skipIf(WINDOWS)("a crash", () => {
       const running = programs();
       const pids = victims.flatMap((victim) => running[victim]);
       expect(pids).toHaveLength(victims.length);
-      pids.forEach((pid) => process.kill(pid, "SIGKILL"));
+      killTogether(pids);
       await monad.idle(id);
       expect([monad.told(id).slice(2), monad.manager.openQuestions(id)]).toEqual([["prompt: two", ENDED], 0]);
       expect(monad.manager.queue(id)).toMatchObject({ held: true, prompts: [{ text: "waits" }] });
