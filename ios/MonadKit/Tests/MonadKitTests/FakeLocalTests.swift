@@ -138,6 +138,21 @@ import Testing
         #expect(try await chat.began() == "p1")
     }
 
+    /// Claude Code does not start on a server that is off, so the message waits. No choice of a model sends it: another message does, once the server is back.
+    @Test func aServerThatIsOffLetsTheMessageWait() async throws {
+        var chat = try await FakeProviderTests.chat(on: Self.big, Self.settings())
+        await chat.studio.set(providers: [Provider("ollama", ["big:8b"], isRunning: false, forClaude: ["big:8b"])])
+        #expect(try await chat.send("p1") == .started)
+        let error = try await chat.next(.error).payload, off = "The server ollama on the computer does not answer. Start it there."
+        #expect(error["message"] == .string("\(off) The message was not sent. It waits: send a message, and both are sent."))
+        #expect(error["refused"] == nil && error["promptId"] == nil && error["becomes"] == "waits")
+        try await chat.isTold(true, .message, ["p1"])
+        await chat.studio.set(providers: Self.settings())
+        #expect(try await chat.waiting() == "held for message, p1")
+        _ = try await chat.send("p2")
+        #expect(try await [chat.began(), chat.began()] == ["p1", "p2"])
+    }
+
     /// Another address in the settings is somebody's word at the computer, as with monad's own loop. Without any the name leads to nobody, so not to the
     /// server that the chat agreed to, and Claude Code gets no answer.
     @Test func whatTheSettingsSayHolds() async throws {
