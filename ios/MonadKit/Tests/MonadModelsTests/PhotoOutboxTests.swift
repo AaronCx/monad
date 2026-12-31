@@ -52,6 +52,38 @@ import Testing
         await stage.end()
     }
 
+    /// The one behind it has the words of any message that waits for another.
+    @Test(arguments: [false, true]) func whatStandsAtItMeanwhile(signs: Bool) async throws {
+        let stage = try await PhotoStage(signs: signs), gate = Gate(), talk = stage.talk
+        await stage.before(upload: 2) { await gate.wait() }
+        let sending = try await stage.tap("look", Self.one, Self.two)
+        talk.draft = "and this"
+        let behind = Task { await talk.send() }
+        try await eventually("the second one") { await gate.isWaitedFor && talk.outbox.count == 2 }
+        let words = "Sending photo 2 of 2. Keep the app open.\(signs ? " Your fingerprint comes after the last one." : "")"
+        #expect(talk.outbox.map(talk.sendingPhotos) == [words, nil])
+        await gate.open()
+        _ = await (sending.value, behind.value)
+        #expect(talk.outbox.allSatisfy { talk.sendingPhotos(of: $0) == nil })
+        await stage.end()
+    }
+
+    @Test func whatStandsAtOneInDoubtMeanwhile() async throws {
+        let first = try await PhotoStage(), gate = Gate()
+        await first.line.before("POST prompt", Self.lose)
+        await first.send("look", Self.one)
+        // The next start of the app does not know what is there, so the photo goes once more.
+        let stage = try await first.endAndStart(), one = try stage.talk.firstBelow()
+        await stage.before(upload: 1) { await gate.wait() }
+        let again = Task { await stage.talk.sendAgain(one.id) }
+        try await eventually("on its way") { await gate.isWaitedFor }
+        #expect(try stage.talk.sendingPhotos(of: stage.talk.firstBelow()) == "Sending the photo. Keep the app open. An earlier try may have arrived.")
+        await gate.open()
+        await again.value
+        try await stage.got("look 1")
+        await stage.end()
+    }
+
     /// Somebody can look only at what is chosen, and a photo that is still being made is not.
     @Test func whatIsNotMadeYetIsNotSent() async throws {
         let stage = try await PhotoStage(), gate = Gate()

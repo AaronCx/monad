@@ -76,6 +76,22 @@ import Testing
         #expect(tray.notice == nil)
     }
 
+    /// VoiceOver says it each time, also where as many came as before.
+    @Test func howManyCame() async {
+        let tray = PhotoTray()
+        await tray.add([{ .tiny(1) }, { throw Broken() }, { .tiny(1) }])
+        let first = tray.added
+        #expect(first?.count == 1)
+        await tray.add([{ .tiny(1) }])
+        #expect(tray.added == first)
+        await tray.add([{ .tiny(2) }])
+        #expect(tray.added?.count == 1 && tray.added != first)
+        // One that was nowhere is here again.
+        tray.lost(Photo.tiny(1).sha256)
+        await tray.add([{ .tiny(1) }, { .tiny(3) }])
+        #expect(tray.added?.count == 2)
+    }
+
     @Test func bothAreSaid() async {
         let tray = PhotoTray()
         await tray.add([{ .tiny(1) }, { .tiny(1) }, { throw Broken() }])

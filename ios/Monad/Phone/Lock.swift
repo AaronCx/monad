@@ -41,6 +41,7 @@ struct Locked: ViewModifier {
         content
             .environment(\.isUnderSomething, isUp)
             .environment(\.phoneCovered, isUp)
+            .environment(\.hasLock, lock.isOn != false)
             .background { CoverWindow(lock: lock, isUp: isUp, isLocked: lock.isLocked) }
             .onChange(of: phase, initial: true) { _, now in
                 switch now {

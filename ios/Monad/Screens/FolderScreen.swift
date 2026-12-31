@@ -17,7 +17,10 @@ struct NewSessionSheet: View {
                 }
         }
         // Also on the pages: a swipe would take with it what was written.
-        .interactiveDismissDisabled(!new.text.isEmpty)
+        .interactiveDismissDisabled(!new.text.isEmpty || !new.tray.isEmpty || new.isBusy)
+        // Here and not on the screen in it, which goes while another page is on top.
+        .onAppear { new.appeared() }
+        .onDisappear { new.disappeared() }
         // For the pages too: what they show comes and goes at the computer.
         .task(id: phase == .active) { if phase == .active { await new.watch() } }
     }
