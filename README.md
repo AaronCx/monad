@@ -157,6 +157,7 @@ line.
   to run one without the sandbox, and does not say so in its question. So every question about a command tells you: with a yes it may run outside,
   where it can do all that you can on this computer. Say yes to a command only if you would run it yourself.
 - When a command failed in the sandbox, Codex can ask again for the same one. The question says so, and that yes is for a run outside.
+  It does so only for a command that fails at once. One that the sandbox stops later just fails, and Codex reads that it was not permitted.
 - A no to a command goes back to Codex, which goes on. A no to a change ends its answer: write what you want instead.
 - Codex can write a new file over one that is there. The question then says "Replace" and shows the text that goes away. When a file changes while
   the question waits, monad asks you again after your yes.

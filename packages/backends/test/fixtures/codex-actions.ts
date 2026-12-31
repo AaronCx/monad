@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Answer, type CodexBench, codexBench, type CodexSession } from "./codex.ts";
+import { type Answer, type CodexBench, codexBench, type CodexSession, type Turn } from "./codex.ts";
 import { command, inScript, type Item, patch } from "./fake-responses.ts";
 
 /** Codex has no sandbox here without a setup that monad does not do: a yes is a yes to all that a command does. */
@@ -22,6 +22,14 @@ const has = (path: string) => existsSync(path);
 /** A command that makes an empty file, in the shell that Codex uses here. */
 const touch = (path: string) => (WINDOWS ? `New-Item -ItemType File -Force ${path.replaceAll("/", "\\")}` : `touch ${path}`);
 const fetchIt = (url: string) => (WINDOWS ? `Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 ${url}` : `curl -s -m 5 ${url}`);
+
+/**
+ * Codex runs a command in its sandbox after the yes, and asks a second time where that stopped it, but only when the command ended within its first
+ * few hundredths of a second. On a busy computer a `touch` can take longer: then there is no second question, nothing is done, and the model reads
+ * why. With 0.179.0 that was so 35 times in 480 on a Mac with too much to do, and never in 150 on a quiet one.
+ */
+const sandboxStoppedUnseen = ({ asked, output }: Turn): boolean =>
+  asked.length === 1 && /exited with code [1-9]|exit_code\W+[1-9]/.test(output) && /Operation not permitted|Permission denied|Read-only file system/.test(output);
 
 const ACTIONS: Action[] = [
   { name: "a command that prints", item: () => command("echo hello"), questions: [1] },
@@ -119,7 +127,12 @@ export function everyActionAsks(mode: string, model: string, { program, nothingA
         expect(no.output).not.toContain("text of the");
 
         setUp();
-        const yes = await turn(one, "yes");
+        let yes = await turn(one, "yes");
+        for (let tries = 1; tries < 6 && questions.includes(2) && !nothingAsks && sandboxStoppedUnseen(yes); tries++) {
+          expect(done?.({ ...bench, hits }) ?? false).toBe(false);
+          setUp();
+          yes = await turn(one, "yes");
+        }
         expect(nothingAsks ? [1] : questions).toContain(yes.asked.length);
         expect(done?.({ ...bench, hits }) ?? true).toBe(!sandboxStops);
         if (sandboxStops) {

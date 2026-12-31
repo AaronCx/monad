@@ -103,7 +103,9 @@ anything wider, Codex is ended.
 
 **The sandbox can be off for one turn: where nothing asks** (record 0018). Then the turn has `dangerFullAccess` in the sandbox's place, and all
 else as ever: Codex asks before everything, and monad says yes and writes it down. Without that a yes would leave a command in the
-sandbox, and what fails there after a moment fails with no second question.
+sandbox, and what fails there after a moment fails with no second question. That moment is short. With 0.179.0 on a Mac a `touch` outside the folder
+led to a second question each time, one that ended about 0.02 s later 6 times in 20, and one that ended 0.1 s later never. On a busy Mac the `touch` alone took too
+long 35 times in 480. Nothing is done then, and the model reads that it was not permitted.
 
 - **monad says it to the gate** with an empty file, `nothing-asks`, in the start's own folder beside the gate's, as the message leaves
   (`CodexStart.nothingAsks`). It writes the file or takes it away before every message, so one that is left behind counts for nothing. That
