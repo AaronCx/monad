@@ -60,7 +60,7 @@ export function monadWith(
   { idleEndMs = 0, db = "monad.db" }: { idleEndMs?: number; db?: string } = {},
 ): CodexMonad {
   const store = new SessionStore({ dbPath: join(bench.root, db), index: false });
-  const manager = new SessionManager({ store, idleEndMs, createBackend });
+  const manager = new SessionManager({ store, idleEndMs, createBackend, env: { ...process.env, MONAD_HOME: bench.root } });
   // As where the folder is registered and the computer allows every phone every word.
   manager.judgePermissions(() => ({ registered: true, allowed: true }));
   const waiting = (id: string): OpenQuestion | undefined => manager.questions().find(({ sessionId }) => sessionId === id);

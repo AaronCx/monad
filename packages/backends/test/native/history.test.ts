@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
+import { attachmentLink } from "@aaroncx/engine";
 import type { EventRecord } from "@aaroncx/protocol";
 import type { ModelMessage } from "ai";
 import { callsApart, cutSaid, messagesFromLog, requestId, SAID_LIMIT } from "../../src/native/history.ts";
@@ -226,6 +227,93 @@ describe("messagesFromLog", () => {
       { role: "assistant", content: [{ type: "text", text: "ok" }] },
       user("(empty message)"),
     ] as never);
+  });
+
+  const picture = (at: number) => attachmentLink({ sha256: at.toString(16).padStart(64, "0"), name: `Photo ${at}.jpg`, kind: "image/jpeg", size: 1_000 });
+  const unseen = "[A picture was here. This model cannot see pictures.]";
+  const ok = { role: "assistant", content: [{ type: "text", text: "ok" }] };
+
+  test("a picture from a phone becomes a sentence, and a link that only looks like one stays a link", () => {
+    const link: ContentBlock = { type: "resource_link", uri: "monad-attachment:../key", name: "Photo 2.jpg" };
+    expect(rebuild(prompt(picture(1), picture(2), "What is this?"), text("ok"), prompt(picture(3)), text("ok"), prompt(link))).toEqual([
+      user(`${unseen}\n${unseen}\nWhat is this?`),
+      ok,
+      user(unseen),
+      ok,
+      user("[resource link: monad-attachment:../key]"),
+    ] as never);
+  });
+
+  describe("for a model that sees", () => {
+    const part = (at: number) => ({ type: "file" as const, mediaType: "image/jpeg", data: `/9j/${at}` });
+    const words = (said: string) => ({ type: "text" as const, text: said });
+    /** Each picture as its number, but for the ones that are `gone`. */
+    const seen = (events: EventRecord[], gone: number[] = [], leftOut = 0, refused: number[] = []) =>
+      messagesFromLog(events, new Set(), SAID_LIMIT, new Secrets(), {
+        leftOut,
+        refused: (at) => refused.includes(at),
+        read: ({ sha256, name }) => (gone.includes(Number.parseInt(sha256, 16)) ? `gone: ${name}` : part(Number.parseInt(sha256, 16))),
+      }).messages;
+
+    test("its pictures are parts before the words, and a message without one is a plain text as ever", () => {
+      expect(seen([prompt(picture(1), picture(2), "What is this?"), text("ok"), prompt("And", "now?"), text("ok"), prompt(picture(3))])).toEqual([
+        { role: "user", content: [part(1), part(2), words("What is this?")] },
+        ok,
+        user("And\nnow?"),
+        ok,
+        { role: "user", content: [part(3)] },
+      ] as never);
+    });
+
+    test("only the newest ten of a chat, whichever messages they are in, and those before them are not read", () => {
+      const events = [1, 4, 7, 10].flatMap((at) => [prompt(picture(at), picture(at + 1), picture(at + 2), `from ${at}`), text("ok")]);
+      const older = "[An older picture was here. It is not sent again.]";
+      const read: string[] = [];
+      const { messages, pictures, newPictures } = messagesFromLog(events, new Set(), SAID_LIMIT, new Secrets(), {
+        leftOut: 0,
+        refused: () => false,
+        read: ({ name }) => {
+          read.push(name);
+          return part(0);
+        },
+      });
+      expect(read).toEqual(Array.from({ length: 10 }, (_, at) => `Photo ${at + 3}.jpg`));
+      expect(messages[0]).toEqual({ role: "user", content: [words(`${older}\n${older}`), part(0), words("from 1")] });
+      expect([pictures, newPictures]).toEqual([[undefined, undefined, ...Array(10).fill(part(0))], 3]);
+      // One that got no answer is answered with the next, so its pictures are new as well.
+      expect(messagesFromLog([...events, prompt("again")], new Set(), SAID_LIMIT, new Secrets(), { leftOut: 0, refused: () => false, read: () => part(0) }).newPictures).toBe(0);
+      expect(messagesFromLog([...events.slice(0, -1), prompt(picture(13), "again")], new Set(), SAID_LIMIT, new Secrets(), { leftOut: 0, refused: () => false, read: () => part(0) }).newPictures).toBe(4);
+      // Those that were left out to make room stay out, and count as the first ones.
+      expect(seen(events, [], 4).slice(0, 3)).toEqual([
+        user(`${older}\n${older}\n${older}\nfrom 1`),
+        ok,
+        { role: "user", content: [words(older), part(5), part(6), words("from 4")] },
+      ] as never);
+      // Those that a server refused say that, before any other reason, and any others beside them are there.
+      const refused = "[A picture was here. The server refused a request with it.]";
+      expect(seen(events, [], 4, [0, 1])[0]).toEqual(user(`${refused}\n${refused}\n${older}\nfrom 1`));
+      expect(seen(events.slice(0, 1), [], 0, [1])[0]).toEqual({ role: "user", content: [part(1), words(refused), part(3), words("from 1")] } as never);
+    });
+
+    test("one that the computer does not have any more is a sentence among the others", () => {
+      expect(seen([prompt(picture(1), picture(2), picture(3), "Look")], [2])).toEqual([
+        { role: "user", content: [part(1), words("gone: Photo 2.jpg"), part(3), words("Look")] },
+      ]);
+      expect(seen([prompt(picture(1), "Look")], [1])).toEqual([user("gone: Photo 1.jpg\nLook")]);
+    });
+
+    test("messages without an answer between them are one, with the pictures of both", () => {
+      expect(seen([prompt(picture(1), "one"), prompt("two"), prompt(picture(2))])).toEqual([
+        { role: "user", content: [part(1), words("one"), words("two"), part(2)] },
+      ]);
+      expect(seen([prompt("one"), prompt(picture(1), "two")])).toEqual([{ role: "user", content: [words("one"), part(1), words("two")] }]);
+    });
+
+    test("a key and half an emoji are taken out of the words, and nothing out of a picture", () => {
+      const events = [prompt(picture(1), `use ${SECRET} \ud83d`)];
+      const [message] = messagesFromLog(events, new Set(), SAID_LIMIT, new Secrets([SECRET, "/9j/1"]), { leftOut: 0, refused: () => false, read: () => part(1) }).messages;
+      expect(message?.content).toEqual([part(1), words("use [redacted] \ufffd")]);
+    });
   });
 
   test("what another backend left in the background is said to be gone", () => {

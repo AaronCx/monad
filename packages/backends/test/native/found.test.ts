@@ -44,17 +44,24 @@ const fits = (look: ServerLook) => (look.is === "ollama" ? Object.fromEntries(lo
 const TALKS = { context: 4096, capabilities: ["completion"] };
 
 test("an Ollama is asked for its version and its lists, and each model once, until it is another one", async () => {
-  const server = ollama({ models: { "qwen3:8b": { context: 40_960 }, "tiny:latest": { context: 8192 } } });
+  const sees = ["completion", "tools", "vision"];
+  const server = ollama({ models: { "qwen3:8b": { context: 40_960 }, "tiny:latest": { context: 8192, capabilities: sees } } });
   const look = lookAtServer(`${server.url}v1`);
-  const models = [{ name: "qwen3:8b", fits: "yes", context: 40_960 }, { name: "tiny:latest", fits: "yes", context: 8192 }] as const;
+  const models = [
+    { name: "qwen3:8b", fits: "yes", context: 40_960, seesPictures: false },
+    { name: "tiny:latest", fits: "yes", context: 8192, seesPictures: true },
+  ] as const;
   expect(await look(running)).toEqual({ is: "ollama", models: [...models] });
   expect(server.paths()).toEqual(["GET /api/version", "GET /api/tags", "POST /api/show", "POST /api/show"]);
   expect(await look(running)).toEqual({ is: "ollama", models: [...models] });
   expect(server.paths().slice(4)).toEqual(["GET /api/version", "GET /api/tags"]);
   // One came, one went, and one is another model under the same name.
   const { "qwen3:8b": _gone, ...rest } = server.state.models;
-  server.state.models = { ...rest, "tiny:latest": { context: 16_384 }, new: { context: 32_768 } };
-  expect(await look(running)).toEqual({ is: "ollama", models: [{ name: "tiny:latest", fits: "yes", context: 16_384 }, { name: "new", fits: "yes", context: 32_768 }] });
+  server.state.models = { ...rest, "tiny:latest": { context: 16_384 }, new: { context: 32_768, capabilities: sees } };
+  expect(await look(running)).toEqual({
+    is: "ollama",
+    models: [{ name: "tiny:latest", fits: "yes", context: 16_384, seesPictures: false }, { name: "new", fits: "yes", context: 32_768, seesPictures: true }],
+  });
   expect(server.requests.slice(8).map(({ body }) => body.model).sort()).toEqual(["new", "tiny:latest"]);
   const { requests, state } = server;
   const models2 = state.models;
@@ -109,7 +116,7 @@ test("a name can hold what no phone may read, or no name at all: such a one is c
         ? Response.json({ models: [...odd.map((name) => ({ name, digest: "1" })), { name: 7 }, null, ...good.map((name) => ({ name, digest: "1" })), { name: good[0], digest: "1" }] })
         : request.json().then(() => Response.json({ model_info: {}, capabilities: ["completion", "tools"] })),
   );
-  expect(await see(server.url)).toEqual({ is: "ollama", models: good.map((name) => ({ name, fits: "yes" })), odd: odd.length + 2 });
+  expect(await see(server.url)).toEqual({ is: "ollama", models: good.map((name) => ({ name, fits: "yes", seesPictures: false })), odd: odd.length + 2 });
   expect(server.paths.filter((path) => path === "/api/show")).toHaveLength(good.length);
 });
 
@@ -118,7 +125,7 @@ test("no more than 200 models are taken, of whatever kind, and the rest is a num
   const names = Array.from({ length: 230 }, (_, index) => (index % 2 === 0 ? `m:${index}` : `m:${index}-cloud`));
   const server = ollama({ models: Object.fromEntries(names.map((name) => [name, { context }])) });
   const look = await lookAtServer(server.url, { limitMs: 10_000 })(running);
-  expect(look).toEqual({ is: "ollama", models: names.slice(0, 200).map((name, index) => (index % 2 === 0 ? { name, fits: "yes", context } : { name, fits: "elsewhere" })), more: 30 });
+  expect(look).toEqual({ is: "ollama", models: names.slice(0, 200).map((name, index) => (index % 2 === 0 ? { name, fits: "yes", context, seesPictures: false } : { name, fits: "elsewhere" })), more: 30 });
   expect(server.requests).toHaveLength(102);
 });
 
@@ -254,7 +261,7 @@ describe("nobody is waited for", () => {
     expect(await look(running)).toEqual({ is: "silent" });
     server.state.silent = ["/api/show"];
     server.state.models = { ...server.state.models, new: { context: 32_768 } };
-    expect(await look(running)).toEqual({ is: "ollama", models: [{ name: "qwen3:8b", fits: "yes", context: 40_960 }, { name: "new" }] });
+    expect(await look(running)).toEqual({ is: "ollama", models: [{ name: "qwen3:8b", fits: "yes", context: 40_960, seesPictures: false }, { name: "new" }] });
     await look(running);
     expect(server.requests.filter(({ body }) => body.model === "new")).toHaveLength(1);
     server.state.silent = [];
@@ -284,7 +291,7 @@ describe("nobody is waited for", () => {
       await Bun.sleep(50);
     }
     await Bun.sleep(50);
-    expect(await look(running)).toEqual({ is: "ollama", models: names.map((name) => ({ name, fits: "yes" })) });
+    expect(await look(running)).toEqual({ is: "ollama", models: names.map((name) => ({ name, fits: "yes", seesPictures: false })) });
     expect([server.paths.filter((path) => path === "/api/show").length, most]).toEqual([9, 4]);
   });
 

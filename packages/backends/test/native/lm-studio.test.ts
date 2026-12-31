@@ -163,6 +163,32 @@ test("a template that writes the tools shorter than they came is no cut", async 
   expect(() => next.read(2700)).toThrow("exceeds the context");
 });
 
+test("pictures take what LM Studio's count left for them, in any later request that has them", async () => {
+  const server = lmStudio(loaded(40_000));
+  const count = new ChatCount({ baseURL: `http://127.0.0.1:${server.port}/`, fetch, isDirect: true });
+  const message = (text: string, ...pictures: string[]) => ({
+    role: "user" as const,
+    content: [...pictures.map((data) => ({ type: "file" as const, mediaType: "image/jpeg", data: { type: "data" as const, data } })), { type: "text" as const, text }],
+  });
+  /** What the pictures of a request are taken for, about: the rest of the room is for the answer. */
+  const taken = async (prompt: ReturnType<typeof message>[], tokens?: number) => {
+    const { longest, read } = await count.roomFor({ prompt, maxOutputTokens: 40_000 }, { id: "qwen3-0.6b", size: 40_000 }, new AbortController().signal);
+    if (tokens !== undefined) {
+      read(tokens);
+    }
+    return Math.round((40_000 - 256 - longest) / 100);
+  };
+  expect(await taken([message("one", "a", "b")], 1000)).toBe(96);
+  expect(await taken([message("another", "a", "b")], 1000)).toBe(10);
+  expect(await taken([message("changed", "b")])).toBe(10); // Nobody knows which of them took it.
+  expect(await taken([message("changed", "a", "b"), message("the same again", "a")])).toBe(59);
+  // One that goes on: what LM Studio counted last is in it, and only what is new comes to that.
+  const goesOn = [message("another", "a", "b"), message("two", "c")];
+  expect(await taken(goesOn, 1500)).toBe(56);
+  expect(await taken([...goesOn, message("three")])).toBe(13);
+  expect(await taken([message("changed", "a", "b", "c")])).toBe(16);
+});
+
 describe("two chats that need two models", () => {
   const OTHER = "native:lm-studio/other";
   const two = () => lmStudio({ "qwen3-0.6b": { max: 40_960, tools: true }, other: { max: 40_960, tools: true } }, { loadMs: 20 });

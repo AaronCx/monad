@@ -63,6 +63,8 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   mixed_unavailable: { status: 503, message: "The mixed destination is unavailable." },
   mixed_provider_failed: { status: 502, message: "The mixed destination failed." },
   mixed_preview_limit: { status: 429, message: "Too many mixed turns or previews are open. Wait before trying again." },
+  attachment_refused: { status: 415, message: "monad takes only whole JPEG pictures." },
+  attachment_missing: { status: 409, message: "A picture of this message is not on the computer any more. Send it again." },
   ...PROOF_ERRORS,
   internal: { status: 500, message: "Something went wrong on the computer." },
 };

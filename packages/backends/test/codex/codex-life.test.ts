@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { jpeg } from "../../../engine/test/fixtures/jpeg.ts";
 import { resolveCodexPair } from "../../src/codex/pair.ts";
 import { type CodexBench, codexBench, lateCodex, within } from "../fixtures/codex.ts";
 import { type CodexMonad, codexMonad } from "../fixtures/codex-monad.ts";
@@ -61,6 +62,24 @@ test("after a restart of monadd the conversation goes on, and a question from be
   })());
   expect(["one", "two", "waits", "three"].map((text) => times(bench, text))).toEqual([1, 1, 1, 1]);
   expect(existsSync(join(bench.repo, "asked.txt"))).toBe(false);
+}, LIMIT);
+
+test("a picture of a phone, without a word beside it, is still in the conversation after a restart of monadd", async () => {
+  const { bench, monad } = setUp();
+  const id = await monad.open();
+  const picture = jpeg();
+  const { sha256 } = monad.manager.attachments.keep(picture);
+  monad.manager.submit(id, { promptId: "picture", text: "", attachments: [{ sha256, name: "Photo 1.jpg" }], deviceId: "phone", signed: true });
+  await monad.idle(id);
+  const url = `data:image/jpeg;base64,${picture.toString("base64")}`;
+  expect(times(bench, url)).toBe(1);
+  await monad.manager.shutdown();
+  const again = codexMonad(bench);
+  closers.push(() => again.stop());
+  again.send(id, "And now?");
+  await again.idle(id);
+  expect([times(bench, url), times(bench, "And now?")]).toEqual([1, 1]);
+  expect(again.store.replayKinds(id, ["error"])).toEqual([]);
 }, LIMIT);
 
 /** The programs that this one started, and theirs, by what they are. */
@@ -552,6 +571,35 @@ test("an answer that the model's server refuses: the log has what Codex says and
   monad.send(id, "three");
   await monad.idle(id);
   expect(monad.told(id).at(-1)).toBe("turn_ended: end_turn");
+}, LIMIT);
+
+test("an answer that fails in a chat with a picture: every later message has it again, so the log says what to do until the model has answered", async () => {
+  const { bench, monad } = setUp();
+  const id = await monad.open();
+  const picture = jpeg();
+  const { sha256 } = monad.manager.attachments.keep(picture);
+  bench.model.refuse = { status: 400, body: { error: { message: "Could not process image", type: "invalid_request_error" } } };
+  monad.manager.submit(id, { promptId: "picture", text: "look", attachments: [{ sha256, name: "Photo 1.jpg" }], deviceId: "phone", signed: true });
+  await monad.idle(id);
+  monad.send(id, "and now?");
+  await monad.idle(id);
+  const orThat = "error: Codex could not finish this answer. What it says about it is above. If it was a picture, start a new chat: this one sends it again with every message.";
+  expect(monad.told(id).filter((each) => each.startsWith("error: "))).toEqual([orThat, orThat]);
+  expect(JSON.stringify(bench.model.requests.at(-1)?.input)).toContain(picture.toString("base64"));
+  // A limit of the account is not for that.
+  bench.model.refuse = { status: 429, body: { error: { type: "usage_limit_reached", message: "over", plan_type: "pro", resets_at: 4_102_444_800 } } };
+  monad.send(id, "again");
+  await monad.idle(id);
+  expect(monad.told(id).at(-1)).toMatch(/^error: You.ve hit your usage limit\. (?!.*picture)/);
+  // The model takes it after all. So the next answer fails for something else.
+  bench.model.refuse = undefined;
+  monad.send(id, "once more");
+  await monad.idle(id);
+  expect(monad.told(id).at(-1)).toBe("turn_ended: end_turn");
+  bench.model.refuse = { status: 400, body: { error: { message: "a day off", type: "invalid_request_error" } } };
+  monad.send(id, "and this?");
+  await monad.idle(id);
+  expect(monad.told(id).at(-1)).toBe("error: Codex could not finish this answer. What it says about it is above.");
 }, LIMIT);
 
 test("a session leaves nothing in its folder, and gives Codex no tool of monad's", async () => {

@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
-import { type BackendHooks, BackendSetupError, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
+import { attachmentLink, type BackendHooks, BackendSetupError, monadStateDir, pictureGone, type RunOptions, type SessionBackend } from "@aaroncx/engine";
 import { parseBackendId, type SessionMode, type SessionRecord, USAGE_PARTIAL_META_KEY } from "@aaroncx/protocol";
 import { type LanguageModelMiddleware, tool, wrapLanguageModel } from "ai";
 import { z } from "zod";
@@ -17,12 +17,14 @@ import talkPrompt from "./talk-prompt.md" with { type: "text" };
 import {
   buildNativeModel,
   configuredKeys,
+  isOwnAddress,
   loadProvidersConfig,
   type NativeModel,
   nativeProviderFetch,
   type ProvidersConfig,
   providerErrorDetail,
   providerErrorText,
+  refusalOf,
   secretKeys,
 } from "./provider.ts";
 import type { ChecksCaller } from "./tools/checks.ts";
@@ -181,15 +183,24 @@ export class NativeBackend implements SessionBackend {
       keys: this.keys,
       context: (toolCallId) => ({ ...context, toolCallId }),
       onError: hooks.onError,
+      picture: (picture) => {
+        const [block] = hooks.withPictures?.([attachmentLink(picture)]) ?? [];
+        return block?.type === "image" ? { type: "file", mediaType: block.mimeType, data: block.data } : pictureGone(picture);
+      },
       onStats: options.onStats ?? (() => {}),
       ownCalls: new Set(),
       elided: new Set(),
       saidLimit: SAID_LIMIT,
+      oldPictures: 0,
+      refusedPictures: new Set(),
+      doubtedPictures: new Set(),
+      takenPictures: new Set(),
+      pictureSizes: new Map(),
     };
   }
 
   /** What a turn asks for and how its failures read, by the backend id. Throws what is wrong with the id or its settings. */
-  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "thinking" | "settings" | "look" | "oneCallEach" | "errorText"> {
+  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "thinking" | "settings" | "look" | "oneCallEach" | "errorText" | "refusalOf"> {
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
       throw new Error(`"${backend}" is not a native backend id`);
@@ -211,6 +222,7 @@ export class NativeBackend implements SessionBackend {
         console.error(`monad native: ${this.secrets.scrub(providerErrorDetail(error, baseURL)).slice(0, 1000)}`);
         return this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500);
       },
+      refusalOf: (error) => refusalOf(error, isOwnAddress(spec.provider, baseURL)),
     };
   }
 
@@ -262,7 +274,7 @@ export class NativeBackend implements SessionBackend {
       return;
     }
     const runsOn = this.modelOf(backend, config);
-    this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, tokensPerChar: undefined };
+    this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, oldPictures: 0, refusedPictures: new Set(), doubtedPictures: new Set(), takenPictures: new Set(), pictureSizes: new Map(), tokensPerChar: undefined };
     this.backend = backend;
     this.configured = config;
   }

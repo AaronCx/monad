@@ -81,7 +81,8 @@ export interface PhoneResponse {
   /** Whether all of it fitted. Otherwise `fault` says what did not, and the rest is what came, as it came. */
   signed: boolean;
   fault?: AnswerFault;
-  /** The body, opened. */
+  /** The body, opened, and the same as text. */
+  bytes: Buffer;
   text: string;
   /** The body as JSON, or undefined when it is not. */
   json: any;
@@ -98,7 +99,7 @@ export interface SignOverrides {
 }
 
 export interface SendOptions {
-  /** A string is sealed as it is; anything else as JSON. */
+  /** A string or bytes are sealed as they are; anything else as JSON. */
   body?: unknown;
   /** Headers to add or replace once the proof is made; null removes one, and a list sends one more than once. */
   headers?: Record<string, string | string[] | null>;
@@ -706,7 +707,9 @@ export class TestPhone {
 
   /** A request as it would go out now, with a number, a time and a one-off key of its own. */
   prepare(method: string, target: string, options: SendOptions = {}): PreparedRequest {
-    const body = options.body === undefined ? "" : typeof options.body === "string" ? options.body : JSON.stringify(options.body);
+    const { body: given = "" } = options;
+    const plain = given instanceof Uint8Array ? Buffer.from(given) : Buffer.from(typeof given === "string" ? given : JSON.stringify(given), "utf8");
+    const body = plain.toString("utf8");
     const subjectId = (PAIRING_TARGETS.includes(target) ? undefined : this.deviceId) ?? this.link?.pairingId ?? "";
     const machineId = this.link?.machineId ?? "";
     let approval = options.approval;
@@ -723,7 +726,7 @@ export class TestPhone {
       headers[SIGNATURE_HEADER] = approval.signature;
     }
 
-    let sent: Uint8Array = Buffer.from(body, "utf8");
+    let sent: Uint8Array = plain;
     let asked: Asked | undefined;
     if (options.auth !== false) {
       if (!this.link) {
@@ -849,9 +852,10 @@ export class TestPhone {
       if (!unsigned) {
         throw new UnsignedAnswer(status, checked);
       }
-      return { status, headers, signed: false, fault: checked, text: body.toString("utf8"), json: parseJson(body) };
+      return { status, headers, signed: false, fault: checked, bytes: body, text: body.toString("utf8"), json: parseJson(body) };
     }
-    const text = Buffer.from(checked.plain).toString("utf8");
+    const bytes = Buffer.from(checked.plain);
+    const text = bytes.toString("utf8");
     if (unsigned) {
       throw new Error(`a signed answer where the test expects an unsigned one: ${status} ${text.slice(0, 200)}`);
     }
@@ -859,7 +863,7 @@ export class TestPhone {
     if (checked.door !== asked?.fields.door) {
       this.door = checked.door;
     }
-    return { status, headers, signed: true, text, json: parseJson(checked.plain) };
+    return { status, headers, signed: true, bytes, text, json: parseJson(checked.plain) };
   }
 
   // ------------------------------------------------------------ pairing

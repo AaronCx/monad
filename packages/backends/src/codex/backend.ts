@@ -3,6 +3,7 @@ import { type PromptRequest, type PromptResponse, RequestError } from "@agentcli
 import { ENGINE_VERSION } from "@aaroncx/checks";
 import { type BackendFactory, type BackendHooks, BackendSetupError, type RunOptions, type SessionBackend, SessionOptionError } from "@aaroncx/engine";
 import { AcpClientBackend } from "../acp-client.ts";
+import { orAPicture } from "../vendor-pictures.ts";
 import { CodexCalls } from "./calls.ts";
 import { GateError, REFUSED } from "./gate.ts";
 import { CODEX_HARNESS, effortsHere, SIGN_IN } from "./harness.ts";
@@ -322,7 +323,7 @@ class CodexBackend implements SessionBackend {
       return saying(sentence);
     }
     const { details, message } = aboutOf(error);
-    const known = code === LIMIT_REACHED ? messageOf(error) : message === TURN_FAILED ? ANSWER_FAILED : details === REFUSED ? REFUSED : undefined;
+    const known = code === LIMIT_REACHED ? messageOf(error) : message === TURN_FAILED ? ANSWER_FAILED + orAPicture(this.hooks) : details === REFUSED ? REFUSED : undefined;
     const whole = `${messageOf(error)} ${JSON.stringify(aboutOf(error))}`;
     if (known === undefined && !hadIt) {
       return new BackendSetupError(whole, "Codex did not take it");

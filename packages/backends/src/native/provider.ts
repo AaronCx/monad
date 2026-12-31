@@ -22,7 +22,7 @@ import { BusyServerError, elsewhere, isBroken, isCloudName, isSilence, lookAtOll
 import type { ServerLook, ServerModel } from "./found.ts";
 import { addressHere, FOUND_HERE, isFoundHere, isKnownKind, isLoadingError, kindHere, lookForChat, portOf, type Ready, SERVER_NAMES, type ServerKind, wholeName } from "./servers.ts";
 import { keepThinking, type Thinking } from "./thinking.ts";
-import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
+import { APICallError, type LanguageModel, RetryError, StreamProviderError, type streamText } from "ai";
 import { z } from "zod";
 import { PROVIDER_KEY_VARIABLES } from "./tools/shell.ts";
 
@@ -102,6 +102,8 @@ const KEPT_THERE = { conversation: undefined, previousResponseId: undefined };
 const ModelEntry = z.strictObject({
   contextWindow: z.int().positive().optional(),
   maxOutputTokens: z.int().positive().optional(),
+  /** Whether it can be shown pictures. The word of a server that says it by itself counts before this. */
+  seesPictures: z.boolean().optional(),
   /** Passed to the provider as they are; openai-compatible puts them in the request body. */
   providerOptions: z.record(z.string(), z.json()).superRefine((options, ctx) => {
     for (const name of Object.keys(options).filter(isOwnField)) {
@@ -315,7 +317,7 @@ export interface ProviderPlace {
 /** What monad's own loop can run on this computer, for the list of harnesses (decision record 0016). */
 export interface NativeSetup {
   /** The models that providers.json names and a session can run on. Of one whose size it does not say nothing is known here. */
-  models: Array<{ id: string; model: string; holdsLittle?: true; onlyTalks?: true }>;
+  models: Array<{ id: string; model: string; holdsLittle?: true; onlyTalks?: true; /** Absent where nobody says it. */ seesPictures?: boolean }>;
   /** The providers of those that none can run on: the key and the address are the provider's, so all have one reason. */
   unready?: Array<{ provider: string; wrong: Wrong }>;
   /** The servers that were asked for their models, but for one that nobody uses and that is not there; `look` is what came. */
@@ -414,10 +416,11 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
       places.set(spec.provider, placeOf(spec.provider, config, env));
       try {
         buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
-        const { contextWindow = DEFAULT_CONTEXT_WINDOW } = config.models?.[name] ?? {};
-        const { context = contextWindow, fits } = said.get(oneName(name)) ?? alone.get(spec.provider) ?? {};
+        const { contextWindow = DEFAULT_CONTEXT_WINDOW, seesPictures: inFile } = config.models?.[name] ?? {};
+        const { context = contextWindow, fits, seesPictures = inFile } = said.get(oneName(name)) ?? alone.get(spec.provider) ?? {};
         const holdsLittle = Math.min(contextWindow, context) < LITTLE_TEXT;
-        models.push({ id, model: spec.model, ...(holdsLittle ? { holdsLittle } : {}), ...(fits === "no-tools" ? { onlyTalks: true } : {}) });
+        const can = { ...(fits === "no-tools" ? { onlyTalks: true as const } : {}), ...(seesPictures === undefined ? {} : { seesPictures }) };
+        models.push({ id, model: spec.model, ...(holdsLittle ? { holdsLittle } : {}), ...can });
       } catch (error) {
         const { names: others = [], why = (error as Error).message } = cannotRun.get(spec.provider) ?? {};
         cannotRun.set(spec.provider, { names: [...others, name], why });
@@ -696,6 +699,8 @@ export interface NativeModel {
     providerOptions: NonNullable<Parameters<typeof streamText>[0]["providerOptions"]>;
     /** Its server says that it has no tools. */
     onlyTalks?: boolean;
+    /** Whether it gets the pictures of the chat. Undefined where nobody says it, and then it gets none. */
+    seesPictures?: boolean;
   };
   /**
    * What has to be so before a chat goes to a server of the owner's, asked before each turn. It has nothing of the chat and
@@ -823,6 +828,7 @@ export function buildNativeModel(
   const settings = dialect === OLLAMA ? ollamaSettings(entry) : {
     contextWindow,
     maxOutputTokens: set.maxOutputTokens ?? Math.min(LONGEST_ANSWER, Math.floor(contextWindow / 2)),
+    seesPictures: set.seesPictures,
     providerOptions: { [dialect]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
   };
   // An Ollama passes such a model on whichever interface asks. Under a name that is not looked at, the tag alone says so.
@@ -918,7 +924,8 @@ export function buildNativeModel(
     if (isForFiles && onlyTalks) {
       throw onlyToTalk();
     }
-    return known({ is: OLLAMA, model: asOllama(spec.model), settings: { ...ollamaSettings(entry, shown.context), onlyTalks }, leave: () => {} });
+    const seesPictures = shown.capabilities?.includes("vision") ?? entry.seesPictures;
+    return known({ is: OLLAMA, model: asOllama(spec.model), settings: { ...ollamaSettings(entry, shown.context), onlyTalks, seesPictures }, leave: () => {} });
   };
   const { look, model } = lookedAt(usualModel, see, count);
   return {
@@ -1144,14 +1151,15 @@ function ollamaSettings(entry: z.infer<typeof ModelEntry>, maximum = Number.POSI
  * The same for the other servers that monad knows, by the size that each says. The request has the model's own name there,
  * which can be a path. With n_keep a llama.cpp that shifts its text takes the end of a long answer away and never the chat.
  */
-function serverSettings({ contextWindow, maxOutputTokens, providerOptions }: z.infer<typeof ModelEntry>, ready: Ready): NativeModel["settings"] {
-  const { kind, id, onlyTalks, size: held = contextWindow ?? DEFAULT_CONTEXT_WINDOW } = ready;
+function serverSettings({ contextWindow, maxOutputTokens, seesPictures: inFile, providerOptions }: z.infer<typeof ModelEntry>, ready: Ready): NativeModel["settings"] {
+  const { kind, id, onlyTalks, seesPictures = inFile, size: held = contextWindow ?? DEFAULT_CONTEXT_WINDOW } = ready;
   const size = Math.min(contextWindow ?? held, held);
   return {
     contextWindow: Math.floor(size * 0.9),
     maxOutputTokens: Math.min(maxOutputTokens ?? Math.min(LONGEST_ANSWER, Math.floor(size / 4)), Math.floor(size / 2)),
     providerOptions: { local: { ...providerOptions, model: id, ...(kind === "llama-cpp" ? { n_keep: -1 } : {}) } },
     onlyTalks,
+    seesPictures,
   };
 }
 
@@ -1160,8 +1168,8 @@ const CODE = String.raw`"\w*(?:type|code)":\s*"[^"]*`;
 const WORDS = String.raw`(?:^|"(?:message|error|detail)":\s*")`;
 /** How providers name an empty account or a spending limit that is reached: codes, and words where there is no code. */
 const NO_MONEY = new RegExp(
-  `${CODE}(?:billing_error|insufficient_quota|credit_balance|spend_limit|usage_limit_exceeded)|` +
-    `${WORDS}(?:your credit balance|insufficient credits|you have reached your (?:specified )?(?:workspace )?API usage limits|budget limit)`,
+  `${CODE}(?:billing_error|billing_hard_limit|insufficient_quota|credit_balance|spend_limit|usage_limit_exceeded)|` +
+    `${WORDS}(?:your credit balance|billing hard limit|insufficient credits|you have reached your (?:specified )?(?:workspace )?API usage limits|budget limit)`,
   "im",
 );
 /** How they and the model servers name a chat that is longer than the model takes. The last line has LM Studio's words. */
@@ -1189,11 +1197,15 @@ const ENDED_EARLY = new RegExp(
   `${WORDS}(?:Response stream ended without a finish reason|(?:${IN_LM_STUDIO})?server is shutting down|Model unloaded by user|Model (?:is unloaded|does not exist)\\.)`,
   "im",
 );
-/** How they begin to say that the program that runs a model ended, or was never there: mostly the memory is too small for it. */
-const NOT_RUN = new RegExp(
-  `${WORDS}(?:model failed to load|failed to load model|model name=\\S+ failed to load|model requires more system memory|model runner has|(?:timed out waiting for )?llama runner|an error was encountered while running the model)`,
-  "im",
-);
+/** How they begin to say that a model does not load: mostly the memory is too small for it. */
+const NO_LOAD = "model failed to load|failed to load model|model name=\\S+ failed to load|model requires more system memory|timed out waiting for llama runner";
+const NOT_LOADED = new RegExp(`${WORDS}(?:${NO_LOAD})`, "im");
+/** The same, and that the program that runs it ended, which a picture can do to it as well. */
+const NOT_RUN = new RegExp(`${WORDS}(?:${NO_LOAD}|model runner has|llama runner|an error was encountered while running the model)`, "im");
+/** OpenAI's code for a chat that its rules forbid. Whoever sends one again and again can lose the account. */
+const FORBIDDEN = new RegExp(`${CODE}invalid_prompt`, "i");
+/** OpenAI's codes for a picture (image_parse_error, invalid_image), and how OpenRouter says that nobody has the model and sees. */
+const NAMES_PICTURE = new RegExp(`${CODE}image|support image input`, "i");
 
 const ADDRESS = /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>]+/gi;
 /** Words that name a place without a scheme: numbers of an address, a host, a port, a path. It may take others for one. */
@@ -1224,6 +1236,33 @@ const toldBy = (cause: unknown) => {
 export function isTooLong(error: unknown): boolean {
   const cause = causeOf(error);
   return (Object(cause) as Partial<APICallError>).statusCode === 413 || TOO_LONG.test(toldBy(cause));
+}
+
+/** "sure": the server says that it is for the request. "maybe": it says only that it failed, which it also does when it is in trouble. */
+export type Refusal = "sure" | "maybe";
+
+/**
+ * Whether a server can have refused a request for what is in it, so that it may take another one of the same chat. The key and what that
+ * may do, the money, the moment and a model that is not there are other reasons, and so is all that is no answer of the server's. A local
+ * server says 500 of a picture that it cannot read. A company that does is in trouble, unless it names the picture.
+ */
+export function refusalOf(error: unknown, isCompany: boolean): Refusal | undefined {
+  if (isTooLong(error)) {
+    return "sure";
+  }
+  const cause = causeOf(error);
+  const said = toldBy(cause);
+  // One that comes in the answer itself, behind a success, may have no number.
+  const isInAnswer = StreamProviderError.isInstance(cause) || !(cause instanceof Error);
+  const status = (Object(cause) as Partial<APICallError>).statusCode ?? (isInAnswer ? 500 : 0);
+  const isOther = [NO_MONEY, CROWDED, ENDED_EARLY, NOT_LOADED, FORBIDDEN].some((words) => words.test(said));
+  if (status < 400 || [401, 402, 403].includes(status) || isNotNow(status) || isOther) {
+    return undefined;
+  }
+  if (NAMES_PICTURE.test(said) || (status < 500 && status !== 404)) {
+    return "sure";
+  }
+  return status === 404 || isCompany ? undefined : "maybe";
 }
 
 const wordsOf = (cause: unknown) =>

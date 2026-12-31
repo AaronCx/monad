@@ -1,13 +1,14 @@
 import type { BackendHooks } from "@aaroncx/engine";
-import type { EventRecord } from "@aaroncx/protocol";
-import { type FinishReason, InvalidToolInputError, type LanguageModelUsage, type ModelMessage } from "ai";
+import type { Attachment, EventRecord } from "@aaroncx/protocol";
+import { type FilePart, type FinishReason, InvalidToolInputError, type LanguageModelUsage, type ModelMessage } from "ai";
 import { NoSuchToolError, streamText, type ToolModelMessage, type ToolResultPart, type ToolSet } from "ai";
 import { z } from "zod";
 import { type AcpOutlet, type CallOutcome, TURN_ENDED } from "./acp.ts";
-import { callsApart, cutSaid, type HistoryCall, historyName, messagesFromLog, SAID_LIMIT, stepMessages, wordsAlone } from "./history.ts";
+import { callsApart, cutSaid, type History, type HistoryCall, historyName, messagesFromLog, SAID_LIMIT, stepMessages, wordsAlone } from "./history.ts";
 import { CutChatError } from "./lm-studio.ts";
 import type { Secrets } from "./output.ts";
-import { isTooLong, type NativeModel } from "./provider.ts";
+import { PICTURE_TOKENS, picturesIn, withoutPicture } from "./pictures.ts";
+import { isTooLong, type NativeModel, type Refusal } from "./provider.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.ts";
 
 /** In one step. Every delta is a row in the log, and a server need not honor maxOutputTokens. */
@@ -67,18 +68,34 @@ export interface Agent extends Kit, Pick<NativeModel, "model" | "thinking" | "se
   keys: Secrets;
   context(toolCallId: string): ToolContext;
   onError: BackendHooks["onError"];
+  /** A picture of the chat for a model that sees, or the sentence for one that is not there any more. */
+  picture(picture: Attachment): FilePart | string;
   /** What a provider's error may say in the log. */
   errorText(error: unknown): string;
+  /** Whether a request can have been refused for what is in it. */
+  refusalOf(error: unknown): Refusal | undefined;
   onStats(stats: TurnStats): void;
   /** Every call this backend has made, by monad's id, and those whose output it has elided, by requestId. */
   ownCalls: Set<string>;
   elided: Set<string>;
   /** The most that requests now hold of what the model wrote in one step: SAID_LIMIT or lower. */
   saidLimit: number;
+  /** So many of the chat's oldest pictures are in no request any more, to make room. */
+  oldPictures: number;
+  /** Those that are in none for as long as this backend runs, by their places in the chat: one with them was refused, and one without them was not. */
+  refusedPictures: Set<number>;
+  /** The same where the server said only that it failed. The next message has them again, and a second time they are refused. */
+  doubtedPictures: Set<number>;
+  /** Those of the last request that the server began to answer. It has nothing against these, alone or together. */
+  takenPictures: Set<number>;
+  /** What a picture took at the most, by its place in the chat, once this model has counted it. */
+  pictureSizes: Map<number, number>;
   /** As last measured; undefined until then. */
   tokensPerChar?: number;
   /** Whether that is from this model's own count of a request without thinking. No other may end a turn. */
   isCounted?: boolean;
+  /** Whether a refusal has taught it: then it is no guess, and what is cut for it stays so. */
+  isTaught?: boolean;
   /** Whether what is elided or cut may be so for a number that is not that. After the next count it is whole again. */
   isGuessed?: boolean;
 }
@@ -95,14 +112,21 @@ interface Call {
 interface Step {
   text: string;
   calls: Call[];
+  /** Whether the server had begun an answer, also one of which there is no word yet. */
+  hasBegun: boolean;
   usage?: LanguageModelUsage;
   finishReason?: FinishReason;
   failure?: unknown;
 }
 
+/** What a stream has where the server has not begun an answer. */
+const NO_ANSWER = ["start", "start-step", "ping", "raw", "error", "abort", "finish-step", "finish"];
+
 type TextResult = ToolResultPart & { output: { type: "text" | "error-text"; value: string } };
 
-const charsOf = (messages: ModelMessage[]) => JSON.stringify(messages.map(({ content }) => content)).length;
+/** Without the pictures, which are no text: each has a size of its own (Turn.sizeOfPictures). */
+const charsOf = (messages: ModelMessage[]) =>
+  JSON.stringify(messages.map(({ content }) => (typeof content === "string" ? content : (content as { type: string }[]).filter(({ type }) => type !== "file")))).length;
 const toolMessages = (messages: ModelMessage[]) =>
   messages.filter((message): message is ToolModelMessage => message.role === "tool");
 const resultsIn = (messages: ToolModelMessage[]) => messages.flatMap(({ content }) => content as TextResult[]);
@@ -113,7 +137,15 @@ export class Turn {
   private readonly signal = this.controller.signal;
   private readonly stats: TurnStats = { steps: 0, ...NO_TOKENS, stop: "running" };
   private stopped: { ending: Ending; message?: string } | undefined;
+  private log: EventRecord[] = [];
   private messages: ModelMessage[] = [];
+  /** The pictures of the chat, and how many of them are of the message that this turn answers. */
+  private pictures: History["pictures"] = [];
+  private newPictures = 0;
+  /** So many of the chat's oldest ones this turn leaves out, because the server refused a request with them. */
+  private refusedNow = 0;
+  /** That request, until there is an answer without them: its pictures, and what the log says then. */
+  private refused: { shown: number[]; isSure: boolean; message: string } | undefined;
   /** Tokens of the next request that are in none of these: what the model gets back of its thinking in this turn. */
   private thought = 0;
   /** The most that can be: what the model has thought, or written, since it last got none of its thinking back. */
@@ -153,7 +185,11 @@ export class Turn {
     this.clock(true);
     try {
       await this.look(); // It says what kind of a chat the model can have.
-      this.load(log);
+      this.log = log;
+      const unreadable = this.load();
+      if (unreadable > 0) {
+        agent.onError({ message: `${unreadable} stored events could not be read; the model does not see them` });
+      }
       while (stats.stop === "running") {
         stats.stop = this.ending() ?? (await this.step()) ?? "running";
         agent.onStats({ ...stats });
@@ -198,35 +234,53 @@ export class Turn {
     }
   }
 
-  private load(log: EventRecord[]): void {
-    const { agent } = this;
-    if (agent.isGuessed && agent.isCounted) {
-      Object.assign(agent, { elided: new Set(), saidLimit: SAID_LIMIT, isGuessed: false });
+  /** Makes the messages from the log, and says how many events of it could not be read. */
+  private load(): number {
+    const { agent, log } = this;
+    if (agent.isGuessed && (agent.isCounted || this.refusedNow > 0)) {
+      Object.assign(agent, { elided: new Set(), saidLimit: SAID_LIMIT, oldPictures: 0, isGuessed: !agent.isCounted });
     }
-    const { ownCalls, elided, saidLimit, tokensPerChar, keys, oneCallEach, onError } = agent;
-    const { messages, measured, unreadable } = messagesFromLog(log, ownCalls, saidLimit, keys);
+    const refused = (at: number) => at < this.refusedNow || agent.refusedPictures.has(at);
+    const { ownCalls, elided, saidLimit, tokensPerChar, keys, oneCallEach } = agent;
+    const seen = agent.settings.seesPictures ? { leftOut: agent.oldPictures, refused, read: agent.picture } : undefined;
+    const { messages, pictures, newPictures, measured, unreadable } = messagesFromLog(log, ownCalls, saidLimit, keys, seen);
+    Object.assign(this, { pictures, newPictures });
     this.messages = agent.settings.onlyTalks ? wordsAlone(messages) : oneCallEach ? callsApart(messages) : messages;
     resultsIn(toolMessages(messages)).filter(({ toolCallId }) => elided.has(toolCallId)).forEach(elide);
     // Once this backend has its own count it keeps that: the log does not say what was cut from the messages, nor how
     // much of its count was thinking.
     if (measured !== undefined && tokensPerChar === undefined) {
       // For the thinking in it, it is taken for a token a character at the most: text has hardly more.
-      this.learn(Math.min(1, measured.tokens / this.charsIn(messages.slice(0, measured.messages))), false);
+      const read = messages.slice(0, measured.messages);
+      this.learn(Math.min(1, (measured.tokens - PICTURE_TOKENS * picturesIn(read)) / this.charsIn(read)), false);
       agent.isGuessed = true;
     }
-    if (unreadable > 0) {
-      onError({ message: `${unreadable} stored events could not be read; the model does not see them` });
-    }
+    return unreadable;
   }
 
-  private learn(tokensPerChar: number, isCounted: boolean): void {
-    Object.assign(this.agent, { tokensPerChar: Math.max(TOKENS_PER_CHAR, tokensPerChar), isCounted });
+  private learn(tokensPerChar: number, isCounted: boolean, isTaught = false): void {
+    Object.assign(this.agent, { tokensPerChar: Math.max(TOKENS_PER_CHAR, tokensPerChar), isCounted, isTaught });
   }
 
   /** The most tokens of a request. */
   private get budget(): number {
     const { contextWindow, maxOutputTokens } = this.agent.settings;
     return contextWindow - maxOutputTokens;
+  }
+
+  /** The pictures of the next request, by their places in the chat. */
+  private get shown(): number[] {
+    return this.pictures.flatMap((part, at) => (part === undefined || at < this.agent.oldPictures ? [] : [at]));
+  }
+
+  /** Whether one of them was in no count of this model yet. */
+  private get hasUncounted(): boolean {
+    return this.shown.some((at) => !this.agent.pictureSizes.has(at));
+  }
+
+  /** What they are taken for. */
+  private sizeOfPictures(): number {
+    return this.shown.reduce((sum, at) => sum + (this.agent.pictureSizes.get(at) ?? PICTURE_TOKENS), 0);
   }
 
   /** Characters of a request with these messages. */
@@ -254,17 +308,19 @@ export class Turn {
   /**
    * The size of the next request in tokens, an estimate. Near the budget the model's thinking of this turn goes
    * first, since any change of the messages ends it too. Then the oldest tool outputs are cut to a line each, well
-   * below it, because every such change makes the server read the prompt anew. If that is not enough, so is what the
-   * model wrote, or one answer that ran away would end the session. The last two outputs go only when the turn would
-   * end without that, and only if the person has written since they came. A count that is not this model's own can be
-   * far too high, so it shortens, and what is returned is the least size there can be. Its own count of an earlier turn
-   * can be too, where the person sent another kind of text since, and so can one that had thinking in it. Only a request
-   * that is sent corrects them.
+   * below it, because every such change makes the server read the prompt anew. If that is not enough, the pictures of
+   * earlier messages go, the oldest first, and then what the model wrote is cut, or one answer that ran away would end
+   * the session. The last two outputs go only when the turn would end without that, and only if the person has written
+   * since they came. A count that is not this model's own can be far too high, so it shortens, and what is returned is
+   * the least size there can be. Its own count of an earlier turn can be too, where the person sent another kind of text
+   * since, and so can one that had thinking in it. Only a request that is sent corrects them. What a picture takes no
+   * count says, and it can be far less than it is taken for: so pictures shorten, and none of them ends a turn.
    */
   private shrink(budget: number): number {
     const { agent } = this;
     const { elided, tokensPerChar = TOKENS_PER_CHAR } = agent;
-    const size = (perChar = tokensPerChar) => Math.ceil(perChar * this.charsIn(this.messages)) + this.thought;
+    const words = (perChar = tokensPerChar) => Math.ceil(perChar * this.charsIn(this.messages)) + this.thought;
+    const size = () => words() + this.sizeOfPictures();
     const shorten = (old: ToolModelMessage[]) => {
       for (const result of resultsIn(old).filter(({ toolCallId }) => !elided.has(toolCallId))) {
         if (size() <= 0.6 * budget) {
@@ -279,8 +335,12 @@ export class Turn {
       this.thought = 0;
     }
     if (size() > 0.9 * budget) {
-      agent.isGuessed ||= agent.thinking?.sent;
+      agent.isGuessed ||= !agent.isTaught && (agent.thinking?.sent || this.hasUncounted);
       shorten(toolMessages(this.messages).slice(0, -2));
+    }
+    while (size() > budget && agent.oldPictures < this.pictures.length - this.newPictures) {
+      this.messages = withoutPicture(this.messages, this.pictures[agent.oldPictures]);
+      agent.oldPictures += 1;
     }
     while (size() > budget && agent.saidLimit > LEAST_SAID) {
       agent.saidLimit /= 2;
@@ -289,10 +349,10 @@ export class Turn {
     if (size() > budget) {
       shorten(toolMessages(this.messages.slice(0, this.messages.findLastIndex(({ role }) => role === "user"))));
     }
-    if (agent.isCounted && this.stats.steps === 0 && size() > budget) {
+    if (agent.isCounted && this.stats.steps === 0 && words() > budget) {
       Object.assign(agent, { isCounted: false, isGuessed: true });
     }
-    return size(agent.isCounted ? tokensPerChar : TOKENS_PER_CHAR);
+    return words(agent.isCounted ? tokensPerChar : TOKENS_PER_CHAR);
   }
 
   /** One model call and the tool calls it asks for. Returns how the turn ends, if it does. */
@@ -301,10 +361,14 @@ export class Turn {
     const { thinking } = agent;
     this.stats.steps += 1;
     const chars = this.charsIn(messages);
-    const { text, calls, usage, finishReason, failure } = await this.stream();
+    const hasNoOther = this.shown.every((at) => agent.takenPictures.has(at));
+    const { text, calls, hasBegun, usage, finishReason, failure } = await this.stream();
+    if (failure === undefined && !signal.aborted) {
+      this.answered(); // One without a word is an answer too.
+    }
     if (usage?.inputTokens !== undefined) {
       if (!thinking?.sent) {
-        this.learn(usage.inputTokens / chars, true);
+        this.tellApart(usage.inputTokens, chars);
       }
       this.count(usage, usage.inputTokens);
     }
@@ -324,10 +388,18 @@ export class Turn {
       // After a whole call there is something to go on with: local servers end streams without a finish reason.
       // Arguments that are not JSON, which come as a string, were cut off by the failure.
       if (!calls.some(({ made }) => typeof made?.input === "object")) {
-        if (isTooLong(failure) && !thinking?.sent) {
+        const refusal = hasNoOther ? undefined : this.mayBeForPictures(failure, hasBegun);
+        if (refusal !== undefined) {
+          this.leaveOut(failure, refusal, hasBegun);
+          if (!hasBegun) {
+            this.stats.steps -= 1; // It is made once more.
+            return undefined;
+          }
+          this.answered(); // For the next message. This one has had its answer.
+        } else if (isTooLong(failure) && !thinking?.sent) {
           // It was over the budget then, whatever the estimate said, and nobody knows by how much. So the next message
           // finds half of it at the most, if that much can go.
-          this.learn(Math.max(agent.tokensPerChar ?? 0, (2 * this.budget) / chars), false);
+          this.learn(Math.max(agent.tokensPerChar ?? 0, (2 * this.budget) / chars), false, true);
           agent.isGuessed = false;
         }
         throw failure;
@@ -343,15 +415,76 @@ export class Turn {
   }
 
   /**
+   * Whether a request can have failed for its pictures, where it had one that the last answered one had not: so never in a later step of a
+   * turn. One that the server had begun to answer was not refused, but LM Studio can have cut the chat, and its count says so only at the end.
+   */
+  private mayBeForPictures(failure: unknown, hasBegun: boolean): Refusal | undefined {
+    return hasBegun ? (isTooLong(failure) ? "sure" : undefined) : this.agent.refusalOf(failure);
+  }
+
+  /**
+   * Leaves out the pictures of earlier messages, or the new ones too where none of those was there, and has again what was cut for their
+   * size. A server refuses every later request with a picture that it cannot read or does not want, and some take only so many in one: the
+   * chat would be over. An answer without them says that it was for them. After any other end of the turn the next message has them again.
+   */
+  private leaveOut(failure: unknown, refusal: Refusal, hasBegun: boolean): void {
+    const { agent, pictures, shown } = this;
+    const earlier = pictures.length - this.newPictures;
+    const areNew = (shown[0] as number) >= earlier;
+    const goAll = hasBegun || areNew;
+    const which = areNew && this.refusedNow === 0 ? "the new" : goAll && this.newPictures > 0 ? "its" : "the earlier";
+    this.refusedNow = goAll ? pictures.length : earlier;
+    const message = `The model gets this chat without ${which} pictures, because a request with them was refused: ${agent.errorText(failure)}`;
+    this.refused = { shown, isSure: refusal === "sure", message };
+    this.load();
+  }
+
+  /**
+   * The server answers a request. Where the one before was refused, it was for the pictures that this one has not: they stay out, and the
+   * log says so. A server that said only that it failed can have been in trouble, so there it takes a second time.
+   */
+  private answered(): void {
+    const { agent, refused, shown } = this;
+    const { refusedPictures, doubtedPictures } = agent;
+    agent.takenPictures = new Set(shown);
+    shown.forEach((at) => doubtedPictures.delete(at));
+    if (refused === undefined) {
+      return;
+    }
+    this.refused = undefined;
+    for (const at of refused.shown.filter((each) => !shown.includes(each))) {
+      (refused.isSure || doubtedPictures.has(at) ? refusedPictures : doubtedPictures).add(at);
+    }
+    agent.onError({ message: refused.message, notice: true });
+  }
+
+  /**
+   * Tells the pictures of a request without thinking from its text, in the tokens that the server counted for both. New ones
+   * get what is left beside a text as dense as before: no more than they were taken for, unless the text would have more than a
+   * token a character then. After that they keep their size. So both together are taken for what the server counted.
+   */
+  private tellApart(tokens: number, chars: number): void {
+    const { agent, shown, hasUncounted } = this;
+    const { isCounted, tokensPerChar = TOKENS_PER_CHAR, pictureSizes } = agent;
+    const left = tokens - chars * (hasUncounted && isCounted ? tokensPerChar : TOKENS_PER_CHAR);
+    const taken = Math.max(0, hasUncounted ? tokens - chars : 0, Math.min(this.sizeOfPictures(), left));
+    if (tokens > 0) { // A server that counts nothing can say 0.
+      agent.saidLimit = hasUncounted && agent.isGuessed ? SAID_LIMIT : agent.saidLimit; // There can be room now for what was cut.
+      shown.forEach((at) => pictureSizes.set(at, taken / shown.length));
+    }
+    this.learn((tokens - taken) / chars, true);
+  }
+
+  /**
    * Tells what the model thought from the text, in the tokens of a request and its answer: they have both, and `chars`
    * are of the text alone. It has thought no more than the server says, or than it has written where that says nothing.
    * So the rest is text, also where that is denser than what the turn began with. And it has thought no less than
-   * nothing, so the text is not denser than all of it over its length.
+   * nothing, so the text is not denser than all of it over its length. Pictures are neither.
    */
   private weigh(usage: LanguageModelUsage, wasSent: boolean, chars: number): void {
     const { agent } = this;
     const { inputTokens = 0, outputTokens = 0, outputTokenDetails } = usage;
-    const all = inputTokens + outputTokens;
+    const all = Math.max(0, inputTokens + outputTokens - this.sizeOfPictures());
     this.mostThought = (wasSent ? this.mostThought : 0) + (outputTokenDetails.reasoningTokens ?? outputTokens);
     const perChar = Math.min(all / chars, Math.max((all - this.mostThought) / chars, agent.tokensPerChar ?? 0));
     agent.tokensPerChar = Math.max(TOKENS_PER_CHAR, perChar);
@@ -440,6 +573,10 @@ export class Turn {
         if (part.type !== "start" && part.type !== "start-step") {
           allow(limits.chunkMs);
         }
+        if (!step.hasBegun && !NO_ANSWER.includes(part.type)) {
+          step.hasBegun = true;
+          this.answered();
+        }
         const delta = "text" in part ? part.text : "delta" in part ? part.delta : "";
         // A provider may send a call without deltas, or without announcing it.
         const late = part.type === "tool-call" && !argued.has(part.toolCallId) ? JSON.stringify(part.input) : "";
@@ -485,7 +622,7 @@ export class Turn {
     }
     text.end();
     thoughts.end();
-    return { ...step, text: text.text, calls };
+    return { ...step, text: text.text, calls, hasBegun: step.hasBegun === true };
   }
 }
 

@@ -17,6 +17,8 @@ export interface OfferedModel {
   /** The most that it holds, and the longest answer that it gives, in tokens, where the list says so. */
   context?: number;
   output?: number;
+  /** Whether it can be shown pictures, where the list says so. */
+  seesPictures?: boolean;
 }
 
 export type Offer =
@@ -38,10 +40,13 @@ const Listed = z.object({
   display_name: z.string().optional().catch(undefined),
   max_input_tokens: Size,
   max_tokens: Size,
+  capabilities: z.object({ image_input: z.object({ supported: z.boolean() }) }).optional().catch(undefined),
   name: z.string().optional().catch(undefined),
   context_length: Size,
   top_provider: z.object({ context_length: Size, max_completion_tokens: Size }).optional().catch(undefined),
   supported_parameters: z.array(z.string()).optional().catch(undefined),
+  /** OpenRouter's and llama.cpp's. */
+  architecture: z.object({ input_modalities: z.array(z.string()) }).optional().catch(undefined),
   max_model_len: Size,
   created: z.number().catch(0),
   owned_by: z.string().optional().catch(undefined),
@@ -54,14 +59,21 @@ const NO_CHAT = /embedding|whisper|tts|dall-e|image|audio|realtime|transcribe|mo
 function offered(
   provider: string,
   keys: string[],
-  { id, display_name, max_input_tokens, max_tokens, name, context_length, top_provider, max_model_len }: Listed,
+  { id, display_name, max_input_tokens, max_tokens, capabilities, name, context_length, top_provider, architecture, max_model_len }: Listed,
 ): OfferedModel {
   const named = provider === "anthropic" ? display_name : name;
   const label = named === undefined || looksLikeKey(named, keys) ? undefined : named;
   // Whoever runs it now can hold less than the model could.
   const sizes = [max_input_tokens, context_length, top_provider?.context_length, max_model_len].filter((size) => size !== undefined);
   const output = provider === "anthropic" ? max_tokens : top_provider?.max_completion_tokens;
-  return { id, ...(label === undefined ? {} : { label }), ...(sizes.length > 0 ? { context: Math.min(...sizes) } : {}), ...(output === undefined ? {} : { output }) };
+  const seesPictures = capabilities?.image_input.supported ?? architecture?.input_modalities.includes("image");
+  return {
+    id,
+    ...(label === undefined ? {} : { label }),
+    ...(sizes.length > 0 ? { context: Math.min(...sizes) } : {}),
+    ...(output === undefined ? {} : { output }),
+    ...(seesPictures === undefined ? {} : { seesPictures }),
+  };
 }
 
 /** Asks for the list. With `key` this also tells whether the provider takes it. The address has to be one that may get it. */

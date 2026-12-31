@@ -42,7 +42,7 @@ export class GatedMonadd<B extends Bench> {
 
   /** `more`: of monadd's environment. */
   constructor(
-    readonly backend: "codex-acp" | "opencode-acp",
+    readonly backend: "claude-acp" | "codex-acp" | "opencode-acp",
     readonly bench: B,
     readonly more: Record<string, string>,
   ) {

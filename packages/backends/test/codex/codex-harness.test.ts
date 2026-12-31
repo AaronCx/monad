@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { CODEX_HARNESS } from "../../src/codex/harness.ts";
 import { lookAtCodex } from "../../src/index.ts";
 import { type CodexBench, codexBench, plainCard, THIS_KIND, within } from "../fixtures/codex.ts";
 import { type CodexMonad, codexMonad } from "../fixtures/codex-monad.ts";
@@ -427,6 +428,9 @@ describe("the model and the effort", () => {
     expect(models[0]).toMatchObject({ id: "gpt-6.3-astra", efforts: ["low", "medium", "high", "xhigh", "max"] });
     // And they are what a session that starts can have, for whoever starts one at the computer.
     expect(monad.store.writing.catalog("codex-acp")).toEqual({ models });
+    // What monad tells a phone of all of them at once: they see pictures.
+    const carried = JSON.parse(readFileSync(join(bench.codexHome, "models.json"), "utf8")).models as Array<{ slug: string; input_modalities: string[] }>;
+    expect([CODEX_HARNESS.seesPictures, carried.length > 0, carried.filter(({ input_modalities: takes }) => !takes.includes("image"))]).toEqual([true, true, []]);
   }, LIMIT);
 
   test("change in a session that runs, and hold after its program ended", async () => {

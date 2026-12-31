@@ -1223,6 +1223,8 @@ export const CLAUDE_HARNESS: AcpHarness = {
   name: "Claude Code",
   // It asks about no read in its working directory.
   readsUnasked: true,
+  // Every model that it offers does.
+  seesPictures: true,
   version: CLAUDE_CODE_VERSION,
   commandEnv: BACKEND_CMD_ENV,
   command: resolveBackendCommand,

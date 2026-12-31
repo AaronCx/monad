@@ -1,7 +1,10 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { attachmentLink } from "@aaroncx/engine";
 import { APICallError } from "ai";
+import { jpeg } from "../../../engine/test/fixtures/jpeg.ts";
+import { PICTURE_TOKENS } from "../../src/native/pictures.ts";
 import { keepThinking } from "../../src/native/thinking.ts";
 import { call, cleanUpDaemons, client, daemon, errors, finish, type Part, type Request, type Script, say, scriptedModel, session, type Setup } from "./scripted.ts";
 
@@ -24,6 +27,8 @@ interface Counting {
   perChar?: number;
   /** What a Chinese character counts for, whatever the others do. */
   perChinese?: number;
+  /** What a picture counts for, however long it is as a text, or by that. */
+  perPicture?: number | ((letters: number) => number);
   /** Tokens of thinking in each answer, or in the first, the second and so on. */
   thinks?: number | ((answer: number) => number);
   /** Whether the server says how many tokens of an answer were thinking, as Anthropic and OpenAI do. */
@@ -35,15 +40,17 @@ interface Counting {
   refuse?: Refuse;
 }
 /** A model that reads README.md `reads` times in a turn whose message says so ("read 3", "read 3 by 4"), and then answers. */
-function counting({ window, perChar = 0.25, perChinese = 0.8, thinks = 0, reports = false, writes = 0, room = 0, refuse = promptTooLong }: Counting) {
+function counting({ window, perChar = 0.25, perChinese = 0.8, perPicture = 0, thinks = 0, reports = false, writes = 0, room = 0, refuse = promptTooLong }: Counting) {
   const inputs: number[] = [];
   const thinkingOf = typeof thinks === "number" ? () => thinks : thinks;
   const step: Script = ({ prompt, tools }: Request) => {
     const blocks = prompt.flatMap(({ content }) => (typeof content === "string" ? [] : content as { type: string; providerOptions?: { anthropic: { signature: string } } }[]));
     const thoughts = blocks.filter(({ type }) => type === "reasoning");
+    const pictures = blocks.filter(({ type }) => type === "file");
     const text = JSON.stringify([prompt, tools]);
-    const chars = text.length - JSON.stringify(thoughts).length;
-    const input = Math.ceil(perChar * chars + (perChinese - perChar) * chineseIn(text)) + thoughts.reduce((sum, { providerOptions }) => sum + Number(providerOptions?.anthropic.signature), 0);
+    const chars = text.length - JSON.stringify(thoughts).length - (pictures.length > 0 ? JSON.stringify(pictures).length : 0);
+    const seen = pictures.map((picture) => (typeof perPicture === "number" ? perPicture : perPicture(JSON.stringify(picture).length)));
+    const input = seen.reduce((sum, tokens) => sum + tokens, 0) + Math.ceil(perChar * chars + (perChinese - perChar) * chineseIn(text)) + thoughts.reduce((sum, { providerOptions }) => sum + Number(providerOptions?.anthropic.signature), 0);
     inputs.push(input);
     if (input + room > window) {
       const { message, body } = refuse(input, window);
@@ -51,7 +58,7 @@ function counting({ window, perChar = 0.25, perChinese = 0.8, thinks = 0, report
       throw new APICallError({ message, url: "http://127.0.0.1:9/v1", requestBodyValues: {}, statusCode: 400, responseBody });
     }
     const turn = prompt.slice(prompt.findLastIndex(({ role }) => role === "user"));
-    const [said] = (turn[0]?.content ?? []) as { text: string }[];
+    const said = ((turn[0]?.content ?? []) as { type: string; text: string }[]).find(({ type }) => type === "text");
     const [, writing = "0", reads = "0", atOnce = "1"] = /^(?:write (\d+), )?read (\d+)(?: by (\d+))?/.exec(said?.text ?? "") ?? [];
     const done = turn.filter(({ role }) => role === "tool").length;
     const isWriting = done < Number(writing);
@@ -81,6 +88,9 @@ const NO_ROOM =
   "Error: This chat and the room that monad keeps for an answer do not fit this model together. Choose a model with more room, or check contextWindow and maxOutputTokens in providers.json on the computer.";
 const textOf = (request: Request | undefined) => JSON.stringify(request?.prompt);
 
+const fivePictures = (run: Awaited<ReturnType<typeof session>>) =>
+  ["a", "b", "c", "d", "e"].map((mark) => attachmentLink({ ...run.manager.attachments.keep(jpeg(mark)), name: `${mark}.jpg` }));
+
 /** The chat goes on in a new monadd, on a model with these settings. */
 async function goOn(run: Awaited<ReturnType<typeof session>>, options: Setup["options"], config: object) {
   await run.manager.shutdown();
@@ -109,6 +119,72 @@ test.each([
   expect(await prompt("hello?")).toBe("end_turn");
   expect(errors(run.log())).toEqual([]);
   expect(JSON.stringify(claude.model.doStreamCalls.map((sent) => sent.prompt))).not.toContain("[output elided");
+});
+
+test("pictures are neither thinking nor text: a turn with five keeps its thinking, and a new monadd shortens nothing", async () => {
+  const claude = counting({ window: 60_000, thinks: 2000, perPicture: PICTURE_TOKENS });
+  const config = { models: { "openai-compatible/test": { contextWindow: 60_000, maxOutputTokens: 10_000, seesPictures: true } } };
+  const run = await session([], { config, options: keepThinking(claude.model) });
+  readme(run, 4000);
+  await run.manager.prompt(run.id, { sessionId: run.id, prompt: [...fivePictures(run), { type: "text", text: "read 5" }] }, run.client);
+  const holds = (request: Request | undefined) => ["file", "reasoning"].map((kind) => textOf(request).split(`"type":"${kind}"`).length - 1);
+  expect(holds(claude.model.doStreamCalls.at(-1))).toEqual([5, 5]);
+  const prompt = await goOn(run, keepThinking(claude.model), config);
+  expect(await prompt("hello?")).toBe("end_turn");
+  expect(holds(claude.model.doStreamCalls.at(-1))).toEqual([5, 0]);
+  expect(textOf(claude.model.doStreamCalls.at(-1))).not.toContain("[output elided");
+});
+
+test.each([
+  ["with thinking, where the text was counted before", { thinks: 2000, reports: true }, ["read 1", ""]],
+  ["without, in the first request of the chat", {}, ["", "read 1"]],
+])("a server that counts a picture for little leaves dense text as dense as it is: %s", async (_name, counts, [before, beside]) => {
+  const server = counting({ window: 60_000, perChar: 1, perPicture: 256, ...counts });
+  const config = { models: { "openai-compatible/test": { contextWindow: 60_000, maxOutputTokens: 10_000, seesPictures: true } } };
+  const run = await session([], { config, options: keepThinking(server.model) });
+  readme(run, 25_000);
+  if (before) {
+    await run.prompt(before);
+  }
+  await run.manager.prompt(run.id, { sessionId: run.id, prompt: [...fivePictures(run), { type: "text", text: beside || "Look" }] }, run.client);
+  expect(errors(run.log())).toEqual([]);
+  // What it holds is more than the window now, and monad has to know that by itself.
+  expect(await run.prompt("a".repeat(42_000))).toMatchObject({ stopReason: "end_turn" });
+  expect(errors(run.log())).toEqual([]);
+});
+
+test("a turn does not end for pictures that take far more than they were taken for, where the server took them", async () => {
+  const server = counting({ window: 122_000, perPicture: 12_000 });
+  const config = { models: { "openai-compatible/test": { contextWindow: 122_000, maxOutputTokens: 10_000, seesPictures: true } } };
+  const run = await session([], { config, options: { model: server.model } });
+  readme(run, 15_000);
+  const prompt = [...fivePictures(run), { type: "text" as const, text: "read 9" }];
+  expect(await run.manager.prompt(run.id, { sessionId: run.id, prompt }, run.client)).toMatchObject({ stopReason: "end_turn" });
+  expect(textOf(server.model.doStreamCalls.at(-1))).not.toContain("[output elided");
+});
+
+test("a picture that the server refused for its size stays out, whatever a later one is taken for", async () => {
+  const server = counting({ window: 60_000, perPicture: (letters) => (letters > 100_000 ? 70_000 : 100) });
+  const config = { models: { "openai-compatible/test": { contextWindow: 60_000, maxOutputTokens: 10_000, seesPictures: true } } };
+  const run = await session([], { config, options: { model: server.model } });
+  const send = (text: string, bytes: number) =>
+    run.manager.prompt(run.id, { sessionId: run.id, prompt: [attachmentLink({ ...run.manager.attachments.keep(jpeg(text.slice(0, 1), bytes)), name: "Photo 1.jpg" }), { type: "text", text }] }, run.client);
+  await run.prompt("hello");
+  expect(await send("large", 200_000)).toMatchObject({ stopReason: "end_turn" });
+  // With the size of a picture that nobody counted the chat is near its end, and without it not.
+  expect(await send("a".repeat(155_000), 1000)).toMatchObject({ stopReason: "end_turn" });
+  expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
+  expect(server.model.doStreamCalls.map((request) => textOf(request).split('"type":"file"').length - 1)).toEqual([0, 1, 0, 1, 1]);
+});
+
+test("a refusal beside pictures that the model has counted is for the text, so the next message finds room", async () => {
+  const server = counting({ window: 60_000, perPicture: 256 });
+  const config = { models: { "openai-compatible/test": { contextWindow: 60_000, maxOutputTokens: 10_000, seesPictures: true } } };
+  const run = await session([], { config, options: { model: server.model } });
+  readme(run, 15_000);
+  await run.manager.prompt(run.id, { sessionId: run.id, prompt: [...fivePictures(run), { type: "text", text: "read 8" }] }, run.client);
+  expect(await run.prompt(CHINESE.repeat(4000)).then(String, String)).toBe(TOO_LONG);
+  expect(await run.prompt("hello?")).toMatchObject({ stopReason: "end_turn" });
 });
 
 test("a long message after a turn with much thinking is sent", async () => {
@@ -165,6 +241,16 @@ test.each([0.6, 1])("at %d tokens a character a chat that a restart made whole a
   const next = local();
   const prompt = await goOn(run, { model: next.model }, settings);
   expect([await prompt("and now?"), await prompt("and now?"), await prompt("and then?")]).toEqual([TOO_LONG, "end_turn", "end_turn"]);
+});
+
+test("a text of more than a token a character is as dense as the model counts it", async () => {
+  const server = counting({ window: 60_000, perChar: 1.5 });
+  const run = await session([], { config: models(60_000, 10_000), options: { model: server.model } });
+  readme(run, 3000);
+  for (let turn = 1; turn <= 15; turn += 1) {
+    expect(await run.prompt("read 1")).toMatchObject({ stopReason: "end_turn" });
+  }
+  expect(Math.max(...server.inputs)).toBeWithin(40_000, 50_000);
 });
 
 /** Each as provider.test.ts has it, with where it comes from. */

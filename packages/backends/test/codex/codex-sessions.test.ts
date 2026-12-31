@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createWorktree } from "@aaroncx/engine";
+import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_MAX } from "@aaroncx/protocol";
 import { git, makeHostileRepo } from "../../../engine/test/fixtures/hostile-repo.ts";
+import { jpeg } from "../../../engine/test/fixtures/jpeg.ts";
 import { REFUSED } from "../../src/index.ts";
 import { type CodexBench, codexBench, type CodexSession, makeHostile } from "../fixtures/codex.ts";
 import { call, command, patch } from "../fixtures/fake-responses.ts";
@@ -66,11 +68,50 @@ describe("what the adapter has beside a message", () => {
     }
   }, LIMIT);
 
-  test("a picture in a message: refused, and the next message works", async () => {
-    const image = { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" };
-    const { error } = await session.ask("session/prompt", { sessionId: session.id, prompt: [{ type: "text", text: "look" }, image] });
-    expect(JSON.stringify(error)).toContain(REFUSED);
+  test("a picture that is not a JPEG in the message itself: refused, nothing fetches it, and the next message works", async () => {
+    let fetched = 0;
+    const elsewhere = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        fetched += 1;
+        return new Response(jpeg(), { headers: { "content-type": "image/jpeg" } });
+      },
+    });
+    const image = { type: "image", mimeType: "image/jpeg", data: jpeg().toString("base64") };
+    const before = bench.model.requests.length;
+    try {
+      for (const wrong of [
+        { ...image, mimeType: "image/png", data: "iVBORw0KGgo=" },
+        { ...image, mimeType: "image/svg+xml", data: Buffer.from("<svg/>").toString("base64") },
+        // The adapter prefers this address to the picture beside it.
+        { ...image, uri: `http://127.0.0.1:${elsewhere.port}/a.jpg` },
+        { type: "resource", resource: { uri: "file:///a.png", mimeType: "image/png", blob: "iVBORw0KGgo=" } },
+      ]) {
+        const { error } = await session.ask("session/prompt", { sessionId: session.id, prompt: [image, wrong, { type: "text", text: "look" }] });
+        expect([wrong, JSON.stringify(error)]).toEqual([wrong, expect.stringContaining(REFUSED)]);
+      }
+      expect([fetched, bench.model.requests.length]).toEqual([0, before]);
+    } finally {
+      await elsewhere.stop(true);
+    }
     await asks(session, bench.repo);
+  }, LIMIT);
+
+  test("pictures of a phone: the model gets as many as a message can have, of the largest size, before the words, and Codex asks as ever", async () => {
+    const pictures = Array.from({ length: ATTACHMENTS_MAX }, (_, at) => jpeg(`picture ${at}`, ATTACHMENT_MAX_BYTES));
+    const prompt = [...pictures.map((picture) => ({ type: "image", mimeType: "image/jpeg", data: picture.toString("base64") })), { type: "text", text: "What are these?" }];
+    const { error } = await session.ask("session/prompt", { sessionId: session.id, prompt });
+    expect(error).toBeUndefined();
+    const said = () =>
+      (bench.model.requests.at(-1)?.input as Array<{ role?: string; content?: Array<{ type: string; text?: string; image_url?: string }> }>)
+        .flatMap(({ role, content }) => (role === "user" && Array.isArray(content) ? content : []))
+        .flatMap(({ type, text, image_url: url }) => (type === "input_image" ? [url?.slice(0, 27)] : text?.includes("What are these?") ? ["words"] : []));
+    const all = [...pictures.map(() => "data:image/jpeg;base64,/9j/"), "words"];
+    expect(said()).toEqual(all);
+    // The next message has them too.
+    await asks(session, bench.repo);
+    expect(said()).toEqual(all);
   }, LIMIT);
 
   test("a sign-in through the adapter, where nobody is signed in: refused, and nothing is opened or written", async () => {

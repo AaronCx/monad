@@ -10,6 +10,8 @@
  * - llama-server looks at no name: whatever is asked for, the model that is loaded answers. As a router it knows the names. While
  *   it loads, every page is a 503. A tool for a model without tools is left out without a word.
  * - vLLM knows its names. An adapter beside its model has that as its parent, and no size. It refuses tools when it was started without a parser for them.
+ * - A picture is a part of a message, as a data URL. One counts as many tokens as with Gemma, whatever its size. A model without
+ *   `vision` refuses it, in the words of llama.cpp's source: what the others say was not measured.
  * - llama.cpp and vLLM refuse a chat that is too long. An old llama.cpp cuts it (`cuts`). LM Studio leaves out what is between the first
  *   message of the person and the last message of all, with 200, and refuses only what is still too long then. For a model of MLX it
  *   gives no number.
@@ -36,8 +38,14 @@ export interface ServerAsked {
   aborted: boolean;
 }
 
+const PICTURE = 256;
+/** The words of a message, whose pictures have none. */
+const wordsOf = (content: unknown): string => (Array.isArray(content) ? content.flatMap(({ text }: Json) => text ?? []).join("\n") : String(content ?? ""));
+const picturesIn = (messages: Json[]): number => messages.flatMap(({ content }) => (Array.isArray(content) ? content : [])).filter(({ type }: Json) => type === "image_url").length;
+const NOT_SEEN = "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj";
 const charsOf = (...sent: unknown[]) => sent.map((each) => JSON.stringify(each ?? "").length).reduce((a, b) => a + b);
-export const tokensOf = (...sent: unknown[]) => Math.ceil(charsOf(...sent) / 4);
+const tokensOf = (messages: Json[], tools?: unknown) =>
+  Math.ceil(charsOf(messages.map((message) => (Array.isArray(message.content) ? { ...message, content: wordsOf(message.content) } : message)), tools) / 4) + PICTURE * picturesIn(messages);
 /** About as a real one counts: eight letters of a word are one, and so are three signs, and each digit, with the space before it. */
 const countOf = (text: string) => text.match(/ ?(?:[a-z_]{1,8}|\d|[^a-z_\d ]{1,3})| /gi)?.length ?? 0;
 
@@ -46,7 +54,7 @@ type Delta = Json | "silence" | "wait" | "gone" | "crowd" | "quit";
 /** What the model writes, and how it ends. */
 function deltasOf(messages: Json[], hasTools: boolean): { deltas: Delta[]; finish: string } {
   const at = messages.findLastIndex(({ role }) => role === "user");
-  const text = String(messages[at]?.content ?? "");
+  const text = wordsOf(messages[at]?.content);
   const results = messages.slice(at).filter(({ role }) => role === "tool");
   const word = text.split(" ", 1)[0];
   if (word === "stall") return { deltas: [{ content: "one" }, "silence"], finish: "" };
@@ -185,6 +193,7 @@ export interface FakeLmModel {
   max: number;
   type?: "llm" | "embedding";
   tools?: boolean;
+  vision?: boolean;
   /** Those that are loaded, by their ids, with their sizes. */
   loaded?: Record<string, number>;
   /** More than this does not fit into the memory. */
@@ -265,7 +274,7 @@ export function startFakeLmStudio(options: { models?: Record<string, FakeLmModel
     }
     if (path === "/api/v1/models" && !state.old) {
       return Response.json({
-        models: Object.entries(state.models).map(([key, { type = "llm", max, tools = false, loaded = {}, format = "gguf", size = 396_705_472 }]) => ({
+        models: Object.entries(state.models).map(([key, { type = "llm", max, tools = false, vision = false, loaded = {}, format = "gguf", size = 396_705_472 }]) => ({
           type,
           publisher: "someone",
           key,
@@ -277,7 +286,7 @@ export function startFakeLmStudio(options: { models?: Record<string, FakeLmModel
           loaded_instances: Object.entries(loaded).map(([id, context_length]) => ({ id, engine: "llama.cpp", config: { context_length, eval_batch_size: 2048, parallel: 4 }, remaining_ttl_seconds: 3600 })),
           max_context_length: max,
           format,
-          ...(type === "llm" ? { capabilities: { vision: false, trained_for_tool_use: tools }, description: null } : {}),
+          ...(type === "llm" ? { capabilities: { vision, trained_for_tool_use: tools }, description: null } : {}),
         })),
       });
     }
@@ -313,8 +322,12 @@ export function startFakeLmStudio(options: { models?: Record<string, FakeLmModel
       if (!found) {
         return Response.json(NO_MODEL, { status: 400 });
       }
+      if (picturesIn(body.messages) > 0 && !state.models[found.key]?.vision) {
+        return refuse(NOT_SEEN, 400);
+      }
       const n_ctx = found.size;
-      const read = (messages: Json[]) => countOf([JSON.stringify(body.tools ?? ""), ...messages.map(({ role, content, tool_calls }) => `${role} ${content} ${JSON.stringify(tool_calls ?? "")}`)].join("\n"));
+      const read = (messages: Json[]) =>
+        countOf([JSON.stringify(body.tools ?? ""), ...messages.map(({ role, content, tool_calls }) => `${role} ${wordsOf(content)} ${JSON.stringify(tool_calls ?? "")}`)].join("\n")) + PICTURE * picturesIn(messages);
       const all = read(body.messages);
       const first = body.messages.findIndex(({ role }: Json) => role === "user");
       const n_prompt_tokens = all < n_ctx ? all : read([...body.messages.slice(0, first + 1), ...body.messages.slice(first + 1).slice(-1)]);
@@ -341,6 +354,7 @@ export interface FakeGguf {
   /** What it holds as it is loaded now, or as a router would load it. */
   size: number;
   tools?: boolean;
+  vision?: boolean;
   aliases?: string[];
   /** Of a router's model: "loaded" where it says nothing else. */
   status?: "loaded" | "unloaded" | "loading" | "sleeping" | "downloading" | "incomplete";
@@ -372,19 +386,19 @@ export function startFakeLlama(options: { models?: Record<string, FakeGguf>; rou
   };
   const find = (name: string) => Object.entries(state.models).find(([id, { aliases = [] }]) => id === name || aliases.includes(name));
   const isLoaded = ({ status = "loaded" }: FakeGguf) => status === "loaded" || status === "sleeping";
-  const props = (id: string, { size, tools = false }: FakeGguf) =>
+  const props = (id: string, { size, tools = false, vision = false }: FakeGguf) =>
     Response.json({
       default_generation_settings: { params: { n_keep: 0 }, n_ctx: size },
       total_slots: 4,
       model_alias: id,
       model_path: id,
-      modalities: { vision: false, audio: false },
+      modalities: { vision, audio: false },
       chat_template: "{% for message in messages %}...",
       ...(state.caps ? { chat_template_caps: { supports_tools: tools, supports_tool_calls: tools, supports_system_role: true } } : {}),
       build_info: state.build,
       is_sleeping: false,
     });
-  const architecture = (out = ["text"]) => ({ input_modalities: ["text"], output_modalities: out });
+  const architecture = ({ out = ["text"], vision }: FakeGguf) => ({ input_modalities: ["text", ...(vision ? ["image"] : [])], output_modalities: out });
 
   const server = serve(options.port ?? 0, async (asked, { pathname: path, searchParams }) => {
     const { method, body } = asked;
@@ -423,9 +437,9 @@ export function startFakeLlama(options: { models?: Record<string, FakeGguf>; rou
     }
     if (method === "GET" && path === "/v1/models") {
       const data = Object.entries(state.models).map(([id, model]) => {
-        const { size, aliases = [], status = "loaded", out } = model;
+        const { size, aliases = [], status = "loaded" } = model;
         const meta = { vocab_type: 2, n_vocab: 151_936, n_ctx: size, n_ctx_train: 40_960, n_embd: 1024, n_params: 751_632_384, size: 390_000_000, ftype: "Q4_K - Medium" };
-        const common = { id, aliases, tags: [], object: "model", owned_by: "llamacpp", created: 1_798_099_632, architecture: architecture(out) };
+        const common = { id, aliases, tags: [], object: "model", owned_by: "llamacpp", created: 1_798_099_632, architecture: architecture(model) };
         return options.router
           ? { ...common, status: { value: status, args: ["--model", `/Users/somebody/models/${id}.gguf`] }, source: "models_dir", can_remove: false, context_length: 40_960, ...(isLoaded(model) ? { meta } : {}) }
           : { ...common, meta };
@@ -440,6 +454,9 @@ export function startFakeLlama(options: { models?: Record<string, FakeGguf>; rou
       const [id, model] = options.router ? (find(body.model) ?? []) : (Object.entries(state.models)[0] as [string, FakeGguf]);
       if (!id || !model) {
         return llamaError(400, `model '${body.model}' not found`, "invalid_request_error");
+      }
+      if (picturesIn(body.messages) > 0 && !model.vision) {
+        return llamaError(500, NOT_SEEN, "server_error");
       }
       const tools = model.tools ? body.tools : undefined;
       const [n_prompt_tokens, n_ctx] = [tokensOf(body.messages, tools), model.size];

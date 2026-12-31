@@ -84,9 +84,9 @@ async function monad(args: string[], answers: Answer[] = [], fetch?: typeof glob
 
 describe("a company with a key", () => {
   test.each([
-    ["anthropic", "Anthropic", [{ id: "claude-x", display_name: "Claude X", max_input_tokens: 1_000_000, max_tokens: 128_000 }, { id: "claude-small", max_input_tokens: 100_000, max_tokens: 64_000 }], ["GET /v1/models"]],
+    ["anthropic", "Anthropic", [{ id: "claude-x", display_name: "Claude X", max_input_tokens: 1_000_000, max_tokens: 128_000, capabilities: { image_input: { supported: true } } }, { id: "claude-small", max_input_tokens: 100_000, max_tokens: 64_000 }], ["GET /v1/models"]],
     ["openai", "OpenAI", [{ id: "gpt-x", created: 2 }, { id: "gpt-old", created: 1 }], ["GET /v1/models"]],
-    ["openrouter", "OpenRouter", [{ id: "a/x", context_length: 262_144, top_provider: { max_completion_tokens: 65_536 }, supported_parameters: ["tools"] }, { id: "a/small", context_length: 64_000, supported_parameters: ["tools"] }, { id: "a/x:batch", context_length: 262_144, supported_parameters: ["tools"] }], ["GET /v1/key", "GET /v1/models"]],
+    ["openrouter", "OpenRouter", [{ id: "a/x", context_length: 262_144, top_provider: { max_completion_tokens: 65_536 }, supported_parameters: ["tools"] }, { id: "a/small", context_length: 64_000, architecture: { input_modalities: ["text"] }, supported_parameters: ["tools"] }, { id: "a/x:batch", context_length: 262_144, supported_parameters: ["tools"] }], ["GET /v1/key", "GET /v1/models"]],
   ] as const)("%s: the key is asked for without showing it, tried without a model, and written with the models that were chosen", async (name, company, models, paths) => {
     const { url, asked } = serve({ models: [...models] });
     const { code, said, hidden, questions } = await monad(["add", name], [` ${KEY}\n`, "1, 2"], companiesAt(url));
@@ -95,9 +95,9 @@ describe("a company with a key", () => {
     expect([said.includes(KEY), said.includes(":batch"), hidden]).toEqual([false, false, [questions[0] as string]]);
     expect(questions[0]).toBe(`API key for ${company}, which is not shown as you type or paste it: `);
     const sizes = {
-      anthropic: { "anthropic/claude-x": { contextWindow: 200_000, maxOutputTokens: 32_000 }, "anthropic/claude-small": { contextWindow: 100_000, maxOutputTokens: 25_000 } },
+      anthropic: { "anthropic/claude-x": { contextWindow: 200_000, maxOutputTokens: 32_000, seesPictures: true }, "anthropic/claude-small": { contextWindow: 100_000, maxOutputTokens: 25_000 } },
       openai: { "openai/gpt-x": {}, "openai/gpt-old": {} },
-      openrouter: { "openrouter/a/x": { contextWindow: 200_000, maxOutputTokens: 32_000 }, "openrouter/a/small": { contextWindow: 64_000 } },
+      openrouter: { "openrouter/a/x": { contextWindow: 200_000, maxOutputTokens: 32_000 }, "openrouter/a/small": { contextWindow: 64_000, seesPictures: false } },
     }[name];
     expect(JSON.parse(read() as string)).toEqual({ providers: { [name]: { apiKey: KEY } }, models: sizes });
     if (!WINDOWS) expect(statSync(file()).mode & 0o777).toBe(0o600);
@@ -170,6 +170,18 @@ describe("a company with a key", () => {
     expect(said).not.toContain(KEY);
     write(mine.replace(KEY, "sk-test-old"));
     expect((await monad(["add", "openai"], [""], companiesAt(url))).said).toContain("OpenAI does not accept the key that is there. Nothing was changed.");
+  });
+
+  test("again, for a model that was set up before its provider's list said whether it sees pictures: that alone is added", async () => {
+    const mine = `{
+  "providers": { "openrouter": { "apiKey": "${KEY}" } },
+  "models": { "openrouter/a/x": { "contextWindow": 5 }, "openrouter/a/mine": { "seesPictures": false } }
+}`;
+    write(mine);
+    const sees = { architecture: { input_modalities: ["text", "image"] }, supported_parameters: ["tools"] };
+    const { url } = serve({ models: [{ id: "a/x", context_length: 262_144, ...sees }, { id: "a/mine", ...sees }] });
+    expect((await monad(["add", "openrouter"], ["", "1 2"], companiesAt(url))).code).toBe(0);
+    expect(read()).toBe(mine.replace('"contextWindow": 5 }', '"contextWindow": 5, "seesPictures": true }'));
   });
 
   test("an address that the file has for the name is kept, and gets the key", async () => {
@@ -451,7 +463,7 @@ describe("the other servers that monad knows", () => {
       expect(JSON.parse(read() as string).providers).toEqual({ pc: { baseURL: url, apiKey: KEY, paid: false } });
     }
     // The phone reads what is written there, so it has a file's name and no path.
-    expect(JSON.parse(read() as string).models).toEqual({ "pc/Qwen3-0.6B-Q4_K_M.gguf": {} });
+    expect(JSON.parse(read() as string).models).toEqual({ "pc/Qwen3-0.6B-Q4_K_M.gguf": { seesPictures: false } });
   });
 
   test("one that loads or is too old is written down, and says so", async () => {

@@ -1,10 +1,11 @@
-import type { DeviceRecord, DeviceStore } from "@aaroncx/engine";
+import type { Attachments, DeviceRecord, DeviceStore } from "@aaroncx/engine";
 import {
   AnswerSchema,
   APP_CAPABILITIES,
   type AppErrorCode,
   AppSearchRequestSchema,
   AppUpdateSessionRequestSchema,
+  ATTACHMENT_MAX_BYTES,
   CancelTurnSchema,
   AgreeToProviderSchema,
   ChangeOptionsSchema,
@@ -26,6 +27,7 @@ import {
   QuestionKeySchema,
   type QueueQuery,
   QueueQuerySchema,
+  ReadAttachmentSchema,
   SessionIdSchema,
   type SessionsQuery,
   SessionsQuerySchema,
@@ -89,6 +91,8 @@ export interface AppServices {
   nonces: NonceBook;
   sessions: AppSessions;
   writing: AppWriting;
+  /** The pictures of messages (SessionManager.attachments). */
+  attachments: Attachments;
   questions: AppQuestions;
   /** Ends what is over in the sessions in which nothing asks (SessionManager.recheckPermissions). */
   recheckPermissions(): number;
@@ -163,7 +167,7 @@ export interface AppRoute {
    * signature's check and the handler; undefined when no such question waits, or was settled lately: 410.
    */
   questionOf?: (params: Record<string, string>, services: AppServices) => string | undefined;
-  /** A body larger than the listener's 64 KiB that this route takes (a message's text). */
+  /** A body larger than the listener's 64 KiB that this route takes (a message's text, a picture). */
   bodyLimitBytes?: number;
   /** Runs also when monad cannot write down that it saw the device: a locked database must not be in the way of this one. */
   evenUnwritten?: boolean;
@@ -264,6 +268,12 @@ export function parseBody<T>(ctx: RouteContext, schema: Schema<T>): T | undefine
   }
   return body;
 }
+
+/**
+ * Whether a body is a JPEG that came whole: the phone makes every picture one, and models' servers refuse one that was cut off, some
+ * of them with every later message of the chat.
+ */
+const isWholeJpeg = (body: Buffer): boolean => body.subarray(0, 3).toString("hex") === "ffd8ff" && body.subarray(-2).toString("hex") === "ffd9";
 
 function device(ctx: RouteContext): DeviceRecord {
   if (!ctx.device) {
@@ -464,6 +474,38 @@ export const APP_ROUTES: readonly AppRoute[] = [
       const body = parseBody(ctx, AppSearchRequestSchema);
       if (body) {
         ctx.reply.json(200, { hits: ctx.services.sessions.search(body.q, body.limit) });
+      }
+    },
+  },
+  // Pictures in a message (decision record 0024).
+  {
+    method: "POST",
+    path: "/app/v1/attachments",
+    auth: "device",
+    bodyLimitBytes: ATTACHMENT_MAX_BYTES,
+    handle(ctx) {
+      if (isWholeJpeg(ctx.body)) {
+        ctx.reply.json(200, ctx.services.attachments.keep(ctx.body));
+      } else {
+        ctx.reply.refuse("attachment_refused");
+      }
+    },
+  },
+  {
+    // A POST like the search: by the hash in a path others could see that the same picture is looked at again, and which it is.
+    method: "POST",
+    path: "/app/v1/attachments/read",
+    auth: "device",
+    handle(ctx) {
+      const body = parseBody(ctx, ReadAttachmentSchema);
+      if (!body) {
+        return;
+      }
+      const picture = ctx.services.attachments.read(body.sha256);
+      if (picture) {
+        ctx.reply.bytes(200, picture);
+      } else {
+        ctx.reply.refuse("not_found");
       }
     },
   },

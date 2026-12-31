@@ -20,6 +20,8 @@ export interface ServerModel {
   fits?: "yes" | "no-tools" | "no-chat" | "elsewhere" | "unshown";
   /** The most that it holds, in tokens, where the server says so: of an Ollama at all, of any other as it is loaded. */
   context?: number;
+  /** Whether it can be shown pictures, where the server says so. */
+  seesPictures?: boolean;
 }
 
 export type ServerLook =
@@ -74,9 +76,10 @@ function isPlainName(name: string, kind: "ollama" | ServerKind = "ollama"): bool
 function modelsIn({ is, held, loading, router }: Extract<Listing, { held: unknown }>): ServerLook {
   const models = new Map<string, ServerModel>();
   let odd = 0;
-  for (const { name, fits, context } of held.slice(0, MODEL_LIMIT)) {
+  for (const { name, fits, context, seesPictures } of held.slice(0, MODEL_LIMIT)) {
     if (isPlainName(name, is) && !models.has(name)) {
-      models.set(name, { name, ...(fits && { fits }), ...(context === undefined || fits === "no-chat" || fits === "elsewhere" ? {} : { context }) });
+      const said = { ...(context === undefined ? {} : { context }), ...(seesPictures === undefined ? {} : { seesPictures }) };
+      models.set(name, { name, ...(fits && { fits }), ...(fits === "no-chat" || fits === "elsewhere" ? {} : said) });
     } else {
       odd += 1; // One that has the name of another could not be chosen.
     }
@@ -89,7 +92,7 @@ const Listed = z.object({ name: z.string(), digest: z.string().catch(""), remote
 
 type Listed = z.infer<typeof Listed>;
 const keyOf = ({ digest, name }: Listed) => `${digest} ${name}`;
-type Said = Pick<ServerModel, "fits" | "context">;
+type Said = Pick<ServerModel, "fits" | "context" | "seesPictures">;
 
 /**
  * Makes the look at one server, which is asked again and again. It never throws. What a model can do is asked once, until its
@@ -129,7 +132,7 @@ export function lookAtServer(
     // One that says nothing of what it can do is tried. Ollama does since 0.6.4.
     const can = (what: string) => capabilities?.includes(what) ?? true;
     const fits = isElsewhere ? "elsewhere" : !can("completion") ? "no-chat" : can("tools") ? "yes" : "no-tools";
-    return { fits, ...(context === undefined ? {} : { context }) };
+    return { fits, ...(context === undefined ? {} : { context }), ...(capabilities && { seesPictures: can("vision") }) };
   }
 
   async function work(stop: AbortSignal): Promise<void> {

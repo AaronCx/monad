@@ -1,5 +1,6 @@
 import { findSecretSpans, redactSecretsInWindow } from "@aaroncx/checks";
 import type { EventRecord, SearchKind } from "@aaroncx/protocol";
+import { attachmentOf } from "./attachments.ts";
 import { toolCallPaths, toolCallUpdate } from "./repos.ts";
 
 /**
@@ -71,6 +72,12 @@ export function promptTexts(payload: unknown): string[] {
   return texts;
 }
 
+/** The names of a prompt's pictures, in order. */
+export function promptPictures(payload: unknown): string[] {
+  const prompt = asRecord(payload)?.prompt;
+  return Array.isArray(prompt) ? prompt.flatMap((block) => attachmentOf(block)?.name ?? []) : [];
+}
+
 /**
  * The first line of a peer-delivered prompt (Link phase 2) names its sender.
  * It says who sent the message, not what the session is about, so a title
@@ -119,7 +126,8 @@ export function oneLine(text: string): string {
  * A session title from its first prompt: the first text block's first
  * non-empty line (after any provenance header) as one line, cut to 80
  * characters on a code point boundary with nothing appended. Undefined when
- * the prompt has no usable text, so the next prompt gets a turn.
+ * the prompt has no usable text, a message of pictures alone for one, so the
+ * next prompt gets a turn.
  *
  * The text is redacted BEFORE the line is picked and cut. Cutting first would
  * leave a token's prefix, which no longer matches its pattern (a ghp_ token

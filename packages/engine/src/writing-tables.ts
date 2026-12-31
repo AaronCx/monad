@@ -1,7 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
-import { type Permissions, PermissionsSchema, type SessionId } from "@aaroncx/protocol";
+import { type Attachment, type Permissions, PermissionsSchema, type SessionId } from "@aaroncx/protocol";
+import { attachmentOf } from "./attachments.ts";
 import { addColumn } from "./columns.ts";
 
 /**
@@ -14,7 +15,7 @@ import { addColumn } from "./columns.ts";
  *   `projects`: an older monadd would take an area for a registered folder.
  * - `session_origins`: the folders monadd made for a session, a copy of a registered folder or the folder of a
  *   plain chat, and those that a phone picked for one, by real path.
- * - `app_prompts`: every message id a phone sent, with the SHA-256 of its text and whether it waits, was sent or
+ * - `app_prompts`: every message id a phone sent, with the SHA-256 of its text (and its pictures) and whether it waits, was sent or
  *   was taken back. A prompt event that carries an id writes its row in its own transaction (SessionStore.append).
  * - `prompt_queue`: the messages that wait for a turn to end, in order.
  * - `app_starts`: which session a phone's start made, by device and first message id, so a start is safe to repeat.
@@ -24,7 +25,8 @@ import { addColumn } from "./columns.ts";
  * And four columns of `sessions`: `model`, `effort`, `queue_held` and `runner_pid`. A monad that predates them reads
  * past them. A waiting message keeps whether its device signed it (`prompt_queue.signed`), and who was to say yes in
  * the session by that signature (`prompt_queue.permissions`, decision record 0018), and that it is the words of a denial
- * (`prompt_queue.with_denial`), which only a phone that shows the queue reads.
+ * (`prompt_queue.with_denial`), which only a phone that shows the queue reads. And the pictures that it names, as JSON
+ * (`prompt_queue.attachments`, decision record 0024): a monad that predates them sends such a message without.
  */
 
 export interface ProjectRow {
@@ -71,6 +73,8 @@ export interface PromptRow {
 export interface QueueEntry {
   promptId: string;
   text: string;
+  /** Its pictures. Absent without any. */
+  attachments?: Attachment[];
   deviceId?: string;
   queuedAt: string;
   /** Whether the device signed it: one that was not never starts where messages are signed (SessionManager.signsMessages). */
@@ -82,7 +86,7 @@ export interface QueueEntry {
 }
 
 /** A message as it goes into the queue. */
-type Waiting = Pick<QueueEntry, "promptId" | "text" | "deviceId" | "permissions"> & { signed?: boolean; withDenial?: boolean };
+type Waiting = Pick<QueueEntry, "promptId" | "text" | "attachments" | "deviceId" | "permissions"> & { signed?: boolean; withDenial?: boolean };
 
 export interface StartRow {
   deviceId: string;
@@ -99,15 +103,21 @@ export function textSha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-/** The text of a prompt a phone sent: its text blocks, joined as the phone sent them (one). */
+/** What tells a message from another one with its id: its text, and which pictures it has. Of one without pictures it is textSha256, as ever. */
+export function messageSha256(text: string, attachments: ReadonlyArray<Pick<Attachment, "sha256">> = []): string {
+  return attachments.length === 0 ? textSha256(text) : textSha256([...attachments.map(({ sha256 }) => sha256), textSha256(text)].join("\n"));
+}
+
+/** The text of a prompt a phone sent: its text blocks, joined as the phone sent them (one, or none beside pictures). */
 export function promptText(payload: unknown): string {
-  const blocks = (payload as { prompt?: unknown })?.prompt;
-  if (!Array.isArray(blocks)) {
-    return "";
-  }
-  return blocks
+  return blocksOf(payload)
     .map((block) => ((block as { type?: unknown })?.type === "text" ? String((block as { text?: unknown }).text ?? "") : ""))
     .join("");
+}
+
+function blocksOf(payload: unknown): unknown[] {
+  const blocks = (payload as { prompt?: unknown })?.prompt;
+  return Array.isArray(blocks) ? blocks : [];
 }
 
 /** A prompt payload's message id and device, from its _meta; undefined for a prompt without an id. */
@@ -124,10 +134,11 @@ export function promptIdOf(payload: unknown): { promptId: string; deviceId?: str
   return { promptId, ...(typeof deviceId === "string" ? { deviceId } : {}) };
 }
 
-function columnsOf({ promptId, text, deviceId, signed, permissions, withDenial }: Waiting) {
+function columnsOf({ promptId, text, attachments, deviceId, signed, permissions, withDenial }: Waiting) {
   return {
     promptId,
     text,
+    attachments: attachments === undefined ? null : JSON.stringify(attachments),
     deviceId: deviceId ?? null,
     signed: signed === true ? 1 : 0,
     permissions: permissions === undefined || permissions === "ask" ? null : permissions,
@@ -178,7 +189,8 @@ export class WritingTables {
         queued_at TEXT NOT NULL,
         signed INTEGER NOT NULL DEFAULT 0,
         permissions TEXT,
-        with_denial INTEGER NOT NULL DEFAULT 0
+        with_denial INTEGER NOT NULL DEFAULT 0,
+        attachments TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_prompt_queue_session ON prompt_queue(session_id, position);
       CREATE TABLE IF NOT EXISTS app_starts (
@@ -196,9 +208,9 @@ export class WritingTables {
         seen_at TEXT NOT NULL
       );
     `);
-    // A queue made before a message kept whether it was signed, or for what, or that it came with a denial: its messages
-    // count as not signed, or for ask, or as any other.
-    for (const column of ["signed INTEGER NOT NULL DEFAULT 0", "permissions TEXT", "with_denial INTEGER NOT NULL DEFAULT 0"]) {
+    // A queue made before a message kept whether it was signed, or for what, or that it came with a denial, or its pictures: its
+    // messages count as not signed, or for ask, or as any other.
+    for (const column of ["signed INTEGER NOT NULL DEFAULT 0", "permissions TEXT", "with_denial INTEGER NOT NULL DEFAULT 0", "attachments TEXT"]) {
       addColumn(db, "prompt_queue", column);
     }
   }
@@ -393,13 +405,14 @@ export class WritingTables {
     if (!id) {
       return;
     }
+    const hash = messageSha256(promptText(payload), blocksOf(payload).flatMap((block) => attachmentOf(block) ?? []));
     this.db
       .query(
         `INSERT INTO app_prompts (session_id, prompt_id, text_sha256, device_id, state, at)
          VALUES ($sessionId, $promptId, $hash, $deviceId, 'sent', $at)
          ON CONFLICT (session_id, prompt_id) DO UPDATE SET state = 'sent', at = excluded.at`,
       )
-      .run({ sessionId, promptId: id.promptId, hash: textSha256(promptText(payload)), deviceId: id.deviceId ?? null, at });
+      .run({ sessionId, promptId: id.promptId, hash, deviceId: id.deviceId ?? null, at });
   }
 
   // ------------------------------------------------------------ the queue
@@ -407,15 +420,16 @@ export class WritingTables {
   queue(sessionId: SessionId): QueueEntry[] {
     return this.db
       .query<
-        { prompt_id: string; text: string; device_id: string | null; queued_at: string; signed: number; permissions: string | null; with_denial: number },
+        { prompt_id: string; text: string; device_id: string | null; queued_at: string; signed: number; permissions: string | null; with_denial: number; attachments: string | null },
         { sessionId: string }
       >(
-        "SELECT prompt_id, text, device_id, queued_at, signed, permissions, with_denial FROM prompt_queue WHERE session_id = $sessionId ORDER BY position ASC",
+        "SELECT prompt_id, text, device_id, queued_at, signed, permissions, with_denial, attachments FROM prompt_queue WHERE session_id = $sessionId ORDER BY position ASC",
       )
       .all({ sessionId })
       .map((row) => ({
         promptId: row.prompt_id,
         text: row.text,
+        ...(row.attachments === null ? {} : { attachments: JSON.parse(row.attachments) as Attachment[] }),
         ...(row.device_id === null ? {} : { deviceId: row.device_id }),
         queuedAt: row.queued_at,
         signed: row.signed === 1,
@@ -449,11 +463,11 @@ export class WritingTables {
           `INSERT INTO app_prompts (session_id, prompt_id, text_sha256, device_id, state, at)
            VALUES ($sessionId, $promptId, $hash, $deviceId, 'queued', $now)`,
         )
-        .run({ sessionId, promptId: entry.promptId, hash: textSha256(entry.text), deviceId: entry.deviceId ?? null, now });
+        .run({ sessionId, promptId: entry.promptId, hash: messageSha256(entry.text, entry.attachments), deviceId: entry.deviceId ?? null, now });
       this.db
         .query(
-          `INSERT INTO prompt_queue (session_id, prompt_id, text, device_id, queued_at, signed, permissions, with_denial)
-           VALUES ($sessionId, $promptId, $text, $deviceId, $now, $signed, $permissions, $withDenial)`,
+          `INSERT INTO prompt_queue (session_id, prompt_id, text, device_id, queued_at, signed, permissions, with_denial, attachments)
+           VALUES ($sessionId, $promptId, $text, $deviceId, $now, $signed, $permissions, $withDenial, $attachments)`,
         )
         .run({ sessionId, now, ...columnsOf(entry) });
     });
@@ -466,8 +480,8 @@ export class WritingTables {
   requeue(sessionId: SessionId, entry: Waiting): void {
     this.db
       .query(
-        `INSERT INTO prompt_queue (position, session_id, prompt_id, text, device_id, queued_at, signed, permissions, with_denial)
-         VALUES ((SELECT COALESCE(MIN(position), 1) - 1 FROM prompt_queue), $sessionId, $promptId, $text, $deviceId, $now, $signed, $permissions, $withDenial)`,
+        `INSERT INTO prompt_queue (position, session_id, prompt_id, text, device_id, queued_at, signed, permissions, with_denial, attachments)
+         VALUES ((SELECT COALESCE(MIN(position), 1) - 1 FROM prompt_queue), $sessionId, $promptId, $text, $deviceId, $now, $signed, $permissions, $withDenial, $attachments)`,
       )
       .run({ sessionId, now: new Date().toISOString(), ...columnsOf(entry) });
     this.db

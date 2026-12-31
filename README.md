@@ -61,6 +61,15 @@ A paired phone gets the same list without the names of models that cannot run, a
 they are not available on. A name that looks like an API key is
 offered to no phone and not printed: a key goes under `providers`.
 
+### Before you go back to an older monad
+
+Your sessions stay, and so do your paired phones. But an older `monadd` does not know all that a newer one writes. So before you put an older build in
+the place of a newer one, do what is true for you here:
+
+- Take every `"seesPictures"` out of `~/.monad/providers.json`. `monad model add` writes it there by itself. With one left, an
+  older `monadd` refuses the whole file and runs none of [monad's own models](#the-native-loop), also not those of an Ollama that need no entry.
+- Send the messages that wait with a picture, or take them back. An older `monadd` sends them without it, and one that is only a picture as an empty message.
+
 ## Your first model
 
 Claude Code is one way to work, and needs nothing more than its own login (above). monad also has a
@@ -354,6 +363,8 @@ process has it, and shows it as busy while one does.
   and a phone can be paired again. If you override `monadd --db`, use a separate path with an
   existing parent. The daemon refuses dangling symlinks and reserves the mixed database and its
   SQLite sidecars.
+- `monadd` writes what goes wrong to `~/.monad/monadd.log`, or to that file under `MONAD_HOME`. Where a message says that
+  the reason is in monadd's log, it is at the end of that one.
 - Both listeners bind to loopback. A phone gets in through `tailscale serve` inside your own
   tailnet, which `monad device expose` switches on when you run it, and, where you run `monad device
   expose --home`, through monad's own door in the home network. Phone and computer prove
@@ -497,7 +508,7 @@ tool call goes through the same policy. The loop has four tools (`shell`, `read_
 `edit_file`, `write_file`) plus the checks, a short system prompt, and no project configuration:
 it reads no `CLAUDE.md`, `AGENTS.md`, hooks or `.mcp.json` from the repository. Keys and
 per-model settings (`contextWindow`, which must match the server's context size, but for Ollama, LM Studio,
-llama.cpp and vLLM, where monad finds it out; `maxOutputTokens`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
+llama.cpp and vLLM, where monad finds it out; `maxOutputTokens`, `seesPictures`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. The `openai` and
 `anthropic` providers take `providerOptions` by their SDK's names (`inferenceGeo`, not
 `inference_geo`) and leave out any other; monadd's log says so when it starts. A key is sent only to
@@ -532,7 +543,8 @@ address, with a key only if it wants one. Under `models`, each model is `<provid
 
 Claude's thinking counts as output, which is why it has room for 32,000 tokens here. Run `chmod 600
 ~/.monad/providers.json` when you wrote it by hand. `monad harness` shows which models can run, who gets a chat there, whether that is
-paid by use, and what the others lack. Models get text only: a picture in a message reaches none of them.
+paid by use, and what the others lack. A picture in a message reaches a model whose server says that it sees, or whose
+entry has `"seesPictures": true`; `monad model add` writes that where the provider's list says it.
 
 **Programs that are found by themselves** on this computer, while they run:
 
@@ -647,6 +659,8 @@ The program stays as it was, and Claude asks before it acts on every model. A ch
 whose model Claude Code no longer offers waits until you choose another one. Where messages need your fingerprint,
 send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too.
+
+A message can have up to five pictures, once the app sends them: Claude Code, Codex, opencode and the models of monad's own that see get them, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md).
 
 Select a computer before searching if the words should go only there. **All** searches every
 online paired computer. Changing the filter clears the search. When a computer removed the phone, you

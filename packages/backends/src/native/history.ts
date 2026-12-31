@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
-import type { EventRecord } from "@aaroncx/protocol";
-import type { AssistantModelMessage, ModelMessage, ToolModelMessage } from "ai";
+import { attachmentOf } from "@aaroncx/engine";
+import type { Attachment, EventRecord } from "@aaroncx/protocol";
+import type { AssistantModelMessage, FilePart, ModelMessage, TextPart, ToolModelMessage } from "ai";
 import { z } from "zod";
 import { Secrets } from "./output.ts";
+import { MOST_PICTURES, OLDER_PICTURE, type Pictures, REFUSED_PICTURE, UNSEEN_PICTURE } from "./pictures.ts";
 import { NATIVE_TOOLS_BY_ACP_NAME, type ToolResult } from "./tools/index.ts";
 
 export interface HistoryCall {
@@ -157,14 +159,38 @@ export function wordsAlone(messages: ModelMessage[]): ModelMessage[] {
 const type = <T extends string>(value: T) => ({ type: z.literal(value) });
 const Text = z.object({ ...type("text"), text: z.string() });
 const Resource = z.object({ ...type("resource"), resource: z.object({ uri: z.string(), text: z.string() }) });
-/** A prompt block as the text a model gets; v0 sends nothing else. */
+/** A prompt block as the text a model gets, or the picture of a phone that it stands for; v0 sends nothing else. */
 const Block = z.union([
   Text.transform(({ text }) => text),
   Resource.transform(({ resource }) => `${resource.uri}\n${resource.text}`),
-  z.object({ ...type("resource_link"), uri: z.string() }).transform(({ uri }) => `[resource link: ${uri}]`),
+  z.looseObject({ ...type("resource_link"), uri: z.string() }).transform((link) => attachmentOf(link) ?? `[resource link: ${link.uri}]`),
   z.object({ type: z.string() }).transform((block) => `[${block.type} omitted]`),
 ]);
 const Prompt = z.object({ prompt: z.array(Block) });
+const blocksOf = ({ kind, payload }: EventRecord): (string | Attachment)[] | undefined => (kind === "prompt" ? Prompt.safeParse(payload).data?.prompt : undefined);
+
+type Said = string | (TextPart | FilePart)[];
+const partsOf = (said: Said) => (typeof said === "string" ? [{ type: "text" as const, text: said }] : said);
+
+/** One message of the person: a plain text, which every server takes, unless there is a picture between its texts. */
+function saidWith(blocks: (string | FilePart)[], keys: Secrets): Said {
+  const parts: (TextPart | FilePart)[] = [];
+  for (const block of blocks) {
+    const last = parts.at(-1);
+    if (typeof block !== "string") {
+      parts.push(block);
+    } else if (last?.type === "text") {
+      last.text += `\n${block}`;
+    } else {
+      parts.push({ type: "text", text: block });
+    }
+  }
+  const said = parts
+    .filter((part) => part.type !== "text" || part.text.trim() !== "")
+    .map((part) => (part.type === "text" ? { ...part, text: wellFormed(keys.scrub(part.text)) } : part));
+  const [first, ...more] = said;
+  return first === undefined ? "(empty message)" : first.type === "text" && more.length === 0 ? first.text : said;
+}
 
 const update = <T extends string>(value: T) => ({ sessionUpdate: z.literal(value) });
 /** Every update AcpOutlet sends. Thoughts are read and dropped: no provider gets them back from the log (thinking.ts). */
@@ -192,6 +218,10 @@ export interface History {
   messages: ModelMessage[];
   /** The last token count a provider reported, and how many of the messages it covers. */
   measured?: { tokens: number; messages: number };
+  /** One for each picture of the log, the oldest first: the part that it is in the messages, or undefined for a sentence. */
+  pictures: (FilePart | undefined)[];
+  /** How many of these the last message has: that is the last prompt, and those before it that got no answer. */
+  newPictures: number;
   /** Events that should be part of this and could not be read. */
   unreadable: number;
 }
@@ -201,16 +231,17 @@ export interface History {
  * are the calls the running backend made: what any other left in the background is gone, and the model is
  * told so. `limit` is for what the model wrote, as in SAID_LIMIT. `keys` are those known now: one that somebody said
  * before monad had it is still in the log. They are taken out before anything is cut here. Where a tool's output was cut
- * before it was logged, a part of such a key can be left.
+ * before it was logged, a part of such a key can be left. `pictures` is for a model that sees; any other gets a sentence.
  */
 export function messagesFromLog(
   events: EventRecord[],
   ownCalls: ReadonlySet<string>,
   limit = SAID_LIMIT,
   keys = new Secrets(),
+  pictures?: Pictures,
 ): History {
   const messages: ModelMessage[] = [];
-  const history: History = { messages, unreadable: 0 };
+  const history: History = { messages, pictures: [], newPictures: 0, unreadable: 0 };
   type Step = { text: string; calls: Map<string, HistoryCall>; messageId?: string; tokens?: number };
   let step: Step = { text: "", calls: new Map() };
   const flush = () => {
@@ -222,15 +253,28 @@ export function messagesFromLog(
     step = { text: "", calls: new Map() };
   };
 
-  for (const { kind, payload } of events) {
+  const count = (blocks: (string | Attachment)[]) => blocks.filter((block) => typeof block !== "string").length;
+  const leftOut = Math.max(pictures?.leftOut ?? 0, count(events.flatMap((event) => blocksOf(event) ?? [])) - MOST_PICTURES);
+  const shown = (picture: Attachment): FilePart | string => {
+    const at = history.pictures.length;
+    const part = !pictures ? UNSEEN_PICTURE : pictures.refused(at) ? REFUSED_PICTURE : at < leftOut ? OLDER_PICTURE : pictures.read(picture);
+    history.pictures.push(typeof part === "string" ? undefined : part);
+    return part;
+  };
+
+  for (const record of events) {
+    const { kind, payload } = record;
     if (kind === "prompt") {
       flush();
-      const text = Prompt.safeParse(payload).data?.prompt.join("\n");
-      history.unreadable += text === undefined ? 1 : 0;
-      const said = text?.trim() ? wellFormed(keys.scrub(text)) : "(empty message)";
+      const blocks = blocksOf(record);
+      history.unreadable += blocks === undefined ? 1 : 0;
+      const said = saidWith((blocks ?? []).map((block) => (typeof block === "string" ? block : shown(block))), keys);
       const last = messages.at(-1);
+      history.newPictures = count(blocks ?? []) + (last?.role === "user" ? history.newPictures : 0);
       if (last?.role === "user") {
-        last.content = `${last.content}\n\n${said}`; // The turn between them failed. Mistral's template refuses two.
+        // The turn between them failed. Mistral's template refuses two.
+        const before = last.content as Said;
+        last.content = typeof before === "string" && typeof said === "string" ? `${before}\n\n${said}` : [...partsOf(before), ...partsOf(said)];
         continue;
       }
       if (last?.role === "tool") {

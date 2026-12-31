@@ -453,7 +453,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-sonnet-5-6",
@@ -466,7 +467,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-fable-5-2",
@@ -479,7 +481,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-haiku-5-5",
@@ -493,7 +496,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-sonnet-5-5",
@@ -506,7 +510,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-opus-5-5",
@@ -519,7 +524,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-fable-5-1",
@@ -532,7 +538,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-haiku-4-5",
@@ -543,7 +550,8 @@
               "high",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-opus-5",
@@ -557,7 +565,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-sonnet-5",
@@ -571,7 +580,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-fable-5",
@@ -584,7 +594,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-opus-4-8",
@@ -598,7 +609,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-sonnet-4-6",
@@ -611,7 +623,8 @@
               "high",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-opus-4-7",
@@ -625,7 +638,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-opus-4-6",
@@ -638,7 +652,8 @@
               "high",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-fable-5-2-fast",
@@ -651,7 +666,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-opus-5-5-fast",
@@ -664,7 +680,8 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-haiku-4-5-20251001",
@@ -675,7 +692,8 @@
               "high",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           },
           {
             "id": "anthropic/claude-opus-5-fast",
@@ -689,11 +707,13 @@
               "xhigh",
               "max",
               "default"
-            ]
+            ],
+            "seesPictures": true
           }
         ],
         "model": "anthropic/claude-sonnet-5",
         "effort": "low",
+        "seesPictures": true,
         "permissions": [
           {
             "id": "ask",

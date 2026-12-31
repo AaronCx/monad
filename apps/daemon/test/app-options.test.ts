@@ -145,10 +145,11 @@ async function pair(door: AppDoor, name = "Phone"): Promise<TestPhone> {
 const target = (id: string) => `/app/v1/sessions/${id}/options`;
 /**
  * What can be run, without who can say yes in the session: that is app-permissions.test.ts's. The backend that every answer
- * names is the one of the summary.
+ * names is the one of the summary, and Claude Code alone sees pictures here.
  */
 const runs = async (phone: TestPhone, id: string, json: unknown) => {
-  const { permissions: _permissions, backend, ...rest } = SessionOptionsSchema.parse(json);
+  const { permissions: _permissions, backend, seesPictures, ...rest } = SessionOptionsSchema.parse(json);
+  expect(seesPictures).toBe(backend === "claude-acp" ? true : undefined);
   expect(backend).toBe((await phone.send("GET", `/app/v1/sessions/${id}`)).json.backend);
   return rest;
 };

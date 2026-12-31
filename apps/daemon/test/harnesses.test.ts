@@ -50,19 +50,22 @@ const OF_PROVIDERS = [
     name: "Claude Sonnet 5.6 (Anthropic)",
     description: "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
     efforts: ["low", "medium", "high", "xhigh", "max", "default"],
+    seesPictures: true,
   },
-  { id: "openai/gpt-6.2-sol", name: "GPT-6.2 Sol (ChatGPT)", description: "OpenAI gets this whole chat. It counts toward your ChatGPT plan.", efforts: ["low", "medium", "high", "xhigh", "max", "default"] },
+  { id: "openai/gpt-6.2-sol", name: "GPT-6.2 Sol (ChatGPT)", description: "OpenAI gets this whole chat. It counts toward your ChatGPT plan.", efforts: ["low", "medium", "high", "xhigh", "max", "default"], seesPictures: true },
   {
     id: "openrouter/qwen/qwen4-max",
     name: "Qwen4 Max (OpenRouter)",
     description: "OpenRouter gets this whole chat and passes it on to whoever runs the model. You pay by use, with the key on the computer.",
     efforts: [],
+    seesPictures: false,
   },
   {
     id: "github-copilot/claude-haiku-4.5",
     name: "Claude Haiku 4.5 (GitHub Copilot)",
     description: "GitHub gets this whole chat and passes it on to whoever runs the model. It counts toward your Copilot plan.",
     efforts: [],
+    seesPictures: true,
   },
 ];
 const OF_PLAN = "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins.";
@@ -172,9 +175,14 @@ describe("what a phone gets", () => {
               pc: { baseURL: "http://192.0.2.7:11434/v1" },
               studio: { baseURL: "http://127.0.0.1:1234/v1", apiKey: "lm-studio" },
             },
-            models: Object.fromEntries(
-              ["anthropic/claude-x", "openrouter/anthropic/claude-x", "openai/gpt-x", "pc/qwen3:8b", "studio/llama", "opanai/gpt-x"].map((name) => [name, {}]),
-            ),
+            models: {
+              "anthropic/claude-x": { seesPictures: true },
+              "openrouter/anthropic/claude-x": { seesPictures: true },
+              "openai/gpt-x": {}, // Nobody says it of this one.
+              "pc/qwen3:8b": { seesPictures: false },
+              "studio/llama": {},
+              "opanai/gpt-x": {},
+            },
           }),
         ),
         BOX,
@@ -538,10 +546,10 @@ describe("what was seen is kept", () => {
   });
 
   describe.each([
-    { kind: "codex-acp", name: "Codex", harness: "codex", other: "opencode-acp", readsUnasked: false },
-    { kind: "opencode-acp", name: "opencode", harness: "opencode", other: "codex-acp", readsUnasked: true },
-  ] as const)("$name", ({ kind, name, harness, other, readsUnasked }) => {
-    const entry = { id: kind, name, harness: { id: harness, name }, modes: ["interactive" as const], readsUnasked };
+    { kind: "codex-acp", name: "Codex", harness: "codex", other: "opencode-acp", readsUnasked: false, seesPictures: true },
+    { kind: "opencode-acp", name: "opencode", harness: "opencode", other: "codex-acp", readsUnasked: true, seesPictures: undefined },
+  ] as const)("$name", ({ kind, name, harness, other, readsUnasked, seesPictures }) => {
+    const entry = { id: kind, name, harness: { id: harness, name }, modes: ["interactive" as const], readsUnasked, seesPictures };
     const detail = "something is in /a/folder";
     const models = [{ id: "gpt-9", name: "9", efforts: ["low"] }];
     const set = (look: GatedOptions["look"], isHere = true) =>

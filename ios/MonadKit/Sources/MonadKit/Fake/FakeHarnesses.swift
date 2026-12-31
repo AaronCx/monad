@@ -126,6 +126,7 @@ struct FakeHarnesses: Sendable {
         var fields: [String: JSONValue] = ["id": .string(model.id), "name": .string(model.name)]
         fields["description"] = model.description.map(JSONValue.string)
         fields["efforts"] = model.efforts.map { .array($0.map(JSONValue.string)) }
+        fields["seesPictures"] = model.seesPictures.map(JSONValue.bool)
         return .object(fields)
     }
 
@@ -133,7 +134,7 @@ struct FakeHarnesses: Sendable {
         list?.array?.map { one in
             ModelChoice(
                 id: one["id"]?.string ?? "", name: one["name"]?.string ?? "", description: one["description"]?.string,
-                efforts: one["efforts"]?.array?.compactMap(\.string))
+                efforts: one["efforts"]?.array?.compactMap(\.string), seesPictures: one["seesPictures"].map { $0 == true })
         }
     }
 

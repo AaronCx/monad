@@ -516,6 +516,7 @@ export class AppDoor {
       nonces: this.nonces,
       sessions: this.sessions,
       writing: this.writing,
+      attachments: this.options.manager.attachments,
       questions: this.questions,
       recheckPermissions: () => this.recheckPermissions(),
       askAgain: (device, id) => this.askAgain(id, { kind: "device", deviceId: device.id, name: device.name }),

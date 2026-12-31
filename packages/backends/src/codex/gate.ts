@@ -73,6 +73,15 @@ const TOOLS = new Set([
   ...RESOURCES,
 ]);
 
+/** How a picture begins that is in the message itself (decision record 0024). */
+const PICTURE = "data:image/jpeg;base64,";
+
+/**
+ * A part of a message that Codex may get: words, or a JPEG that is in the message. The adapter hands every address of a picture on,
+ * so it is the address that counts: Codex would fetch one of the web and open one of the disk.
+ */
+const maySay = (part: Json | undefined): boolean => part?.type === "text" || (part?.type === "image" && typeof part.url === "string" && part.url.startsWith(PICTURE));
+
 /** Ask before everything, and ask the person; write in the folder only, and nothing to the network, without another yes. */
 const ASK = { approvalPolicy: "untrusted", approvalsReviewer: "user" };
 const START = { ...ASK, sandbox: "workspace-write" };
@@ -275,7 +284,7 @@ export class Gate {
     const isFree = this.options.nothingAsks(); // First: the word is for this message, whatever becomes of it.
     const { threadId, input, clientUserMessageId, effort, summary, serviceTier } = params;
     const itsModel = this.threads.get(threadId);
-    if (itsModel === undefined || !Array.isArray(input) || input.some((part) => part?.type !== "text")) {
+    if (itsModel === undefined || !Array.isArray(input) || !input.every(maySay)) {
       return this.refuse(id);
     }
     const model = typeof params.model === "string" ? params.model : itsModel;

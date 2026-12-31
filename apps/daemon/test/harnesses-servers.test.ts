@@ -75,7 +75,7 @@ const caughtUp = async () => {
 const looked = async () => said(await harnesses.look(BOX));
 
 test("what each has is in the list by itself, under a name for each, and the phone sees no path and no address", async () => {
-  const lm = started(startFakeLmStudio({ models: { "qwen3-0.6b": { max: 40_960, tools: true }, "smollm2@q4_k_m": { max: 8192 }, embed: { max: 512, type: "embedding" } } }));
+  const lm = started(startFakeLmStudio({ models: { "qwen3-0.6b": { max: 40_960, tools: true, vision: true }, "smollm2@q4_k_m": { max: 8192 }, embed: { max: 512, type: "embedding" } } }));
   const llama = started(startFakeLlama());
   const old = started(startFakeLlama({ models: { "unsloth/Qwen3-0.6B-GGUF:Q4_K_M": { size: 40_960, tools: true } } }));
   const vllm = started(startFakeVllm({ models: { "/models/granite": 32_768 } }));
@@ -89,6 +89,8 @@ test("what each has is in the list by itself, under a name for each, and the pho
   ]);
   const list = harnesses.list(BOX);
   expect(list.map(({ models }) => models?.[0]?.description)).toEqual([undefined, undefined, `${TALKS} ${LITTLE}`, LITTLE, undefined, undefined]);
+  // Claude first. vLLM does not say it of its models.
+  expect(list.map(({ seesPictures }) => seesPictures)).toEqual([true, true, false, false, false, undefined]);
   const shown = JSON.stringify(list);
   expect(shown).not.toMatch(/somebody|models\/|127\.0\.0\.1/);
   expect(MachineResponseSchema.shape.backends.safeParse(list).success).toBe(true);
@@ -245,6 +247,15 @@ test("the file's model is there once, whether it has the path or the name of the
   // A llama.cpp with one model answers with that one for any name of the file.
   write({ models: { "llama-cpp/mine": {} } });
   expect(await looked()).toEqual(["llama-cpp/mine ready", "llama-cpp/Qwen3-0.6B-Q4_K_M.gguf ready"]);
+});
+
+test("what a server says of a model and pictures counts before the file, and the file's word where it says nothing", async () => {
+  const llama = started(startFakeLlama({ models: { [FILE]: { size: 40_960 } } }));
+  const vllm = started(startFakeVllm({ models: { granite: 32_768 } }));
+  Object.assign(env, { MONAD_LLAMA_CPP_PORT: llama.port, MONAD_VLLM_PORT: vllm.port });
+  write({ models: { [`llama-cpp/${FILE}`]: { seesPictures: true }, "vllm/granite": { seesPictures: true } } });
+  expect(await looked()).toEqual([`llama-cpp/${FILE} ready`, "vllm/granite ready"]);
+  expect(harnesses.list(BOX).slice(1).map(({ seesPictures }) => seesPictures)).toEqual([false, true]);
 });
 
 test("a router with one model answers only for that model's own name", async () => {

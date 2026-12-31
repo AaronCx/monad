@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AttachmentRefsSchema, AttachmentSchema } from "./attachments.ts";
 import { NativeProviderSchema } from "./backend.ts";
 import { HeldForSchema } from "./events.ts";
 import { PermissionsRefusalSchema, PermissionsSchema, SessionIdSchema, SessionModeSchema } from "./session.ts";
@@ -18,7 +19,7 @@ export const PROMPT_TEXT_MAX_BYTES = 256 * 1024;
 export const QUEUE_MAX = 20;
 /**
  * The body of a start or a message may be this large: a text of PROMPT_TEXT_MAX_BYTES in JSON, where a control
- * character takes six bytes. Every other route keeps the listener's 64 KiB.
+ * character takes six bytes. Every other route but that of a picture (ATTACHMENT_MAX_BYTES) keeps the listener's 64 KiB.
  */
 export const WRITE_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 /** Changes of a model or an effort by one device within a minute (PUT /app/v1/sessions/:id/options); one more is refused. */
@@ -67,13 +68,18 @@ export type FolderRef = z.infer<typeof FolderRefSchema>;
 
 const PromptTextSchema = z
   .string()
-  .min(1)
   .refine((text) => Buffer.byteLength(text, "utf8") <= PROMPT_TEXT_MAX_BYTES, {
     error: `a message holds at most ${PROMPT_TEXT_MAX_BYTES} bytes`,
   });
 
-/** POST /app/v1/sessions/:id/prompt, and the first message of a start. NewPrompt in the phone's code. */
-export const NewPromptSchema = z.strictObject({ id: PromptIdSchema, text: PromptTextSchema });
+/**
+ * POST /app/v1/sessions/:id/prompt, and the first message of a start. NewPrompt in the phone's code. Since photos-v1 it can have
+ * pictures, and only with one its text can be empty. Beside one a text of blanks is taken for empty, as Claude's interface refuses it.
+ */
+export const NewPromptSchema = z
+  .strictObject({ id: PromptIdSchema, text: PromptTextSchema, attachments: AttachmentRefsSchema.optional() })
+  .refine(({ text, attachments }) => text !== "" || attachments !== undefined, { error: "a message has words or a picture" })
+  .transform((prompt) => (prompt.attachments && prompt.text.trim() === "" ? { ...prompt, text: "" } : prompt));
 export type NewPrompt = z.infer<typeof NewPromptSchema>;
 
 export const ModelIdSchema = z.string().min(1).max(200);
@@ -196,6 +202,8 @@ export const QueuedPromptSchema = z.strictObject({
    * yes, so where nothing asks it waits until the session asks again. Absent on every other message.
    */
   withDenial: z.literal(true).optional(),
+  /** photos-v1: its pictures. Absent on a message without one. */
+  attachments: z.array(AttachmentSchema).optional(),
 });
 export type QueuedPrompt = z.infer<typeof QueuedPromptSchema>;
 
@@ -279,6 +287,8 @@ export const ModelChoiceSchema = z.strictObject({
   name: z.string(),
   description: z.string().optional(),
   efforts: z.array(z.string()).optional(),
+  /** photos-v1: whether it sees pictures, where that is not the same for every model of its backend. It counts before the backend's. */
+  seesPictures: z.boolean().optional(),
 });
 export type ModelChoice = z.infer<typeof ModelChoiceSchema>;
 
@@ -357,6 +367,11 @@ export const MachineBackendSchema = z.strictObject({
   readsUnasked: z.boolean().optional(),
   /** modes-v1: who can say yes in a session with it. Absent from an older monadd, where every session asks. */
   permissions: z.array(PermissionsOfferSchema).optional(),
+  /**
+   * photos-v1: whether its models see the pictures of a message. Absent is not known, as with `readsUnasked`, and then a phone offers
+   * no picture. One that comes all the same is no error: a model that cannot see it gets a sentence in its place.
+   */
+  seesPictures: z.boolean().optional(),
 });
 export type MachineBackend = z.infer<typeof MachineBackendSchema>;
 
@@ -378,6 +393,8 @@ export const SessionOptionsSchema = z.strictObject({
   own: z.array(MachineBackendSchema).optional(),
   /** modes-v1: who can say yes in this session, by the choice of this phone. Absent once it is closed. */
   permissions: z.array(PermissionsOfferSchema).optional(),
+  /** photos-v1: whether what its next message runs on sees pictures, where that is known. */
+  seesPictures: z.boolean().optional(),
 });
 export type SessionOptions = z.infer<typeof SessionOptionsSchema>;
 

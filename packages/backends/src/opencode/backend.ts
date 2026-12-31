@@ -14,6 +14,7 @@ import { NO_ENDS_ANSWER_META_KEY } from "@aaroncx/protocol";
 import type { AcpClientBackend } from "../acp-client.ts";
 import { WRITE_TO_GO_ON } from "../codex/backend.ts";
 import { GateError } from "../codex/gate.ts";
+import { orAPicture } from "../vendor-pictures.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
 import { asksForModels, nameOf, OPENCODE_PROVIDERS, reason, signInAt } from "./home.ts";
@@ -47,6 +48,8 @@ const LIMIT_REACHED = -32003;
 const NO_ROUTE = "provider.no-route";
 /** Its name for the error that its own server is gone. The process that says so ends too, a moment later. */
 const NO_SERVER = "ServerUnavailable";
+/** What it says of a picture that it cannot read. It looks at each before it takes the message, and has nothing of that one then. */
+const NOT_READ = "Invalid params: Image could not be decoded";
 
 const notTaken = (provider: string): string => `${nameOf(provider)} did not take the key or the sign-in that is on the computer. Run there: monad harness login opencode`;
 const signedOut = (provider: string): string =>
@@ -57,6 +60,7 @@ const ENDED = "opencode ended in the middle of its answer. What it did until the
 const ENDED_BEFORE = "opencode ended before it had the message";
 const ENDED_AT_ONCE = "opencode ended before anything of its answer came. Your next message starts it again. If it does not know of this one then, send it again.";
 const FAILED = "opencode could not finish this answer. The reason is in monadd's log on the computer.";
+const PICTURE_NOT_READ = "opencode could not read a picture of this message. Send it without that one.";
 const NO_ENDS_IT = "A no ends opencode's answer.";
 const unseen = (title: string): string =>
   `opencode did something that you did not say yes to, or went past monad's gate: ${title.slice(0, 200)}\nThe opencode that monad was tested with does not do that, so monad ended it. Look at what it did before you go on.`;
@@ -475,7 +479,10 @@ class OpencodeBackend implements SessionBackend {
     if (code === LIMIT_REACHED) {
       return saying(messageOf(error));
     }
+    if (messageOf(error).startsWith(NOT_READ)) {
+      return saying(PICTURE_NOT_READ);
+    }
     console.error(`monadd: opencode did not finish an answer: ${messageOf(error)} ${JSON.stringify((error as RequestError).data ?? {})}`);
-    return saying(FAILED);
+    return saying(FAILED + orAPicture(this.hooks, PICTURE_NOT_READ));
   }
 }

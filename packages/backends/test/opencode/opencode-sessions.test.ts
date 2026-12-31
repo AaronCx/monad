@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RequestError } from "@agentclientprotocol/sdk";
 import { SessionOptionError } from "@aaroncx/engine";
+import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_MAX } from "@aaroncx/protocol";
+import { jpeg } from "../../../engine/test/fixtures/jpeg.ts";
 import { AcpClientBackend } from "../../src/acp-client.ts";
 import { signOutOpencode } from "../../src/index.ts";
 import { THIS_KIND, within } from "../fixtures/codex.ts";
@@ -192,6 +194,42 @@ describe.skipIf(NOT_HERE)("a message", () => {
       expect((await chat.turn([], "no", words)).ended).toBe("end_turn");
     }
     expect(bench.model.requests.filter((request) => request.text.includes("TEXT-OF"))).toEqual([]);
+  }, LIMIT);
+
+  test("has as many pictures from a phone as it can, of the largest size", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    const { manager, idle } = chat.monad;
+    const pictures = Array.from({ length: ATTACHMENTS_MAX }, (_, at) => jpeg(`picture ${at}`, ATTACHMENT_MAX_BYTES));
+    const attachments = pictures.map((picture, at) => ({ sha256: manager.attachments.keep(picture).sha256, name: `Photo ${at + 1}.jpg` }));
+    const send = async (promptId: string, text: string, some = attachments) => {
+      manager.submit(chat.id, { promptId, text, attachments: some, deviceId: "phone", signed: true });
+      await idle(chat.id);
+      return bench.model.requests.at(-1)?.messages.findLast(({ role }) => role === "user")?.content;
+    };
+    const parts = pictures.map((picture) => ({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${picture.toString("base64")}` } }));
+    // opencode puts the words in front of them by itself.
+    expect(await send("five", "What are these?")).toEqual([{ type: "text", text: "What are these?" }, ...parts]);
+    expect(await send("alone", "", attachments.slice(0, 1))).toEqual(parts.slice(0, 1));
+    expect(chat.monad.told(chat.id).filter((each) => /^(error|notice): /.test(each))).toEqual([]);
+  }, LIMIT);
+
+  test("with a picture that cannot be read goes to no model, says so, and the chat goes on without it", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    const { manager, idle, told } = chat.monad;
+    const { sha256 } = manager.attachments.keep(Buffer.concat([jpeg().subarray(0, 100), Buffer.from([0xff, 0xd9])]));
+    manager.submit(chat.id, { promptId: "broken", text: "look", attachments: [{ sha256, name: "Photo 1.jpg" }], deviceId: "phone", signed: true });
+    await idle(chat.id);
+    expect(told(chat.id).at(-1)).toBe("error: opencode could not read a picture of this message. Send it without that one.");
+    expect(bench.model.requests).toEqual([]);
+    expect((await chat.turn(["hello"])).ended).toBe("end_turn");
+    expect(bench.model.requests.at(-1)?.text).not.toContain("image_url");
+    // So it is never the reason why a later answer fails, also where the model has not answered since.
+    manager.submit(chat.id, { promptId: "again", text: "look", attachments: [{ sha256, name: "Photo 1.jpg" }], deviceId: "phone", signed: true });
+    await idle(chat.id);
+    bench.model.instead = () => Response.json({ error: { message: "a day off", type: "x", code: "x" } }, { status: 400 });
+    expect((await chat.turn([])).ended).toBe("opencode could not finish this answer. The reason is in monadd's log on the computer.");
   }, LIMIT);
 
   test("with opencode's own word for a shorter conversation goes to the same model, and changes nothing", async () => {
@@ -519,6 +557,30 @@ describe.skipIf(NOT_HERE)("a provider that does not answer", () => {
     bench.model.instead = undefined;
     expect((await chat.turn(["hello"])).ended).toBe("end_turn");
     expect(logged()).not.toContain("made-up-1234");
+  }, LIMIT);
+
+  test("because of a picture, which every later message has again: it says what to do until the model has answered with it", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    const { manager, idle, told } = chat.monad;
+    bench.model.instead = refuse(400, "a day off");
+    expect((await chat.turn([], "no", "one")).ended).toBe(NOT_FINISHED);
+    bench.model.instead = () => (bench.model.requests.at(-1)?.text.includes("image_url") ? refuse(400, "Could not process image")() : undefined);
+    const { sha256 } = manager.attachments.keep(jpeg());
+    manager.submit(chat.id, { promptId: "picture", text: "look", attachments: [{ sha256, name: "Photo 1.jpg" }], deviceId: "phone", signed: true });
+    await idle(chat.id);
+    const orThat = `${NOT_FINISHED} If it was a picture, start a new chat: this one sends it again with every message.`;
+    expect(told(chat.id).at(-1)).toBe(`error: ${orThat}`);
+    expect((await chat.turn([], "no", "and now?")).ended).toBe(orThat);
+    // The model takes it after all. So the next answer fails for something else.
+    bench.model.instead = undefined;
+    expect((await chat.turn(["a cat"])).ended).toBe("end_turn");
+    expect(bench.model.requests.at(-1)?.text).toContain("image_url");
+    bench.model.instead = refuse(400, "a day off");
+    expect((await chat.turn([])).ended).toBe(NOT_FINISHED);
+    // Of another model nobody knows that.
+    manager.setOptions(chat.id, { backend: "opencode-acp", model: PATCHES });
+    expect((await chat.turn([])).ended).toBe(orThat);
   }, LIMIT);
 
   test("because somebody signed out: it says so, and a message after another sign-in goes on with the chat", async () => {
