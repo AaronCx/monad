@@ -27,7 +27,7 @@ import type { AcpHarness } from "./harness.ts";
  */
 
 /** Its row in the table of harnesses. The app knows Claude's by its id, and would show this one in its place. */
-export const CLAUDE_LOCAL_HARNESS: AcpHarness = { ...CLAUDE_HARNESS, id: "claude-local", name: "Local model", decides: undefined };
+export const CLAUDE_LOCAL_HARNESS: AcpHarness = { ...CLAUDE_HARNESS, id: "claude-local", name: "Local model", decides: undefined, seesPictures: undefined };
 
 /** Why nobody starts it on this kind of computer. None of it was measured on Windows. */
 export const claudeLocalUnavailable = (platform: NodeJS.Platform = process.platform): string | undefined =>

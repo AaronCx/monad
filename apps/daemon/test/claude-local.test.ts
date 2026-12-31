@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CLAUDE_CODE_VERSION } from "@aaroncx/backends";
+import { CLAUDE_CODE_VERSION, HARNESSES } from "@aaroncx/backends";
 import { isListening, lookAtServer, nativeSetup } from "@aaroncx/backends/native";
 import type { BackendState } from "@aaroncx/protocol";
 import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
@@ -92,6 +92,7 @@ describe.skipIf(process.platform === "win32")("Claude Code on a local model", ()
       models: [{ id: "big:8b", name: "big:8b", description: "Runs in Claude Code, in the place of Claude.", efforts: [] }],
       modes: ["interactive"],
       readsUnasked: true,
+      seesPictures: false,
       state: "ready",
       version: CLAUDE_CODE_VERSION,
     });
@@ -103,6 +104,16 @@ describe.skipIf(process.platform === "win32")("Claude Code on a local model", ()
     expect(await Promise.all(["ollama/big:8b", "ollama/enough:8b", "lm-studio/asleep", "llama-cpp/Qwen3.gguf", "vllm/granite"].map(told))).toEqual([
       [131_072, 5000], [49_152, 10_000], [65_536, 13_107], [60_000, 12_000], [131_072, 16_000],
     ]);
+  });
+
+  test("sees pictures where its server says so, or the file for a server that says nothing of them", async () => {
+    const ollama = started(startFakeOllama({ models: { "sees:8b": { context: 131_072, capabilities: ["completion", "tools", "vision"] }, "blind:8b": { context: 131_072 } } }));
+    const vllm = started(startFakeVllm({ models: { granite: 131_072, qwen: 131_072 } }));
+    Object.assign(env, { MONAD_OLLAMA_PORT: ollama.port, MONAD_VLLM_PORT: vllm.port });
+    write({ models: { "vllm/qwen": { seesPictures: true }, "ollama/blind:8b": { seesPictures: true } } });
+    const seen = async () => Object.fromEntries((await local()).map(({ id, seesPictures }) => [id.slice("claude-local:".length), seesPictures]));
+    expect(await seen()).toEqual({ "ollama/sees:8b": true, "ollama/blind:8b": false, "vllm/granite": undefined, "vllm/qwen": true });
+    expect(HARNESSES["claude-local"].seesPictures).toBeUndefined(); // It is not the same for all of its models, as with Claude.
   });
 
   test("does not start on another one, and says why", async () => {

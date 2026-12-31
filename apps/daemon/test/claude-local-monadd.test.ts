@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { methods } from "@agentclientprotocol/sdk";
 import { deriveClaudeDoorToken } from "@aaroncx/engine";
 import { BACKEND_META_KEY, type MachineBackend, MachineResponseSchema, MODEL_META_KEY, SessionOptionsSchema, UsageSchema } from "@aaroncx/protocol";
+import { jpeg } from "../../../packages/engine/test/fixtures/jpeg.ts";
 import { MODEL, ollamaThatDoes } from "../../../packages/backends/test/fixtures/claude-local.ts";
 import { type ToolCall, VENDOR } from "../../../packages/backends/test/fixtures/real-vendor.ts";
 import { ClaudeLocalMonadd, LOCAL } from "./fixtures/claude-local-monadd.ts";
@@ -24,8 +25,8 @@ afterEach(async () => {
   }
 });
 
-async function monadd(steps: Parameters<typeof ClaudeLocalMonadd.with>[0] = []): Promise<ClaudeLocalMonadd> {
-  const made = ClaudeLocalMonadd.with(steps);
+async function monadd(...options: Partial<Parameters<typeof ClaudeLocalMonadd.with>>): Promise<ClaudeLocalMonadd> {
+  const made = ClaudeLocalMonadd.with(...options);
   running.push(made);
   return await made.start();
 }
@@ -74,6 +75,45 @@ describe.skipIf(VENDOR === undefined)("a chat in Claude Code on a local model", 
     const [from, to] = [-1, 1].map((days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10));
     const { entries } = UsageSchema.parse((await m.phone.send("GET", `/app/v1/usage?from=${from}&to=${to}`)).json);
     expect(entries).toEqual([expect.objectContaining({ backend: LOCAL, model: MODEL, tokens: expect.objectContaining({ input: 200, output: 14, turns: 1, unknownTurns: 0 }) })]);
+  });
+
+  test("a picture from the phone reaches a model that sees, and where its server refuses it the phone hears why and the chat goes on", async () => {
+    const m = await monadd(["a cat", "I cannot see it", "ok"], { context: 131_072, capabilities: ["completion", "tools", "vision"] });
+    expect((await entryOf(m)).seesPictures).toBe(true);
+    const upload = async (mark: string) => {
+      const { json } = await m.phone.send("POST", "/app/v1/attachments", { body: jpeg(mark) });
+      return [{ sha256: json.sha256, name: "Photo 1.jpg" }];
+    };
+    const { status, json } = await start(m, { prompt: { id: "look", text: "What is this?", attachments: await upload("a") } });
+    expect([status, json]).toEqual([200, expect.objectContaining({ backend: LOCAL })]);
+    const { id } = json;
+    await idle(m, id);
+    expect(SessionOptionsSchema.parse((await m.phone.send("GET", `/app/v1/sessions/${id}/options`)).json).seesPictures).toBe(true);
+    const images = () => m.bench.model.chats().map(({ body }) => body.messages.flatMap((message: { images?: string[] }) => message.images ?? []));
+    const [a, b] = ["a", "b"].map((mark) => jpeg(mark).toString("base64"));
+    expect(images()).toEqual([[a]]);
+
+    const { state } = m.bench.model;
+    const answer = state.chat;
+    state.chat = (messages) => (JSON.stringify(messages).includes(b as string) ? Response.json({ error: "Could not process image" }, { status: 400 }) : answer?.(messages));
+    for (const body of [{ id: "second", text: "And this?", attachments: await upload("b") }, { id: "third", text: "And now?" }]) {
+      const before = m.bench.model.chats().length;
+      expect((await m.phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body, nonce: await m.phone.challenge() })).status).toBeLessThan(300);
+      await waitFor(() => m.bench.model.chats().length > before, "the message at the model", 60_000);
+      await idle(m, id);
+    }
+    expect(images()).toEqual([[a], [a, b], [b], [], [a]]);
+    const log = await m.log(id);
+    const at = log.findIndex(({ kind }) => kind === "error");
+    expect(log.filter(({ kind }) => kind === "error").map(({ payload }) => payload)).toEqual([
+      { message: "The model gets this chat without its pictures, because a request with them was refused: Could not process image", notice: true },
+    ]);
+    // In front of the answer that it is about.
+    expect([JSON.stringify(log.slice(0, at)).includes("I cannot see it"), JSON.stringify(log.slice(at)).includes("I cannot see it")]).toEqual([false, true]);
+    // Another chat has learned nothing of it.
+    const other = (await start(m, { prompt: { id: "other", text: "And here?", attachments: await upload("b") } })).json;
+    await idle(m, other.id);
+    expect(images().slice(5)).toEqual([[b], []]);
   });
 
   test("it keeps its model, has no effort, and always asks", async () => {
