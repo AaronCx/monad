@@ -2102,13 +2102,19 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
                 return false
             }
         }
-        await choiceIsOver()
-        guard goesOn(place) else { return false }
-        bringing = nil
-        // From here on it can have arrived, and the disk has to say so before it goes out.
-        set(.sending, of: place.message)
-        await writing?.value
-        await choiceIsOver()
+        repeat {
+            // While it waits for that it has not gone out, and can be taken back like one whose last photo is on its way.
+            if isChoosing, line.contains(where: { $0 === place }) {
+                bringing = (place, PhotoOnItsWay(message: place.message, number: photos.count, count: photos.count))
+                set(.waiting(isUnsure: place.isUnsure), of: place.message)
+            }
+            await choiceIsOver()
+            guard goesOn(place) else { return false }
+            bringing = nil
+            // From here on it can have arrived, and the disk has to say so before it goes out.
+            set(.sending, of: place.message)
+            await writing?.value
+        } while isChoosing
         return goesOn(place)
     }
 
