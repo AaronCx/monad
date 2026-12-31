@@ -120,9 +120,10 @@ clock, except **Settings** while it is open.
 
 A computer that shows its key at home can still bring nothing there, or nothing that is large. What did not come twice
 in a row, as a page of a conversation whose time was over, or a stream of news that came no further than its
-beginning, the phone asks for through Tailscale. When it comes that way, everything goes there until the phone has a
-reason to look again. When it does not, both ways are asked in turn for that one thing. All else stays at home, so
-nothing else fails while Tailscale is off.
+beginning, the phone asks for through Tailscale. When it does not come that way either, both ways are asked in turn
+for that one thing, and all else stays at home, so nothing else fails while Tailscale is off. When it does, everything
+goes through Tailscale until the phone has a reason to look again. That Tailscale loses the same thing twice in a row
+is one of those.
 
 The other addresses of the computer are asked only when nobody could be reached through Tailscale. Its name in
 `.local` is asked for only in a network where the phone has found it before, because everybody in a network hears

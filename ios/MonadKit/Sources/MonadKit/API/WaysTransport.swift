@@ -79,6 +79,8 @@ public final class WaysTransport: Transport {
         var misses: [Asked: Int] = [:]
         /// Home was left because something came through Tailscale that it did not bring. Its yes to a knock changes nothing about that.
         var isPassedOver = false
+        /// How often in a row Tailscale lost a request since then, by what was asked for. Twice is a reason to look.
+        var losses: [Asked: Int] = [:]
         /// The streams of which one break was taken for a move since this line was made, or since the last reason to look.
         var moves: Set<Asked> = []
         /// Nobody could be reached through Tailscale the last time.
@@ -101,13 +103,18 @@ public final class WaysTransport: Transport {
         /// `before`: its count when it was asked for.
         mutating func missed(_ asked: Asked, on place: Place, before: Int) {
             if place == .tailnet {
-                if home != nil { misses[asked] = misses[asked].map { min($0, 1) } }
+                misses[asked] = misses[asked].map { min($0, 1) }
+                guard isPassedOver else { return }
+                losses[asked, default: 0] += 1
+                guard losses[asked, default: 0] > 1 else { return }
+                giveOneMoreTry()
+                phase = .unsure
             } else if place == self.place, misses[asked, default: 0] <= before {
                 misses[asked, default: 0] += 1
             }
         }
 
-        mutating func giveOneMoreTry() { (misses, isPassedOver) = (misses.mapValues { min($0, 1) }, false) }
+        mutating func giveOneMoreTry() { (misses, isPassedOver, losses) = (misses.mapValues { min($0, 1) }, false, [:]) }
 
         mutating func forgive() {
             giveOneMoreTry()
@@ -146,9 +153,16 @@ public final class WaysTransport: Transport {
                 // That way was left right after it was chosen for this one, and nothing of it went out. So it cannot run twice.
             } catch {
                 if !Self.saysNothing(error) { state.withLock { $0.missed(asked, on: place, before: misses) } }
+                // It went this way only because home lost it twice. Nothing of it went out, so it has its next try at home now, and not when somebody asks again.
+                if place == .tailnet, misses > 1, Self.reachedNobody(error) { continue }
                 throw error
             }
         }
+    }
+
+    /// No connection was made. One whose time is over is not among them: it can have arrived.
+    private static func reachedNobody(_ error: any Error) -> Bool {
+        [.cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet].contains((error as? URLError)?.code)
     }
 
     /// Whoever leaves says nothing against a way, and more than this phone could take came all the same.
@@ -257,7 +271,7 @@ public final class WaysTransport: Transport {
             (state.now.hasHome, state.now.isRefused, state.now.isSilent) = (!addresses.isEmpty, false, false)
             if let home = state.home, !addresses.contains(home.address) { leave(&state, .all) }
             cut(&state) { !addresses.contains($0.address) }
-            (state.misses, state.isPassedOver, state.hasAskedFar) = ([:], false, false)
+            (state.misses, state.isPassedOver, state.losses, state.hasAskedFar) = ([:], false, [:], false)
             if addresses.isEmpty { rest(&state) } else { begin(&state) }
         }
     }
@@ -296,6 +310,7 @@ public final class WaysTransport: Transport {
                 return
             }
             state.tailnetFailed = false
+            state.losses[asked] = nil
             if state.home != nil, state.misses[asked, default: 0] > 1 {
                 // A refusal is no better than what home gave.
                 guard 200...299 ~= status else { return state.missed(asked, on: place, before: 0) }
