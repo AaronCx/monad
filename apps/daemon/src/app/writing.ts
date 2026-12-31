@@ -11,6 +11,7 @@ import {
   discardOwnCopy,
   gatedHarness,
   hasChanges,
+  isTooLarge,
   modelProvider,
   modesToStart,
   NEEDS_MODEL,
@@ -530,11 +531,15 @@ export class AppWriting {
 
   /**
    * What the person saw as they signed a start and what is not so now, as the code that says it; undefined where all of it holds. The
-   * pictures of the first message are a part of it: they are looked for before anything is made, because a refusal later on is kept.
+   * pictures and files of the first message are a part of it: they are looked for before anything is made, because a refusal later on is kept.
    */
   private changedSince({ backend, shown, prompt }: NewSession, place: ProjectRow | PickedFolder | undefined): AppErrorCode | undefined {
-    if (prompt.attachments && !this.options.manager.attachments.take(prompt.attachments)) {
+    const attachments = this.options.manager.attachments.take(prompt.attachments ?? []);
+    if (attachments === undefined) {
       return "attachment_missing";
+    }
+    if (isTooLarge(prompt.text, attachments)) {
+      return "message_too_large";
     }
     if (shown?.folder) {
       // monadd registers no folder but a repository.

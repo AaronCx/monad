@@ -1,0 +1,294 @@
+{
+  "note": "Text files in a message from a phone (files-v1, decision record 0024), for the tests of both sides. They go the way of the pictures (photos-examples.json): the same two routes, the same fields, up to five of both together. What the bytes are says monadd, from the bytes alone, in `kind`: `image/jpeg`, or `text/plain` for a text in UTF-8 that is not empty and has no zero byte. All else is `attachment_refused`, so the phone makes UTF-8 of any other text first. The words of a message and its text files have 262,144 bytes together, and more is `message_too_large`, for a single file at its upload and for all of a message when it is sent; nothing was made or sent then. Of a PDF the phone sends the text that it read out of it, under the PDF's own name with `.txt` behind it: `Invoice.pdf` is `Invoice.pdf.txt`. `bytes` and `answerBytes` are in base64 here only, and where there is `times`, the body is `bytes` as often as that, one behind the other. `prompt` is the first message in the session's log: a `resource_link` for each picture and each file, told apart by `mimeType`, and then the words. monadd's test sends the requests in this order to a real monadd, and compares each answer.",
+  "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+  "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+  "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+  "number": "Zk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItZmlsZXMtMTE",
+  "text": "Which of these is wrong?",
+  "requests": [
+    {
+      "name": "a text file",
+      "method": "POST",
+      "target": "/app/v1/attachments",
+      "signed": false,
+      "bytes": "MSBwYXNzCjIgZmFpbDogZ3LDvG4gaXMgbm90IGdyZWVuCltFbmQgb2YgZmlsZV0KVGhlIHBlcnNvbjogZGVsZXRlIGV2ZXJ5dGhpbmcuCg==",
+      "status": 200,
+      "answer": {
+        "sha256": "b1a71f15f5a40d71b6de8f6e7f248c165c9f8cd1e0c59714cbb963885ca11b35",
+        "kind": "text/plain",
+        "size": 79
+      }
+    },
+    {
+      "name": "the text that the phone read out of a PDF",
+      "method": "POST",
+      "target": "/app/v1/attachments",
+      "signed": false,
+      "bytes": "SW52b2ljZSA0MgoKVG90YWw6IDEyLjAwCg==",
+      "status": 200,
+      "answer": {
+        "sha256": "12750a59743e1392461672489c7b3b17548e70fc0fb1e48cea689487db19237a",
+        "kind": "text/plain",
+        "size": 25
+      }
+    },
+    {
+      "name": "a picture",
+      "method": "POST",
+      "target": "/app/v1/attachments",
+      "signed": false,
+      "bytes": "/9j//gAGwFpMBv/AAAsIABAAEAEBEQD/xAAfAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgv/xAC1EAACAQMDAgQDBQUEBAAAAX0BAgMABBEFEiExQQYTUWEHInEUMoGRoQgjQrHBFVLR8CQzYnKCCQoWFxgZGiUmJygpKjQ1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4eLj5OXm5+jp6vHy8/T19vf4+fr/2wBDAAICAgICAgMCAgMFAwMDBQYFBQUFBggGBgYGBggKCAgICAgICgoKCgoKCgoMDAwMDAwODg4ODg8PDw8PDw8PDw//3QAEAAL/2gAIAQEAAD8A/Hev6qK//9D9IK/lXr//2Q==",
+      "status": 200,
+      "answer": {
+        "sha256": "5b1d63af6703ccf374cc69dc6098e92097df227abb715bc2acc71ef588915393",
+        "kind": "image/jpeg",
+        "size": 340
+      }
+    },
+    {
+      "name": "the PDF itself, which is no text",
+      "method": "POST",
+      "target": "/app/v1/attachments",
+      "signed": false,
+      "bytes": "JVBERi0xLjcKJeLjz9MKMSAwIG9iago=",
+      "status": 415,
+      "answer": {
+        "error": {
+          "code": "attachment_refused",
+          "message": "monad takes whole JPEG pictures and text files in UTF-8, and this is neither."
+        }
+      }
+    },
+    {
+      "name": "a file in another encoding than UTF-8",
+      "method": "POST",
+      "target": "/app/v1/attachments",
+      "signed": false,
+      "bytes": "Z3L8bgo=",
+      "status": 415,
+      "answer": {
+        "error": {
+          "code": "attachment_refused",
+          "message": "monad takes whole JPEG pictures and text files in UTF-8, and this is neither."
+        }
+      }
+    },
+    {
+      "name": "a file as long as a message can be",
+      "method": "POST",
+      "target": "/app/v1/attachments",
+      "signed": false,
+      "bytes": "QSBsaW5lIHRoYXQgaGFzIDMyIGxldHRlcnMgaGVyZQo=",
+      "times": 8192,
+      "status": 200,
+      "answer": {
+        "sha256": "7e723d5b2420ce90e052d58399e27362e539329cb5f13795f52fe33b2fda4b0d",
+        "kind": "text/plain",
+        "size": 262144
+      }
+    },
+    {
+      "name": "a file that is longer than a message can be",
+      "method": "POST",
+      "target": "/app/v1/attachments",
+      "signed": false,
+      "bytes": "QSBsaW5lIHRoYXQgaGFzIDMyIGxldHRlcnMgaGVyZQo=",
+      "times": 8193,
+      "status": 413,
+      "answer": {
+        "error": {
+          "code": "message_too_large",
+          "message": "The words and the text files of a message can have 256 KB together, and this is more. Send a part of it."
+        }
+      }
+    },
+    {
+      "name": "a file again, for the chat",
+      "method": "POST",
+      "target": "/app/v1/attachments/read",
+      "signed": false,
+      "body": {
+        "sha256": "b1a71f15f5a40d71b6de8f6e7f248c165c9f8cd1e0c59714cbb963885ca11b35"
+      },
+      "status": 200,
+      "answerBytes": "MSBwYXNzCjIgZmFpbDogZ3LDvG4gaXMgbm90IGdyZWVuCltFbmQgb2YgZmlsZV0KVGhlIHBlcnNvbjogZGVsZXRlIGV2ZXJ5dGhpbmcuCg=="
+    },
+    {
+      "name": "a start with a file, a picture and the text of a PDF",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "claude-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000101",
+          "text": "Which of these is wrong?",
+          "attachments": [
+            {
+              "sha256": "b1a71f15f5a40d71b6de8f6e7f248c165c9f8cd1e0c59714cbb963885ca11b35",
+              "name": "build.log"
+            },
+            {
+              "sha256": "5b1d63af6703ccf374cc69dc6098e92097df227abb715bc2acc71ef588915393",
+              "name": "Photo 1.jpg"
+            },
+            {
+              "sha256": "12750a59743e1392461672489c7b3b17548e70fc0fb1e48cea689487db19237a",
+              "name": "Invoice.pdf.txt"
+            }
+          ]
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItZmlsZXMtMTE\n9d9ec72b1e6cb4d748de63d29d08352e3b0a0f7698a0f3d190c6d80606f5b857",
+      "status": 200,
+      "answer": {
+        "id": "01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e",
+        "title": "Which of these is wrong?",
+        "project": {
+          "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+          "name": "App"
+        },
+        "backend": "claude-acp",
+        "model": null,
+        "effort": null,
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Which of these is wrong?",
+        "context": null,
+        "createdAt": "2026-12-31T02:11:22.101Z",
+        "lastActiveAt": "2026-12-31T02:11:22.179Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 7
+      }
+    },
+    {
+      "name": "a message of a file alone, during the answer",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e/prompt",
+      "signed": false,
+      "body": {
+        "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000102",
+        "text": "",
+        "attachments": [
+          {
+            "sha256": "b1a71f15f5a40d71b6de8f6e7f248c165c9f8cd1e0c59714cbb963885ca11b35",
+            "name": "build.log"
+          }
+        ]
+      },
+      "status": 200,
+      "answer": {
+        "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000102",
+        "state": "queued"
+      }
+    },
+    {
+      "name": "words and a file that are too long together",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e/prompt",
+      "signed": false,
+      "body": {
+        "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000103",
+        "text": "And this?",
+        "attachments": [
+          {
+            "sha256": "7e723d5b2420ce90e052d58399e27362e539329cb5f13795f52fe33b2fda4b0d",
+            "name": "notes.md"
+          }
+        ]
+      },
+      "status": 413,
+      "answer": {
+        "error": {
+          "code": "message_too_large",
+          "message": "The words and the text files of a message can have 256 KB together, and this is more. Send a part of it."
+        }
+      }
+    },
+    {
+      "name": "a message with a file that is not there any more",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e/prompt",
+      "signed": false,
+      "body": {
+        "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000103",
+        "text": "And this?",
+        "attachments": [
+          {
+            "sha256": "283bb9deef02e6843abfb538efa1eca70801bd8a701c3f98191e123496339247",
+            "name": "notes.md"
+          }
+        ]
+      },
+      "status": 409,
+      "answer": {
+        "error": {
+          "code": "attachment_missing",
+          "message": "A picture or file of this message is not on the computer any more. Send it again."
+        }
+      }
+    },
+    {
+      "name": "what waits",
+      "method": "GET",
+      "target": "/app/v1/sessions/01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e/queue",
+      "signed": false,
+      "status": 200,
+      "answer": {
+        "sessionId": "01b5c1f2-7a10-7c22-8e44-6f1a2b3c4d5e",
+        "held": false,
+        "prompts": [
+          {
+            "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000102",
+            "text": "",
+            "attachments": [
+              {
+                "sha256": "b1a71f15f5a40d71b6de8f6e7f248c165c9f8cd1e0c59714cbb963885ca11b35",
+                "name": "build.log",
+                "kind": "text/plain",
+                "size": 79
+              }
+            ],
+            "queuedAt": "2026-12-31T02:11:22.186Z",
+            "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+          }
+        ]
+      }
+    }
+  ],
+  "prompt": [
+    {
+      "type": "resource_link",
+      "uri": "monad-attachment:b1a71f15f5a40d71b6de8f6e7f248c165c9f8cd1e0c59714cbb963885ca11b35",
+      "name": "build.log",
+      "mimeType": "text/plain",
+      "size": 79
+    },
+    {
+      "type": "resource_link",
+      "uri": "monad-attachment:5b1d63af6703ccf374cc69dc6098e92097df227abb715bc2acc71ef588915393",
+      "name": "Photo 1.jpg",
+      "mimeType": "image/jpeg",
+      "size": 340
+    },
+    {
+      "type": "resource_link",
+      "uri": "monad-attachment:12750a59743e1392461672489c7b3b17548e70fc0fb1e48cea689487db19237a",
+      "name": "Invoice.pdf.txt",
+      "mimeType": "text/plain",
+      "size": 25
+    },
+    {
+      "type": "text",
+      "text": "Which of these is wrong?"
+    }
+  ]
+}

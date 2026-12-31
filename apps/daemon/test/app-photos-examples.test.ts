@@ -9,14 +9,14 @@ import { git } from "../../../packages/engine/test/fixtures/hostile-repo.ts";
 import { GatedMonadd } from "./fixtures/gated-monadd.ts";
 
 /**
- * photos-examples.json, played: what a phone sends to have pictures in a message and what it gets, against a real monadd with the
- * fake ACP agent as its Claude Code. The app's tests read the same file.
+ * photos-examples.json and files-examples.json, played: what a phone sends to have pictures and text files in a message and what it
+ * gets, against a real monadd with the fake ACP agent as its Claude Code. The app's tests read the same files.
  */
 
 setDefaultTimeout(60_000);
 
 const FAKE_AGENT = fileURLToPath(new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url));
-const examples = JSON.parse(readFileSync(new URL("../../../packages/protocol/src/photos-examples.json", import.meta.url), "utf8"));
+const read = (file: string) => JSON.parse(readFileSync(new URL(`../../../packages/protocol/src/${file}`, import.meta.url), "utf8"));
 
 interface Example {
   name: string;
@@ -25,6 +25,7 @@ interface Example {
   signed: boolean;
   body?: object;
   bytes?: string;
+  times?: number;
   status: number;
   answer?: { id?: string };
   answerBytes?: string;
@@ -54,10 +55,11 @@ const alike = (value: unknown): unknown =>
     (_key, part) => (part?.id === "auto" && part.offered === false ? { id: part.id, offered: part.offered } : part),
   );
 
-test("each request gets the answer that the example has", async () => {
+test.each([["photos-examples.json", "photos-v1"], ["files-examples.json", "files-v1"]])("each request of %s gets the answer that the example has", async (file, capability) => {
+  const examples = read(file);
   const { capabilities, backends } = MachineResponseSchema.parse((await on.phone.machine()).json);
-  expect([capabilities.includes("photos-v1"), backends?.[0]?.seesPictures]).toEqual([true, true]);
-  // The one of the example, and the one here. The first answer goes on until somebody ends it, so that the messages after it wait.
+  expect([capabilities.includes(capability), backends?.[0]?.seesPictures]).toEqual([true, true]);
+  // What the example has, and what there is here. The first answer goes on until somebody ends it, so that the messages after it wait.
   const ids: Array<[string, string]> = [
     [examples.deviceId, on.phone.deviceId as string],
     [examples.projectId, on.projectId],
@@ -66,15 +68,15 @@ test("each request gets the answer that the example has", async () => {
   const here = (text: string) => ids.reduce((so, [theirs, ours]) => so.replaceAll(theirs, ours), text);
   const there = (value: unknown) => JSON.parse(ids.reduce((so, [theirs, ours]) => so.replaceAll(ours, theirs), JSON.stringify(value)));
   const made: Example[] = [];
-  for (const { name, method, target, signed, body, bytes, answer, answerBytes } of examples.requests as Example[]) {
+  for (const { name, method, target, signed, body, bytes, times = 1, answer, answerBytes } of examples.requests as Example[]) {
     const nonce = signed ? await on.phone.challenge() : undefined;
-    const sent = bytes === undefined ? body && here(JSON.stringify(body)) : Buffer.from(bytes, "base64");
+    const sent = bytes === undefined ? body && here(JSON.stringify(body)) : Buffer.concat(Array(times).fill(Buffer.from(bytes, "base64")));
     const got = await on.phone.send(method, here(target), { nonce, body: sent });
     if (got.status === 200 && target.endsWith("/sessions")) {
       ids.push([answer?.id as string, got.json.id]);
     }
     made.push({
-      ...{ name, method, target, signed, ...(body && { body }), ...(bytes && { bytes }), status: got.status },
+      ...{ name, method, target, signed, ...(body && { body }), ...(bytes && { bytes }), ...(times > 1 && { times }), status: got.status },
       ...(answerBytes === undefined ? { answer: there(got.json) } : { answerBytes: got.bytes.toString("base64") }),
     });
   }
