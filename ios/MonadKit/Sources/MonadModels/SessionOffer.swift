@@ -34,7 +34,9 @@ struct SessionOffer: Equatable {
         }
         // An id of monad's own loop names the model as well, and the rows have to stay the same ones when that changes.
         let place = ModelItem.isNative(backend) ? String(backend.prefix { $0 != "/" }) : backend
-        var rows = options.models.map {
+        // Of a chat on a local model in Claude Code the computer names that one also while it takes no choice of it.
+        let models = info?.isMissing(backend) == true ? [] : options.models
+        var rows = models.map {
             var row = ModelItem($0, on: place)
             row.saysWhoGetsIt = modelDecides
             return row
@@ -42,15 +44,16 @@ struct SessionOffer: Equatable {
         let listed: [String]?
         let marked: ModelItem
         if let model = options.model {
-            let present = options.models.first { $0.id == model }
-            let gone = ModelChoice(id: model, name: info?.model(model, of: backend) ?? model, description: ModelWords.notOffered, efforts: [])
+            let present = models.first { $0.id == model }
+            let note = ModelItem.isLocal(backend) ? ModelWords.localNotOffered : ModelWords.notOffered
+            let gone = ModelChoice(id: model, name: info?.model(model, of: backend) ?? model, description: note, efforts: [])
             marked = ModelItem(present ?? gone, on: place, isReady: present != nil)
             listed = (present ?? gone).efforts
         } else {
             let harness = info?.harness(of: backend)?.name ?? info?.backend(backend) ?? backend
             marked = ModelItem(backend: place, choice: nil, name: ModelWords.runsItsOwn(harness), note: nil, isReady: false, isUnchecked: false)
             // Any will do that one of them has: nobody knows which one runs.
-            listed = options.models.flatMap { $0.efforts ?? [] }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+            listed = models.flatMap { $0.efforts ?? [] }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         }
         if !marked.isReady { rows.insert(marked, at: 0) }
         groups = modelDecides ? ModelGroup.bySentence(rows, off: [], of: place) : [ModelGroup(id: place, items: rows)]
@@ -77,6 +80,9 @@ extension MachineInfo {
     func canChangeProvider(on backend: String) -> Bool { ModelItem.isNative(backend) && canAgree(on: backend) }
     /// Whether a person can agree in the chat to who gets it, by naming its model. A local model in Claude Code stays with that one.
     func canAgree(on backend: String) -> Bool { supportsProviders && LoopModel(backend)?.hasAddress == false }
+    /// Whether a chat on this is on a local model in Claude Code that the list does not have now, as while its server is off. It can have no other one,
+    /// and the computer takes no choice of this one then.
+    func isMissing(_ backend: String) -> Bool { ModelItem.isLocal(backend) && backends?.entry(backend) == nil }
 }
 
 /// The model and effort of the next message, as the computer goes by them: for it no effort is another one than the vendor's own by its name.

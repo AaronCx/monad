@@ -20,6 +20,8 @@ struct HeldQueue: Equatable {
     var isMonad: Bool
     /// And there no other one does, because the chat keeps its model.
     var keepsModel = false
+    /// And the computer does not offer that one now.
+    var isMissing = false
 
     /// Nil when no choice of a model or an effort helps.
     var waitsFor: ConversationModel.WaitsFor? {
@@ -48,6 +50,7 @@ struct HeldQueue: Equatable {
 
     /// Where one writes.
     var notice: String {
+        if isMissing, waitsFor != nil { return ModelWords.noticeOfMissing(count) }
         if let waitsFor { return ModelWords.notice(waitsFor, count, isMonad: isMonad, keepsModel: keepsModel, isSigned: !saysWhy || needsSignature != false) }
         let what = ModelWords.waiting(count)
         switch heldFor {

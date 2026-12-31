@@ -81,6 +81,22 @@ import Testing
         #expect(Self.queue(.choice, isMonad: true).notice == words(.choice, 1))
         #expect(Self.queue(.message, isMonad: true).notice == "1 message waits here. Sending can start it first.")
     }
+
+    /// A local model in Claude Code is the only one of its chat, so no other one is named. While the computer does not offer it, nobody is told to choose
+    /// it now.
+    @Test func whereTheChatKeepsItsModelOnlyThatOneCanDo() {
+        func words(_ word: HeldFor, _ count: Int = 1, isMissing: Bool) -> String {
+            var queue = Self.queue(word, Self.refused(), count, isMonad: true)
+            (queue.keepsModel, queue.isMissing) = (true, isMissing)
+            return queue.notice
+        }
+        #expect(words(.choice, isMissing: false) == "1 message waits here. Its model did not get it. Choose its model again, then it can go out.")
+        let missing = "model is not offered now: the server may be off. Choose the model again when it is back, or start a new session with another one."
+        #expect(words(.choice, isMissing: true) == "1 message waits here. Its \(missing)" && words(.message, isMissing: true) == words(.choice, isMissing: true))
+        #expect(words(.choice, 3, isMissing: true) == "3 messages wait here. Their \(missing)")
+        // What waits for something else has nothing to do with the model.
+        #expect(words(.asking, isMissing: true) == "1 message waits here until this session asks again.")
+    }
 }
 
 /// The same with a computer that says it.

@@ -421,7 +421,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         return HeldQueue(
             count: count, first: machine.heldIds(in: session)?.first ?? "", heldFor: machine.heldFor(in: session), saysWhy: machine.info?.supportsDetails == true,
             refused: openRefusal, needsSignature: summary == nil ? nil : isSigned, isFree: asking?.isFree == true, isWritable: summary?.writable == true, isMonad: canAgree,
-            keepsModel: canAgree && !canChangeProvider)
+            keepsModel: canAgree && !canChangeProvider, isMissing: summary.map { machine.info?.isMissing($0.backend) == true } ?? false)
     }
 
     /// Nil when none waits for another choice, as far as this phone knows. After a choice nobody knows until the computer has said it.
@@ -2321,13 +2321,13 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// For the sheet, when it opens: now and a moment later, because the computer answers with what it knows and looks again meanwhile.
     public func optionsOpened() async {
         await readLists()
-        await machine.pause(.seconds(canChangeProvider ? 2 : 1))
+        await machine.pause(.seconds(canAgree ? 2 : 1))
         if !Task.isCancelled { await readLists() }
     }
 
-    /// Where the chat can go to any provider, the rows are those of the computer's list.
+    /// Where the chat can go to any provider, the rows are those of the computer's list. That says too whether a local model in Claude Code is there.
     private func readLists() async {
-        guard canChoose, canChangeProvider else { return await loadOptions() }
+        guard canChoose, canAgree else { return await loadOptions() }
         async let list = machine.readOffer()
         await loadOptions()
         _ = await list
@@ -2342,7 +2342,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         // It is there from the start, so that the sheet can end it also while the first one still waits for its answer.
         secondLook = Task { [weak self, machine] in
             await first.value
-            guard !Task.isCancelled, self?.canChangeProvider == true else { return }
+            guard !Task.isCancelled, self?.canAgree == true else { return }
             await machine.pause(.seconds(2))
             if !Task.isCancelled { await self?.readLists() }
         }

@@ -72,6 +72,8 @@ public enum ModelWords {
 
     static func runsItsOwn(_ harness: String) -> String { "\(harness) uses its own model." }
     static let notOffered = "Not offered here now. Choose another one if a message is not accepted."
+    /// The same of a local model in Claude Code, where the chat keeps its model. An older computer offers none of them.
+    static let localNotOffered = "Not offered here now. Its server may be off. For another model start a new session."
     static let effortsNotKnown = "Its efforts are known once it answered here."
     static func noOptions(_ machine: String) -> String { "\(machine) did not say what can be chosen." }
     /// While a turn runs, or it would seem to change that one.
@@ -202,6 +204,11 @@ public enum ModelWords {
             "\(what) send a message. If \(count == 1 ? "this one was" : "they were") signed, that can start \(count == 1 ? "it" : "them") first."
         case .choiceAndMessage: "\(what) send a message. That can start \(count == 1 ? "it" : "them") first."
         }
+    }
+
+    /// The same where only one model helps, and the computer does not offer that one now.
+    static func noticeOfMissing(_ count: Int) -> String {
+        "\(waiting(count)). \(count == 1 ? "Its" : "Their") model is not offered now: the server may be off. Choose the model again when it is back, or start a new session with another one."
     }
 
     private static func why(_ option: OptionRefused.Option, _ count: Int = 1, isMonad: Bool) -> String {
