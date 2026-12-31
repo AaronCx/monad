@@ -93,14 +93,14 @@ export interface CountingProxy {
   stop(): Promise<void>;
 }
 
-const API = { "chat/completions": "max_tokens", responses: "max_output_tokens" } as const;
+const API = { "chat/completions": "max_tokens", responses: "max_output_tokens", messages: "max_tokens" } as const;
 
 /**
  * The fields of a request that are passed on as the harness sent them: what it
  * asks and how the answer comes, never how the model samples or how long it
  * thinks. The model name, the output limit and the settings of the model file
  * are set by the proxy. Anything else is dropped and counted. The lists hold what
- * the six harnesses sent when they were measured (harnesses.md), and the fields
+ * the harnesses sent when they were measured (harnesses.md), and the fields
  * of the same kind that their APIs have.
  */
 const PASSED: Record<keyof typeof API, string[]> = {
@@ -115,6 +115,7 @@ const PASSED: Record<keyof typeof API, string[]> = {
     // codex sends these. A server uses them for its cache or its logs, if at all.
     ...["prompt_cache_key", "client_metadata"],
   ],
+  messages: ["messages", "system", "tools", "tool_choice", "stream", "stop_sequences", "metadata"],
 };
 
 /** A dropped field is counted under its name only when that is a plain one: a name is all that is kept of it. */
@@ -132,11 +133,17 @@ export function normalize(
   options: Pick<ProxyOptions, "model" | "settings" | "maxOutputTokens">,
   dropped: string[] = [],
 ): Body {
-  const { reasoning_effort: effort, ...settings } = options.settings;
-  // The Responses API has its own field for the effort.
-  const reasoning = effort === undefined ? {} : api === "responses" ? { reasoning: { effort } } : { reasoning_effort: effort };
+  const { reasoning_effort: effort, ...rest } = options.settings;
+  const { thinking_budget_tokens: budget, ...others } = rest;
+  // In the Messages API llama-server takes the budget only in the field that Anthropic has for it.
+  const settings: Body =
+    api === "messages" && budget !== undefined ? { ...others, thinking: { type: "enabled", budget_tokens: budget } } : rest;
+  // The Responses API has its own field for the effort. The Messages API has none that llama-server reads: there it is
+  // among the settings for the chat template.
+  const reasoning: Body =
+    effort === undefined || api === "messages" ? {} : api === "responses" ? { reasoning: { effort } } : { reasoning_effort: effort };
   // Set by the proxy: a harness's own value of these goes without a word.
-  const replaced = new Set(["model", ...OUTPUT_LIMITS, ...Object.keys(options.settings), ...Object.keys(reasoning)]);
+  const replaced = new Set(["model", ...OUTPUT_LIMITS, ...Object.keys(options.settings), ...Object.keys(settings), ...Object.keys(reasoning)]);
   const result: Body = {};
   for (const [name, value] of Object.entries(body)) {
     if (!PASSED[api].includes(name)) {
@@ -164,8 +171,8 @@ export function normalize(
 const isCount = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
 
 /**
- * The count in one answer, or in one event of a stream. Both APIs have a `usage`
- * object under different names. llama-server also adds `timings` to the last
+ * The count in one answer, or in one event of a stream. Every API has a `usage`
+ * object, under different names, and that of the Messages API leaves what was cached out of its input. llama-server also adds `timings` to the last
  * event, and that is all a chat client gets that did not ask for usage.
  */
 export function readCount(message: Body): Count | undefined {
@@ -173,6 +180,9 @@ export function readCount(message: Body): Count | undefined {
   if (usage) {
     const input = usage.prompt_tokens ?? usage.input_tokens;
     const output = usage.completion_tokens ?? usage.output_tokens;
+    if (isCount(usage.cache_read_input_tokens) && isCount(input) && isCount(output)) {
+      return { input: input + usage.cache_read_input_tokens, cached: usage.cache_read_input_tokens, output };
+    }
     const cached = (usage.prompt_tokens_details ?? usage.input_tokens_details)?.cached_tokens;
     if (isCount(input) && isCount(output)) return { input, output, cached: isCount(cached) ? cached : null };
   }
@@ -193,7 +203,7 @@ const COMPUTE_ERROR = "Compute error.";
 const isComputeError = (message: Body | undefined): boolean =>
   (message?.error ?? message?.response?.error)?.message === COMPUTE_ERROR;
 
-const LAST_EVENTS = ["response.completed", "response.incomplete", "response.failed", "error"];
+const LAST_EVENTS = ["response.completed", "response.incomplete", "response.failed", "message_stop", "error"];
 
 /** Follows a server-sent event stream for its count and its proper end. */
 class StreamReader {
@@ -203,6 +213,8 @@ class StreamReader {
   done = false;
   /** Set when the stream ended with an error in place of the rest of an answer. */
   failure: Body | undefined;
+  /** The Messages API says the input when the answer begins, and the output when it ends. */
+  private begun: Body | undefined;
   private line = "";
   private decoder = new TextDecoder();
 
@@ -227,8 +239,10 @@ class StreamReader {
     if (message === null || typeof message !== "object") return;
     if (message.error || LAST_EVENTS.includes(message.type)) this.ended = true;
     if (message.error || message.type === "error" || message.type === "response.failed") this.failure = message;
+    if (message.type === "message_start") this.begun = message.message?.usage;
+    const said = message.type === "message_delta" ? { usage: { ...this.begun, ...message.usage } } : message;
     // The last one wins: some servers repeat a running total in every event.
-    this.count = readCount(message) ?? this.count;
+    this.count = readCount(said) ?? this.count;
   }
 }
 

@@ -57,6 +57,7 @@ Not in this table:
 - pi: not part of this run
 - mini-swe-agent: not part of this run
 - codex: not part of this run
+- claude-code: not part of this run
 
 ### Dev suite, run 2026-12-20
 
@@ -84,6 +85,7 @@ Not in this table:
 - pi: not part of this run
 - mini-swe-agent: not part of this run
 - codex: not part of this run
+- claude-code: not part of this run
 
 ### Dev suite, run 2026-12-16
 
@@ -144,3 +146,7 @@ Requests that the model server answered with an error. The trials count. A harne
 - Model server: llama-server, b13171-88405c1af, 1 slot, on a machine the server command chose.
 - Machine: Apple M4, 16 GB, darwin 27 arm64. Docker 29.10.1, aarch64, 10 CPUs, 7.7 GiB. One trial at a time.
 - Dates: 2026-12-17 to 2026-12-20.
+
+Not in this table:
+
+- claude-code: not part of this run

@@ -40,6 +40,7 @@ describe("selectHarness", () => {
       "pi",
       "mini-swe-agent",
       "codex",
+      "claude-code",
     ]);
     for (const harness of all()) expect(harness.version).toMatch(/^(\d+\.\d+\.\d+|[0-9a-f]{40})$/);
   });
@@ -138,7 +139,9 @@ describe("jobConfig", () => {
   test("points each harness at the proxy from where it runs", () => {
     for (const harness of all()) {
       const host = harness.runs_on === "host" ? "127.0.0.1" : "host.docker.internal";
-      expect(JSON.stringify(config(harness))).toContain(`http://${host}:8081/t/k1/v1`);
+      // Claude Code puts /v1/messages behind its address by itself.
+      const path = harness.id === "claude-code" ? "/t/k1" : "/t/k1/v1";
+      expect(JSON.stringify(config(harness))).toContain(`"http://${host}:8081${path}"`);
     }
     expect(all().filter((harness) => harness.runs_on === "host").map((harness) => harness.id)).toEqual(["terminus-2"]);
   });

@@ -87,6 +87,13 @@ export function startFakeLlama(port = 0): FakeLlama {
     input_tokens_details: { cached_tokens: cached },
   });
 
+  // The input leaves out what was cached.
+  const messagesUsage = ({ prompt, cached, output }: Answer) => ({
+    cache_read_input_tokens: cached,
+    input_tokens: prompt - cached,
+    output_tokens: output,
+  });
+
   function chatEvents(answer: Answer, includeUsage: boolean): string[] {
     const chunk = (choices: object[], extra: object = {}) =>
       `data: ${JSON.stringify({ choices, created: 1, id: "chatcmpl-1", model: MODEL, system_fingerprint: "b1-abc", object: "chat.completion.chunk", ...extra })}\n\n`;
@@ -110,6 +117,20 @@ export function startFakeLlama(port = 0): FakeLlama {
         response: { ...response, status: "completed", usage: responsesUsage(answer) },
         timings: timings(answer),
       }),
+    ];
+  }
+
+  function messagesEvents(answer: Answer): string[] {
+    const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+    const message = { id: "msg_1", type: "message", role: "assistant", content: [], model: MODEL, stop_reason: null };
+    return [
+      // The output is not known yet.
+      event("message_start", { message: { ...message, usage: { ...messagesUsage(answer), output_tokens: 0 } } }),
+      event("content_block_start", { index: 0, content_block: { type: "text", text: "" } }),
+      event("content_block_delta", { index: 0, delta: { type: "text_delta", text: "secret" } }),
+      event("content_block_stop", { index: 0 }),
+      event("message_delta", { delta: { stop_reason: "end_turn" }, usage: { output_tokens: answer.output } }),
+      event("message_stop", {}),
     ];
   }
 
@@ -172,11 +193,16 @@ export function startFakeLlama(port = 0): FakeLlama {
         return Response.json({ error }, { status: answer.status });
       }
       const chat = path === "/v1/chat/completions";
+      const messages = path === "/v1/messages";
       if (!body.stream) {
         if (answer.ending === "hang") {
           await new Promise((resolve) => request.signal.addEventListener("abort", resolve));
           fake.dropped++;
           return new Response();
+        }
+        if (messages) {
+          const content = [{ type: "text", text: "secret" }];
+          return Response.json({ id: "msg_1", type: "message", role: "assistant", content, usage: messagesUsage(answer) });
         }
         return Response.json(
           chat
@@ -192,7 +218,11 @@ export function startFakeLlama(port = 0): FakeLlama {
             : { id: "resp_1", object: "response", output: [], status: "completed", usage: responsesUsage(answer) },
         );
       }
-      const events = chat ? chatEvents(answer, body.stream_options?.include_usage === true) : responsesEvents(answer);
+      const events = chat
+        ? chatEvents(answer, body.stream_options?.include_usage === true)
+        : messages
+          ? messagesEvents(answer)
+          : responsesEvents(answer);
       const stream = new ReadableStream<Uint8Array>({
         async start(out) {
           // The server pings a silent stream with comments.
