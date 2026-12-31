@@ -419,8 +419,8 @@ it can do, while the server of a local model is off, and with five photos in the
 When you change the model, the photos stay and **Send** waits until you choose another model or take them out. A
 chat that keeps its model cannot get another one, so there the app tells you to start a new session for photos.
 When the model is changed while the photos are on their way, to one that cannot see them, to one of which that is
-not known, or to one that somebody else gets, the message stays on the phone and says so. Mixed sessions have no
-photos.
+not known, or to one that somebody else gets, the message stays on the phone and says so. It stays there too when
+no answer came to your change of the model, and **Again** sends it. Mixed sessions have no photos.
 
 ## Who says yes
 

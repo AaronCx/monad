@@ -942,6 +942,124 @@ import Testing
         await stage.end()
     }
 
+    private nonisolated static let noAnswer = "Not sent: Studio did not say whether your change of the model counted."
+
+    /// Neither the choice nor the read of the options after it got an answer, and no news came yet. So nobody knows whom the message would go to, also where
+    /// that was read on the sheet by then, or somebody writes on.
+    @Test(arguments: ["native:pc/llama", "native:tower/grok", "a/two"], ["in sight", "sheet closed", "written on"])
+    func aChoiceWithoutAnAnswerKeepsThemHere(choice: String, then: String) async throws {
+        let isAgent = choice == "a/two", asks = choice == "native:tower/grok"
+        let stage = try await PhotoStage(
+            model: isAgent ? "a/one" : nil, backend: isAgent ? "opencode-acp" : "native:pc/qwen",
+            set: {
+                await $0.set(providers: [Self.server, Self.other])
+                if isAgent { await $0.set(backends: [Self.agent]) }
+            })
+        let talk = stage.talk, photo = Gate()
+        await stage.before(upload: 1) { await photo.wait() }
+        let sending = try await stage.tap("look", Self.one)
+        try await eventually("on its way") { await photo.isWaitedFor }
+        await stage.host.withhold("event", "session", "queue")
+        let item = talk.modelGroups.flatMap(\.items).first { $0.backend == choice }
+        #expect((item == nil) == isAgent)
+        if asks, let item {
+            #expect(await talk.choose(item) == .asks)
+            talk.saw(.whole, of: try #require(talk.agreement).id)
+            try await eventually("it can be signed") { talk.agreement?.canSign == true }
+        }
+        await stage.line.after(asks ? "POST provider" : "PUT options") { [line = stage.line] in
+            await line.before("GET options", times: .max, Self.lose)
+            await line.before("GET events", times: .max, Self.lose)
+            try await Self.lose()
+        }
+        if asks { #expect(await !talk.agree()) } else if let item { #expect(await talk.choose(item) == .failed) } else { #expect(await !talk.choose(model: choice)) }
+        #expect(talk.choiceProblem != nil)
+        var behind: Task<Void, Never>?
+        switch then {
+        case "sheet closed": talk.forgetOptionsProblem()
+        case "written on":
+            talk.draft = "and?"
+            behind = Task { await talk.send() }
+            try await eventually("behind it") { stage.states.count == 2 }
+        default: break
+        }
+        await photo.open()
+        await sending.value
+        await behind?.value
+        #expect(stage.states == [.failed(Self.noAnswer)] + (behind == nil ? [] : [.failed("Not sent yet, because of the message before it.")]))
+        #expect(await stage.messages().isEmpty)
+        // With the news it is known.
+        await stage.line.forget()
+        await stage.host.withhold()
+        _ = await stage.machine.find(stage.session, again: true)
+        await talk.loadOptions()
+        #expect(talk.choiceProblem == nil)
+        let words = asks ? nil : "\(isAgent ? "Two" : "llama") cannot see photos. Choose another model first."
+        #expect(talk.whyNotAgain(try talk.firstBelow().prompt) == words)
+        await stage.end()
+    }
+
+    private nonisolated static var agent: JSONValue {
+        Entry.opencode(
+            "ready",
+            [
+                .object(["id": "a/one", "name": "One", "seesPictures": true, "efforts": ["low", "high"]]), .object(["id": "a/two", "name": "Two", "seesPictures": false]),
+            ])
+    }
+
+    /// Another phone chose one as well, and nobody says which of the two came last.
+    @Test func aChoiceWithoutAnAnswerBesideAnotherOne() async throws {
+        let stage = try await PhotoStage(model: nil, backend: "native:pc/qwen", set: { await $0.set(providers: [Self.server]) })
+        let talk = stage.talk, photo = Gate(), session = stage.session
+        let key = SoftwareKey(), air = try #require(MachineClient(await stage.host.device(named: "Air", key: key), key: key, transport: stage.host))
+        await stage.before(upload: 1) { await photo.wait() }
+        let sending = try await stage.tap("look", Self.one)
+        try await eventually("on its way") { await photo.isWaitedFor }
+        await stage.host.withhold("event", "session", "queue")
+        await stage.line.before("PUT options") {
+            _ = try await air.choose(backend: "native:pc/gemma", in: session)
+            try await Self.lose()
+        }
+        #expect(await talk.choose(try #require(talk.modelGroups.flatMap(\.items).first { $0.backend == "native:pc/llama" })) == .failed)
+        #expect(talk.options?.backend == "native:pc/gemma" && talk.choiceProblem?.hasPrefix("Not sure whether your change") == true)
+        await photo.open()
+        await sending.value
+        #expect(stage.states == [.failed(Self.noAnswer)])
+        #expect(await stage.messages().isEmpty)
+        await stage.end()
+    }
+
+    /// What the news say by then needs no answer. And an effort changes nothing of who sees them.
+    @Test(arguments: [("native:pc/llama", "Not sent: llama cannot see photos."), ("native:pc/gemma", nil), ("effort", nil)] as [(String, String?)])
+    func whatIsKnownWithoutAnAnswerDoesNotKeepThem(choice: String, words: String?) async throws {
+        let isEffort = choice == "effort"
+        let stage = try await PhotoStage(
+            model: isEffort ? "a/one" : nil, backend: isEffort ? "opencode-acp" : "native:pc/qwen",
+            set: { if isEffort { await $0.set(backends: [Self.agent]) } else { await $0.set(providers: [Self.server]) } })
+        let talk = stage.talk, photo = Gate()
+        await stage.before(upload: 1) { await photo.wait() }
+        let sending = try await stage.tap("look", Self.one)
+        try await eventually("on its way") { await photo.isWaitedFor }
+        await stage.host.withhold("event", "session", "queue")
+        await stage.line.after("PUT options") { [line = stage.line] in
+            await line.before("GET options", times: .max, Self.lose)
+            try await Self.lose()
+        }
+        if isEffort {
+            #expect(await !talk.choose(effort: "low"))
+        } else {
+            #expect(await talk.choose(try #require(talk.modelGroups.flatMap(\.items).first { $0.backend == choice })) == .failed)
+            _ = await stage.machine.find(stage.session, again: true)
+            #expect(talk.summary?.backend == choice)
+        }
+        #expect(talk.choiceProblem != nil)
+        await photo.open()
+        await sending.value
+        #expect(await stage.messages() == (words == nil ? ["look 1"] : []))
+        if let words { #expect(stage.states == [.failed(words)]) }
+        await stage.end()
+    }
+
     /// Its photos can all be there from the tap on, or the choice begins while the disk is told that it goes out. For as long as it waits it is nowhere but
     /// here, and says so.
     @Test(arguments: [false, true], ["taken back", "sent", "ended"]) func whatWaitsForAChoiceCanBeTakenBack(isThere: Bool, end: String) async throws {

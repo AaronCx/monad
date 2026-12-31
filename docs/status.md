@@ -160,7 +160,8 @@ Built 2026-12-31 on `feat/phone-photos`. A person chooses up to five photos, in 
 - **The photos go first, one after the other, and then their message.** Its number and its finger come after the last photo. A break of the line is tried once more by itself,
   and "Again" sends only what is missing. What was sent behind such a message stays on the phone with it, also when that one is taken back.
 - **Nothing goes to a model that cannot see**, to one of which that is not known, or to somebody else than at the tap. That is asked again before each photo and before the message.
-  Who gets a chat goes by what the computer says of it, not by its title.
+  Who gets a chat goes by what the computer says of it, not by its title. While another model is being chosen the message waits, and can be taken back. When no answer comes to that
+  choice, nobody knows who would get the photos, so the message stays on the phone until somebody taps "Again".
 - **Nobody signs a message in a conversation before each of its photos was to be seen.** Each photo tells what stands in its place: a spinner, a sign, the picture, or the picture with
   at least half of it on screen. The app asks for the finger once each was there that last way, and while at least half of the place of all of them is on screen. They need not be there
   at the same time, because five do not fit above the keyboard of a folded phone. Each screen of a conversation counts for itself, and what it saw goes with it and with the message.

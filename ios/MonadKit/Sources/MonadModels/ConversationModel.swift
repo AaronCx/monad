@@ -1348,7 +1348,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         guard canSendThis else { return }
         let photos = tray.attachments
         // Whoever writes on has read both.
-        (problem, outcome) = (nil, nil)
+        problem = nil
+        outcomeWasRead()
         machine.startNotices[session] = nil
         let same = taken.first { $0.prompt.says(text, with: photos.map(\.sha256)) }
         var one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text, with: photos)
@@ -1401,7 +1402,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         case .unsure: isUnsure = true
         case .waiting, .sending, .sent, .queued, .withdrawn: return
         }
-        (problem, outcome) = (nil, nil)
+        problem = nil
+        outcomeWasRead()
         let place = queueUp(one.prompt, for: word, isUnsure: isUnsure, wasTakenBack: false)
         defer { leave(place) }
         set(atFirst(place, one.prompt), of: id)
@@ -1531,8 +1533,23 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         let isOther = now.whom != then.whom && !(isSameModel && (now.whom == nil || then.whom == nil))
         let isElsewhere = if let now = now.address, let then = then.address { now != then } else { false }
         if isOther || isElsewhere { return isSameModel ? PhotoWords.isWithSomebodyElse(on: machine.name) : PhotoWords.runsOn(modelName) }
-        return PhotoWords.fact(photoOffer, modelName, on: machine.name)
+        return PhotoWords.fact(photoOffer, modelName, on: machine.name) ?? (isModelInDoubt ? PhotoWords.noAnswer(on: machine.name) : nil)
     }
+
+    /// No answer came to the choice of another model, and what this phone knows is not that one. So the chat is on either of them. Which effort it has makes
+    /// no difference to photos.
+    private var isModelInDoubt: Bool {
+        guard optionsProblem != nil, let now = byNow else { return false }
+        return switch outcome {
+        case .unsure(let change, _): change.model.map { !$0.isSameId(now.model) } ?? false
+        case .unsureMove(let asked, _): !asked.isSameId(now.backend)
+        case .unsureYes(let yes): !yes.backend.isSameId(now.backend)
+        default: false
+        }
+    }
+    /// The person has read what came of the last choice. Of photos that are on their way it is still true, and without it they would go to whatever the chat
+    /// was on before.
+    private func outcomeWasRead() { if !isModelInDoubt || !line.contains(where: { $0.photosFor != nil }) { outcome = nil } }
 
     /// Why it does not go into the session as that is now. What was read for one word is agreed to for no other one, but where a person is asked it
     /// can always go: that is more careful than what they read.
@@ -2804,7 +2821,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
 
     /// For whoever closes the sheet: the problem and the notice were read by then. What comes of a tap after that is said in the conversation.
     public func forgetOptionsProblem() {
-        outcome = nil
+        outcomeWasRead()
         choosing.end()
         secondLook?.cancel()
     }
