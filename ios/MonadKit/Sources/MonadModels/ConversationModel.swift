@@ -2067,11 +2067,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         // The answer about the options can be of the model of before.
         let isOfNow = newsBeforeOptions?.backend == summary.backend && newsBeforeOptions?.runsOn == summary.runsOn
         let ofModel = summary.model.flatMap { model in listed.first { $0.id.isSameId(model) && $0.seesPictures != nil }?.seesPictures }
-        return switch (isOfNow ? options?.seesPictures : nil) ?? ofModel ?? entry?.seesPictures {
-        case true?: .open
-        case false?: .off(.blind)
-        case nil: .off(.notKnown)
-        }
+        return PhotoOffer((isOfNow ? options?.seesPictures : nil) ?? ofModel ?? entry?.seesPictures)
     }
     private var modelName: String { model.map { Exact.shown($0) } ?? "" }
 
@@ -2087,14 +2083,6 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     /// Why a message cannot go out once more with its photos, as that is now. Another try would only bring the same refusal.
     public func whyNotAgain(_ prompt: NewPrompt) -> String? {
         prompt.photos.isEmpty ? nil : PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: canChoose, .again)
-    }
-
-    /// The computer holds a conversation only while a screen shows it, and whoever goes back to the list meanwhile wants to find them.
-    public func addPhotos(_ loads: [PhotoTray.Load]) {
-        Task {
-            await tray.add(loads)
-            withExtendedLifetime(self) {}
-        }
     }
 
     public func readyPhoto(_ sha256: String) -> CGImage? { machine.photos.ready(sha256) }
