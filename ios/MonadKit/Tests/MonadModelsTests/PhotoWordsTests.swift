@@ -54,10 +54,28 @@ import Testing
         #expect(why(.again) == again)
     }
 
+    /// A new session can begin on another computer.
+    @Test func whereAnotherComputerCanBeChosen() {
+        func why(_ offer: PhotoOffer) -> String? { PhotoWords.why(offer, Self.model, on: Self.studio, canChoose: true, canLeave: true, .chosen) }
+        #expect(why(.none) == "monad on Studio is too old for photos. Choose another computer, or take the photos out.")
+        #expect(why(.off(.blind)) == "qwen3.8-27b cannot see photos. Choose another model, or take the photos out.")
+    }
+
     @Test func aModelWithoutAName() {
         #expect(PhotoWords.why(.off(.blind), nil, on: "Studio", canChoose: false, .adding) == "This model cannot see photos.")
         #expect(PhotoWords.why(.off(.notKnown), nil, on: "Studio", canChoose: false, .adding) == "Studio does not know whether this model can see photos.")
         #expect(PhotoWords.notSent(PhotoWords.fact(.off(.blind), nil, on: "Studio") ?? "", inDoubt: false) == .failed("Not sent: this model cannot see photos."))
+    }
+
+    @Test func atAStart() {
+        #expect(PhotoWords.sending(2, of: 5) == "Sending photo 2 of 5")
+        #expect(PhotoWords.sending(1, of: 1) == "Sending the photo")
+        #expect(PhotoWords.beforeTheFinger == "Keep the app open. Your fingerprint comes after the last photo.")
+        #expect(PhotoWords.stopped == "Stopped. Nothing was started.")
+        #expect(PhotoWords.notStarted("a photo did not get through. The connection broke.") == "Nothing was started: a photo did not get through. The connection broke.")
+        #expect(PhotoWords.startLocked == "Nothing was started, because this phone is locked. Unlock it and try again.")
+        #expect(PhotoWords.startMissing(on: "Studio") == "A photo was not on Studio any more, so nothing was started. Tap Start again.")
+        #expect(PhotoWords.startNotInSight == "Nothing was started, because something else was on screen. Tap Start again.")
     }
 
     /// An earlier try can have arrived, and then nobody says that nothing was sent.
