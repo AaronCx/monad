@@ -4,6 +4,7 @@ import { type FilePart, type FinishReason, InvalidToolInputError, type LanguageM
 import { NoSuchToolError, streamText, type ToolModelMessage, type ToolResultPart, type ToolSet } from "ai";
 import { z } from "zod";
 import { type AcpOutlet, type CallOutcome, TURN_ENDED } from "./acp.ts";
+import { withFiles } from "./files.ts";
 import { callsApart, cutSaid, type History, type HistoryCall, historyName, messagesFromLog, SAID_LIMIT, stepMessages, wordsAlone } from "./history.ts";
 import { CutChatError } from "./lm-studio.ts";
 import type { Secrets } from "./output.ts";
@@ -70,6 +71,8 @@ export interface Agent extends Kit, Pick<NativeModel, "model" | "thinking" | "se
   onError: BackendHooks["onError"];
   /** A picture of the chat for a model that sees, or the sentence for one that is not there any more. */
   picture(picture: Attachment): FilePart | string;
+  /** The text of a file of the chat with the lines around it, or the sentence for one that is not there any more. */
+  file(file: Attachment): string;
   /** What a provider's error may say in the log. */
   errorText(error: unknown): string;
   /** Whether a request can have been refused for what is in it. */
@@ -80,7 +83,9 @@ export interface Agent extends Kit, Pick<NativeModel, "model" | "thinking" | "se
   elided: Set<string>;
   /** The most that requests now hold of what the model wrote in one step: SAID_LIMIT or lower. */
   saidLimit: number;
-  /** So many of the chat's oldest pictures are in no request any more, to make room. */
+  /** The files that requests do not have now, to make room, by their places in the chat, and the tokens that each was taken for. */
+  oldFiles: ReadonlyMap<number, number>;
+  /** So many of the chat's oldest pictures are in no request any more, for the same reason. */
   oldPictures: number;
   /** Those that are in none for as long as this backend runs, by their places in the chat: one with them was refused, and one without them was not. */
   refusedPictures: Set<number>;
@@ -139,10 +144,17 @@ export class Turn {
   private stopped: { ending: Ending; message?: string } | undefined;
   private log: EventRecord[] = [];
   private messages: ModelMessage[] = [];
+  /** So many of them are of the log. Behind them are the steps of this turn. */
+  private fromLog = 0;
   /** The pictures of the chat, and how many of them are of the message that this turn answers. */
   private pictures: History["pictures"] = [];
   private newPictures = 0;
-  /** So many of the chat's oldest ones this turn leaves out, because the server refused a request with them. */
+  /** The text files of the chat (Filled), and how many of them the last message brought. */
+  private files: number[] = [];
+  private newFiles = 0;
+  /** Whether a request was made in this turn, also one that a server refused. Until then no model has its message. */
+  private hasAsked = false;
+  /** So many of the chat's oldest pictures this turn leaves out, because the server refused a request with them. */
   private refusedNow = 0;
   /** That request, until there is an answer without them: its pictures, and what the log says then. */
   private refused: { shown: number[]; isSure: boolean; message: string } | undefined;
@@ -234,18 +246,27 @@ export class Turn {
     }
   }
 
-  /** Makes the messages from the log, and says how many events of it could not be read. */
+  /** The messages of the log, with what was cut only for a guess whole again, and how many events of it could not be read. */
   private load(): number {
-    const { agent, log } = this;
+    const { agent } = this;
     if (agent.isGuessed && (agent.isCounted || this.refusedNow > 0)) {
-      Object.assign(agent, { elided: new Set(), saidLimit: SAID_LIMIT, oldPictures: 0, isGuessed: !agent.isCounted });
+      Object.assign(agent, { elided: new Set(), saidLimit: SAID_LIMIT, oldFiles: new Map(), oldPictures: 0, isGuessed: !agent.isCounted });
     }
+    return this.build();
+  }
+
+  /** Makes the messages of the log, without what is left out now, in front of the steps of this turn. */
+  private build(): number {
+    const { agent } = this;
     const refused = (at: number) => at < this.refusedNow || agent.refusedPictures.has(at);
     const { ownCalls, elided, saidLimit, tokensPerChar, keys, oneCallEach } = agent;
     const seen = agent.settings.seesPictures ? { leftOut: agent.oldPictures, refused, read: agent.picture } : undefined;
+    const { log, files, newFiles } = withFiles(this.log, agent.oldFiles, agent.file);
     const { messages, pictures, newPictures, measured, unreadable } = messagesFromLog(log, ownCalls, saidLimit, keys, seen);
-    Object.assign(this, { pictures, newPictures });
-    this.messages = agent.settings.onlyTalks ? wordsAlone(messages) : oneCallEach ? callsApart(messages) : messages;
+    Object.assign(this, { pictures, newPictures, files, newFiles });
+    const said = agent.settings.onlyTalks ? wordsAlone(messages) : oneCallEach ? callsApart(messages) : messages;
+    this.messages = [...said, ...this.messages.slice(this.fromLog)];
+    this.fromLog = said.length;
     resultsIn(toolMessages(messages)).filter(({ toolCallId }) => elided.has(toolCallId)).forEach(elide);
     // Once this backend has its own count it keeps that: the log does not say what was cut from the messages, nor how
     // much of its count was thinking.
@@ -295,9 +316,15 @@ export class Turn {
     if (steps >= limits.maxSteps) {
       this.abort("max_steps", `the turn stopped after ${steps} model steps (the step limit)`);
     }
+    const { oldFiles } = this.agent;
     const tokens = this.stopped ? 0 : this.shrink(this.budget);
     if (tokens > this.budget) {
-      this.abort("context", `the conversation no longer fits in the model's context window (${tokens} tokens)`);
+      let then = "The next message goes without the files of this one if there is still no room for them";
+      if (!this.hasAsked) {
+        then = "This message was not sent. Send it again with a part of its files, or choose a model with more room";
+        this.agent.oldFiles = oldFiles; // The chat goes on without it, so no file went for it.
+      }
+      this.abort("context", `the conversation no longer fits in the model's context window (${tokens} tokens)${this.newFiles > 0 ? `. ${then}` : ""}`);
     }
     if (this.stopped?.message !== undefined) {
       onError({ message: this.stopped.message });
@@ -309,9 +336,9 @@ export class Turn {
    * The size of the next request in tokens, an estimate. Near the budget the model's thinking of this turn goes
    * first, since any change of the messages ends it too. Then the oldest tool outputs are cut to a line each, well
    * below it, because every such change makes the server read the prompt anew. If that is not enough, the pictures of
-   * earlier messages go, the oldest first, and then what the model wrote is cut, or one answer that ran away would end
-   * the session. The last two outputs go only when the turn would end without that, and only if the person has written
-   * since they came. A count that is not this model's own can be far too high, so it shortens, and what is returned is
+   * earlier messages go, the oldest first, then their files (weighFiles), or one that is too long would end the chat, and
+   * then what the model wrote is cut, or one answer that ran away would end the session. The last two outputs go only when the
+   * turn would end without that, and only if the person has written since they came. A count that is not this model's own can be far too high, so it shortens, and what is returned is
    * the least size there can be. Its own count of an earlier turn can be too, where the person sent another kind of text
    * since, and so can one that had thinking in it. Only a request that is sent corrects them. What a picture takes no
    * count says, and it can be far less than it is taken for: so pictures shorten, and none of them ends a turn.
@@ -342,6 +369,11 @@ export class Turn {
       this.messages = withoutPicture(this.messages, this.pictures[agent.oldPictures]);
       agent.oldPictures += 1;
     }
+    const hasOldFiles = this.files.length > this.newFiles;
+    if (size() > budget && hasOldFiles) {
+      this.weighFiles(budget, size());
+    }
+    const withSaid = size();
     while (size() > budget && agent.saidLimit > LEAST_SAID) {
       agent.saidLimit /= 2;
       this.messages = this.messages.map((message) => cutSaid(message, agent.saidLimit));
@@ -349,10 +381,35 @@ export class Turn {
     if (size() > budget) {
       shorten(toolMessages(this.messages.slice(0, this.messages.findLastIndex(({ role }) => role === "user"))));
     }
+    if (size() < withSaid && hasOldFiles) {
+      this.weighFiles(budget, size()); // There can be room for some again.
+    }
     if (agent.isCounted && this.stats.steps === 0 && words() > budget) {
       Object.assign(agent, { isCounted: false, isGuessed: true });
     }
     return words(agent.isCounted ? tokensPerChar : TOKENS_PER_CHAR);
+  }
+
+  /**
+   * Which files of earlier messages the next request has, now that something has to go: from the newest on, each for which there is room. So
+   * the oldest go first, and a small one that went before is back when a long one goes. One that is out counts for no less than when it went:
+   * the server can have refused it, or have counted more for it than for what is there now.
+   */
+  private weighFiles(budget: number, size: number): void {
+    const { agent, files, newFiles } = this;
+    const { oldFiles, tokensPerChar = TOKENS_PER_CHAR } = agent;
+    const tokens = files.slice(0, files.length - newFiles).map((chars, at) => Math.max(tokensPerChar * chars, oldFiles.get(at) ?? 0));
+    const out = new Map<number, number>();
+    let used = tokens.reduce((rest, each, at) => (oldFiles.has(at) ? rest : rest - each), size);
+    for (const [at, each] of [...tokens.entries()].toReversed()) {
+      if (used + each <= budget) {
+        used += each;
+      } else {
+        out.set(at, each);
+      }
+    }
+    agent.oldFiles = out;
+    this.build();
   }
 
   /** One model call and the tool calls it asks for. Returns how the turn ends, if it does. */
@@ -360,6 +417,7 @@ export class Turn {
     const { agent, messages, signal } = this;
     const { thinking } = agent;
     this.stats.steps += 1;
+    this.hasAsked = true;
     const chars = this.charsIn(messages);
     const hasNoOther = this.shown.every((at) => agent.takenPictures.has(at));
     const { text, calls, hasBegun, usage, finishReason, failure } = await this.stream();
