@@ -649,7 +649,9 @@ on a computer that allows the phone both choices of [who says yes](#who-says-yes
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 `-handsIn 3` has the button for [photos](#photos-in-a-message) add three drawn ones, without the picker of iOS. With
 `-demo YES` the conversation **Read the whiteboard** has two already, and with `-signs YES` as well each message there is
-signed. The picker itself has a test that runs only with `TEST_RUNNER_MONAD_PICKER=1` in front of `make uitest`.
+signed, and in the long one of `-long YES` too. With `-losesPhoto YES` the next photo for **Studio** does not get through, so
+its message waits with **Again**. The picker itself has a test that runs only with `TEST_RUNNER_MONAD_PICKER=1` in front of
+`make uitest`.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
 the phone signs, seals and checks the same bytes as monadd, one of `packages/protocol/src/machine-examples.json`,
