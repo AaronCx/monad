@@ -17,8 +17,8 @@ public enum PhotoMiss: Error, Equatable, Sendable {
 /// The photos of the conversations with one computer: which of them it has, and what a screen shows of them. In memory only, so that no picture of a
 /// conversation stays on the phone.
 @MainActor public final class PhotoShelf {
-    /// In pixels, on the longest edge.
-    public nonisolated static let tile = 800, whole = 2000
+    /// In pixels, on the longest edge: of a photo that stands alone, of one beside others or in the field, and of one that is shown large.
+    public nonisolated static let tile = 800, smallTile = 400, whole = 2000
 
     private let client: () -> MachineClient?
     private let isHopeful: () -> Bool
@@ -88,17 +88,20 @@ public enum PhotoMiss: Error, Equatable, Sendable {
 
     // MARK: On a screen
 
-    /// A tile that was drawn, at once.
-    func ready(_ sha256: String) -> CGImage? { tiles.object(forKey: sha256 as NSString) }
+    /// A tile that was drawn, at once. The one of the other size is better than none until this one is drawn.
+    func ready(_ sha256: String, longest: Int) -> CGImage? { drawn(sha256, longest) ?? drawn(sha256, longest == Self.tile ? Self.smallTile : Self.tile) }
+    private func drawn(_ sha256: String, _ longest: Int) -> CGImage? { tiles.object(forKey: "\(sha256) \(longest)" as NSString) }
 
     /// `isFirst`: somebody tapped it, so it goes before the others that wait. `own`: its bytes, where a message that is not sent has them.
     func image(_ sha256: String, longest: Int, isFirst: Bool, own: @MainActor () async -> Data?) async throws(PhotoMiss) -> CGImage {
-        if longest == Self.tile, let tile = ready(sha256) { return tile }
+        // A large one does for the small place too, and nobody draws it twice.
+        let isTile = [Self.tile, Self.smallTile].contains(longest)
+        if isTile, let tile = drawn(sha256, Self.tile) ?? drawn(sha256, longest) { return tile }
         var known = jpeg(sha256)
         if known == nil { known = await own() }
         let jpeg = if let known { known } else { try await fetched(sha256, isFirst: isFirst) }
         guard let image = await drawer.image(jpeg, longest: longest) else { throw .unreadable }
-        if longest == Self.tile { tiles.setObject(image, forKey: sha256 as NSString, cost: image.bytesPerRow * image.height) }
+        if isTile { tiles.setObject(image, forKey: "\(sha256) \(longest)" as NSString, cost: image.bytesPerRow * image.height) }
         return image
     }
 

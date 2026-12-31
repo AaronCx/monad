@@ -45,7 +45,7 @@ import Testing
 
     @Test func twoTilesOfOnePhotoAskOnce() async throws {
         let stage = try await Stage(), gate = Gate()
-        #expect(stage.shelf.ready(stage.photos[0].sha256) == nil && !stage.shelf.isThere(stage.photos[0].sha256))
+        #expect(stage.shelf.ready(stage.photos[0].sha256, longest: PhotoShelf.tile) == nil && !stage.shelf.isThere(stage.photos[0].sha256))
         await stage.line.before("POST read") { await gate.wait() }
         let (one, two) = (stage.tile(0), stage.tile(0))
         try await eventually("asked for") { await gate.isWaitedFor }
@@ -54,12 +54,28 @@ import Testing
         #expect(await one.value == .success(20))
         #expect(await two.value == .success(20))
         // And later it is there at once.
-        #expect(stage.shelf.ready(stage.photos[0].sha256)?.width == 20 && stage.shelf.isThere(stage.photos[0].sha256))
+        #expect(stage.shelf.ready(stage.photos[0].sha256, longest: PhotoShelf.tile)?.width == 20 && stage.shelf.isThere(stage.photos[0].sha256))
         #expect(await stage.tile(0).value == .success(20))
         // A large one is drawn from the same bytes, and is no tile.
         let large = try await stage.shelf.image(stage.photos[0].sha256, longest: 10, isFirst: true) { nil }
-        #expect(large.width == 10 && stage.shelf.ready(stage.photos[0].sha256)?.width == 20)
+        #expect(large.width == 10 && stage.shelf.ready(stage.photos[0].sha256, longest: PhotoShelf.tile)?.width == 20)
         #expect(await stage.reads() == 1)
+    }
+
+    /// Where several stand beside each other a small one is enough, and it takes a quarter of the memory. Until the other size is drawn the one that is
+    /// there is shown, so nothing is empty for a moment when a photo goes from the field into the conversation.
+    @Test func aTileIsAsLargeAsItsPlace() async throws {
+        let stage = try await Stage(), (shelf, photo) = (stage.shelf, try Photo.square(1000, grey: 0.5))
+        func draw(_ longest: Int) async throws -> Int { try await shelf.image(photo.sha256, longest: longest, isFirst: false) { photo.jpeg }.width }
+        #expect(try await draw(PhotoShelf.smallTile) == 400)
+        #expect(shelf.ready(photo.sha256, longest: PhotoShelf.tile)?.width == 400)
+        #expect(try await draw(PhotoShelf.tile) == 800)
+        #expect(shelf.ready(photo.sha256, longest: PhotoShelf.tile)?.width == 800 && shelf.ready(photo.sha256, longest: PhotoShelf.smallTile)?.width == 400)
+        // One that is large enough is not drawn a second time.
+        let other = try Photo.square(1000, grey: 0.2)
+        _ = try await shelf.image(other.sha256, longest: PhotoShelf.tile, isFirst: false) { other.jpeg }
+        #expect(try await shelf.image(other.sha256, longest: PhotoShelf.smallTile, isFirst: false) { nil }.width == 800)
+        #expect(await stage.reads() == 0)
     }
 
     /// Several at once would not be faster, and the news of the conversation go over the same line. Somebody waits for the one that was tapped.
@@ -169,7 +185,7 @@ import Testing
         let stage = try await Stage()
         stage.hope.isThere = false
         #expect(await stage.tile(0, own: stage.photos[0].jpeg).value == .success(20))
-        #expect(stage.shelf.ready(stage.photos[0].sha256) != nil)
+        #expect(stage.shelf.ready(stage.photos[0].sha256, longest: PhotoShelf.tile) != nil)
         #expect(await stage.reads() == 0)
     }
 

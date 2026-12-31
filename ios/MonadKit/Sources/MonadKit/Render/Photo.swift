@@ -36,6 +36,14 @@ public struct Photo: Hashable, Sendable {
         throw Unreadable()
     }
 
+    /// The files of pictures in this folder, and nothing else that is there.
+    public static func removePicked(from folder: URL) {
+        for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentTypeKey])) ?? [] {
+            guard let type = try? file.resourceValues(forKeys: [.contentTypeKey]).contentType, type.conforms(to: .image) else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
     /// For a screen. Nil for what is no JPEG, or is larger than any photo that an app of monad sends: these bytes can come from another phone, and no
     /// computer looks into a picture.
     public static func image(_ jpeg: Data, longest: Int) -> CGImage? {

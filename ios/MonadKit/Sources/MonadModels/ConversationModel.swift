@@ -2122,7 +2122,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         prompt.photos.isEmpty ? nil : PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: canChoose, .again)
     }
 
-    public func readyPhoto(_ sha256: String) -> CGImage? { machine.photos.ready(sha256) }
+    public func readyPhoto(_ sha256: String, longest: Int) -> CGImage? { machine.photos.ready(sha256, longest: longest) }
 
     public func photo(_ sha256: String, longest: Int, isFirst: Bool) async throws(PhotoMiss) -> CGImage {
         do throws(PhotoMiss) {
