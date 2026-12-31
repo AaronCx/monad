@@ -165,6 +165,8 @@ public enum ModelWords {
     /// At its text, where that is not said to wait.
     public static let didNotArrive = "The agent did not get this."
     static let tooLong = "\(didNotArrive) The chat is too long for its model."
+    /// Why it has no button. The app that sent it can send all of it once more.
+    static let hasOtherFile = "\(didNotArrive) The message has a file that this app cannot send."
 
     /// The computer says of a message that waits why it does. The row stays in the conversation when that message has gone out.
     static let messageHeld = "A message had to wait. The computer said:"
