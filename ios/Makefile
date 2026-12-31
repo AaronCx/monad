@@ -12,7 +12,7 @@ WIDTH ?= 16
 # and many of the others have one of a minute. So LINES and LONG run by themselves. All others follow, and all four parts run and count, also
 # when one fails.
 LINES = ^MonadKitTests\.(NetworkTransportTests|HomeLineTests|RelayLineTests|PairingLineAtHomeTests)/
-LONG = ^MonadKitTests\.(MarkdownTests|ExactTests|PairingInAnyOrderTests|PartsTests)/
+LONG = ^MonadKitTests\.(MarkdownTests|ExactTests|PairingInAnyOrderTests|PartsTests|LongFileTests)/
 test: export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = $(WIDTH)
 test:
 	xcrun swift test --package-path MonadKit -j $(JOBS) --filter '^MonadModelsTests\.'; \
