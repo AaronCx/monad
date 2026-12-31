@@ -33,14 +33,14 @@ enum PhotoWords {
 
     // MARK: Whether they can go
 
-    /// Nil where they can. `model`: its name, where it has one.
-    static func why(_ offer: PhotoOffer, _ model: String?, on machine: String, canChoose: Bool, _ moment: Moment) -> String? {
+    /// Nil where they can. `model`: its name, where it has one. `canLeave`: another computer can be chosen too.
+    static func why(_ offer: PhotoOffer, _ model: String?, on machine: String, canChoose: Bool, canLeave: Bool = false, _ moment: Moment) -> String? {
         guard let fact = fact(offer, model, on: machine) else { return nil }
         let words = model == nil && offer == .off(.blind) ? "T\(fact.dropFirst())" : fact
         let help: String? =
             switch (offer, moment) {
             case (.off(.noModel), _), (.off(.notSaid), _), (.none, .adding): nil
-            case (.none, .chosen): "Update it, or take the photos out."
+            case (.none, .chosen): canLeave ? "Choose another computer, or take the photos out." : "Update it, or take the photos out."
             case (.none, .again): "Update it first."
             case (_, .adding): canChoose ? "Choose another model." : nil
             case (_, .chosen): canChoose ? "Choose another model, or take the photos out." : "Take the photos out."
@@ -60,6 +60,20 @@ enum PhotoWords {
         case .off(.notKnown): "\(machine) does not know whether \(model ?? "this model") can see photos."
         }
     }
+
+    // MARK: On their way
+
+    static func sending(_ number: Int, of count: Int) -> String { count == 1 ? "Sending the photo" : "Sending photo \(number) of \(count)" }
+
+    // MARK: At a start
+
+    static let beforeTheFinger = "Keep the app open. Your fingerprint comes after the last photo."
+    static let stopped = "Stopped. Nothing was started."
+    /// `why`: from `notThrough`.
+    static func notStarted(_ why: String) -> String { "Nothing was started: \(why)" }
+    static let startLocked = "Nothing was started, because this phone is locked. Unlock it and try again."
+    static func startMissing(on machine: String) -> String { "A photo was not on \(machine) any more, so nothing was started. Tap Start again." }
+    static let startNotInSight = "Nothing was started, because something else was on screen. Tap Start again."
 
     // MARK: At a message
 
