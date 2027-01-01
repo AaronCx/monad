@@ -1156,9 +1156,12 @@ function isVendorAddress(value: unknown): boolean {
   return text === "" || URL.parse(text)?.origin === VENDOR_ORIGIN;
 }
 
-/** What a list of properties of macOS says, with the system's own program, as Claude Code reads one too. It takes some thousandths of a second. */
+/** One takes some thousandths of a second, but nothing else runs in monadd meanwhile, and one that hangs would hold up every phone. */
+const PLUTIL_LIMIT_MS = 2_000;
+
+/** What a list of properties of macOS says, with the system's own program, as Claude Code reads one too. */
 function plistAsJson(path: string): string {
-  const { success, stdout } = Bun.spawnSync(["/usr/bin/plutil", "-convert", "json", "-o", "-", path], { stdin: "ignore", stderr: "ignore" });
+  const { success, stdout } = Bun.spawnSync(["/usr/bin/plutil", "-convert", "json", "-o", "-", path], { stdin: "ignore", stderr: "ignore", timeout: PLUTIL_LIMIT_MS, killSignal: "SIGKILL" });
   if (!success) {
     throw new Error("no list of properties that JSON can say");
   }

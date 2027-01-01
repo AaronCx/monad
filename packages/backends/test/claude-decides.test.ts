@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -167,6 +167,21 @@ test.skipIf(process.platform !== "darwin")("nor where a device management of a M
     // One that sets something else leads nowhere.
     set({ permissions: { deny: ["WebFetch"] }, env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } });
     expect(says()).toEqual([true, undefined]);
+  }
+});
+
+test.skipIf(process.platform !== "darwin")("one that does not end is not waited for, and can set another address like every one that cannot be read", () => {
+  const managed = join(root, "Library", "Application Support", "ClaudeCode");
+  const file = join("Library", "Managed Preferences", "com.anthropic.claudecode.plist");
+  put(file, {});
+  const { spawnSync } = Bun;
+  // In the place of the system's program, which no file was found for that it hangs at.
+  const hangs = spyOn(Bun, "spawnSync").mockImplementation(((_command: string[], options: object) => spawnSync(["/bin/sleep", "300"], options)) as typeof spawnSync);
+  try {
+    expect(otherAddress({ HOME: root }, { platform: "darwin", managed })).toBe(`monad cannot read ${join(root, file)}.`);
+    expect(hangs).toHaveBeenCalledTimes(1);
+  } finally {
+    hangs.mockRestore();
   }
 });
 
