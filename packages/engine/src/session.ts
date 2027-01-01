@@ -2503,7 +2503,7 @@ export class SessionManager {
           }
           response = await answer;
         } catch (error) {
-          if (moved) {
+          if (moved && next?.state !== "givenUp") {
             runsOn = next?.state === "starts" ? runsOn : runOptions(this.mustGet(id));
             if (session.runs !== startedFor(runsOn)) {
               [backend, deciding] = [undefined, undefined]; // Another AI has the session, by another monadd, and with that the message.

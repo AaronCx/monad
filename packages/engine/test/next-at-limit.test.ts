@@ -112,7 +112,9 @@ interface Vendor {
   starting?: (hooks: BackendHooks, signal: AbortSignal) => unknown;
   /** Before it lets the message out. */
   sending?: (hooks: BackendHooks) => unknown;
-  /** Right after that, in the same step. */
+  /** Before it says that it did not, because monad kept it back. */
+  keptBack?: () => unknown;
+  /** Right after it did, in the same step. */
   sent?: () => void;
   closing?: () => unknown;
   /** Before it takes another mode. */
@@ -177,7 +179,12 @@ function monad({ home = newDir(), list, without = false, ...options }: { home?: 
         },
         prompt: async ({ prompt }, beforeSend) => {
           await vendor().sending?.(hooks);
-          beforeSend();
+          try {
+            beforeSend();
+          } catch (error) {
+            await vendor().keptBack?.();
+            throw error;
+          }
           const turn = Promise.withResolvers<PromptResponse>();
           running = turn;
           turns.push({
@@ -924,6 +931,25 @@ describe("before the next one has the message, while", () => {
     s.turns[1]?.end();
     await s.manager.cancel(id);
     await asked;
+  });
+
+  test("it makes ready to send to another address than it began with, another mode is the end of it all the same", async () => {
+    let mark = LOCAL.mark;
+    const { id, turn, ...s } = await working({ list: [LOCAL], receiverOf: (backend) => (backend === LOCAL.backend ? { mark, ask: LOCAL.ask } : undefined) });
+    const held = gate();
+    s.vendors["claude-local"] = {
+      sending: () => {
+        mark = "another server";
+      },
+      keptBack: held.wait,
+    };
+    turn.end(atLimit());
+    await held.reached;
+    await s.manager.setMode(id, "review");
+    await s.isOver(id);
+    held.go();
+    expect(s.log(id).at(-1)).toContain("No other AI took over: the mode of this session was switched.");
+    expect([s.starts.length, s.turns.length, s.has(id)]).toEqual([2, 1, "claude-acp"]);
   });
 
   test("it starts, the mode that the chat has already is no other one", async () => {
