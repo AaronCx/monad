@@ -1,0 +1,226 @@
+# 0026: The next AI goes on at a limit
+
+Date: 2027-01-01
+Status: accepted. Built at the computer. The app has no screen for it yet.
+Context: who works with an agent on a plan reaches its limit in the middle of something: for some hours, or until next week. The
+chat then ends with the vendor's sentence, and whoever has another agent, or a model of their own, starts a new chat there and
+tells it everything once more. Until now a chat never left its harness (records 0016, 0017, 0020, 0021 and 0025).
+
+## Question
+
+How does another AI go on in the same chat when the first one is at its limit, so that nothing is done twice, nobody gets a chat
+that the person did not agree to, and the chat says what happened?
+
+## Decision
+
+The person writes one list, the first one first: for example Claude, then Codex, then a model of their own. Where the AI of a chat
+reaches the limit of its plan, the first one of the list that can goes on **in the same chat, in the same turn, with the message
+that failed**. Before the message it gets a record of the chat that monad makes from its log. A line in the chat says who goes on
+and why. `monad back <session>` gives the chat to its first AI again. Without a list nothing changes, and that is how every
+computer begins.
+
+**No real limit of a real account was seen yet.** What is called measured here was measured with the real programs of the vendors
+(claude-agent-acp 0.119.2, Codex 0.179.0, opencode 2.6.7) against made-up servers on the same computer.
+
+### What counts as a limit
+
+A limit is one that lasts: the hours or the week of a plan. `LimitReachedError` of the engine is that and nothing else, and it has
+the time at which the vendor says that it ends, if the vendor says one (`packages/backends/src/limit.ts`).
+
+| From | What counts | The time |
+|---|---|---|
+| Claude | ACP's -32003 that names a pool of the plan, or a time more than five minutes ahead | As a rule |
+| Codex | The same, and also -32003 alone where its last word on the plan (`quota/status_update`) has a window that is used up | Often only in that last word |
+| opencode | `provider.chatgpt-limit`, and -32003 with such a time | Only where its provider says how long to wait |
+
+- **The code alone is not enough.** MEASURED: for a short rush at its servers Claude sends the same -32003, after eleven tries in
+  three minutes, and without a pool. Codex sends it for a key without money too. Those are ordinary errors, as before.
+- **Claude's monthly limit of paid extra usage counts,** but its time is left out: the plan can work again long before that month
+  ends.
+- **With an API key Claude has no such limit.** MEASURED: Claude Code then sends another code (-32603), and nobody goes on. Nobody
+  does either for an account without money, an overload, and a model of one's own.
+- monadd's log has one line for each error about a limit, also for one that does not count: the code, the kind, and whether there
+  was a pool and a time. None of the vendor's words, and nothing of the account. It is there because the first real limit may look
+  different from the made-up ones.
+
+### The list
+
+- **Somebody is put on it only at the computer,** with `monad next set <id> ...` in a terminal. It shows of each one who gets the
+  chats and what that costs, as record 0017 has it, and what holds for all of them, and takes the word AGREE. It writes into
+  monadd's database itself, like `monad permissions` (record 0018): monadd has no request that adds somebody, because every
+  program of the person's can read its token. `GET` and `PUT /v1/app/next` read the list, sort it, shorten it and empty it, and
+  refuse an id that is not on it.
+- **Another order and a shorter list need no word,** because nobody gets anything by them, unless there is something new to read
+  about one that stays: another address, or that it costs money now.
+- **The agreement is for a receiver, by the mark of record 0017.** One whose mark is another one now is passed over, and the list
+  says so, until the person agrees again. With opencode the mark has the provider and how one is signed in there, so a key in the
+  place of a ChatGPT plan is noticed. For one's own servers it is the address. Behind both the list has whether it costs money, so
+  that a server that got a price or a key since is passed over too.
+- **Of Claude and Codex monad does not see whether there is a plan or a key.** So the sentence that is agreed to says both: with
+  an API key, or with paid extra usage, the person pays by use. Claude cannot be on the list while a setting leads it to another
+  address than Anthropic's, because nobody could say who gets the chats.
+- **Each harness is there once for each provider** (`aiOf`), because two models of one provider reach their limit together. So two
+  models of one Ollama in monad's own loop cannot both be there, but that model in monad's own loop and the same one in Claude
+  Code can.
+- Claude and Codex are on it without a model and an effort: each goes on with what it has as its own default.
+
+### Which chats
+
+Those that a person talks with, in a registered folder, in a copy of one, or without a folder, also chats from before the list.
+Not in a folder that is not registered or that was only picked on a phone, because the person spoke of their own code as they
+agreed. Where only the registering is missing, the error names the command for it. Not in a review, a fix, a pull request or a
+mixed session: those have rules that are written for one harness. And not with a message that is a command, such as `/compact`: it
+means something only to the AI that it was for. `monad exec` has no list.
+
+### The takeover
+
+It happens inside the turn that failed (`SessionManager`, `packages/engine/src/takeover.ts`), so the message is in the log once.
+
+1. **The next one is chosen:** not who is at its limit in this chat already, not who was tried for this message, and only who is
+   on the list with the same mark and can work now: signed in, there, and able to see the picture where the message has one. Each
+   look has 90 seconds. Whoever is passed over is named with the reason.
+2. **The first AI is ended before the next one starts,** because two would work in one folder. Its open questions are taken back,
+   and a call that had no end gets one that says it was cut off. monad waits until Claude Code itself is gone, and not only its
+   adapter (MEASURED: up to 2.1 seconds later). On Windows it cannot see that.
+3. **Nothing of the change is written until the next AI takes the message.** In that step the list, the folder and the mode are
+   looked at once more, "nothing asks" or "Claude decides" ends, and one write has both the line in the chat and who has it now.
+   Before it a Stop, a close, another mode or the end of monadd leaves the chat where it was. What the next AI says too early
+   waits for that step.
+4. **If that one cannot start, is at its limit too, or turns out never to have had the message, the one after it goes on.** Any
+   other error after the change ends the turn, as ever.
+5. **If nobody can, one error says of each why not,** and the chat stays with whoever had the message last. Messages that wait are
+   held.
+
+The chat's line is an `error` event with `notice: true`, as monad's other notices are, and a new field `handover` with who, for
+whom, why and until when:
+`Claude is at its limit until Thursday 14:00. Codex is not signed in, so opencode goes on here with your message.` An app of today
+shows it as what the computer says. `monad run` and `monad attach` add how to go back.
+
+**It always asks.** What the person gave up with one harness they did not give up with another (record 0018), so a chat in which
+nothing asked asks again, and the person can choose that anew. A message that somebody had is never sent a second time without the
+record of what was done for it, and after a crash nothing is sent by itself. Waiting messages follow the chat. The tokens of such
+a turn are said to be too few.
+
+Who reached its limit in a chat is not chosen there again, also when its time is over, until a person brings the first AI back. It
+would be a way back that nobody asked for. This is known of each chat alone: in the next one Claude is asked first again, and says
+at once that it is at its limit.
+
+### The record
+
+The next AI has a conversation of its own and knows nothing of the chat. So it gets one block of text before the message
+(`packages/engine/src/story.ts`), which monad makes from its log and no model writes: what the person wrote, what was answered,
+and each call with its result, by whom.
+
+- **It says what was done for the message below it,** and of what was cut off that nobody knows how far it came. It also says that
+  no permission from before holds, and that a command that detached itself may still run. MEASURED: what Claude's own tool has in
+  the background ends with Claude, and what was started with `&` or `nohup` does not.
+- **Nothing in it can pass for a word of monad's or the person's.** monad's sentences stand outside, each thing from the log is
+  one line of JSON, and the last line has a number that fits only this record.
+- **What it leaves out:** the thinking, the plans but the last one, the bytes of pictures and files, and the vendor's sentence
+  about its limit. Of a picture of an earlier message there is a sentence, and not the picture.
+- **Passwords and keys** that monad knows by their form, and the keys of `providers.json`, are taken out before anything is cut.
+  Any other goes along, and the word AGREE is for that too.
+- **Its sizes:** 60,000 characters for Claude, Codex and opencode, 24,000 for monad's own loop and for Claude Code on a local
+  model. What was done for the message comes first, then the first message, then the last turns. Of a call's output there are
+  1,000 characters. It says how much is missing.
+- **It comes with every message until one was answered** that had it, so a Stop or a crash loses nothing. The log never has it.
+  Whoever had the chat before gets only what came since.
+
+monad's own loop has no conversation of its own, but reads the log for each message. It gets the same record in the place of all
+that was before the change, in the same words every time, so that a server that keeps the beginning of a chat can go on using it
+(`logForLoop`).
+
+**A model that is too small is passed over.** The loop counts a chat that was another AI's with at least 0.4 tokens for each
+character. With a full record, its own text and room for the answer that makes about 18,000 tokens. A model with 16,384 takes a
+short chat and not a long one, one with 32,768 has room, and the line says "has no room for this chat".
+
+### The way back
+
+`monad back <session>` gives the chat to the AI that it began with: in its own conversation, with the model and the effort that it
+had there. Nothing is sent. Its next message brings what was done meanwhile, or the whole chat where its conversation is gone. It
+works before the limit is over too, and then the next message can be passed on again. "Nothing asks" ends with it, and so does a
+review or a fix that the first AI cannot do. While an answer runs it is refused. Done twice, it does no harm.
+
+monad never does this by itself. Another harness cannot be chosen for a chat otherwise, as before. Where somebody stands in, the
+refusal says how to go back.
+
+## The choices that can still change
+
+The owner can still decide each of these otherwise:
+
+- **Somebody is added at the computer alone,** also from a terminal on a phone, but by no button in the app.
+- **No going back by itself,** also where the vendor said when its limit is over.
+- **The next one always asks,** where nothing asked before too. Whoever sleeps through a limit finds a question in the morning and
+  not the work.
+- **The sizes of the record.** 60,000 characters are some 15,000 tokens of English text, which stay in the new conversation.
+  Nobody measured how much better an AI goes on with more.
+- **A model with less than about 18,000 tokens is passed over for long chats.** A shorter record would let it in, and it would
+  know less.
+
+## What it does not do
+
+- **Nobody goes on while paid extra usage is on in the Claude account and not used up:** Claude then reports no limit, and the
+  person pays. `monad next` says so.
+- It does not know that two programs use one plan. Codex and opencode with the same ChatGPT account reach their limit together,
+  and the second one says so after its first try.
+- It does not take another model of Claude's where only the week of one model is used up. The next on the list goes on.
+- A limit that comes while no answer runs moves nothing. The next message meets it.
+- It shows no percentages of a plan, and tells nobody when the first AI can work again.
+- It does not stop a command that detached itself.
+- It sends no picture of an earlier message again.
+- A phone has no request for it yet, neither for the list nor for the way back. It sees in a chat who stands in for whom.
+
+## What gets worse
+
+- **More companies get a chat,** each with what the others did and read in it. A person agrees to that once for all chats to come,
+  and not for each chat, as in record 0017.
+- **A program that runs as the user can write such a list into the database,** or type the word in a terminal. That is as with the
+  rights of record 0018 ("What remains").
+- **The work can be worse.** The next AI knows what was done and not why, reads files again, and can be a much smaller model.
+- **The message that failed stays in the vendor's conversation.** MEASURED with all three. After a return the vendor sends it once
+  more, before the next one. So the record says first whether it was answered.
+- **An older monadd on the same database** goes on with whoever has the chat, brings no record, and has no way back. Run
+  `monad back` before going to an older one.
+- The first message after a takeover takes longer: the look at the next AI, the end of the first and the start of the next, and
+  the record as input.
+
+## Not measured
+
+- What the vendors' real servers send at a limit: the first real one will show it, and monadd's line in the log is for that.
+- Paid extra usage that is used up, and limits of an organization: read in the programs, and not seen.
+- What real models make of the record: 60,000 characters with each vendor, 24,000 with a local model of 32,768 tokens, and whether
+  a model follows an order that stands in it as somebody's words.
+- How often the search for passwords takes out something that is none.
+- A conversation that is opened again days after its limit.
+- A takeover by or from the real opencode: its limit was measured, and the change with a stand-in for it. The real Claude Code,
+  Codex, Claude Code on a local model and monad's own loop have gone on.
+- Windows and Linux: what was measured with the real programs was measured on a Mac.
+
+## What was rejected
+
+- **A new chat for the next AI,** with the record as its first message. The person would have two, and the queue, the questions
+  and the phone would stay with the wrong one.
+- **The vendor's own conversation for the next AI.** Each has a form of its own, and Claude Code signs the thoughts in it.
+- **A summary by a model.** The one that knows the chat is at its limit, and nobody could check what another one left out.
+- **A new kind of event, or `options_changed`.** An app of today would leave out the first, and show the second as a choice that
+  somebody made.
+- **The change written first and taken back if the next AI does not start.** A crash in between would leave a chat with somebody
+  who never had its message.
+- **To ask in the chat before each takeover.** The person is often away just then. That is why the list has the agreement.
+- **A request to monadd, or a button on the phone, that adds somebody.** See "The list".
+- **To end all processes of the first AI's group.** Its adapter is in monadd's own, and what a command detached can be the
+  person's server.
+- **Claude Code's own setting to wait and go on** (`autoContinueAtUsageLimit`). MEASURED: it did nothing. monad sets it to false
+  while there is a list, so that no later version goes on beside the next AI.
+
+## Tests
+
+`packages/backends/test/acp-client.test.ts` (what is a limit and what is none, with Claude's errors as its real adapter sent
+them), `codex/codex-life.test.ts` and `opencode/opencode-sessions.test.ts` (the same with the real programs),
+`next-at-limit.test.ts` there (with the real programs: Codex goes on for Claude Code and Claude Code on a local model for Codex,
+the way back, a conversation that is gone, a limit that still holds), `native/goes-on.test.ts` (monad's own loop, its sizes, a
+server that refuses the chat for its length), `packages/engine/test/next-at-limit.test.ts` (every step above, with a Stop, a
+close, another mode and a crash in each, and the way back), `next-tables.test.ts` (the list, who has the chat, an older monadd),
+`story.test.ts` and `handovers.test.ts` (the record: each vendor's log, forged lines, secrets, sizes, random logs),
+`next-record.test.ts` (when it is sent, and when not), `apps/daemon/test/next.test.ts` (the sentences, the marks, which chats, the
+routes), `apps/cli/test/next.test.ts` and `back.test.ts` (the commands, also with a real monadd).
