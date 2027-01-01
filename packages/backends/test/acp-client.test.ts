@@ -595,6 +595,19 @@ describe("a vendor that says that its account is at a limit", () => {
       expect(known).toEqual([soon, later, later, "no limit"]);
     }, 30_000);
 
+    test("where the error names credits with a time of their own, whichever of the two comes back first is the end of the limit", async () => {
+      const month = inMs(20 * DAY);
+      const spent = (resetsAt: string) => codexs({ poolId: "credits", meterId: "spend_cap", resetsAt });
+      const { known } = await talk([
+        { pools: [pool("codex", ["exceeded", soon])], failure: spent(month) },
+        { pools: [pool("codex", ["exceeded", later])], failure: spent(soon) },
+        { pools: [pool("codex", ["exceeded"])], failure: spent(month) },
+        // A plan's own time is not about credits, so it goes first also where it is the later one.
+        { pools: [pool("codex", ["exceeded", soon])], failure: codexs({ poolId: "codex", resetsAt: later }) },
+      ]);
+      expect(known).toEqual([soon, soon, month, later]);
+    }, 30_000);
+
     test("no window that is used up, missing credits and another pool are none; the pool of the model goes before the plan's ordinary one", async () => {
       const full = ["exceeded", soon] as ["exceeded", string];
       for (const pools of [[], "none", [null, 5], [{ poolId: "codex" }], [pool("codex", ["ok", soon]), CREDITS], [pool("credits", full)], [pool("another", full)], [pool("haiku", full)], [pool("sonnet", ["ok", soon]), pool("codex", full)]]) {

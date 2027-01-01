@@ -121,7 +121,8 @@ export function usedUpPlan(pools: PlanPools, model: string | undefined, ordinary
  * What the engine gets for the error that an answer failed with: a LimitReachedError with its code, its words and its data where
  * the account of the vendor is at a limit, and the same error otherwise. An account without money is at none: nobody knows when
  * it goes on. Where the error can be about either it is none too, because a chat must not go to another company over a key that
- * nobody paid for. A burst is none, because it is over in minutes. `plan` is for an error that names no plan or no time itself.
+ * nobody paid for. A burst is none, because it is over in minutes. `plan` is for an error that names no plan or no time itself, and
+ * for the time of one that names CREDITS.
  *
  * monadd's log has a line for each error about a limit, also for one that does not count: no vendor sends a real one for a test,
  * and where one comes in another form than this expects, the line shows it. It is about the error alone. The vendor's words are not
@@ -151,7 +152,9 @@ export function orLimit(error: unknown, harness: string, plan?: UsedUpPlan): unk
   ];
   const what = isLimit ? "reached a limit of its account" : "stopped at a limit that monad does not take for one of its account";
   console.error(`monadd: ${harness} ${what}: ${facts.join(", ")}`);
-  const ends = wait ?? (plan && waitOf(plan, now));
+  const planned = plan && waitOf(plan, now);
+  // Where the plan and the credits beside it are both used up, the account goes on with whichever comes back first (exceededData).
+  const ends = pool === CREDITS && wait !== undefined && planned !== undefined ? Math.min(wait, planned) : (wait ?? planned);
   const until = ends === undefined ? undefined : new Date(now + ends).toISOString();
   return isLimit ? new LimitReachedError(code, message, error.data, until) : error;
 }
