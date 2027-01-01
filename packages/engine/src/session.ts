@@ -2442,7 +2442,7 @@ export class SessionManager {
   private forVendor(session: LiveSession, params: PromptRequest, runsOn: RunOptions): PromptRequest {
     const record = this.recordBefore(session, params.prompt, runsOn);
     const prompt = this.attachments.forAgent(params.prompt);
-    return withoutOwnMeta({ ...params, prompt: record === undefined ? prompt : [{ type: "text", text: record }, ...prompt] });
+    return withoutOwnMeta({ ...params, prompt: record ? [{ type: "text", text: record }, ...prompt] : prompt });
   }
 
   /**
@@ -2458,8 +2458,7 @@ export class SessionManager {
     if (behind === undefined || parseBackendId(backend)?.kind === "native" || beginsWithCommand(backend, prompt)) {
       return undefined;
     }
-    session.brings = { ai, behind };
-    return recordFor(this.store.replay(id), {
+    const record = recordFor(this.store.replay(id), {
       backend,
       prompt: session.promptSeq as number,
       behind,
@@ -2467,6 +2466,8 @@ export class SessionManager {
       home: homedir(),
       clean: this.next?.clean ?? ((text) => text),
     });
+    session.brings = record === undefined ? undefined : { ai, behind }; // Who was told nothing is as far behind after it.
+    return record;
   }
 
   /**

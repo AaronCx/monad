@@ -68,8 +68,9 @@ export interface Reader extends Pick<StoryOptions, "behind" | "folder" | "home" 
 }
 
 /**
- * What goes before a message to an AI that does not know all of its chat (storyOf), or undefined where there is nothing that it has to
- * hear. `events` is the whole log.
+ * What goes before a message to an AI that does not know all of its chat (storyOf), or "" where there is nothing that it has to hear.
+ * Undefined where the log has nobody who went on for another one, as far as this monad can read it: that AI was told nothing then.
+ * `events` is the whole log.
  */
 export function recordFor(events: readonly EventRecord[], { backend, prompt, ...reader }: Reader): string | undefined {
   const handovers = events.flatMap((event) => {
@@ -91,7 +92,7 @@ export function recordFor(events: readonly EventRecord[], { backend, prompt, ...
     const limit = handovers.findLast(({ why, from }) => why === "limit" && aiOf(from.backend, from.model) === aiOf(last.to.backend, last.to.model));
     return limit !== undefined && isAnswered(told, limit.seq);
   };
-  return storyOf(told, {
+  const story = storyOf(told, {
     ...reader,
     situation: goesOn
       ? { kind: "limit", prompt }
@@ -103,6 +104,7 @@ export function recordFor(events: readonly EventRecord[], { backend, prompt, ...
     room: /^(claude-local|native)$/.test(parseBackendId(backend)?.kind ?? "") ? ROOM_OF_LOCAL : ROOM,
     said: handovers.flatMap(({ said }) => said ?? []),
   });
+  return story ?? "";
 }
 
 /** The end of the turn that ran at this place of the log. */

@@ -27,10 +27,13 @@ const ended = (stopReason = "end_turn", more: object = {}): Step => ["turn_ended
 const failed = (more: object = { turn: { backend: "codex-acp" } }): Step => ["error", { message: "it failed", ...more }];
 const moves = (...line: Parameters<typeof handover>): Step => ["error", handover(...line)];
 
+const record = (events: EventRecord[], reader: Partial<Reader> = {}) =>
+  recordFor(events, { backend: "codex-acp", prompt: events.length + 1, behind: 0, folder: "/work/app", home: "/Users/person", clean: (text) => text, ...reader });
+
 /** What the record says, and what stands around it. */
 function told(events: EventRecord[], reader: Partial<Reader> = {}) {
-  const text = recordFor(events, { backend: "codex-acp", prompt: events.length + 1, behind: 0, folder: "/work/app", home: "/Users/person", clean: (text) => text, ...reader });
-  if (text === undefined) {
+  const text = record(events, reader);
+  if (!text) {
     return undefined;
   }
   const lines = text.split("\n");
@@ -97,15 +100,15 @@ describe("the record for an AI", () => {
   const passed = moves("limit", claude, codex, { said: LIMIT });
 
   test("that goes on with a message has what was done for that, and not the message itself", () => {
-    const record = told(log(...begun, passed), { prompt: 4 });
-    expect(record?.head).toStartWith(`${STORY_BEGINS}this chat was with Claude before, which reached its limit. You go on with it.`);
+    const before = told(log(...begun, passed), { prompt: 4 });
+    expect(before?.head).toStartWith(`${STORY_BEGINS}this chat was with Claude before, which reached its limit. You go on with it.`);
     // What the vendor said of its limit is in the event, so it is no word of Claude's.
-    expect(record?.lines).toEqual([
+    expect(before?.lines).toEqual([
       { who: "person", wrote: "Why does it fail?" },
       { who: "Claude", said: "The cache is old." },
       { who: "Claude", said: "I begin.", now: true },
     ]);
-    expect(record?.tail).toContain("Claude had begun with the message below.");
+    expect(before?.tail).toContain("Claude had begun with the message below.");
   });
 
   test("that stands in since an earlier message ends before the new one, and says whether the last one is finished", () => {
@@ -140,9 +143,10 @@ describe("the record for an AI", () => {
     expect(again?.head).toContain("It was not finished.");
   });
 
-  test("is not there where nobody went on for another one, or nothing was said since", () => {
-    expect(told(log(...begun))).toBeUndefined();
-    expect(told(log(...begun, passed, moves("back", codex, claude)), { backend: "claude-acp", behind: 6 })).toBeUndefined();
+  test("is empty where nothing was said since, and not there where the log does not say who went on for whom", () => {
+    expect(record(log(...begun, passed, moves("back", codex, claude)), { backend: "claude-acp", behind: 6 })).toBe("");
+    const later = { ...handover("limit", claude, codex).handover, why: "asked" }; // Of a monad that came after this one.
+    expect([record(log(...begun)), record(log(...begun, failed({ handover: later }), ended()))]).toEqual([undefined, undefined]);
   });
 
   test("has the room that its model has, no name of a folder, and no configured key", () => {

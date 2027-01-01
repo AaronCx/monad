@@ -275,6 +275,15 @@ describe("the next message after another AI got the session", () => {
     expect([conversation, heard(turn)]).toEqual([expect.stringMatching(/^codex-acp \d+$/), undefined]);
   });
 
+  test("is without it where this monad cannot read who went on for whom, and no AI counts as told then", async () => {
+    const s = monad();
+    const id = await s.session();
+    await s.say(id, "Why does it fail?");
+    const line = handover("limit", CLAUDE, CODEX);
+    s.store.append(id, "error", { ...line, handover: { ...line.handover, why: "asked" } }, () => s.store.next.passOn(id, { was: ofAi(CLAUDE), to: ofAi(CODEX) }));
+    expect([heard(await s.say(id, "Then mend it.")), s.behind(id, CODEX)]).toEqual([undefined, 0]);
+  });
+
   test("is without it where it is a command, and the one after that has it", async () => {
     const { id, ...s } = await passedOn();
     expect(textsOf(await s.say(id, "/status", "all well"))).toEqual(["/status"]);
