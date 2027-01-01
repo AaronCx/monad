@@ -74,6 +74,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | The next AI goes on at a limit | `feat/typed-limit`, `feat/story-for-the-next-ai`, `feat/who-answers`, `feat/the-takeover`, `feat/next-list`, `feat/own-loop-goes-on`, `feat/first-ai-back`, `feat/phone-next`, joined in `feat/next-ai` (PR #142, merged); `feat/next-says` | built on the computer's side, for a phone too (`next-v1`, and then `next-v2`): see below. The app has no screen for it yet |
 | The last phone hears that it was removed | `fix/last-phone-hears-it` | built on the computer's side, its own pull request: see below. The app needs nothing new for it |
 | `monad setup` | `feat/setup` | built, its own pull request: see below. Tried in a terminal on a Mac with a made-up home and a test phone, not on a new computer and not with an iPhone |
+| Who gets a message | `feat/who-gets-it` | built on the computer's side, its own pull request: see below. The app reads it and shows it nowhere yet |
 | 5, the rest | | what an agent changed, and how much of a plan is left: studied, not built |
 | 7, 8 and 10 | | not started |
 
@@ -87,6 +88,17 @@ moment then saw a computer that is not there, and one that is paired only at hom
 - A phone that removed itself knows it, so behind that one the door closes at once. So it does when monadd is shut down. One that is started again does not open for it.
 - A phone that asks nothing in that minute hears it when the door opens for the next pairing, as before. Decision record 0014, "The door", has the rest.
 - Tried with test phones at a real monadd on loopback. Not tried: an iPhone.
+
+## Who gets a message
+
+Built 2027-01-01 on `feat/who-gets-it`. The machine's answer says of Claude Code and of Codex who gets what a phone sends to them, as a finished sentence (`receiver`): "Anthropic gets this message and all
+that the session reads." Of monad's own loop and of opencode something else said it already. Decision record 0016, "Who gets a message", has the rules.
+
+- The company is named only where Claude Code itself said that it is signed in there and nothing on the computer leads it elsewhere. Otherwise the sentence says that it may talk to another address, or there
+  is none. The list of the next AIs at a limit goes by the same, and offers Claude only where that is so.
+- To find out what can lead it elsewhere, the pinned Claude Code was run against servers on loopback. The settings of a project moved nothing. What did was the node that it runs in: a Bun under that name reads a
+  project's `.env`, and a version manager's shim starts what the project names. Now no Bun is taken, and the node behind a shim is asked for outside of every project and then run itself (decision record 0007).
+- Tried with stand-ins for a version manager, a device management and a sign-in through a gateway. Not tried: real ones of these, and Windows but by CI.
 
 ## One command from the two programs to a paired phone
 
