@@ -419,7 +419,10 @@ import Testing
         try await eventually("it is so there too") { talk.lost(row) == .chooseFirst }
         talk.writeAnew(row)
         let item = try #require(talk.tray.items.first), sha256 = try #require(item.sha256)
+        // Another phone does not know where it is.
+        #expect(talk.tray.notice == (onAnother ? nil : "1 file is on Studio already and stays there until its room is needed."))
         talk.keep(.last, of: item.id, try await talk.text(sha256, isFirst: true))
+        #expect(talk.tray.notice == nil)
         #expect(talk.tray.attachments.map(\.name) == ["Last part of build.log"] && talk.tray.items.first?.file?.known?.size == 2045)
         await talk.send()
         try await other.isShown(["(go)", "go"])

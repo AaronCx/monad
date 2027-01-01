@@ -69,6 +69,18 @@ import Testing
         #expect(field.photoNotice == nil)
     }
 
+    /// What did not fit says it already, for whoever taps the button after that.
+    @Test func whyNothingMoreIsSaidOnce() async throws {
+        let stage = try await PhotoStage(set: { await $0.set(takesFiles: true) }), talk = stage.talk, full = "A message has at most 5 photos and files."
+        await talk.tray.add(files: (1...7).map { .text("\($0).log", "\($0)") })
+        talk.tray.asksWhy = true
+        #expect(talk.whyNothingMore == full && talk.photoNotice == "\(full) 2 were not added.")
+        talk.tray.show(talk.tray.attachments)
+        talk.tray.asksWhy = true
+        #expect(talk.photoNotice == full)
+        await stage.end()
+    }
+
     // MARK: Keep a part
 
     @Test func halfOfItStays() {

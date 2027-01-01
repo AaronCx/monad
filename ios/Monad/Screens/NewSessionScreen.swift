@@ -342,8 +342,9 @@ struct NewSessionScreen: View {
     @ViewBuilder private var notices: some View {
         if let problem = new.problem { ProblemLine(text: problem) }
         if let words = new.keepOpen { QuietLine(text: words) }
-        whyNot
+        // This box opens at its end, so why "Start" is off comes behind what became of the last choice.
         if let notice = new.otherNotice { QuietLine(text: notice) }
+        whyNot
         ForEach(Array(new.fileLines.enumerated()), id: \.offset) { QuietLine(text: $0.element) }
         if isLoadingLong { QuietLine(text: PhotoWords.loading(new.tray.reading)) }
         if let notice = new.effortNotice { QuietLine(text: notice) }
