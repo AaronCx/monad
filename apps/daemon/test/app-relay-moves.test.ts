@@ -156,6 +156,24 @@ describe("another relay than before", () => {
   });
 });
 
+describe("a command that was still open while somebody changed the relays", () => {
+  test("changes nothing, so that what was ended does not come back", async () => {
+    const { door, old, next } = await moves();
+    const changed = { status: 409, body: { code: "relay_changed", error: expect.stringContaining("Run it again") } };
+    // It asked while the first relay was called, and somebody ends that before the yes.
+    await door.setRelay(null);
+    expect(await door.setRelay(next.address, old.address, [old.address])).toEqual(changed);
+    expect(places(door)).toEqual([undefined, undefined]);
+    await door.setRelay(old.address);
+    await door.setRelay(next.address);
+    // Two that changed places are not what it asked about either.
+    expect(await door.setRelay(old.address, null, [old.address, next.address])).toEqual(changed);
+    expect(places(door)).toEqual([next.address, old.address]);
+    expect((await door.setRelay(old.address, null, [next.address, old.address])).status).toBe(200);
+    expect(places(door)).toEqual([old.address, undefined]);
+  });
+});
+
 describe("what a phone has heard", () => {
   test("is the relay that the last answer had first, and when it came through each, also behind a restart", async () => {
     const { dir, door, old, next, near, over, relaysOf } = await moves();

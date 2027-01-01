@@ -399,10 +399,14 @@ export class AppDoor {
   /**
    * PUT /v1/app/ways: keeps a line to the relay there, or to none, which ends every connection through any. `before` is the one that is called
    * beside it, and null none. Without a word about that it is the present one, because a phone that is out may know only that: it ends by
-   * what a person does, and by nobody's clock.
+   * what a person does, and by nobody's clock. `calls` are those that were called when the person was asked: one that was ended in between stays so.
    */
-  async setRelay(relay: string | null, before?: string | null): Promise<ControlAnswer> {
-    const [present, old] = this.namedRelays();
+  async setRelay(relay: string | null, before?: string | null, calls?: readonly string[]): Promise<ControlAnswer> {
+    const named = this.namedRelays();
+    const [present, old] = named;
+    if (calls !== undefined && calls.join(" ") !== named.join(" ")) {
+      return refusal(409, "relay_changed", "the relays that monadd calls are others by now than when this command began, so it changed nothing at monadd. Run it again");
+    }
     // To call none needs no word from the database.
     const phones = relay === null ? [] : this.devices.active();
     let stays = before ?? undefined;

@@ -1,6 +1,6 @@
 import { monadStateDir } from "@aaroncx/engine";
 import { type DeviceSummary, RELAY_PORT, type RelayPlace, type RelayStanding, relayPlace, type WaysResponse } from "@aaroncx/protocol";
-import type { PairingControl, Refusal } from "./app-control.ts";
+import type { Beside, PairingControl, Refusal } from "./app-control.ts";
 import { noWayLeft } from "./expose.ts";
 import { endsLineTo } from "./relay-note.ts";
 import { displayText, localTime } from "./render.ts";
@@ -95,24 +95,27 @@ export function whoHeard({ relay, relayBefore }: WaysResponse, devices: readonly
   ];
 }
 
+/** The relays that monadd calls, the present one first. */
+export const callsOf = ({ relay, relayBefore }: Pick<WaysResponse, "relay" | "relayBefore">): string[] => [relay?.address, relayBefore?.address].filter((address) => address !== undefined);
+
 /** What becomes of the relays that monadd calls now when it is told of another one. */
 export interface RelayMove {
   /** The one that it goes on calling beside it, and the one that it called beside that until now. */
   keeps?: string;
   drops?: string;
   /** What to tell it for that (PairingControl.setRelay). */
-  before?: string | null;
+  beside?: Beside;
   /** The running monadd can call only one. */
   isOlder: boolean;
 }
 
 /** `isSame` says of an address whether it is that of the same relay, at another port or by another name: that one has no place beside itself. */
 export function relayMove({ relay, relayBefore }: WaysResponse, devices: readonly DeviceSummary[], address: string, isSame: (other: string) => boolean = () => false): RelayMove {
-  const others = [relay?.address, relayBefore?.address].filter((other) => other !== undefined && other !== address && !isSame(other));
+  const others = callsOf({ relay, relayBefore }).filter((other) => other !== address && !isSame(other));
   const isOlder = relay !== undefined && devices.some(({ relays }) => relays === undefined);
   // Without a phone nobody knows the one from before, and monadd does not keep it then.
   const [keeps, drops] = devices.length === 0 ? [] : others;
-  return { keeps, drops, isOlder, ...(isOlder || devices.length === 0 || relay === undefined ? {} : { before: keeps ?? null }) };
+  return { keeps, drops, isOlder, ...(isOlder || devices.length === 0 || relay === undefined ? {} : { beside: { before: keeps ?? null, calls: callsOf({ relay, relayBefore }) } }) };
 }
 
 export const ONE_ONLY =
@@ -179,7 +182,7 @@ export async function exposeRelay(
       }
     }
   }
-  const named = await control.setRelay(address, move.before);
+  const named = await control.setRelay(address, move.beside);
   if (!named.ok) {
     say(whyNot(named));
     return 1;
@@ -213,9 +216,9 @@ export async function exposeRelay(
   return 0;
 }
 
-/** Has monadd call only the relay at `stays` of the two that it calls now, and says so, or why not. */
-export async function callOnly({ control, terminal }: { control: PairingControl; terminal: Terminal }, stays: string): Promise<boolean> {
-  const ended = await control.setRelay(stays, null);
+/** Has monadd call only the relay at `stays` of the two that it called when it said `ways`, and says so, or why not. */
+export async function callOnly({ control, terminal }: { control: PairingControl; terminal: Terminal }, ways: WaysResponse, stays: string): Promise<boolean> {
+  const ended = await control.setRelay(stays, { before: null, calls: callsOf(ways) });
   terminal.write(ended.ok ? `monadd calls only the relay at ${stays} now.\n` : `${whyNot(ended)}\n`);
   return ended.ok;
 }
@@ -228,7 +231,7 @@ export async function unexposeRelay({ control, terminal, address }: { control: P
     say(whyNot(now));
     return 1;
   }
-  const calls = [now.ways.relay?.address, now.ways.relayBefore?.address].filter((each) => each !== undefined);
+  const calls = callsOf(now.ways);
   if (address !== undefined && !calls.includes(address)) {
     say(`monadd calls no relay at ${address}.${calls.length === 0 ? "" : ` It calls ${calls.join(" and ")}.`} Nothing was changed.`);
     return 1;
@@ -236,7 +239,7 @@ export async function unexposeRelay({ control, terminal, address }: { control: P
   const stays = address === undefined ? undefined : calls.find((each) => each !== address);
   if (stays !== undefined) {
     const lost = whoLoses(now.ways, await control.devices(), stays);
-    if (!(await callOnly({ control, terminal }, stays))) {
+    if (!(await callOnly({ control, terminal }, now.ways, stays))) {
       return 1;
     }
     say(`What came through the one at ${address} was cut. If you run that one, it goes on until you stop it.`);

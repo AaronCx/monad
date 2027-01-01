@@ -200,7 +200,7 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
   const { address, answers, before, beforeThat, move, words } = relay;
   const { host, port } = relayPlace(address) as { host: string; port: number };
   const say = (text: string): void => terminal.write(`${text}\n`);
-  let told = await control.setRelay(address, move?.before);
+  let told = await control.setRelay(address, move?.beside);
   // The first try can be a moment too early, and the next one comes by itself.
   for (const until = performance.now() + (deps.askForMs ?? 15_000); told.ok && performance.now() < until; told = await control.ways()) {
     if (!["trying", "unreachable"].includes(told.ways.relay?.state ?? "")) {
@@ -226,7 +226,9 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
       say("monadd goes on trying.");
     } else {
       // One that took a word about the relay beside it takes one about this too.
-      const back = await (before === undefined || move?.before === undefined ? control.setRelay(before ?? null) : control.setRelay(before, beforeThat ?? null));
+      const back = await (before === undefined || move?.beside === undefined
+        ? control.setRelay(before ?? null)
+        : control.setRelay(before, { before: beforeThat ?? null, calls: move.keeps === undefined ? [address] : [address, move.keeps] }));
       const again = beforeThat === undefined ? `the relay at ${before}` : `the relays at ${before} and ${beforeThat}`;
       say(!back.ok ? whyNot(back) : (words.back ?? (before === undefined ? "monadd calls no relay, as before." : `monadd calls ${again} again, as before.`)));
     }

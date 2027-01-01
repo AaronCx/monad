@@ -32,6 +32,14 @@ export interface Refusal {
 
 export type Answer<T> = ({ ok: true } & T) | Refusal;
 
+/** What becomes of the relays that monadd calls when it is told of another one, as the person read it before the yes. */
+export interface Beside {
+  /** The one that it calls beside it, and null none. */
+  before: string | null;
+  /** Those that it called then, the present one first. Where somebody changed that meanwhile, monadd does nothing and says so. */
+  calls: string[];
+}
+
 /** What `monad device` needs of monadd; tests can stand in for it. */
 export interface PairingControl {
   openPairing(): Promise<Answer<{ pairing: OpenPairingResponse }>>;
@@ -45,10 +53,10 @@ export interface PairingControl {
   ways(): Promise<Answer<{ ways: WaysResponse }>>;
   setHome(home: boolean): Promise<Answer<{ ways: WaysResponse }>>;
   /**
-   * Which relay monadd calls, "<host>:<port>", or null for none. `before` is the one that it calls beside it, and null none. Without it that
-   * is the one that it called until now.
+   * Which relay monadd calls, "<host>:<port>", or null for none. Without a word about the one that it calls beside it that is the one that it
+   * called until now.
    */
-  setRelay(relay: string | null, before?: string | null): Promise<Answer<{ ways: WaysResponse }>>;
+  setRelay(relay: string | null, beside?: Beside): Promise<Answer<{ ways: WaysResponse }>>;
 }
 
 /** One request to the control API: its status, and its answer when that is JSON. */
@@ -143,6 +151,6 @@ export function daemonPairingControl(handle: DaemonHandle): PairingControl {
     },
     ways: () => ways("GET"),
     setHome: (home) => ways("PUT", { home }),
-    setRelay: (relay, before) => ways("PUT", before === undefined ? { relay } : { relay, before }),
+    setRelay: (relay, beside) => ways("PUT", { relay, ...beside }),
   };
 }

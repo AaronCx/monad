@@ -25,7 +25,7 @@ import {
   USUAL_PORT,
 } from "./relay-reach.ts";
 import { BUN_VERSION, type Look, parseLook, RELAY_SHA256, remoteCommand, type Rights, serverScript } from "./relay-server.ts";
-import { callOnly, moveText, ONE_ONLY, type RelayMove, relayLines, relayMove, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
+import { callOnly, callsOf, moveText, ONE_ONLY, type RelayMove, relayLines, relayMove, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
 import { isSshTarget, Ssh } from "./ssh.ts";
 import { isUsualStateDir } from "./starter.ts";
 import { starterHere, starterInUse } from "./starters.ts";
@@ -601,7 +601,7 @@ async function callNone({ terminal, control, home }: RelayDeps): Promise<boolean
 
 /** What is true once monadd no longer calls the relay that `isTheOne` names, in words for the person before the yes, and what makes it so. */
 async function endOf(deps: RelayDeps, ways: WaysResponse, isTheOne: (address: string) => boolean): Promise<{ text: string[]; run(): Promise<boolean> } | undefined> {
-  const calls = [ways.relay?.address, ways.relayBefore?.address].filter((address) => address !== undefined);
+  const calls = callsOf(ways);
   if (!calls.some(isTheOne)) {
     return undefined;
   }
@@ -612,7 +612,7 @@ async function endOf(deps: RelayDeps, ways: WaysResponse, isTheOne: (address: st
   const isOld = stays === ways.relay?.address;
   return {
     text: [`monadd then calls only the relay at ${stays}${isOld ? "" : ", the one from before, which is the present one again"}.`, ...whoLoses(ways, await deps.control.devices(), stays)],
-    run: () => callOnly(deps, stays),
+    run: () => callOnly(deps, ways, stays),
   };
 }
 
@@ -759,7 +759,7 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
       }
     } else if (isThere && now.ok && saved === undefined) {
       const noted = savedOnes(readNote(home)).map(({ address }) => address);
-      const [other, ...more] = [now.ways.relay?.address, now.ways.relayBefore?.address].filter((address) => address !== undefined && !noted.includes(address));
+      const [other, ...more] = callsOf(now.ways).filter((address) => !noted.includes(address));
       // Where no note says whose address that is, the two can only be compared by what ssh says, and that is not always what phones are told.
       if (other !== undefined) {
         say(

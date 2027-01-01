@@ -472,12 +472,13 @@ export type ForbidResponse = z.infer<typeof ForbidResponseSchema>;
 /**
  * Body of PUT /v1/app/ways, which switches one of monad's own ways (decision record 0023): whether the door for the home network may be
  * open, or where the relay is, with null for none. Another relay than before is called beside that one while a phone is paired. `before`
- * says which one is called beside it instead, and null is none: to end one of two, or where the relay itself has moved.
+ * says which one is called beside it instead, and null is none: to end one of two, or where the relay itself has moved. `calls` are those that monadd
+ * called when the person was asked, the present one first. It changes nothing where it calls others by now: what somebody ended meanwhile does not come back.
  */
 export const SetWaysRequestSchema = z.union([
   z.strictObject({ home: z.boolean() }),
   z.strictObject({ relay: RelayAddressSchema.nullable() }),
-  z.strictObject({ relay: RelayAddressSchema, before: RelayAddressSchema.nullable() }),
+  z.strictObject({ relay: RelayAddressSchema, before: RelayAddressSchema.nullable(), calls: z.array(RelayAddressSchema) }),
 ]);
 export type SetWaysRequest = z.infer<typeof SetWaysRequestSchema>;
 

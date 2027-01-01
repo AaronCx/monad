@@ -270,10 +270,10 @@ describe("where a relay is", () => {
   });
 
   test("one way is switched at a time", () => {
-    for (const right of [{ home: true }, { home: false }, { relay: "relay.example.net:7334" }, { relay: null }, { relay: "relay.example.net:7334", before: "203.0.113.5:443" }, { relay: "relay.example.net:7334", before: null }]) {
+    for (const right of [{ home: true }, { home: false }, { relay: "relay.example.net:7334" }, { relay: null }, { relay: "relay.example.net:7334", before: "203.0.113.5:443", calls: ["203.0.113.5:443"] }, { relay: "relay.example.net:7334", before: null, calls: [] }]) {
       expect(SetWaysRequestSchema.parse(right)).toEqual(right);
     }
-    for (const wrong of [{}, { home: true, relay: null }, { relay: "relay.example.net" }, { relay: false }, { relay: null, port: 1 }, { relay: null, before: "203.0.113.5:443" }, { relay: "relay.example.net:7334", before: "203.0.113.5" }, { before: null }]) {
+    for (const wrong of [{}, { home: true, relay: null }, { relay: "relay.example.net" }, { relay: false }, { relay: null, port: 1 }, { relay: null, before: "203.0.113.5:443", calls: [] }, { relay: "relay.example.net:7334", before: "203.0.113.5", calls: [] }, { relay: "relay.example.net:7334", before: null }, { relay: "relay.example.net:7334", calls: [] }, { before: null, calls: [] }]) {
       expect({ wrong, ok: SetWaysRequestSchema.safeParse(wrong).success }).toEqual({ wrong, ok: false });
     }
   });

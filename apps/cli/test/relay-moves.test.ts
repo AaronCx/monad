@@ -407,6 +407,18 @@ Pocket has not heard of the relay at ${second.address} yet. ${STRANDED}
     expect(await places()).toEqual([third.address, second.address]);
   });
 
+  test("is not called again by a command that was still open when somebody ended it", async () => {
+    const { second, places, expose, unexpose } = await exposed("Pocket");
+    const { code, text } = await expose(second, [
+      async () => {
+        expect((await unexpose()).code).toBe(0);
+        return "y";
+      },
+    ]);
+    expect({ code, places: await places() }).toEqual({ code: 1, places: [undefined, undefined] });
+    expect(text).toEndWith("\nthe relays that monadd calls are others by now than when this command began, so it changed nothing at monadd. Run it again.\n");
+  });
+
   test("as somebody types it: the list, and the end of one of the two", async () => {
     const { home, first, second, expose, places } = await exposed("Pocket");
     await expose(second);
