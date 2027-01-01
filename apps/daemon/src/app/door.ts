@@ -110,6 +110,8 @@ export interface AppDoorOptions {
   log?: (line: string) => void;
   /** The listener started (its port) or stopped (undefined): monadd.json says which. */
   onListening?: (port: number | undefined) => void;
+  /** A paired phone asked for something, on whichever way. The computer stays awake for a while then (awake.ts). */
+  onPhone?: () => void;
 }
 
 /** A refusal of the master listener's /v1/app routes, in the control API's shape. */
@@ -876,6 +878,7 @@ export class AppDoor {
       limiter: this.limiter,
       connections: this.connections,
       onLastAnswer: (reply) => this.waitForLastAnswer(reply),
+      onPhone: this.options.onPhone,
       requestTimeoutMs: this.options.requestTimeoutMs,
       provenTimeoutMs: this.options.provenTimeoutMs,
       log: this.log,

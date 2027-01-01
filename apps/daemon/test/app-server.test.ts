@@ -35,6 +35,8 @@ interface Setup {
   machineId: string;
   lines: string[];
   ports: Array<number | undefined>;
+  /** One for each request of a paired phone that the computer stays awake for. */
+  asked: string[];
 }
 
 let cleanups: Array<() => Promise<void> | void> = [];
@@ -66,6 +68,7 @@ function setup(
   writeAppConfig({ machineId, address: ADDRESS }, join(home, "app.json"));
   const lines: string[] = [];
   const ports: Array<number | undefined> = [];
+  const asked: string[] = [];
   const sessions = sessionsOf(home);
   const door = new AppDoor({
     ...sessions,
@@ -81,13 +84,14 @@ function setup(
     mixed: options.mixed,
     log: (line) => lines.push(line),
     onListening: (port) => ports.push(port),
+    onPhone: () => asked.push("phone"),
   });
   cleanups.push(async () => {
     await door.close();
     sessions.store.close();
     await removeDir(home);
   });
-  return { door, home, machineId, lines, ports };
+  return { door, home, machineId, lines, ports, asked };
 }
 
 /** The door of the same MONAD_HOME after monadd was started again, with the devices that were paired by then. */
@@ -426,6 +430,29 @@ describe("the filters, before anything else", () => {
     // The device's id is no secret, and what the proof says of it is: only its phone hears of the revocation.
     s.door.revoke(phone.deviceId as string, "computer");
     expect(said(await phone.machine())).toEqual(refused(401, "device_revoked"));
+  });
+
+  test("only a paired phone whose proof fits keeps the computer awake: no pairing, no stranger, no request again and no revoked phone", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const other = await pairedPhone(s, "Keeps the listener open");
+    expect(s.asked).toEqual([]);
+    const request = phone.prepare("GET", "/app/v1/machine");
+    expect((await phone.deliver(request)).status).toBe(200);
+    expect(s.asked).toHaveLength(1);
+    expect(said(await phone.deliver(request))).toEqual(refused(409, "request_repeated"));
+    for (const options of [{ auth: false }, { headers: { "monad-device": other.deviceId as string } }, { fields: { machineId: crypto.randomUUID() } }]) {
+      expect((await phone.machine({ ...options, unsigned: true })).status).toBe(401);
+    }
+    expect(said(await phone.send("GET", "/app/v1/nothing"))).toEqual(refused(404, "not_found"));
+    phone.login = "someone-else@example.com";
+    expect(said(await phone.machine())).toEqual(refused(403, "login_refused"));
+    phone.login = LOGIN;
+    s.door.revoke(phone.deviceId as string, "computer");
+    expect(said(await phone.machine())).toEqual(refused(401, "device_revoked"));
+    expect(s.asked).toHaveLength(1);
+    expect((await other.machine()).status).toBe(200);
+    expect(s.asked).toHaveLength(2);
   });
 
   test("a request that asks to switch protocols, or for a tunnel, is cut at once and reaches nothing", async () => {

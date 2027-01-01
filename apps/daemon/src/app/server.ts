@@ -55,6 +55,8 @@ export interface AppServerOptions {
   connections: DeviceConnections;
   /** The answer goes to a phone that is no longer paired, so the listener must not close before it is out. */
   onLastAnswer: (reply: Reply) => void;
+  /** A device asked for something, and every check up to the handler let it through. It is not waited for. */
+  onPhone?: () => void;
   bodyLimitBytes?: number;
   requestTimeoutMs?: number;
   /** For tests. */
@@ -378,6 +380,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
     }
     try {
       if (device) {
+        options.onPhone?.();
         try {
           if (device.address === undefined) {
             services.devices.keepAddress(device.id, fields.address);

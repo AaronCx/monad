@@ -213,6 +213,10 @@ describe("monadd's app door", () => {
     expect(said(await first.collect({ nonce: toBase64Url(new Uint8Array(32)) }))).toEqual(refused(401, "nonce_refused"));
   });
 
+  test("nobody who only pairs keeps the computer awake", async () => {
+    expect((await master("GET", "/v1/awake")).json).toEqual({ setting: "turns", held: false, needs: [] });
+  });
+
   test("the digits the phone shows confirm it on the computer, which alone answers the four that go back", async () => {
     expect((await confirm(pairing.opened.id, "12345")).status).toBe(400);
     const confirmed = await confirm(pairing.opened.id, first.digits());
@@ -313,6 +317,16 @@ describe("monadd's app door", () => {
     }
     first.login = LOGIN;
     expect((await first.machine()).status).toBe(200);
+  });
+
+  test("its requests keep the computer awake for ten minutes", async () => {
+    const from = Date.now();
+    expect((await first.machine()).status).toBe(200);
+    const { status, json } = await master("GET", "/v1/awake");
+    expect({ status, setting: json.setting, needs: json.needs }).toEqual({ status: 200, setting: "turns", needs: [{ kind: "phone", until: expect.any(String) }] });
+    const minutes = (Date.parse(json.needs[0].until) - from) / 60_000;
+    expect(minutes).toBeGreaterThanOrEqual(10);
+    expect(minutes).toBeLessThan(11);
   });
 
   test("the paired phone has the computer's list of the AIs that go on at a limit, as `monad next set` wrote it, and can switch it off", async () => {

@@ -11,6 +11,7 @@ import {
   SessionWriteError,
 } from "@aaroncx/engine";
 import {
+  type AwakeResponse,
   type DaemonStatus,
   type GoBackResponse,
   type HarnessEntry,
@@ -27,6 +28,7 @@ import {
   MixedSessionsQuerySchema,
   MixedTurnRequestSchema,
   MixedTurnSubmissionSchema,
+  PutAwakeRequestSchema,
   ReviewRequestSchema,
   type ReviewStreamLine,
   type SessionId,
@@ -39,12 +41,13 @@ import {
   UpdateSessionRequestSchema,
   type UpdateSessionResponse,
 } from "@aaroncx/protocol";
+import type { Awake } from "./awake.ts";
 
 /**
  * The control API: plain JSON beside ACP for what the protocol does not
  * cover (cross-repo session listing, daemon introspection, the review
  * playbook, mode switches, the way back to a session's first AI, session
- * titles, shutdown). Runs behind the same bearer check as /acp; the
+ * titles, whether the computer stays awake, shutdown). Runs behind the same bearer check as /acp; the
  * transport wrapper calls this only for authenticated non-ACP paths.
  */
 
@@ -60,6 +63,8 @@ export interface ControlDeps {
   harnesses?: () => Promise<HarnessEntry[]>;
   /** Has a session ask a person again (AppDoor.askAgain). False when it asked already. */
   askAgain?: (id: SessionId) => boolean;
+  /** Whether monadd keeps the computer awake, and when it does (awake.ts). */
+  awake?: Pick<Awake, "now" | "set">;
   version: string;
   startedAt: Date;
   /** Starts the daemon's graceful shutdown (main.ts). Must not throw. */
@@ -471,6 +476,31 @@ async function handleMixed(
   }
 }
 
+/** GET and PUT /v1/awake (decision record 0029): what `monad daemon awake` calls. No phone has a route for either. */
+async function handleAwake(awake: Pick<Awake, "now" | "set">, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  try {
+    if (req.method === "GET") {
+      sendJson(res, 200, (await awake.now()) satisfies AwakeResponse);
+      return;
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(await readBody(req));
+    } catch (error) {
+      sendJson(res, 400, { error: `unreadable body: ${errorMessage(error)}` });
+      return;
+    }
+    const asked = PutAwakeRequestSchema.safeParse(body);
+    if (!asked.success) {
+      sendJson(res, 400, { error: 'expected {"setting": "always" | "turns" | "never"}' });
+      return;
+    }
+    sendJson(res, 200, (await awake.set(asked.data.setting)) satisfies AwakeResponse);
+  } catch (error) {
+    sendJson(res, 500, { error: errorMessage(error) });
+  }
+}
+
 export function createControlHandler(deps: ControlDeps) {
   return (req: IncomingMessage, res: ServerResponse): void => {
     const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
@@ -493,6 +523,10 @@ export function createControlHandler(deps: ControlDeps) {
     const mixedMatch = /^\/v1\/mixed(?:\/([^/]+)(?:\/(turn|cancel|cancel-turn|prepare|preview|confirm))?)?$/.exec(pathname);
     if (mixedMatch && deps.mixed) {
       void handleMixed(deps.mixed, req, res, mixedMatch[1], mixedMatch[2], searchParams);
+      return;
+    }
+    if (pathname === "/v1/awake" && deps.awake && (req.method === "GET" || req.method === "PUT")) {
+      void handleAwake(deps.awake, req, res);
       return;
     }
     if (req.method === "POST") {

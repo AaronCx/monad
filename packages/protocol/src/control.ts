@@ -60,6 +60,53 @@ export const ListHarnessesResponseSchema = z.object({ backends: z.array(HarnessE
 export type ListHarnessesResponse = z.infer<typeof ListHarnessesResponseSchema>;
 
 /**
+ * When monadd keeps its computer from falling asleep by itself (decision record 0029). `turns`: while it is needed, which is the
+ * default. `always`: for as long as it is plugged in, and on battery as with `turns`. `never`: not at all.
+ */
+export const AwakeSettingSchema = z.enum(["always", "turns", "never"]);
+export type AwakeSetting = z.infer<typeof AwakeSettingSchema>;
+
+/** So long a question that waits keeps the computer awake, from the last thing that happened in its session. */
+export const AWAKE_QUESTION_MINUTES = 30;
+/** The same after each request of a paired phone. */
+export const AWAKE_PHONE_MINUTES = 10;
+/** With less than this in its battery nothing keeps a computer awake that is not plugged in. */
+export const AWAKE_LOW_PERCENT = 20;
+
+/**
+ * What needs the computer awake. `turns`: sessions that work, whoever began that. `questions`: sessions that wait for an answer. `phone`:
+ * a paired phone asked for something. `moment`: the last of these has just ended. `until` is when it is over if nothing more happens.
+ */
+export const AwakeNeedSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("always") }),
+  z.object({ kind: z.literal("turns"), count: z.int().positive() }),
+  z.object({ kind: z.literal("questions"), count: z.int().positive(), until: z.iso.datetime() }),
+  z.object({ kind: z.literal("phone"), until: z.iso.datetime() }),
+  z.object({ kind: z.literal("moment"), until: z.iso.datetime() }),
+]);
+export type AwakeNeed = z.infer<typeof AwakeNeedSchema>;
+
+/** Whether the computer is plugged in, and what its battery has, where the system says it. */
+export const PowerSchema = z.object({ source: z.enum(["plugged", "battery", "unknown"]), percent: z.number().optional() });
+export type Power = z.infer<typeof PowerSchema>;
+
+/** Body of PUT /v1/awake. */
+export const PutAwakeRequestSchema = z.strictObject({ setting: AwakeSettingSchema });
+
+/** Answer of GET and PUT /v1/awake. */
+export const AwakeResponseSchema = z.object({
+  setting: AwakeSettingSchema,
+  /** Whether monadd keeps it awake now. It can be false although something needs it: with a low battery, or for the reason in `error`. */
+  held: z.boolean(),
+  needs: z.array(AwakeNeedSchema),
+  /** Only where it was looked at, because something depends on it. */
+  power: PowerSchema.optional(),
+  /** Why this system does not let monadd do it. */
+  error: z.string().optional(),
+});
+export type AwakeResponse = z.infer<typeof AwakeResponseSchema>;
+
+/**
  * Contents of ~/.monad/monadd.json, written by the daemon on startup and
  * read by the CLI to discover a running daemon.
  */
