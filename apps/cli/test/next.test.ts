@@ -100,7 +100,7 @@ describe("set", () => {
      Not now: Codex is not signed in.
 
 This holds for each of them, until you take it off the list:
-- It goes on in every chat of yours where another AI reaches its limit, older chats too: in a registered folder, in a copy of one, and in none. Reviews, fixes, pull requests and a folder that was only picked on a phone are left out.
+- It goes on in every chat of yours where another AI reaches its limit, older chats too: in a registered folder, in a copy of one, and in a chat without a folder. Left out are folders that are not registered or were only picked on a phone, reviews, fixes, pull requests and mixed sessions.
 - It gets your messages, the answers and what was done, but not the private thinking of the first. What a chat holds goes along: a password or a key in it too, unless monad knows it as one.
 - It may read files again, very long chats are shortened, and a local model is weaker.
 - It asks before it acts, also where nothing asked before.
