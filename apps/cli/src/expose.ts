@@ -5,6 +5,7 @@ import {
   ADMIN_DNS_PAGE,
   findTailscale,
   funnelOn,
+  type PortUse,
   parseStatus,
   portUse,
   runTailscale,
@@ -128,58 +129,80 @@ async function serveConfig(tailscale: string[]): Promise<unknown | string> {
   }
 }
 
-export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> {
-  const { terminal } = deps;
-  const say = (text: string): void => terminal.write(`${text}\n`);
-  const tailscale = deps.tailscale;
+/** How the way through Tailscale stands: this computer's address there, and what Tailscale does with that port now. */
+interface DoorLook {
+  tailscale: string[];
+  address: string;
+  dnsName: string;
+  use: Exclude<PortUse, { kind: "other" }>;
+}
+
+/** Asks Tailscale, and changes nothing. Where the door cannot be published, a sentence that says why. */
+async function lookAtDoor(tailscale: string[] | undefined): Promise<DoorLook | string> {
   if (!tailscale) {
-    say(NOT_FOUND);
-    return 1;
+    return NOT_FOUND;
   }
   const state = await tailscaleState(tailscale);
   if (typeof state === "string") {
-    say(state);
-    return 1;
+    return state;
   }
   if (state.backendState !== "Running") {
-    say(`Tailscale is not connected (its state is ${state.backendState}). Start it and log in, then run this again.`);
-    return 1;
+    return `Tailscale is not connected (its state is ${state.backendState}). Start it and log in, then run this again.`;
   }
   if (!state.dnsName) {
-    say(`This machine has no name in Tailscale's DNS. Switch MagicDNS on for the tailnet (${ADMIN_DNS_PAGE}), then run this again.`);
-    return 1;
+    return `This machine has no name in Tailscale's DNS. Switch MagicDNS on for the tailnet (${ADMIN_DNS_PAGE}), then run this again.`;
   }
   if (!state.https) {
-    say(
-      `HTTPS certificates are off in this tailnet. Switch them on in Tailscale's admin console, on the DNS page under HTTPS Certificates (${ADMIN_DNS_PAGE}), then run this again.`,
-    );
-    return 1;
+    return `HTTPS certificates are off in this tailnet. Switch them on in Tailscale's admin console, on the DNS page under HTTPS Certificates (${ADMIN_DNS_PAGE}), then run this again.`;
   }
   const address = `https://${state.dnsName}:${SERVE_PORT}`;
   if (!TailnetAddressSchema.safeParse(address).success) {
-    say(
-      `${address} cannot be monad's address for phones. They take only a name that ends in .ts.net and has no part that begins with xn--; give this machine such a one in Tailscale, then run this again.`,
-    );
-    return 1;
+    return `${address} cannot be monad's address for phones. They take only a name that ends in .ts.net and has no part that begins with xn--; give this machine such a one in Tailscale, then run this again.`;
   }
   const config = await serveConfig(tailscale);
   if (typeof config === "string") {
-    say(config);
-    return 1;
+    return config;
   }
   if (funnelOn(config, SERVE_PORT)) {
-    say(
-      `Funnel is on for port ${SERVE_PORT} of this machine, which would put monad's door on the internet. Turn Funnel off for that port first; tailscale funnel status shows it.`,
-    );
-    return 1;
+    return `Funnel is on for port ${SERVE_PORT} of this machine, which would put monad's door on the internet. Turn Funnel off for that port first; tailscale funnel status shows it.`;
   }
-  const appPort = deps.appPort ?? deps.runningAppPort ?? APP_DEFAULT_PORT;
-  const target = `http://127.0.0.1:${appPort}`;
   const use = portUse(config, SERVE_PORT);
   if (use.kind === "other") {
-    say(`tailscale serve uses port ${SERVE_PORT} for something else already (tailscale serve status shows it). monad leaves it alone.`);
+    return `tailscale serve uses port ${SERVE_PORT} for something else already (tailscale serve status shows it). monad leaves it alone.`;
+  }
+  return { tailscale, address, dnsName: state.dnsName, use };
+}
+
+/**
+ * Whether Tailscale leads to monad's door at the address in app.json. That file alone says only that it once did: the person can be
+ * signed out since, or have taken the entry away. The door has a port to compare with only while a phone is paired or pairs.
+ */
+export async function isLedHere({ tailscale, configPath, runningAppPort }: Omit<DoorDeps, "terminal">): Promise<boolean> {
+  const config = readAppConfig(configPath);
+  if (!isPublished(config)) {
+    return false;
+  }
+  const look = await lookAtDoor(tailscale);
+  return (
+    typeof look !== "string" &&
+    look.address === config?.address &&
+    look.use.kind === "monad" &&
+    (runningAppPort === undefined || look.use.target === targetOf(runningAppPort))
+  );
+}
+
+const targetOf = (appPort: number): string => `http://127.0.0.1:${appPort}`;
+
+export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> {
+  const { terminal } = deps;
+  const say = (text: string): void => terminal.write(`${text}\n`);
+  const look = await lookAtDoor(deps.tailscale);
+  if (typeof look === "string") {
+    say(look);
     return 1;
   }
+  const { tailscale, address, dnsName, use } = look;
+  const target = targetOf(deps.appPort ?? deps.runningAppPort ?? APP_DEFAULT_PORT);
   if (use.kind === "monad" && use.target !== target) {
     const saved = readAppConfig(deps.configPath);
     say(
@@ -193,7 +216,7 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
   if (use.kind === "free") {
     say(`This publishes monad's door for phones at ${address}.`);
     say(
-      `Tailscale gets an HTTPS certificate for ${state.dnsName}, which puts this machine's name in the public certificate logs for good. Only devices in the same Tailscale network can connect to that address, and of those only phones you pair get in.`,
+      `Tailscale gets an HTTPS certificate for ${dnsName}, which puts this machine's name in the public certificate logs for good. Only devices in the same Tailscale network can connect to that address, and of those only phones you pair get in.`,
     );
     if (!deps.yes) {
       if (!terminal.interactive) {

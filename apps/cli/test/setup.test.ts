@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLAUDE_AGENT_ACP } from "@aaroncx/backends";
@@ -153,6 +153,8 @@ describe("monad setup", () => {
     expect((await daemonPairingControl(handle).devices()).map(({ name }) => name)).toEqual(["Pocket"]);
     expect(readAppConfig()?.address).toBe(ADDRESS);
 
+    // A monadd of these tests gets a free port only when the first phone pairs. The usual one has its own from the start.
+    serves(served()?.appPort as number);
     const again = await setup([]);
     expect({ code: again.code, asked: again.asked }).toEqual({ code: 0, asked: [] });
     expect(again.output).toContain(`monadd runs (pid ${served()?.pid}).`);
@@ -160,6 +162,45 @@ describe("monad setup", () => {
     expect(again.output).toContain(`Phones reach this computer through Tailscale, at ${ADDRESS}.`);
     expect(again.output).toContain("Paired: Pocket.");
     expect(again.output).toContain("\nEverything is set up.\n");
+
+    rmSync(join(tailscale, "serve.json"));
+    const gone = await setup(["n", "n"]);
+    expect({ code: gone.code, asked: gone.asked }).toEqual({ code: 0, asked: [PUBLISH, OPEN] });
+    expect(gone.output).not.toContain("Phones reach this computer through Tailscale");
+    expect(gone.output).toContain("\nLeft for later: The way for your phone. monad setup goes on there.\n");
+  });
+
+  test("an address that is saved is a way only while Tailscale leads here", async () => {
+    await setup(["", "", "y", "n"]);
+    const there = await setup(["", "n"]);
+    expect(there.asked).toEqual([FOLDER, PAIR]);
+    expect(there.output).toContain(`Phones reach this computer through Tailscale, at ${ADDRESS}.\n`);
+
+    hasTailscale("NeedsLogin");
+    const out = await setup(["", "n"]);
+    expect(out.asked).toEqual([FOLDER, OPEN]);
+    expect(out.output).toContain(`Phones look for this computer at ${ADDRESS}, and Tailscale does not lead here from there now.`);
+    expect(out.output).toContain("Tailscale is not connected (its state is NeedsLogin).");
+    expect(out.output).toContain("No phone can pair before it has a way to come here.");
+    // At home a phone can come all the same. What is wrong with the other way is still said.
+    await setup(["", "y", "n"]);
+    const home = await setup(["", "n"]);
+    expect(home.asked).toEqual([FOLDER, PAIR]);
+    expect(home.output).toContain("Tailscale is not connected (its state is NeedsLogin).");
+    expect(home.output).toContain("The door for the home network opens when you pair a phone");
+    expect(home.output).toContain("\nLeft for later: A folder for your phone, The way for your phone, Your phone.");
+
+    hasTailscale("Running");
+    rmSync(join(tailscale, "serve.json"));
+    const back = await setup(["", "y", "n"]);
+    expect(back.asked).toEqual([FOLDER, PUBLISH, PAIR]);
+    expect(back.output).toContain("\nLeft for later: A folder for your phone, Your phone.");
+    const quiet = new FakeTerminal({ interactive: false });
+    rmSync(join(tailscale, "serve.json"));
+    expect(await runSetup(quiet)).toBe(1);
+    expect(quiet.output).toContain("and Tailscale does not lead here from there now.");
+    expect(quiet.output).toContain(`\nIt would ask: ${PUBLISH}\n`);
+    expect(quiet.output).not.toContain(OPEN);
   });
 
   test("each step can be left out, and then nothing is there that was not before", async () => {

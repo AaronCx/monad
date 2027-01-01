@@ -16,7 +16,7 @@ import { monadStateDir, readAppConfig } from "@aaroncx/engine";
 import { daemonPairingControl } from "./app-control.ts";
 import { install } from "./autostart.ts";
 import { type DaemonHandle, findRunningDaemon, startDaemon } from "./daemon.ts";
-import { exposeDoor, isPublished, probeAddress, tailscaleForExpose } from "./expose.ts";
+import { exposeDoor, isLedHere, isPublished, probeAddress, tailscaleForExpose } from "./expose.ts";
 import { lookAgain, reasonOf } from "./harness.ts";
 import { exposeHome, homeLine } from "./home-door.ts";
 import { isUsualStateDir, notByItself } from "./launchd.ts";
@@ -202,36 +202,41 @@ async function folder({ say, ask, terminal }: Setup, handle: DaemonHandle | unde
 }
 
 /** Whether a phone that is not paired yet can come here. Through a relay it cannot. */
-function hasWay(): boolean {
-  const config = readAppConfig();
-  return isPublished(config) || config?.home === true;
-}
+const hasWay = async (): Promise<boolean> => readAppConfig()?.home === true || (await isLedHere(tailscaleForExpose()));
 
 const A_RELAY = "a relay of your own (monad device expose --relay <host:port>), through which a phone that is paired comes from anywhere. No phone pairs through one.";
 
 async function way({ say, ask, asking, probe }: Setup, handle: DaemonHandle | undefined): Promise<Outcome> {
   const control = handle && daemonPairingControl(handle);
   const config = readAppConfig();
-  if (hasWay()) {
-    if (isPublished(config)) {
-      say(`Phones reach this computer through Tailscale, at ${config?.address}.`);
-    }
-    const now = await control?.ways();
-    for (const line of now?.ok ? homeLine(now.ways) : config?.home ? ["The door for the home network is switched on."] : []) {
-      say(line);
-    }
-    return !isPublished(config) && now?.ok && now.ways.closed?.code === "cannot_open" ? "failed" : "there";
-  }
   const door = { ...tailscaleForExpose(), probe };
-  say("There are two ways for a phone to come to this computer, and one is enough:");
-  say(
-    `  From everywhere, with Tailscale, a private network of your own devices. It needs Tailscale here and on the phone, with the same account. ${
-      door.tailscale ? "It is installed here." : "It is not here: get it from https://tailscale.com/download, and run monad setup again."
-    }`,
-  );
-  say("  At home, in the same network as this computer. It needs nothing else here, and on the phone a monad app that can pair without Tailscale, which older ones cannot.");
+  const isHome = config?.home === true;
+  const wasPublished = isPublished(config);
+  const isLed = await isLedHere(door);
+  if (isLed) {
+    say(`Phones reach this computer through Tailscale, at ${config?.address}.`);
+  } else if (wasPublished) {
+    say(`Phones look for this computer at ${config?.address}, and Tailscale does not lead here from there now. If you do not want that way any more, monad device unexpose ends it.`);
+  }
+  const now = isHome ? await control?.ways() : undefined;
+  for (const line of now?.ok ? homeLine(now.ways) : isHome ? ["The door for the home network is switched on."] : []) {
+    say(line);
+  }
+  const isHomeShut = now?.ok && now.ways.closed?.code === "cannot_open";
+  if (isLed || (isHome && !wasPublished)) {
+    return isHomeShut && !isLed ? "failed" : "there";
+  }
+  if (!wasPublished) {
+    say("There are two ways for a phone to come to this computer, and one is enough:");
+    say(
+      `  From everywhere, with Tailscale, a private network of your own devices. It needs Tailscale here and on the phone, with the same account. ${
+        door.tailscale ? "It is installed here." : "It is not here: get it from https://tailscale.com/download, and run monad setup again."
+      }`,
+    );
+    say("  At home, in the same network as this computer. It needs nothing else here, and on the phone a monad app that can pair without Tailscale, which older ones cannot.");
+  }
   if (control === undefined || !asking.interactive) {
-    for (const question of [...(door.tailscale ? ["Publish it? [y/N] "] : []), "Open it? [y/N] "]) {
+    for (const question of [...(door.tailscale ? ["Publish it? [y/N] "] : []), ...(isHome ? [] : ["Open it? [y/N] "])]) {
       await ask(question);
     }
     return "left";
@@ -247,11 +252,15 @@ async function way({ say, ask, asking, probe }: Setup, handle: DaemonHandle | un
     },
   };
   say("");
-  if (door.tailscale && (await exposeDoor({ ...door, terminal, yes: false, asksAlways: true })) === 0) {
-    say(`You can add the door at home (monad device expose --home), or ${A_RELAY}`);
+  const hasTried = door.tailscale !== undefined || wasPublished;
+  if (hasTried && (await exposeDoor({ ...door, terminal, yes: false, asksAlways: true })) === 0) {
+    say(`You can add ${isHome ? "" : "the door at home (monad device expose --home), or "}${A_RELAY}`);
     return "there";
   }
-  if (door.tailscale) {
+  if (isHome) {
+    return hasAgreed || isHomeShut ? "failed" : "left";
+  }
+  if (hasTried) {
     say("\nSo not with Tailscale now. At home:");
   }
   if ((await exposeHome({ control, terminal, yes: false })) === 0) {
@@ -271,7 +280,7 @@ async function phone({ say, wants, terminal }: Setup, handle: DaemonHandle | und
   if (control === undefined) {
     say(NOT_KNOWN);
   }
-  if (terminal.interactive && !hasWay()) {
+  if (terminal.interactive && !(await hasWay())) {
     say("No phone can pair before it has a way to come here. Then: monad device pair");
     return "left";
   }

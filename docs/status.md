@@ -102,7 +102,8 @@ It has only the order and the questions. Each step is done by what the single co
   most of the download. Node.js 22 or later still has to be there, and setup says so where it is not.
 - **Who is signed in** it learns from Claude Code's own `auth status`, as `monad harness` does, and prints the command for the sign-in. It never reads the sign-in.
 - **monadd starts by itself** where a Mac can have that. Elsewhere setup says that nothing starts it after a restart but the next monad command.
-- **Two ways for the phone,** Tailscale first and then the door at home. A relay is only named as an addition, because no phone pairs through one.
+- **Two ways for the phone,** Tailscale first and then the door at home. A relay is only named as an addition, because no phone pairs through one. An address that is saved counts as a way only while
+  Tailscale still leads here: setup asks Tailscale each time, and says what is wrong.
 - **The lines that are printed for a hand** (Claude Code, Codex, opencode) were wrong in three ways: for a folder with a blank in its path, for PowerShell, and where a folder further up has a package.json, where Bun then put everything.
   One function writes them now, and a test runs each as it is printed, in `sh` or in PowerShell.
 - The tests are for all three systems of CI, except for the one at a real terminal, which is not for Windows, and the one with a stand-in for launchd, which is for a Mac.
