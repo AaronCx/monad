@@ -13,11 +13,28 @@ public enum FileWords {
         return all % 10 == 0 ? "\(all / 10) \(unit)" : "\(all / 10).\(all % 10) \(unit)"
     }
 
-    /// In a conversation, as the words there are called. `name`: as it is shown.
-    public static func yours(_ name: String, _ size: Int?) -> String { "You: file \([name, size.map(self.size)].compactMap(\.self).joined(separator: ", "))" }
+    /// Where one writes. `name`: as it is shown.
+    public static func chosen(_ name: String, _ size: Int?) -> String { "File \(named(name, size))" }
+    /// In a conversation, as the words there are called.
+    public static func yours(_ name: String, _ size: Int?) -> String { "You: file \(named(name, size))" }
+    private static func named(_ name: String, _ size: Int?) -> String { [name, size.map(self.size)].compactMap(\.self).joined(separator: ", ") }
 
     /// Below those of a message that can be seen, where it has more than any app of monad sends.
     public static func notShown(_ count: Int) -> String { "\(count) more \(count == 1 ? "file is" : "files are") not shown here." }
+
+    // MARK: What is in it
+
+    /// On its card, in the place of its size.
+    public static let waitsForAnswer = "Waits for your answer"
+    public static let nothingInIt = "Only blanks and empty lines."
+    /// For those who hear the card. `lines`: as it shows them.
+    public static func begins(_ lines: [String]) -> String { lines.isEmpty ? nothingInIt : "It begins with: \(lines.joined(separator: "\n"))" }
+    /// Above its text.
+    public static func length(_ bytes: Int, lines: Int) -> String {
+        "\(size(bytes)), \(lines == 1 ? "1 line" : "\(lines.formatted(.number.locale(Locale(identifier: "en_US")))) lines")"
+    }
+    /// Of the text of a PDF. White letters on white are text too, and an agent follows them where nobody has seen them.
+    static func ofPDF(isPart: Bool) -> String { "This is \(isPart ? "a part of the" : "all the") text in the PDF, also what its pages do not show." }
 
     // MARK: Of one that waits
 

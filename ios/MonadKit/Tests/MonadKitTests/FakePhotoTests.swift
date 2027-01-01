@@ -304,7 +304,7 @@ import Testing
         // What waits keeps its photos, also when the computer does not.
         await studio.forget(photo: Self.one.sha256)
         #expect(try await phone.client.queue(in: session.id, signatures: false).prompts.map(\.photos) == [1])
-        #expect(try await phone.client.message(ofWaiting: "p2", in: session.id) == Self.message("p2", "Read the whiteboard", Self.one))
+        #expect(try await phone.client.message(ofWaiting: "p2", in: session.id)?.prompt == Self.message("p2", "Read the whiteboard", Self.one))
         await studio.letVendorGo()
         try await eventually("the second message went to the agent") { try await phone.client.session(session.id).title == "Read the whiteboard" }
         #expect(await studio.log(of: session.id).last { $0.kind == .prompt }?.payload["prompt"]?.array?.first?["size"] == 6)

@@ -74,6 +74,17 @@ import Testing
         await stage.app.end()
     }
 
+    /// The card on the sheet says how a file begins, before anything went to the computer.
+    @Test func whatACardShows() async throws {
+        let stage = try await StartStage(takesFiles: true), new = stage.new, sha256 = try Self.hash(Self.notesWords)
+        await stage.choose(files: Self.notes)
+        #expect(new.readyText(sha256) == nil)
+        #expect(try await new.text(sha256, isFirst: false).beginning == ["one", "two"])
+        #expect(new.readyText(sha256)?.beginning == ["one", "two"])
+        #expect(await stage.requests().isEmpty)
+        await stage.app.end()
+    }
+
     // MARK: What goes wrong
 
     @Test(arguments: ["slow", "file", "photo"]) func whyNothingStarted(what: String) async throws {

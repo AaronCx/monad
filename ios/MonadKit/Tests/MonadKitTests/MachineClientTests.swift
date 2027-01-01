@@ -104,8 +104,8 @@ final class Counter: Transport, @unchecked Sendable {
         let rows = #"{"id":"one","text":"\#(long)","queuedAt":"","deviceId":null},{"id":"two","text":"b","queuedAt":"","deviceId":null}"#
         let counter = Counter((200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows, session: "other")), (409, #"{"error":{"code":"x y"}}"#))
         let client = try client(counter)
-        #expect(try await client.message(ofWaiting: "one", in: Self.queueSession) == NewPrompt(id: "one", text: long))
-        #expect(try await client.message(ofWaiting: "three", in: Self.queueSession) == nil)
+        #expect(try await client.message(ofWaiting: "one", in: Self.queueSession)?.prompt == NewPrompt(id: "one", text: long))
+        #expect(try await client.message(ofWaiting: "three", in: Self.queueSession)?.prompt == nil)
         for _ in 0..<2 { await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) { try await client.message(ofWaiting: "one", in: Self.queueSession) } }
         #expect(counter.requests.allSatisfy { $0.httpMethod == "GET" && $0.url?.query() == nil })
     }
@@ -118,7 +118,8 @@ final class Counter: Transport, @unchecked Sendable {
         let list = "[" + photos.map { #"{"sha256":"\#($0.sha256)","name":"\#($0.name)","kind":"image/jpeg","size":3}"# }.joined(separator: ",") + "]"
         let counter = Counter((200, queueResponse(row(list))), (200, queueResponse(row(list))), (200, queueResponse(row(#"[{"name":"Photo a.jpg"}]"#))))
         let client = try client(counter)
-        #expect(try await client.message(ofWaiting: "one", in: Self.queueSession) == NewPrompt(id: "one", text: "", attachments: photos))
+        let one = try #require(await client.message(ofWaiting: "one", in: Self.queueSession))
+        #expect(one.prompt == NewPrompt(id: "one", text: "", attachments: photos) && one.files.isEmpty)
         #expect(try await client.queue(in: Self.queueSession, signatures: false).prompts.map(\.photos) == [2])
         do {
             _ = try await client.message(ofWaiting: "one", in: Self.queueSession)
@@ -147,19 +148,29 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(queue.prompts.last?.files == [String(repeating: "a", count: 119) + #"\u{202E}"#, #"a\u{A}Text file b"#, "File"])
     }
 
-    /// This version could not send it again: a text file not yet, and what a later app has more not at all. Of the second it knows only the name, which
-    /// stands with the words.
-    @Test func aWaitingMessageWithAFileStaysThere() async throws {
+    /// A message has only hashes and names, so what each is comes beside it. What cannot be the size of a text is none.
+    @Test func aWaitingMessageHasItsTextFiles() async throws {
+        let list = [("a", "Photo 1.jpg", "image/jpeg", 6), ("b", "build.log", "text/plain", 79), ("c", "notes.txt", "text/plain", 262_145)].map {
+            #"{"sha256":"\#(String(repeating: $0.0, count: 64))","name":"\#($0.1)","kind":"\#($0.2)","size":\#($0.3)}"#
+        }
+        let client = try client(Counter((200, queueResponse(row("one", "Look", list.joined(separator: ","))))))
+        let one = try #require(await client.message(ofWaiting: "one", in: Self.queueSession))
+        #expect(one.prompt.text == "Look" && one.prompt.photos.map(\.name) == ["Photo 1.jpg", "build.log", "notes.txt"])
+        #expect(one.files == [String(repeating: "b", count: 64): KnownFile(size: 79), String(repeating: "c", count: 64): KnownFile(size: nil)])
+    }
+
+    /// This version could not send it again. Of what a later app has more it knows only the name, which stands with the words.
+    @Test func aWaitingMessageWithAFileOfAnotherKindStaysThere() async throws {
         let photo = files(["Photo a.jpg"], "image/jpeg"), report = files(["report.pdf"], "application/pdf")
         let rows = [row("one", "", report), row("two", "Look", photo, report), row("three", "Look", photo), row("four", "Look", files(["build.log"]))].joined(separator: ",")
         let client = try client(Counter((200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows))))
         let queue = try await client.queue(in: Self.queueSession, signatures: false)
         #expect(queue.prompts.map(\.photos) == [0, 1, 1, 0] && queue.prompts.map(\.fileCount) == [0, 0, 0, 1])
         #expect(queue.prompts.map(\.preview) == ["[report.pdf]", "[report.pdf]\nLook", "Look", "Look"])
-        for id in ["one", "two", "four"] {
+        for id in ["one", "two"] {
             await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) { try await client.message(ofWaiting: id, in: Self.queueSession) }
         }
-        #expect(try await client.message(ofWaiting: "three", in: Self.queueSession)?.photos.count == 1)
+        for id in ["three", "four"] { #expect(try await client.message(ofWaiting: id, in: Self.queueSession)?.prompt.photos.count == 1) }
     }
 
     /// A message without an id that can be read waits like the others, so it counts.

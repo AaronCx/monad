@@ -106,10 +106,9 @@ public struct TranscriptBuilder: Sendable {
             (tools, plan) = ([:], nil)
             var pictures: [Picture] = [], words: [String] = [], hasOtherFile = false
             for block in event.payload["prompt"]?.array ?? [] {
-                let other = Picture.nameOfOther(block), picture = Picture(block)
-                if let picture { pictures.append(picture) } else { words.append(other ?? SessionUpdate.text(of: block)) }
-                // A text file is shown, and this app sends none yet.
-                if other != nil || picture?.isFile == true { hasOtherFile = true }
+                let other = Picture.nameOfOther(block)
+                if let picture = Picture(block) { pictures.append(picture) } else { words.append(other ?? SessionUpdate.text(of: block)) }
+                if other != nil { hasOtherFile = true }
             }
             let text = words.joined(separator: "\n")
             begin(.prompt(text: text, id: event.payload["_meta"]?["monad.sh/promptId"]?.string), event)

@@ -37,7 +37,7 @@ struct ChatScreen: View {
     @State private var noting: QuestionItem?
     /// The photos of the phone are open.
     @State private var isPicking = false
-    /// The photo that is shown large.
+    /// The photo or the file that is shown large.
     @State private var large: ShownPhoto?
     /// Some that were chosen are not there yet, after a second.
     @State private var isLoadingLong = false
@@ -262,7 +262,7 @@ struct ChatScreen: View {
     /// Whoever writes at the end wants to see their message and the answer.
     private func followAgain() { if isNearEnd { boxBeingRead = nil } }
 
-    /// Nobody signs photos that were not to be seen. On a folded phone the keyboard leaves room for some of five.
+    /// Nobody signs photos or files that were not to be seen. On a folded phone the keyboard leaves room for some of five.
     private func makeRoom(for photos: Int) { if photos > 0, talk.isSigned { isWriting = false } }
 
     /// A new scroll view opens at the end. Scrolling the old one there counts the room that is taken below twice, and letting go of
@@ -474,13 +474,11 @@ struct ChatScreen: View {
                 .lineLimit(1...(!hasPhotos ? 6 : isLarge ? 2 : 3)).foregroundStyle(Look.ink).focused($isWriting)
             // Whoever reads that a photo could not be loaded still has to read what sending does. In one box: with very large letters two of them would
             // push what sends below the keyboard.
-            let said = [
-                talk.underTheField(isLoading: isLoadingLong),
-                talk.whyNotSend == nil ? talk.whatSendingStarts ?? (talk.isWorking ? "New messages join the queue" : nil) : nil,
-            ].compactMap(\.self)
+            let starts = talk.whyNotSend == nil ? talk.whatSendingStarts ?? (talk.isWorking ? "New messages join the queue" : nil) : nil
+            let said = [talk.underTheField(isLoading: isLoadingLong)].compactMap(\.self) + talk.fileLines + [starts].compactMap(\.self)
             if !said.isEmpty {
                 VStack(alignment: .leading, spacing: Look.Gap.small) {
-                    ForEach(said, id: \.self) { Text(verbatim: $0).fixedSize(horizontal: false, vertical: true) }
+                    ForEach(Array(said.enumerated()), id: \.offset) { Text(verbatim: $0.element).fixedSize(horizontal: false, vertical: true) }
                 }
                 .font(.caption).foregroundStyle(Look.quiet).scrolls(above: max(60, room * 0.3), on: Look.raised)
             }
@@ -564,7 +562,7 @@ struct ChatScreen: View {
     private func waiting(_ one: ConversationModel.Outgoing) -> some View {
         let isAsked = talk.withdrawing.contains(one.id)
         return VStack(alignment: .trailing, spacing: 4) {
-            // Nobody signs photos that are not to be seen, so where a finger is asked for there has to be room for them above "Again".
+            // Nobody signs photos or files that are not to be seen, so where a finger is asked for there has to be room for them above "Again".
             SaidWithPhotos(
                 text: one.prompt.text, attachments: one.prompt.photos, photos: talk, isCut: false, isPale: true,
                 highestWords: talk.isSigned ? max(60, min(120, room / 4)) : nil, sees: { talk.sees(one.id, $0, on: screen, by: $1) },

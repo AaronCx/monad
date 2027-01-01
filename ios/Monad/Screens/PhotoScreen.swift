@@ -3,77 +3,27 @@ import MonadModels
 import SwiftUI
 import UIKit
 
-/// One photo, as large as the screen, and larger with two fingers: what somebody photographs for an agent is mostly text. Where there is none, it says why.
+/// One photo, as large as the screen, and larger with two fingers: what somebody photographs for an agent is mostly text.
 struct PhotoScreen: View {
     var photos: any TakesPhotos
     var shown: ShownPhoto
-    @State private var image: CGImage?
-    @State private var miss: PhotoMiss?
-    @State private var tries = 0
-    /// It stays while this goes away, when a chosen one has no place any more.
-    @State private var title = ""
-    @Environment(\.dismiss) private var dismiss
 
-    private struct Ask: Equatable {
-        var sha256: String?
-        var isAway: Bool
-        var tries: Int
-    }
-
-    /// Nil once it was taken out, or could not be loaded.
-    private var place: (sha256: String?, title: String)? {
+    private var now: OnScreen? {
         switch shown {
-        case .sent(let sha256, let number, let count): return (sha256, PhotoWords.title(number, of: count))
+        case .sent(let photo, let number, let count): return OnScreen(sha256: photo.sha256, title: PhotoWords.title(number, of: count))
         case .chosen(let id):
-            let items = photos.tray.items
-            return items.firstIndex { $0.id == id }.map { (items[$0].sha256, PhotoWords.title($0 + 1, of: items.count)) }
+            let items = photos.tray.items.filter { $0.file == nil }
+            return items.firstIndex { $0.id == id }.map { OnScreen(sha256: items[$0].sha256, title: PhotoWords.title($0 + 1, of: items.count)) }
+        case .file: return nil
         }
     }
-    private var chosen: UUID? { if case .chosen(let id) = shown { id } else { nil } }
 
     var body: some View {
-        ZStack {
-            if let image {
-                ZoomedPhoto(image: image).accessibilityElement().accessibilityLabel(Text(verbatim: title)).accessibilityAddTraits(.isImage)
-            } else if let miss {
-                none(miss)
-            } else {
-                VStack(spacing: Look.Gap.medium) {
-                    ProgressView()
-                    Text("Loading").font(.subheadline).foregroundStyle(Look.quiet)
-                }
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { Look.page.ignoresSafeArea() }
-        .bottomBar(isShown: chosen != nil) {
-            // It closes this too, as everything does that takes the photo out.
-            Button("Remove") { if let chosen { photos.takeOut(chosen) } }.buttonStyle(QuietButton())
-        }
-        .navigationTitle(Text(verbatim: title)).navigationBarTitleDisplayMode(.inline).closeButton()
-        .onChange(of: place?.title, initial: true) { if let place { title = place.title } else { dismiss() } }
-        .task(id: Ask(sha256: place?.sha256, isAway: photos.isAway, tries: tries)) {
-            guard let sha256 = place?.sha256, image == nil else { return }
-            miss = nil
-            do throws(PhotoMiss) {
-                image = try await photos.photo(sha256, longest: PhotoShelf.whole, isFirst: true)
-            } catch { if !Task.isCancelled { miss = error } }
-        }
-    }
-
-    /// With the largest letters it scrolls.
-    private func none(_ miss: PhotoMiss) -> some View {
-        GeometryReader { space in
-            ScrollView {
-                VStack(spacing: Look.Gap.large) {
-                    Image(systemName: photos.sign(for: miss)).font(.system(size: 40)).foregroundStyle(Look.quiet).accessibilityHidden(true)
-                    Text(verbatim: photos.words(for: miss)).font(.subheadline).foregroundStyle(Look.ink).multilineTextAlignment(.center)
-                    if miss == .missed, !photos.isAway { Button("Try again") { tries += 1 }.buttonStyle(QuietButton()).frame(maxWidth: 220) }
-                }
-                .padding(Look.Gap.wide).frame(maxWidth: .infinity, minHeight: space.size.height)
-            }
-            .scrollBounceBehavior(.basedOnSize)
+        WholeScreen(
+            photos: photos, shown: shown, what: 1, now: now,
+            ask: { sha256 async throws(PhotoMiss) in try await photos.photo(sha256, longest: PhotoShelf.whole, isFirst: true) }
+        ) { image, now in
+            ZoomedPhoto(image: image).accessibilityElement().accessibilityLabel(Text(verbatim: now.title)).accessibilityAddTraits(.isImage)
         }
     }
 }

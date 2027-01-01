@@ -21,6 +21,9 @@ public struct TextFile: Attached, Hashable {
         (self.bytes, sha256) = (Data(bytes), SHA256.hex(bytes))
     }
 
+    /// What it says. The mark is none of its letters, and would be shown as one.
+    public var text: String { String(decoding: bytes.starts(with: Self.mark) ? bytes.dropFirst(Self.mark.count) : bytes, as: UTF8.self) }
+
     /// At most so many bytes of its beginning. Nil where nothing would be left.
     public func first(_ most: Int) -> TextFile? { TextFile(Self.beginning(of: bytes, most)) }
     /// The same of its end.

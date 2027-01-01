@@ -380,6 +380,20 @@ import Testing
         #expect(field.fileLines.isEmpty && field.names == ["Photo 1.jpg"])
     }
 
+    /// Above the text of each. What a PDF hides on its pages the agent reads all the same, and of one that another phone sent only the name says that it is one.
+    @Test func whatStandsAboveItsText() async throws {
+        let field = FileField(), all = "This is all the text in the PDF, also what its pages do not show."
+        await field.tray.add(files: [
+            .text("Letter", "a", note: Self.note(pages: 1)), .text("a.log", "b", note: Self.note(guessed: true)), .text("b.log", "c"),
+            .text("Report.pdf.txt", "d", note: Self.note(pages: 12, empty: 3)),
+        ])
+        func lines(_ index: Int) -> [String] { field.lines(above: field.tray.items[index].sha256 ?? "", field.names[index]) }
+        #expect(lines(0) == [all] && lines(2).isEmpty && lines(3) == [field.fileLines[1], all])
+        #expect(lines(1) == ["\u{201C}a.log\u{201D} was not in UTF-8, so its letters were guessed. Open it and look whether they are right."])
+        #expect(field.lines(above: "theirs", "Report.PDF.txt") == [all] && field.lines(above: "theirs", "a.txt").isEmpty)
+        #expect(field.lines(above: "theirs", "Last part of Report.pdf.txt") == ["This is a part of the text in the PDF, also what its pages do not show."])
+    }
+
     /// The bytes go where those of a new one go. Nobody added a file by that.
     @Test func aPartOfItStays() async throws {
         let field = FileField(), tray = field.tray, words = "caf\u{E9}\n\u{FFFD}\n"

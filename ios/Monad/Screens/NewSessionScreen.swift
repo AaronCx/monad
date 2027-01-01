@@ -25,7 +25,7 @@ struct NewSessionScreen: View {
     @FocusState private var isWriting: Bool
     /// The photos of the phone are open.
     @State private var isPicking = false
-    /// The photo that is shown large.
+    /// The photo or the file that is shown large.
     @State private var large: ShownPhoto?
     /// Some that were chosen are not there yet, after a second.
     @State private var isLoadingLong = false
@@ -135,7 +135,7 @@ struct NewSessionScreen: View {
         let isLarge = type.isAccessibilitySize
         let layout = isLarge ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0)) : AnyLayout(HStackLayout(alignment: .bottom, spacing: Look.Gap.small))
         return VStack(alignment: .leading, spacing: Look.Gap.medium) {
-            if !new.tray.isEmpty { ChosenPhotos(photos: new).scrollsSideways() }
+            if !new.tray.isEmpty { ChosenPhotos(photos: new, isInOneRow: false) }
             layout {
                 TextField("What should it do?", text: $new.text, prompt: Text("What should it do?").foregroundStyle(Look.quiet), axis: .vertical).lineLimit(3...8)
                     .foregroundStyle(Look.ink).focused($isWriting)
