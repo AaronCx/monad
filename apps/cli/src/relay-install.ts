@@ -7,7 +7,7 @@ import { ensureDaemon } from "./daemon.ts";
 import { noWayLeft } from "./expose.ts";
 import { addressesOf, type Asked, askRelay, isPublic, placeText } from "./relay-ask.ts";
 import { readNote, type Saved, savedOf, writeNote } from "./relay-note.ts";
-import { orderRelay, portsText, withoutTerminal } from "./relay-order.ts";
+import { ANSWERED_BEFORE, howOrdered, orderRelay, portsText, withoutTerminal } from "./relay-order.ts";
 import { clipboardProgram, feed, pastedScript, sayOfScript, toTerminal } from "./relay-paste.ts";
 import {
   type Answering,
@@ -716,10 +716,11 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
     } else if (saved.server !== undefined) {
       say(`What the server itself says: monad relay status ${saved.server}`);
     } else {
-      say(`${neverThere(hostOf(saved))} So this is all that can be seen from here. If you can sign in there with ssh, it says more: monad relay status root@${hostOf(saved)}`);
+      const more = answers ? " " : `\n${ANSWERED_BEFORE}\n`;
+      say(`${neverThere(hostOf(saved))} So this is all that can be seen from here.${more}If you can sign in there with ssh, it says more: monad relay status root@${hostOf(saved)}`);
     }
     if (ordered !== undefined) {
-      say(`The relay of the server that you ordered, ${ordered.host}, did not answer yet. monad relay install goes on with it.`);
+      say(`The relay of the server that you ordered, ${ordered.host}, ${await howOrdered(deps, ordered, now.ways.relay?.address)}. monad relay install goes on with it.`);
     }
     return answers ? 0 : 1;
   }

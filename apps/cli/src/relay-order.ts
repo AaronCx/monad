@@ -1,8 +1,8 @@
 import { relayPlace } from "@aaroncx/protocol";
-import { type Asked, askRelay, isSameHost, placeText } from "./relay-ask.ts";
+import { addressesOf, type Asked, askRelay, isSameHost, NOT_LET_IN, placeText } from "./relay-ask.ts";
 import { type Ordered, readNote, type Saved, writeNote } from "./relay-note.ts";
 import { FIRST_LINE, LAST_LINE, pastedScript, scriptFacts } from "./relay-paste.ts";
-import { agreed, callsAnother, endingOf, haveItCalled, isHost, MONADD_CALLS, openAtProvider, openToAll, ownName, publicPlace, type RelayDeps } from "./relay-reach.ts";
+import { agreed, callsAnother, endingOf, haveItCalled, isHost, keysOf, MONADD_CALLS, openAtProvider, openToAll, ownName, publicPlace, type RelayDeps } from "./relay-reach.ts";
 import { whyNot } from "./relay-way.ts";
 import { isSshTarget } from "./ssh.ts";
 import { isYes } from "./terminal.ts";
@@ -55,6 +55,22 @@ For one that you still have to order, without ssh:
   monad relay install${allWords(named)} --paste > start-script.sh      the script that goes into the form of the order
   monad relay install --address <address>${portWords(named)} --yes      once the server is there
 `;
+
+/** What to look at where the relay of such a server answers no more. Its start script did its work, so that is not the reason. */
+export const ANSWERED_BEFORE =
+  'It answered before. The server\'s page at the provider shows whether the server runs, and whether a firewall is in front of it. Its "Console" leads into the server, where systemctl status monad-relay says how the relay is. If that cannot be mended, monad relay install leads through the order of another one.';
+
+/** How the relay of a server stands that was ordered, as this computer finds it now. `calls` is what monadd calls. */
+export async function howOrdered({ home }: Pick<RelayDeps, "home">, { host, ports }: Ordered, calls?: string): Promise<string> {
+  // With its keys this computer gets its line there for a moment. That is not to be taken from monadd.
+  const keys = calls !== undefined && (await isSameHost(hostIn(calls), host)) ? undefined : keysOf(home);
+  const addresses = await addressesOf(host);
+  const found = (await Promise.all(ports.map(async (port) => await askRelay(addresses, port, { forMs: 0, keys })))).flat().map(({ why }) => why);
+  if (found.includes(undefined)) {
+    return "answers now";
+  }
+  return found.includes(NOT_LET_IN) ? `answers, but ${NOT_LET_IN}: it is another one than yours, or its start script was made without the name of this computer` : "does not answer yet";
+}
 
 /** Somebody pressed Ctrl-C at a question, or there is no more input. */
 class Stopped extends Error {}
@@ -134,7 +150,7 @@ class Order {
   async ask(ordered: Ordered | undefined, bySsh: (server: string) => Promise<number>): Promise<number> {
     const { home } = this.deps;
     if (ordered !== undefined) {
-      const isToGoOn = await this.typed(`The relay of the server that you ordered, ${ordered.host}, did not answer yet. Go on with it? [Y/n] `, (text) => text === "" || isYes(text));
+      const isToGoOn = await this.typed(`You ordered a server, ${ordered.host}, whose relay monadd does not call yet. Go on with it? [Y/n] `, (text) => text === "" || isYes(text));
       if (isToGoOn) {
         return await this.goTo(ordered.host, { ordered });
       }
@@ -368,8 +384,10 @@ ${scriptFacts(script)}${
     const ports = numbers.join(" and ");
     const none = `No relay answered at ${host} in ${minutes}:
 ${asked.flatMap(({ port, answers }) => answers.map(({ address, why }) => `  ${placeText(address, port)}: ${why}`)).join("\n")}`;
-    if (saved?.server !== undefined) {
-      return `${none}\nmonad signed in to that server before, so it can say more: monad relay status ${saved.server}`;
+    const end = `${isCalled ? "monadd goes on trying." : "monadd was not told of this server, so nothing has changed for your phones."}
+To wait again, or when something has changed: ${this.byAddress(host, numbers)}`;
+    if (saved) {
+      return `${none}\n${saved.server === undefined ? ANSWERED_BEFORE : `monad signed in to that server before, so it can say more: monad relay status ${saved.server}`}\n${end}`;
     }
     return `${none}
 What to look at, the most likely first:
@@ -378,8 +396,7 @@ What to look at, the most likely first:
   3. The address. Compare ${host} with the one on the server's page.
   4. The system. The script is for Ubuntu 20.04 and later and for Debian 10 and later, on a processor of 64 bit.
 What the script did is written on the server, in /var/log/cloud-init-output.log. Without ssh the server's page has a "Console" for that, in which you sign in as root with the password of the server. If you gave it a key, ssh goes there as well: tail -n 30 /var/log/cloud-init-output.log
-${isCalled ? "monadd goes on trying." : "monadd was not told of this server, so nothing has changed for your phones."}
-To wait again, or when something has changed: ${this.byAddress(host, numbers)}`;
+${end}`;
   }
 }
 
