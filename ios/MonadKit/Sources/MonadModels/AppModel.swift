@@ -227,7 +227,9 @@ public final class AppModel {
 
     #if DEBUG
     /// A computer that did not have to be paired, for the demo.
-    public func adopt(_ credentials: Credentials, name: String, key: any DeviceKey) async { try? await add(credentials, name: name, key: key) }
+    public func adopt(_ credentials: Credentials, name: String, key: any DeviceKey, homes: SavedHomes? = nil) async {
+        try? await add(credentials, name: name, key: key, homes: homes)
+    }
     #endif
 
     /// Takes the phone off the computer, if it can be reached, and the computer off the phone in any case. Says when the
