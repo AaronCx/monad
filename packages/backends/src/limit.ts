@@ -36,6 +36,9 @@ function waitOf({ resetsAt, retryAfterMs }: Record<string, unknown>, now: number
   return typeof wait === "number" && wait > -A_LITTLE_MS && wait < TOO_LONG_MS ? wait : undefined;
 }
 
+/** What an error of the vendor's says beside its words, if anything. */
+const dataOf = (error: unknown) => (error instanceof RequestError ? (error.data ?? {}) : {}) as Record<string, unknown>;
+
 /** The pool that an error says is used up, if it has one. */
 function poolOf({ poolId }: Record<string, unknown>): string | undefined {
   return typeof poolId === "string" && poolId !== "" ? poolId : undefined;
@@ -128,11 +131,16 @@ export function usedUpPlan(pools: PlanPools, model: string | undefined, ordinary
 /** The limit that an error named, for the messages after it. `model` is absent where no model goes on. */
 export type NamedLimit = { plan: UsedUpPlan; model?: string };
 
-/** What `failure` (orLimit) names itself, where it does. `model` is the one that its message went to. */
-export function namedLimit(failure: unknown, model: string | undefined): NamedLimit | undefined {
-  const pool = failure instanceof LimitReachedError ? poolOf((failure.data ?? {}) as Record<string, unknown>) : undefined;
+/**
+ * The limit that counts as named after `failure` (orLimit): the one in it, or the one from `before` where it has no word of its own on a
+ * limit. Such a word without a pool is about a burst. The limit from before is over by then, and the next error in which Claude Code says
+ * nothing new is about that burst (stillNamed). `model` is the one that the message went to.
+ */
+export function namedLimit(failure: unknown, model: string | undefined, before: NamedLimit | undefined): NamedLimit | undefined {
+  const data = dataOf(failure);
+  const pool = failure instanceof LimitReachedError ? poolOf(data) : undefined;
   if (pool === undefined) {
-    return undefined;
+    return data.rateLimit === undefined ? before : undefined;
   }
   const plan = { resetsAt: (failure as LimitReachedError).until };
   return pool === PLAN || pool === EXTRA_USAGE ? { plan } : { plan, model };
@@ -144,7 +152,7 @@ export function namedLimit(failure: unknown, model: string | undefined): NamedLi
  * pool or a time (measured on 0.119.2 with Claude Code 2.1.355). Where the answer has a word of its own on the limit, that one counts.
  */
 export function stillNamed(error: unknown, named: NamedLimit | undefined, model: string | undefined): UsedUpPlan | undefined {
-  const data = (error instanceof RequestError ? (error.data ?? {}) : {}) as Record<string, unknown>;
+  const data = dataOf(error);
   const isSilent = data.errorKind === RATE_LIMIT && data.rateLimit === undefined;
   return named && isSilent && !isOver(named.plan) && (named.model === undefined || named.model === model) ? named.plan : undefined;
 }

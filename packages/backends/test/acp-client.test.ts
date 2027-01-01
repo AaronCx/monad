@@ -723,6 +723,10 @@ describe("a vendor that says that its account is at a limit", () => {
         const burst: Failure = { ...again, code: -32003, data: { errorKind: "rate_limit", rateLimit: { status: "rejected", isUsingOverage: false } } };
         const overload: Failure = { code: -32603, message: "Internal error: Overloaded", data: { errorKind: "overloaded" } };
         expect((await talkToClaude([{ failure: claudes(soon) }, { failure: burst }, { failure: overload }])).known).toEqual([soon, "no limit", "no limit"]);
+        // Of the next burst it says nothing new either, and that error is about the burst. An overload is no word on a limit.
+        expect((await talkToClaude([{ failure: claudes(soon) }, { failure: burst }, { failure: again }, { failure: again }])).known).toEqual([soon, "no limit", "no limit", "no limit"]);
+        expect((await talkToClaude([{ failure: claudes(soon) }, { failure: overload }, { failure: again }])).known).toEqual([soon, "no limit", soon]);
+        expect((await talkToClaude([{ failure: burst }, { failure: claudes(soon) }, { failure: again }])).known).toEqual(["no limit", soon, soon]);
         // The plan is used up for every model, and its week can be for one alone.
         const week = claudes(soon);
         const others = (failure: Failure) => [{ failure, model: "haiku" }, { failure: again, model: "sonnet" }, { failure: again, model: "haiku" }];

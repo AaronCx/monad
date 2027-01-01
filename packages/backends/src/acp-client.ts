@@ -459,7 +459,7 @@ export class AcpClientBackend implements SessionBackend {
   private hadWorkflow = false;
   /** Which pools of the account's plan are used up, as its vendor said last (AcpHarness.planPool). It is in no log. */
   private pools: PlanPools = new Map();
-  /** What an error said last of a limit that is used up, until a model answers. */
+  /** What an error said last of a limit that is used up, until a model answers or an error has another word on it (namedLimit). */
   private named?: NamedLimit;
 
   private constructor(options: AcpClientBackendOptions, proc: VendorProcess) {
@@ -858,7 +858,7 @@ export class AcpClientBackend implements SessionBackend {
       const { name, planPool } = this.options.harness;
       const { model } = this;
       const failure = orLimit(error, name, usedUpPlan(this.pools, model, planPool) ?? stillNamed(error, this.named, model));
-      this.named = namedLimit(failure, model) ?? this.named;
+      this.named = namedLimit(failure, model, this.named);
       throw failure;
     });
     if (isOfAModel(response)) {
