@@ -156,7 +156,7 @@ function findBuild(run: Run, prefix: string): PlannedHarness {
 }
 
 /** Two builds are the same when their code is, whatever else the two commits change. */
-const sameBuild = (a: PlannedHarness, b: PlannedHarness): boolean =>
+export const sameBuild = (a: PlannedHarness, b: PlannedHarness): boolean =>
   a.id === b.id && (a.version === b.version || (a.code !== undefined && a.code === b.code));
 
 /**
