@@ -16,11 +16,13 @@ When does monadd keep its computer from falling asleep, by what means, and when 
 - **A turn that runs**, on any backend, also one that was started at the computer, and a mixed turn. Until it is over, or somebody stops it: a vendor
   that never answers the stop would otherwise keep the computer awake for good, for a session that is idle everywhere.
 - **A review from its beginning**, for an hour at most until its turn, which then counts as any other. Before that it fetches the pull request, installs what
-  that needs and runs the checks. This can take many minutes, and no session works meanwhile. Nobody can stop it, and a git that waits for a password would wait for good.
+  that needs and runs the checks. This can take many minutes, and no session works meanwhile. Nobody can stop it, and
+  a linter that hangs, or a git that waits for a password, would keep the computer awake for good.
 - **A question that waits for an answer**, for 30 minutes from the last thing that happened in its session. A turn that waits for a person counts as its
   question and not as a turn: nobody may come back to it before the morning.
 - **A request of a paired phone**, for 10 minutes. It counts where the phone has proved itself and every other check has let it through (record 0014): not
-  a pairing, not a stranger in the network, not a request that somebody sends again, not a phone that was removed, whose last request counts no more from then on. Otherwise anybody near could drain a laptop.
+  a pairing, not a stranger in the network, not a request that somebody sends again, not a phone that was removed, whose last request counts no more from then on.
+  Otherwise anybody near could drain a laptop.
 
 A minute or two follow the last of them, so that nothing is let go and taken again between two turns. An open event stream alone does not count: behind
 `tailscale serve` monadd cannot tell a phone that reads from one that vanished. All of these minutes are reckoned with a time that only goes forward, and not with the
@@ -87,7 +89,7 @@ ended, also while two programs lived on that the same process had started later.
 ## Tests
 
 `apps/daemon/test/awake.test.ts` has the rules, with a clock of its own and a made-up holder. `awake-hold.test.ts` has the real caffeinate, the real systemd-inhibit where a systemd answers,
-Windows itself, and how each power source is read. `awake-monadd.test.ts` has a real monadd that is asked, told, ended and killed. `app-server.test.ts` has who counts as a paired phone, and
-`apps/cli/test/awake.test.ts` the command. Nothing in them waits for a computer to fall asleep.
+Windows itself, and how each power source is read. `awake-monadd.test.ts` has a real monadd that is asked, told, ended and killed. `app-server.test.ts` has who counts as a paired phone,
+`review.test.ts` a review whose checks still run, and `apps/cli/test/awake.test.ts` the command. Nothing in them waits for a computer to fall asleep.
 
 Never tried so far: Windows, a real systemd with and without a desktop, a laptop on battery on any system, and a Mac that would really have fallen asleep.

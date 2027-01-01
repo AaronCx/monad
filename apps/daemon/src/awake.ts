@@ -19,8 +19,8 @@ const MINUTE_MS = 60_000;
 /** So much longer than the last need: between two turns, or two questions, it does not let go and hold again. */
 const MOMENT_MS = MINUTE_MS;
 /**
- * So long a review that is not at its turn yet counts at most. Its checks have limits of their own, but a git that waits for the network, or for a
- * password that nobody types, can wait for good, and nobody can stop a review.
+ * So long a review that is not at its turn yet counts at most. Nobody can stop one, and it can hang for good: a linter has no time limit there, nor
+ * has a git that waits for the network, or for a password that nobody types.
  */
 const REVIEW_MS = 60 * MINUTE_MS;
 /**
