@@ -54,7 +54,8 @@ struct FileScreen: View {
                 }
             }
         }
-        .disabled(text == nil).opacity(text == nil ? 0.4 : 1)
+        // As they stand here. In the other order, which iOS likes above a finger, the largest letters push the first line out of the menu.
+        .menuOrder(.fixed).disabled(text == nil).opacity(text == nil ? 0.4 : 1)
     }
 
     /// The title has no room for all of the name.

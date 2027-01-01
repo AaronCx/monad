@@ -648,7 +648,7 @@ struct ChatScreen: View {
 
     /// A word that can be tapped, with the room that a finger needs.
     private func small(_ words: LocalizedStringKey, _ act: @escaping () async -> Void) -> some View {
-        Button { Task { await act() } } label: { Text(words).frame(minHeight: 44).contentShape(.rect) }
+        Button { Task { await act() } } label: { Text(words).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
     }
 }
 
