@@ -112,9 +112,28 @@ describe.skipIf(process.platform === "win32")("the script on a server", () => {
     server.ufw(false);
     expect((await look(server, [], false))?.firewall).toBe("unknown");
     expect((await look(server))?.firewall).toBe("none");
-    server.set({ iptables: "-P INPUT ACCEPT\n-A INPUT -i lo -j ACCEPT\n-A INPUT -j REJECT --reject-with icmp-host-prohibited\n" });
-    expect((await look(server))?.firewall).toBe("other");
     expect({ files: server.files(), calls: server.calls() }).toEqual({ files: [], calls: [] });
+  });
+
+  test("a look says of a firewall that is not ufw that there is one, however it turns people away, and nothing of one that lets everybody in", async () => {
+    const server = newServer();
+    const chain = (name: string, ...rules: string[]): string => `table inet of_somebody {\n\tchain ${name} {\n${rules.map((rule) => `\t\t${rule}\n`).join("")}\t}\n}\n`;
+    const [input, open] = ["type filter hook input priority filter; policy accept;", "-P INPUT ACCEPT\n"];
+    for (const [what, files, firewall] of [
+      ["iptables of Oracle's Ubuntu", { iptables: `${open}-A INPUT -i lo -j ACCEPT\n-A INPUT -j REJECT --reject-with icmp-host-prohibited\n` }, "other"],
+      ["iptables that lets nobody in by itself", { iptables: "-P INPUT DROP\n-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT\n" }, "other"],
+      ["iptables with a chain of its own", { iptables: `${open}-A INPUT -j MYRULES\n` }, "other"],
+      ["nftables that lets nobody in by itself", { nftables: chain("input", "type filter hook input priority filter; policy drop;", "tcp dport 22 accept") }, "other"],
+      ["nftables that drops the rest", { nftables: chain("input", input, "tcp dport { 22, 80 } accept", "drop") }, "other"],
+      ["firewalld", { nftables: chain("filter_INPUT", input, 'ct state { established, related } accept', "jump filter_INPUT_ZONES", "reject with icmpx admin-prohibited") }, "other"],
+      ["iptables that lets everybody in", { iptables: `${open}-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT\n` }, "none"],
+      // What Docker has for its containers is no door of the server's own.
+      ["nftables that turns away who goes on to somewhere else", { nftables: chain("input", input) + chain("forward", "type filter hook forward priority filter; policy drop;", "jump DOCKER") }, "none"],
+    ] as const) {
+      server.set({ iptables: open, nftables: "" });
+      server.set(files);
+      expect({ what, firewall: (await look(server))?.firewall }).toEqual({ what, firewall });
+    }
   });
 
   test("a look finds the Bun for each processor, and none for another", async () => {

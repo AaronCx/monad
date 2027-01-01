@@ -304,7 +304,10 @@ function whereItIsClosed({ look, host, port, again, closed }: { look: Look; host
     `  Your provider's: look on the server's page there for "Firewall", "Networking" or "Security", and let TCP port ${port} in, from everywhere (0.0.0.0/0, and ::/0 for IPv6).`,
     ...(ownFirewall
       ? [
-          `  The server's own, if it ${look.firewall === "other" ? "turns this port away" : "has one that is not ufw"}: run there ${sudo}iptables -I INPUT -p tcp --dport ${port} -j ACCEPT, and then ${sudo}netfilter-persistent save if it has that, so that it stays.`,
+          `  The server's own, if it ${look.firewall === "other" ? "turns this port away" : "has one that is not ufw"}. What to run there depends on which one it is:`,
+          `    firewalld: ${sudo}firewall-cmd --permanent --add-port=${port}/tcp && ${sudo}firewall-cmd --reload`,
+          `    iptables: ${sudo}iptables -I INPUT -p tcp --dport ${port} -j ACCEPT, and then ${sudo}netfilter-persistent save if it has that, so that it stays`,
+          "    nftables with rules of its own: let the port in there, above the line that turns away the rest",
         ]
       : []),
     "monadd was not told of this relay, so nothing has changed for your phones.",

@@ -112,12 +112,20 @@ opened_here() {
   ufw show added | sed -n "s|^ufw allow \([0-9]\{1,5\}\)/tcp comment '$ufw_mark'\$|\1|p"
 }
 
-# Whether another firewall than ufw turns somebody away. $1 is what gives the rights to ask.
+# Whether another firewall than ufw may turn somebody away. $1 is what gives the rights to ask. At the entrance everything counts but a plain
+# yes: what a chain of somebody's own does with the port is not to be seen from here.
 other_firewall() {
   {
     $1 iptables -S INPUT 2>/dev/null || true
     $1 nft list ruleset 2>/dev/null || true
-  } | grep -Eq -e '-j (REJECT|DROP)' -e '^-P INPUT DROP' -e 'hook input .*policy drop'
+  } | awk '
+    /^-P INPUT/ && $3 != "ACCEPT" { found = 1 }
+    /^-A INPUT/ && / -[jg] / && !/ -j ACCEPT/ { found = 1 }
+    /^[ \t]*chain / { entrance = 0 }
+    /hook input/ { entrance = 1 }
+    entrance && /drop|reject|jump|goto|queue/ { found = 1 }
+    END { exit !found }
+  '
 }
 
 systemd_version() {

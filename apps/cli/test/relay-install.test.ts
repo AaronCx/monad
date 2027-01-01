@@ -374,7 +374,10 @@ For another computer of yours, run the same there. Or run monad relay status the
   127.0.0.1: it takes no connection (ECONNREFUSED)
 Most likely a firewall is in the way.
   Your provider's: look on the server's page there for "Firewall", "Networking" or "Security", and let TCP port ${port} in, from everywhere (0.0.0.0/0, and ::/0 for IPv6).
-  The server's own, if it turns this port away: run there iptables -I INPUT -p tcp --dport ${port} -j ACCEPT, and then netfilter-persistent save if it has that, so that it stays.
+  The server's own, if it turns this port away. What to run there depends on which one it is:
+    firewalld: firewall-cmd --permanent --add-port=${port}/tcp && firewall-cmd --reload
+    iptables: iptables -I INPUT -p tcp --dport ${port} -j ACCEPT, and then netfilter-persistent save if it has that, so that it stays
+    nftables with rules of its own: let the port in there, above the line that turns away the rest
 monadd was not told of this relay, so nothing has changed for your phones.
 When the port is open, run the same again: monad relay install ${TARGET} --address 127.0.0.1
 `);

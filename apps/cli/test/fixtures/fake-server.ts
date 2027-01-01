@@ -28,7 +28,7 @@ ${MARK} exec "$@"`,
   flock: `[ ! -e "$S/locked" ]`,
   sleep: "exec /bin/sleep 0.05",
   iptables: `[ "$(id)" = 0 ] && cat "$S/iptables"`,
-  nft: "exit 1",
+  nft: `[ "$(id)" = 0 ] && cat "$S/nftables"`,
   // A Mac's says nothing of two names of one file.
   mv: `[ ! "$2" -ef "\${3:-}" ] || { echo "mv: '$2' and '$3' are the same file" >&2; exit 1; }
 exec /bin/mv "$@"`,
@@ -113,7 +113,7 @@ export class FakeServer {
     }
     writeFileSync(join(this.root, "etc/os-release"), 'PRETTY_NAME="Ubuntu 24.04.5 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\nID_LIKE=debian\n');
     this.ufw(false);
-    this.set({ host, system: "Linux", processor: "x86_64", architecture: "amd64", systemd: "255", cpuinfo: "flags : sse4_2 avx avx2\n", tcp: "", iptables: "-P INPUT ACCEPT\n", "ufw-rules": "", journal: "", calls: "" });
+    this.set({ host, system: "Linux", processor: "x86_64", architecture: "amd64", systemd: "255", cpuinfo: "flags : sse4_2 avx avx2\n", tcp: "", iptables: "-P INPUT ACCEPT\n", nftables: "", "ufw-rules": "", journal: "", calls: "" });
     for (const [name, text] of Object.entries(PROGRAMS)) {
       const path = join(this.bin, name);
       writeFileSync(path, `#!/bin/sh\nS='${this.state}'\nUNIT='${this.unit}'\nWANTED='${this.wanted}'\n${text}\n`);
