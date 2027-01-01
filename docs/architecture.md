@@ -558,7 +558,7 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   with none switches it off, ten times a minute for one device (`apps/daemon/src/app/next.ts`). Nobody is put on it from a phone, also not one that went from it: an id that is not
   on it is `invalid_request`, and nothing changes. In a summary `standsIn` says who has the chat in place of the AI that it began with, and
   `POST /app/v1/sessions/<id>/back` (`{}`) gives it back to that one. None of these is signed: who is on the list was agreed to at the computer, and the first AI had the
-  chat already and asks. A return takes back every open one-time number first, from the computer too, so that nothing signed for the other AI comes behind it
+  chat already and asks. A takeover and a return, from the computer too, take back every open one-time number first, so that nothing signed for the other AI comes behind them
   (`SessionManager.takeBackNumbers`). It can end a fix that the first AI does not have, after which a person is asked about every change, and never a review, where no phone
   writes (`AppWriting.goBack`). In the log both changes are an `error` with `notice`, whose `message` an older app shows as it is. `next-examples.json` has the requests
   with their answers and the log of a takeover and a return, for the tests of both sides;

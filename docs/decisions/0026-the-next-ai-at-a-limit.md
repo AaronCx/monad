@@ -39,6 +39,10 @@ the time at which the vendor says that it ends, if the vendor says one (`package
   ends.
 - **With an API key Claude has no such limit.** MEASURED: Claude Code then sends another code (-32603), and nobody goes on. Nobody
   does either for an account without money, an overload, and a model of one's own.
+- **Claude Code names a limit once.** MEASURED: the next message at the same one gets only an ordinary error, without a plan and without
+  a time. So what was named holds for the messages after it, until its time has come, until Claude Code has a new word on the limit, or
+  until a model has answered. What Claude Code answers by itself, such as `/usage`, does not end it. The week of one model holds for that
+  model alone.
 - monadd's log has one line for each error about a limit, also for one that does not count: the code, the kind, and whether there
   was a pool and a time. None of the vendor's words, and nothing of the account. It is there because the first real limit may look
   different from the made-up ones.
@@ -87,9 +91,10 @@ It happens inside the turn that failed (`SessionManager`, `packages/engine/src/t
    and a call that had no end gets one that says it was cut off. monad waits until Claude Code itself is gone, and not only its
    adapter (MEASURED: up to 2.1 seconds later). On Windows it cannot see that.
 3. **Nothing of the change is written until the next AI takes the message.** In that step the list, the folder and the mode are
-   looked at once more, "nothing asks" or "Claude decides" ends, and one write has both the line in the chat and who has it now.
-   Before it a Stop, a close, another mode or the end of monadd leaves the chat where it was. What the next AI says too early
-   waits for that step.
+   looked at once more, "nothing asks" or "Claude decides" ends, what a phone signed and is still on its way counts no more (record 0018,
+   "When it ends"), and one write has both the line in the chat and who has it now. The list is read again in that very write, because
+   the command line changes it from a program of its own: who was taken off it a moment before gets no chat. Before this step a Stop, a
+   close, another mode or the end of monadd leaves the chat where it was. What the next AI says too early waits for it.
 4. **If that one cannot start, is at its limit too, or turns out never to have had the message, the one after it goes on.** Any
    other error after the change ends the turn, as ever.
 5. **If nobody can, one error says of each why not,** and the chat stays with whoever had the message last. Messages that wait are
@@ -98,7 +103,13 @@ It happens inside the turn that failed (`SessionManager`, `packages/engine/src/t
 The chat's line is an `error` event with `notice: true`, as monad's other notices are, and a new field `handover` with who, for
 whom, why and until when:
 `Claude is at its limit until Thursday 14:00. Codex is not signed in, so opencode goes on here with your message.` An app of today
-shows it as what the computer says. `monad run` and `monad attach` add how to go back.
+shows it as what the computer says. Where two on the list, or two that the chat has had, have one name, each has its id behind it, as
+in `qwen3:8b (native:ollama)`. `handover` also has `prompt`, the number of the message in the log. Two monadds can have one chat open, and
+then a message of the other one can stand behind it. monad's own loop reads the log, so it goes by that number.
+
+`monad run` and `monad attach` add how to go back, and say who speaks. While monad's own loop stands in, a person can choose another
+model for it. So monadd tells its clients of each other model or effort that somebody chose, live and in the replay, with the notification
+`_monad.sh/options_changed`: the payload of the event, and the session. A client that does not know it drops it.
 
 **It always asks.** What the person gave up with one harness they did not give up with another (record 0018), so a chat in which
 nothing asked asks again. A phone can choose anew that nothing asks there, but not for Claude Code on a local model, which always asks
