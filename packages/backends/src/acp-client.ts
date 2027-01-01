@@ -40,7 +40,7 @@ import {
   WORKTREE_META_KEY,
 } from "@aaroncx/protocol";
 import type { AcpHarness, VendorDecides } from "./harness.ts";
-import { type NamedLimit, namedLimit, orLimit, type PlanPools, planPools, stillNamed, stillUsedUp, usedUpPlan } from "./limit.ts";
+import { isOfAModel, type NamedLimit, namedLimit, orLimit, type PlanPools, planPools, stillNamed, stillUsedUp, usedUpPlan } from "./limit.ts";
 import { childrenOf, endPrograms, type Running, signalTree } from "./process-tree.ts";
 
 /** _meta key that a permission request has between the vendor's stream and handlePermission: the request as it was sent. */
@@ -459,7 +459,7 @@ export class AcpClientBackend implements SessionBackend {
   private hadWorkflow = false;
   /** Which pools of the account's plan are used up, as its vendor said last (AcpHarness.planPool). It is in no log. */
   private pools: PlanPools = new Map();
-  /** What an error said last of a limit that is used up, until an answer comes. */
+  /** What an error said last of a limit that is used up, until a model answers. */
   private named?: NamedLimit;
 
   private constructor(options: AcpClientBackendOptions, proc: VendorProcess) {
@@ -861,7 +861,9 @@ export class AcpClientBackend implements SessionBackend {
       this.named = namedLimit(failure, model) ?? this.named;
       throw failure;
     });
-    this.named = undefined;
+    if (isOfAModel(response)) {
+      this.named = undefined;
+    }
     // Without what the agents of a workflow use from here on, and what Claude says of it afterwards. The answer to the next message has it, if
     // the workflow still runs then or was stopped, and none if it had ended (measured on 0.119.2).
     return this.hadWorkflow ? { ...response, _meta: { ...response._meta, [USAGE_PARTIAL_META_KEY]: true } } : response;

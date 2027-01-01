@@ -576,9 +576,9 @@ describe("a vendor that says that its account is at a limit", () => {
 
     /**
      * Sends messages to one agent that has a plan in the pool "codex", and gives what monad knows of the limit after each. Each of them
-     * fails, but one whose `failure` is null.
+     * fails, but one with an `answer`.
      */
-    async function talk(messages: Array<{ pools?: unknown; failure?: Failure | null; model?: string }>, harness: Partial<typeof CLAUDE_HARNESS> = { planPool: "codex" }) {
+    async function talk(messages: Array<{ pools?: unknown; failure?: Failure; answer?: unknown; model?: string }>, harness: Partial<typeof CLAUDE_HARNESS> = { planPool: "codex" }) {
       const said: string[] = [];
       const log = spyOn(console, "error").mockImplementation((...line) => void said.push(line.join(" ")));
       const backend = await AcpClientBackend.start({
@@ -600,11 +600,10 @@ describe("a vendor that says that its account is at a limit", () => {
       try {
         await backend.newSession();
         const known: string[] = [];
-        for (const { pools, failure = NOTHING_SAID, model } of messages) {
+        for (const { pools, failure = NOTHING_SAID, answer, model } of messages) {
           backend.useOptions({ backend: "codex-acp", model });
-          if (failure === null) {
-            await backend.prompt(textPrompt("monad-session", "hello"), () => {});
-            known.push("answered");
+          if (answer !== undefined) {
+            known.push((await backend.prompt(textPrompt("monad-session", `fake-agent:answer=${JSON.stringify(answer)}`), () => {})).stopReason);
             continue;
           }
           const text = `${pools === undefined ? "" : `fake-agent:quota=${JSON.stringify(pools)}\n`}fake-agent:fail=${JSON.stringify(failure)}`;
@@ -720,7 +719,7 @@ describe("a vendor that says that its account is at a limit", () => {
         expect((await talkToClaude([{ failure: again }])).known).toEqual(["no limit"]);
       }, 60_000);
 
-      test("and not where the answer has a word of its own for it, where it is the week of another model, or after one that Claude answered", async () => {
+      test("and not where the answer has a word of its own for it, or where it is the week of another model", async () => {
         const burst: Failure = { ...again, code: -32003, data: { errorKind: "rate_limit", rateLimit: { status: "rejected", isUsingOverage: false } } };
         const overload: Failure = { code: -32603, message: "Internal error: Overloaded", data: { errorKind: "overloaded" } };
         expect((await talkToClaude([{ failure: claudes(soon) }, { failure: burst }, { failure: overload }])).known).toEqual([soon, "no limit", "no limit"]);
@@ -729,7 +728,17 @@ describe("a vendor that says that its account is at a limit", () => {
         const others = (failure: Failure) => [{ failure, model: "haiku" }, { failure: again, model: "sonnet" }, { failure: again, model: "haiku" }];
         expect((await talkToClaude(others(week))).known).toEqual([soon, soon, soon]);
         expect((await talkToClaude(others({ ...week, data: { ...week.data, poolId: "seven_day_haiku" } }))).known).toEqual([soon, "no limit", soon]);
-        expect((await talkToClaude([{ failure: claudes(soon) }, { failure: null }, { failure: again }])).known).toEqual([soon, "answered", "no limit"]);
+      }, 60_000);
+
+      test("until a model answers: a command that Claude Code answers by itself says nothing of it, and neither does a stopped answer", async () => {
+        const used = (...model_usage: unknown[]) => ({ _meta: { quota: { model_usage } } });
+        const count = { inputTokens: 1_110, outputTokens: 5 };
+        const behind = async (answer: Record<string, unknown>) => (await talkToClaude([{ failure: claudes(soon) }, { answer }, { failure: again }])).known;
+        expect(await behind({ stopReason: "end_turn", ...used({ model: "opus", token_count: count }) })).toEqual([soon, "end_turn", "no limit"]);
+        // So the real adapter answered `/usage` and `/context`.
+        expect(await behind({ stopReason: "end_turn", ...used() })).toEqual([soon, "end_turn", soon]);
+        expect(await behind({ stopReason: "end_turn", ...used({ model: "opus", token_count: { inputTokens: 0, outputTokens: 0 } }) })).toEqual([soon, "end_turn", soon]);
+        expect(await behind({ stopReason: "cancelled", ...used() })).toEqual([soon, "cancelled", soon]);
       }, 60_000);
     });
   });

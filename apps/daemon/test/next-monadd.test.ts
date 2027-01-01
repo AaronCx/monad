@@ -143,6 +143,8 @@ error: ${said}`;
     const id = await on.open(by);
     const first = await on.say(by, id, "Write a poem.").catch((error: Error) => error.message);
     expect(first).toStartWith("You've hit your 5-hour limit");
+    // Claude Code answers this by itself, so it says nothing of whether the limit is over.
+    expect((await on.say(by, id, "/usage")).stopReason).toBe("end_turn");
 
     const script = await on.monad(["next", "set", "codex"]);
     expect([script.code, script.stdout]).toEqual([1, "monad next set needs a terminal: a person reads what it means and types a word.\n"]);

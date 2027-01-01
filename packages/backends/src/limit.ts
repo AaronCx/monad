@@ -1,5 +1,5 @@
-import { RequestError } from "@agentclientprotocol/sdk";
-import { LimitReachedError } from "@aaroncx/engine";
+import { type PromptResponse, RequestError } from "@agentclientprotocol/sdk";
+import { LimitReachedError, turnOf } from "@aaroncx/engine";
 
 /** ACP's code for an account that has nothing left: its plan is used up, or its money. */
 export const QUOTA_EXCEEDED = -32003;
@@ -148,6 +148,12 @@ export function stillNamed(error: unknown, named: NamedLimit | undefined, model:
   const isSilent = data.errorKind === RATE_LIMIT && data.rateLimit === undefined;
   return named && isSilent && !isOver(named.plan) && (named.model === undefined || named.model === model) ? named.plan : undefined;
 }
+
+/**
+ * Whether a model of Claude's had a part in this answer, so that the limit which was named is over (stillNamed). Claude Code answers
+ * `/usage` and `/context` by itself, and after a Stop an answer can end before any model began: neither counts a token.
+ */
+export const isOfAModel = (answer: PromptResponse): boolean => turnOf({ backend: "claude-acp" }, answer).tokens !== undefined;
 
 /**
  * What the engine gets for the error that an answer failed with: a LimitReachedError with its code, its words and its data where
