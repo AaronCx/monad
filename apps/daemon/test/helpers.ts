@@ -39,6 +39,28 @@ export function alive(pid: number): boolean {
   }
 }
 
+/** Each is given once: whoever has it need not listen there yet. */
+const ownPorts = new Set<number>();
+/**
+ * A port of loopback where nobody listens, for a program that goes away and comes back to it. It is below those that a system gives by
+ * itself, which begin at 32768 on Linux and at 49152 on macOS and Windows: such a one can have somebody else by then.
+ */
+export function ownPort(): number {
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    if (ownPorts.has(port)) {
+      continue;
+    }
+    try {
+      Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } }).stop(true);
+      ownPorts.add(port);
+      return port;
+    } catch {
+      // Somebody has it.
+    }
+  }
+}
+
 /** Ends what a test left running. A process can also end by itself, between a look at it and the signal. */
 export function endLeft(pids: Iterable<number>): void {
   for (const pid of new Set(pids)) {
