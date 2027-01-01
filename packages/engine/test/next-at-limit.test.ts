@@ -1338,7 +1338,7 @@ describe("the way back to the first AI", () => {
     expect(String(await s.manager.goBack("gone").catch((error) => error))).toContain("gone");
   });
 
-  test("two at once are one: whoever comes second waits for the first and has its answer", async () => {
+  test("two at once are one: whoever comes second waits for the first, and changed nothing", async () => {
     const { id, ...s } = await stoodIn();
     const ends = gate();
     s.vendors["codex-acp"] = { closing: ends.wait };
@@ -1346,7 +1346,7 @@ describe("the way back to the first AI", () => {
     await ends.reached;
     const second = codeOf(s.manager.goBack(id, { kind: "device", deviceId: "phone", name: "Phone" }));
     ends.go();
-    expect([await first, await second, await codeOf(s.manager.goBack(id))]).toEqual([true, true, false]);
+    expect([await first, await second, await codeOf(s.manager.goBack(id))]).toEqual([true, false, false]);
     expect([s.log(id).filter((line) => line === CLAUDE_AGAIN).length, s.closed]).toEqual([1, ["claude-acp", "codex-acp"]]);
   });
 

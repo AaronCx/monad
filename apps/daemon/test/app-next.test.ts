@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -448,6 +448,30 @@ describe("the way back from a phone", () => {
       const anew = await signs("asking");
       expect((await back(id)).status).toBe(200);
       expect((await phone.deliver(anew)).json).toMatchObject({ backend: "claude-acp", permissions: "skip" });
+    }
+  });
+
+  test("that joins one which runs already did not do it: the audit names nobody twice, and a phone that is gone by then hears nothing", async () => {
+    for (const [first, isRevoked] of [["computer", false], ["computer", true], ["phone", false], ["phone", true]] as const) {
+      const { manager, store, door, phone, vendors, stoodIn, back, lines, audit } = await setup();
+      const second = await pair(door, "Second");
+      const id = await stoodIn();
+      const ends = gate();
+      vendors["codex-acp"] = { closing: ends.wait };
+      const wanted = spyOn(manager, "goBack");
+      const running = first === "phone" ? back(id) : manager.goBack(id);
+      await ends.reached;
+      const joined = back(id, second);
+      await waitFor(() => wanted.mock.calls.length === 2, "the second request");
+      if (isRevoked) {
+        door.devices.revoke(second.deviceId as string, "computer"); // As another monadd does it: nothing tells this one.
+      }
+      ends.go();
+      await running;
+      const { status, json } = await joined;
+      expect([status, json?.error?.code ?? json?.backend]).toEqual(isRevoked ? [401, "device_revoked"] : [200, "claude-acp"]);
+      expect([store.get(id)?.backend, lines(id).length]).toEqual(["claude-acp", 2]);
+      expect(audit()).toEqual(first === "phone" ? [{ kind: "session_went_back", deviceId: phone.deviceId, detail: { sessionId: id } }] : []);
     }
   });
 

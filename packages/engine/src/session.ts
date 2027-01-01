@@ -733,7 +733,7 @@ interface LiveSession {
   /** One was started for that, so vendors end and start here without a word from anybody. */
   hasDecided?: boolean;
   backendStarting?: Promise<SessionBackend>;
-  /** The return to its first AI that runs, with its answer for whoever wants one meanwhile (goBack). */
+  /** The return to its first AI that runs, for which whoever wants one meanwhile waits (goBack). */
   goesBack?: Promise<boolean>;
   /** For which AI that one was started (startedFor). The session can have gone to another one since, also by another monadd. */
   runs?: string;
@@ -3200,8 +3200,9 @@ export class SessionManager {
    * that one's program can take seconds to end: somebody can begin a review meanwhile, and a phone must not end that.
    *
    * Safe to repeat: false where nobody stands in, and then nothing was changed. Whoever wants it while it runs already waits for that and
-   * has the same answer, and where it was refused tries it anew: the other one's `judge` is not this one's. Throws SessionWriteError:
-   * `turn_running` while an answer or a switch of the mode runs, here or in another monadd, and `session_closed`.
+   * is judged by themselves then: false where that one did it, since this one did not, and where that was refused it is tried anew, as the
+   * other one's `judge` is not this one's. Throws SessionWriteError: `turn_running` while an answer or a switch of the mode runs, here or
+   * in another monadd, and `session_closed`.
    */
   async goBack(id: SessionId, by: Answerer = { kind: "computer" }, judge: () => void = () => {}): Promise<boolean> {
     this.endAbandoned(id);
@@ -3213,7 +3214,8 @@ export class SessionManager {
     }
     const session = this.ensureLive(id);
     if (session.goesBack) {
-      return await session.goesBack.catch(() => this.goBack(id, by, judge));
+      await session.goesBack.catch(() => undefined);
+      return await this.goBack(id, by, judge);
     }
     session.goesBack = this.giveBack(session, by, judge).finally(() => {
       session.goesBack = undefined;

@@ -1057,6 +1057,9 @@ export class AppWriting {
       if (isBack) {
         devices.audit("session_went_back", { deviceId: device.id, detail: { sessionId: id } });
       }
+      if (!devices.stillActive(device)) {
+        return no("device_revoked"); // By another monadd, while this waited for a return that somebody else wanted.
+      }
     } catch (error) {
       if (error instanceof RefusedMeanwhile) {
         return error.refused;
