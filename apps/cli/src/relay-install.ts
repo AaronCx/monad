@@ -6,7 +6,7 @@ import { daemonPairingControl } from "./app-control.ts";
 import { ensureDaemon } from "./daemon.ts";
 import { noWayLeft } from "./expose.ts";
 import { addressesOf, type Asked, askRelay, isPublic, isSameHost, placeText } from "./relay-ask.ts";
-import { addressOf, forgetSaved, hostOf, type Note, noteRelay, othersThan, readNote, type Saved, savedOf, savedOnes, uninstalls, writeNote } from "./relay-note.ts";
+import { addressOf, forget, hostOf, type Note, noteRelay, orderAt, readNote, type Saved, savedOf, savedOnes, uninstalls, writeNote } from "./relay-note.ts";
 import { ANSWERED_BEFORE, howOrdered, orderRelay, portsText, withoutTerminal } from "./relay-order.ts";
 import { clipboardProgram, feed, pastedScript, sayOfScript, toTerminal } from "./relay-paste.ts";
 import {
@@ -426,9 +426,10 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
     }
     const computer = await ownName(deps);
     // The first one before the server is touched: uninstall finds its way there then, also when this breaks off. Any other one only when
-    // monadd calls this relay: until then the note is of the one that it does call.
-    if (note.saved === undefined) {
-      writeNote(home, { ...note, saved: noted });
+    // monadd calls this relay: until then the note is of the one that it does call. What another command noted since the question is such a one.
+    const late = readNote(home);
+    if (late.saved === undefined) {
+      writeNote(home, { ...late, saved: noted });
     }
     if (!(await change(deps, ssh, look, ["install", String(port), computer, ...allow]))) {
       say(`That did not work. Above is what the server said. The same command can be run again, and monad relay uninstall ${target} makes sure that nothing is left there.`);
@@ -629,9 +630,7 @@ async function forgetServer(deps: RelayDeps, flags: RelayFlags): Promise<number>
   if (!(await agreed(deps, flags.yes, "uninstall")) || (end && !(await end.run()))) {
     return 1;
   }
-  const isOrdered = note.ordered !== undefined && (await isSameHost(saved ? hostOf(saved) : host, note.ordered.host));
-  const [stays, old] = saved ? othersThan(note, saved) : relays;
-  writeNote(deps.home, { saved: stays, before: old, ordered: isOrdered ? undefined : note.ordered });
+  forget(deps.home, { one: saved, order: await orderAt(deps.home, saved ? hostOf(saved) : host) });
   return 0;
 }
 
@@ -744,7 +743,7 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
       }
     }
     if (saved !== undefined) {
-      forgetSaved(home, saved);
+      forget(home, { one: saved });
     }
     return 0;
   } finally {

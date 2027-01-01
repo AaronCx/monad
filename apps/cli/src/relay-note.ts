@@ -88,21 +88,27 @@ export const othersThan = (note: Note, ...these: (Saved | undefined)[]): Saved[]
 /** The same, and the one at `address` is the first where it is among them. */
 export const withFirst = (relays: Saved[], address: string | undefined): Saved[] => [...relays.filter((one) => one.address === address), ...relays.filter((one) => one.address !== address)];
 
+/** The open order, where that is of the server at `host`, by whatever name. To look names up can take a while, so who writes the note reads it behind this. */
+export async function orderAt(home: string, host: string): Promise<string | undefined> {
+  const { ordered } = readNote(home);
+  return ordered !== undefined && (await isSameHost(host, ordered.host)) ? ordered.host : undefined;
+}
+
 /**
  * Notes where the relay is now. `known` is what the note had of that server until now. Of the others the one that monadd `keeps` beside it is the one
  * from before then, or else the last one. An order of another server that is still open stays.
  */
 export async function noteRelay(home: string, saved: Saved, { known, keeps }: { known?: Saved; keeps?: string }): Promise<void> {
+  const done = await orderAt(home, hostOf(saved));
   const note = readNote(home);
-  const isDone = note.ordered !== undefined && (await isSameHost(hostOf(saved), note.ordered.host));
-  writeNote(home, { saved, before: withFirst(othersThan(note, known, saved), keeps)[0], ordered: isDone ? undefined : note.ordered });
+  writeNote(home, { saved, before: withFirst(othersThan(note, known, saved), keeps)[0], ordered: note.ordered?.host === done ? undefined : note.ordered });
 }
 
-/** Takes one of the two out of the note. An order that is still open stays. */
-export function forgetSaved(home: string, one: Saved): void {
+/** Takes one of the two out of the note as that is now, or the order of the server at `order`. All else in it stays, whoever noted it. */
+export function forget(home: string, { one, order }: { one?: Saved; order?: string }): void {
   const note = readNote(home);
   const [saved, before] = othersThan(note, one);
-  writeNote(home, { saved, before, ordered: note.ordered });
+  writeNote(home, { saved, before, ordered: note.ordered?.host === order ? undefined : note.ordered });
 }
 
 /** What install noted of the server that ssh goes to for its target. */

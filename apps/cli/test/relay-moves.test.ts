@@ -226,6 +226,25 @@ The line to the relay at ${b.address} stands.
     expect({ places: await places(), note: note() }).toEqual({ places: [b.address, undefined], note: noted(b) });
   });
 
+  test("is forgotten alone by --gone, and what another command noted while that asked stays: a new server, and one that was ordered", async () => {
+    const { a, b, serverAt, control, places, note, noted, home } = await moved(1, "Pocket");
+    const c = serverAt(C);
+    expect((await control.setRelay(b.address, { before: null, calls: [b.address, a.address] })).ok).toBe(true);
+    const ordered = { host: "::1", ports: [443] };
+    const { code } = await a.run(
+      uninstallRelay,
+      [
+        async () => {
+          expect((await c.install()).code).toBe(0);
+          writeFileSync(join(home, "relay.json"), JSON.stringify({ ...note(), ordered }));
+          return "y";
+        },
+      ],
+      { gone: true },
+    );
+    expect({ code, places: await places(), note: note() }).toEqual({ code: 0, places: [c.address, b.address], note: { ...noted(c), before: noted(b), ordered } });
+  });
+
   test("while the one before does not answer any more: a phone that is out is not promised to be found, neither before the yes nor in the steps nor in the list", async () => {
     const s = await computer("Pocket");
     const [a, b] = [s.serverAt(A), s.serverAt(B)];

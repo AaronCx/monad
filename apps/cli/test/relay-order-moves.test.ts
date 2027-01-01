@@ -345,6 +345,21 @@ describe.skipIf(process.platform === "win32" || !hasIPv6)("between the question 
     }
   });
 
+  test("the first install by ssh leaves in the note what an order has put there while its question was open", async () => {
+    const s = await atHome("Pocket");
+    const [a, b] = [s.serverAt(A), s.bought(TWO)];
+    const late = await a.install([
+      async () => {
+        expect((await b.whole()).code).toBe(0);
+        return "y";
+      },
+    ]);
+    // The relay runs on that server by now, and monadd was asked about none beside it.
+    expect({ code: late.code, places: await s.places(), note: s.note() }).toEqual({ code: 1, places: [b.address, undefined], note: byOrder(b) });
+    expect((await a.install()).code).toBe(0);
+    expect({ places: await s.places(), note: s.note() }).toEqual({ places: [a.address, b.address], note: { ...s.noted(a), before: byOrder(b) } });
+  });
+
   test("the end of the one relay that was called does not end another one that came while its question was open", async () => {
     for (const gone of [true, undefined] as const) {
       const { a, b, places, note, noted } = await waiting();
