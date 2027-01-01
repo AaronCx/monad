@@ -50,7 +50,7 @@ test("each says who gets the chat and how it is paid", () => {
   expect(offerOf([model("openai/gpt", 0, chatgpt)]).signedIn).toEqual(["ChatGPT"]);
 });
 
-test("for somebody who agrees to one before there is a chat, each has a mark, which is another one with another sign-in or price", () => {
+test("for somebody who agrees to one before there is a chat, each has a mark, which is another one with another sign-in, and whether it is paid by use", () => {
   const chatgpt = { settings: { baseURL: "https://chatgpt.com/backend-api/codex" }, cost: [{ input: 0, output: 0 }] };
   const free = { cost: [{ input: 0, output: 0 }] };
   const of = (...models: OpencodeModel[]) => receiversOf(models).map(({ id, mark, paid }) => [id, mark, paid]);
@@ -60,7 +60,7 @@ test("for somebody who agrees to one before there is a chat, each has a mark, wh
     // Nobody knows whether that is a plan, so a person is not told that it costs nothing.
     ["xai/grok", "xai, xAI", true],
     ["openrouter/z-ai/glm", "openrouter, OpenRouter", true],
-    ["openrouter/z-ai/glm-air", "openrouter, OpenRouter, without a price", false],
+    ["openrouter/z-ai/glm-air", "openrouter, OpenRouter", false],
     ["github-copilot/gpt", "github-copilot, GitHub Copilot", false],
   ]);
   expect(of(model("openai/gpt", 0, chatgpt))).toEqual([["openai/gpt", "openai, ChatGPT", false]]);

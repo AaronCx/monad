@@ -162,7 +162,7 @@ export function offerOf(all: OpencodeModel[], ofEach: number = LISTED_OF_EACH, t
 export interface OpencodeReceiver extends Pick<ModelChoice, "id" | "seesPictures"> {
   /** The same sentence as in the list of models. */
   ask: string;
-  /** Another one with another sign-in at the same provider, since a key is paid in another way than a plan, and where a model that had no price has one. */
+  /** Another one with another sign-in at the same provider. What it costs is no part of it: that is `paid`. */
   mark: string;
   /** Whether it is paid by use, or can be where opencode does not say it. */
   paid: boolean;
@@ -178,7 +178,7 @@ export function receiversOf(all: OpencodeModel[], told: Told = {}): OpencodeRece
     return {
       id,
       ask: aboutOf(model),
-      mark: [model.providerID, signedInWith(model), ...(hasNoPrice ? ["without a price"] : [])].join(", "),
+      mark: `${model.providerID}, ${signedInWith(model)}`,
       paid: !isPlan && !hasNoPrice,
       ...(seesPictures === undefined ? {} : { seesPictures }),
     };

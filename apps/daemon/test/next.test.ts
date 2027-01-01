@@ -10,7 +10,7 @@ import { COMPANY_MARK, type NextAi, OLLAMA_MARK, Projects, type RunOptions, Sess
 import { NextControlResponseSchema, type SessionRecord } from "@aaroncx/protocol";
 import type { AppDoor } from "../src/app/door.ts";
 import { createAppControlRoute } from "../src/app/master.ts";
-import { Harnesses, receiverOf } from "../src/harnesses.ts";
+import { Harnesses, providerNow, receiverOf } from "../src/harnesses.ts";
 import { inUse, NextList } from "../src/next.ts";
 
 /**
@@ -80,7 +80,7 @@ beforeEach(() => {
     store,
     projects: new Projects(store),
     harnesses: () => harnesses,
-    receiverOf: (backend) => receiverOf(backend, env, BOX),
+    provider: (backend) => providerNow(backend, env, BOX),
     opencode: () => now.receivers,
     otherAddress: () => now.otherAddress,
     clean: keysOut(env),
@@ -155,7 +155,7 @@ describe("who gets a chat", () => {
     const qwen = "gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.";
     expect(next.receiverOf(QWEN)).toEqual({ mark: OLLAMA_MARK, ask: expect.stringContaining(qwen) });
     expect(next.receiverOf(IN_CLAUDE_CODE)).toEqual({ mark: OLLAMA_MARK, ask: expect.stringContaining(`${qwen} Claude Code does the work here`) });
-    expect(next.receiverOf({ backend: "native:openai/gpt-x" })).toEqual({ mark: COMPANY_MARK, ask: expect.stringContaining("OpenAI gets this whole chat") });
+    expect(next.receiverOf({ backend: "native:openai/gpt-x" })).toEqual({ mark: `${COMPANY_MARK}, paid by use`, ask: expect.stringContaining("OpenAI gets this whole chat") });
   });
 
   test("is nobody where nobody knows who answers", () => {
@@ -266,6 +266,30 @@ describe("why one does not go on", () => {
     expect([await whyNot(GPT), await whyNot(mine)]).toEqual(["is set up in another way than you agreed to", "is set up in another way than you agreed to"]);
   });
 
+  test("a price that came since, or went: the address and the plan are the same, and what it costs was agreed to as well", async () => {
+    const pc = (more: object) => providers({ providers: { pc: { baseURL: "https://models.example.test/v1", ...more } }, models: { "pc/mine": {} } });
+    const mine: RunOptions = { backend: "native:pc/mine" };
+    const changed = "is set up in another way than you agreed to";
+    now.server = { is: "other" };
+    pc({});
+    expect(agree(mine)[0]?.ask).toContain("No price is known for it.");
+    const before = next.receiverOf(mine);
+    pc({ paid: true });
+    expect([next.receiverOf(mine)?.ask, next.receiverOf(mine)?.mark === before?.mark, await whyNot(mine)]).toEqual([expect.stringContaining("You pay by use."), false, changed]);
+    // What the engine holds against what each chat agreed to is about who gets it, so there it is the same one as before.
+    const env = { MONAD_HOME: root };
+    expect(receiverOf(mine.backend, env, BOX)?.mark).toBe(before?.mark);
+    agree(mine);
+    expect(await whyNot(mine)).toBeUndefined();
+    pc({});
+    expect(await whyNot(mine)).toBe(changed);
+    // opencode's has one price or another with one sign-in too.
+    now.receivers = [{ ...ROUTED, paid: false }];
+    agree({ backend: "opencode-acp", model: ROUTED.id });
+    now.receivers = [ROUTED];
+    expect(await whyNot({ backend: "opencode-acp", model: ROUTED.id })).toBe(changed);
+  });
+
   test("a message with a picture, where it would not see that", async () => {
     agree(QWEN);
     const seeing = async () => [await whyNot(CLAUDE, true), await whyNot(CODEX, true), await whyNot(GPT, true), await whyNot({ backend: "opencode-acp", model: ROUTED.id }, true), await whyNot(QWEN, true)];
@@ -311,7 +335,7 @@ describe("the list for the computer", () => {
       ["claude-acp", "claude-acp", "Claude", false, true, false, COMPANY_MARK],
       ["codex-acp", "codex-acp", "Codex", false, true, true, COMPANY_MARK],
       ["opencode-acp:openai", "openai/gpt-x", "opencode", false, true, false, CHATGPT.mark],
-      ["opencode-acp:openrouter", "openrouter/z/glm", "opencode", true, true, false, ROUTED.mark],
+      ["opencode-acp:openrouter", "openrouter/z/glm", "opencode", true, true, false, `${ROUTED.mark}, paid by use`],
       // It is away, and it is on the list, so somebody can see it here too.
       ["native:ollama", "native:ollama/qwen3:8b", "qwen3:8b", false, false, true, OLLAMA_MARK],
     ]);

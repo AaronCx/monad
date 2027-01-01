@@ -62,7 +62,7 @@ import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts
 import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
 import { createClaudeDoorRoute, doorChats, isClaudeDoorPath } from "./claude-door.ts";
 import { createControlHandler } from "./control.ts";
-import { type GatedKind, Harnesses, inOwnLoop, receiverOf, unlisted } from "./harnesses.ts";
+import { type GatedKind, Harnesses, inOwnLoop, providerNow, receiverOf, unlisted } from "./harnesses.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
 import { inUse, NextList } from "./next.ts";
 import { createProjectControlRoute } from "./project-control.ts";
@@ -287,7 +287,7 @@ const nextAis = new NextList({
   store,
   projects,
   harnesses: () => harnesses,
-  receiverOf: receiver,
+  provider: (backend) => providerNow(backend, process.env, computer()),
   opencode: () => lookAtOpencode.receivers(),
   otherAddress: () => otherAddress(process.env.HOME),
   clean: keysOut(process.env),

@@ -57,19 +57,20 @@ function providerOf(place: ProviderPlace, { machine, secret }: Computer, inClaud
 }
 
 /**
- * Who gets a chat on this model of monad's own loop now, or in Claude Code on it, for the engine (SessionManagerOptions.receiverOf), in the
- * words of the list. Undefined for anything else, and where the settings give its provider no address. An id with an address of its
- * own is nobody's to choose (decision record 0011).
+ * Who gets a chat on this model of monad's own loop now, or in Claude Code on it, in the words of the list. Undefined for anything else,
+ * and where the settings give its provider no address. An id with an address of its own is nobody's to choose (decision record 0011).
  */
-export function receiverOf(backend: string, env: Record<string, string | undefined>, computer: Computer): Receiver | undefined {
+export function providerNow(backend: string, env: Record<string, string | undefined>, computer: Computer): ModelProvider | undefined {
   const spec = parseBackendId(backend);
   const isLocal = spec?.kind === "claude-local";
   const place = isLocal || (spec?.kind === "native" && spec.baseURL === undefined) ? providerPlace(spec.provider, env) : undefined;
-  if (!place) {
-    return undefined;
-  }
-  const { mark, ask } = providerOf(place, computer, isLocal);
-  return { mark, ask };
+  return place && providerOf(place, computer, isLocal);
+}
+
+/** The same for the engine (SessionManagerOptions.receiverOf). */
+export function receiverOf(backend: string, env: Record<string, string | undefined>, computer: Computer): Receiver | undefined {
+  const provider = providerNow(backend, env, computer);
+  return provider && { mark: provider.mark, ask: provider.ask };
 }
 
 /** An entry that a phone can get too. Its `detail` is for the computer alone. */

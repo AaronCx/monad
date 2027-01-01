@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { type OpencodeReceiver, opencodeProviderName } from "@aaroncx/backends";
 import { aiOf, COMPANY_MARK, isPicked, modelProvider, type NextAi, type Projects, type Receiver, type RunOptions, type SessionStore } from "@aaroncx/engine";
-import { type BackendState, type NextControlResponse, type NextEntry, type NextOffer, parseBackendId, type SessionRecord } from "@aaroncx/protocol";
+import { type BackendState, type ModelProvider, type NextControlResponse, type NextEntry, type NextOffer, parseBackendId, type SessionRecord } from "@aaroncx/protocol";
 import { type Computer, type Harnesses, inOwnLoop, type ListedHarness } from "./harnesses.ts";
 
 /**
@@ -27,8 +27,8 @@ export interface NextListOptions {
   projects: Pick<Projects, "writable">;
   /** Asked each time: monadd has its harnesses only after the manager, which needs this. */
   harnesses: () => Pick<Harnesses, "look" | "lookBefore" | "seen">;
-  /** Who gets a chat on a model of monad's own loop, or in Claude Code on one (harnesses.ts). */
-  receiverOf: (backend: string) => Receiver | undefined;
+  /** Who gets a chat on a model of monad's own loop, or in Claude Code on one (providerNow in harnesses.ts). */
+  provider: (backend: string) => ModelProvider | undefined;
   /** The same for the models of opencode (OpencodeLooks.receivers). */
   opencode: () => OpencodeReceiver[] | undefined;
   /** Where the requests of Claude Code go, if not to Anthropic's own address (otherAddress of the backends). */
@@ -39,6 +39,14 @@ export interface NextListOptions {
   /** The file with the list, for the command line of this computer. */
   dbPath: string;
 }
+
+/**
+ * At the end of the mark of one that is paid by use. Whoever agreed to a plan, or to "No price is known for it", did not agree to pay, and
+ * the same server at the same address can get a key later. It is put there for the list alone: the engine holds the other marks of monad's own
+ * models against what each chat agreed to, and that is about who gets it.
+ */
+const PAID = ", paid by use";
+const receiving = ({ mark, ask, paid }: Receiver & { paid: boolean }): Receiver => ({ mark: paid ? `${mark}${PAID}` : mark, ask });
 
 /** Who gets a chat with a program of a company's own. Nobody can see from outside whether an account there has a plan or a key. */
 const onPlan = (company: string, plan: string): Receiver => ({
@@ -204,13 +212,15 @@ export class NextList implements NextAis {
   private receiver(ai: RunOptions, known: Known): Receiver | undefined {
     const { backend, model } = ai;
     if (backend === OPENCODE) {
-      const found = known.opencode?.get(model ?? "") ?? agreedTo(ai, known);
-      return found && { mark: found.mark, ask: found.ask };
+      const found = known.opencode?.get(model ?? "");
+      const agreed = agreedTo(ai, known);
+      return found ? receiving(found) : agreed && { mark: agreed.mark, ask: agreed.ask };
     }
     if (backend === "claude-acp" && known.isClaudeElsewhere) {
       return undefined;
     }
-    return ON_PLAN.get(backend) ?? this.options.receiverOf(backend);
+    const provider = this.options.provider(backend);
+    return ON_PLAN.get(backend) ?? (provider && receiving(provider));
   }
 
   private obstacle(ai: RunOptions, known: Known): Obstacle | undefined {
