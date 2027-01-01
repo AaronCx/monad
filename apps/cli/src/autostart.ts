@@ -69,13 +69,19 @@ export async function install(): Promise<string[]> {
   mkdirSync(dirname(path), { recursive: true });
   const before = starter.has() ? readFileSync(path) : undefined;
   const next = `${path}.${process.pid}`;
+  let wasOn = false;
   try {
     writeFileSync(next, await starter.text(command));
     chmodSync(next, 0o644); // launchd takes none that others may write to.
-    await starter.unload();
+    wasOn = await starter.unload();
     await stopDaemon();
     await starter.clear?.();
     renameSync(next, path);
+  } catch (error) {
+    if (wasOn) {
+      await starter.allow?.(); // Else what was set up before would stay off, and nobody had asked for that.
+    }
+    throw error;
   } finally {
     rmSync(next, { force: true });
   }

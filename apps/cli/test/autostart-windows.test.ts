@@ -246,6 +246,20 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with Window
       expect({ code, err, out }).toEqual({ code: 0, err: "", out: `monadd started (pid ${account.served()?.pid}, port ${account.served()?.port})\n` });
       expect([account.served()?.pid === other.pid, pidAlive(other.pid)]).toEqual([false, true]);
     });
+
+    test("an install that fails there leaves it on or off, as it was", async () => {
+      const before = readFileSync(file(), "utf8");
+      const fails = { code: 1, out: "", err: expect.stringContaining(`yet its pid ${other.pid} is alive`) };
+      expect(await monad(["daemon", "install"])).toMatchObject(fails);
+      expect([readFileSync(file(), "utf8"), task()?.includes("<Enabled>false</Enabled>")]).toEqual([before, false]);
+      await passes("time");
+      await another(other.pid);
+
+      await monad(["daemon", "stop"]);
+      writeFileSync(join(account.home, ".monad", "monadd.json"), JSON.stringify({ port: 1, pid: other.pid, startedAt: new Date().toISOString() }));
+      expect(await monad(["daemon", "install"])).toMatchObject(fails);
+      expect([saved().off, task()?.includes("<Enabled>false</Enabled>")]).toEqual([true, true]);
+    });
   });
 
   test("starts a monadd in a folder with any name", async () => {
