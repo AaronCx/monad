@@ -5,8 +5,8 @@ import { RELAY_NAME } from "@aaroncx/protocol/relay";
 import { daemonPairingControl } from "./app-control.ts";
 import { ensureDaemon } from "./daemon.ts";
 import { noWayLeft } from "./expose.ts";
-import { addressesOf, type Asked, askRelay, isPublic, isSameHost, placeText } from "./relay-ask.ts";
-import { addressOf, forget, hostOf, type Note, noteRelay, orderAt, readNote, type Saved, savedOf, savedOnes, uninstalls, writeNote } from "./relay-note.ts";
+import { addressesOf, type Asked, askRelay, isPublic, placeText } from "./relay-ask.ts";
+import { addressOf, forget, hostOf, type Note, noteRelay, openOrder, orderAt, readNote, type Saved, savedOf, savedOnes, uninstalls, writeNote } from "./relay-note.ts";
 import { ANSWERED_BEFORE, howOrdered, orderRelay, portsText, withoutTerminal } from "./relay-order.ts";
 import { clipboardProgram, feed, pastedScript, sayOfScript, toTerminal } from "./relay-paste.ts";
 import {
@@ -480,15 +480,6 @@ const neverThere = (host: string): string => `monad never signed in to your serv
 /** What a command takes for a server that install noted. Without a name for ssh that is its address, which goes with --gone. */
 const nameOf = (one: Saved): string => one.server ?? hostOf(one);
 
-/** A server that was ordered beside those that install noted, and whose relay never answered. One of these by another name is none. */
-async function openOrder(note: Note): Promise<string | undefined> {
-  const [host, relays] = [note.ordered?.host, savedOnes(note)];
-  if (host === undefined || relays.length === 0) {
-    return undefined;
-  }
-  return (await Promise.all(relays.map((one) => isSameHost(hostOf(one), host)))).includes(true) ? undefined : host;
-}
-
 const forgetOrder = (host: string): string => `To have this computer forget that one: monad relay uninstall ${host} --gone`;
 
 /** The server that a command is about: the one that it names, or the one that install used. `without` is what a person does who has no ssh to it. */
@@ -651,7 +642,7 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
     return await forgetServer(deps, flags);
   }
   const note = flags.server === undefined ? readNote(home) : {};
-  const order = await openOrder(note);
+  const order = note.saved ? await openOrder(note) : undefined;
   const isAnother = order === undefined ? "" : `. The server that you ordered, ${order}, is another one. ${forgetOrder(order)}`;
   if (note.saved && note.before) {
     const how = [note.saved, note.before].filter(({ server }) => server === undefined).map((one) => `. ${neverThere(hostOf(one))} Delete it at the provider, and then run: ${uninstalls(one)}`);

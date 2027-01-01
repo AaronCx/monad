@@ -237,12 +237,32 @@ describe.skipIf(process.platform === "win32")("the order of a server", () => {
     expect({ code: then.code, asked: then.asked, note: note() }).toEqual({ code: 0, asked: [goOn], note: { address: `127.0.0.1:${ports[0]}`, named: true } });
   });
 
-  test("an order that somebody gave up is forgotten, and the questions begin anew", async () => {
-    const { order, note, say } = atHome();
+  test("an order that somebody does not go on with stays in the note, because its server costs something: he reads how to end it, and the questions begin anew", async () => {
+    const { order, note, say, ports } = atHome();
     await order(["3", "127.0.0.1"]);
     expect((await say(relayStatus, [])).text).toEndWith("monad relay install makes a server of yours one.\nThe relay of the server that you ordered, 127.0.0.1, does not answer yet. monad relay install goes on with it.\n");
-    const { code, asked } = await order(["n", undefined]);
-    expect({ code, asked: asked.slice(1), note: note() }).toEqual({ code: 130, asked: [MENU], note: undefined });
+    const { code, asked, text } = await order(["n", undefined]);
+    expect({ code, asked: asked.slice(1), note: note() }).toEqual({ code: 130, asked: [MENU], note: { ordered: { host: "127.0.0.1", ports } } });
+    expect(text).toContain("\nIt stays noted, and a server that runs there costs what it costs. If you want it no more, delete it at the provider, unless another computer of yours uses it, and then run: monad relay uninstall 127.0.0.1 --gone\n");
+    expect(text).toEndWith("Stopped. Nothing was changed. To go on, run monad relay install again.\n");
+    expect((await say(uninstallRelay, ["y"], { gone: true })).code).toBe(0);
+    expect(note()).toBeUndefined();
+  });
+
+  test("another server takes the place of an order that is open, and not without a word: before it is ordered, or once its address is there", async () => {
+    const takes = "The server that you ordered before, 198.51.100.9, is noted no more then, because monad notes one order at a time. If a server runs there, it goes on, and costs what it costs, until you delete it at the provider.\n";
+    for (const answers of [["n", "2", "1", "127.0.0.1"], ["n", "3", "127.0.0.1"]]) {
+      const { order, home, starts, note, port, ports, name } = atHome();
+      await starts(pastedScript(ports, [name]));
+      const ordered = { host: "198.51.100.9", ports: [443] };
+      writeFileSync(join(home, "relay.json"), JSON.stringify({ ordered }));
+      // Until an address is there it has its place.
+      expect((await order([...answers.slice(0, -1), undefined])).code).toBe(130);
+      expect(note()).toEqual({ ordered });
+      const { code, text } = await order(answers);
+      expect({ code, note: note(), said: text.split(takes).length }).toEqual({ code: 0, note: { address: `127.0.0.1:${port}`, named: true }, said: 2 });
+      inOrder(text, takes, answers[1] === "2" ? "  1. Open an account at a provider" : "Looking for the relay at 127.0.0.1");
+    }
   });
 
   test("it waits for a server that is still starting, with a word now and then", async () => {

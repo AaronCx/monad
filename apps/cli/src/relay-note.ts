@@ -88,6 +88,12 @@ export const othersThan = (note: Note, ...these: (Saved | undefined)[]): Saved[]
 /** The same, and the one at `address` is the first where it is among them. */
 export const withFirst = (relays: Saved[], address: string | undefined): Saved[] => [...relays.filter((one) => one.address === address), ...relays.filter((one) => one.address !== address)];
 
+/** A server that was ordered and whose relay never answered. One of those that are in the note with a relay, by another name, is none. */
+export async function openOrder(note: Note): Promise<string | undefined> {
+  const host = note.ordered?.host;
+  return host === undefined || (await Promise.all(savedOnes(note).map((one) => isSameHost(hostOf(one), host)))).includes(true) ? undefined : host;
+}
+
 /** The open order, where that is of the server at `host`, by whatever name. To look names up can take a while, so who writes the note reads it behind this. */
 export async function orderAt(home: string, host: string): Promise<string | undefined> {
   const { ordered } = readNote(home);

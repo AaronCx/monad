@@ -292,13 +292,17 @@ describe.skipIf(process.platform === "win32" || !hasIPv6)("between the question 
     expect(behind).toStartWith(`\nmonadd calls the relay at ${a.address} now, and that one does not answer. `);
   });
 
-  test("who goes on with an order reads first what becomes of the relay that came meanwhile", async () => {
+  test("who goes on with an order reads first what becomes of the relay that came meanwhile, and then only a yes changes that", async () => {
     const { a, b, places, note } = await waiting();
-    writeFileSync(join(a.home, "relay.json"), JSON.stringify({ ...note(), ordered: { host: TWO, ports: [b.port] } }));
+    const both = { ...note(), ordered: { host: TWO, ports: [b.port] } };
+    writeFileSync(join(a.home, "relay.json"), JSON.stringify(both));
     await b.starts();
+    const question = "Go on with it? [y/N] ";
+    const no = await b.order(["", undefined]);
+    expect({ code: no.code, asked: no.asked, places: await places(), note: note() }).toEqual({ code: 130, asked: [question, MENU], places: [a.address, undefined], note: both });
     const { code, text, asked } = await b.order(["y"]);
-    expect({ code, asked, places: await places() }).toEqual({ code: 0, asked: [GO_ON_WITH_IT], places: [b.address, a.address] });
-    expect(text.split(GO_ON_WITH_IT)[0]).toContain(`You ordered a server, ${TWO}, whose relay monadd does not call yet.\nmonadd calls the relay at ${a.address} now, and goes on calling it beside this one until you end that,`);
+    expect({ code, asked, places: await places() }).toEqual({ code: 0, asked: [question], places: [b.address, a.address] });
+    expect(text.split(question)[0]).toContain(`You ordered a server, ${TWO}, whose relay monadd does not call yet.\nmonadd calls the relay at ${a.address} now, and goes on calling it beside this one until you end that,`);
   });
 
   /** Orders the server by its address, and at the last moment before it starts this happens. */
@@ -426,6 +430,18 @@ For the one that you ordered, whose relay monadd does not call yet: monad relay 
     expect({ places: await places(), note: note() }).toEqual({ places: [b.address, undefined], note: { ...byOrder(b), ordered: open } });
     expect((await c.run(uninstallRelay, ["y"], { server: TWO, gone: true })).code).toBe(0);
     expect({ places: await places(), note: note() }).toEqual({ places: [b.address, undefined], note: byOrder(b) });
+  });
+
+  test("stays open while one of the two that are in the note already changes places by its address, and a server that is in it nowhere says that it takes its place", async () => {
+    const { b, c, old, places, note, before } = await three();
+    const ordered = { host: TWO, ports: [c.port] };
+    const no = await b.order(["n"], { address: "127.0.0.2" });
+    expect({ code: no.code, note: note() }).toEqual({ code: 1, note: { ...byOrder(b), before, ordered } });
+    expect(no.text.split(GO_ON)[0]).toContain(`\nThe server that you ordered before, ${TWO}, is noted no more then, because monad notes one order at a time. If a server runs there, it goes on, and costs what it costs, until you delete it at the provider.\n`);
+    const back = await b.order(["y"], { address: THREE, ports: [ownPort()] });
+    expect({ code: back.code, places: await places(), note: note() }).toEqual({ code: 0, places: [old, b.address], note: { ...before, before: byOrder(b), ordered } });
+    expect(back.text).not.toContain(TWO);
+    expect(back.text).toMatch(/ Ctrl-C loses nothing: monad relay install --address ::ffff:127\.0\.0\.1 --port \d+ looks for it again\.\n/);
   });
 
   test("stays open while another server becomes the relay by ssh", async () => {

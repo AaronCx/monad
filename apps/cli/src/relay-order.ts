@@ -1,6 +1,6 @@
 import { relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import { addressesOf, type Asked, askRelay, isSameHost, NOT_LET_IN, placeText } from "./relay-ask.ts";
-import { noteRelay, type Ordered, readNote, type Saved, savedOnes, writeNote } from "./relay-note.ts";
+import { noteRelay, openOrder, type Ordered, readNote, type Saved, savedOnes, writeNote } from "./relay-note.ts";
 import { FIRST_LINE, LAST_LINE, pastedScript, scriptFacts } from "./relay-paste.ts";
 import {
   agreed,
@@ -49,6 +49,8 @@ interface Plan extends Moving {
   isCalled: boolean;
   /** What install noted of it. */
   saved?: Saved;
+  /** The order of another server is open and stays so, because this one is in the note as a relay. Any other one takes its place there. */
+  isBesideOrder: boolean;
   /** Where its relay is looked for, in this order. */
   ports: readonly number[];
   /** What the person is to read of it, and whether he has to say yes to it. */
@@ -108,16 +110,15 @@ export async function orderRelay(deps: RelayDeps, flags: OrderFlags, bySsh: (ser
     return 1;
   }
   const order = new Order(deps, flags, now.ways);
-  const { ordered } = readNote(home);
   if (flags.address !== undefined) {
-    return await order.goTo(flags.address, { ordered });
+    return await order.goTo(flags.address);
   }
   if (!terminal.interactive) {
     terminal.write(withoutTerminal(flags));
     return 1;
   }
   try {
-    return await order.ask(ordered, bySsh);
+    return await order.ask(readNote(home).ordered, bySsh);
   } catch (error) {
     if (!(error instanceof Stopped)) {
       throw error;
@@ -172,9 +173,8 @@ class Order {
   // -------------------------------------------------------------- the conversation
 
   async ask(ordered: Ordered | undefined, bySsh: (server: string) => Promise<number>): Promise<number> {
-    const { home } = this.deps;
     if (ordered !== undefined) {
-      const plan = await this.plan(ordered.host, ordered);
+      const plan = await this.plan(ordered.host);
       if (!plan) {
         return 1;
       }
@@ -183,12 +183,14 @@ class Order {
       if (plan.asks) {
         this.say([isOpen, ...plan.changes].join("\n"));
       }
-      const isToGoOn = await this.typed(`${plan.asks ? "" : `${isOpen} `}Go on with it? [Y/n] `, (text) => text === "" || isYes(text));
+      // Behind what becomes of another relay Enter changes nothing, as everywhere.
+      const isToGoOn = await this.typed(plan.asks ? "Go on with it? [y/N] " : `${isOpen} Go on with it? [Y/n] `, (text) => isYes(text) || (text === "" && !plan.asks));
       if (isToGoOn) {
-        return await this.goTo(ordered.host, { ordered, read: plan.changes });
+        return await this.goTo(ordered.host, plan.changes);
       }
-      writeNote(home, { ...readNote(home), ordered: undefined });
-      this.say("");
+      this.say(
+        `It stays noted, and a server that runs there costs what it costs. If you want it no more, delete it at the provider, unless another computer of yours uses it, and then run: monad relay uninstall ${ordered.host} --gone\n`,
+      );
     }
     this.say("So that your phones reach this computer from anywhere, the two need a place to meet: a small server in the internet, which monad makes a relay.");
     const [present, old] = callsOf(this.atFirst);
@@ -244,7 +246,7 @@ ${scriptFacts(script)}${
     for (;;) {
       const address = await this.address(question, "script");
       if (address !== "script") {
-        return await this.goTo(address, { read: plan.changes });
+        return await this.goTo(address, plan.changes);
       }
       await this.handOver(script);
     }
@@ -300,20 +302,21 @@ ${scriptFacts(script)}${
    * Finds out what a server is to this computer and what becomes of the relays that monadd calls, as both are at this moment. Without a host it is a
    * server that is still to be ordered, and always another one. Says by itself why it cannot be.
    */
-  private async plan(host?: string, ordered?: Ordered): Promise<Plan | undefined> {
+  private async plan(host?: string): Promise<Plan | undefined> {
     const { control, home } = this.deps;
     const now = await control.ways();
     if (!now.ok) {
       return this.say(whyNot(now));
     }
     const calls = callsOf(now.ways);
-    const noted = savedOnes(readNote(home));
+    const note = readNote(home);
+    const [{ ordered }, noted] = [note, savedOnes(note)];
     const here = host === undefined ? [] : await areAt(calls, host);
     const [at] = host === undefined ? [] : await areAt(noted.map(({ address }) => address), host);
     const saved = noted.find(({ address }) => address === at);
     // Where nobody named a port: those in the script of the order, or first the one at which the relay was found before.
     let { ports } = this.flags;
-    if (this.flags.port === undefined && ordered !== undefined) {
+    if (this.flags.port === undefined && ordered !== undefined && ordered.host === host) {
       ports = ordered.ports;
     } else if (this.flags.port === undefined) {
       const before = relayPlace(at ?? here[0] ?? "")?.port;
@@ -326,16 +329,23 @@ ${scriptFacts(script)}${
     }
     const present = now.ways.relay?.address;
     const isPresent = present !== undefined && here.includes(present);
+    const open = await openOrder(note);
+    const other = open === undefined || (host !== undefined && (await isSameHost(host, open))) ? undefined : open;
+    const replaces = saved === undefined ? other : undefined;
     return {
       ...moving,
       saved,
+      isBesideOrder: other !== undefined && replaces === undefined,
       ports,
       isCalled: here.length > 0,
       asks: present !== undefined && present !== address && !moving.isRenamed,
       changes: [
         ...(isPresent && hostIn(present) === host ? [`${host} is the server whose relay monadd calls already.`] : []),
         ...whatChanges(moving, address),
-        ...(isPresent && moving.left.length === 0 ? ["Nothing is left behind by this, so keep that server."] : []),
+        ...(replaces === undefined
+          ? []
+          : [`The server that you ordered before, ${replaces}, is noted no more then, because monad notes one order at a time. If a server runs there, it goes on, and costs what it costs, until you delete it at the provider.`]),
+        ...(isPresent && moving.left.length === 0 && replaces === undefined ? ["Nothing is left behind by this, so keep that server."] : []),
       ],
     };
   }
@@ -343,24 +353,25 @@ ${scriptFacts(script)}${
   // -------------------------------------------------------------- the server is there
 
   /**
-   * Waits until the relay there answers, and has monadd call it. The address is noted first, so that nothing is lost when somebody ends this.
+   * Waits until the relay there answers, and has monadd call it. The address is noted first, so that nothing is lost when somebody ends this, but for
+   * that of a server which is in the note already while another order is open.
    * `read` is what the person has read already of what becomes of the relays. Since then a server was ordered, or he thought about it, so it is found
    * out once more, and he reads it again and is asked only where it is something else by now. From there on it holds: where somebody changes the
    * relays during the wait, monadd does nothing and says so, and the address is still there for the next run.
    */
-  async goTo(host: string, { ordered, read }: { ordered?: Ordered; read?: string[] } = {}): Promise<number> {
+  async goTo(host: string, read?: string[]): Promise<number> {
     const { home, isPublic, terminal } = this.deps;
-    const isOrdered = ordered?.host === host;
+    const isOrdered = readNote(home).ordered?.host === host;
     const place = isHost(host) ? await publicPlace(host, isPublic, "Name the public address that the provider shows.") : { why: `"${host}" is no address at which a phone finds a server.` };
     if ("why" in place) {
       this.say(place.why);
       return 1;
     }
-    const plan = await this.plan(host, isOrdered ? ordered : undefined);
+    const plan = await this.plan(host);
     if (!plan) {
       return 1;
     }
-    const { ports, changes, asks, saved } = plan;
+    const { ports, changes, asks, saved, isBesideOrder } = plan;
     if (this.flags.address !== undefined && !(isOrdered && terminal.interactive)) {
       this.say(`This has your phones and this computer meet at the server ${host}${saved?.server === undefined ? ", on which monad's start script made a relay" : ""}.`);
       this.say(`${this.whatItMeans(ports, changes).join("\n")}\n`);
@@ -375,10 +386,12 @@ ${scriptFacts(script)}${
       }
     }
     const name = await ownName(this.deps);
-    writeNote(home, { ...readNote(home), ordered: { host, ports: [...ports] } });
+    if (!isBesideOrder) {
+      writeNote(home, { ...readNote(home), ordered: { host, ports: [...ports] } });
+    }
 
     const { forMs, pauseMs, wordMs } = this.deps.order ?? ORDER_MS;
-    this.say(`Looking for the relay at ${host}, ${portsText(ports)}. A new server often takes some minutes until it answers, and this waits ${minutesText(forMs)} at most. Ctrl-C loses nothing: monad relay install goes on with this address.`);
+    this.say(`Looking for the relay at ${host}, ${portsText(ports)}. A new server often takes some minutes until it answers, and this waits ${minutesText(forMs)} at most. Ctrl-C loses nothing: ${isBesideOrder ? `${this.byAddress(host, ports)} looks for it again` : "monad relay install goes on with this address"}.`);
     const began = performance.now();
     for (let said = 0; ; await Bun.sleep(pauseMs)) {
       const asked = await Promise.all(ports.map(async (port) => ({ port, answers: await askRelay(place.addresses, port, { forMs: 0 }) })));
