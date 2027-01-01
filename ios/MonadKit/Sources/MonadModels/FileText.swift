@@ -6,8 +6,10 @@ public final class FileText: Sendable {
     /// One below the other, because iOS draws nothing of a text that is too high. A line that is too long for one goes on in the next.
     public let blocks: [String]
     public let lines: Int
+    /// For a part of it.
+    let file: TextFile
     /// In bytes.
-    public let size: Int
+    public var size: Int { file.bytes.count }
     /// Of the first lines that have something in them, for the card of the file. Empty where none has.
     public let beginning: [String]
 
@@ -17,7 +19,7 @@ public final class FileText: Sendable {
 
     init(_ file: TextFile) {
         let lines = Printed.lines(file.text, fromTheLeft: false)
-        (self.lines, size) = (lines.count, file.bytes.count)
+        (self.lines, self.file) = (lines.count, file)
         beginning = lines.lazy.filter { !$0.allSatisfy(\.isWhitespace) }.prefix(Self.linesOfABeginning).map { line in
             let parts = Self.parts(of: line, atMost: Self.most.ofABeginning)
             return parts.count > 1 ? parts[0] + "..." : line

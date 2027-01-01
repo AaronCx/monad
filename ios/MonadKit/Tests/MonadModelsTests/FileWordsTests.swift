@@ -22,6 +22,7 @@ import Testing
 
     @Test func whatIsSaidOnACardAndAboveAText() {
         #expect(FileWords.chosen("build.log", 12_288) == "File build.log, 12 KB" && FileWords.chosen("build.log", nil) == "File build.log")
+        #expect(FileWords.keep(.first, 76_800) == "Keep the first 75 KB" && FileWords.keep(.last, 1024) == "Keep the last 1 KB")
         #expect(FileWords.length(12_288, lines: 1204) == "12 KB, 1,204 lines" && FileWords.length(1, lines: 1) == "1 byte, 1 line")
     }
 

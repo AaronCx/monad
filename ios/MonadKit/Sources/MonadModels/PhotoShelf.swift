@@ -128,7 +128,8 @@ public enum PhotoLook: Equatable, Sendable {
         if let text = readyText(sha256) { return text }
         let bytes = try await bytes(sha256, isFirst: isFirst, own: own)
         guard let text = await reader.text(bytes) else { throw .unreadable }
-        texts.setObject(text, forKey: sha256 as NSString, cost: bytes.count)
+        // As bytes and as blocks.
+        texts.setObject(text, forKey: sha256 as NSString, cost: 2 * bytes.count)
         return text
     }
 

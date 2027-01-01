@@ -89,4 +89,9 @@ public enum FileWords {
         left < 0 ? "\(size(-left)) too much." : "Room for \(left < 1024 ? size(left) : kilobytes(left)) more of words and files."
     }
     static func kilobytes(_ bytes: Int) -> String { "\(bytes / 1024) KB" }
+
+    // MARK: A part of a file
+
+    public static let theRestGoes = "The rest is taken out of the message. Your file stays as it is."
+    public static func keep(_ end: FileName.End, _ bytes: Int) -> String { "Keep the \(end == .first ? "first" : "last") \(kilobytes(bytes))" }
 }

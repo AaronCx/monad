@@ -10,12 +10,17 @@ enum ShownPhoto: Hashable, Identifiable {
     var id: Self { self }
 }
 
+/// What of the phone is open to choose from.
+enum Picking { case photos, files }
+
 extension EnvironmentValues {
     /// Where a tile or a card says that it is to be shown large.
     @Entry var largePhoto: Binding<ShownPhoto?>?
     @Entry var isUnderLargePhoto = false
     /// The app has a lock, or does not know it yet.
     @Entry var hasLock = false
+    /// And it is locked. At its cover alone, which is there at every look at the control centre, nothing ends yet.
+    @Entry var isLocked = false
 }
 
 extension TakesPhotos {
@@ -186,28 +191,46 @@ extension View {
     func scrollsSideways() -> some View { ScrollView(.horizontal) { self }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal) }
 }
 
-/// Where none can be added it is pale, and a tap says why. Of a computer that is too old for photos nothing is shown.
+/// Where none can be added it is pale, and a tap says why. Of a computer that is too old for photos nothing is shown. Where it takes files too, a menu asks
+/// which of the two it shall be.
 struct AddPhotosButton: View {
     var photos: any TakesPhotos
-    @Binding var isPicking: Bool
+    @Binding var picking: Picking?
 
     var body: some View {
         if photos.photoOffer != .none {
-            let why = photos.whyNoMore
-            Button { if why == nil { pick() } else { photos.tray.asksWhy = true } } label: {
-                // As large as the signs that stop and send. With large letters it would take the room of the model beside it.
-                Image(systemName: "photo").font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44).contentShape(.rect)
+            let takesFiles = photos.fileOffer == .open, why = photos.whyNothingMore
+            Group {
+                if takesFiles, why == nil {
+                    Menu {
+                        // Where no photo can go, what is said of it is too long for a menu.
+                        Button("Photos", systemImage: "photo") { addPhotos() }
+                        Button("Files", systemImage: "doc") { picking = .files }
+                    } label: {
+                        sign("paperclip")
+                    }
+                    // Not the style of the page around it, which is for what a tap chooses at once.
+                    .menuStyle(.button).buttonStyle(.plain)
+                } else {
+                    Button { addPhotos() } label: { sign(takesFiles ? "paperclip" : "photo") }
+                }
             }
-            .foregroundStyle(Look.quiet).opacity(why == nil ? 1 : 0.4)
-            .accessibilityLabel("Add photos").accessibilityValue(Text(verbatim: why.map { "Not available. \($0)" } ?? ""))
+            .opacity(why == nil ? 1 : 0.4)
+            .accessibilityLabel(takesFiles ? "Add photos or files" : "Add photos").accessibilityValue(Text(verbatim: why.map { "Not available. \($0)" } ?? ""))
         }
     }
 
-    private func pick() {
+    /// As large as the signs that stop and send. With large letters it would take the room of the model beside it.
+    private func sign(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(Look.quiet).frame(width: 44, height: 44).contentShape(.rect)
+    }
+
+    private func addPhotos() {
+        if photos.whyNoMore != nil { return photos.tray.asksWhy = true }
         #if DEBUG
         if DemoPhotos.handsIn(to: photos) { return }
         #endif
-        isPicking = true
+        picking = .photos
     }
 }
 
@@ -309,16 +332,43 @@ extension View {
 
 // MARK: On a screen
 
+/// What is asked about a file that was chosen. Only a button is an answer: where iOS takes the question away, it comes back.
+private struct AsksAboutFiles: ViewModifier {
+    var photos: any TakesPhotos
+    var mayAsk: Bool
+    @State private var isShown = false
+    /// Its title stays while it goes away.
+    @State private var last: TrayQuestion?
+    @Environment(\.phoneCovered) private var isCovered
+
+    func body(content: Content) -> some View {
+        let question = photos.question
+        content.alert(Text(verbatim: (question ?? last)?.title ?? ""), isPresented: $isShown, presenting: question) { question in
+            ForEach(question.choices, id: \.self) { choice in Button { photos.answer(question, choice) } label: { Text(verbatim: question.label(choice)) } }
+            Button(role: .cancel) { photos.answer(question, nil) } label: { Text(verbatim: question.end) }
+        } message: { question in
+            Text(verbatim: question.words)
+        }
+        .onChange(of: question) { if let question { last = question } }
+        // The cover of the lock lies over it, and changes nothing of it.
+        .comesBack($isShown, while: question != nil && (mayAsk || isCovered && isShown), isLate: true)
+    }
+}
+
 /// Around a screen on which photos and files are chosen and shown.
 private struct ShowsPhotos: ViewModifier {
     var photos: any TakesPhotos
-    @Binding var isPicking: Bool
+    @Binding var picking: Picking?
     @Binding var large: ShownPhoto?
     /// They load for longer than a second. Most are there before.
     @Binding var isSlow: Bool
     var isWriting: FocusState<Bool>.Binding
+    /// Nothing else of the app lies over the screen. iOS shows no question under a sheet.
+    var mayAsk: Bool
     /// Something lies over it that says the same, or whose words would be cut off.
     var isHeld: Bool
+    @State private var wasWriting = false
+    @Environment(\.isLocked) private var isLocked
     /// The last of what is said of photos where one writes, as VoiceOver said it.
     @State private var said: String?
 
@@ -330,7 +380,17 @@ private struct ShowsPhotos: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.largePhoto, $large).environment(\.isUnderLargePhoto, large != nil)
-            .modifier(PicksPhotos(isPicking: $isPicking, photos: photos, isWriting: isWriting))
+            .modifier(PicksPhotos(isPicking: isOpen(.photos), photos: photos))
+            .modifier(PicksFiles(isPicking: isOpen(.files), photos: photos))
+            .onChange(of: picking) { before, now in
+                if before == nil { wasWriting = isWriting.wrappedValue }
+                // Whoever was writing writes on, but not above the cover.
+                if now == nil, wasWriting, !isLocked { isWriting.wrappedValue = true }
+            }
+            // The lock ends all writing in the app. That does not reach the field in which one looks for a file: it is in another process, and its keyboard
+            // would stay above the cover. Nothing was chosen there yet, so nothing is lost.
+            .onChange(of: isLocked) { if isLocked { picking = nil } }
+            .modifier(AsksAboutFiles(photos: photos, mayAsk: mayAsk && picking == nil && large == nil))
             .sheet(item: $large) { shown in NavigationStack { LargeScreen(photos: photos, shown: shown) }.tint(Look.act) }
             .task(id: photos.tray.isReading) {
                 isSlow = false
@@ -344,13 +404,17 @@ private struct ShowsPhotos: ViewModifier {
                 if !news.isEmpty { announce(news) }
             }
     }
+
+    private func isOpen(_ one: Picking) -> Binding<Bool> {
+        Binding(get: { picking == one }, set: { if $0 { picking = one } else if picking == one { picking = nil } })
+    }
 }
 
 extension View {
     func showsPhotos(
-        of photos: any TakesPhotos, isPicking: Binding<Bool>, large: Binding<ShownPhoto?>, isSlow: Binding<Bool>, isWriting: FocusState<Bool>.Binding,
-        isHeld: Bool = false
+        of photos: any TakesPhotos, picking: Binding<Picking?>, large: Binding<ShownPhoto?>, isSlow: Binding<Bool>, isWriting: FocusState<Bool>.Binding,
+        mayAsk: Bool, isHeld: Bool = false
     ) -> some View {
-        modifier(ShowsPhotos(photos: photos, isPicking: isPicking, large: large, isSlow: isSlow, isWriting: isWriting, isHeld: isHeld))
+        modifier(ShowsPhotos(photos: photos, picking: picking, large: large, isSlow: isSlow, isWriting: isWriting, mayAsk: mayAsk, isHeld: isHeld))
     }
 }

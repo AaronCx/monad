@@ -35,8 +35,8 @@ struct ChatScreen: View {
     @State private var askingHeight: CGFloat = 0
     @State private var linesHeight: CGFloat = 0
     @State private var noting: QuestionItem?
-    /// The photos of the phone are open.
-    @State private var isPicking = false
+    /// The photos or the files of the phone are open.
+    @State private var picking: Picking?
     /// The photo or the file that is shown large.
     @State private var large: ShownPhoto?
     /// Some that were chosen are not there yet, after a second.
@@ -146,7 +146,9 @@ struct ChatScreen: View {
         .overlay(alignment: .bottomTrailing) { down }
         .bottomBar { foot }
         .measuresVisibleArea(isCovered: hasSheet) { if abs(room - $0.height) >= 1 { room = $0.height } }
-        .showsPhotos(of: talk, isPicking: $isPicking, large: $large, isSlow: $isLoadingLong, isWriting: $isWriting, isHeld: sheet == .model)
+        .showsPhotos(
+            of: talk, picking: $picking, large: $large, isSlow: $isLoadingLong, isWriting: $isWriting, mayAsk: !isUnder && sheet == nil && noting == nil,
+            isHeld: sheet == .model)
         .asksForNote($noting, goAlone: talk.wordsGoAlone) { item, note in Task { await talk.deny(item, sending: note) } }
         .navigationBarTitleDisplayMode(.inline)
         // What scrolls under the title does not show through it.
@@ -221,7 +223,8 @@ struct ChatScreen: View {
     }
 
     private var isCovered: Bool { isUnder || hasSheet }
-    private var hasSheet: Bool { sheet != nil || noting != nil || isPicking || large != nil }
+    /// What is asked about a file counts before it is there too: it comes as soon as it can.
+    private var hasSheet: Bool { sheet != nil || noting != nil || picking != nil || large != nil || talk.question != nil }
     /// On the sheet of the model: who gets the chat, or all models.
     private var hasPage: Bool { talk.agreement != nil || talk.showsAllModels }
     private var detents: Set<PresentationDetent> {
@@ -388,7 +391,7 @@ struct ChatScreen: View {
 
     /// With very large letters, or on a phone that lies, the question needs the place. A no can have a note.
     private var hasRoom: Bool { talk.questions.isEmpty || !type.isAccessibilitySize && height != .compact }
-    private var hasComposer: Bool { !talk.showsComposer || isWriting || isPicking || hasRoom }
+    private var hasComposer: Bool { !talk.showsComposer || isWriting || picking != nil || talk.question != nil || hasRoom }
 
     private var isReadOnly: Bool { talk.summary?.writable == false }
 
@@ -486,14 +489,14 @@ struct ChatScreen: View {
                 if hasPhotos, isLarge {
                     // The field would have no room beside a row of their own. What stops and sends stays in sight.
                     HStack(spacing: Look.Gap.small) {
-                        AddPhotosButton(photos: talk, isPicking: $isPicking)
+                        AddPhotosButton(photos: talk, picking: $picking)
                         ChosenPhotos(photos: talk)
                         commands
                         model
                     }
                     .scrollsSideways()
                 } else {
-                    AddPhotosButton(photos: talk, isPicking: $isPicking).padding(-6)
+                    AddPhotosButton(photos: talk, picking: $picking).padding(-6)
                     commands.padding(-6)
                     model
                     Spacer(minLength: 0)
