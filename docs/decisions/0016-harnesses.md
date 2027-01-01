@@ -113,8 +113,9 @@ moment: that is read for each request, so it is never old.
 
 ## How it is asked
 
-**Claude Code.** monadd starts the adapter in its own state folder, sends `initialize` and `auth/status`, takes the one word
-`state` of the answer, and ends it. Measured with adapter 0.117.1 on the development Mac, with a home folder of the test's
+**Claude Code.** monadd starts the adapter in its own state folder, sends `initialize` and `auth/status`, takes two things of the
+answer, and ends it: the one word `state`, and since 2027-01-01 whether the account that is active is one of Anthropic's own, a plan or a key ("Who
+gets a message" below). Measured with adapter 0.117.1 on the development Mac, with a home folder of the test's
 own: 0.4 to 1 second in all, and no request to the model's address, signed in or not.
 
 No session is made, so nothing of anybody's starts. Measured with a home folder and a folder to start in that both had
@@ -123,7 +124,7 @@ folder is monad's own all the same, because the answer goes by the settings of t
 `apiKeyHelper` that a project names there made it say that somebody is signed in.
 
 The answer also names the account, and the adapter sends the same in a notification. Neither leaves
-`packages/backends/src/acp-client.ts`: nothing of it is kept, logged or sent, and what the program prints meanwhile is
+`packages/backends/src/acp-client.ts`: but for that yes or no nothing of it is kept, logged or sent, and what the program prints meanwhile is
 thrown away, because it can name the account too. When it does not start, the detail says which command that was, not what
 the program said.
 
