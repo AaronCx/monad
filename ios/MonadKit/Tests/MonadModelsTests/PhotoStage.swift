@@ -27,23 +27,38 @@ extension Photo {
     }
 }
 
-/// A disk that does nothing for a while.
-final class StillStore: Sendable {
+/// A disk that does nothing for a while. A store that is held keeps the thread that it is on, and Swift has only as many as the Mac has processors. With
+/// one held by each of a few tests nothing in any test went on, not even to the end of the hold. So it is held on a thread that is not one of those.
+/// Whoever stops it lets it go however the test ends: `defer { still.goOn() }`.
+final class StillStore: TaskExecutor {
     private let end = DispatchSemaphore(value: 0)
+    private let thread = DispatchQueue(label: "StillStore")
 
     /// Comes back once nobody gets anything from the store any more.
     func stop(_ store: MachineStore) async {
-        await withCheckedContinuation { begun in Task { await store.stands(until: end) { begun.resume() } } }
+        await withCheckedContinuation { begun in
+            // A store that is at work stays where it works. So it is asked until it comes over.
+            Task(executorPreference: self) { while await !store.stands(still: self, { begun.resume() }) {} }
+        }
     }
     func goOn() { end.signal() }
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        thread.async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+    }
+
+    fileprivate func holds(_ begun: () -> Void) -> Bool {
+        guard String(cString: __dispatch_queue_get_label(nil)) == thread.label else { return false }
+        begun()
+        end.wait()
+        return true
+    }
 }
 
 extension MachineStore {
-    /// It takes the place of whatever is asked for meanwhile. A test that gives up does not keep it for good.
-    fileprivate func stands(until end: DispatchSemaphore, _ begun: () -> Void) {
-        begun()
-        _ = end.wait(timeout: .now() + 30)
-    }
+    /// It takes the place of whatever is asked for meanwhile.
+    fileprivate func stands(still: StillStore, _ begun: () -> Void) -> Bool { still.holds(begun) }
 }
 
 /// A conversation on a phone that sends photos. "first" waits for an answer there, and everything else is over at once.

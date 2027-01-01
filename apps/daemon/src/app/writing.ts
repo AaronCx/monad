@@ -765,12 +765,17 @@ export class AppWriting {
 
   /**
    * The models of monad's own loop that the session runs or ran on and that the machine's list does not have. A person can
-   * begin at the computer on a model that providers.json does not name, and has to find the way back to it.
+   * begin at the computer on a model that providers.json does not name, and has to find the way back to it. One on which the loop went
+   * on for another AI is in no event of those. Where another harness has the session, none of them is a way back.
    */
-  private ownModels({ id }: SessionRecord): ListedHarness[] {
+  private ownModels({ id, backend }: SessionRecord): ListedHarness[] {
+    if (parseBackendId(backend)?.kind !== "native") {
+      return [];
+    }
+    const { store } = this.options;
     const listed = new Set(this.options.harnesses().map((entry) => entry.id));
-    const events = this.options.store.replayKinds(id, ["session_created", "options_changed"]);
-    const ran = events.map(({ payload }) => (payload as { backend: string }).backend);
+    const events = store.replayKinds(id, ["session_created", "options_changed"]);
+    const ran = [...events.map(({ payload }) => (payload as { backend: string }).backend), ...store.next.ofSession(id).map((ai) => ai.backend)];
     const ids = [...new Set(ran)].filter((backend) => parseBackendId(backend)?.kind === "native" && !listed.has(backend));
     return ids.length === 0 ? [] : this.options.unlisted(ids);
   }

@@ -5,6 +5,7 @@ import {
   ATTACHMENT_MAX_BYTES, type Attachment, type AttachmentKind, type AttachmentRef, PICTURE_KIND, PROMPT_TEXT_MAX_BYTES, sha256Hex, type StoredAttachment, TEXT_KIND,
 } from "@aaroncx/protocol";
 import { createOwnFile } from "./own-file.ts";
+import { STORY_BEGINS } from "./story.ts";
 
 /**
  * The pictures and text files that phones sent (decision record 0024). A folder of monad's state is all there is of them: a file's name
@@ -218,5 +219,9 @@ const fileText = (file: Attachment, text: string): string =>
 /** Whether a message that goes to an agent has a file in it. */
 export const hasFileText = (prompt: readonly ContentBlock[]): boolean => prompt.some((block) => block.type === "text" && block.text.startsWith(FILE_BEGINS));
 
-/** Whether an agent names its session after a file, with the first words of it: Claude Code and Codex take the first text that a session has. */
-export const isNamedAfterFile = ({ update }: SessionNotification): boolean => update.sessionUpdate === "session_info_update" && update.title?.startsWith(FILE_BEGINS) === true;
+/**
+ * Whether an agent names its session after a file, or after the record that goes before a message (storyOf), with the first words of it:
+ * Claude Code and Codex take the first text that a session has.
+ */
+export const isNamedAfterFile = ({ update }: SessionNotification): boolean =>
+  update.sessionUpdate === "session_info_update" && [FILE_BEGINS, STORY_BEGINS].some((words) => update.title?.startsWith(words));

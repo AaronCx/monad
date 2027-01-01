@@ -57,6 +57,8 @@ import {
   resolvePhysicalPath,
 } from "./containment.ts";
 import { isClaudeCode, onlyTalks, whyNoSession, whyNotThisModel } from "./gated-harness.ts";
+import { hasMessages, ownPart, promptsLetOut, recordFor } from "./handovers.ts";
+import { aiOf } from "./next-tables.ts";
 import { monadStateDir } from "./paths.ts";
 import {
   asksAgain,
@@ -96,7 +98,7 @@ import {
   type SessionStore,
 } from "./store.ts";
 import { shortensUnsaid, turnOf } from "./usage.ts";
-import { commandRefusal, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
+import { beginsWithCommand, commandRefusal, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 import { messageSha256, type QueueEntry } from "./writing-tables.ts";
 
@@ -538,7 +540,8 @@ export interface BackendHooks {
   replayLog(): EventRecord[];
   /**
    * The same prompts with the turn_ended, error and options_changed events between them: what became of each message, and on which
-   * model. Optional: absent where there is no session yet.
+   * model. Where others had the session too, only of the AI that this backend is started for: no other message is in its conversation.
+   * Optional: absent where there is no session yet.
    */
   replayTurns?(): EventRecord[];
   /**
@@ -620,9 +623,10 @@ const MAX_VENDOR_MODE_RESTORES_PER_TURN = 2;
 /**
  * How long shutdown waits, by default, for a backend still starting once it
  * has aborted that start (SessionManagerOptions.shutdownStartWaitMs). Longer
- * than the 3 s packages/backends gives a vendor between SIGTERM and SIGKILL,
- * so a start that stops on the abort has time to finish stopping, and
- * shorter than the 30 s `monad daemon stop` waits for monadd to exit.
+ * than the 9 s packages/backends takes at most to end a vendor and the
+ * program that it started, unless `ps` hangs (AcpClientBackend.close), so a
+ * start that stops on the abort has time to finish stopping, and shorter
+ * than the 30 s `monad daemon stop` waits for monadd to exit.
  */
 const SHUTDOWN_START_WAIT_MS = 10_000;
 
@@ -637,6 +641,8 @@ const SHUTTING_DOWN = "monad is shutting down, so no vendor process is started";
 const CLOSED_MEANWHILE = "the session was closed before its vendor process had started";
 /** How long git may take to give the package.json of a session's base (freezeExecAllowlist). */
 const GIT_WAIT_MS = 10_000;
+/** What `promptsLetOut` goes by. */
+const PROMPTS_AND_ENDS: EventKind[] = ["prompt", "turn_ended", "error"];
 
 interface TurnOptions {
   beforeTurnEnded?: (stopReason: string) => void;
@@ -659,6 +665,10 @@ interface LiveSession {
   /** One was started for that, so vendors end and start here without a word from anybody. */
   hasDecided?: boolean;
   backendStarting?: Promise<SessionBackend>;
+  /** For which AI that one was started (startedFor). The session can have gone to another one since, also by another monadd. */
+  runs?: string;
+  /** What the AI did not know of the chat as the message of the running turn was made, which has the record of it (forVendor). */
+  brings?: { ai: string; behind: number };
   subscribers: Set<SessionClient>;
   lastActive?: SessionClient;
   promptLock: PromptLock;
@@ -809,6 +819,11 @@ export interface SessionManagerOptions {
    * ever goes to another provider, but nobody sees either when a name leads to its own address now (comesUnasked).
    */
   receiverOf?: (backend: string) => Receiver | undefined;
+  /**
+   * What a session needs that goes from one AI to the next. `clean` takes the configured keys out of the record for the next one
+   * (StoryOptions.clean); absent, only what looks like a secret is taken out.
+   */
+  next?: { clean: (text: string) => string };
   /** Whether a process runs (`process.kill(pid, 0)` when absent). Injectable for tests. */
   processAlive?: (pid: number) => boolean;
 }
@@ -912,6 +927,7 @@ export class SessionManager {
   private readonly pid: number;
   private readonly processAlive: (pid: number) => boolean;
   private readonly receiverOf: SessionManagerOptions["receiverOf"];
+  private readonly next: SessionManagerOptions["next"];
   /**
    * Sessions known to have edited package.json or a lockfile. Editing one is
    * monotone, so this only ever grows and only ever saves a log scan; it is
@@ -953,6 +969,7 @@ export class SessionManager {
     this.pid = options.pid ?? process.pid;
     this.processAlive = options.processAlive ?? processRuns;
     this.receiverOf = options.receiverOf;
+    this.next = options.next;
     const hooks: PermissionPolicyHooks = {
       persistRequested: (id, params, logged) => {
         const event = this.appendAndPublish(id, "permission_requested", params);
@@ -2352,7 +2369,7 @@ export class SessionManager {
         this.mustBeAgreed(id, runsOn.backend, mark);
         moved = false;
         try {
-          response = await backend.prompt(this.forVendor(params), beforeSend);
+          response = await backend.prompt(this.forVendor(session, params, runsOn), beforeSend);
         } catch (error) {
           if (moved) {
             runsOn = runOptions(this.mustGet(id));
@@ -2392,7 +2409,15 @@ export class SessionManager {
         return response; // The close said how this turn ended.
       }
       options?.beforeTurnEnded?.(response.stopReason);
-      this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason, ...endOf(session, response) });
+      const { brings } = session;
+      const isTold = brings !== undefined && session.sent && response.stopReason === "end_turn";
+      this.appendAndPublish(
+        id,
+        "turn_ended",
+        { stopReason: response.stopReason, ...endOf(session, response) },
+        // After any other end it may not have read the record, and the next message has it again.
+        isTold ? () => this.store.next.caughtUp(id, brings.ai, brings.behind) : undefined,
+      );
       this.turnOver(id);
       // A message that the gate took back is no end that a person waits for: what other devices sent goes on. A cancel
       // and a close hold it all the same (finishTurn).
@@ -2429,9 +2454,39 @@ export class SessionManager {
     }
   }
 
-  /** What the backend gets of a prompt: the pictures and the files' text in place of their names, and none of monad's own _meta keys. */
-  private forVendor(params: PromptRequest): PromptRequest {
-    return withoutOwnMeta({ ...params, prompt: this.attachments.forAgent(params.prompt) });
+  /**
+   * What the backend gets of a prompt: the pictures and the files' text in place of their names, and none of monad's own _meta keys. Before
+   * that goes what its AI does not know of the chat yet, where others had it meanwhile. The log never has that.
+   */
+  private forVendor(session: LiveSession, params: PromptRequest, runsOn: RunOptions): PromptRequest {
+    const record = this.recordBefore(session, params.prompt, runsOn);
+    const prompt = this.attachments.forAgent(params.prompt);
+    return withoutOwnMeta({ ...params, prompt: record ? [{ type: "text", text: record }, ...prompt] : prompt });
+  }
+
+  /**
+   * The record that goes before the message of the running turn (recordFor), and a note of it for the end of that turn. None before a
+   * command, which an agent would not take for one behind it: the next message has it then. And none for monad's own loop, which reads
+   * the log and not the message.
+   */
+  private recordBefore(session: LiveSession, prompt: PromptRequest["prompt"], { backend, model }: RunOptions): string | undefined {
+    const { id } = session;
+    const ai = aiOf(backend, model);
+    const behind = this.store.next.ofSession(id).find((each) => each.ai === ai)?.behind;
+    session.brings = undefined;
+    if (behind === undefined || parseBackendId(backend)?.kind === "native" || beginsWithCommand(backend, prompt)) {
+      return undefined;
+    }
+    const record = recordFor(this.store.replay(id), {
+      backend,
+      prompt: session.promptSeq as number,
+      behind,
+      folder: this.mustGet(id).cwd,
+      home: homedir(),
+      clean: this.next?.clean ?? ((text) => text),
+    });
+    session.brings = record === undefined ? undefined : { ai, behind }; // Who was told nothing is as far behind after it.
+    return record;
   }
 
   /**
@@ -3621,6 +3676,11 @@ export class SessionManager {
     if (session.backend?.ended) {
       await this.dropBackend(session); // It died between two prompts. A new one restores the vendor's session.
     }
+    if ((session.backend || session.backendStarting) && session.runs !== startedFor(runsOn ?? this.mustGet(id))) {
+      // Another AI has the session since then. Whoever waits for the start takes its backend into the session first.
+      await session.backendStarting?.catch(() => undefined);
+      await this.dropBackend(session);
+    }
     if (session.backend) {
       return session.backend;
     }
@@ -3641,7 +3701,7 @@ export class SessionManager {
       session.hasDecided ||= decides;
       const waits = session.promptLock.inTurn && !session.sent ? session.promptSeq : undefined;
       const keepsOnlyMessages = session.hasDecided || parseBackendId(record.backend)?.kind === "codex-acp";
-      if (keepsOnlyMessages && !this.promptsLetOut(id).some(({ seq }) => seq !== waits)) {
+      if (keepsOnlyMessages && !hasMessages(this.store.replayKinds(id, PROMPTS_AND_ENDS), aiOf(record.backend, record.model), waits)) {
         record.agentSessionId = undefined; // No message went out in it yet, so the vendor that ended kept nothing to load.
       }
       session.justLoaded = record.agentSessionId !== undefined;
@@ -3714,12 +3774,12 @@ export class SessionManager {
         }),
         replayLog: () => {
           const events = this.store.replayKinds(id, ["prompt", "update", "turn_ended", "error"]);
-          const letOut = new Set(this.promptsLetOut(id, events).map(({ seq }) => seq));
+          const letOut = new Set(promptsLetOut(events).map(({ seq }) => seq));
           return events.filter(({ kind, seq }) => kind === "update" || letOut.has(seq));
         },
         replayTurns: () => {
-          const events = this.store.replayKinds(id, ["prompt", "turn_ended", "error", "options_changed"]);
-          const letOut = new Set(this.promptsLetOut(id, events).map(({ seq }) => seq));
+          const events = ownPart(this.store.replayKinds(id, [...PROMPTS_AND_ENDS, "options_changed"]), aiOf(record.backend, record.model));
+          const letOut = new Set(promptsLetOut(events).map(({ seq }) => seq));
           return events.filter(({ kind, seq }) => kind !== "prompt" || letOut.has(seq));
         },
         withAttachments: (prompt) => this.attachments.forAgent(prompt),
@@ -3768,6 +3828,7 @@ export class SessionManager {
       const start = Promise.resolve(this.createBackend(record, hooks, abort.signal));
       this.starting.set(start, abort);
       session.backendStarting = start;
+      session.runs = startedFor(record);
     }
     const start = session.backendStarting;
     try {
@@ -3789,12 +3850,6 @@ export class SessionManager {
       this.scheduleIdleEnd(id, session);
     }
     return session.backend;
-  }
-
-  /** The prompts of a session's log but those that monad never let out (ErrorPayload.notSent). */
-  private promptsLetOut(id: SessionId, events = this.store.replayKinds(id, ["prompt", "turn_ended", "error"])): EventRecord[] {
-    const notSent = new Set(events.map(({ kind, payload }) => (kind === "update" ? undefined : (payload as { notSent?: number }).notSent)));
-    return events.filter(({ kind, seq }) => kind === "prompt" && !notSent.has(seq));
   }
 
   private mustGet(id: SessionId): SessionRecord {
@@ -3867,6 +3922,15 @@ function providerName(backend: string): string | undefined {
 
 function runOptions({ backend, model, effort }: SessionRecord): RunOptions {
   return { backend, model, effort };
+}
+
+/**
+ * What a backend is started for. Only monad's own loop goes on with another provider's model in the same one (SessionBackend.useOptions), and
+ * Claude Code on a local model takes no other one at all: it has that of its start, which its id names.
+ */
+function startedFor({ backend, model }: RunOptions): string {
+  const kind = parseBackendId(backend)?.kind;
+  return kind === "native" ? kind : kind === "claude-local" ? backend : aiOf(backend, model);
 }
 
 /**

@@ -11,6 +11,7 @@ import { command, startFakeResponses } from "../../../../packages/backends/test/
 import { opencodeBench, signedIn } from "../../../../packages/backends/test/fixtures/opencode.ts";
 import { fakeModelApi, type ToolCall } from "../../../../packages/backends/test/fixtures/real-vendor.ts";
 import { git } from "../../../../packages/engine/test/fixtures/hostile-repo.ts";
+import { createRelay, type Relay } from "../../../cli/src/relay.ts";
 import { bootDaemon, endDaemon, type TestDaemon } from "../helpers.ts";
 
 /**
@@ -43,6 +44,8 @@ export class WholeComputer {
   private readonly localCommands: string[] = [];
   private daemon?: TestDaemon;
   private pairing?: string;
+  private relay?: Relay;
+  private relayPort = 0;
   /** Another one each time: with the same name a phone takes it for the last one, whose keys have changed. */
   host = `harbour-${crypto.randomUUID().slice(0, 6)}.example.ts.net`;
 
@@ -51,8 +54,10 @@ export class WholeComputer {
 
   private constructor() {}
 
-  static async start(appPort?: number): Promise<WholeComputer> {
+  /** A port that is not given is one that is free. */
+  static async start(appPort?: number, relayPort = 0): Promise<WholeComputer> {
     const made = new WholeComputer();
+    made.relayPort = relayPort;
     try {
       made.appPort = appPort ?? (await freePort());
       await made.prepare();
@@ -133,6 +138,30 @@ export class WholeComputer {
     }
   }
 
+  /**
+   * `monad relay` on this computer, and with it `monad device expose --relay`. "down" ends the relay alone, as when its machine is off, and
+   * "off" is `monad device unexpose --relay`. Gives the port that it has or had.
+   */
+  async useRelay(state: "up" | "down" | "off"): Promise<number> {
+    this.relay?.close();
+    this.relay = undefined;
+    if (state === "off") {
+      await this.master("PUT", "/v1/app/ways", { relay: null });
+    }
+    if (state === "up") {
+      this.relayPort ||= await freePort();
+      const body = { relay: `127.0.0.1:${this.relayPort}` };
+      const { relay } = await this.master("PUT", "/v1/app/ways", body); // It says the name that the relay has to allow.
+      this.relay = createRelay({ allow: [relay.name] });
+      await this.relay.listen(this.relayPort, ["127.0.0.1"]);
+      const now = await this.master("PUT", "/v1/app/ways", body); // Calls it now, and not after a pause.
+      if (now.relay?.state !== "connected") {
+        throw new Error(`the line to the relay does not stand: ${now.relay?.state} ${now.relay?.error ?? ""}`);
+      }
+    }
+    return this.relayPort;
+  }
+
   /** `monad device pair`: the link for the phone. */
   async link(): Promise<string> {
     const { id, link } = (await this.master("POST", "/v1/app/pairing")) as OpenPairingResponse;
@@ -197,6 +226,7 @@ export class WholeComputer {
     try {
       await this.down();
     } finally {
+      this.relay?.close();
       this.codex.stop();
       this.claude.stop();
       this.ollama.stop();
@@ -223,6 +253,7 @@ export function remoteControl(computer: WholeComputer | Promise<WholeComputer>, 
     "/outside": (on) => ({ outside: on.outside }),
     "/down": (on) => on.down(),
     "/up": (on) => on.up(),
+    "/relay": async (on, { state }) => ({ port: await on.useRelay(state) }),
   };
   return Bun.serve({
     hostname: "127.0.0.1",
@@ -243,10 +274,10 @@ export function remoteControl(computer: WholeComputer | Promise<WholeComputer>, 
   });
 }
 
-// bun apps/daemon/test/fixtures/whole-computer.ts [<control port> <app port>]: prints both ports, and ends with a signal or with whoever
-// started it. A start that is cut off is waited for, so that all of it can be ended.
+// bun apps/daemon/test/fixtures/whole-computer.ts [<control port> <app port> <relay port>]: prints the first two, and ends with a signal or
+// with whoever started it. A start that is cut off is waited for, so that all of it can be ended.
 if (import.meta.main) {
-  const [controlPort, appPort] = process.argv.slice(2, 4).map(Number);
+  const [controlPort, appPort, relayPort] = process.argv.slice(2, 5).map(Number);
   const starter = process.ppid;
   const over = new Promise<void>((resolve) => {
     for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
@@ -258,7 +289,7 @@ if (import.meta.main) {
   const control = remoteControl(made.promise, controlPort); // First: where its port is taken, there is nothing to end yet.
   let code = 0;
   try {
-    const on = await WholeComputer.start(appPort);
+    const on = await WholeComputer.start(appPort, relayPort);
     made.resolve(on);
     console.log(JSON.stringify({ control: control.port, app: on.appPort }));
     await over;

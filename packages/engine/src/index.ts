@@ -9,8 +9,10 @@ export { containmentOf, foldLoosely, isPathInside, pathWithin, resolvePhysicalPa
 export * from "./indexer.ts";
 export * from "./devices.ts";
 export * from "./gated-harness.ts";
+export * from "./handovers.ts";
 export * from "./http-guard.ts";
 export * from "./mixed.ts";
+export * from "./next-tables.ts";
 export * from "./own-file.ts";
 export { withOwnPort } from "./own-ports.ts";
 export * from "./pages.ts";
@@ -26,6 +28,7 @@ export * from "./repos.ts";
 export * from "./session.ts";
 export * from "./sockets.ts";
 export * from "./store.ts";
+export * from "./story.ts";
 export * from "./summary.ts";
 export * from "./transport/index.ts";
 export * from "./usage.ts";

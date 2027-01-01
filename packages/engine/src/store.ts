@@ -32,11 +32,12 @@ import {
   snippetOf,
   toFtsQuery,
 } from "./indexer.ts";
+import { NextTables } from "./next-tables.ts";
 import { monadStateDir } from "./paths.ts";
 import { PIECE_KEY, pieceOf, PRINTED_META_KEY, stillRuns, withPrinted } from "./printed.ts";
 import { eventPaths, RepoResolver } from "./repos.ts";
 import { type LockState, RunnerLock } from "./runner-lock.ts";
-import { type LogSummary, SUMMARY_VERSION, SummaryTracker, type TurnOutcome } from "./summary.ts";
+import { handoverOf, type LogSummary, SUMMARY_VERSION, SummaryTracker, type TurnOutcome } from "./summary.ts";
 import { ENDS_A_TURN, type LoggedPrompt, ranOn } from "./usage.ts";
 import { WritingTables } from "./writing-tables.ts";
 
@@ -66,6 +67,9 @@ export type RunEnd = "recovery" | "abandoned" | "localCancel";
 // Recheck the exact claim even when the old and new runners have the same pid.
 const SAME_RUN = `id = $id AND status = $status AND runner_pid IS $pid
   AND (SELECT claim FROM session_runners WHERE session_id = $id) IS $claim`;
+
+/** The events that say that another AI has the session, which are rare. By the words of the row: a quote inside of any text has a backslash there. */
+const IS_HANDOVER = `(kind = 'error' AND instr(payload, '"handover":{') > 0)`;
 
 export interface SessionStoreOptions {
   /** Database file path. Defaults to ~/.monad/monad.db. Injectable for tests. */
@@ -429,6 +433,8 @@ export class SessionStore {
   private summarized = true;
   /** What the phone's writing keeps (writing-tables.ts), on this handle. */
   readonly writing: WritingTables;
+  /** Who goes on where an AI reached its limit (next-tables.ts), on this handle too. */
+  readonly next: NextTables;
 
   constructor(options: SessionStoreOptions = {}) {
     this.repos = options.repoResolver ?? new RepoResolver();
@@ -456,6 +462,7 @@ export class SessionStore {
       else check.immediate();
       this.migrate();
       this.writing = new WritingTables(this.db);
+      this.next = new NextTables(this.db);
     } catch (error) {
       this.db.close();
       throw error;
@@ -1139,15 +1146,29 @@ export class SessionStore {
     return rows.map((row) => this.whole(rowToEvent(row)));
   }
 
-  /** The mode in the last current_mode_update of a session's log. */
+  /** The mode in the last current_mode_update of a session's log, if it is of the AI that has the session. One that it got back begins anew. */
   lastVendorMode(sessionId: SessionId): string | undefined {
     return this.db
-      .query<{ mode: string }, { sessionId: string }>(
+      .query<{ mode: string }, { sessionId: string; after: number }>(
         `SELECT json_extract(payload, '$.update.currentModeId') AS mode FROM events
-         WHERE session_id = $sessionId AND kind = 'update' AND json_extract(payload, '$.update.sessionUpdate') = 'current_mode_update'
+         WHERE session_id = $sessionId AND seq > $after AND kind = 'update' AND json_extract(payload, '$.update.sessionUpdate') = 'current_mode_update'
          ORDER BY seq DESC LIMIT 1`,
       )
-      .get({ sessionId })?.mode;
+      .get({ sessionId, after: this.lastHandover(sessionId) })?.mode;
+  }
+
+  /** The number of the event by which the AI of a session got it from another one, or 0. Where none ever did, no log is read for that. */
+  private lastHandover(sessionId: SessionId): number {
+    if (this.next.ofSession(sessionId).length === 0) {
+      return 0;
+    }
+    return (
+      this.db
+        .query<{ seq: number }, { sessionId: string }>(
+          `SELECT seq FROM events WHERE session_id = $sessionId AND ${IS_HANDOVER} ORDER BY seq DESC LIMIT 1`,
+        )
+        .get({ sessionId })?.seq ?? 0
+    );
   }
 
   /**
@@ -1312,12 +1333,15 @@ export class SessionStore {
       .map(rowToLogged);
   }
 
-  /** The prompts of a session, oldest first, each with what it was to run on as it went into the log (OptionsChangedPayload). */
+  /**
+   * The prompts of a session, oldest first, each with what it was to run on as it went into the log (OptionsChangedPayload). One at
+   * which an AI reached its limit counts for the one that went on with it (HandoverSchema).
+   */
   promptsRunOn(sessionId: SessionId): LoggedPrompt[] {
     const rows = this.db
       .query<{ seq: number; kind: string; payload: string | null }, { sessionId: string }>(
         `SELECT seq, kind, CASE kind WHEN 'prompt' THEN NULL ELSE payload END AS payload FROM events
-         WHERE session_id = $sessionId AND kind IN ('session_created', 'options_changed', 'prompt') ORDER BY seq`,
+         WHERE session_id = $sessionId AND (kind IN ('session_created', 'options_changed', 'prompt') OR ${IS_HANDOVER}) ORDER BY seq`,
       )
       .all({ sessionId });
     let runsOn: RunOptions = { backend: this.listing(sessionId)?.backend ?? "" };
@@ -1327,8 +1351,14 @@ export class SessionStore {
         prompts.push({ seq, runsOn });
         continue;
       }
-      const { data } = RunOptionsSchema.safeParse(jsonOf(payload));
+      const said = jsonOf(payload);
+      const handover = handoverOf({ kind, payload: said });
+      const { data } = RunOptionsSchema.safeParse(handover?.to ?? said);
       runsOn = data ?? runsOn;
+      const last = prompts.at(-1);
+      if (last !== undefined && handover?.why === "limit") {
+        last.runsOn = runsOn;
+      }
     }
     return prompts;
   }
@@ -1593,15 +1623,19 @@ export class SessionStore {
     }
   }
 
+  /** The vendor's conversation that a session has from now on, which is a new one: whoever has the session knows nothing yet. */
   setAgentSessionId(id: SessionId, agentSessionId: string): void {
-    const result = this.db
-      .query(
-        "UPDATE sessions SET agent_session_id = $agentSessionId, updated_at = $updatedAt WHERE id = $id",
-      )
-      .run({ id, agentSessionId, updatedAt: new Date().toISOString() });
-    if (result.changes === 0) {
-      throw new Error(`setAgentSessionId: unknown session ${id}`);
-    }
+    this.db.transaction(() => {
+      const result = this.db
+        .query(
+          "UPDATE sessions SET agent_session_id = $agentSessionId, updated_at = $updatedAt WHERE id = $id",
+        )
+        .run({ id, agentSessionId, updatedAt: new Date().toISOString() });
+      if (result.changes === 0) {
+        throw new Error(`setAgentSessionId: unknown session ${id}`);
+      }
+      this.next.startedAnew(id);
+    })();
   }
 
   /**

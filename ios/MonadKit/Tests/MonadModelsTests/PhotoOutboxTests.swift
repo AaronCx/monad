@@ -421,6 +421,7 @@ import Testing
     /// Whoever starts the app after it ended must not read that a message was not sent which can have arrived. So the disk has to say it before that goes out.
     @Test func nothingGoesOutBeforeTheDiskSaysSo() async throws {
         let stage = try await PhotoStage(), store = stage.machine.store, still = StillStore(), isOut = Mutex(false)
+        defer { still.goOn() }
         await stage.line.after("POST attachments") { await still.stop(store) }
         await stage.line.before("POST prompt") { isOut.withLock { $0 = true } }
         let sending = try await stage.tap("look", Self.one)
@@ -1065,6 +1066,7 @@ import Testing
     @Test(arguments: [false, true], ["taken back", "sent", "ended"]) func whatWaitsForAChoiceCanBeTakenBack(isThere: Bool, end: String) async throws {
         let stage = try await PhotoStage(model: nil, backend: "native:pc/qwen", set: { await $0.set(providers: [Self.server]) })
         let talk = stage.talk, store = stage.machine.store, still = StillStore(), answer = Gate()
+        defer { still.goOn() }
         let item = try #require(talk.modelGroups.flatMap(\.items).first { $0.backend == "native:pc/gemma" }), before = isThere ? ["before 1"] : []
         await stage.line.after("PUT options") { await answer.wait() }
         let sending: Task<Void, Never>, choosing: Task<Void, Never>
