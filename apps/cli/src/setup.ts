@@ -157,10 +157,16 @@ async function monadd({ say, wants }: Setup): Promise<Outcome> {
   return canStartByItself && not !== undefined ? "left" : "there";
 }
 
-/** What somebody types for a folder: with the quotes that a path with a blank has in a command, and with ~ for their home. */
+/**
+ * What somebody types for a folder: with the quotes that a path with a blank has in a command, and with ~ for their home. One that is
+ * dragged into the Terminal of a Mac has a backslash before each blank, as for a shell. Elsewhere than on Windows a name can have one
+ * too, so they are taken out only where nothing is there with them, and something without.
+ */
 export function typedFolder(typed: string): string {
-  const path = typed.trim().replace(/^(['"])(.*)\1$/, "$2");
-  return /^~(?=[\\/]|$)/.test(path) ? join(homedir(), path.slice(1)) : path;
+  const unquoted = typed.trim().replace(/^(['"])(.*)\1$/, "$2");
+  const path = /^~(?=[\\/]|$)/.test(unquoted) ? join(homedir(), unquoted.slice(1)) : unquoted;
+  const plain = process.platform === "win32" ? path : path.replace(/\\(.)/g, "$1");
+  return !existsSync(path) && existsSync(plain) ? plain : path;
 }
 
 const NOT_KNOWN = "monadd does not run, so what is set up already is not known here.";

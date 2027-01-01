@@ -424,3 +424,15 @@ test("a folder is taken as people type it", () => {
   expect(typedFolder("~other/src")).toBe("~other/src");
   expect(typedFolder("'half")).toBe("'half");
 });
+
+test.skipIf(isWindows)("a folder that is dragged into the Terminal of a Mac is taken, which comes with backslashes before blanks and brackets", () => {
+  const dragged = `${root}/my\\ \\(new\\)\\ code `;
+  // It is not there, so it is said as it was typed.
+  expect(typedFolder(dragged)).toBe(dragged.trim());
+  mkdirSync(join(root, "my (new) code"));
+  expect(typedFolder(dragged)).toBe(join(root, "my (new) code"));
+  // A name can have a backslash too, and a folder that is there as it was typed is the one that was meant.
+  mkdirSync(join(root, "one\\two"));
+  mkdirSync(join(root, "onetwo"));
+  expect(typedFolder(join(root, "one\\two"))).toBe(join(root, "one\\two"));
+});
