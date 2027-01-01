@@ -849,6 +849,43 @@ describe("the sentences around it", () => {
     expect(head).toContain("You have had this chat before, and the record begins where you left it.");
   });
 
+  test("for one that reached its own limit here before: what became of the message that its conversation still has", () => {
+    const logged = log(
+      wrote("ONE"),
+      said("one"),
+      ended(),
+      wrote("TWO"),
+      said("Codex began"),
+      said("answer to TWO"),
+      ended(),
+      wrote("THREE"),
+    );
+    const ais = [
+      { from: 1, name: "Claude" },
+      { from: 4, name: "Codex" },
+      { from: 6, name: "opencode" },
+      { from: 8, name: "Claude" },
+    ];
+    const own = "Your own conversation may still show the last message before that as unanswered.";
+    for (const kind of ["limit", "later"] as const) {
+      const headOf = (behind: number, answered?: boolean) => {
+        const situation = { kind, prompt: 8, unfinished: false, ...(answered === undefined ? {} : { answered }) };
+        return story(logged, { ais, behind, situation }).head;
+      };
+      const begins = "[monad: this chat was with Claude before, which reached its limit. You go on with it.";
+      expect(headOf(5, true)).toStartWith(
+        `${begins} You have had this chat before and reached your limit then, and the record begins where you left it. ${own} It was answered. Below is`,
+      );
+      expect(headOf(5, false)).toContain(`${own} It was not finished. Below is`);
+      expect(headOf(0, true)).toStartWith(
+        `${begins} You have had this chat before and reached your limit then. ${own} It was answered. That conversation may not have the whole chat, so the record begins where the chat began. Below is`,
+      );
+      // One that left without its own limit has no such message.
+      expect(headOf(5)).toStartWith(`${begins} You have had this chat before, and the record begins where you left it. Below is`);
+      expect(headOf(0)).toStartWith(`${begins} Below is`);
+    }
+  });
+
   test("with a new message below: the last one of the record is finished or not", () => {
     expect(story(events.slice(0, 3)).tail).toBe("[monad: The message below is a new one.]");
     expect(story(events, { situation: { kind: "later", unfinished: true } }).tail).toBe(
@@ -951,9 +988,15 @@ describe("the sentences around it", () => {
     expect(story(more, { ...options, situation: { ...options.situation, answered: false } }).head).toContain(
       "It was not finished.",
     );
-    expect(story(more, { ...options, behind: 0 }).head).toContain(
-      "Your own conversation of this chat is gone, so the record begins where the chat began.",
-    );
+    // One that got the whole record with the message of its limit has a conversation of its own too, with that message in it.
+    for (const [answered, what] of [
+      [true, "It was answered."],
+      [false, "It was not finished."],
+    ] as const) {
+      expect(story(more, { ...options, behind: 0, situation: { ...options.situation, answered } }).head).toStartWith(
+        `[monad: you reached your limit in this chat. Then Codex went on with it, and now you do again. Your own conversation may still show the last message before that as unanswered. ${what} That conversation may not have the whole chat, so the record begins where the chat began. Below is`,
+      );
+    }
     expect(story(more.slice(0, 3), options).tail).toBe("[monad: The message below is a new one.]");
   });
 
