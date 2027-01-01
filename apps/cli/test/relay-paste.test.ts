@@ -148,6 +148,25 @@ describe.skipIf(process.platform === "win32")("a new server that runs the start 
     expect({ files: server.files(), rules: server.get("ufw-rules") }).toEqual({ files: [], rules: "" });
   });
 
+  test("a firewall of the server's own that is not ufw is named in the log, with what to run, because nobody else can see it", async () => {
+    const port = ownPort();
+    const script = pastedScript([port], [newKey().name]);
+    const server = newServer();
+    // As on Oracle's Ubuntu: ssh is let in, and everybody else is turned away.
+    server.set({ iptables: "-P INPUT ACCEPT\n-A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT\n-A INPUT -j REJECT --reject-with icmp-host-prohibited\n" });
+    const { code, out, err } = await server.start(script);
+    expect({ code, err }).toEqual({ code: 0, err: "" });
+    expect(out).toEndWith(`The relay runs on port ${port}.
+This server has a firewall of its own that is not ufw, and monad does not change that one. If nobody reaches the relay, that can be why. To let port ${port} in, run here as root, whichever it is:
+  firewalld: firewall-cmd --permanent --add-port=${port}/tcp && firewall-cmd --reload
+  iptables: iptables -I INPUT -p tcp --dport ${port} -j ACCEPT, and then netfilter-persistent save if it has that, so that it stays
+  nftables with rules of its own: let the port in there, above the line that turns away the rest
+`);
+    // Where ufw is on, its rule is made, and the rest of what stands there is ufw's own.
+    server.ufw(true);
+    expect((await server.start(script)).out).toEndWith(`The relay runs on port ${port}.\n`);
+  });
+
   test("a system that it is not for hears so in the log, and nothing is changed", async () => {
     const server = newServer();
     writeFileSync(join(server.root, "etc/os-release"), 'NAME="Fedora Linux"\nID=fedora\n');

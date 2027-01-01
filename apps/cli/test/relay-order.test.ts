@@ -169,6 +169,7 @@ describe.skipIf(process.platform === "win32")("the order of a server", () => {
       "What to look at, the most likely first:\n  1. The script. It runs only if it was in the form before the order",
       "  2. A firewall of the provider's: ",
       `let TCP ports ${ports.join(" and ")} in`,
+      "The server can have one of its own too, which some providers put into their Ubuntu. monad opens only ufw. Where there is another one, the log below says so, with what to run.\n",
       "  3. The address. Compare 127.0.0.1",
       "  4. The system. The script is for Ubuntu 20.04 and later and for Debian 10 and later",
       "/var/log/cloud-init-output.log",

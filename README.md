@@ -867,7 +867,7 @@ What is different without ssh: monad never signs in to that server, so it can lo
 - **More than one computer:** their names have to be in the script from the start. Run `monad relay status` on the other one, which says its name, and here `monad relay install --allow <name>`. On the other one, `monad relay install --address <address>` finds the relay. To add one later takes ssh, or a new server.
 - **A newer relay:** there is no update without ssh. Order a new server with the new script, and delete the one before.
 - **The end:** delete the server at the provider, and then run `monad relay uninstall --gone`.
-- **No relay after ten minutes:** most often the script was not in the form before the order. Then the provider's firewall, a wrong address, or a system that is neither Ubuntu nor Debian. What the script did is in `/var/log/cloud-init-output.log` on the server, and the provider has a "Console" on the server's page to read it.
+- **No relay after ten minutes:** most often the script was not in the form before the order. Then the provider's firewall, or one of the server's own, a wrong address, or a system that is neither Ubuntu nor Debian. What the script did is in `/var/log/cloud-init-output.log` on the server, and the provider has a "Console" on the server's page to read it. monad opens `ufw` alone: where the server has another firewall, as Oracle's Ubuntu does, the log says so, and what to run there.
 - If you can sign in there with ssh after all, everything below works there too: the relay of the script is the same one.
 
 **If you have a server and sign in to it with ssh,** name it the way that `ssh` takes it:

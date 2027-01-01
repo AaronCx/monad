@@ -520,7 +520,8 @@ get_curl() {
 }
 
 # On a server that has just been ordered nobody is signed in, and nothing may be ready: not the network, not apt, which is often at work
-# then. So this waits where install gives up, and does by itself what install tells a person to do. It is for $ports and $names.
+# then. So this waits where install gives up, and does by itself what install tells a person to do. A firewall that it does not change is
+# said here at the end, because no look told anybody of it before. It is for $ports and $names.
 start() {
   tries_most=30
   trap 'last_words $?' EXIT
@@ -534,6 +535,12 @@ start() {
   fi
   # shellcheck disable=SC2086
   install "$port" $names
+  if ! ufw_is_on && other_firewall ''; then
+    say "This server has a firewall of its own that is not ufw, and monad does not change that one. If nobody reaches the relay, that can be why. To let port $port in, run here as root, whichever it is:"
+    say "  firewalld: firewall-cmd --permanent --add-port=$port/tcp && firewall-cmd --reload"
+    say "  iptables: iptables -I INPUT -p tcp --dport $port -j ACCEPT, and then netfilter-persistent save if it has that, so that it stays"
+    say "  nftables with rules of its own: let the port in there, above the line that turns away the rest"
+  fi
 }
 
 allow() {

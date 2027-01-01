@@ -310,7 +310,7 @@ ${scriptFacts(script)}${
 ${asked.flatMap(({ port, answers }) => answers.map(({ address, why }) => `  ${placeText(address, port)}: ${why}`)).join("\n")}
 What to look at, the most likely first:
   1. The script. It runs only if it was in the form before the order, and only at the first start of the server. If it was not, or not all of it, delete the server and order one anew.
-  2. A firewall of the provider's: ${openAtProvider(`ports ${ports}`)}
+  2. A firewall of the provider's: ${openAtProvider(`ports ${ports}`)} The server can have one of its own too, which some providers put into their Ubuntu. monad opens only ufw. Where there is another one, the log below says so, with what to run.
   3. The address. Compare ${host} with the one on the server's page.
   4. The system. The script is for Ubuntu 20.04 and later and for Debian 10 and later, on a processor of 64 bit.
 What the script did is written on the server, in /var/log/cloud-init-output.log. Without ssh the server's page has a "Console" for that, in which you sign in as root with the password of the server. If you gave it a key, ssh goes there as well: tail -n 30 /var/log/cloud-init-output.log
