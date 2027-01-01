@@ -193,7 +193,7 @@ ${this.whatItMeans(ports, changes).join("\n")}
   1. Open an account at a provider of servers, often called VPS or cloud servers. In the form of the order there has to be a field for a script: it is called "User data", "Startup script" or "Cloud-init", and is often below "Advanced" or "Additional options".
   2. Fill in the form, and do not order yet. Choose Ubuntu, the smallest size, and a place near to you. Leave it an IPv4 address of its own, if it asks.
   3. If the form wants a password or an SSH key, give it one and keep it. monad needs neither, and does not want to know it. It is for you, should you want to sign in there one day.
-  4. Paste the script into that field. This comes before the order: the server runs it at its first start and never later.
+  4. Paste the script into that field. This comes before the order: most servers run it at their first start and never later.
   5. Order the server, and wait until the provider shows its address.
 
 ${scriptFacts(script)}${
@@ -391,11 +391,12 @@ To wait again, or when something has changed: ${this.byAddress(host, numbers)}`;
     }
     return `${none}
 What to look at, the most likely first:
-  1. The script. It runs only if it was in the form before the order, and only at the first start of the server. If it was not, or not all of it, delete the server and order one anew.
+  1. The script. It has to be in the form before the order, because most servers run it at their first start and never later. If it was not, or not all of it, delete the server and order one anew.
   2. A firewall of the provider's: ${openAtProvider(`ports ${ports}`)} The server can have one of its own too, which some providers put into their Ubuntu. monad opens only ufw. Where there is another one, the log below says so, with what to run.
   3. The address. Compare ${host} with the one on the server's page.
   4. The system. The script is for Ubuntu 20.04 and later and for Debian 10 and later, on a processor of 64 bit.
 What the script did is written on the server, in /var/log/cloud-init-output.log. Without ssh the server's page has a "Console" for that, in which you sign in as root with the password of the server. If you gave it a key, ssh goes there as well: tail -n 30 /var/log/cloud-init-output.log
+Where that file has nothing of monad's, look into the system's log: journalctl -b --no-pager | grep -A 20 "this server is to be a relay"
 ${end}`;
   }
 }

@@ -41,7 +41,7 @@ export function pastedScript(ports: readonly number[], names: readonly string[],
 # monad's start script: it makes a new server with Ubuntu or Debian the relay through which your phones reach your computer.
 # It belongs into the field "User data", "Startup script" or "Cloud-init" of the order, all of it, from the first line to the last, before
 # the server is ordered. There is no secret in it. What is packed here "monad relay install --show" prints, with words that explain it.
-# What comes of it is written into /var/log/cloud-init-output.log on the server.
+# What comes of it is written into /var/log/cloud-init-output.log on the server, or into the system's log: journalctl -b
 exec </dev/null
 echo "monad: this server is to be a relay. If nothing more of monad's follows, its start script did not arrive whole."
 set -- start ${[...ports, ...names].join(" ")}
@@ -66,7 +66,7 @@ export function scriptFacts(script: string): string {
 }
 
 /** What the person reads beside the script that --paste prints. */
-export const sayOfScript = (script: string, ports: string): string => `This is the start script for a new server. Paste all of it into the field "User data", "Startup script" or "Cloud-init" of the order, before you order: a server runs it at its first start and never later.
+export const sayOfScript = (script: string, ports: string): string => `This is the start script for a new server. Paste all of it into the field "User data", "Startup script" or "Cloud-init" of the order, before you order: most servers run it at their first start and never later.
 It makes a server with Ubuntu or Debian your relay, at ${ports}. monad needs no key and no password of that server, whatever the form asks for.
 ${scriptFacts(script)}`;
 

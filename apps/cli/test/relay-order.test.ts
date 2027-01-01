@@ -97,7 +97,7 @@ describe.skipIf(process.platform === "win32")("the order of a server", () => {
       '"User data", "Startup script" or "Cloud-init"',
       "  2. Fill in the form, and do not order yet. Choose Ubuntu, the smallest size, and a place near to you.",
       "  3. If the form wants a password or an SSH key, give it one and keep it. monad needs neither",
-      "  4. Paste the script into that field. This comes before the order",
+      "  4. Paste the script into that field. This comes before the order: most servers run it at their first start and never later.",
       "  5. Order the server",
       "There is no secret in it",
       "It is in the clipboard of this computer.",
@@ -217,7 +217,7 @@ describe.skipIf(process.platform === "win32")("the order of a server", () => {
     inOrder(
       none.text,
       `  127.0.0.1:${ports[0]}: it takes no connection (ECONNREFUSED)\n  127.0.0.1:${ports[1]}: it takes no connection (ECONNREFUSED)\n`,
-      "What to look at, the most likely first:\n  1. The script. It runs only if it was in the form before the order",
+      "What to look at, the most likely first:\n  1. The script. It has to be in the form before the order, because most servers run it at their first start and never later.",
       "  2. A firewall of the provider's: ",
       `let TCP ports ${ports.join(" and ")} in`,
       "The server can have one of its own too, which some providers put into their Ubuntu. monad opens only ufw. Where there is another one, the log below says so, with what to run.\n",
@@ -225,6 +225,8 @@ describe.skipIf(process.platform === "win32")("the order of a server", () => {
       "  4. The system. The script is for Ubuntu 20.04 and later and for Debian 10 and later",
       "/var/log/cloud-init-output.log",
       '"Console"',
+      // Not every provider has cloud-init run it.
+      'Where that file has nothing of monad\'s, look into the system\'s log: journalctl -b --no-pager | grep -A 20 "this server is to be a relay"\n',
       "monadd was not told of this server, so nothing has changed for your phones.\nTo wait again, or when something has changed: monad relay install --address 127.0.0.1\n",
     );
 
@@ -562,6 +564,13 @@ For the one that you ordered, whose relay monadd does not call yet: ${forgets}
     expect({ code: update.code, note: note(), told }).toEqual({ code: 0, note: { ...there, address: `127.0.0.1:${port}`, named: true }, told: [`127.0.0.1:${port}`, `127.0.0.1:${port}`] });
     expect(readFileSync(server.unit, "utf8")).toContain(` --allow ${name} --allow ${other}\n`);
     expect({ code: (await say(uninstallRelay, ["y"], { all: true })).code, files: server.files(), note: note(), told: told.at(-1) }).toEqual({ code: 0, files: [], note: undefined, told: null });
+  });
+
+  test("before its relay is taken off by ssh, the person reads that a start script which runs at each start would bring it back", async () => {
+    const { say, server } = await ordered();
+    server.set({ host: "127.0.0.1" });
+    const words = "If the provider runs the start script at each start of the server, and not only at the first, take it out of the server's settings there first. Or the relay is back after the next restart.\n";
+    expect((await say(uninstallRelay, [""], { server: "root@127.0.0.1" })).text).toContain(words);
   });
 });
 

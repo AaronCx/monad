@@ -78,6 +78,7 @@ describe("the start script", () => {
   test("the words beside it say that nothing in it is secret, how long it is, and where that is too long", () => {
     const words = sayOfScript(pastedScript([443], [name]), "port 443");
     expect(words).toStartWith("This is the start script for a new server. Paste all of it into the field ");
+    expect(words).toContain("before you order: most servers run it at their first start and never later.\n");
     expect(words).toMatch(/\nThe script is 1\d\.\d KB\. There is no secret in it, /);
     expect(words).not.toContain("16 KB");
     expect(sayOfScript("x".repeat(FIELD_BYTES + 1), "port 443")).toContain("Some providers take no more than 16 KB in that field");

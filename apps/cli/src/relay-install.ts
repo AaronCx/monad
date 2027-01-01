@@ -668,6 +668,10 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
     } else {
       say(`This takes this computer off the relay at ${target}. It goes on for ${others(rest.length)}. --all takes it away for all of them.`);
     }
+    // Such a provider keeps the script, and where that runs is not to be seen from here.
+    if (isThere && all && saved !== undefined && saved.server === undefined) {
+      say("If the provider runs the start script at each start of the server, and not only at the first, take it out of the server's settings there first. Or the relay is back after the next restart.");
+    }
     if (isTheOne) {
       say(CALLS_NONE_THEN);
     }
