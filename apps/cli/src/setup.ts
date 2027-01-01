@@ -21,7 +21,7 @@ import { lookAgain, reasonOf } from "./harness.ts";
 import { exposeHome, homeLine } from "./home-door.ts";
 import { isUsualStateDir, notByItself } from "./launchd.ts";
 import { PAIR_CANCELLED, PAIRED, pairDevice } from "./pair.ts";
-import { daemonProjectControl, runProject } from "./project.ts";
+import { daemonProjectControl, type ListedFolder, runProject } from "./project.ts";
 import { displayText } from "./render.ts";
 import { type Asking, isYes, processTerminal, type Terminal } from "./terminal.ts";
 
@@ -169,9 +169,15 @@ const IN_A_PROJECT = "the top of a git repository is a project, which monad take
 
 async function folder({ say, ask, terminal }: Setup, handle: DaemonHandle | undefined): Promise<Outcome> {
   const control = handle && daemonProjectControl(handle);
-  const folders = (await control?.list()) ?? [];
+  const all = (await control?.list()) ?? [];
+  const named = (folders: ListedFolder[]) => folders.map(({ name, path, kind }) => `${displayText(name)} (${kind === "area" ? "every folder in " : ""}${displayText(path)})`).join(", ");
+  const gone = all.filter(({ usable }) => usable === false);
+  if (gone.length > 0) {
+    say(`Not usable now: ${named(gone)}. Was it moved, or is its disk not connected? monad project remove takes one off the list.`);
+  }
+  const folders = all.filter(({ usable }) => usable !== false);
   if (folders.length > 0) {
-    say(`A phone can start sessions in: ${folders.map(({ name, path, kind }) => `${displayText(name)} (${kind === "area" ? "every folder in " : ""}${displayText(path)})`).join(", ")}.`);
+    say(`A phone can start sessions in: ${named(folders)}.`);
     say("monad project add names another one.");
     return "there";
   }

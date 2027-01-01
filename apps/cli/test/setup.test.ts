@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLAUDE_AGENT_ACP } from "@aaroncx/backends";
@@ -274,6 +274,23 @@ describe("monad setup", () => {
     expect(output).toMatch(/nothing.*\. Type another one\.\n/);
     const folders = await daemonProjectControl(await running()).list();
     expect(folders.map(({ path, kind }) => [path, kind])).toEqual(isWindows ? [] : [[plain, "area"]]);
+  });
+
+  test("a folder that is gone is no folder for a phone, and it asks for another one", async () => {
+    const at = repository();
+    await setup(["", at, "n", "n"]);
+    renameSync(at, join(root, "moved"));
+    const gone = await setup(["", "n", "n"]);
+    expect(gone.asked).toEqual([FOLDER, PUBLISH, OPEN]);
+    expect(gone.output).not.toContain("A phone can start sessions in:");
+    expect(gone.output).toContain(`Not usable now: my code (${at}). Was it moved, or is its disk not connected? monad project remove takes one off the list.\n`);
+    expect(gone.output).toContain("\nLeft for later: A folder for your phone, ");
+    // With another one the step is done, and the one that is gone is still named.
+    await setup([join(root, "moved"), "n", "n"]);
+    const other = await setup(["n", "n"]);
+    expect(other.asked).toEqual([PUBLISH, OPEN]);
+    expect(other.output).toContain(`A phone can start sessions in: moved (${join(root, "moved")}).\n`);
+    expect(other.output).toContain("Not usable now: my code (");
   });
 
   test("a no is no folder", async () => {
