@@ -37,7 +37,8 @@ in front of the camera. A pasted one is not taken, because a link can have come 
 
 At home the phone names the computer by its address, and that address stands below the code on the computer too.
 Compare the two. When the code has a name in Tailscale as well, the phone shows it and says that nobody checked it.
-Only an answer through Tailscale shows that such a name is true.
+Only an answer through Tailscale shows that such a name is true. Until somebody has answered, also after the app was
+started again, the phone names every place that the code leads to.
 
 When the phone says that no answer came, look first whether it is in the same network. A guest network or the firewall of
 the computer can be in the way. Then look at the computer: the code has to be there still, and below it stand the

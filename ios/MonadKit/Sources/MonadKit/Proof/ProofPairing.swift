@@ -66,7 +66,9 @@ public struct ProofLink: Hashable, Sendable {
     /// What the code calls the computer: its name in Tailscale, or its addresses at home where it has none. Nobody has checked it.
     public var host: String { name ?? Self.oneOf(homes.map(\.host)) }
     /// Every place that the code leads to, home first.
-    public var places: String { Self.oneOf(homes.map(\.host) + [name].compactMap(\.self)) }
+    public var places: String { Self.oneOf(allPlaces) }
+    var hasOnePlace: Bool { allPlaces.count == 1 }
+    private var allPlaces: [String] { homes.map(\.host) + [name].compactMap(\.self) }
 
     /// Nil for a computer that has none in Tailscale.
     var name: String? { address == ProofForm.nowhere ? nil : ProofForm.host(of: address) }

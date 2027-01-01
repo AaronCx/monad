@@ -361,8 +361,9 @@ private struct Phone {
     mutating func finish() { while !rest.isEmpty { step() } }
 
     private mutating func tell(_ event: PairingFlow.Event) {
-        rest += flow.on(event, now: now).map { ($0, now) }
-        watch?.look(at: flow, item: item, now: now, open: open, isIdle: rest.isEmpty)
+        let wanted = flow.on(event, now: now)
+        rest += wanted.map { ($0, now) }
+        watch?.look(at: flow, wanting: wanted, item: item, now: now, open: open, isIdle: rest.isEmpty)
     }
 
     private mutating func doTheNext() -> PairingFlow.Event? {
@@ -1059,12 +1060,14 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
     // MARK: Whom the person pairs with
 
     /// Whoever makes a false code writes his own key into it, and the name of the person's own computer. So at home that name is never whom the phone pairs
-    /// with. Through Tailscale the system has checked it.
+    /// with. Through Tailscale the system has checked it. Before anybody answered, also after a start of the app, it is only one of the places that the code
+    /// names.
     @Test func theNameIsWhereTheAnswerCameFrom() throws {
         let name = "studio.example.ts.net"
         var phone = try Phone.at(.asking, homes: ["192.168.50.20", "10.0.0.7"])
+        let places = "192.168.50.20, 10.0.0.7 or \(name)"
         func expect(_ host: String, unchecked: String?, _ what: Comment) {
-            #expect(phone.flow.host == host && phone.flow.uncheckedName == unchecked && phone.flow.hasOneName, what)
+            #expect(phone.flow.host == host && phone.flow.uncheckedName == unchecked && phone.flow.hasOneName == (host != places), what)
         }
         /// None of these is a word of the computer.
         func expectNoChange(_ host: String, unchecked: String?) {
@@ -1074,8 +1077,8 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
                 phone.pause()
             }
         }
-        expect(name, unchecked: nil, "before the first answer")
-        expectNoChange(name, unchecked: nil)
+        expect(places, unchecked: nil, "before the first answer")
+        expectNoChange(places, unchecked: nil)
         phone.answer(.requested(random: phone.dice.text(32)), door: phone.dice.text(16), at: attic)
         expect("10.0.0.7", unchecked: name, "at home")
         expectNoChange("10.0.0.7", unchecked: name)
@@ -1093,13 +1096,30 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         expect("10.0.0.7", unchecked: name, "the four fitted")
         // A start of the app knows only the code, until the next answer.
         phone.start()
-        expect(name, unchecked: nil, "after a start")
+        expect(places, unchecked: nil, "after a start")
+        expectNoChange(places, unchecked: nil)
         phone.answer(.waiting, at: there)
         expect("192.168.50.20", unchecked: name, "after its next answer")
         // Another code is another computer.
         phone.send(.read(try link(&phone.dice, address: elsewhere, homes: ["192.168.50.20"]), from: .camera))
+        #expect(phone.flow.state == .asking && phone.flow.host == "192.168.50.20 or tower.example.ts.net" && !phone.flow.hasOneName)
+        // The link to copy leads to one place, and the system checks its name at each connection.
+        phone.send(.read(try link(&phone.dice)))
         #expect(phone.flow.state == .asking)
-        expect("tower.example.ts.net", unchecked: nil, "another code")
+        expect(name, unchecked: nil, "a link to copy")
+    }
+
+    /// The approval went out, and the next app has nothing but the code. It may not send the person to the list of a computer that only somebody else named.
+    @Test func afterAStartItIsLateAtEveryPlaceOfTheCode() throws {
+        var phone = try Phone.at(.finishing, homes: ["192.168.50.66"])
+        phone.start()
+        phone.answer(.notAtHome(.silent))
+        phone.now += 300_000
+        phone.send(.timeWentBy)
+        #expect(phone.flow.state == .finishing(isLate: true) && phone.flow.host == "192.168.50.66 or studio.example.ts.net" && !phone.flow.hasOneName)
+        phone.pause()
+        phone.answer(.waiting, at: HomeAddress(host: "192.168.50.66", port: 7333))
+        #expect(phone.flow.host == "192.168.50.66" && phone.flow.uncheckedName == "studio.example.ts.net" && phone.flow.hasOneName)
     }
 
     /// There is no name at all, and until somebody answers it can be any of the addresses.
@@ -1519,7 +1539,9 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         #expect(after.text == screen && after.link.homes == homes && homes.count == 2 && after == before.with(text: screen) && after != before)
         #expect(after.keys == before.keys && after.readAt == before.readAt && after.entries == before.entries && after.random == before.random)
         #expect(after.door == before.door && after.digits == before.digits && after.approvalWentOut == before.approvalWentOut)
-        #expect(phone.flow.host == "studio.example.ts.net" && phone.flow.has(before.text) && phone.flow.has(screen, from: .camera))
+        // Nobody has answered yet in the first place, and in the others the computer did through Tailscale.
+        #expect(phone.flow.host == (place == .asking ? "192.168.50.20, 10.0.0.7 or studio.example.ts.net" : "studio.example.ts.net"))
+        #expect(phone.flow.has(before.text) && phone.flow.has(screen, from: .camera))
         // The link to copy takes nothing away again.
         phone.send(.read(before.text))
         #expect(phone.item == after && phone.news() == [])
@@ -1932,11 +1954,13 @@ private struct Watch {
     var nonce: String?
     /// Where the last word of a computer came from, by the pairing: through Tailscale with a signature, or at home. Missing: it has said nothing yet.
     var words: [String: HomeAddress?] = [:]
+    /// The code of each pairing in its last text. Its addresses at home count before they are written, and also when they cannot be.
+    var links: [String: ProofLink] = [:]
     var wrong: [String] = []
     /// What came about at all, so that the test does not hold because nothing did.
     var happened: [String: Int] = [:]
 
-    mutating func appWasStarted() { (fitted, nonce, words) = (nil, nil, [:]) }
+    mutating func appWasStarted() { (fitted, nonce, words, links) = (nil, nil, [:], [:]) }
 
     /// What came to the question that is open. One that came too late is not told here.
     mutating func heard(_ answer: PairingAnswer, at home: HomeAddress?, of item: PairingItem) {
@@ -2001,17 +2025,20 @@ private struct Watch {
         }
     }
 
-    /// `isIdle` says that all the flow wanted was done, but for what is `open`.
-    mutating func look(at flow: PairingFlow, item: PairingItem?, now: Int64, open: PairingFlow.Effect?, isIdle: Bool) {
+    /// `wanted` is what the flow wanted just now. `isIdle` says that all it wanted was done, but for what is `open`.
+    mutating func look(
+        at flow: PairingFlow, wanting wanted: [PairingFlow.Effect], item: PairingItem?, now: Int64, open: PairingFlow.Effect?, isIdle: Bool
+    ) {
+        for case .writeItem(let next, _) in wanted { links[next.link.pairingId] = next.link }
         if let item, codes[item.link.pairingId] == nil { codes[item.link.pairingId] = Seen() }
         if case .comparing(let digits, let left) = flow.state {
             expect(item.map { !isOver($0, now) && $0.digits == digits && $0.entries == 3 - left && left > 0 } == true, "the digits of a code that is over")
             expect(open?.asksFor == nil, "asked while the digits are shown")
         }
         if let item, let host = flow.host {
-            // A name out of Tailscale stands alone only while nobody at home has the last word.
-            let home = words[item.link.pairingId] ?? nil
-            expect(host == home?.host ?? item.link.host, "\(host) is whom it pairs with")
+            // A name out of Tailscale stands alone only once the last word came from there, or where the code leads nowhere else.
+            let word = words[item.link.pairingId], home = word ?? nil, link = links[item.link.pairingId] ?? item.link
+            expect(host == home?.host ?? (word == nil ? link.places : link.host), "\(host) is whom it pairs with")
             expect(flow.uncheckedName == (home == nil ? nil : item.link.name), "a name that nobody checked")
             // Here the person decides by it, so it is never only what the code says.
             switch flow.state {
