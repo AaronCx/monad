@@ -508,6 +508,30 @@ function learn(call: Call, said: Json): void {
 const newCall = (): Call => ({ diffs: [], paths: [], pieces: [], isClaudes: false, hasTerminal: false, yes: false, no: false });
 
 /**
+ * The questions behind which a call with their id begins, in the same answer and before anything else is said of that id. They are
+ * about that call. One of an earlier answer that a crash left open looks as if it still ran, and nothing else tells the two apart.
+ */
+function questionsBeforeCalls(events: readonly (LogEntry & { seq: number })[], notSent: ReadonlySet<unknown>): Set<number> {
+  const found = new Set<number>();
+  /** What comes next of each id. */
+  const next = new Map<unknown, unknown>();
+  for (const event of events.toReversed()) {
+    const update = sessionUpdateOf(event);
+    if (event.kind === "prompt" && !notSent.has(event.seq)) {
+      next.clear();
+    } else if (event.kind === "permission_requested") {
+      const id = asRecord(asRecord(event.payload)?.toolCall)?.toolCallId;
+      if (next.get(id) === "tool_call") {
+        found.add(event.seq);
+      }
+    } else if (update !== undefined) {
+      next.set(update.toolCallId, update.sessionUpdate);
+    }
+  }
+  return found;
+}
+
+/**
  * The messages, words, plans and calls of a log, each where it began. Of a question and its answer only what they say about their
  * call. Thoughts are left out, and a prompt that monad never let out.
  */
@@ -515,6 +539,7 @@ function entriesOf(events: readonly (LogEntry & { seq: number })[], ais: readonl
   const notSent = new Set(
     events.map(({ kind, payload }) => (kind === "turn_ended" || kind === "error" ? asRecord(payload)?.notSent : undefined)),
   );
+  const beforeCalls = questionsBeforeCalls(events, notSent);
   const entries: Entry[] = [];
   const calls = new Map<string, Extract<Entry, { kind: "did" }>>();
   /** Those of them that so far only a question has named. They come among the entries when they begin, and never if they do not. */
@@ -551,7 +576,8 @@ function entriesOf(events: readonly (LogEntry & { seq: number })[], ais: readonl
       if (toolCall !== undefined && typeof id === "string") {
         let entry = calls.get(id);
         // Nobody asks about a call that is over, so this is about another one with its id, which the log has not had yet.
-        if (entry === undefined || entry.who !== who || entry.call.end !== undefined) {
+        const isOver = entry?.call.end !== undefined || (entry?.turn !== turn && beforeCalls.has(seq));
+        if (entry === undefined || entry.who !== who || isOver) {
           entry = { ...place, kind: "did", call: newCall() };
           calls.set(id, entry);
           asked.add(entry);

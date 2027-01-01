@@ -456,6 +456,19 @@ describe("how a call ended", () => {
     expect(linesOf(log(ask("rm -rf x"), no, said("I ask."), call("rm -rf x")))).toEqual([words, second]);
     // One that still runs is asked about, also from an earlier answer. That of another AI is not.
     expect(linesOf(log(call("rm -rf x"), wrote("go on"), ask("rm -rf x"), no))).toEqual([second, go]);
+    const ends = update("tool_call_update", { toolCallId: "1", status: "failed", content: content("no") });
+    const refused = { ...second, gave: "no" };
+    expect(linesOf(log(call("rm -rf x"), wrote("go on"), ask("rm -rf x"), no, ends))).toEqual([refused, go]);
+    // But a call that a crash left open is not the one that begins behind the question.
+    const cutOff = { who: "Claude", did: "npm test", end: "unknown" };
+    expect(linesOf(log(call("npm test"), ended("error"), wrote("go on"), ask("rm -rf x"), no, call("rm -rf x"), ends))).toEqual([
+      cutOff,
+      go,
+      refused,
+    ]);
+    // One that begins only in the next answer is another one again.
+    const later = log(call("rm -rf x"), wrote("go on"), ask("rm -rf x"), no, wrote("go on"), call("npm test"));
+    expect(linesOf(later)).toEqual([second, go, go, cutOff]);
     const ais = [
       { from: 1, name: "qwen3:8b" },
       { from: 2, name: "Claude" },
