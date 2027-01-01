@@ -116,6 +116,17 @@ enum Gallery {
                 $0.home.set(isAllowed: false)
             }),
             relay("144-settings-relay"),
+            withoutTailscale("178-settings-home-only", says: "Only in the same network."),
+            withoutTailscale("178-settings-home-only-large", type: .accessibility1, says: "Only in the same network."),
+            withoutTailscale("179-settings-home-and-relay", says: "In the same network. On the go, through the relay.") { await $0.set(relay: Demo.relay) },
+            withoutTailscale("180-settings-tailscale-later", says: "In the same network. On the go, through Tailscale, which has to be on here and there.") {
+                await $0.set(tailnet: "studio.tail0000ab.example.ts.net")
+            },
+            notice("181-unreachable-home-only", isAway: true, titled: "Studio can be reached only at home", {
+                $0.home.set(isHome: false)
+                await $0.app.networkChanged()
+            }, before: { await $0.opensDoors() }),
+            notice("182-unreachable-home-only-silent", isAway: true, titled: "Studio cannot be reached", { await $0.studio.set(isHomeReachable: false) }, before: { await $0.opensDoors() }),
         ]
         let models = [
             model("44-model-sheet"),
@@ -206,23 +217,26 @@ enum Gallery {
         }
         let both = [shot("", folded), shot("-unfolded", unfolded)]
         // As much as the phone shows at once, and the whole page.
-        return [.digits, .ended, .late].contains(step) ? both + [shot("-large", folded, .accessibility5), shot("-large-whole", tall(2600), .accessibility5)] : both
+        return [.digits, .ended, .late, .atHomeNoAnswer, .atHomeUnchecked].contains(step) ? both + [shot("-large", folded, .accessibility5), shot("-large-whole", tall(2600), .accessibility5)] : both
     }
 
-    /// The list of a phone with one computer, from which nothing comes any more. `before`: what is so before the app starts.
+    /// The list of a phone with one computer, from which nothing comes any more. `titled`: what is said of one without Tailscale. `before`: what is so
+    /// before the app starts.
     private static func notice(
-        _ name: String, isAway: Bool = false, _ change: @escaping @MainActor (Demo) async -> Void = { _ in },
+        _ name: String, isAway: Bool = false, titled title: String? = nil, _ change: @escaping @MainActor (Demo) async -> Void = { _ in },
         before: @escaping @MainActor (Demo) async -> Void = { _ in }
     ) -> Shot {
         Shot(name, stage: {
-            let demo = Demo(pace: .milliseconds(1), patience: .milliseconds(50))
+            let demo = Demo(pace: .milliseconds(1), patience: .milliseconds(50), withoutTailscale: title == nil ? [] : ["Studio"])
             await before(demo)
             await demo.start(only: ["Studio"])
             await change(demo)
             await demo.studio.hangUp()
             let isSaid = await Demo.comes {
                 // Of one with a door at home it is said by what became of that.
-                guard let machine = demo.app.machines.first, !machine.way.hasHome || machine.way.isSilent || machine.way.isRefused else { return false }
+                guard let machine = demo.app.machines.first, !machine.way.hasHome || machine.way.isSilent || machine.way.isRefused || machine.way.isAwayFromHome,
+                    title == nil || title == machine.trouble?.title
+                else { return false }
                 // That the line broke is said first, as if nobody answered.
                 return if case .off(_, let why) = machine.reach { why.isOutOfReach == isAway } else { machine.trouble != nil }
             }
@@ -259,6 +273,22 @@ enum Gallery {
             await demo.studio.set(isReachable: false)
             await demo.app.networkChanged()
             guard await Demo.comes({ demo.app.machines.first?.wayLine == "Through the relay" }) else { throw NotReached(name: name) }
+            return Stage(view: AnyView(NavigationStack { SettingsScreen(app: demo.app) {} }))
+        })
+    }
+
+    /// For somebody whose Studio is not in Tailscale. `then`: what it gets after the phone was paired with it.
+    private static func withoutTailscale(
+        _ name: String, type: DynamicTypeSize = .large, says line: String, then: @escaping @MainActor (FakeMachine) async -> Void = { _ in }
+    ) -> Shot {
+        Shot(name, type: type, stage: {
+            let demo = Demo(pace: .milliseconds(1), patience: .milliseconds(50), withoutTailscale: ["Studio"])
+            await demo.opensDoors()
+            await demo.start()
+            guard await Demo.comes({ demo.app.machines.first?.wayCommand == "monad device expose" }) else { throw NotReached(name: name) }
+            await then(demo.studio)
+            await demo.app.machines.first?.lookForWay()
+            guard await Demo.comes({ demo.app.machines.first?.wayLine?.hasPrefix(line) == true && demo.app.machines.last?.trouble != nil }) else { throw NotReached(name: name) }
             return Stage(view: AnyView(NavigationStack { SettingsScreen(app: demo.app) {} }))
         })
     }

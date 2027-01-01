@@ -20,11 +20,31 @@ enum PairingStep: String, CaseIterable {
     case notSaved = "29-pair-not-saved"
     case done = "30-pair-done"
     case otherKeys = "38-pair-other-keys"
+    // With a computer that has a door at home.
+    case atHomeConnecting = "170-pair-at-home-connecting"
+    case atHomeNoAnswer = "171-pair-at-home-no-answer"
+    case atHomeNotAllowed = "172-pair-at-home-not-allowed"
+    case atHomeNoNetwork = "173-pair-at-home-no-network"
+    case atHomeDigits = "174-pair-at-home-digits"
+    /// The same where the code has a name in Tailscale too.
+    case atHomeUnchecked = "175-pair-at-home-digits-unchecked"
+    case linkForTheCamera = "176-pair-link-for-the-camera"
+    case atHomeUnknown = "177-pair-at-home-unknown"
+
+    /// Where the code of Shed leads in its own network. None: only into Tailscale.
+    private var doors: [HomeAddress] {
+        switch self {
+        case .atHomeConnecting: [Demo.atShed, HomeAddress(host: "10.0.0.7", port: 7333)]
+        case .atHomeNoAnswer, .atHomeNotAllowed, .atHomeNoNetwork, .atHomeDigits, .atHomeUnchecked, .linkForTheCamera, .atHomeUnknown: [Demo.atShed]
+        default: []
+        }
+    }
 
     /// Where it starts. A code takes three entries, and the longest sentence of all is that they were used up when the app starts: it was
     /// ended each time before the person had confirmed.
     func demo() async throws -> Demo {
-        var demo = Demo()
+        var demo = Demo(withoutTailscale: doors.isEmpty || self == .atHomeUnchecked ? [] : ["Shed"], look: self == .atHomeNotAllowed ? .milliseconds(300) : nil)
+        if !doors.isEmpty { await demo.shed.set(homes: doors) }
         guard self == .ended else { return demo }
         var typed: String?
         for _ in 0..<3 {
@@ -62,19 +82,37 @@ enum PairingStep: String, CaseIterable {
             await demo.adopt(demo.studio)
             pairing.take(await FakeMachine(name: "Studio", address: "studio-2", id: demo.studio.id).openPairing())
             return try await wait { if case .replace(_, _, hasOtherKeys: true) = pairing.state { true } else { false } }
-        case .connecting: await shed.hold("/pair")
+        case .linkForTheCamera:
+            pairing.take(await shed.openCode().onScreen)
+            return try await wait { pairing.problem != nil }
+        case .atHomeUnknown:
+            let old = await shed.openCode().onScreen
+            // The computer forgets it for the next one.
+            _ = await shed.openCode()
+            pairing.take(old, from: .camera)
+            return try await wait { pairing.problem != nil && pairing.state == .scan }
+        case .connecting, .atHomeConnecting: await shed.hold("/pair")
         case .unreachable: await shed.set(isReachable: false)
+        case .atHomeNoAnswer: await shed.set(isHomeReachable: false)
+        case .atHomeNotAllowed: demo.home.set(isAllowed: false)
+        case .atHomeNoNetwork: demo.home.set(isHome: false)
         default: break
         }
-        pairing.take(await shed.openPairing())
+        pairing.take(await shed.openCode().onScreen, from: .camera)
         switch self {
-        case .connecting: return try await wait { await shed.isHolding && pairing.state == .asking }
-        case .unreachable: return try await wait { pairing.problem != nil }
+        case .connecting, .atHomeConnecting: return try await wait { await shed.isHolding && pairing.state == .asking }
+        case .unreachable, .atHomeNoAnswer, .atHomeNoNetwork: return try await wait { pairing.problem != nil }
+        case .atHomeNotAllowed: return try await wait { pairing.canOpenSettings }
         default: break
         }
 
         let six = try await digits(on: pairing)
-        if self == .digits { return }
+        switch self {
+        case .digits: return
+        case .atHomeDigits, .atHomeUnchecked:
+            return try await wait { pairing.host == Demo.atShed.host && (pairing.uncheckedName != nil) == (self == .atHomeUnchecked) }
+        default: break
+        }
         let four = try await type(six, on: shed)
         switch self {
         case .wrongDigits:

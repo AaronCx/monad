@@ -163,7 +163,19 @@ struct PairScreen: View {
                 small(PairingWords.aboutLinks)
             }
         }
+        #if DEBUG
+        // Like the camera it sees what is there again and again.
+        .task {
+            guard let code = Self.codeOfATest() else { return }
+            repeat { pairing.take(code, from: .camera) } while (try? await Task.sleep(for: .seconds(1))) != nil
+        }
+        #endif
     }
+
+    #if DEBUG
+    /// What the monadd of a test has on its screen. A simulator has no camera, and such a code is for nothing else.
+    private static func codeOfATest() -> String? { ProcessInfo.processInfo.environment["MONAD_APP_CODE"] }
+    #endif
 
     // MARK: The steps
 
