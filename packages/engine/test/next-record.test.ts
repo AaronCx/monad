@@ -27,6 +27,8 @@ afterEach(async () => {
 const CLAUDE = { backend: "claude-acp", model: "opus", name: "Claude" };
 const CODEX = { backend: "codex-acp", name: "Codex" };
 const LOOP = { backend: "native:ollama/qwen3:8b", name: "qwen3:8b" };
+/** No limit is reached here, so nobody is asked who could go on. */
+const NOBODY_NEXT = { allows: () => false, receiverOf: () => undefined, whyNotNow: async () => undefined };
 const ofAi = ({ name: _name, ...runsOn }: HandoverAi) => runsOn;
 
 function newDir(): string {
@@ -325,7 +327,7 @@ describe("the next message after another AI got the session", () => {
   });
 
   test("has no configured key in it", async () => {
-    const { id, ...s } = await passedOn({ next: { clean: (text) => text.replaceAll("cache", "[key]") } });
+    const { id, ...s } = await passedOn({ next: { ...NOBODY_NEXT, clean: (text) => text.replaceAll("cache", "[key]") } });
     expect(heard(await s.say(id, "The cache?"))).toEqual(["person: Why does it fail?", "Claude: The [key] is old."]);
   });
 });

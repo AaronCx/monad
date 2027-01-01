@@ -1,0 +1,1161 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type ContentBlock, type PromptResponse, RequestError } from "@agentclientprotocol/sdk";
+import { CUT_OFF_META_KEY, type ErrorPayload, type EventRecord, type SessionRecord, sha256Hex, type TurnEndedPayload } from "@aaroncx/protocol";
+import { aiOf, type NextAi } from "../src/next-tables.ts";
+import {
+  type BackendHooks,
+  BackendSetupError,
+  COMPANY_MARK,
+  LimitReachedError,
+  type NextAis,
+  type SessionBackend,
+  SessionManager,
+  type SessionManagerOptions,
+  SessionOptionError,
+  type SubmittedPrompt,
+} from "../src/session.ts";
+import { SessionStore } from "../src/store.ts";
+import { STORY_BEGINS } from "../src/story.ts";
+import { atItsLimit, momentOf } from "../src/takeover.ts";
+import { jpeg } from "./fixtures/jpeg.ts";
+import { chunk, permissionRequested, toolCall, toolUpdate } from "./fixtures/log-events.ts";
+
+/**
+ * A chat whose AI reaches its limit, and the next one of the person's list that goes on with the message: who gets what, what the log says
+ * of it, and what becomes of the chat where something else comes in between. What the record for the next one says is story.test.ts's, and
+ * which conversation a later message goes to is next-record.test.ts's. The vendors are scripted here; packages/backends/test/next-at-limit.test.ts
+ * has the real programs.
+ */
+
+const cleanups: Array<() => unknown> = [];
+/** What monadd's own log says. */
+let logged: string[] = [];
+beforeEach(() => {
+  logged = [];
+  const log = spyOn(console, "error").mockImplementation((line) => void logged.push(String(line)));
+  cleanups.push(() => log.mockRestore());
+});
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    await cleanup();
+  }
+});
+
+const entry = (backend: string, name: string, more: Partial<NextAi> = {}): NextAi => ({
+  ai: aiOf(backend, more.model),
+  backend,
+  name,
+  ask: `${name} gets this chat.`,
+  mark: COMPANY_MARK,
+  agreedAt: "2026-12-31T10:00:00.000Z",
+  ...more,
+});
+const CLAUDE = entry("claude-acp", "Claude");
+const CODEX = entry("codex-acp", "Codex");
+const OPENCODE = entry("opencode-acp", "opencode", { model: "openai/gpt-5.5" });
+const LOCAL = entry("claude-local:ollama/qwen3:8b", "qwen3:8b", { mark: "this computer" });
+const LOOP = entry("native:ollama/qwen3:8b", "qwen3:8b in monad", { mark: "this computer" });
+
+const HOUR_MS = 60 * 60_000;
+const UNTIL = new Date(Date.now() + 30 * HOUR_MS).toISOString();
+const SAID = "You've hit your session limit";
+const atLimit = (until: string | undefined = UNTIL, said = SAID) => new LimitReachedError(-32003, said, { errorKind: "rate_limit", poolId: "plan" }, until);
+const CLAUDE_AT_LIMIT = `Claude ${atItsLimit(UNTIL)}.`;
+const CODEX_GOES_ON = `line: ${CLAUDE_AT_LIMIT} Codex goes on here with your message.`;
+const NOT_FINISHED = "Your message is not finished. Send it again when one of them works.";
+
+function newDir(): string {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-next-at-limit-")));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function until(ready: () => unknown, what: string): Promise<void> {
+  for (let tries = 0; tries < 1500; tries += 1) {
+    if (ready()) {
+      return;
+    }
+    await Bun.sleep(2);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+/** Something that waits until the test lets it go on, and says that it was reached. */
+function gate() {
+  const [at, open] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const wait = async () => {
+    at.resolve();
+    await open.promise;
+  };
+  cleanups.push(() => open.resolve());
+  return { wait, reached: at.promise, go: () => open.resolve() };
+}
+
+interface Turn {
+  prompt: ContentBlock[];
+  record: SessionRecord;
+  hooks: BackendHooks;
+  says: (text: string) => void;
+  end: (how?: PromptResponse["stopReason"] | Error) => void;
+}
+
+/** What a test makes of the AIs of one kind. Each runs at every start, message and end until the test takes it away. */
+interface Vendor {
+  /** Before the factory hands it back. */
+  starting?: (hooks: BackendHooks, signal: AbortSignal) => unknown;
+  /** Before it lets the message out. */
+  sending?: (hooks: BackendHooks) => unknown;
+  /** Right after that, in the same step. */
+  sent?: () => void;
+  closing?: () => unknown;
+  /** Before it takes another mode. */
+  switching?: () => unknown;
+  tokens?: number;
+}
+
+function monad({ home = newDir(), list, without = false, ...options }: { home?: string; list?: NextAi[]; without?: boolean } & Partial<SessionManagerOptions> = {}) {
+  const store = new SessionStore({ dbPath: join(home, "monad.db"), index: false });
+  if (list) {
+    store.next.set(list);
+  }
+  const starts: Array<{ record: SessionRecord; hooks: BackendHooks }> = [];
+  const closed: string[] = [];
+  const turns: Turn[] = [];
+  const vendors: Record<string, Vendor> = {};
+  const world = {
+    allowed: true,
+    marks: {} as Record<string, string | undefined>,
+    /** Who cannot go on now, and why. */
+    not: {} as Record<string, string>,
+    looking: undefined as ((ai: string) => unknown) | undefined,
+    looks: [] as Array<[string, boolean]>,
+  };
+  const next: NextAis = {
+    allows: () => world.allowed,
+    receiverOf: ({ ai, mark, ask }) => {
+      const now = ai in world.marks ? world.marks[ai] : mark;
+      return now === undefined ? undefined : { mark: now, ask };
+    },
+    whyNotNow: async ({ ai }, { hasPicture }) => {
+      world.looks.push([ai, hasPicture]);
+      await world.looking?.(ai);
+      return world.not[ai];
+    },
+    clean: (text) => text,
+  };
+  const manager = new SessionManager({
+    store,
+    env: { MONAD_HOME: home },
+    idleEndMs: 0,
+    shutdownStartWaitMs: 50,
+    receiverOf: (backend) => (backend.startsWith("claude-local:") ? { mark: "this computer", ask: "Ollama on this computer gets it." } : undefined),
+    ...(without ? {} : { next }),
+    createBackend: async (record, hooks, signal): Promise<SessionBackend> => {
+      const kind = record.backend.split(":")[0] as string;
+      const vendor = () => vendors[kind] ?? {};
+      starts.push({ record, hooks });
+      if (record.agentSessionId === undefined) {
+        hooks.setAgentSessionId(`${kind} ${starts.length}`);
+      }
+      await vendor().starting?.(hooks, signal);
+      let running: ReturnType<typeof Promise.withResolvers<PromptResponse>> | undefined;
+      let isGone = false;
+      return {
+        get ended() {
+          return isGone;
+        },
+        setSessionMode: async () => {
+          await vendor().switching?.();
+          return undefined;
+        },
+        prompt: async ({ prompt }, beforeSend) => {
+          await vendor().sending?.(hooks);
+          beforeSend();
+          const turn = Promise.withResolvers<PromptResponse>();
+          running = turn;
+          turns.push({
+            prompt,
+            record,
+            hooks,
+            says: (text) => hooks.onUpdate(chunk(record.id, text, crypto.randomUUID()) as never),
+            end: (how = "end_turn") => {
+              const { tokens } = vendor();
+              const usage = tokens === undefined ? {} : { usage: { inputTokens: tokens, outputTokens: 1 } };
+              how instanceof Error ? turn.reject(how) : turn.resolve({ stopReason: how, ...usage } as PromptResponse);
+            },
+          });
+          vendor().sent?.();
+          return await turn.promise;
+        },
+        cancel: async () => running?.resolve({ stopReason: "cancelled" }),
+        close: async () => {
+          running?.reject(new Error("ACP connection closed"));
+          await vendor().closing?.();
+          isGone = true;
+          closed.push(kind);
+        },
+      };
+    },
+    ...options,
+  });
+  manager.judgePermissions(() => ({ registered: true, allowed: true, canDecide: true }));
+  let isOpen = true;
+  const end = async () => {
+    if (isOpen) {
+      isOpen = false;
+      await manager.shutdown().catch(() => {});
+      store.close();
+    }
+  };
+  /** This monadd is gone in the middle of what it does. */
+  const die = () => {
+    isOpen = false;
+    store.close();
+  };
+  cleanups.push(end);
+
+  const send = (id: string, text: string, more: Partial<SubmittedPrompt> = {}) => manager.submit(id, { promptId: crypto.randomUUID(), text, deviceId: "phone", ...more });
+  const nextTurn = async (act: () => unknown): Promise<Turn> => {
+    const before = turns.length;
+    act();
+    await until(() => turns.length > before, "the turn");
+    return turns.at(-1) as Turn;
+  };
+  const ask = (id: string, text: string, more?: Partial<SubmittedPrompt>) => nextTurn(() => send(id, text, more));
+  const isOver = (id: string) => until(() => !manager.inTurn(id), "the end of the turn");
+  const say = async (id: string, text: string, answer = "ok"): Promise<Turn> => {
+    const turn = await ask(id, text);
+    turn.says(answer);
+    turn.end();
+    await isOver(id);
+    return turn;
+  };
+  const session = async (runsOn: Pick<NextAi, "backend" | "model" | "effort"> = CLAUDE, more: Partial<Parameters<SessionManager["create"]>[0]> = {}) => {
+    const { backend, model, effort } = runsOn;
+    return (await manager.create({ cwd: "/tmp/repo", backend, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...more })).id;
+  };
+  const log = (id: string) => store.replay(id).flatMap(lineOf);
+  const has = (id: string) => store.get(id)?.backend;
+  const row = (id: string, ai: NextAi) => store.next.ofSession(id).find((each) => each.ai === ai.ai);
+  /** The person brings Claude back, as it is written once that is there to have. */
+  const goBack = (id: string, { backend, name }: NextAi) => {
+    const handover = { why: "back", from: { backend, name }, to: { backend: "claude-acp", name: "Claude" } };
+    store.append(id, "error", { message: "Claude goes on here.", notice: true, handover }, () => store.next.goBack(id, store.get(id) as SessionRecord));
+  };
+  return { home, store, manager, starts, closed, turns, vendors, world, end, die, send, nextTurn, ask, isOver, say, session, log, has, row, goBack };
+}
+type Monad = ReturnType<typeof monad>;
+
+/** An event in a line, without what every session has at its start. */
+function lineOf({ kind, payload }: EventRecord): string[] {
+  switch (kind) {
+    case "session_created":
+      return [];
+    case "prompt":
+      return [`person: ${(payload as { prompt: ContentBlock[] }).prompt.map((block) => (block.type === "text" ? block.text : block.type)).join(" ")}`];
+    case "update": {
+      const { update } = payload as { update: Record<string, never> };
+      const { sessionUpdate, content, title, toolCallId, status, _meta } = update as Record<string, unknown>;
+      return [
+        sessionUpdate === "agent_message_chunk"
+          ? `says: ${(content as { text: string }).text}`
+          : sessionUpdate === "tool_call"
+            ? `call ${toolCallId}: ${title}`
+            : `${sessionUpdate === "tool_call_update" ? `call ${toolCallId}` : sessionUpdate}: ${status}${(_meta as Record<string, unknown>)?.[CUT_OFF_META_KEY] === true ? ", cut off" : ""}`,
+      ];
+    }
+    case "permissions_changed":
+      return [`asks: ${(payload as { to: string; reason: string }).to === "ask"}, ${(payload as { reason: string }).reason}`];
+    case "turn_ended":
+    case "error": {
+      const { stopReason, message, turn, notSent, notice, handover } = payload as ErrorPayload & TurnEndedPayload;
+      const of = turn ? ` of ${turn.backend}` : notSent ? " of nobody" : "";
+      return [`${handover ? "line" : notice ? "notice" : kind === "error" ? `error${of}` : `end${of}`}: ${message ?? stopReason}`];
+    }
+    default:
+      return [kind];
+  }
+}
+
+const textsOf = ({ prompt }: Turn) => prompt.map((block) => (block.type === "text" ? block.text : block.type));
+/** The record that a message brought, in lines of who said or did what; undefined where it brought none. Whatever comes, only the first block has one. */
+function heard(turn: Turn): string[] | undefined {
+  const [record = "", ...rest] = textsOf(turn);
+  expect(rest.join("\n")).not.toContain(STORY_BEGINS);
+  if (!record.startsWith(STORY_BEGINS)) {
+    return undefined;
+  }
+  const lines = record.split("\n").slice(1, -2);
+  return lines.map((line) => JSON.parse(line) as Record<string, string>).map(({ who, wrote, said, did, end }) => `${who}: ${wrote ?? said ?? `${did}, ${end}`}`);
+}
+const wordsOf = (turn: Turn) => textsOf(turn).slice(heard(turn) ? 1 : 0);
+
+/** A chat in which Claude began with a message, as its limit comes. */
+async function working(options: Parameters<typeof monad>[0] = {}, more: Parameters<Monad["session"]>[1] = {}) {
+  const s = monad({ list: [CODEX], ...options });
+  const id = await s.session(CLAUDE, more);
+  const turn = await s.ask(id, "Mend it.");
+  turn.says("I look.");
+  return { ...s, id, turn };
+}
+const BEGUN = ["person: Mend it.", "says: I look."];
+
+describe("where nobody is on the list", () => {
+  const noList = async (options: Parameters<typeof monad>[0]) => {
+    const s = monad(options);
+    const id = await s.session();
+    await s.say(id, "one");
+    const turn = await s.ask(id, "two");
+    s.send(id, "three");
+    turn.says(SAID);
+    turn.end(atLimit());
+    await s.isOver(id);
+    const events = s.store.replay(id).map(({ kind, payload }) => JSON.stringify([kind, payload]).replaceAll(id, "id").replace(/"(monad.sh\/promptId|messageId)":"[^"]+"/, ""));
+    return { events: events.slice(1), starts: s.starts.length, closed: s.closed, held: s.manager.queue(id).held, looks: s.world.looks };
+  };
+
+  test("a limit is the vendor's error and the end of the turn, as it is without the option", async () => {
+    const without = await noList({ without: true });
+    expect(without).toMatchObject({ starts: 1, closed: [], held: true });
+    expect(without.events.at(-1)).toContain(`{"message":"${SAID}","turn":{"backend":"claude-acp"}}`);
+    for (const options of [{}, { list: [] }, { list: [CLAUDE] }, { without: true, list: [CODEX] }]) {
+      expect(await noList(options)).toEqual(without);
+    }
+  });
+});
+
+describe("at a limit", () => {
+  test("the next AI goes on in the same turn, with the record and the message once", async () => {
+    const { id, turn, ...s } = await working();
+    s.vendors["codex-acp"] = { tokens: 7 };
+    turn.says(`${SAID}\n`);
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    second.says("Mended.");
+    second.end();
+    await s.isOver(id);
+    expect(s.log(id)).toEqual([...BEGUN, `says: ${SAID}\n`, CODEX_GOES_ON, "says: Mended.", "end of codex-acp: end_turn"]);
+    expect([s.turns.length, heard(second), wordsOf(second)]).toEqual([2, ["Claude: I look."], ["Mend it."]]);
+    expect(textsOf(second)[0]?.split("\n")[0]).toContain("this chat was with Claude before, which reached its limit. You go on with it.");
+    expect(textsOf(second)[0]?.split("\n").at(-1)).toContain("Claude had begun with the message below.");
+    // Claude's own sentence about its limit is in the chat, and not in what Codex reads.
+    expect(s.store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([
+      {
+        message: CODEX_GOES_ON.slice("line: ".length),
+        notice: true,
+        handover: { why: "limit", from: { backend: "claude-acp", name: "Claude" }, to: { backend: "codex-acp", name: "Codex" }, until: UNTIL, said: SAID },
+      },
+    ]);
+    // What Claude used nobody knows, so the turn's count is a part.
+    expect(s.store.replayKinds(id, ["turn_ended"])[0]?.payload).toEqual({
+      stopReason: "end_turn",
+      turn: { backend: "codex-acp", tokens: [{ input: 7, cached: 0, cacheWrite: 0, output: 1 }], partial: true },
+    });
+    expect([s.has(id), s.store.get(id)?.status, s.closed, s.starts.map(({ record: { backend, agentSessionId } }) => [backend, agentSessionId])]).toEqual([
+      "codex-acp",
+      "idle",
+      ["claude-acp"],
+      [["claude-acp", undefined], ["codex-acp", undefined]],
+    ]);
+    expect([s.row(id, CLAUDE), s.row(id, CODEX)]).toEqual([
+      expect.objectContaining({ agentSessionId: "claude-acp 1", first: true, limitedUntil: UNTIL, leftAt: expect.any(String), behind: expect.any(Number) }),
+      expect.not.objectContaining({ behind: expect.anything() }),
+    ]);
+
+    const third = await s.say(id, "And now?");
+    expect([third.record.backend, textsOf(third), s.starts.length, s.store.get(id)?.agentSessionId]).toEqual(["codex-acp", ["And now?"], 2, "codex-acp 2"]);
+  });
+
+  test("every one of them goes on for every other, with what the list has for it", async () => {
+    const all = [CLAUDE, CODEX, OPENCODE, LOCAL];
+    for (const from of all) {
+      for (const to of all.filter((each) => each !== from)) {
+        const s = monad({ list: [{ ...to, effort: "high" }] });
+        const id = await s.session(from);
+        const turn = await s.ask(id, "Mend it.");
+        const second = await s.nextTurn(() => turn.end(atLimit()));
+        expect([second.record.backend, second.record.model, second.record.effort, heard(second), wordsOf(second)]).toEqual([to.backend, to.model, "high", undefined, ["Mend it."]]); // Nothing was done yet.
+        second.end();
+        await s.isOver(id);
+        expect(s.log(id).slice(1)).toEqual([`line: ${from.name} ${atItsLimit(UNTIL)}. ${to.name} goes on here with your message.`, `end of ${to.backend}: end_turn`]);
+        expect(s.store.get(id)).toMatchObject({ backend: to.backend, model: to.model, effort: "high", permissions: undefined });
+        // The door of a local model goes by this (chatOf in apps/daemon/src/main.ts).
+        expect(s.store.agreed(id).get("ollama")).toBe(from === LOCAL || to === LOCAL ? "this computer" : undefined);
+      }
+    }
+  });
+
+  test("one whose vendor does not say until when is named so, and the chat with it stays away from that one", async () => {
+    const { id, turn, ...s } = await working({ list: [CLAUDE, CODEX] });
+    const second = await s.nextTurn(() => turn.end(new LimitReachedError(-32603, "limit", undefined)));
+    second.end(atLimit());
+    await s.isOver(id);
+    expect(s.log(id).slice(2)).toEqual([
+      "line: Claude is at its limit and did not say until when. Codex goes on here with your message.",
+      `error of codex-acp: Codex ${atItsLimit(UNTIL)}. Nobody could take over: Claude reached its limit in this chat before. ${NOT_FINISHED}`,
+    ]);
+  });
+
+  test("whoever sent the message at the computer gets the next one's answer, or the one sentence with the vendor's code", async () => {
+    const s = monad({ list: [CODEX] });
+    const id = await s.session();
+    const prompt = () => s.manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "Mend it." }] });
+    let answer = prompt();
+    await until(() => s.turns.length === 1, "the turn");
+    (await s.nextTurn(() => s.turns[0]?.end(atLimit()))).end("max_tokens");
+    expect(await answer).toEqual({ stopReason: "max_tokens" });
+    answer = prompt();
+    await until(() => s.turns.length === 3, "the next turn");
+    s.turns[2]?.end(atLimit());
+    const error = (await answer.catch((error) => error)) as RequestError;
+    expect([error instanceof LimitReachedError, error.code, error.data]).toEqual([true, -32003, { errorKind: "rate_limit", poolId: "plan" }]);
+    expect([error.message]).toEqual(s.store.replayKinds(id, ["error"]).slice(-1).map(({ payload }) => (payload as ErrorPayload).message));
+  });
+
+  test("calls that Claude did not end are ended in the log before the record is made, and no other one", async () => {
+    const { id, turn, ...s } = await working();
+    await s.isOver(await s.session()); // Another session's calls are its own.
+    for (const call of ["a", "b", "c"]) {
+      turn.hooks.onUpdate(toolCall(id, call, `npm run ${call}`) as never);
+    }
+    turn.hooks.onUpdate(toolUpdate(id, "b") as never);
+    turn.hooks.onUpdate({ sessionId: id, update: { sessionUpdate: "tool_call_update", toolCallId: "c", status: "in_progress" } });
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    expect(s.log(id).slice(5)).toEqual(["call b: completed", "call c: in_progress", "call a: failed, cut off", "call c: failed, cut off", CODEX_GOES_ON]);
+    expect(heard(second)).toEqual(["Claude: I look.", "Claude: npm run a, unknown", "Claude: npm run b, completed", "Claude: npm run c, unknown"]);
+    second.end();
+  });
+
+  test("the sentence about the limit is found in the chat also where the error has an introduction to it", async () => {
+    for (const [inChat, error, said] of [
+      [`So far. ${SAID}`, SAID, SAID],
+      [SAID, `Error running remote compact task: ${SAID}`, SAID],
+      [`Error running remote compact task: ${SAID}`, `Error running remote compact task: ${SAID}`, `Error running remote compact task: ${SAID}`],
+      ["Something else.", SAID, undefined],
+    ] as const) {
+      const { id, turn, ...s } = await working();
+      turn.says(inChat);
+      (await s.nextTurn(() => turn.end(atLimit(UNTIL, error)))).end();
+      await s.isOver(id);
+      expect((s.store.replayKinds(id, ["error"])[0]?.payload as ErrorPayload).handover?.said).toBe(said);
+    }
+  });
+
+  test("the third goes on where the second is at its limit too, and no message goes back to one that was", async () => {
+    const { id, turn, ...s } = await working({ list: [CLAUDE, CODEX, OPENCODE] });
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    second.says("I mend.");
+    const soon = new Date(Date.now() + 2 * HOUR_MS).toISOString();
+    const third = await s.nextTurn(() => second.end(atLimit(soon)));
+    third.says("Mended.");
+    third.end();
+    await s.isOver(id);
+    expect(s.log(id)).toEqual([
+      ...BEGUN,
+      CODEX_GOES_ON,
+      "says: I mend.",
+      `line: Codex ${atItsLimit(soon)}. ${CLAUDE_AT_LIMIT.slice(0, -1)}, so opencode goes on here with your message.`,
+      "says: Mended.",
+      "end of opencode-acp: end_turn",
+    ]);
+    expect([heard(third), wordsOf(third), s.closed]).toEqual([["Claude: I look.", "Codex: I mend."], ["Mend it."], ["claude-acp", "codex-acp"]]);
+  });
+
+  test("nobody is left: one error says of each why, the chat stays with who had the message last, and what waits is held", async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const { id, turn, ...s } = await working({ list: [CLAUDE, CODEX, OPENCODE] });
+    s.world.not[OPENCODE.ai] = "is not signed in";
+    const second = await s.nextTurn(() => turn.end(atLimit(past)));
+    s.send(id, "And then that.");
+    second.end(atLimit());
+    await s.isOver(id);
+    // Claude's own time has come meanwhile, and only a person brings it back.
+    expect(s.log(id).at(-1)).toBe(
+      `error of codex-acp: Codex ${atItsLimit(UNTIL)}. Nobody could take over: Claude reached its limit in this chat before, opencode is not signed in. ${NOT_FINISHED} Claude should work again: monad back ${id}`,
+    );
+    expect([s.has(id), s.store.get(id)?.status, s.manager.queue(id).held, s.turns.length]).toEqual(["codex-acp", "idle", true, 2]);
+    expect(JSON.stringify(s.store.replay(id))).not.toContain("notSent");
+  });
+
+  test("the first one stays as it is where nobody can go on, and has the next message", async () => {
+    const { id, turn, ...s } = await working({ list: [CODEX, LOOP] });
+    s.world.not[CODEX.ai] = "is not signed in";
+    turn.end(atLimit());
+    await s.isOver(id);
+    expect(s.log(id).slice(2)).toEqual([
+      `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex is not signed in, qwen3:8b in monad cannot go on for another AI yet. ${NOT_FINISHED}`,
+    ]);
+    const again = await s.say(id, "Mend it now.");
+    expect([again.record.backend, textsOf(again), s.starts.length, s.closed, s.store.next.ofSession(id)]).toEqual(["claude-acp", ["Mend it now."], 1, [], []]);
+  });
+
+  test("any other failure is the end of the turn as ever, before and after the change", async () => {
+    const { id, turn, ...s } = await working();
+    turn.end(new RequestError(-32003, "no money"));
+    await s.isOver(id);
+    (await s.nextTurn(() => void s.ask(id, "Again.").then((turn) => turn.end(atLimit())))).says("");
+    await until(() => s.turns.length === 3, "Codex");
+    s.turns[2]?.end(new Error("it fell over"));
+    await s.isOver(id);
+    expect(s.log(id).filter((line) => line !== "says: ")).toEqual([...BEGUN, "error of claude-acp: no money", "person: Again.", CODEX_GOES_ON, "error of codex-acp: it fell over"]);
+    expect([s.starts.length, s.has(id), s.row(id, CODEX)?.behind]).toEqual([2, "codex-acp", 0]);
+  });
+});
+
+describe("who is passed over, and is named with the reason", () => {
+  const passes = async (list: NextAi[], why: string, prepare: (s: Monad, id: string) => unknown = () => {}, text = "Mend it.") => {
+    const s = monad({ list: [...list, OPENCODE] });
+    const id = await s.session();
+    await prepare(s, id);
+    const turn = await s.ask(id, text);
+    (await s.nextTurn(() => turn.end(atLimit()))).end();
+    await s.isOver(id);
+    expect(s.log(id).filter((line) => line.startsWith("line: "))).toEqual([`line: ${CLAUDE_AT_LIMIT} ${why}, so opencode goes on here with your message.`]);
+    expect([s.starts.map(({ record }) => record.backend), s.has(id)]).toEqual([["claude-acp", "opencode-acp"], "opencode-acp"]);
+    return { ...s, id };
+  };
+
+  test("one that cannot work now", async () => {
+    await passes([CODEX], "Codex is not signed in", (s) => Object.assign(s.world.not, { [CODEX.ai]: "is not signed in" }));
+    await passes([CODEX, LOCAL], "Codex is not signed in, qwen3:8b does not answer", (s) => Object.assign(s.world.not, { [CODEX.ai]: "is not signed in", [LOCAL.ai]: "does not answer" }));
+  });
+
+  test("one that leads to another place than the person agreed to, or is gone from the settings", async () => {
+    await passes([CODEX], "Codex is set up in another way than you agreed to", (s) => Object.assign(s.world.marks, { [CODEX.ai]: "a server of somebody's" }));
+    const { world } = await passes([LOCAL], "qwen3:8b is not set up any more", (s) => Object.assign(s.world.marks, { [LOCAL.ai]: undefined }));
+    expect(world.looks).toEqual([[OPENCODE.ai, false]]); // Nobody asks it how it is.
+  });
+
+  test("one that cannot be looked at, and one that says nothing for too long", async () => {
+    const { world } = await passes([CODEX], "Codex could not be looked at", (s) => {
+      s.world.looking = (ai) => (ai === CODEX.ai ? Promise.reject(new Error("no such file /Users/somebody")) : undefined);
+    });
+    expect([logged.some((line) => line.includes("no such file")), world.looks.length]).toEqual([true, 2]);
+    const s = monad({ list: [CODEX], nextStartMs: 20 });
+    s.world.looking = () => gate().wait();
+    const id = await s.session();
+    (await s.ask(id, "Mend it.")).end(atLimit());
+    await s.isOver(id);
+    expect(s.log(id).at(-1)).toContain("Nobody could take over: Codex could not be looked at.");
+  });
+
+  test("monad's own loop, for now", async () => {
+    await passes([LOOP], "qwen3:8b in monad cannot go on for another AI yet");
+  });
+
+  test("Codex, for which the message would be a command and for Claude is none", async () => {
+    await passes([CODEX], "Codex would take your message for a command", undefined, "/ review what you did");
+  });
+
+  test("one that is at its limit still, though the person brought the first one back", async () => {
+    const later = new Date(Date.now() + 50 * HOUR_MS).toISOString();
+    const { id, turn, ...s } = await working({ list: [CODEX, OPENCODE] });
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    (await s.nextTurn(() => second.end(atLimit(later)))).end();
+    await s.isOver(id);
+    s.goBack(id, OPENCODE);
+    const again = await s.ask(id, "Once more.");
+    (await s.nextTurn(() => again.end(atLimit()))).end();
+    await s.isOver(id);
+    expect(s.log(id).at(-2)).toBe(`line: ${CLAUDE_AT_LIMIT} Codex ${atItsLimit(later)}, so opencode goes on here with your message.`);
+  });
+
+  test("whether the message has a picture is said as each is looked at", async () => {
+    const { id, turn, ...s } = await working({ list: [CODEX, OPENCODE] });
+    turn.end();
+    await s.isOver(id);
+    const picture = jpeg();
+    s.manager.attachments.keep(picture);
+    s.world.not[CODEX.ai] = "sees no pictures";
+    const attachments = [{ sha256: sha256Hex(picture), name: "Shot.jpg" }] as never;
+    const again = await s.ask(id, "What is this?", { attachments });
+    const second = await s.nextTurn(() => again.end(atLimit()));
+    expect([s.world.looks, second.record.backend, wordsOf(second)]).toEqual([[[CODEX.ai, true], [OPENCODE.ai, true]], "opencode-acp", ["image", "What is this?"]]);
+    second.end();
+  });
+});
+
+describe("a chat in which nobody takes over", () => {
+  const stays = async (options: Parameters<typeof working>[0], more: Parameters<typeof working>[1], text = "Mend it.", act: (s: Monad, id: string) => unknown = () => {}) => {
+    const s = monad({ list: [CODEX], ...options });
+    const id = await s.session(CLAUDE, more);
+    await act(s, id);
+    const turn = await s.ask(id, text, { signed: true });
+    turn.end(atLimit());
+    await s.isOver(id);
+    expect([s.starts.length, s.world.looks, s.has(id), s.closed]).toEqual([1, [], "claude-acp", []]);
+    return s.log(id).at(-1);
+  };
+  const AS_EVER = `error of claude-acp: ${SAID}`;
+
+  test("is one for a review or a fix, of a pull request, or of another session's", async () => {
+    expect(await stays({}, { mode: "review", trust: "trusted" })).toBe(AS_EVER);
+    expect(await stays({}, { mode: "fix", trust: "trusted" })).toBe(AS_EVER);
+    const pr = { repo: "a/b", number: 1, url: "https://github.com/a/b/pull/1", headSha: "c", baseRef: "main", baseSha: "d", title: "A change" };
+    expect(await stays({}, { pr })).toBe(AS_EVER);
+    const isAnothers = async (s: Monad, id: string) => {
+      const db = new Database(join(s.home, "monad.db"));
+      db.query("UPDATE sessions SET parent_id = ? WHERE id = ?").run(crypto.randomUUID(), id);
+      db.close();
+    };
+    expect(await stays({}, {}, "Mend it.", isAnothers)).toBe(AS_EVER);
+  });
+
+  test("is one with a command, and a path is none", async () => {
+    expect(await stays({}, {}, "/compact")).toBe(AS_EVER);
+    const { id, ...s } = await working();
+    s.turns[0]?.end();
+    await s.isOver(id);
+    const turn = await s.ask(id, "/usr/local/bin is a path");
+    expect(wordsOf(await s.nextTurn(() => turn.end(atLimit())))).toEqual(["/usr/local/bin is a path"]);
+    s.turns.at(-1)?.end();
+  });
+
+  test("is one in a folder that the person did not agree to, and says how they do where only that is missing", async () => {
+    const not = (s: Monad) => Object.assign(s.world, { allowed: false });
+    expect(await stays({}, {}, "Mend it.", not)).toBe(`${AS_EVER}. Another AI takes over only in a registered folder: monad project add /tmp/repo.`);
+    expect(await stays({}, { mode: "review", trust: "trusted" }, "Mend it.", not)).toBe(AS_EVER);
+    // A phone picked this one, and registering is not what keeps another AI out of it.
+    expect(await stays({}, {}, "Mend it.", (s, id) => {
+      not(s);
+      s.store.writing.setOrigin({ sessionId: id, kind: "folder", path: "/tmp/repo", projectId: "p" } as never);
+    })).toBe(AS_EVER);
+  });
+
+  test("is one whose mode is being switched as the limit comes", async () => {
+    const { id, turn, ...s } = await working();
+    const held = gate();
+    s.vendors["claude-acp"] = { switching: held.wait };
+    const switched = s.manager.setMode(id, "review");
+    await held.reached;
+    turn.end(atLimit());
+    await s.isOver(id);
+    held.go();
+    await switched;
+    expect([s.log(id).at(-1), s.starts.length, s.store.get(id)?.mode]).toEqual([AS_EVER, 1, "review"]);
+  });
+});
+
+/** Where a takeover can be as something else comes: what the vendors and the look at the next one wait for. */
+const MOMENTS: Record<string, (s: Monad, wait: () => Promise<void>) => void> = {
+  "the next one is looked at": (s, wait) => {
+    s.world.looking = wait;
+  },
+  "the first one ends": (s, wait) => {
+    s.vendors["claude-acp"] = { closing: wait };
+  },
+  "the next one starts": (s, wait) => {
+    s.vendors["codex-acp"] = { starting: wait };
+  },
+  "the next one makes ready to send": (s, wait) => {
+    s.vendors["codex-acp"] = { sending: wait };
+  },
+};
+
+describe("before the next one has the message, while", () => {
+  for (const [moment, holdAt] of Object.entries(MOMENTS)) {
+    const at = async (options: Parameters<typeof monad>[0] = {}) => {
+      const s = await working(options);
+      const held = gate();
+      holdAt(s, held.wait);
+      s.turn.says("I mend.");
+      s.turn.end(atLimit());
+      await held.reached;
+      return { ...s, go: held.go, free: () => {
+        s.world.looking = undefined;
+        for (const kind of Object.keys(s.vendors)) {
+          delete s.vendors[kind];
+        }
+        held.go();
+      } };
+    };
+    const SO_FAR = [...BEGUN, "says: I mend."];
+    /** The next message goes to Claude, in its own conversation, and Codex never had one. */
+    const isClaudes = async (s: Monad, id: string) => {
+      const turn = await s.say(id, "Go on.");
+      expect([turn.record.backend, textsOf(turn), s.turns.filter(({ record }) => record.backend === "codex-acp")]).toEqual(["claude-acp", ["Go on."], []]);
+      expect([s.store.get(id)?.agentSessionId, s.store.next.ofSession(id)]).toEqual(["claude-acp 1", []]);
+    };
+
+    test(`${moment}, a Stop ends the turn at once, and the chat is the first one's`, async () => {
+      const { id, free, ...s } = await at();
+      s.send(id, "And that.");
+      await s.manager.cancel(id);
+      await s.isOver(id);
+      const log = [...SO_FAR, "end of claude-acp: cancelled"];
+      expect([s.log(id), s.has(id), s.store.get(id)?.status, s.manager.queue(id).held]).toEqual([log, "claude-acp", "idle", true]);
+      free();
+      await Bun.sleep(20);
+      expect(s.log(id)).toEqual(log);
+      s.manager.withdraw(id, s.manager.queue(id).prompts[0]?.promptId as string);
+      await isClaudes(s as Monad, id);
+    });
+
+    test(`${moment}, a close is the last word, and no program is left`, async () => {
+      const { id, free, ...s } = await at();
+      const closing = s.manager.close(id);
+      await until(() => s.log(id).includes("end of claude-acp: cancelled"), "the end of the turn");
+      free();
+      await closing;
+      expect(s.log(id)).toEqual([...SO_FAR, "end of claude-acp: cancelled", "closed"]);
+      await until(() => s.closed.length === s.starts.length, "the end of every program");
+      expect([s.turns.length, s.manager.activeBackends(), s.store.get(id)?.status]).toEqual([1, [], "closed"]);
+    });
+
+    test(`${moment}, the end of monadd ends the turn, and the message does not wait for the next monadd`, async () => {
+      const { id, free, ...s } = await at();
+      const ending = s.manager.shutdown();
+      free();
+      await ending;
+      await s.isOver(id);
+      expect([s.log(id), s.manager.queue(id).prompts, s.closed.length]).toEqual([[...SO_FAR, "end of claude-acp: cancelled"], [], s.starts.length]);
+      await s.end();
+      const next = monad({ home: s.home });
+      await isClaudes(next as Monad, id);
+    });
+
+    test(`${moment}, monadd dies, and the next one finds the chat with the first AI and sends nothing by itself`, async () => {
+      const { id, free, ...s } = await at({ pid: 4242 });
+      s.die();
+      const next = monad({ home: s.home, pid: 5151, processAlive: () => false });
+      next.manager.recoverStates();
+      free();
+      await Bun.sleep(20);
+      expect(next.log(id)).toEqual([...SO_FAR, "error of claude-acp: monad stopped while this session was working, so its turn did not finish"]);
+      expect([next.has(id), next.starts.length, next.manager.queue(id).prompts]).toEqual(["claude-acp", 0, []]);
+      await isClaudes(next as Monad, id);
+    });
+
+    test(`${moment}, another message waits, and goes to whoever has the chat then`, async () => {
+      const { id, free, ...s } = await at();
+      s.send(id, "And that.");
+      expect(s.manager.queue(id).prompts.map(({ text }) => text)).toEqual(["And that."]);
+      free();
+      await until(() => s.turns.length === 2, "the next AI");
+      const third = await s.nextTurn(() => s.turns[1]?.end());
+      expect([third.record.backend, textsOf(third), s.starts.length]).toEqual(["codex-acp", ["And that."], 2]);
+      third.end();
+      await s.isOver(id);
+      expect(s.log(id)).toEqual([...SO_FAR, CODEX_GOES_ON, "end of codex-acp: end_turn", "person: And that.", "end of codex-acp: end_turn"]);
+    });
+
+    test(`${moment}, another mode is the end of it, with the reason`, async () => {
+      const { id, free, ...s } = await at();
+      expect((await s.manager.setMode(id, "review")).mode).toBe("review");
+      await s.isOver(id);
+      const log = [
+        ...SO_FAR,
+        `error of claude-acp: ${CLAUDE_AT_LIMIT} No other AI took over: the mode of this session was switched. Your message is not finished. Send it again when you want.`,
+      ];
+      expect([s.log(id), s.has(id)]).toEqual([log, "claude-acp"]);
+      free();
+      await isClaudes(s as Monad, id);
+      expect(s.store.get(id)?.mode).toBe("review");
+    });
+
+    test(`${moment}, another model of the first one's is that one's alone`, async () => {
+      const { id, free, ...s } = await at();
+      s.manager.setOptions(id, { backend: "claude-acp", model: "opus" });
+      free();
+      await until(() => s.turns.length === 2, "the next AI");
+      s.turns[1]?.end();
+      await s.isOver(id);
+      expect([s.store.get(id)?.model, s.row(id, CLAUDE)?.model, s.turns[1]?.record.model]).toEqual([undefined, "opus", undefined]);
+    });
+
+    test(`${moment}, the phone of the message is revoked: it goes to nobody, and what others sent goes on with the first one`, async () => {
+      const { id, free, ...s } = await at();
+      s.send(id, "From another.", { deviceId: "tablet" });
+      s.manager.gateQueue((_record, { deviceId }) => (deviceId === "phone" ? "withdraw" : "start"));
+      free();
+      await until(() => s.turns.length === 2, "the message of the other phone");
+      expect([s.turns[1]?.record.backend, textsOf(s.turns[1] as Turn), s.log(id).slice(3)]).toEqual(["claude-acp", ["From another."], ["end of claude-acp: cancelled", "person: From another."]]);
+      s.turns[1]?.end();
+    });
+
+    test(`${moment}, the folder is taken off the computer's list, or no phone may write there`, async () => {
+      for (const [change, why] of [
+        [(s: Monad) => Object.assign(s.world, { allowed: false }), "another AI may not go on in this folder any more"],
+        [(s: Monad) => s.manager.gateQueue(() => "hold"), "a phone cannot write to this session any more"],
+      ] as const) {
+        const { id, free, ...s } = await at();
+        change(s as unknown as Monad);
+        free();
+        await s.isOver(id);
+        expect(s.log(id).slice(3)).toEqual([`error of claude-acp: ${CLAUDE_AT_LIMIT} No other AI took over: ${why}. Your message is not finished. Send it again when you want.`]);
+        expect([s.has(id), s.manager.queue(id).prompts]).toEqual(["claude-acp", []]);
+      }
+    });
+
+    test(`${moment}, another monadd on the same database closes the chat, or gives it to another AI`, async () => {
+      const closed = await at();
+      const other = monad({ home: closed.home });
+      other.store.append(closed.id, "closed", null);
+      other.store.setStatus(closed.id, "closed");
+      closed.free();
+      await closed.isOver(closed.id);
+      expect([closed.turns.length, closed.store.get(closed.id)?.status, closed.log(closed.id).slice(3)]).toEqual([1, "closed", ["closed", "end of claude-acp: cancelled"]]);
+
+      const moved = await at();
+      const second = monad({ home: moved.home });
+      second.store.next.passOn(moved.id, { was: CLAUDE, to: OPENCODE });
+      moved.free();
+      await moved.isOver(moved.id);
+      expect([moved.turns.length, moved.has(moved.id), moved.log(moved.id).slice(3)]).toEqual([
+        1,
+        "opencode-acp",
+        [`error of claude-acp: ${CLAUDE_AT_LIMIT} No other AI took over: another monad gave this session to another AI meanwhile. Your message is not finished. Send it again when you want.`],
+      ]);
+    });
+  }
+
+  test("it starts, what it says is kept until the chat is its own, in its order and behind the line", async () => {
+    const { id, turn, ...s } = await working();
+    const held = gate();
+    const seen: Array<Array<string | undefined>> = [];
+    s.vendors["codex-acp"] = {
+      starting: (hooks) => {
+        hooks.onUpdate(chunk(id, "Codex is here.", "m") as never);
+        hooks.onError({ message: "A plugin did not load.", notice: true });
+        hooks.noteOffer?.({ models: [{ id: "gpt-5.5", name: "GPT-5.5" }] });
+      },
+      sending: async (hooks) => {
+        hooks.onUpdate(chunk(id, "It makes ready.", "m") as never);
+        seen.push(s.log(id), [s.store.get(id)?.agentSessionId as string, JSON.stringify(s.store.writing.catalog(id))]);
+        seen.push([JSON.stringify(await hooks.requestPermission(permissionRequested(id, "x") as never)), String(hooks.lastVendorMode?.()), String(hooks.replayTurns?.().filter(({ kind }) => kind === "prompt").length)]);
+        await held.wait();
+      },
+    };
+    turn.end(atLimit());
+    await held.reached;
+    expect(seen).toEqual([BEGUN, ["claude-acp 1", undefined], ['{"outcome":{"outcome":"cancelled"}}', "undefined", "1"]]);
+    held.go();
+    await until(() => s.turns.length === 2, "the next AI");
+    expect(s.log(id).slice(2)).toEqual([CODEX_GOES_ON, "says: Codex is here.", "notice: A plugin did not load.", "says: It makes ready."]);
+    expect([s.store.get(id)?.agentSessionId, s.store.writing.catalog(id)]).toEqual(["codex-acp 2", { models: [{ id: "gpt-5.5", name: "GPT-5.5" }] }]);
+    // From now on a person is asked.
+    const asked = s.turns[1]?.hooks.requestPermission(permissionRequested(id, "y") as never);
+    expect(s.manager.openQuestions(id)).toBe(1);
+    s.turns[1]?.end();
+    await s.manager.cancel(id);
+    await asked;
+  });
+
+  test("it starts, the mode that the chat has already is no other one", async () => {
+    const { id, turn, ...s } = await working();
+    const held = gate();
+    s.vendors["codex-acp"] = { starting: held.wait };
+    turn.end(atLimit());
+    await held.reached;
+    await s.manager.setMode(id, "interactive");
+    held.go();
+    await until(() => s.turns.length === 2, "the next AI");
+    expect(s.log(id).at(-1)).toBe(CODEX_GOES_ON);
+    s.turns[1]?.end();
+  });
+
+  test("it starts, a question of the first one's is taken back, and so is an answer to it", async () => {
+    const { id, turn, ...s } = await working();
+    const held = gate();
+    s.vendors["codex-acp"] = { starting: held.wait };
+    const answer = turn.hooks.requestPermission(permissionRequested(id, "x") as never);
+    await until(() => s.manager.openQuestions(id) === 1, "the question");
+    turn.end(atLimit());
+    await held.reached;
+    expect([await answer, s.manager.openQuestions(id)]).toEqual([{ outcome: { outcome: "cancelled" } }, 0]);
+    held.go();
+    await until(() => s.turns.length === 2, "the next AI");
+    expect(s.store.get(id)?.status).toBe("running");
+    s.turns[1]?.end();
+  });
+});
+
+describe("as the next one takes the message", () => {
+  test("nothing is written where the chat cannot be changed, though it asks again already", async () => {
+    const s = monad({ list: [CODEX] });
+    const id = await s.session();
+    s.manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" });
+    const turn = await s.ask(id, "Mend it.", { signed: true, permissions: "skip" });
+    const passOn = spyOn(s.store.next, "passOn").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    turn.end(atLimit());
+    await s.isOver(id);
+    passOn.mockRestore();
+    expect(s.log(id).slice(1)).toEqual([
+      "person: Mend it.",
+      "asks: true, handover",
+      `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex could not start. ${NOT_FINISHED}`,
+    ]);
+    expect([s.has(id), s.turns.length, s.store.next.ofSession(id), s.store.get(id)?.permissions]).toEqual(["claude-acp", 1, [], undefined]);
+  });
+
+  test("a list that was changed meanwhile counts as it is then", async () => {
+    for (const [change, why] of [
+      [(s: Monad) => s.store.next.set([OPENCODE]), "Codex was taken off the list or changed there"],
+      [(s: Monad) => s.store.next.set([{ ...CODEX, model: "gpt-5.5" }, OPENCODE]), "Codex was taken off the list or changed there"],
+      [(s: Monad) => Object.assign(s.world.marks, { [CODEX.ai]: "elsewhere" }), "Codex is set up in another way than you agreed to"],
+    ] as const) {
+      const { id, turn, ...s } = await working({ list: [CODEX, OPENCODE] });
+      s.vendors["codex-acp"] = { sending: () => change(s as unknown as Monad) };
+      (await s.nextTurn(() => turn.end(atLimit()))).end();
+      await s.isOver(id);
+      expect(s.log(id).slice(2)).toEqual([`line: ${CLAUDE_AT_LIMIT} ${why}, so opencode goes on here with your message.`, "end of opencode-acp: end_turn"]);
+      expect([s.closed, s.store.next.ofSession(id).map(({ ai }) => ai)]).toEqual([["claude-acp", "codex-acp"], [CLAUDE.ai, OPENCODE.ai]]);
+    }
+    const { id, turn, ...s } = await working();
+    s.vendors["codex-acp"] = { sending: () => s.store.next.set([]) };
+    turn.end(atLimit());
+    await s.isOver(id);
+    expect(s.log(id).at(-1)).toContain("Nobody could take over: Codex was taken off the list or changed there.");
+  });
+
+  test("a chat in which nothing asked asks again, and the message that was signed for that goes on", async () => {
+    for (const permissions of ["skip", "auto"] as const) {
+      const s = monad({ list: [CODEX] });
+      const id = await s.session();
+      s.manager.setPermissions(id, permissions, { deviceId: "phone", name: "Phone" });
+      const turn = await s.ask(id, "Mend it.", { signed: true, permissions });
+      const held = gate();
+      s.vendors["codex-acp"] = { starting: held.wait };
+      expect(s.starts.at(-1)?.record.permissions).toBe(permissions === "auto" ? "auto" : "ask");
+      turn.end(atLimit());
+      await held.reached;
+      expect(s.manager.openQuestions(id)).toBe(0);
+      held.go();
+      await until(() => s.turns.length === 2, "the next AI");
+      expect([s.log(id).slice(1), s.starts.at(-1)?.record.permissions, s.store.get(id)?.permissions]).toEqual([["person: Mend it.", "asks: true, handover", CODEX_GOES_ON], "ask", undefined]);
+      const asked = s.turns[1]?.hooks.requestPermission(permissionRequested(id, "y") as never);
+      await until(() => s.manager.openQuestions(id) === 1, "the question to a person");
+      await s.manager.cancel(id);
+      expect(await asked).toEqual({ outcome: { outcome: "cancelled" } });
+      await s.isOver(id);
+    }
+  });
+
+  test("the time without a message counts on where nobody took over", async () => {
+    const s = monad({ list: [CODEX] });
+    s.world.not[CODEX.ai] = "is not signed in";
+    const id = await s.session();
+    s.manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" });
+    const before = s.manager.permissionsOf(id).until;
+    await Bun.sleep(5);
+    (await s.ask(id, "Mend it.", { signed: true, permissions: "skip" })).end(atLimit());
+    await s.isOver(id);
+    const after = s.manager.permissionsOf(id);
+    expect([after.permissions, (after.until as string) > (before as string)]).toEqual(["skip", true]);
+  });
+});
+
+describe("after the next one has the message", () => {
+  const goesOn = async (options: Parameters<typeof monad>[0] = {}) => {
+    const s = await working(options);
+    const second = await s.nextTurn(() => s.turn.end(atLimit()));
+    second.says("I go on.");
+    return { ...s, second };
+  };
+  const SO_FAR = [...BEGUN, CODEX_GOES_ON, "says: I go on."];
+
+  test("a Stop is its Stop", async () => {
+    const { id, ...s } = await goesOn();
+    await s.manager.cancel(id);
+    await s.isOver(id);
+    expect([s.log(id), s.has(id), s.row(id, CODEX)?.behind, s.closed]).toEqual([[...SO_FAR, "end of codex-acp: cancelled"], "codex-acp", 0, ["claude-acp"]]);
+  });
+
+  test("monadd dies, and the next message brings the record with what was done until then", async () => {
+    const { id, ...s } = await goesOn({ pid: 4242 });
+    s.die();
+    const next = monad({ home: s.home, pid: 5151, processAlive: () => false });
+    next.manager.recoverStates();
+    expect(next.log(id)).toEqual([...SO_FAR, "error of codex-acp: monad stopped while this session was working, so its turn did not finish"]);
+    const turn = await next.say(id, "Go on.");
+    expect([turn.record.backend, turn.record.agentSessionId, heard(turn)]).toEqual(["codex-acp", "codex-acp 2", ["person: Mend it.", "Claude: I look.", "Codex: I go on."]]);
+  });
+
+  test("it is refused another mode than the one that it has", async () => {
+    const { id, second, ...s } = await goesOn();
+    expect(String(await s.manager.setMode(id, "review").catch((error) => error))).toContain("Codex is only for a session that you talk with.");
+    second.end();
+    await s.isOver(id);
+    expect(s.log(id).at(-1)).toBe("end of codex-acp: end_turn");
+  });
+
+  test("its program ends for want of work, and starts again in its own conversation", async () => {
+    const { id, second, ...s } = await goesOn({ idleEndMs: 30 });
+    second.end();
+    await until(() => s.closed.includes("codex-acp"), "the idle end");
+    const turn = await s.say(id, "And now?");
+    expect([turn.record.backend, turn.record.agentSessionId, textsOf(turn)]).toEqual(["codex-acp", "codex-acp 2", ["And now?"]]);
+  });
+
+  test("it is brought back after another one went on for it too, in the conversation that it had, and hears the rest", async () => {
+    const { id, second, ...s } = await goesOn({ list: [CODEX, OPENCODE] });
+    second.end();
+    await s.isOver(id);
+    s.goBack(id, CODEX);
+    const back = await s.ask(id, "Once more.");
+    expect([back.record.backend, back.record.agentSessionId, heard(back)]).toEqual(["claude-acp", "claude-acp 1", ["Codex: I go on."]]);
+    back.says("I look again.");
+    const again = await s.nextTurn(() => back.end(atLimit()));
+    expect([again.record.backend, again.record.agentSessionId, heard(again), wordsOf(again)]).toEqual(["codex-acp", "codex-acp 2", ["Claude: I look again."], ["Once more."]]);
+    again.end();
+    await s.isOver(id);
+    expect(s.row(id, CODEX)?.behind).toBeUndefined();
+  });
+
+  test("it hears everything where the conversation that it had here is lost", async () => {
+    const { id, second, ...s } = await goesOn();
+    second.end();
+    await s.isOver(id);
+    s.goBack(id, CODEX);
+    const back = await s.ask(id, "Once more.");
+    s.vendors["codex-acp"] = { starting: (hooks) => hooks.setAgentSessionId("a new one") };
+    const again = await s.nextTurn(() => back.end(atLimit()));
+    expect([heard(again), s.store.get(id)?.agentSessionId, s.row(id, CODEX)?.behind]).toEqual([["person: Mend it.", "Claude: I look.", "Codex: I go on."], "a new one", 0]);
+    again.end();
+    await s.isOver(id);
+    expect(s.row(id, CODEX)?.behind).toBeUndefined();
+  });
+});
+
+describe("the next one that does not come to it", () => {
+  const fails = async (vendor: Vendor, why: string, options: Parameters<typeof monad>[0] = {}) => {
+    const { id, turn, ...s } = await working({ list: [CODEX, OPENCODE], ...options });
+    s.vendors["codex-acp"] = vendor;
+    (await s.nextTurn(() => turn.end(atLimit()))).end();
+    await s.isOver(id);
+    expect(s.log(id)).toEqual([...BEGUN, `line: ${CLAUDE_AT_LIMIT} Codex ${why}, so opencode goes on here with your message.`, "end of opencode-acp: end_turn"]);
+    expect([s.turns.map(({ record }) => record.backend), s.has(id)]).toEqual([["claude-acp", "opencode-acp"], "opencode-acp"]);
+    await until(() => s.closed.length >= 1, "the end of Claude");
+    return { ...s, id };
+  };
+  const throws = (error: Error) => () => {
+    throw error;
+  };
+
+  test("is one that cannot start, and the one behind it goes on", async () => {
+    await fails({ starting: throws(new Error("spawn /Users/somebody/codex ENOENT")) }, "could not start");
+    expect(logged.some((line) => line.includes("ENOENT"))).toBe(true);
+    await fails({ starting: throws(new BackendSetupError("no /Users/somebody/.codex", "Codex is not signed in")) }, "could not start (Codex is not signed in)");
+    await fails({ starting: throws(atLimit(UNTIL)) }, atItsLimit(UNTIL));
+  });
+
+  test("is one that refuses what the list has for it, before it sends the message", async () => {
+    const s = await fails({ sending: throws(new SessionOptionError("model", "no such model")) }, "does not have the model that the list has for it");
+    await until(() => s.closed.length === 2, "the end of both");
+    expect(s.closed).toEqual(["claude-acp", "codex-acp"]);
+  });
+
+  test("is one that hangs as it starts: it has its time and no more, and what comes of it later is ended", async () => {
+    const held = gate();
+    const s = await fails({ starting: held.wait }, "did not start in time", { nextStartMs: 400 });
+    expect(s.closed).toEqual(["claude-acp"]);
+    held.go();
+    await until(() => s.closed.length === 2, "the end of the late one");
+    expect([s.store.get(s.id)?.agentSessionId, s.turns.length]).toEqual(["opencode-acp 3", 2]);
+  });
+
+  test("is one that hangs before it sends the message, and sends nothing when it goes on at last", async () => {
+    const held = gate();
+    const sends: string[] = [];
+    const s = await fails({ sending: held.wait, sent: () => void sends.push("Codex") }, "did not start in time", { nextStartMs: 400 });
+    held.go();
+    await Bun.sleep(20);
+    expect([sends, s.closed, s.log(s.id).length]).toEqual([[], ["claude-acp", "codex-acp"], 4]);
+  });
+
+  test("is told its abort as soon as it may not go on, and a start that heeds it ends with that", async () => {
+    const { id, turn, ...s } = await working();
+    const aborts: AbortSignal[] = [];
+    s.vendors["codex-acp"] = {
+      starting: (_hooks, signal) => {
+        aborts.push(signal);
+        return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      },
+    };
+    turn.end(atLimit());
+    await until(() => aborts.length === 1, "the start");
+    await s.manager.cancel(id);
+    await s.isOver(id);
+    expect([aborts[0]?.aborted, s.log(id).at(-1)]).toEqual([true, "end of claude-acp: cancelled"]);
+  });
+
+  test("leaves the message to one behind it also where its vendor turns out never to have had it", async () => {
+    const { id, turn, ...s } = await working({ list: [CLAUDE, CODEX, OPENCODE] });
+    s.vendors["codex-acp"] = { sent: () => s.turns.at(-1)?.end(new BackendSetupError("it ended", "Codex ended before it had the message")) };
+    turn.end(atLimit());
+    await until(() => s.turns.length === 3, "the one behind it");
+    const third = s.turns[2] as Turn;
+    third.end();
+    await s.isOver(id);
+    expect(s.log(id).slice(2)).toEqual([
+      CODEX_GOES_ON,
+      `line: Codex did not get the message (Codex ended before it had the message), ${CLAUDE_AT_LIMIT.slice(0, -1)}, so opencode goes on here with your message.`,
+      "end of opencode-acp: end_turn",
+    ]);
+    expect([heard(third), wordsOf(third), s.row(id, CODEX)?.leftAt, s.row(id, CLAUDE)?.leftAt]).toEqual([["Claude: I look."], ["Mend it."], undefined, expect.any(String)]);
+  });
+
+  test("names the first one as the AI of the turn where nobody is left then, and its own conversation counts as empty", async () => {
+    const { id, turn, ...s } = await working();
+    s.vendors["codex-acp"] = { sent: () => s.turns.at(-1)?.end(new BackendSetupError("it ended", "Codex ended before it had the message")) };
+    turn.end(atLimit());
+    await s.isOver(id);
+    expect(s.log(id).slice(3)).toEqual([
+      `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex did not get the message (Codex ended before it had the message). ${NOT_FINISHED}`,
+    ]);
+    expect([s.has(id), s.manager.queue(id).prompts, JSON.stringify(s.store.replay(id)).includes("notSent")]).toEqual(["codex-acp", [], false]);
+    s.vendors["codex-acp"] = {};
+    const again = await s.say(id, "Again.");
+    expect([again.record.backend, heard(again)]).toEqual(["codex-acp", ["person: Mend it.", "Claude: I look."]]);
+  });
+
+  test("hangs on a Stop no longer than the vendor, and the next message begins anew", async () => {
+    const { id, turn, ...s } = await working();
+    s.vendors["codex-acp"] = { starting: () => new Promise(() => {}) };
+    turn.end(atLimit());
+    await until(() => s.starts.length === 2, "the start");
+    await s.manager.cancel(id);
+    await s.isOver(id);
+    // The start never ends, so after its while nobody waits for it.
+    const again = await s.ask(id, "Again.");
+    expect([again.record.backend, logged.some((line) => line.includes("was still starting 50 ms into the end of its part"))]).toEqual(["claude-acp", true]);
+    s.vendors["codex-acp"] = {};
+    const second = await s.nextTurn(() => again.end(atLimit()));
+    expect([second.record.backend, heard(second)?.slice(0, 2)]).toEqual(["codex-acp", ["person: Mend it.", "Claude: I look."]]);
+    second.end();
+  });
+});
+
+describe("a moment in a sentence", () => {
+  const before = process.env.TZ;
+  afterEach(() => {
+    process.env.TZ = before;
+  });
+
+  test("is the clock alone today, has the day's name in the six days after it, and the date from then on", () => {
+    process.env.TZ = "Europe/Berlin";
+    const now = new Date("2026-12-31T21:30:00+01:00"); // A Thursday.
+    const at = (iso: string) => momentOf(new Date(iso).toISOString(), now);
+    expect([at("2026-12-31T23:59:59+01:00"), at("2027-01-01T00:00:00+01:00"), at("2027-01-06T14:05:00+01:00"), at("2027-01-07T14:00:00+01:00")]).toEqual([
+      "23:59",
+      "Friday 00:00",
+      "Wednesday 14:05",
+      "2027-01-07 14:00",
+    ]);
+    expect(at("2026-12-30T14:00:00+01:00")).toBe("2026-12-30 14:00");
+  });
+
+  test("is as the clock of this computer shows it, wherever that is, and also where a day has 23 hours", () => {
+    const until = "2027-03-28T01:30:00.000Z";
+    const now = new Date("2027-03-27T12:00:00.000Z");
+    for (const [zone, words] of [["UTC", "Sunday 01:30"], ["Europe/Berlin", "Sunday 03:30"], ["America/New_York", "21:30"], ["Asia/Tokyo", "Sunday 10:30"]] as const) {
+      process.env.TZ = zone;
+      expect(momentOf(until, now)).toBe(words);
+    }
+  });
+});

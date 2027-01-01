@@ -1,0 +1,121 @@
+import type { ContentBlock } from "@agentclientprotocol/sdk";
+import { type EventRecord, type HandoverAi, modelInId, parseBackendId, PICTURE_KIND } from "@aaroncx/protocol";
+import { attachmentOf } from "./attachments.ts";
+import { aiOf, type NextAi, type SessionAi } from "./next-tables.ts";
+import type { Receiver } from "./session.ts";
+import type { RunOptions } from "./store.ts";
+import { sessionUpdateOf, textChunkOf } from "./summary.ts";
+import { dayOf, startOfDay } from "./usage.ts";
+import { beginsWithCommand, refusesCommand } from "./vendor-commands.ts";
+
+/**
+ * The words in which a chat says that another AI goes on at a limit, or why none does, and what of that is read from its log and from
+ * the person's list. Who goes on, and when, is SessionManager's.
+ */
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+/** Of each of these days its name says which one it is: in a week the same name comes again. */
+const DAYS_BY_NAME = 7;
+
+/** A moment as a person at this computer names it: "16:20" today, "Thursday 14:00" in the days after it, and with the date from then on. */
+export function momentOf(iso: string, now = new Date()): string {
+  const at = new Date(iso);
+  const clock = [at.getHours(), at.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+  const [day, today] = [dayOf(at), dayOf(now)];
+  const later = Array.from({ length: DAYS_BY_NAME }, (_, n) => n).find((n) => dayOf(startOfDay(today, n)) === day);
+  return later === 0 ? clock : `${later === undefined ? day : WEEKDAYS[at.getDay()]} ${clock}`;
+}
+
+/** What a sentence says of an AI at its limit. */
+export const atItsLimit = (until: string | undefined): string =>
+  until === undefined ? "is at its limit and did not say until when" : `is at its limit until ${momentOf(until)}`;
+
+/**
+ * The chat's line for a person: who goes on with their message. `limit` is absent where the one before was at none, and `passed` says why
+ * each before this one in the list could not.
+ */
+export function goesOn(limit: string | undefined, passed: string[], name: string): string {
+  const who = `${passed.length === 0 ? "" : `${passed.join(", ")}, so `}${name} goes on here with your message.`;
+  return limit === undefined ? who : `${limit}. ${who}`;
+}
+
+/** The error that ends the turn where nobody of the list could go on. `back` is how the chat's first AI gets it again, where that one should work. */
+export const nobodyCould = (limit: string, passed: string[], back = ""): string =>
+  `${limit}. Nobody could take over: ${passed.join(", ")}. Your message is not finished. Send it again when one of them works.${back}`;
+
+/** The same where nobody was to go on any more. */
+export const nobodyMay = (limit: string, why: string): string => `${limit}. No other AI took over: ${why}. Your message is not finished. Send it again when you want.`;
+
+export const shouldWorkAgain = (name: string, id: string): string => ` ${name} should work again: monad back ${id}`;
+
+/** The vendor's own words, and behind them what would have had another AI go on. */
+export const onlyRegistered = (said: string, folder: string): string =>
+  `${said}${/[.!?]$/.test(said) ? "" : "."} Another AI takes over only in a registered folder: monad project add ${folder}.`;
+
+/** What an AI runs on and what people call it: by the list, where that has this very model, and otherwise by its harness or its own name. */
+export function named({ backend, model, effort }: RunOptions, list: readonly NextAi[]): HandoverAi {
+  const modelOf = (on: RunOptions) => modelInId(on.backend) ?? on.model;
+  const listed = list.find((each) => each.ai === aiOf(backend, model) && modelOf(each) === modelOf({ backend, model }));
+  const harness = { "claude-acp": "Claude", "codex-acp": "Codex", "opencode-acp": "opencode" }[parseBackendId(backend)?.kind as string];
+  return {
+    backend,
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+    name: listed?.name ?? harness ?? modelInId(backend) ?? backend,
+  };
+}
+
+/**
+ * Why one of the list does not go on here, as far as monad knows it by itself, or undefined. `had` is what the session had with it
+ * before, and `receiver` who gets the chat as the computer is set up now.
+ */
+export function whyPassedOver(entry: NextAi, had: SessionAi | undefined, receiver: Receiver | undefined, prompt: readonly ContentBlock[]): string | undefined {
+  if (had?.limitedUntil !== undefined && Date.parse(had.limitedUntil) > Date.now()) {
+    return atItsLimit(had.limitedUntil);
+  }
+  if (had?.leftAt !== undefined) {
+    return "reached its limit in this chat before";
+  }
+  if (receiver === undefined) {
+    return "is not set up any more";
+  }
+  if (receiver.mark !== entry.mark) {
+    return "is set up in another way than you agreed to";
+  }
+  if (parseBackendId(entry.backend)?.kind === "native") {
+    return "cannot go on for another AI yet"; // monad's own loop reads the log, which does not say yet what it has to.
+  }
+  // `/ word` is one to Codex and to nobody else.
+  return beginsWithCommand(entry.backend, prompt) || refusesCommand(entry.backend, prompt) ? "would take your message for a command" : undefined;
+}
+
+export const hasPicture = (prompt: readonly ContentBlock[]): boolean => prompt.some((block) => block.type === "image" || attachmentOf(block)?.kind === PICTURE_KIND);
+
+/** The calls in these events that nobody said the end of, each with the vendor's word for the session. */
+export function callsWithoutEnd(events: readonly EventRecord[]): Array<{ sessionId: string; toolCallId: string }> {
+  const open = new Map<string, string>();
+  for (const event of events) {
+    const { sessionUpdate, toolCallId, status } = sessionUpdateOf(event) ?? {};
+    if ((sessionUpdate !== "tool_call" && sessionUpdate !== "tool_call_update") || typeof toolCallId !== "string") {
+      continue;
+    }
+    if (status === "completed" || status === "failed") {
+      open.delete(toolCallId);
+    } else if (sessionUpdate === "tool_call" || open.has(toolCallId)) {
+      open.set(toolCallId, (event.payload as { sessionId: string }).sessionId);
+    }
+  }
+  return [...open].map(([toolCallId, sessionId]) => ({ sessionId, toolCallId }));
+}
+
+/**
+ * What of the words of an error the vendor wrote into the chat as well, as if the AI had said it (Handover.said), or undefined. What
+ * Codex says of a conversation that it was making shorter has an introduction in the error, "Error running remote compact task: ", that
+ * the chat need not have.
+ */
+export function saidInChat(events: readonly EventRecord[], message: string): string | undefined {
+  const chat = events.flatMap((event) => textChunkOf(event) ?? []).filter(({ kind }) => kind === "agent_message_chunk");
+  const text = chat.map(({ text }) => text).join("").trimEnd();
+  const introduced = message.indexOf(": ");
+  return [message, introduced === -1 ? "" : message.slice(introduced + 2)].map((words) => words.trim()).find((words) => words !== "" && text.endsWith(words));
+}

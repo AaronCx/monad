@@ -1,4 +1,4 @@
-import { type ErrorPayload, type EventRecord, parseBackendId, type TurnEndedPayload } from "@aaroncx/protocol";
+import { type ErrorPayload, type EventRecord, type Handover, parseBackendId, type TurnEndedPayload } from "@aaroncx/protocol";
 import { aiOf } from "./next-tables.ts";
 import { type StoryOptions, storyOf } from "./story.ts";
 import { handoverOf, type LogEntry } from "./summary.ts";
@@ -34,6 +34,15 @@ export function ownPart<E extends LogEntry>(events: E[], ai: string): E[] {
     prompt = event.kind === "prompt" ? event : prompt;
   }
   return own;
+}
+
+/**
+ * These events of a session and the one by which another AI gets it, for the message that goes out to that one in the step that writes it:
+ * the record has to be in the message before the log can have the event.
+ */
+export function withHandover(events: EventRecord[], sessionId: string, handover: Handover): EventRecord[] {
+  const seq = (events.at(-1)?.seq ?? 0) + 1;
+  return [...events, { seq, sessionId, ts: new Date().toISOString(), kind: "error", payload: { message: "", notice: true, handover } satisfies ErrorPayload }];
 }
 
 /** The prompts of a session's log but those that monad never let out (ErrorPayload.notSent). */
