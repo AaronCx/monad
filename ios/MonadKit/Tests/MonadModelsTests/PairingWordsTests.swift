@@ -147,10 +147,12 @@ import Testing
                 #expect(words(miss, state).hasSuffix(" This phone keeps trying."))
             }
             for part in ["guest network", "firewall"] { #expect(words(.silent, state).contains(part), "\(part)") }
+            #expect(PairingWords.of(.noMonadd, in: state, Self.host) == "\(Self.host) is on, but monadd does not answer there. This phone keeps trying.")
         }
         // Before that it is what a code that is gone looks like.
         for state in [PairingFlow.State.asking, .revealing, .confirming(isLate: false)] {
             #expect(words(.silent, state).contains("If the code is gone there, make a new one."))
+            #expect(PairingWords.of(.noMonadd, in: state, Self.host).hasSuffix("run it again and scan the new code."))
         }
     }
 
