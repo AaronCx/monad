@@ -98,6 +98,7 @@ the place of a newer one, do what is true for you here:
   An older `monadd` can do neither.
 - Switch a relay off with `monad device unexpose --relay`. With one in the settings an older `monadd` lets no phone in, whichever way it comes, and no command of the older monad
   mends that. If you find out only then, start the newer monad once more and run it there, or take the `relay` entry out of `~/.monad/app.json`.
+- A monad that knows one relay and not two calls only the present one. While yours [moves to another server](#pairing-a-phone), end that first: away from home a phone that has only heard of the old one does not find this computer while that monad runs.
 - A phone that was paired without Tailscale is shut out for as long as the older monad runs, unless that computer has Tailscale and the phone is paired anew. With the newer one it gets in as before.
 - A monad from before the door for the network at home refuses the settings with it, so that phones reach nothing. Close it first with `monad device unexpose --home`.
 
@@ -887,11 +888,25 @@ your computer, has `monadd` call it, and says how to try the phone. `monad relay
 - With several computers, run the same on each. Or run `monad relay status` there, which says its name, and then `monad relay allow <name>` here. `--allow <name>` behind `install` does that at once.
 - `monad relay status root@203.0.113.5` says how it stands, seen from here and on the server.
 - `monad relay uninstall` takes all of it off the server again, or only this computer where others use it. The server itself stays, and you end it at the provider. For one that you gave back already, `monad relay uninstall --gone` has your computer forget it.
-- To move to another server, install there. The one before goes on and stays open to everybody until you run `monad relay uninstall` with its name. Do that once your phones have heard of the new one.
+- To move to another server, install there. Your phones come along: see "To move to another server" below.
 - Where ssh goes to the server by another address than a phone would, as through a VPN, `--address` takes the public one.
 - It needs systemd 239 or later, which Debian 10 and Ubuntu 20.04 have, and a processor of Intel, AMD or ARM with 64 bit. Everything else is refused before anything is changed, and can have a relay by hand.
 
 CI installs it on a machine of GitHub's that stands for the server, in both ways, and takes it off again. It has not been tried on a rented one yet, and the start script in no provider's form.
+
+**To move to another server,** run `monad relay install` with the new one. Your phones still know the old one, so `monadd` calls both from then on, and a phone that comes through either hears of both. So none is lost, also one that is out just then.
+
+```sh
+monad relay install root@198.51.100.7      # the new one
+monad device list                          # says for each phone whether it has heard of the new relay
+monad relay uninstall root@203.0.113.5     # the old one, once each of them has, and one of them came through the new one
+```
+
+- Nothing ends the old one but you. Until then it stays open to everybody, and whoever runs it goes on seeing when a phone and your computer talk, and from which addresses.
+- A phone hears of the new one as soon as it reaches your computer on any way and the line to the new one stands. A phone with Tailscale on never comes through a relay, so "has heard of it" is enough for that one.
+- `monad relay uninstall` with the new server takes that one off instead, and the old one is the place again. For a server that is gone already, add `--gone`.
+- `monadd` calls two at most. With a third one the oldest goes, and monad says first which phones know only that one.
+- Another `--port` on the same server is no second place, because the relay there has moved. A phone that is out finds your computer again once it was at home or in your tailnet.
 
 **A relay by hand.** On any Linux server, after `bun run --cwd apps/cli build:linux-x64` here (or `build:linux-arm64`):
 
@@ -923,6 +938,7 @@ At home it works without a server: run `monad relay` on the computer itself, hav
 only a server will do.
 
 - `monad device list` says how the line stands, and why not when it does not. `monad device unexpose --relay` switches it off.
+- With another address in `expose --relay`, `monadd` calls both, as above. `monad device unexpose --relay <host:port>` ends one of the two, and without an address it ends both.
 - `monadd` opens no port in your network for this. It calls the relay while a phone is paired, and again by itself when the line breaks.
 - No phone pairs through a relay. For that it has to be at home (`expose --home`) or in your tailnet.
 - [Before you go back to an older monad](#before-you-go-back-to-an-older-monad), switch it off.

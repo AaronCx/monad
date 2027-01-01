@@ -70,6 +70,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one: see below. The next row uses it |
 | A server by one command | `feat/relay-install` | its own pull request: `monad relay install me@server`, `status`, `allow` and `uninstall`: see below. Not tried on a rented server |
 | A server without ssh | `feat/relay-paste` | its own pull request, on top of that one: `monad relay install` leads through the order of a server, and `--paste` prints the start script for it: see below. Not tried at a provider |
+| A relay that moves | `feat/relay-moves` | built on the computer's side, its own pull request: monadd calls the old relay beside the new one until somebody ends that, so that no phone is lost: see below. Not tried on a rented server or with an iPhone |
 | The way through a relay, in the app | `feat/phone-relay` | its own pull request: see below. Tried in a simulator with monad's own relay and a real `monadd`, all on one Mac, not on an iPhone |
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app's side is the next row |
 | Text files in a message, in the app | `feat/phone-files` | its own pull request: text files and PDFs, chosen in the browser of iOS, read before they are sent, and made shorter where they are too long. See below. Not on an iPhone yet |
@@ -498,7 +499,7 @@ Built 2027-01-01 on `feat/relay-install`. `monad relay install me@server` makes 
 - `monad relay allow <name>` lets one more computer in, and `monad relay status` says each computer's name and how the relay stands. `monad relay uninstall --gone` has this computer forget a server that is there no more.
 - A step of CI makes GitHub's Ubuntu machine the server, with the real systemd, ufw and Bun, and takes it off again. What the service may not do is looked at there.
 
-Not tried: a rented server and its provider's firewall, sudo that asks for a password, the ssh of Windows, and a phone through such a relay. A relay that moves to another address is not found by a phone that is out until that was at home once more.
+Not tried: a rented server and its provider's firewall, sudo that asks for a password, the ssh of Windows, and a phone through such a relay. A relay that moves to another port of its server is not found by a phone that is out until that was at home once more.
 
 ## A server without ssh
 
@@ -511,6 +512,18 @@ Built 2027-01-01 on `feat/relay-paste`, on top of the one command. A provider's 
 
 Tried by hand in containers without a network, with Debian 12 and Ubuntu 24.04: the script as root, without an environment and with no input, where `apt` was at work and the name could not be looked up at first, and a second time. Ubuntu also with rules of iptables such as Oracle's, with a second run beside the first one, and ended in the middle. systemd, `apt-get`, `iptables` and `curl` were made up there. CI runs it on GitHub's Ubuntu with the real ones, but for `apt`, because curl is there.
 Not tried: a provider's form, a server that really starts for the first time, and whether the terminals of phones take the script into their clipboard.
+
+## A relay that moves
+
+Built 2027-01-01 on `feat/relay-moves`. With another server, monadd calls the new relay and goes on calling the old one, until the person ends that. Decision record 0023, "When the relay moves", has the rules and why.
+
+- A phone that comes through either one hears of both, and today's app takes the first. That is the new one, and the old one for as long as only that one stands.
+- `monad device list`, `monad relay status` and the end of `monad relay install` say for each phone whether it has heard of the new relay, when it came through, and which command ends the old line.
+- `monad relay uninstall <server>` ends the one and leaves the other, whichever it is, also with `--gone`. `monad device unexpose --relay` ends both, and with an address only that one.
+- At most two. A third server takes the place of the oldest after a yes, which names the phones that have heard of no later one.
+- The old place stands in a file of its own, `relay-before.json`, which an older monadd does not read, so going back to one is no worse than before. With an older monadd running the commands refuse to change the server while a phone is paired.
+
+Not tried: two rented servers, and an iPhone that is out while they change. The app keeps one relay. When the line from the computer stands and the phone alone does not get to the new one, it has lost the old one until it is at home. What the app could do about it is in the record.
 
 ## The way through a relay, in the app
 
