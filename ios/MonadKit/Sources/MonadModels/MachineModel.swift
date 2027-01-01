@@ -645,8 +645,8 @@ public final class MachineModel: Identifiable {
     /// this phone in now.
     public func lookForWay() async {
         guard isOn, reach == .online else { return }
-        // Nobody answers where it was: it can have another address by now, or its door is closed again. Or it has a relay or Tailscale since a moment ago.
-        if info?.supportsWays == true, way.isSilent || !way.hasHome || !way.hasRelay || !way.hasTailnet { _ = await readOffer() }
+        // A way can be there since a moment ago, lead to another address by now, or be gone again. At home nobody would notice that of the other two.
+        if info?.supportsWays == true { _ = await readOffer() }
         if transport.now.isSilent { transport.lookAgain() }
     }
 
