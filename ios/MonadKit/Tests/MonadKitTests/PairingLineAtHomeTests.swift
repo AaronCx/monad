@@ -20,9 +20,7 @@ private final class Door: @unchecked Sendable {
 
     init(_ studio: Studio, tls: NWProtocolTLS.Options) throws {
         self.studio = studio
-        let parameters = NWParameters(tls: tls)
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        listener = try NWListener(using: parameters)
+        listener = try listening(NWParameters(tls: tls))
     }
 
     func start() async throws -> UInt16 {
