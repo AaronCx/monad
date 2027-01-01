@@ -1293,6 +1293,12 @@ export const CLAUDE_HARNESS: AcpHarness = {
   signInState: askAuthStatus,
 };
 
+/** What becomes of a session whose conversation could not be restored, as a clause for the log. */
+const startsFresh = (hooks: BackendHooks): string =>
+  hooks.hearsRecord?.()
+    ? "starting a fresh session, and monad tells it what was said before"
+    : "previous context was NOT restored, starting a fresh session";
+
 /**
  * BackendFactory for SessionManager. Per session it spawns the vendor agent
  * and either creates a fresh vendor session (session/new) or, when the
@@ -1300,8 +1306,9 @@ export const CLAUDE_HARNESS: AcpHarness = {
  * via vendor session/load. Both carry vendorSessionMeta(record).
  *
  * A failed or unsupported restore is never silent: an error event is
- * appended through hooks.onError saying context was not restored, then a
- * fresh vendor session is started so the user can keep working. Either way
+ * appended through hooks.onError saying context was not restored, or that
+ * monad tells it where another AI had the session too, then a fresh vendor
+ * session is started so the user can keep working. Either way
  * the vendor mode is set next, and a session whose mode cannot be set does
  * not start (the error reaches the caller, which logs it).
  */
@@ -1404,15 +1411,13 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
               throw error;
             }
             hooks.onError({
-              message: `vendor session/load failed; previous context was NOT restored, starting a fresh session: ${errorMessage(error)}`,
+              message: `vendor session/load failed; ${startsFresh(hooks)}: ${errorMessage(error)}`,
               agentSessionId: record.agentSessionId,
             });
           }
         } else {
           hooks.onError({
-            message:
-              "vendor agent does not support session/load; previous context was NOT " +
-              "restored, starting a fresh session",
+            message: `vendor agent does not support session/load; ${startsFresh(hooks)}`,
             agentSessionId: record.agentSessionId,
           });
         }

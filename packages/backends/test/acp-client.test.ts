@@ -359,6 +359,33 @@ describe("AcpClientBackend against the fake agent", () => {
     expect(error?.payload).toEqual({ message: expect.stringContaining("does not support session/load"), agentSessionId: record.agentSessionId });
     expect(second.get(record.id)?.agentSessionId?.startsWith("fake-vendor-")).toBe(true);
   });
+
+  test("says that monad tells the fresh one what was said before where another AI had the session too, and does so", async () => {
+    for (const [flag, why] of [["--fail-load", "vendor session/load failed"], ["--no-load", "vendor agent does not support session/load"]] as const) {
+      const store = makeStore();
+      const first = makeManager(store);
+      const { id, agentSessionId } = await first.create({ cwd: process.cwd() });
+      await first.prompt(id, textPrompt(id, "Fix the login."));
+      await first.shutdown();
+      const [claude, codex] = [{ backend: "claude-acp" }, { backend: "codex-acp" }];
+      store.append(id, "error", { message: "Codex goes on here.", notice: true }, () => store.next.passOn(id, { was: claude, to: codex }));
+
+      const second = makeManager(store, flag);
+      expect(await second.goBack(id)).toBe(true);
+      const before = store.newestSeq(id);
+      // The record speaks of permissions, at which the vendor here asks a question.
+      const { client } = collector({ outcome: { outcome: "cancelled" } });
+      second.attach(id, client);
+      await second.prompt(id, textPrompt(id, "Now the tests."), client);
+      const added = store.replay(id).filter(({ seq }) => seq > before);
+      const message = expect.stringMatching(new RegExp(`^${why}; starting a fresh session, and monad tells it what was said before(: .+)?$`, "s"));
+      expect(added.find(({ kind }) => kind === "error")?.payload).toEqual({ message, agentSessionId });
+      // The vendor here repeats what it got.
+      const echo = JSON.stringify(updatePayloads(added));
+      expect([echo.includes("Fix the login."), echo.includes("Now the tests.")]).toEqual([true, true]);
+      await second.shutdown();
+    }
+  });
 });
 
 describe("a vendor that says that its account is at a limit", () => {

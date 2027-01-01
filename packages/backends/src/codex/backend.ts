@@ -51,6 +51,12 @@ const NO_TO_A_CHANGE = "A no to a change ends Codex's answer.";
 /** Beside that, where nothing goes out by itself. */
 export const WRITE_TO_GO_ON = " Write a message to go on: what waits goes out then too.";
 
+/** What the log says where a conversation is gone and another one begins. `gone` says whose it is and why, without an end. */
+export const beginsAnew = (gone: string, hooks: BackendHooks): string =>
+  hooks.hearsRecord?.()
+    ? `${gone}. A new one begins here, and monad tells it what was said before.`
+    : `${gone}, so it does not know what was said before. A new one begins here.`;
+
 /** How long a stop waits for Codex to end its answer. It takes a moment, and one that hangs is ended. */
 const STOP_LIMIT_MS = 5_000;
 
@@ -192,7 +198,7 @@ async function converse(acp: AcpClientBackend, known: string | undefined, start:
     }
   }
   const begun = await acp.newSession();
-  hooks.onError({ message: `Codex ${why}, so it does not know what was said before. A new one begins here.`, agentSessionId: known });
+  hooks.onError({ message: beginsAnew(`Codex ${why}`, hooks), agentSessionId: known });
   return begun;
 }
 
