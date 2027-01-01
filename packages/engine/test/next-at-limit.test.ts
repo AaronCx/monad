@@ -719,6 +719,64 @@ const MOMENTS: Record<string, (s: Monad, wait: () => Promise<void>, first?: stri
   },
 };
 
+describe("what the one at its limit left behind, which its backend says with the error", () => {
+  const STAYS = "A command still runs. It ends with the next Stop.";
+  const ENDS = "A command was ended.";
+  const leaves = (isSaid = true) =>
+    Object.assign(atLimit(), { leftBehind: { stays: { message: STAYS, notice: true as const }, ...(isSaid ? { ends: { message: ENDS, notice: true as const } } : {}) } });
+
+  test("is so where the chat stays with it, and stands before the error", async () => {
+    for (const [options, change, error] of [
+      [{ without: true }, {}, SAID],
+      [{ list: [] }, {}, SAID],
+      [{}, { allowed: false }, onlyRegistered(SAID, "/tmp/repo")],
+      [{}, { not: { [CODEX.ai]: "is not signed in" } }, `${CLAUDE_AT_LIMIT} Nobody could take over: Codex is not signed in. ${NOT_FINISHED}`],
+    ] as const) {
+      const { id, turn, ...s } = await working(options as Parameters<typeof monad>[0]);
+      Object.assign(s.world, change);
+      turn.end(leaves());
+      await s.isOver(id);
+      expect([s.log(id).slice(2), s.closed]).toEqual([[`notice: ${STAYS}`, `error of claude-acp: ${error}`], []]);
+    }
+  });
+
+  test("is not so where it ends for another one: the chat has what is left to say then, or nothing", async () => {
+    for (const [isSaid, ends] of [[true, [`notice: ${ENDS}`]], [false, []]] as const) {
+      const { id, turn, ...s } = await working({ list: [CODEX, OPENCODE] });
+      const second = await s.nextTurn(() => turn.end(leaves(isSaid)));
+      const third = await s.nextTurn(() => second.end(leaves(isSaid)));
+      third.end();
+      await s.isOver(id);
+      expect(s.log(id).slice(2)).toEqual([...ends, CODEX_GOES_ON, ...ends, `line: Codex ${atItsLimit(UNTIL)}. opencode goes on here with your message.`, "end of opencode-acp: end_turn"]);
+
+      // It has ended by the time that the next one turns out not to start.
+      const alone = await working();
+      alone.vendors["codex-acp"] = {
+        starting: () => {
+          throw new Error("it does not start");
+        },
+      };
+      alone.turn.end(leaves(isSaid));
+      await alone.isOver(alone.id);
+      expect(alone.log(alone.id).slice(2)).toEqual([...ends, `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex could not start. ${NOT_FINISHED}`]);
+    }
+  });
+
+  for (const [moment, holdAt] of Object.entries(MOMENTS)) {
+    test(`is not so after a Stop, which ends it too, while ${moment}`, async () => {
+      const { id, turn, ...s } = await working();
+      const held = gate();
+      holdAt(s as unknown as Monad, held.wait);
+      turn.says(SAID);
+      turn.end(leaves());
+      await held.reached;
+      await s.manager.cancel(id);
+      await s.isOver(id);
+      expect(s.log(id).slice(3)).toEqual([`notice: ${ENDS}`, "end of claude-acp: cancelled"]);
+    });
+  }
+});
+
 describe("before the next one has the message, while", () => {
   for (const [moment, holdAt] of Object.entries(MOMENTS)) {
     const at = async (options: Parameters<typeof monad>[0] = {}) => {

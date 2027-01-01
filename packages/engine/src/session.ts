@@ -225,6 +225,13 @@ export class BackendSetupError extends Error {
  * cannot be.
  */
 export class LimitReachedError extends RequestError {
+  /**
+   * What the backend has to say of the commands of this answer, in place of saying it itself (BackendHooks.onError): only the engine knows
+   * what becomes of the AI now. `stays` is so where the session stays with it as it is. `ends` is what is left of that, if anything, where
+   * monad ends it, for another one that goes on or because of a Stop.
+   */
+  leftBehind?: { stays: ErrorPayload; ends?: ErrorPayload };
+
   constructor(
     code: number,
     message: string,
@@ -733,6 +740,8 @@ interface LiveSession {
   hadIt?: RunOptions;
   /** The change to the next AI that the limit asks for, from there to the end of the turn. */
   takeover?: Takeover;
+  /** What its backend said with the limit, until it is known which of it is so (tellLeftBehind). */
+  leftBehind?: LimitReachedError["leftBehind"];
   /** The vendor shortened the conversation in the running turn, and its answer does not count that (shortensUnsaid). */
   shortened?: boolean;
   /**
@@ -2525,6 +2534,9 @@ export class SessionManager {
             continue;
           }
           clearInterval(looks);
+          if (error instanceof LimitReachedError) {
+            session.leftBehind = error.leftBehind;
+          }
           const goesOn = this.next && (await this.nextFor(session, error, runsOn, params.prompt, next, kept));
           if (goesOn === "stopped") {
             this.tellLimit(session);
@@ -2575,6 +2587,7 @@ export class SessionManager {
       if (isOver(session)) {
         throw error;
       }
+      this.tellLeftBehind(session, "stays");
       let notSent: KeptError | undefined =
         error instanceof SessionOptionError || error instanceof BackendSetupError || error instanceof NotSentError ? error : undefined;
       if (notSent) {
@@ -2705,15 +2718,28 @@ export class SessionManager {
    */
   private tellLimit(session: LiveSession): void {
     const { id, takeover } = session;
-    const isClosed = this.closedSince(session) || this.mustGet(id).status === "closed";
-    if (takeover && !takeover.isAtNoLimit && takeover.from.said === undefined && !isClosed) {
+    if (this.closedSince(session) || this.mustGet(id).status === "closed") {
+      return;
+    }
+    this.tellLeftBehind(session, "ends");
+    if (takeover && !takeover.isAtNoLimit && takeover.from.said === undefined) {
       this.appendAndPublish(id, "error", { message: `${takeover.limit.says}.`, notice: true } satisfies ErrorPayload);
+    }
+  }
+
+  /** Says what the AI at its limit left behind, once, as soon as it is known what becomes of that one (LimitReachedError.leftBehind). */
+  private tellLeftBehind(session: LiveSession, now: "stays" | "ends"): void {
+    const said = session.leftBehind?.[now];
+    session.leftBehind = undefined;
+    if (said) {
+      this.appendAndPublish(session.id, "error", said);
     }
   }
 
   /** Ends the AI that had the message before the next one. How long that can take is its vendor's to bound, and the end of the change ends the wait. */
   private async endBefore(session: LiveSession, { ends }: Takeover): Promise<void> {
     const { id } = session;
+    this.tellLeftBehind(session, "ends");
     const dropped = this.dropBackend(session);
     if (this.mustGet(id).status === "waiting_for_permission") {
       this.setStatus(id, "running"); // What it asked is taken back, and the turn goes on.

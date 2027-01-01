@@ -223,6 +223,7 @@ class CodexBackend implements SessionBackend {
     const [given, refused] = [this.start.given(), this.start.refused()];
     let isSent = false;
     let kept: unknown;
+    let why: unknown; // Why the answer failed, if it did.
     this.answering = true;
     this.stopped = false;
     this.calls.begin();
@@ -247,7 +248,8 @@ class CodexBackend implements SessionBackend {
       if (isSent && this.stopped) {
         return { stopReason: "cancelled" };
       }
-      throw error === kept ? error : this.failed(error, isSent, this.start.given() > given);
+      why = error === kept ? error : this.failed(error, isSent, this.start.given() > given);
+      throw why;
     } finally {
       this.answering = false;
       if (this.start.refused() > refused) {
@@ -255,7 +257,12 @@ class CodexBackend implements SessionBackend {
       }
       this.endWhatRuns();
       if (!this.ended && this.calls.leftBehind()) {
-        this.hooks.onError({ message: RUNS_ON, notice: true });
+        const runsOn = { message: RUNS_ON, notice: true as const };
+        if (why instanceof LimitReachedError) {
+          why.leftBehind = { stays: runsOn }; // Where another AI goes on, the command ends with Codex.
+        } else {
+          this.hooks.onError(runsOn);
+        }
       }
     }
   }

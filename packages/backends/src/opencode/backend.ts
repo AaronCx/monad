@@ -65,7 +65,8 @@ const unseen = (title: string): string =>
   `opencode did something that you did not say yes to, or went past monad's gate: ${title.slice(0, 200)}\nThe opencode that monad was tested with does not do that, so monad ended it. Look at what it did before you go on.`;
 const notAtGate = (title: string): string =>
   `A command of opencode's was not at monad's gate when its time was up: ${title.slice(0, 200)}\nMostly the computer was too busy to start it in that time, and then it did not run. monad ended opencode to be sure. Look at what it did before you go on.`;
-const LEFT_RUNNING = "A command of opencode's took longer than its limit, and monad ended it and opencode. Your next message starts opencode again.";
+const TOOK_LONGER = "A command of opencode's took longer than its limit, and monad ended it and opencode.";
+const LEFT_RUNNING = `${TOOK_LONGER} Your next message starts opencode again.`;
 const ONLY_THESE = "monad gives opencode only text and pictures. A file or a link in a message would be read without a question. Name the file in the text, and opencode reads it itself.";
 const TOO_LARGE =
   "opencode said more at once than monad takes, which is 32 MB. The change of a large file does that: opencode shows it with the whole text of before and of after. What it did until then is done. Your next message starts it again.";
@@ -388,6 +389,7 @@ class OpencodeBackend implements SessionBackend {
     this.mayRunOn(this.wanted);
     let isSent = false;
     let kept: unknown;
+    let why: unknown; // Why the answer failed, if it did.
     this.calls.begin();
     this.yes.clear();
     this.titles.clear();
@@ -417,14 +419,17 @@ class OpencodeBackend implements SessionBackend {
       if (isSent && this.stopped) {
         return { stopReason: "cancelled" };
       }
-      throw error === kept ? error : this.failed(error, isSent);
+      why = error === kept ? error : this.failed(error, isSent);
+      throw why;
     } finally {
       this.answering = false;
       clearTimeout(this.stopLimit);
       this.stopLimit = undefined;
       this.last ??= isSent && this.closing === undefined ? this.start.strange()?.message : undefined;
       if (this.last !== undefined) {
-        if (isSent) {
+        if (isSent && this.last === LEFT_RUNNING && why instanceof LimitReachedError) {
+          why.leftBehind = { stays: { message: LEFT_RUNNING }, ends: { message: TOOK_LONGER } }; // Another AI can get the next message.
+        } else if (isSent) {
           this.hooks.onError({ message: this.last });
         }
         // opencode first: it would tell the model of a command that ends.

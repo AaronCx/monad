@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { aiOf, type BackendFactory, COMPANY_MARK, type NextAi, type NextAis, STORY_BEGINS } from "@aaroncx/engine";
 import type { ErrorPayload } from "@aaroncx/protocol";
@@ -8,7 +8,7 @@ import { createClaudeDoor } from "../src/native/claude-door.ts";
 import { MODEL, ollamaThatDoes, SIZE, TOKEN } from "./fixtures/claude-local.ts";
 import { type CodexBench, codexBench, THIS_KIND } from "./fixtures/codex.ts";
 import { type CodexMonad, monadWith } from "./fixtures/codex-monad.ts";
-import { patch } from "./fixtures/fake-responses.ts";
+import { command, patch } from "./fixtures/fake-responses.ts";
 import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./fixtures/real-vendor.ts";
 import { closeVendor, makePlace, type Place } from "./fixtures/vendor-turn.ts";
 import { alive } from "./native/helpers.ts";
@@ -70,6 +70,13 @@ function monadOf({ bench, place }: { bench: CodexBench; place: Place }, backends
 
 /** What the programs get of this computer's way out, which leads nowhere. */
 const cutOff = ({ env }: CodexBench) => ({ HTTP_PROXY: env.HTTPS_PROXY, HTTPS_PROXY: env.HTTPS_PROXY, ALL_PROXY: env.HTTPS_PROXY, NO_PROXY: "127.0.0.1" });
+
+/** As OpenAI's server says it to somebody with a ChatGPT plan whose five hours are used up. */
+const codexUsedUp = (resetsAt: number): CodexBench["model"]["refuse"] => ({
+  status: 429,
+  body: { error: { type: "usage_limit_reached", message: "over", plan_type: "pro", resets_at: resetsAt } },
+  headers: { "x-codex-rate-limit-reached-type": "rate_limit_reached", "x-codex-primary-used-percent": "100", "x-codex-primary-window-minutes": "300", "x-codex-primary-reset-at": String(resetsAt) },
+});
 
 /** As Anthropic's server says it to somebody with a plan whose five hours are used up. */
 function usedUp(resetsAt: number): Response {
@@ -152,11 +159,7 @@ describe.skipIf(VENDOR === undefined)("at a limit in the middle of the work", ()
     const poem = join(bench.repo, "poem.txt");
     writeFileSync(poem, "The heron waits.\n");
     const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3_600;
-    bench.model.refuse = {
-      status: 429,
-      body: { error: { type: "usage_limit_reached", message: "over", plan_type: "pro", resets_at: resetsAt } },
-      headers: { "x-codex-rate-limit-reached-type": "rate_limit_reached", "x-codex-primary-used-percent": "100", "x-codex-primary-window-minutes": "300", "x-codex-primary-reset-at": String(resetsAt) },
-    };
+    bench.model.refuse = codexUsedUp(resetsAt);
     const server = ollamaThatDoes({ steps: [{ name: "Write", input: { file_path: join(bench.repo, "second.txt"), content: "The water is still.\n" } }] });
     closers.push(() => server.stop());
     const door = createClaudeDoor({ env: { MONAD_HOME: join(place.root, "monad"), MONAD_OLLAMA_PORT: server.port } });
@@ -196,4 +199,51 @@ describe.skipIf(VENDOR === undefined)("at a limit in the middle of the work", ()
     const [first] = server.chats().map(({ body }) => body);
     expect([times(first, MESSAGE), bench.model.requests.length]).toEqual([1, 1]);
   });
+});
+
+/** Codex starts here as it does for a person, and who goes on for it is scripted: one that says "done". */
+test.skipIf(process.platform === "win32")("a command that Codex left running: the chat says that it runs where Codex stays, and it ends where another one goes on", async () => {
+  const { bench, place } = setUp();
+  const done: BackendFactory = async (_session, hooks) => {
+    hooks.setAgentSessionId("scripted");
+    return {
+      prompt: async (_params, beforeSend) => {
+        beforeSend();
+        return { stopReason: "end_turn" };
+      },
+      cancel: async () => {},
+      close: async () => {},
+    };
+  };
+  const monad = monadOf({ bench, place }, { "claude-acp": done }, []);
+  /** Whether the command that leaves these marks leaves more of them within a second. */
+  const runs = async (marks: string): Promise<boolean> => {
+    const size = () => statSync(join(bench.repo, marks), { throwIfNoEntry: false })?.size ?? 0;
+    const before = size();
+    await Bun.sleep(1_000);
+    return size() > before;
+  };
+  const RUNS = expect.stringMatching(/^notice: A command that Codex started still runs\. It ends when you stop Codex's next answer/);
+  const atLimit = async (marks: string, list: NextAi[]): Promise<string> => {
+    monad.store.next.set(list);
+    bench.model.refuse = undefined;
+    bench.model.next.push(() => {
+      bench.model.refuse = codexUsedUp(Math.floor(Date.now() / 1000) + 3 * 3_600);
+      return command(`while true; do echo x >> ${marks}; sleep 0.1; done`, { yield_time_ms: 1_000 });
+    });
+    const id = await monad.open();
+    monad.send(id, "Start the server.");
+    await monad.answer(id, "allow_once");
+    await monad.idle(id);
+    return id;
+  };
+
+  const stays = await atLimit("stays", []);
+  expect(lines(monad, stays)).toEqual(["prompt: Start the server.", RUNS, expect.stringMatching(/^error: /)]);
+  expect(await runs("stays")).toBe(true);
+  await monad.manager.close(stays);
+
+  const ends = await atLimit("ends", [CLAUDE]);
+  expect(lines(monad, ends)).toEqual(["prompt: Start the server.", "notice: Codex is at its limit until then. Claude goes on here with your message.", "turn_ended: end_turn"]);
+  expect(await runs("ends")).toBe(false);
 });
