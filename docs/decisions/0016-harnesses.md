@@ -176,9 +176,9 @@ that loop that has `models`, and the sentence and the mark are what a person sig
 
 ### Who gets a message
 
-Since 2027-01-01 the entries of Claude Code and Codex have a `receiver` while they are `ready`, and that of Claude Code also in a case of `unknown` (below): `ask`, a finished sentence that an app shows as it is right
-above what sends the message, and `name`, the company's name alone where it is certain. `apps/daemon/src/harnesses.ts` makes it, with the names and
-the words that the list of the next AIs uses too (record 0026).
+Since 2027-01-01 the entries of Claude Code and Codex have a `receiver` while they are `ready`, and that of Claude Code in one case of `unknown` too
+(below): `ask`, a finished sentence that an app shows as it is right above what sends the message, and `name`, the company's name alone where it is
+certain. `apps/daemon/src/harnesses.ts` makes it, with the names and the words that the list of the next AIs uses too (record 0026).
 
 | Session with | The sentence |
 |---|---|
@@ -194,14 +194,16 @@ the words that the list of the next AIs uses too (record 0026).
 - **Absent is not known:** before the first look at Claude Code has ended, of a program that `MONAD_BACKEND_CMD` put in its place, and from an older monadd.
   There is no capability for it, since an app has nothing to send.
 - **Nor is it known from an old look.** `state` is advice and can be of last week, this is not: somebody can have signed in with another company
-  since. So once the look at Claude Code is older than its five minutes the company's name is not said. The answer that leaves it out begins a new look, and a
-  second one a moment later has it, which is how the app reads the list as a session is set up (at once, and two seconds later). The sentence with "may"
-  promises nothing and stays. Waiting for the look in the request would hold up each connection of a phone, whose first question is this one.
+  since. So once the look at Claude Code is older than its five minutes the company's name is not said. The answer that leaves it out begins a new look, and
+  an answer has the name again once that look has ended, not simply the next one: MEASURED, 0.4 to 0.9 seconds later on the development Mac, and longer on a
+  busy computer. The app goes by that as a session is set up: while a `ready` Claude Code has no `receiver` it reads the list again every two seconds, for
+  up to ten. The sentence with "may" promises nothing and stays. Waiting for the look in the request would hold up each connection of a phone, whose first question is this one.
 - **A look without an answer** makes the entry `unknown`. Then no name is said, whatever the look before it heard. But where that one heard of a sign-in
   elsewhere, or a setting leads there, the sentence with "may" is said all the same: a phone that read it and then nothing would take it that it is over. So
   nobody reads one claim and then the other unless Claude Code or a setting said so in between. The list of the next AIs goes by the same answer (record 0026).
 - **No file of a project changes it,** in a registered folder, a copy or a picked folder (record 0007, "What a project brings").
-- **Not seen:** an address that the registry of Windows gives, and a proxy that opens the connection. A setting that changes between the list and the start
+- **Not seen:** an address that the registry of Windows gives, and a proxy that opens the connection. In WSL also what an administrator of Windows sets, in
+  `C:\Program Files\ClaudeCode` or the registry, which Claude Code reads from there too where `wslInheritsWindowsSettings` is set (READ in the pinned program). A setting that changes between the list and the start
   is in the next list only.
 - **On Windows** the home folder is that of `USERPROFILE`, as Claude Code gets no `HOME` there (record 0005), and an administrator's folder is read. The profile that
   Anthropic's programs share counts in `%APPDATA%\Anthropic`, where their library looks for it there, and in `.config\anthropic`. All of it is READ, and nothing was tried there.

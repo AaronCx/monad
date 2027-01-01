@@ -509,7 +509,8 @@ that, since asdf is not on the development Mac: run through it, the adapter took
 project's server. RULE findNode: a shim is asked in monad's own folder which node it starts there (`process.execPath`), and the adapter runs
 under that one. Where it names none there, or a Bun, it does not count either. It is known by the rule with which the
 checks of a pull request refuse one (record 0009): a folder named `shims`, or a program of mise, asdf, proto or volta behind the link. A script
-of somebody's own in node's place that goes by the files of a folder is not noticed.
+of somebody's own in node's place that goes by the files of a folder is not noticed, and nor is Volta's `node.exe` on Windows: that one is a copy in a
+folder named `bin`, with nothing in its name or behind it that says so (inferred; record 0009 lists the same gap).
 
 RULE nodeBehind: it is asked for each start and each look, since another default version has to count from the next one on, as it does with the
 shim itself. It has ten seconds, in which nothing else in monadd waits. What it says last counts, more than 64 KB of it are not an answer, and
