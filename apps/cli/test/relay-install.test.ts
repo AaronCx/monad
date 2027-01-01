@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFile
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appKeysPath, ensureAppKeys, readAppKeys } from "@aaroncx/engine";
+import { appConfigPath, appKeysPath, ensureAppKeys, readAppKeys, writeAppConfig } from "@aaroncx/engine";
 import { type DaemonInfo, relayName, type RelayStanding, type WaysResponse } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { bootDaemon, ownPort, type TestDaemon } from "../../daemon/test/helpers.ts";
@@ -430,6 +430,18 @@ Phones cannot reach monad here until monad device expose or monad device expose 
     expect(others).toHaveLength(1);
     const all = await say(uninstallRelay, ["y"], { server: TARGET, all: true });
     expect({ code: all.code, lose: all.text.includes("It is there for one other computer too, which lose it."), files: server.files() }).toEqual({ code: 0, lose: true, files: [] });
+  });
+
+  test("which ways are left it reads in the home that it was given, and not in the one of whoever runs it", async () => {
+    const { say } = await installed();
+    const [before, other] = [process.env.MONAD_HOME, newHome()];
+    writeAppConfig({ machineId: crypto.randomUUID(), home: true }, appConfigPath({ MONAD_HOME: other }));
+    process.env.MONAD_HOME = other;
+    try {
+      expect((await say(uninstallRelay, ["y"])).text).toEndWith("Phones cannot reach monad here until monad device expose or monad device expose --home runs. They stay paired.\n");
+    } finally {
+      before === undefined ? delete process.env.MONAD_HOME : (process.env.MONAD_HOME = before);
+    }
   });
 
   test("uninstall leaves monadd alone where that calls another relay by now", async () => {

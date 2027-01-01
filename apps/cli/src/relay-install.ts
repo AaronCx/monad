@@ -571,7 +571,7 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
         return 1;
       }
       say("monadd calls no relay any more.");
-      terminal.write(noWayLeft(readAppConfig(appConfigPath({ MONAD_HOME: home }))));
+      terminal.write(noWayLeft(readAppConfig(appConfigPath({ MONAD_HOME: home })) ?? null));
     }
     if (readSaved(home)?.server === target) {
       rmSync(savedPath(home), { force: true });
