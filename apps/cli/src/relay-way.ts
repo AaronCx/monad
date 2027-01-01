@@ -31,7 +31,7 @@ function standing({ address, name, state, error }: RelayStanding): string {
 export const relayLine = ({ relay }: WaysResponse): string[] => (relay ? [standing(relay)] : []);
 
 /** A monadd that knows the door for the home network and no relay calls the request invalid. */
-const whyNot = ({ code, error }: Refusal): string =>
+export const whyNot = ({ code, error }: Refusal): string =>
   code === "not_found" || code === "invalid_request" ? "The running monadd knows no relay: it is older than this monad. Run monad daemon stop, then try again." : `${error}.`;
 
 /** What to type on the machine that is to be the relay. */

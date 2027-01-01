@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { everyActionAsks, FIRST_MODEL } from "../../../packages/backends/test/fixtures/codex-actions.ts";
 import { everyOpencodeActionAsks } from "../../../packages/backends/test/fixtures/opencode-actions.ts";
 import { waitFor } from "../../daemon/test/helpers.ts";
+import { serverScript } from "../src/relay-server.ts";
 import { caller, computerAt, connectLine, JOINED, newKey } from "./fixtures/relay-ends.ts";
 
 /**
@@ -134,6 +135,12 @@ test("a compiled monad has in it what setup fetches with: the lockfile, and a Bu
   expect(readdirSync(home)).toEqual([]);
   // fetchClaudeAdapter starts it like this, and its own test has it fetch.
   expect(ran(["--version"], { BUN_BE_BUN: "1" })).toEqual({ code: 0, out: `${Bun.version}\n` });
+}, 120_000);
+
+test("a compiled monad carries the script for a server, with the relay in it, as it is in the source", () => {
+  const { MONAD_HOME: _, ...env } = process.env;
+  const shown = Bun.spawnSync([build("cli", "monad", "monad-relay"), "relay", "install", "--show"], { cwd: root, env: { ...env, HOME: root, USERPROFILE: root } });
+  expect({ code: shown.exitCode, same: shown.stdout.toString() === serverScript(), err: shown.stderr.toString() }).toEqual({ code: 0, same: true, err: "" });
 }, 120_000);
 
 test("a compiled monad is a relay by itself: it joins a phone and a computer, and makes nothing in its home", async () => {
