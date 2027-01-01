@@ -147,7 +147,8 @@ async function setup(harness: { canDecide?: CanDecide; otherAddress?: string; no
     await manager.shutdown();
     store.close();
   });
-  const app = createAppControlRoute(door);
+  const noList = { keep: () => false, read: async () => ({ entries: [], offers: [], database: "" }) };
+  const app = createAppControlRoute(door, noList);
   const projectRoute = createProjectControlRoute(door.projects, () => door.recheckPermissions());
   const rest = createControlHandler({ manager, askAgain: (id) => door.askAgain(id), version: "test", startedAt: new Date(), requestShutdown: () => {} });
   const server = createServer((req, res) => {

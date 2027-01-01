@@ -131,6 +131,8 @@ export interface ClaudeBackendOptions {
   isChat?: (sessionId: string) => boolean;
   /** Where monad keeps commandEnv, in a folder of its own. Without it the commands of a Claude that decides by itself get what monad sets for Claude Code alone. */
   commandEnvFile?: string;
+  /** Whether another AI goes on where Claude reaches the limit of its plan, asked at each start. Without it none does. */
+  endsAtLimit?: () => boolean;
   /** What is otherwise in this start than in one with Claude (claude-local.ts). Throws where none may begin. */
   change?: (session: SessionRecord, hooks: BackendHooks, env: Record<string, string | undefined>, signal: AbortSignal) => Promise<ChangedStart>;
 }
@@ -652,11 +654,15 @@ function changesIn(folder: string, home: string, cwd: string): string {
  *   Anthropic's programs can each put another server in its place. Requests to
  *   the vendor's own are the same with it as without. `commandEnvFile` keeps it
  *   from the commands that Claude runs (commandEnv).
+ * - Where `endsAtLimit`, `autoContinueAtUsageLimit: false`, whatever the user's
+ *   own settings say: Claude Code is not to wait for its plan and go on by
+ *   itself with a message that another AI has by then. On 2.1.355 behind the
+ *   adapter that setting did nothing, true or false. It is here for a later one.
  */
 export function vendorSessionMeta(
   session: VendorSessionTraits,
   rules: RefusingRules = NO_RULES,
-  { address = VENDOR_ORIGIN, commandEnvFile }: { address?: string; commandEnvFile?: string } = {},
+  { address = VENDOR_ORIGIN, commandEnvFile, endsAtLimit = false }: { address?: string; commandEnvFile?: string; endsAtLimit?: boolean } = {},
 ): { claudeCode: { options: VendorOptions; emitRawSDKMessages: unknown } } {
   const decides = decidesItself(session);
   const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" };
@@ -665,6 +671,7 @@ export function vendorSessionMeta(
     ...(decides ? {} : { disableAutoMode: "disable" }),
     disableAllHooks: true,
     ...(decides ? { useAutoModeDuringPlan: false } : {}),
+    ...(endsAtLimit ? { autoContinueAtUsageLimit: false } : {}),
     env,
   };
   const permissions: RefusingRules = { ...rules, deny: [...rules.deny, ...VENDOR_DENIES] };
@@ -1322,8 +1329,9 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const rules = refusingRules(traits, record.cwd, env);
     const { commandEnvFile } = options;
     const address = envValue(env, "ANTHROPIC_BASE_URL"); // Of a test. The process of a person has none (defaultChildEnv).
+    const endsAtLimit = options.endsAtLimit?.(); // Once for this process: a list that changes is no reason to open the session again.
     const metaOf = (traits: VendorSessionTraits) => {
-      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile });
+      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile, endsAtLimit });
       return { ...meta, claudeCode: changed ? { ...claudeCode, options: changed.options(claudeCode.options) } : claudeCode };
     };
     const sessionMeta = metaOf(traits);

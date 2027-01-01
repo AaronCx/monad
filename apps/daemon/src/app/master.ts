@@ -6,9 +6,11 @@ import {
   type DeviceSummary,
   type ForbidResponse,
   type ListDevicesResponse,
+  PutNextRequestSchema,
   SetWaysRequestSchema,
   type Unasked,
 } from "@aaroncx/protocol";
+import type { NextList } from "../next.ts";
 import type { AppDoor, ControlAnswer } from "./door.ts";
 import { BodyError, readBody } from "./http.ts";
 import type { Schema } from "./routes.ts";
@@ -24,6 +26,9 @@ import { APP_BODY_LIMIT_BYTES, APP_REQUEST_TIMEOUT_MS } from "./server.ts";
  * That a phone may is no route, on purpose. Every program of the person can read the daemon token, and pair itself with it.
  *
  * And what `monad device expose --home` calls: whether the door for the home network may be open (decision record 0023).
+ *
+ * And what `monad next` calls: which AI goes on where another one reached its limit. A request can sort that list, shorten and empty it.
+ * That one is on it is no route, for the same reason as above: only the command line shows a person who gets the chats then.
  */
 
 function send(res: ServerResponse, { status, body }: ControlAnswer): void {
@@ -88,7 +93,7 @@ function summary(device: {
   };
 }
 
-async function route(door: AppDoor, req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
+async function route(door: AppDoor, next: Pick<NextList, "read" | "keep">, req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
   const method = req.method ?? "";
   if (pathname === "/v1/app/pairing" && method === "POST") {
     send(res, await door.openPairing());
@@ -163,17 +168,30 @@ async function route(door: AppDoor, req: IncomingMessage, res: ServerResponse, p
     send(res, { status: 200, body });
     return;
   }
+  if (pathname === "/v1/app/next" && method === "GET") {
+    send(res, { status: 200, body: await next.read({ look: true }) });
+    return;
+  }
+  if (pathname === "/v1/app/next" && method === "PUT") {
+    const asked = await readAs(req, res, PutNextRequestSchema, "{\"entries\": [\"<id>\", ...]}");
+    if (asked && !next.keep(asked.entries)) {
+      refuse(res, 400, "invalid_request", "one of these ids is not on the list, or is there twice");
+    } else if (asked) {
+      send(res, { status: 200, body: await next.read({ look: false }) });
+    }
+    return;
+  }
   refuse(res, 404, "not_found", "not found");
 }
 
 /** Returns true when the request was a /v1/app request and was answered; false hands it on. */
-export function createAppControlRoute(door: AppDoor) {
+export function createAppControlRoute(door: AppDoor, next: Pick<NextList, "read" | "keep">) {
   return (req: IncomingMessage, res: ServerResponse): boolean => {
     const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
     if (pathname !== "/v1/app" && !pathname.startsWith("/v1/app/")) {
       return false;
     }
-    route(door, req, res, pathname).catch((error: unknown) => {
+    route(door, next, req, res, pathname).catch((error: unknown) => {
       if (!res.headersSent) {
         refuse(res, 500, "internal", error instanceof Error ? error.message.split("\n", 1)[0] ?? "" : "request failed");
       }

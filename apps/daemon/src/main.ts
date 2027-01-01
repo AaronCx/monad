@@ -47,6 +47,7 @@ import {
   createNativeBackend,
   httpChecksCaller,
   isListening,
+  keysOut,
   lookAtServer,
   nativeSetup,
   providersNotes,
@@ -61,8 +62,9 @@ import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts
 import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
 import { createClaudeDoorRoute, doorChats, isClaudeDoorPath } from "./claude-door.ts";
 import { createControlHandler } from "./control.ts";
-import { type GatedKind, Harnesses, inOwnLoop, receiverOf, unlisted } from "./harnesses.ts";
+import { type GatedKind, Harnesses, inOwnLoop, providerNow, receiverOf, unlisted } from "./harnesses.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
+import { inUse, NextList } from "./next.ts";
 import { createProjectControlRoute } from "./project-control.ts";
 
 const VERSION = "0.1.0";
@@ -278,6 +280,20 @@ const claudeOptions = {
 const computer = () => ({ machine: door.machineName(), secret: token });
 /** Who gets a chat on this backend now. */
 const receiver = (backend: string) => receiverOf(backend, process.env, computer());
+// The folders a phone may write to: registered over the master listener only (/v1/projects).
+const projects = new Projects(store);
+/** The AIs that go on where another one reached its limit. */
+const nextAis = new NextList({
+  store,
+  projects,
+  harnesses: () => harnesses,
+  provider: (backend) => providerNow(backend, process.env, computer()),
+  opencode: () => lookAtOpencode.receivers(),
+  otherAddress: () => otherAddress(process.env.HOME),
+  clean: keysOut(process.env),
+  computer,
+  dbPath,
+});
 // MONAD_IDLE_END_MS shortens the 30 minutes after which an idle vendor process ends, for tests (decision record 0014).
 const idleEndEnv = Number(process.env.MONAD_IDLE_END_MS ?? "");
 const manager: SessionManager = new SessionManager({
@@ -286,7 +302,12 @@ const manager: SessionManager = new SessionManager({
   createBackend: createBackendFactory({
     // MONAD_BACKEND_CMD (read per backend start) overrides the vendor command
     // for tests; CLAUDE_AGENT_LOGS makes the adapter log under $MONAD_HOME.
-    claude: createClaudeBackend({ ...claudeOptions, checksMcp, commandEnvFile: join(stateDir, "claude-command-env.sh") }),
+    claude: createClaudeBackend({
+      ...claudeOptions,
+      checksMcp,
+      commandEnvFile: join(stateDir, "claude-command-env.sh"),
+      endsAtLimit: () => store.next.list().length > 0,
+    }),
     claudeLocal: createClaudeLocalBackend({
       ...claudeOptions,
       stateDir,
@@ -360,12 +381,10 @@ const harnesses = new Harnesses({
   native: (found) => nativeSetup(process.env, [], found),
   isListening,
   lookAtServer: (baseURL, only) => lookAtServer(baseURL, { only }),
-  used: () => store.providersInUse(),
+  used: () => inUse(store),
 });
 // The phone's door: a listener of its own with its own routes, on only while a pairing is open or a device
 // is paired (decision record 0014). Its port goes into monadd.json while it listens.
-// The folders a phone may write to: registered over the master listener only (/v1/projects).
-const projects = new Projects(store);
 const door = new AppDoor({
   dbPath,
   manager,
@@ -397,7 +416,7 @@ const door = new AppDoor({
     }
   },
 });
-const appControlRoute = createAppControlRoute(door);
+const appControlRoute = createAppControlRoute(door, nextAis);
 const projectRoute = createProjectControlRoute(projects, () => door.recheckPermissions());
 // Opening mixed sessions is explicit. Even the private directory is created only on a mixed request.
 let shuttingDown = false;

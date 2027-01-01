@@ -34,6 +34,7 @@ import { cmdGc } from "./gc.ts";
 import { cmdHarness } from "./harness.ts";
 import { hasJob, loadedJob, startsByItself } from "./launchd.ts";
 import { cmdMixed } from "./mixed.ts";
+import { cmdNext } from "./next.ts";
 import { cmdPermissions } from "./permissions.ts";
 import { cmdProject } from "./project.ts";
 import { cmdRelay } from "./relay.ts";
@@ -110,6 +111,11 @@ function usage(): string {
     "                                   (asks which ones, and for a typed word)",
     "  permissions forbid skip|auto     take that back, in every session at once",
     "  permissions ask <id>             one session asks again",
+    "  next                             which AI goes on with a chat where another one has",
+    "                                   reached its limit, and how each of them stands",
+    "  next set <id> ...                make that list, the first one first (shows who",
+    "                                   gets your chats then, and asks for a typed word)",
+    "  next off                         nobody goes on: a chat stops at a limit",
     "  mixed                           route explicit text and view mixed transcripts",
     "                                   see monad mixed --help",
     "  acp-stdio                        stdio<->daemon ACP bridge for editors",
@@ -443,7 +449,7 @@ if (command === "--version" || command === "-v") {
 }
 
 /** These have a help of their own. */
-const OWN_HELP = ["harness", "model", "permissions", "mixed"];
+const OWN_HELP = ["harness", "model", "permissions", "next", "mixed"];
 if (command !== undefined && !OWN_HELP.includes(command) && ["--help", "-h"].includes(rest.find((arg) => arg.startsWith("-")) ?? "")) {
   console.log(usage());
   process.exit(0);
@@ -490,6 +496,9 @@ try {
       break;
     case "permissions":
       process.exit(await cmdPermissions(rest, resolveSession));
+      break;
+    case "next":
+      process.exit(await cmdNext(rest));
       break;
     case "mixed":
       if (await cmdMixed(rest) === 130) process.exitCode = 130;

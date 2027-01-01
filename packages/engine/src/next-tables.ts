@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { parseBackendId, type SessionId } from "@aaroncx/protocol";
 import { modelProvider } from "./gated-harness.ts";
 import { BackendChangedError, type RunOptions } from "./store.ts";
@@ -75,6 +75,21 @@ export interface PassOn {
   isAtNoLimit?: boolean;
   /** What counts as agreed from now on beside the others, as SessionStore.setOptions takes it. */
   agreed?: Array<[string, string]>;
+}
+
+/**
+ * Puts a list in the place of the one in monadd's database, for the command line, which monadd does not do for anybody: every program
+ * can read its token. monadd asks the table each time, so this counts at once. Throws where there is no such file.
+ */
+export function writeNextAis(dbPath: string, entries: Array<Omit<NextAi, "ai">>): void {
+  const db = new Database(dbPath, { readwrite: true, strict: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000;");
+    db.exec("PRAGMA synchronous = FULL;"); // As for what phones may (DeviceStore): what somebody agreed to stays after a power cut.
+    new NextTables(db).set(entries);
+  } finally {
+    db.close();
+  }
 }
 
 interface SessionAiRow {
