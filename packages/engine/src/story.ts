@@ -190,6 +190,27 @@ function fitted(text: string, max: number): string {
 /** A letter, a digit or whatever else goes on with the name of a folder. */
 const goesOn = (char: string): boolean => /[\w-]/.test(char) || char > "\u007f";
 
+/** Whether a name that stands behind this letter is the end of a longer one. */
+const isWithin = (before: string): boolean => goesOn(before) || (before !== "" && "./\\~".includes(before));
+
+/** No more places than this are looked at for a name. Where more longer ones come before it, it is only said twice. */
+const MOST_PLACES = 100;
+
+/** Whether a text has a name whole: not only as a part of a longer one, or of a path that goes on. */
+function hasName(text: string, name: string): boolean {
+  let at = text.indexOf(name);
+  for (let places = 0; at !== -1 && places < MOST_PLACES; places += 1) {
+    const end = at + name.length;
+    const [after, next] = [text.charAt(end), text.charAt(end + 1)];
+    const goesFurther = goesOn(after) || (/[./\\]/.test(after) && goesOn(next)) || (/[/\\]/.test(after) && /[.*]/.test(next));
+    if (!goesFurther && !isWithin(text.charAt(at - 1))) {
+      return true;
+    }
+    at = text.indexOf(name, end);
+  }
+  return false;
+}
+
 /** A text with `to` for a folder wherever it is one: not the beginning of a longer name, and not behind other folders. */
 function withoutFolder(text: string, folder: string, to: string): string {
   if (folder.length < 2) {
@@ -198,12 +219,11 @@ function withoutFolder(text: string, folder: string, to: string): string {
   let out = "";
   let from = 0;
   for (let at = text.indexOf(folder); at !== -1; at = text.indexOf(folder, at + folder.length)) {
-    const before = text.charAt(at - 1);
     const end = at + folder.length;
     const after = text.charAt(end);
     // With a dot behind it, `.` would be the folder above.
     const isName = goesOn(after) || (after === "." && (to === "." || goesOn(text.charAt(end + 1))));
-    if (at < from || isName || goesOn(before) || (before !== "" && "./\\~".includes(before))) {
+    if (at < from || isName || isWithin(text.charAt(at - 1))) {
       continue;
     }
     // A name below the session's folder needs no more than itself. One like `-rf` would be read as something else.
@@ -631,7 +651,7 @@ function textsIn(options: StoryOptions): (entry: Entry) => Texts {
     const input = asRecord(call.input);
     const command = textIn(input?.command);
     const title = short(label);
-    const has = (text: string) => title.includes(short(text));
+    const has = (text: string) => hasName(title, short(text));
     const parts = [
       command !== undefined || call.kind === "execute" ? label : title,
       ...filesOf(call)

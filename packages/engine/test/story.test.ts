@@ -527,6 +527,28 @@ describe("what a line says", () => {
     expect(did({ title: "Editing files", rawInput: "Delete a.txt" })).toBe("Editing files Delete a.txt");
   });
 
+  test("a file or an argument is left out only where the title has it whole, and not as a part of a longer name", () => {
+    const did = (title: string, fields: object) => linesOf(log(update("tool_call", { toolCallId: "1", title, ...fields })))[0]?.did;
+    const edit = (title: string, ...files: string[]) =>
+      did(title, { kind: "edit", locations: files.map((file) => ({ path: `${FOLDER}/${file}` })) });
+    expect(edit("Edit src/app.tsx", "src/app.tsx", "src/app.ts")).toBe("Edit src/app.tsx src/app.ts");
+    expect(edit("Edit src/a.ts.bak", "a.ts", "src/a.ts", "src/a.ts.bak")).toBe("Edit src/a.ts.bak a.ts src/a.ts");
+    expect(edit("Edit lib/old/a.ts", "lib", "lib/old")).toBe("Edit lib/old/a.ts lib lib/old");
+    expect(edit("Edit lib/.env and out/*", "lib", "out")).toBe("Edit lib/.env and out/* lib out");
+    expect(edit("Edit `src/a.ts`, src/b.ts: two lines in c.ts.", "src/a.ts", "src/b.ts", "c.ts")).toBe(
+      "Edit `src/a.ts`, src/b.ts: two lines in c.ts.",
+    );
+    // A longer name before the whole one hides it from nobody.
+    expect(edit("Edit a.tsx and a.ts", "a.ts")).toBe("Edit a.tsx and a.ts");
+    const copy = { from: "src/app.tsx", to: "src/app.ts" };
+    expect(did("Copy src/app.tsx", { rawInput: copy })).toBe('Copy src/app.tsx to: "src/app.ts"');
+    expect(did("mcp__files__move_or_delete", { rawInput: { action: "delete", path: "/tmp/a" } })).toBe(
+      'mcp__files__move_or_delete action: "delete", path: "/tmp/a"',
+    );
+    expect(did("Read a", { rawInput: { path: "a", blank: "   " } })).toBe('Read a path: "a", blank: "   "');
+    expect(did("make all (background)", { rawInput: { command: "make all" } })).toBe("make all (background)");
+  });
+
   test("a result is the content of the end, then what the agent gave its model, then the change, then how it ended", () => {
     const gave = (end: object) =>
       linesOf(
@@ -1110,6 +1132,13 @@ describe("the room", () => {
       }
     }
   }, 60_000);
+
+  test("a title of 5 MB that is full of what a hundred arguments say", () => {
+    const rawInput = Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`a${index}`, "aaa"]));
+    const from = performance.now();
+    linesOf(log(update("tool_call", { toolCallId: "1", title: "a".repeat(5_000_000), rawInput })));
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
 
   test("a long message has its beginning and its end, and says how much is not there", () => {
     const text = `BEGIN${words("a", 20_000)}END`;
