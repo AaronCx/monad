@@ -59,7 +59,8 @@ a Claude login, for which `monad setup` prints the command: it never reads the l
 #### The single steps
 
 Each is a command of its own too: `monad daemon start`, or `monad daemon install`, which also has it start by itself, then
-`monad project add <folder>`, `monad device expose` or `monad device expose --home`, and `monad device pair`.
+`monad project add <folder>`, `monad device expose` or `monad device expose --home`, and `monad device pair`. `monad daemon awake` says
+[when this computer may fall asleep](#while-the-computer-is-needed-it-stays-awake).
 
 To get the adapter for Claude Code by hand, which a compiled `monadd` needs, install
 `@agentclientprotocol/claude-agent-acp@0.119.2` in its `vendor` directory. In a POSIX shell, run
@@ -802,6 +803,8 @@ also over SSH. The pairing stays. `monad daemon uninstall` takes it back.
 
 This is new on Windows and Linux, and nobody has used it there yet. [Decision record 0022](docs/decisions/0022-monadd-starts-by-itself.md) has what changes with it.
 
+No phone reaches a computer that sleeps: see [below](#while-the-computer-is-needed-it-stays-awake).
+
 To withdraw the app listener from the tailnet, run `monad device unexpose`. It ends that way alone, and says which of the two below are still on.
 [Decision record 0014](docs/decisions/0014-app-door.md) describes the boundaries.
 
@@ -925,6 +928,25 @@ A phone answers questions only in sessions it may write to, once, and never for 
 the computer, and so does a yes to a question that is too large to show whole or that leaves out what it
 is about. When a phone answers one that a `monad` window still shows, the window drops it and says who
 answered.
+
+### While the computer is needed it stays awake
+
+No phone reaches a computer that sleeps, and a turn stops when it falls asleep. So `monadd` keeps it from falling asleep by itself while a
+session works, for up to 30 minutes while a question waits for your answer, and for 10 minutes after each request of a phone that is paired. Otherwise it falls asleep as
+always, and no setting of your computer changes.
+
+```
+monad daemon awake           # how it is now, and why
+monad daemon awake always    # for as long as it is plugged in, for a computer that is to be there at any time
+monad daemon awake turns     # only while it is needed: the default
+monad daemon awake never     # not at all
+```
+
+- The screen may go dark. Closing the lid of a laptop still sends it to sleep, and so does your own Sleep.
+- On battery `always` counts for nothing. With less than 20 percent left `monadd` lets go altogether, also in the middle of a turn: a laptop that runs empty in a bag is worse than a turn that stops.
+- A phone that comes back long after the last turn has ended can find the computer asleep. `monad` cannot wake it: leave it on `always` if you want to come back at any time.
+- On Linux this needs systemd, and your own Suspend can be refused while `monadd` holds it off. `monad daemon awake` says so when it cannot do it.
+- It was tried on a Mac only. [Decision record 0029](docs/decisions/0029-stays-awake.md) has how it works on each system, and what was never tried.
 
 ### A session in which nothing asks
 

@@ -77,6 +77,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | The last phone hears that it was removed | `fix/last-phone-hears-it` | built on the computer's side, its own pull request: see below. The app needs nothing new for it |
 | `monad setup` | `feat/setup` | built, its own pull request: see below. Tried in a terminal on a Mac with a made-up home and a test phone, not on a new computer and not with an iPhone |
 | Who gets a message | `feat/who-gets-it` | built on the computer's side, its own pull request: see below. The app reads it and shows it nowhere yet |
+| The computer stays awake while a phone needs it | `feat/stays-awake` | built, its own pull request: see below. Tried with the real caffeinate of one Mac, and never on Windows, with a real systemd or on a battery |
 | 5, the rest | | what an agent changed, and how much of a plan is left: studied, not built |
 | 7, 8 and 10 | | not started |
 
@@ -101,6 +102,23 @@ that the session reads." Of monad's own loop and of opencode something else said
 - To find out what can lead it elsewhere, the pinned Claude Code was run against servers on loopback. The settings of a project moved nothing. What did was the node that it runs in: a Bun under that name reads a
   project's `.env`, and a version manager's shim starts what the project names. Now no Bun is taken, and the node behind a shim is asked for outside of every project and then run itself (decision record 0007).
 - Tried with stand-ins for a version manager, a device management and a sign-in through a gateway. Not tried: real ones of these, and Windows but by CI.
+
+## The computer stays awake while it is needed from a phone
+
+Built 2027-01-01 on `feat/stays-awake`. A computer that fell asleep stopped its turns, and no phone reached it. Now monadd keeps it from falling asleep by itself while it is needed.
+Decision record 0029 has the rules, the means on each system, and why.
+
+- **By default only while it is needed:** while a turn runs, also one that was started at the computer, for up to 30 minutes while a question waits, and for 10 minutes after each request of
+  a paired phone. Who is not paired, or sends something unsigned or a second time, keeps nothing awake.
+- **`monad daemon awake`** says how it is now and why. `always` holds for as long as the computer is plugged in, `turns` is the default, `never` switches it off. It lasts, in `awake.json`, and can be
+  set while monadd does not run.
+- **On battery** `always` counts for nothing, and with less than 20 percent nothing does. The screen may go dark, and a closed lid and a person's own Sleep are not fought. On Linux
+  that Sleep can be refused while monadd holds: systemd cannot tell it from a desktop's own timer.
+- **Nothing is left behind.** What holds is `caffeinate` on a Mac, `systemd-inhibit` on Linux, and a call of monadd's own on Windows. Each ends with monadd. MEASURED on a Mac with `kill -9`: gone within 10 ms.
+- **It costs a request nothing:** the time in memory, no write to the database, and no waiting.
+- The phone is not told whether the computer may fall asleep: the answer about the machine has no place for that, and its examples belong to another branch.
+- Not tried: Windows, a real systemd, a laptop on battery, and a computer that would really have fallen asleep. The tests for Windows and for systemd run on GitHub's machines for the first time.
+- Not part of it: to wake a computer that sleeps already.
 
 ## One command from the two programs to a paired phone
 
