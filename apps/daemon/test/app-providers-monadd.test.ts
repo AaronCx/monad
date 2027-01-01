@@ -22,6 +22,7 @@ import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.t
 import { startClaude, startGateway, startNemo, startOpenAI, type StrictServer } from "../../../packages/backends/test/fixtures/strict-servers.ts";
 import { jpeg } from "../../../packages/engine/test/fixtures/jpeg.ts";
 import { receiverOf } from "../src/harnesses.ts";
+import { freePort } from "./fixtures/free-port.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
 import { bootDaemon, control, type TestDaemon, waitFor } from "./helpers.ts";
 
@@ -677,15 +678,9 @@ const listed = async (phone: TestPhone) =>
   (MachineResponseSchema.parse((await phone.machine()).json).backends ?? [])
     .filter(({ harness }) => harness?.id === "monad")
     .map(({ id, state, hint }) => `${id} ${state}${hint === undefined ? "" : `: ${hint}`}`);
-/** A port where nobody listens now. */
-function freePort(): number {
-  const { port, stop } = startFakeOllama();
-  stop();
-  return Number(port);
-}
 
 test("an Ollama that comes, gets a model, loses one and goes: the phone sees it without a restart and without a file", async () => {
-  const port = freePort();
+  const port = await freePort();
   const monadd = await boot({ MONAD_OLLAMA_PORT: String(port) });
   const phone = await pairedPhone(monadd);
   const nobody = ["native not_installed: No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic"];
@@ -739,7 +734,7 @@ test("right after monadd's start a chat goes to a model that only its server nam
   const phone = await pairedPhone(first);
   const id = await chat(phone, MODELS.claude, "one");
   await stop();
-  const port = freePort();
+  const port = await freePort();
   await boot({ MONAD_OLLAMA_PORT: String(port) });
   const appPort = () => (JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo).appPort;
   await waitFor(() => appPort() !== undefined, "the app listener");

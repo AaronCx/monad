@@ -192,7 +192,7 @@ describe.skipIf(NOT_HERE)("the trial", () => {
     start.env.OPENCODE_CONFIG_CONTENT = JSON.stringify(settings);
     const heard: Heard = { updates: [], questions: [] };
     const acp = await AcpClientBackend.start({
-      harness: { options: { model: "model", effort: "effort" } },
+      harness: { name: "opencode", options: { model: "model", effort: "effort" } },
       command: start.command,
       cwd: start.folder,
       startIn: start.startIn,

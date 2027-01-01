@@ -99,6 +99,9 @@
  * A prompt containing "fake-agent:workflow" is answered while a workflow runs, as claude-agent-acp tells on what Claude Code says of it.
  * It never ends, also not by a session/cancel: a Claude Code that hangs. With "fake-agent:workflow-stops" a session/cancel ends it.
  *
+ * A prompt containing "fake-agent:fail=" and then a JSON object fails with that as its error: `code`, `message` and `data`. With
+ * "fake-agent:quota=" and then a JSON array, on a line of its own, these are the pools of a `quota/status_update` before that.
+ *
  * A prompt containing "fake-agent:until-cancel" waits for a session/cancel
  * and then ends the turn "cancelled"; "fake-agent:sleep=<ms>" waits that long
  * before it answers.
@@ -1080,6 +1083,15 @@ const app = agent({ name: "fake-agent" })
     const sleep = /fake-agent:sleep=(\d+)/.exec(promptText(ctx.params))?.[1];
     if (sleep !== undefined) {
       await Bun.sleep(Number(sleep));
+    }
+    const pools = /fake-agent:quota=(\[.*\])/.exec(promptText(ctx.params))?.[1];
+    if (pools !== undefined) {
+      await ctx.client.notify("quota/status_update", { pools: JSON.parse(pools) });
+    }
+    const failure = /fake-agent:fail=(\{.*\})/.exec(promptText(ctx.params))?.[1];
+    if (failure !== undefined) {
+      const { code, message, data } = JSON.parse(failure) as { code: number; message: string; data?: unknown };
+      throw new RequestError(code, message, data);
     }
     if (promptText(ctx.params).includes("fake-agent:workflow")) {
       const message = { type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "w1", task_type: "local_workflow" }] };

@@ -1,6 +1,5 @@
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
 import type { OpenPairingResponse, SessionRecord } from "@aaroncx/protocol";
@@ -13,6 +12,7 @@ import { fakeModelApi, type ToolCall } from "../../../../packages/backends/test/
 import { git } from "../../../../packages/engine/test/fixtures/hostile-repo.ts";
 import { createRelay, type Relay } from "../../../cli/src/relay.ts";
 import { bootDaemon, endDaemon, type TestDaemon } from "../helpers.ts";
+import { freePort } from "./free-port.ts";
 
 /**
  * A computer for the app in a simulator: a real monadd in test mode with the pinned Claude Code, Codex and opencode and an Ollama,
@@ -24,15 +24,6 @@ export const AGENTS = ["claude-acp", "codex-acp", "opencode-acp", "native"] as c
 export type Agent = (typeof AGENTS)[number];
 /** The models of the made-up Ollama. */
 export const LOCAL = ["qwen3:8b", "gemma4:12b"];
-
-/** One that nobody listens on now, for a monadd that comes back at the same place. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
-  const { port } = server.address() as { port: number };
-  await new Promise((closed) => server.close(closed));
-  return port;
-}
 
 export class WholeComputer {
   private readonly bench = opencodeBench();
@@ -59,7 +50,7 @@ export class WholeComputer {
     const made = new WholeComputer();
     made.relayPort = relayPort;
     try {
-      made.appPort = appPort ?? (await freePort());
+      made.appPort = appPort ?? (await freePort()); // It comes back at the same place after a restart.
       await made.prepare();
       await made.up();
       await made.introduce();

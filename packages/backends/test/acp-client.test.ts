@@ -13,12 +13,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
-import type {
-  RequestPermissionRequest,
-  RequestPermissionResponse,
-  SessionNotification,
+import {
+  RequestError,
+  type RequestPermissionRequest,
+  type RequestPermissionResponse,
+  type SessionNotification,
 } from "@agentclientprotocol/sdk";
-import { monadStateDir, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
+import { LimitReachedError, monadStateDir, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import { COMMANDS_META_KEY, type EventRecord, NO_ENDS_ANSWER_META_KEY, PARTS_META_KEY, UNREAD_META_KEY } from "@aaroncx/protocol";
 import {
   AcpClientBackend,
@@ -357,6 +358,313 @@ describe("AcpClientBackend against the fake agent", () => {
     const error = added.find((e) => e.kind === "error");
     expect(error?.payload).toEqual({ message: expect.stringContaining("does not support session/load"), agentSessionId: record.agentSessionId });
     expect(second.get(record.id)?.agentSessionId?.startsWith("fake-vendor-")).toBe(true);
+  });
+});
+
+describe("a vendor that says that its account is at a limit", () => {
+  const [MINUTE, DAY] = [60_000, 24 * 60 * 60_000];
+  const inMs = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const REACHED = "monadd: Claude Code reached a limit of its account";
+  const NOT_TAKEN = "monadd: Claude Code stopped at a limit that monad does not take for one of its account";
+  type Failure = { code: number; message: string; data?: Record<string, unknown> };
+  /** Claude Code's own: ACP's date, and beside it the seconds that it was made of. */
+  const claudes = (resetsAt?: string): Failure => ({
+    code: -32003,
+    message: "You've hit your session limit · resets 2pm (Europe/Berlin)",
+    data: {
+      poolId: "plan",
+      meterId: "five_hour",
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      errorKind: "rate_limit",
+      rateLimit: { status: "rejected", rateLimitType: "five_hour", ...(resetsAt === undefined ? {} : { resetsAt: Date.parse(resetsAt) / 1000 }) },
+    },
+  });
+  /** Codex's: what is used up, if the adapter knows that. */
+  const codexs = (data?: Record<string, unknown>): Failure => ({ code: -32003, message: "You've hit your usage limit.", ...(data === undefined ? {} : { data }) });
+  const opencodes = (errorName: string, more: { code?: number; status?: number; retryAfterMs?: number } = {}): Failure => {
+    const { code = -32003, ...rest } = more;
+    return { code, message: "The provider's own words", data: { service: "session", errorName, ...rest } };
+  };
+
+  /** What whoever sends a message gets where the agent fails with `failure`, and what the session's log and monadd's own say of it. */
+  async function failing(failure: Failure) {
+    const store = makeStore();
+    const manager = makeManager(store);
+    const { id } = await manager.create({ cwd: process.cwd() });
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const error = await manager.prompt(id, textPrompt(id, `fake-agent:fail=${JSON.stringify(failure)}`)).then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+      expect(error).toBeInstanceOf(RequestError);
+      return {
+        until: error instanceof LimitReachedError ? (error.until ?? "nobody knows") : "no limit",
+        answer: (error as RequestError).toErrorResponse(),
+        event: store.replay(id).at(-1),
+        own: log.mock.calls.map((line) => line.join(" ")),
+      };
+    } finally {
+      log.mockRestore();
+    }
+  }
+
+  test("the sender and the session's log get what they got before, and monadd's log has one line without a word of the vendor's", async () => {
+    const until = inMs(3 * 60 * MINUTE);
+    for (const [failure, says, line] of [
+      [claudes(until), until, `${REACHED}: code -32003, rate_limit, with a pool, with a time`],
+      [claudes(), "nobody knows", `${REACHED}: code -32003, rate_limit, with a pool, without a time`],
+      [codexs({ poolId: "codex", meterId: "primary", resetsAt: until }), until, `${REACHED}: code -32003, with a pool, with a time`],
+      // The name of a plan's pool is the account's server's own, so it is not in the line.
+      [codexs({ poolId: "codex" }), "nobody knows", `${REACHED}: code -32003, with a pool, without a time`],
+    ] as const) {
+      const got = await failing(failure);
+      expect(got.until).toBe(says);
+      expect(got.answer).toEqual(failure);
+      expect(got.event).toMatchObject({ kind: "error" });
+      expect(got.event?.payload).toEqual({ message: failure.message, turn: { backend: "claude-acp" } });
+      expect(got.own).toEqual([line]);
+    }
+  }, 30_000);
+
+  test("ACP's code alone is none, because it is the same for a key without money", async () => {
+    const until = inMs(3 * 60 * MINUTE);
+    for (const [data, pool] of [
+      [undefined, "without a pool"],
+      [{}, "without a pool"],
+      [{ poolId: null }, "without a pool"],
+      [{ poolId: "" }, "without a pool"],
+      [{ poolId: "credits", meterId: "balance" }, "pool credits"],
+    ] as const) {
+      const failure = codexs(data);
+      const got = await failing(failure);
+      expect({ data, until: got.until, answer: got.answer }).toEqual({ data, until: "no limit", answer: { data: undefined, ...failure } });
+      expect(got.own).toEqual([`${NOT_TAKEN}: code -32003, ${pool}, without a time`]);
+    }
+    // What a workspace lets somebody spend in a month comes back by itself, and money that is gone does not.
+    expect((await failing(codexs({ poolId: "credits", meterId: "spend_cap", resetsAt: until }))).until).toBe(until);
+  }, 30_000);
+
+  test("a burst at Claude Code's server has the same code for somebody who is signed in, and only the pool tells it from a used-up plan", async () => {
+    // Each as the real adapter sent it, signed in with a plan, after the answers of a server of monad's own.
+    const burst: Failure = {
+      code: -32003,
+      message: "API Error: Server is temporarily limiting requests (not your usage limit)",
+      data: { errorKind: "rate_limit", rateLimit: { status: "rejected", isUsingOverage: false } },
+    };
+    const got = await failing(burst);
+    expect([got.until, got.answer]).toEqual(["no limit", burst]);
+    expect(got.own).toEqual([`${NOT_TAKEN}: code -32003, rate_limit, without a pool, without a time`]);
+    const until = inMs(3 * 60 * MINUTE);
+    const session = await failing(claudes(until));
+    expect([session.until, session.answer]).toEqual([until, claudes(until)]);
+    const opus: Failure = {
+      code: -32003,
+      message: "You've hit your Opus limit",
+      data: { poolId: "seven_day_opus", meterId: "seven_day", errorKind: "rate_limit", rateLimit: { status: "rejected", rateLimitType: "seven_day_opus", isUsingOverage: false } },
+    };
+    const week = await failing(opus);
+    expect([week.until, week.answer]).toEqual(["nobody knows", opus]);
+    expect(week.own).toEqual([`${REACHED}: code -32003, rate_limit, with a pool, without a time`]);
+  }, 30_000);
+
+  test("without a pool a limit has to last for more than five minutes", async () => {
+    const [short, long] = [inMs(4 * MINUTE), inMs(6 * MINUTE)];
+    const without = (resetsAt: string) => ({ ...claudes(), data: { errorKind: "rate_limit", resetsAt } });
+    expect([(await failing(without(short))).until, (await failing(without(long))).until]).toEqual(["no limit", long]);
+  }, 30_000);
+
+  test("its time is a date, or how long it lasts; one that cannot be is none", async () => {
+    const [aMoment, aMonth] = [inMs(-MINUTE), inMs(31 * DAY)];
+    expect((await failing(claudes(aMoment))).until).toBe(aMoment); // Two clocks are never the same.
+    expect((await failing(claudes(aMonth))).until).toBe(aMonth);
+    for (const wrong of [inMs(-2 * DAY), inMs(90 * DAY), "tomorrow", ""]) {
+      expect({ wrong, until: (await failing(claudes(wrong))).until }).toEqual({ wrong, until: "nobody knows" });
+    }
+    // A number of seconds since 1970, which no agent of monad's sends there.
+    const number = claudes();
+    expect((await failing({ ...number, data: { ...number.data, resetsAt: Math.round(Date.now() / 1000) + 3600 } })).until).toBe("nobody knows");
+    const { until } = await failing(opencodes("provider.quota", { status: 429, retryAfterMs: 2 * DAY }));
+    expect(Math.abs(Date.parse(until) - (Date.now() + 2 * DAY))).toBeLessThan(MINUTE);
+  }, 60_000);
+
+  test("of opencode's own names, that of a ChatGPT plan is one, and the one for any quota only where it lasts for more than minutes", async () => {
+    const plan = await failing(opencodes("provider.chatgpt-limit", { code: -32603, status: 429 }));
+    const line = `${REACHED}: code -32603, provider.chatgpt-limit, HTTP 429, without a pool, without a time`;
+    expect([plan.until, plan.own]).toEqual(["nobody knows", [line]]);
+    for (const more of [{ status: 402 }, { status: 429 }, { status: 429, retryAfterMs: MINUTE }, { status: 429, retryAfterMs: 400 * DAY }]) {
+      const failure = opencodes("provider.quota", more);
+      const got = await failing(failure);
+      expect({ more, until: got.until, answer: got.answer }).toEqual({ more, until: "no limit", answer: failure });
+      expect(got.own).toHaveLength(1);
+      expect(got.own[0]).toStartWith(`${NOT_TAKEN}: code -32003, provider.quota, HTTP 4`);
+    }
+  }, 60_000);
+
+  test("a burst, an overload and any other failure stay what they are", async () => {
+    const data = { errorKind: "rate_limit", rateLimit: { status: "allowed" } };
+    const burst: Failure = { code: -32603, message: "Internal error: API Error: Request rejected (429)", data };
+    const { until, answer, own } = await failing(burst);
+    expect([until, answer]).toEqual(["no limit", burst]);
+    // Claude Code can say so of the account's limit too, and then only this line tells why nobody took it for that.
+    expect(own).toEqual([`${NOT_TAKEN}: code -32603, rate_limit, without a pool, without a time`]);
+    for (const other of [
+      { code: -32603, message: "Internal error: Overloaded", data: { errorKind: "overloaded" } },
+      { code: -32603, message: "Internal error: no", data: "a text" },
+      { code: -32000, message: "Authentication required" },
+    ] as Failure[]) {
+      const got = await failing(other);
+      expect([got.until, got.answer, got.own]).toEqual(["no limit", { data: undefined, ...other }, []]);
+    }
+  }, 60_000);
+
+  test("a name that is none of a kind is not in monadd's log", async () => {
+    const { data, ...failure } = claudes();
+    const { own } = await failing({ ...failure, data: { ...data, errorKind: "You've hit\nyour limit" } });
+    expect(own).toEqual([`${REACHED}: code -32003, with a pool, without a time`]);
+  });
+
+  describe("and sends ACP's quota/status_update before its error", () => {
+    /** A pool whose windows begin anew at these times, each one used up where it says so. */
+    const pool = (poolId: string, ...windows: Array<[status: "ok" | "exceeded", resetsAt?: string]>) => ({
+      poolId,
+      meters: windows.map(([status, resetsAt], index) => ({ meterId: `window-${index}`, usedPercent: 100, status, ...(resetsAt && { resetsAt }) })),
+    });
+    const CREDITS = pool("credits", ["exceeded"]);
+    const NOTHING_SAID = codexs();
+
+    /** Sends messages to one agent that has a plan in the pool "codex", and gives what monad knows of the limit after each. */
+    async function talk(messages: Array<{ pools?: unknown; failure?: Failure; model?: string }>, harness: Partial<typeof CLAUDE_HARNESS> = { planPool: "codex" }) {
+      const said: string[] = [];
+      const log = spyOn(console, "error").mockImplementation((...line) => void said.push(line.join(" ")));
+      const backend = await AcpClientBackend.start({
+        harness: { name: "Codex", options: CLAUDE_HARNESS.options, ...harness },
+        command: fakeCommand(),
+        cwd: process.cwd(),
+        monadSessionId: "monad-session",
+        hooks: {
+          onUpdate: ({ update }) => void (update.sessionUpdate !== "available_commands_update" && said.push(JSON.stringify(update))),
+          requestPermission: () => Promise.reject(new Error("not asked")),
+          setAgentSessionId() {},
+          onError: ({ message }) => void said.push(message),
+          onVendorModeChange() {},
+          replayLog: () => [],
+        },
+        env: process.env,
+        sessionMeta: {},
+      });
+      try {
+        await backend.newSession();
+        const known: string[] = [];
+        for (const { pools, failure = NOTHING_SAID, model } of messages) {
+          backend.useOptions({ backend: "codex-acp", model });
+          const text = `${pools === undefined ? "" : `fake-agent:quota=${JSON.stringify(pools)}\n`}fake-agent:fail=${JSON.stringify(failure)}`;
+          const error = await backend.prompt(textPrompt("monad-session", text), () => {}).catch((thrown: unknown) => thrown);
+          expect((error as RequestError).toErrorResponse()).toEqual({ data: undefined, ...failure });
+          known.push(error instanceof LimitReachedError ? (error.until ?? "nobody knows") : "no limit");
+        }
+        return { known, said };
+      } finally {
+        log.mockRestore();
+        await backend.close();
+      }
+    }
+    const [soon, later] = [inMs(3 * 60 * MINUTE), inMs(2 * DAY)];
+
+    test("the plan is used up until the last of its full windows begins anew, where the error says nothing of it, and nothing of that is told on", async () => {
+      for (const [pools, until] of [
+        [[pool("codex", ["exceeded", soon], ["ok", later])], soon],
+        [[pool("codex", ["exceeded", later], ["exceeded", soon]), CREDITS], later],
+        [[pool("codex", ["exceeded", soon], ["exceeded"])], "nobody knows"],
+        [[pool("codex", ["exceeded", inMs(400 * DAY)])], "nobody knows"],
+      ] as const) {
+        const { known, said } = await talk([{ pools }]);
+        expect({ pools, known }).toEqual({ pools, known: [until] });
+        expect(said).toEqual(["monadd: Codex reached a limit of its account: code -32003, without a pool, without a time"]);
+      }
+    }, 30_000);
+
+    test("what the error says itself goes first, and an error of another kind stays one", async () => {
+      const pools = [pool("codex", ["exceeded", later])];
+      const { known } = await talk([
+        { pools, failure: codexs({ poolId: "codex", resetsAt: soon }) },
+        { pools, failure: codexs({ poolId: "codex" }) },
+        { pools, failure: codexs({ poolId: "credits" }) },
+        { pools, failure: { code: -32603, message: "Internal error", data: { message: "Codex turn failed." } } },
+      ]);
+      expect(known).toEqual([soon, later, later, "no limit"]);
+    }, 30_000);
+
+    test("where the error names credits with a time of their own, whichever of the two comes back first is the end of the limit", async () => {
+      const month = inMs(20 * DAY);
+      const spent = (resetsAt: string) => codexs({ poolId: "credits", meterId: "spend_cap", resetsAt });
+      const { known } = await talk([
+        { pools: [pool("codex", ["exceeded", soon])], failure: spent(month) },
+        { pools: [pool("codex", ["exceeded", later])], failure: spent(soon) },
+        { pools: [pool("codex", ["exceeded"])], failure: spent(month) },
+        // A plan's own time is not about credits, so it goes first also where it is the later one.
+        { pools: [pool("codex", ["exceeded", soon])], failure: codexs({ poolId: "codex", resetsAt: later }) },
+      ]);
+      expect(known).toEqual([soon, soon, month, later]);
+    }, 30_000);
+
+    test("no window that is used up, missing credits and another pool are none; the pool of the model goes before the plan's ordinary one", async () => {
+      const full = ["exceeded", soon] as ["exceeded", string];
+      for (const pools of [[], "none", [null, 5], [{ poolId: "codex" }], [pool("codex", ["ok", soon]), CREDITS], [pool("credits", full)], [pool("another", full)], [pool("haiku", full)], [pool("sonnet", ["ok", soon]), pool("codex", full)]]) {
+        expect({ pools, known: (await talk([{ pools, model: "sonnet" }])).known }).toEqual({ pools, known: ["no limit"] });
+      }
+      expect((await talk([{ pools: [pool("codex", ["ok", soon]), pool("sonnet", full)], model: "sonnet" }])).known).toEqual([soon]);
+    }, 60_000);
+
+    test("the next message has the same limit without another word, until the time of it or a new word", async () => {
+      const pools = [pool("codex", ["exceeded", soon])];
+      expect((await talk([{ pools }, {}, { pools: [pool("codex", ["ok", later])] }, {}])).known).toEqual([soon, soon, "no limit", "no limit"]);
+      const past = inMs(-MINUTE);
+      expect((await talk([{ pools: [pool("codex", ["exceeded", past])] }, {}])).known).toEqual([past, "no limit"]);
+    }, 60_000);
+
+    test("a limit without a time holds for the next messages too, until a new word", async () => {
+      const ok = [pool("codex", ["ok"])];
+      for (const time of [undefined, inMs(400 * DAY)]) {
+        const { known } = await talk([{ pools: [pool("codex", ["exceeded", time])] }, {}, { model: "sonnet" }, { pools: ok }, {}]);
+        expect({ time, known }).toEqual({ time, known: ["nobody knows", "nobody knows", "nobody knows", "no limit", "no limit"] });
+      }
+      expect((await talk([{ pools: [pool("codex", ["exceeded", inMs(-DAY)])] }, {}])).known).toEqual(["nobody knows", "no limit"]);
+    }, 60_000);
+
+    test("another model has the same limit without another word, where it has no pool of its own, and a model with one has that one's", async () => {
+      const full = ["exceeded", soon] as ["exceeded", string];
+      const knownOf = async (...pools: unknown[]) => (await talk([{ pools, model: "haiku" }, { model: "sonnet" }, { model: "haiku" }])).known;
+      expect(await knownOf(pool("codex", full))).toEqual([soon, soon, soon]);
+      expect(await knownOf(pool("codex", ["ok", later]), pool("haiku", full))).toEqual([soon, "no limit", soon]);
+      expect(await knownOf(pool("codex", full), pool("haiku", ["ok", later]))).toEqual(["no limit", soon, "no limit"]);
+      expect(await knownOf(pool("codex", full), pool("sonnet", ["ok", later]))).toEqual([soon, "no limit", soon]);
+    }, 60_000);
+
+    test("a pool without a window is no word of its windows, and a pool that is gone is one: then somebody else is signed in", async () => {
+      const pools = [pool("codex", ["exceeded", soon])];
+      const nothing = [pool("codex"), CREDITS];
+      expect((await talk([{ pools: nothing }, { pools }, { pools: nothing, model: "sonnet" }, {}, { pools: [] }, { pools: nothing }])).known).toEqual(["no limit", soon, soon, soon, "no limit", "no limit"]);
+      const past = inMs(-MINUTE);
+      expect((await talk([{ pools: [pool("codex", ["exceeded", past])] }, { pools: nothing }])).known).toEqual([past, "no limit"]);
+    }, 30_000);
+
+    test("monad does not listen to Claude Code's", async () => {
+      expect(CLAUDE_HARNESS.planPool).toBeUndefined();
+      const { known } = await talk([{ pools: [pool("plan", ["exceeded", soon]), pool("codex", ["exceeded", soon])] }], { planPool: CLAUDE_HARNESS.planPool });
+      expect(known).toEqual(["no limit"]);
+    });
+  });
+
+  test("a close that comes first is the end of the turn", async () => {
+    const store = makeStore();
+    const manager = makeManager(store);
+    const { id } = await manager.create({ cwd: process.cwd() });
+    const turn = manager.prompt(id, textPrompt(id, `fake-agent:sleep=300 fake-agent:fail=${JSON.stringify(claudes())}`)).catch((error: unknown) => error);
+    await manager.close(id);
+    expect(await turn).not.toBeInstanceOf(LimitReachedError);
+    const ends = store.replayKinds(id, ["turn_ended", "error"]).map(({ kind, payload }) => ({ kind, ...(payload as object) }));
+    expect(ends).toMatchObject([{ kind: "turn_ended", stopReason: "cancelled" }]);
   });
 });
 
