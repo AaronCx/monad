@@ -11,6 +11,7 @@ export * from "./devices.ts";
 export * from "./gated-harness.ts";
 export * from "./http-guard.ts";
 export * from "./mixed.ts";
+export * from "./next-tables.ts";
 export * from "./own-file.ts";
 export { withOwnPort } from "./own-ports.ts";
 export * from "./pages.ts";

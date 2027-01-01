@@ -32,6 +32,7 @@ import {
   snippetOf,
   toFtsQuery,
 } from "./indexer.ts";
+import { NextTables } from "./next-tables.ts";
 import { monadStateDir } from "./paths.ts";
 import { PIECE_KEY, pieceOf, PRINTED_META_KEY, stillRuns, withPrinted } from "./printed.ts";
 import { eventPaths, RepoResolver } from "./repos.ts";
@@ -429,6 +430,8 @@ export class SessionStore {
   private summarized = true;
   /** What the phone's writing keeps (writing-tables.ts), on this handle. */
   readonly writing: WritingTables;
+  /** Who goes on where an AI reached its limit (next-tables.ts), on this handle too. */
+  readonly next: NextTables;
 
   constructor(options: SessionStoreOptions = {}) {
     this.repos = options.repoResolver ?? new RepoResolver();
@@ -456,6 +459,7 @@ export class SessionStore {
       else check.immediate();
       this.migrate();
       this.writing = new WritingTables(this.db);
+      this.next = new NextTables(this.db);
     } catch (error) {
       this.db.close();
       throw error;
@@ -1593,15 +1597,19 @@ export class SessionStore {
     }
   }
 
+  /** The vendor's conversation that a session has from now on, which is a new one: whoever has the session knows nothing yet. */
   setAgentSessionId(id: SessionId, agentSessionId: string): void {
-    const result = this.db
-      .query(
-        "UPDATE sessions SET agent_session_id = $agentSessionId, updated_at = $updatedAt WHERE id = $id",
-      )
-      .run({ id, agentSessionId, updatedAt: new Date().toISOString() });
-    if (result.changes === 0) {
-      throw new Error(`setAgentSessionId: unknown session ${id}`);
-    }
+    this.db.transaction(() => {
+      const result = this.db
+        .query(
+          "UPDATE sessions SET agent_session_id = $agentSessionId, updated_at = $updatedAt WHERE id = $id",
+        )
+        .run({ id, agentSessionId, updatedAt: new Date().toISOString() });
+      if (result.changes === 0) {
+        throw new Error(`setAgentSessionId: unknown session ${id}`);
+      }
+      this.next.startedAnew(id);
+    })();
   }
 
   /**
