@@ -2681,7 +2681,8 @@ export class SessionManager {
       }
       if (!entry) {
         takeover.passed.delete(limit.ai); // The sentence begins with that one.
-        throw fails(nobodyCould(limit.says, [...takeover.passed.values()], this.wayBack(id)));
+        const passed = [...takeover.passed.values()];
+        throw fails(passed.length === 0 ? nobodyMay(limit.says, "nobody else is on the list any more") : nobodyCould(limit.says, passed, this.wayBack(id)));
       }
       await this.endBefore(session, takeover); // Two would work in one folder.
       if (ends.signal.aborted) {

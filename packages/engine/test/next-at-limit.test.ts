@@ -1093,6 +1093,17 @@ describe("as the next one takes the message", () => {
     s.turns[1]?.end();
   });
 
+  test("a list that is switched off while such a vendor ends leaves nobody to name", async () => {
+    const s = monad({ list: [CODEX] });
+    const id = await s.session();
+    s.manager.setPermissions(id, "auto", { deviceId: "phone", name: "Phone" });
+    const turn = await s.ask(id, "Mend it.", { signed: true, permissions: "auto" });
+    s.vendors["claude-acp"] = { closing: () => s.store.next.set([]) };
+    turn.end(atLimit());
+    await s.isOver(id);
+    expect(s.log(id).at(-1)).toBe(`error of claude-acp: ${CLAUDE_AT_LIMIT} No other AI took over: nobody else is on the list any more. Your message is not finished. Send it again when you want.`);
+  });
+
   test("the time without a message counts on where nobody took over", async () => {
     const s = monad({ list: [CODEX] });
     s.world.not[CODEX.ai] = "is not signed in";
