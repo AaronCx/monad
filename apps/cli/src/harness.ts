@@ -62,7 +62,7 @@ const OPENCODE_LOGIN = "monad harness login opencode";
 const LOGINS: Record<string, string | undefined> = { "claude-code": undefined, codex: CODEX_LOGIN, opencode: OPENCODE_LOGIN };
 
 /** What the person at this computer can do about an entry that is not ready, and of opencode also with whom they are signed in. */
-function reasonOf(entry: HarnessEntry): string | undefined {
+export function reasonOf(entry: HarnessEntry): string | undefined {
   if (entry.state === "ready") {
     return entry.detail && displayText(entry.detail);
   }

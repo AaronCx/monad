@@ -10,7 +10,7 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
-import { claudeAgentSearchRoots, resolveClaudeAgentBin } from "@aaroncx/backends";
+import { claudeAgentSearchRoots, resolveClaudeAgentBin, shellWord } from "@aaroncx/backends";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import { gatedHarness, PROMPT_IN_FLIGHT_ERROR_CODE, questionCard } from "@aaroncx/engine";
 import {
@@ -115,20 +115,12 @@ export function claudeLoginCommand(): string {
 
 /**
  * The command that runs the script `entry` when pasted into the platform's
- * terminal, and passes it exactly that path.
- *
- * - macOS and Linux: the entry alone (its shebang finds node) as one POSIX
- *   shell word, unchanged when it holds nothing a shell reads specially.
- * - Windows: a .js file does not run by itself there, so `node` and the entry
- *   as a PowerShell literal string (PowerShell is the Windows terminal's
- *   default shell). Nothing expands inside single quotes; a quote is written
- *   twice, and PowerShell takes the typographic single quotes for quotes too.
+ * terminal, and passes it exactly that path (shellWord). On macOS and Linux
+ * the entry alone, because its shebang finds node. A .js file does not run by
+ * itself on Windows, so there it is `node` and the entry.
  */
 export function commandForEntry(entry: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform === "win32") {
-    return `node '${entry.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
-  }
-  return /^[\w@%+:,./-]+$/.test(entry) ? entry : `'${entry.replaceAll("'", `'\\''`)}'`;
+  return `${platform === "win32" ? "node " : ""}${shellWord(entry, platform)}`;
 }
 
 /** What monadd threw: the SDK calls it "Internal error" and has the words beside it. */

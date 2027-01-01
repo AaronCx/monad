@@ -117,6 +117,25 @@ describe("started in a directory with a bunfig.toml and a .env", () => {
   }, 120_000);
 });
 
+test("a compiled monad has in it what setup fetches with: the lockfile, and a Bun of its own", () => {
+  const { MONAD_HOME: _, ...env } = process.env;
+  const home = join(root, "setup-home");
+  mkdirSync(home);
+  const monad = build("cli", "monad", "monad-setup");
+  const ran = (args: string[], more: Record<string, string>) => {
+    const { exitCode, stdout } = Bun.spawnSync([monad, ...args], { cwd: home, env: { ...env, HOME: home, USERPROFILE: home, ...more }, stdin: "ignore" });
+    return { code: exitCode, out: stdout.toString() };
+  };
+  // A compiled monad looks for the adapter in its vendor folder alone, so here it is missing.
+  const { code, out } = ran(["setup"], { MONAD_TAILSCALE_BIN: `${process.execPath} --version` });
+  expect(code).toBe(1);
+  expect(out).toContain(` from npm's registry into ${join(home, ".monad", "vendor")}: about `);
+  expect(out).toContain("\nIt would ask: Fetch them? [Y/n]\n");
+  expect(readdirSync(home)).toEqual([]);
+  // fetchClaudeAdapter starts it like this, and its own test has it fetch.
+  expect(ran(["--version"], { BUN_BE_BUN: "1" })).toEqual({ code: 0, out: `${Bun.version}\n` });
+}, 120_000);
+
 test("a compiled monad is a relay by itself: it joins a phone and a computer, and makes nothing in its home", async () => {
   const home = join(root, "relay-home");
   mkdirSync(home);

@@ -34,6 +34,7 @@ import {
   nodeSearchPath,
   resolveBackendCommand,
   resolveClaudeAgentBin,
+  setUpCommand,
   VENDOR_ASKS,
   WINDOWS_CHILD_ENV_NAMES,
 } from "../src/index.ts";
@@ -1313,7 +1314,7 @@ describe("resolveClaudeAgentBin", () => {
     mkdirSync(join(vendorRoot, "node_modules"), { recursive: true });
     const roots = [rootWithoutAdapter(), rootWithoutAdapter(), vendorRoot];
     expect(() => resolveClaudeAgentBin({ MONAD_HOME: home }, roots)).toThrow(
-      `claude-agent-acp is not installed anywhere monadd can see. Provision it once with: mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add @agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION} (or set ${BACKEND_CMD_ENV} to a full backend command line)`,
+      `claude-agent-acp is not installed anywhere monadd can see. monad setup fetches it, and so does this line (or set ${BACKEND_CMD_ENV} to a full backend command line): ${setUpCommand([`@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}`], { MONAD_HOME: home })}`,
     );
   });
 
@@ -1342,7 +1343,7 @@ describe("resolveClaudeAgentBin", () => {
     expect(() =>
       resolveClaudeAgentBin({ MONAD_HOME: home }, [rootWithoutAdapter(), checkoutRoot, vendorRoot]),
     ).toThrow(
-      `monadd runs only claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}, the version its permission policy and vendor session options were verified against, and found only 0.118.0 at ${found(checkoutRoot)}, 0.70.0 at ${found(vendorRoot)}. Provision it with: mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add @agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION} (or set ${BACKEND_CMD_ENV} to a full backend command line)`,
+      `monadd runs only claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}, the version its permission policy and vendor session options were verified against, and found only 0.118.0 at ${found(checkoutRoot)}, 0.70.0 at ${found(vendorRoot)}. monad setup fetches the right one, and so does this line (or set ${BACKEND_CMD_ENV} to a full backend command line): ${setUpCommand([`@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}`], { MONAD_HOME: home })}`,
     );
   });
 

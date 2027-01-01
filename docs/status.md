@@ -72,6 +72,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | A trial with real models | `fix/real-models` | its own pull request: see below. On one computer with Ollama, not from a phone |
 | The next AI goes on at a limit | `feat/typed-limit`, `feat/story-for-the-next-ai`, `feat/who-answers`, `feat/the-takeover`, `feat/next-list`, `feat/own-loop-goes-on`, `feat/first-ai-back`, `feat/phone-next`, joined in `feat/next-ai` (PR #142, merged); `feat/next-says` | built on the computer's side, for a phone too (`next-v1`, and then `next-v2`): see below. The app has no screen for it yet |
 | The last phone hears that it was removed | `fix/last-phone-hears-it` | built on the computer's side, its own pull request: see below. The app needs nothing new for it |
+| `monad setup` | `feat/setup` | built, its own pull request: see below. Tried in a terminal on a Mac with a made-up home and a test phone, not on a new computer and not with an iPhone |
 | 5, the rest | | what an agent changed, and how much of a plan is left: studied, not built |
 | 7, 8 and 10 | | not started |
 
@@ -85,6 +86,29 @@ moment then saw a computer that is not there, and one that is paired only at hom
 - A phone that removed itself knows it, so behind that one the door closes at once. So it does when monadd is shut down. One that is started again does not open for it.
 - A phone that asks nothing in that minute hears it when the door opens for the next pairing, as before. Decision record 0014, "The door", has the rest.
 - Tried with test phones at a real monadd on loopback. Not tried: an iPhone.
+
+## One command from the two programs to a paired phone
+
+Built 2027-01-01 on `feat/setup`. `monad setup` goes through five steps: Claude Code and its adapter, monadd, the first folder for the phone, the way on which the phone comes, and the pairing.
+It has only the order and the questions. Each step is done by what the single command for it does.
+
+- **It says what it does, and asks.** Each step can be left out, and what is there already is only said, so it can be run again at any time. A step that fails says what to do, and the others go on.
+  Ctrl-C ends all of it. Where there is no terminal it changes nothing, starts nothing of the vendor's, and prints what it would ask.
+  So it does not know there who is signed in, and says that. Its 0 means then that it would ask nothing.
+- **Claude Code is fetched with a lockfile of monad's own** into `~/.monad/vendor` (`packages/backends/src/claude-fetch.ts`): each of its packages in the version and with the bytes that the tests here run with. A test
+  compares it with the `bun.lock` of this repository, so a new version of the adapter needs a new one. No script of a package runs. Where somebody has put Codex or opencode into that folder by
+  hand, the adapter comes beside them, and then only its own version is fixed. Claude Code itself is an optional package to Bun, which ends without an error where it does not get it. So monad looks for it, after the
+  fetch and each time that setup runs, and fetches it again where it is missing.
+- **No Bun is needed for that.** A compiled `monad` carries one, and is started as such (`BUN_BE_BUN=1`). MEASURED on a Mac with no Bun on the PATH and the real registry: all but Claude Code's own program, which is
+  most of the download. Node.js 22 or later still has to be there, and setup says so where it is not.
+- **Who is signed in** it learns from Claude Code's own `auth status`, as `monad harness` does, and prints the command for the sign-in. It never reads the sign-in.
+- **monadd starts by itself** where a Mac can have that. Elsewhere setup says that nothing starts it after a restart but the next monad command.
+- **Two ways for the phone,** Tailscale first and then the door at home. A relay is only named as an addition, because no phone pairs through one. An address that is saved counts as a way only while
+  Tailscale still leads here: setup asks Tailscale each time, and says what is wrong.
+- **The lines that are printed for a hand** (Claude Code, Codex, opencode) were wrong in three ways: for a folder with a blank in its path, for PowerShell, and where a folder further up has a package.json, where Bun then put everything.
+  One function writes them now, and a test runs each as it is printed, in `sh` or in PowerShell.
+- The tests are for all three systems of CI, except for those at a real terminal and the one for a folder that is dragged into it, which are not for Windows, and the one with a stand-in for launchd, which is for a Mac.
+- Not tried: the whole real download by setup itself, a new computer, a real iPhone, and a real Tailscale.
 
 ## The next AI goes on at a limit
 
@@ -5552,7 +5576,9 @@ None.
   # A compiled monadd.exe has no checkout, so provision the pinned adapter once
   # (CLAUDE_AGENT_ACP_VERSION in packages/backends/src/claude.ts, 0.119.2 at this writing):
   New-Item -ItemType Directory -Force "$env:MONAD_HOME\vendor" | Out-Null
-  Push-Location "$env:MONAD_HOME\vendor"; bun add @agentclientprotocol/claude-agent-acp@0.119.2; Pop-Location
+  # Without a package.json there, Bun installs beside the next one above, such as one in your profile:
+  Set-Content "$env:MONAD_HOME\vendor\package.json" '{}'
+  bun add --cwd "$env:MONAD_HOME\vendor" --exact '@agentclientprotocol/claude-agent-acp@0.119.2'
   & $monad daemon start            # expect "monadd started (pid N, port 7331)"
   & $monad daemon status
   # 1. A plain session in your own repository:

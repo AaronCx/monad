@@ -67,8 +67,8 @@ export function readJob(): { ProgramArguments?: string[]; EnvironmentVariables?:
 /** The program of the job that is not there any more, as when monad was moved to another folder. */
 export const goneFromJob = () => readJob()?.ProgramArguments?.find((each) => isAbsolute(each) && !existsSync(each));
 
-/** For `monad daemon status`. `running` is the monadd that runs. */
-export async function startsByItself(running: number | undefined): Promise<string> {
+/** That monadd does not start by itself, and why. Undefined where it does. */
+export function notByItself(): string | undefined {
   if (!hasJob()) {
     return "no (monad daemon install)";
   }
@@ -76,8 +76,14 @@ export async function startsByItself(running: number | undefined): Promise<strin
   if (gone !== undefined) {
     return `no, ${gone} is gone (monad daemon install)`;
   }
-  if (!readJob()?.ProgramArguments) {
-    return `no, ${jobPath()} cannot be used (monad daemon install)`;
+  return readJob()?.ProgramArguments ? undefined : `no, ${jobPath()} cannot be used (monad daemon install)`;
+}
+
+/** For `monad daemon status`. `running` is the monadd that runs. */
+export async function startsByItself(running: number | undefined): Promise<string> {
+  const not = notByItself();
+  if (not !== undefined) {
+    return not;
   }
   const job = await loadedJob();
   if (running !== undefined && job?.pid !== running) {
