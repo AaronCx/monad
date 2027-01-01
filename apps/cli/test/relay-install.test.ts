@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -267,6 +267,21 @@ describe.skipIf(process.platform === "win32")("what is refused, before anything 
 
   test("a service of somebody else's", async () => {
     await refused("A service monad-relay is there already that monad relay install did not make", (server) => writeFileSync(server.unit, "[Service]\nExecStart=/bin/true\n"));
+  });
+
+  test("a folder of somebody else's, also where it is to be taken away", async () => {
+    await refused("There is a folder /opt/monad-relay already that monad relay install did not make, and monad leaves it alone. To have the relay there, give that one another name first: mv /opt/monad-relay /opt/monad-relay-before\n", (server) => {
+      mkdirSync(server.folder);
+      writeFileSync(join(server.folder, "notes-of-mine"), "");
+    });
+    const { server, deps, terminal } = around(scripted().control);
+    mkdirSync(server.folder);
+    writeFileSync(join(server.folder, "notes-of-mine"), "");
+    expect(await uninstallRelay(deps(), { ...nothing, server: TARGET, yes: true })).toBe(1);
+    expect({ said: terminal.output, files: server.files() }).toEqual({
+      said: "The folder /opt/monad-relay there was not made by monad relay install, so it stays as it is. Nothing was changed.\n",
+      files: ["opt/monad-relay", "notes-of-mine"],
+    });
   });
 
   test("what the person is to type there first works there: with sudo only for somebody who is not root, and apt-get with its lists", async () => {

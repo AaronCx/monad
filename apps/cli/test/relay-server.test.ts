@@ -16,7 +16,7 @@ setDefaultTimeout(60_000);
 
 const SCRIPT = serverScript();
 const SHELLS = ["/bin/sh", "/bin/dash"].filter((shell) => existsSync(shell));
-const INSTALLED = ["opt/monad-relay", "bun", "bun.sha256", "lock", "relay.js", "monad-relay.service", "monad-relay.service.wants", "monad-relay.service.wants/monad-relay.service"];
+const INSTALLED = ["opt/monad-relay", "bun", "bun.sha256", "made-by-monad", "relay.js", "monad-relay.service", "monad-relay.service.wants", "monad-relay.service.wants/monad-relay.service"];
 
 const servers: FakeServer[] = [];
 afterEach(async () => {
@@ -322,12 +322,37 @@ WantedBy=multi-user.target
         mkdirSync(folder);
         chmodSync(folder, 0o777);
       },
-      ({ folder, root }: FakeServer) => symlinkSync(join(root, "run"), folder),
+      ({ folder, root }: FakeServer) => {
+        mkdirSync(join(root, "elsewhere"));
+        symlinkSync(join(root, "elsewhere"), folder);
+      },
     ]) {
       const server = newServer();
       make(server);
       const { code, err } = await server.run(SCRIPT, ["install", String(ownPort()), newKey().name]);
       expect({ code, err, unit: existsSync(server.unit) }).toEqual({ code: 1, err: `monad: ${server.folder} can be written to by others than root, or is no folder.\n`, unit: false });
+    }
+  });
+
+  test("a folder of that name that somebody else made stays as it is, whatever is asked", async () => {
+    for (const make of [
+      ({ folder }: FakeServer) => {
+        mkdirSync(folder);
+        writeFileSync(join(folder, "notes-of-mine"), "");
+      },
+      ({ folder }: FakeServer) => writeFileSync(folder, "a file"),
+    ]) {
+      const server = newServer();
+      make(server);
+      // As an install that fails does, and it took the folder away with what it had put there.
+      server.set({ "curl-fails": "" });
+      const before = server.files();
+      expect(await look(server)).toMatchObject({ relay: "foreign-folder", port: undefined, computers: [] });
+      for (const args of [["install", String(ownPort()), newKey().name], ["allow", newKey().name], ["uninstall", "all"]]) {
+        const { code, err } = await server.run(SCRIPT, args);
+        expect({ code, err }).toEqual({ code: 1, err: `monad: ${server.folder} is there, and monad did not make it. It stays as it is.\n` });
+      }
+      expect({ files: server.files(), calls: server.calls() }).toEqual({ files: before, calls: [] });
     }
   });
 
@@ -393,7 +418,7 @@ WantedBy=multi-user.target
     const body = /\ninstall\(\) \{\n([\s\S]*?)\n\}\n/.exec(SCRIPT)?.[1] ?? "";
     const steps = body.split("\n").filter((line) => /^ {2}(?:own_folder|keep_before|put_bun|put_relay|open_port|put_service|keep_only_port|undo)\b/.test(line));
     expect(steps).toHaveLength(8);
-    const inside = ['  rm -f "$folder/bun.sha256"', '  ufw allow "$1/tcp" comment "$ufw_mark"', '  mv -f "$unit.new" "$unit"', '  systemctl --quiet enable "$service"'];
+    const inside = ['  mkdir -p "$folder"', '  exec 9>"$folder/$made"', '  rm -f "$folder/bun.sha256"', '  ufw allow "$1/tcp" comment "$ufw_mark"', '  mv -f "$unit.new" "$unit"', '  systemctl --quiet enable "$service"'];
     for (const [index, step] of [...steps, ...inside].entries()) {
       const key = newKey();
       const server = newServer();

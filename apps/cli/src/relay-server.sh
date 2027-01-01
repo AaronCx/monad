@@ -24,6 +24,8 @@ unit=/etc/systemd/system/monad-relay.service
 service=monad-relay.service
 # The first line of the service's file. Without it the file is somebody else's, and stays as it is.
 mark="# Made by monad relay install, and made anew with each run of it."
+# The file that says so of the folder. It is also what one run holds while it works, so that no other one begins.
+made=made-by-monad
 # The comment of the rule in ufw. One without it is somebody else's, and stays as it is.
 ufw_mark="monad relay"
 bun_version=1.3.14
@@ -74,6 +76,11 @@ has_bun() {
 
 is_ours() {
   [ "$(head -n 1 "$unit" 2>/dev/null)" = "$mark" ]
+}
+
+# A folder of this name that somebody else made, or something else in its place. An empty one can be what is left of a run that ended there.
+folder_is_foreign() {
+  [ -e "$folder" ] && [ ! -e "$folder/$made" ] && [ -n "$(ls -A "$folder" 2>&1)" ]
 }
 
 # The port and the computers of the relay that is there.
@@ -162,6 +169,8 @@ look() {
   fi
   if [ -e "$unit" ] && ! is_ours; then
     echo relay=foreign
+  elif folder_is_foreign; then
+    echo relay=foreign-folder
   elif [ -e "$unit" ] || [ -e "$folder" ]; then
     echo relay=ours
     echo "port=$(port_there)"
@@ -222,6 +231,9 @@ begin() {
   if [ -e "$unit" ] && ! is_ours; then
     fail "$unit is there, and monad did not make it. It stays as it is."
   fi
+  if folder_is_foreign; then
+    fail "$folder is there, and monad did not make it. It stays as it is."
+  fi
 }
 
 # The folder is root's alone, so nobody can put a file into it or a link in its place. One run at a time.
@@ -232,7 +244,7 @@ own_folder() {
     *) fail "$folder can be written to by others than root, or is no folder." ;;
   esac
   [ -O "$folder" ] || fail "$folder belongs to somebody else than root."
-  exec 9>"$folder/lock"
+  exec 9>"$folder/$made"
   flock -n 9 || fail "another run of this is going on here. Wait until it is done."
   rm -rf /opt/monad-relay/new.* /opt/monad-relay/before
   trap ending EXIT
@@ -395,7 +407,7 @@ keep_only_port() {
   done
 }
 
-# The folder goes last: until then this can be run again.
+# The mark of the folder goes last: until then this can be run again.
 take_away() {
   if [ -e "$unit" ]; then
     systemctl --quiet disable --now "$service"
@@ -405,6 +417,7 @@ take_away() {
   systemctl daemon-reload
   systemctl reset-failed "$service" 2>/dev/null || true
   keep_only_port none
+  rm -rf /opt/monad-relay/bun /opt/monad-relay/bun.sha256 /opt/monad-relay/relay.js /opt/monad-relay/new.* /opt/monad-relay/before
   rm -rf /opt/monad-relay
 }
 

@@ -198,6 +198,9 @@ function whyNotThere(look: Look, target: string, interactive: boolean): string |
   if (look.relay === "foreign") {
     return `A service monad-relay is there already that monad relay install did not make, for instance by hand after the README. To have this one in its place, run there first: ${sudo}systemctl disable --now monad-relay && ${sudo}rm /etc/systemd/system/monad-relay.service`;
   }
+  if (look.relay === "foreign-folder") {
+    return `There is a folder /opt/monad-relay already that monad relay install did not make, and monad leaves it alone. To have the relay there, give that one another name first: ${sudo}mv /opt/monad-relay /opt/monad-relay-before`;
+  }
   if (!look.hasBun && !look.fetches) {
     // The lists of a fresh Debian can be empty, and then there is no curl to install.
     return `There is neither curl nor wget on that server, to fetch Bun with. Run there first: ${sudo}apt-get update && ${sudo}apt-get install -y curl`;
@@ -529,8 +532,8 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
       say("If that server is gone for good, monad device unexpose --relay is all that is left to do.");
       return 1;
     }
-    if (look.relay === "foreign") {
-      say("The service monad-relay there was not made by monad relay install, so it stays as it is. Nothing was changed.");
+    if (look.relay === "foreign" || look.relay === "foreign-folder") {
+      say(`The ${look.relay === "foreign" ? "service monad-relay" : "folder /opt/monad-relay"} there was not made by monad relay install, so it stays as it is. Nothing was changed.`);
       return 1;
     }
     const keys = keysOf(home);

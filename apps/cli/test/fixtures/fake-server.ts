@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeDir } from "../../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -165,7 +165,7 @@ export class FakeServer {
 
   /** What is there of monad's: files below the folder and the service, each by its name. */
   files(): string[] {
-    const below = (dir: string): string[] => (existsSync(dir) ? (readdirSync(dir, { recursive: true }) as string[]).sort() : []);
+    const below = (dir: string): string[] => (statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? (readdirSync(dir, { recursive: true }) as string[]).sort() : []);
     return [...(existsSync(this.folder) ? ["opt/monad-relay", ...below(this.folder)] : []), ...below(join(this.root, "etc/systemd/system"))];
   }
 

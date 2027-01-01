@@ -60,8 +60,8 @@ export interface Look {
   /** Those of the ports asked for on which somebody listens. */
   taken: number[];
   firewall: "ufw" | "other" | "none" | "unknown";
-  /** `foreign` is a service of that name that monad did not make. */
-  relay: "none" | "ours" | "foreign";
+  /** `foreign` is a service of that name that monad did not make, and `foreign-folder` a folder. */
+  relay: "none" | "ours" | "foreign" | "foreign-folder";
   /** Of a relay of ours. */
   port?: number;
   computers: string[];
@@ -87,7 +87,7 @@ const WORDS = new Map<string, RegExp>(
     free_mb: /^\d{1,12}$/,
     taken: /^\d{1,5}$/,
     firewall: /^(?:ufw|other|none|unknown)$/,
-    relay: /^(?:ours|foreign)$/,
+    relay: /^(?:ours|foreign|foreign-folder)$/,
     port: /^\d{1,5}$/,
     computer: RELAY_NAME,
     state: /^[a-z-]{1,40}$/,
