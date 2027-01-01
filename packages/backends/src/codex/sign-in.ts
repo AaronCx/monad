@@ -50,9 +50,9 @@ async function runCodex(words: string[], { env = process.env, issuer, signal }: 
 /** Whether Codex keeps a sign-in for monad, whatever it is worth: only that its file is there, which nothing of monad's opens. */
 export const hasCodexSignIn = (env: Env = process.env): boolean => existsSync(join(codexHome(env), "auth.json"));
 
-/** Throws, and says how to set it up, where the pinned Codex is not there. */
-export async function requireCodex(env: Env = process.env): Promise<void> {
-  await CODEX_HARNESS.command(env);
+/** Throws, and says how to set it up, where the pinned Codex is not there. With `signal` it ends, and throws too. */
+export async function requireCodex(env: Env = process.env, signal?: AbortSignal): Promise<void> {
+  await CODEX_HARNESS.command(env, signal);
 }
 
 /**
