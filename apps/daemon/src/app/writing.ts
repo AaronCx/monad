@@ -33,6 +33,7 @@ import {
   type SessionOrigin,
   type SessionStore,
   SessionWriteError,
+  standsInHere,
   whereNothingAsks,
   whyItAsks,
   whyNotThisModel,
@@ -924,6 +925,10 @@ export class AppWriting {
     }
     const has = before.value.backend;
     const isSame = isLocal(has) && backend === has;
+    const standsIn = parseBackendId(has)?.kind === parseBackendId(backend)?.kind ? undefined : this.options.manager.standsIn(before.value);
+    if (standsIn) {
+      return no("model_unavailable", new Error(standsInHere(id, standsIn.now.name, standsIn.first.name)));
+    }
     if (!isSame && (isGated(has) || isGated(backend))) {
       const why = isLocal(has) ? whyNotThisModel(has, undefined, modelInId(backend)) : undefined;
       return no("model_unavailable", new Error(why ?? STAYS));

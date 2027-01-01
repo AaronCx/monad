@@ -13,8 +13,8 @@ import { chunk, handover } from "./fixtures/log-events.ts";
 
 /**
  * A session that went from one AI to another, as its next messages find it: which vendor they go to, with which conversation, and that
- * the record of what that one does not know goes with them until it was heard. Nothing in monad moves a session yet, so the tests write
- * the event and its rows. What the record says is handovers.test.ts's and story.test.ts's.
+ * the record of what that one does not know goes with them until it was heard. The tests write the event and its rows themselves: who
+ * moves a session, and when, is next-at-limit.test.ts's. What the record says is handovers.test.ts's and story.test.ts's.
  */
 
 const cleanups: Array<() => unknown> = [];
@@ -112,7 +112,7 @@ function monad(home = newDir(), options: Partial<SessionManagerOptions> = {}) {
   };
   cleanups.push(end);
 
-  /** What a takeover and a return write, and nobody else yet. */
+  /** What a takeover and a return write. */
   const passOn = (id: string, from: HandoverAi, to: HandoverAi) =>
     store.append(id, "error", handover("limit", from, to), () => store.next.passOn(id, { was: ofAi(from), to: ofAi(to) }));
   const goBack = (id: string, from: HandoverAi, to: HandoverAi) =>

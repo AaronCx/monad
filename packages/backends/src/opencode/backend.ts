@@ -13,7 +13,7 @@ import {
 } from "@aaroncx/engine";
 import { NO_ENDS_ANSWER_META_KEY } from "@aaroncx/protocol";
 import type { AcpClientBackend } from "../acp-client.ts";
-import { WRITE_TO_GO_ON } from "../codex/backend.ts";
+import { beginsAnew, WRITE_TO_GO_ON } from "../codex/backend.ts";
 import { GateError } from "../codex/gate.ts";
 import { QUOTA_EXCEEDED } from "../limit.ts";
 import { orAPicture } from "../vendor-pictures.ts";
@@ -203,7 +203,7 @@ async function converse(acp: AcpClientBackend, known: string | undefined, hooks:
   }
   await acp.newSession();
   if (known !== undefined) {
-    hooks.onError({ message: "opencode does not have this conversation any more, so it does not know what was said before. A new one begins here.", agentSessionId: known });
+    hooks.onError({ message: beginsAnew("opencode does not have this conversation any more", hooks), agentSessionId: known });
   }
 }
 

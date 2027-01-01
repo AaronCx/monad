@@ -1,6 +1,16 @@
 import type { ContentBlock, SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
 import { attachmentOf, gatedHarness, shownSize } from "@aaroncx/engine";
-import { cleanDisplayName, type MonadErrorNotification, modelInId, type PermissionsNotification, readableParts, TEXT_KIND } from "@aaroncx/protocol";
+import {
+  BACKEND_META_KEY,
+  cleanDisplayName,
+  HandoverSchema,
+  type MonadErrorNotification,
+  modelInId,
+  type PermissionsNotification,
+  REPLAY_COUNT_META_KEY,
+  readableParts,
+  TEXT_KIND,
+} from "@aaroncx/protocol";
 import { allowsColor } from "./terminal.ts";
 
 /**
@@ -19,7 +29,7 @@ export interface RendererOptions {
   thoughts?: boolean;
   /** Print the "--- live ---" divider when replay completes (attach). */
   divider?: boolean;
-  /** The session's backend id, which decides what a replay calls the agent. */
+  /** The session's backend id, which decides what a replay calls the agent. claude-acp where it is absent. */
   backend?: string;
 }
 
@@ -30,6 +40,15 @@ type BufferedItem =
 
 /** An event of the log's kind "error" with `notice` tells of something, and nothing failed (decision record 0014). */
 const errorLine = ({ message, notice }: MonadErrorNotification): string => (notice === true ? message : `error: ${message}`);
+
+/** What a replay calls the agent of a backend. */
+const labelOf = (backend: string): string => (modelInId(backend) === undefined ? (gatedHarness(backend)?.toLowerCase() ?? "claude") : "agent");
+
+/** What the answer to session/load says of the replay, for beginLive: how many updates it has, and the backend that it begins with. */
+export function replayOf(loaded: { _meta?: Record<string, unknown> | null } | undefined): [count: number, backend?: string] {
+  const { [REPLAY_COUNT_META_KEY]: count, [BACKEND_META_KEY]: backend } = loaded?._meta ?? {};
+  return [typeof count === "number" && count >= 0 ? count : 0, typeof backend === "string" ? backend : undefined];
+}
 
 const codeOf = (char: string): string => `\\u{${char.codePointAt(0)?.toString(16)}}`;
 
@@ -111,7 +130,11 @@ export class Renderer {
   private wentLive: () => void = () => {};
   private readonly thoughts: boolean;
   private readonly divider: boolean;
-  private readonly agentLabel: string;
+  /** What the session runs on, as far as it was told here. Another AI can take it over and give it back. */
+  backend: string;
+  private agentLabel: string;
+  /** Another AI has the session since the last text of one. Its first text says whose it is, live too. */
+  private isAnew = false;
   private readonly useColor: boolean;
   private buffer: BufferedItem[] | undefined = [];
   private expectedReplay = 0;
@@ -126,8 +149,8 @@ export class Renderer {
   constructor(options: RendererOptions = {}) {
     this.thoughts = options.thoughts ?? false;
     this.divider = options.divider ?? false;
-    const backend = options.backend ?? "";
-    this.agentLabel = modelInId(backend) !== undefined ? "agent" : (gatedHarness(backend)?.toLowerCase() ?? "claude");
+    this.backend = options.backend ?? "claude-acp";
+    this.agentLabel = labelOf(this.backend);
     this.useColor = Boolean(process.stdout.isTTY) && allowsColor(process.env);
     this.live = new Promise((resolve) => {
       this.wentLive = resolve;
@@ -163,7 +186,7 @@ export class Renderer {
       this.buffer.push({ type: "error", params });
       return;
     }
-    this.renderNotice(errorLine(params));
+    this.renderError(params);
   }
 
   /** Handles one incoming _monad.sh/permissions_changed extension notification. */
@@ -177,10 +200,13 @@ export class Renderer {
 
   /**
    * Called once the replay count is known (0 for run). Flushes the buffer;
-   * anything beyond the count is live.
+   * anything beyond the count is live. `backend` is the one that the replay
+   * begins with, which an older monadd does not say.
    */
-  beginLive(expectedReplay: number): void {
+  beginLive(expectedReplay: number, backend = this.backend): void {
     this.expectedReplay = expectedReplay;
+    this.backend = backend;
+    this.agentLabel = labelOf(backend);
     this.maybePrintDivider();
     this.flush();
     this.watchReplay();
@@ -201,8 +227,10 @@ export class Renderer {
     for (const item of buffered) {
       if (item.type === "update") {
         this.renderUpdate(item.params);
+      } else if (item.type === "error") {
+        this.renderError(item.params);
       } else {
-        this.renderNotice(item.type === "error" ? errorLine(item.params) : item.params.message);
+        this.renderNotice(item.params.message);
       }
     }
   }
@@ -284,18 +312,13 @@ export class Renderer {
       case "agent_message_chunk": {
         const text = contentText(update.content);
         this.partMessages(update.messageId);
-        if (replay) {
-          if (this.openStream !== "agent") {
-            this.ensureLine();
-            print(`${prefix}${this.agentLabel}: `);
-            this.openStream = "agent";
-          }
-          print(text);
-          return;
-        }
         if (this.openStream !== "agent") {
           this.ensureLine();
+          if (replay || this.isAnew) {
+            print(`${prefix}${this.agentLabel}: `);
+          }
           this.openStream = "agent";
+          this.isAnew = false;
         }
         print(text);
         return;
@@ -344,6 +367,22 @@ export class Renderer {
         // changes: stored in the daemon's log, not rendered in M1.
         return;
     }
+  }
+
+  /** With what follows from it where it says that another AI has the session from here on. */
+  private renderError(params: MonadErrorNotification): void {
+    this.renderNotice(errorLine(params));
+    const handover = HandoverSchema.safeParse(params.handover).data;
+    if (handover === undefined) {
+      return;
+    }
+    const { why, to } = handover;
+    if (why === "limit") {
+      this.renderNotice(`To go back: monad back ${params.sessionId}`);
+    }
+    this.backend = to.backend;
+    this.agentLabel = modelInId(to.backend) === undefined ? labelOf(to.backend) : displayLine(to.name);
+    this.isAnew = true;
   }
 
   private renderNotice(text: string): void {

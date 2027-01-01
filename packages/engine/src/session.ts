@@ -20,6 +20,7 @@ import type {
   EventKind,
   EventRecord,
   Handover,
+  HandoverAi,
   HeldFor,
   OptionRefusedPayload,
   OptionsChangedPayload,
@@ -59,7 +60,7 @@ import {
   resolvePhysicalPath,
 } from "./containment.ts";
 import { isClaudeCode, onlyTalks, whyNoSession, whyNotThisModel } from "./gated-harness.ts";
-import { hasMessages, ownPart, promptsLetOut, recordFor, withHandover } from "./handovers.ts";
+import { didMeanwhile, hasMessages, ownPart, promptsLetOut, recordFor, withHandover } from "./handovers.ts";
 import { aiOf, type NextAi } from "./next-tables.ts";
 import { monadStateDir } from "./paths.ts";
 import {
@@ -105,6 +106,7 @@ import {
   bringsBack,
   callsWithoutEnd,
   clauseOf,
+  comesBack,
   goesOn,
   hasPicture,
   named,
@@ -113,6 +115,8 @@ import {
   onlyRegistered,
   saidInChat,
   shouldWorkAgain,
+  standsInHere,
+  toGoBack,
   whyPassedOver,
 } from "./takeover.ts";
 import { shortensUnsaid, turnOf } from "./usage.ts";
@@ -136,8 +140,8 @@ const INVALID_PARAMS_ERROR_CODE = -32602;
 export const IDLE_END_MS = 30 * 60 * 1000;
 
 /**
- * Why a phone's message, the queue it would go to, or another provider was refused (SessionManager.submit, withdraw,
- * setOptions). The code is the app API's for it (decision record 0014).
+ * Why a phone's message, the queue it would go to, another provider or a return to the first AI was refused (SessionManager.submit,
+ * withdraw, setOptions, goBack). The code is the app API's for it (decision record 0014).
  */
 export class SessionWriteError extends Error {
   constructor(
@@ -521,6 +525,12 @@ export interface BackendHooks {
   /** Record the vendor adapter's own session id for restore-on-restart. */
   setAgentSessionId(agentSessionId: string): void;
   /**
+   * Whether a conversation that begins anew in this session hears from monad what was said before: with the next message goes a record
+   * of the chat. For a backend that says in the log that a conversation is gone. Optional, and "no" where it is absent. It is "no" too in
+   * every session that no other AI ever took over.
+   */
+  hearsRecord?(): boolean;
+  /**
    * Append an error event visible to subscribers and in replays. Backends use
    * this for degradations that must never be silent, such as a failed vendor
    * session/load after a daemon restart (context not restored).
@@ -703,6 +713,8 @@ interface LiveSession {
   /** One was started for that, so vendors end and start here without a word from anybody. */
   hasDecided?: boolean;
   backendStarting?: Promise<SessionBackend>;
+  /** The return to its first AI that runs, with its answer for whoever wants one meanwhile (goBack). */
+  goesBack?: Promise<boolean>;
   /** For which AI that one was started (startedFor). The session can have gone to another one since, also by another monadd. */
   runs?: string;
   /** What the AI did not know of the chat as the message of the running turn was made, which has the record of it (forVendor). */
@@ -1423,9 +1435,11 @@ export class SessionManager {
    * A session in which nothing asks asks again from the moment a switch to review or fix begins, also when that fails.
    */
   async setMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
-    const why = mode === "interactive" ? undefined : onlyTalks(this.mustGet(id).backend);
+    const record = this.mustGet(id);
+    const why = mode === "interactive" ? undefined : onlyTalks(record.backend);
     if (why !== undefined) {
-      throw new Error(why);
+      const first = this.standsIn(record)?.first;
+      throw new Error(first && onlyTalks(first.backend) === undefined ? `${why} ${toGoBack(id, first.name)}` : why);
     }
     const session = this.ensureLive(id);
     if (session.switching) {
@@ -3111,6 +3125,118 @@ export class SessionManager {
   }
 
   /**
+   * Who has a session in place of its first AI, since that one reached its limit in it, and until when it is at that, where its vendor
+   * said so. Undefined where the first one has it.
+   */
+  standsIn(record: SessionRecord): { first: HandoverAi; now: HandoverAi; until?: string } | undefined {
+    const first = this.store.next.ofSession(record.id).find((ai) => ai.first);
+    if (first === undefined || first.ai === aiOf(record.backend, record.model)) {
+      return undefined;
+    }
+    const list = this.store.next.list();
+    return { first: named(first, list), now: named(record, list), ...(first.limitedUntil === undefined ? {} : { until: first.limitedUntil }) };
+  }
+
+  /**
+   * The first AI of a session has it again, with what it ran on and its own conversation: a person wants that, before its limit is over
+   * too, and monad never does it by itself. In one step with the line that says so. Nothing is sent. The next message goes to that one,
+   * with the record of what was done since (recordBefore), and is passed on once more where the limit holds still.
+   *
+   * It holds the lock of a turn, as a switch of the mode does (switchMode): the program of the one that stood in ends first, and a message
+   * that comes meanwhile waits and goes to the first one. What nothing asked about ends as at a takeover: it was chosen for the other one.
+   * So does a review or a fix that somebody began with that one, where the first one cannot do it: every session in which another AI took
+   * over was one to talk with (mayGoOn), and nothing else leads back to that at the computer.
+   *
+   * Safe to repeat: false where nobody stands in, and then nothing was changed. Whoever wants it while it runs already waits for that and
+   * has the same answer. Throws SessionWriteError: `turn_running` while an answer or a switch of the mode runs, here or in another monadd,
+   * and `session_closed`.
+   */
+  async goBack(id: SessionId, by: Answerer = { kind: "computer" }): Promise<boolean> {
+    this.endAbandoned(id);
+    if (this.mayGoBack(id) === undefined) {
+      return false;
+    }
+    if (this.shuttingDown) {
+      throw new Error(SHUTTING_DOWN);
+    }
+    const session = this.ensureLive(id);
+    session.goesBack ??= this.giveBack(session, by).finally(() => {
+      session.goesBack = undefined;
+    });
+    return await session.goesBack;
+  }
+
+  private async giveBack(session: LiveSession, by: Answerer): Promise<boolean> {
+    const { id } = session;
+    if (!session.promptLock.tryAcquire("reopen")) {
+      throw stillWorks(id);
+    }
+    try {
+      await session.backendStarting?.catch(() => undefined); // Whoever waits for that start takes its backend into the session first.
+      await this.dropBackend(session);
+      this.mustBeOpen(session, "the session was closed meanwhile");
+      if (this.mayGoBack(id) !== undefined) {
+        this.endPermissions(id, "handover", by); // Before the line, as at a takeover.
+      }
+      for (;;) {
+        const change = this.mayGoBack(id);
+        if (change === undefined) {
+          return false; // Another monadd did it meanwhile.
+        }
+        const { was, first, now, ends } = change;
+        const others = didMeanwhile(this.store.replay(id));
+        const line: ErrorPayload = { message: comesBack(first.name, others, ends), notice: true, handover: { why: "back", from: now, to: first } };
+        try {
+          this.appendAndPublish(id, "error", line, () => {
+            this.store.next.goBack(id, was);
+            if (ends) {
+              this.store.setMode(id, "interactive");
+            }
+          });
+          if (ends) {
+            this.changed({ sessionId: id, kind: "mode" });
+          }
+          const waited = session.heldFor;
+          session.heldFor = undefined; // Another model was for the one before. This one has its own, and goes on from the next message.
+          this.waitsAnew(session, waited);
+          return true;
+        } catch (error) {
+          if (!(error instanceof BackendChangedError)) {
+            throw error;
+          }
+        }
+      }
+    } finally {
+      session.promptLock.release();
+      // Another live monadd that began to work in the session meanwhile goes on with the queue as its turn ends.
+      if (this.takenOver(id) || !this.startNext(id, session)) {
+        this.scheduleIdleEnd(id, session);
+      }
+    }
+  }
+
+  /**
+   * What goBack changes as things are: who the session goes from and to, and the mode that `ends` because the first one does not have it.
+   * Undefined where nobody stands in. Throws where it cannot be.
+   */
+  private mayGoBack(id: SessionId): { was: RunOptions; first: HandoverAi; now: HandoverAi; ends?: SessionMode } | undefined {
+    const record = this.mustGet(id);
+    const standsIn = this.standsIn(record);
+    if (standsIn === undefined) {
+      return undefined;
+    }
+    if (record.status === "closed" || this.closing.has(id)) {
+      throw new SessionWriteError("session_closed", `session ${id} is closed`);
+    }
+    if (this.live.get(id)?.switching || this.takenOver(id)) {
+      throw stillWorks(id);
+    }
+    const { first, now } = standsIn;
+    const ends = record.mode !== "interactive" && onlyTalks(first.backend) !== undefined ? record.mode : undefined;
+    return { was: runOptions(record), first, now, ends };
+  }
+
+  /**
    * Another model or effort for a session (decision record 0014, "Model and effort"): it holds from the next prompt
    * on, a waiting message's included, and a running turn goes on with what it has. In the log and on the record in one
    * step. Which are offered is the caller's to know. That the harness stays, and an address that the id names, is checked
@@ -3183,7 +3309,9 @@ export class SessionManager {
     const inLoop = was?.kind === "native" && is?.kind === "native"; // Anything else keeps the model that its id names, too.
     const moves = inLoop && this.receiverOf !== undefined && from !== undefined && to !== undefined && from !== to;
     if (is === undefined || (!moves && !isDeepStrictEqual(inLoop ? { ...was, model: "" } : was, inLoop ? { ...is, model: "" } : is))) {
-      throw new Error(`session ${record.id} stays on its harness and provider: ${record.backend} cannot become ${backend}`);
+      const standsIn = this.standsIn(record);
+      const why = `session ${record.id} stays on its harness and provider: ${record.backend} cannot become ${backend}`;
+      throw new Error(standsIn ? standsInHere(record.id, standsIn.now.name, standsIn.first.name) : why);
     }
     const receiver = this.receiverOf?.(backend);
     if (moves && !receiver) {
@@ -4266,6 +4394,7 @@ export class SessionManager {
           }
           newConversation(agentSessionId);
         },
+        hearsRecord: () => parseBackendId(record.backend)?.kind !== "native" && (next !== undefined || this.store.next.ofSession(id).length > 0),
         onError: whileOpen((payload) => {
           this.appendAndPublish(id, "error", payload);
         }),
@@ -4376,6 +4505,10 @@ export class SessionManager {
     return record;
   }
 }
+
+/** Why a session does not go back to its first AI now (SessionManager.goBack). */
+const stillWorks = (id: SessionId): SessionWriteError =>
+  new SessionWriteError("turn_running", `session ${id} still works on an answer, or its mode is being switched: wait until that is done, or stop it first`);
 
 /** For the event that ends a turn: what the turn ran on and used, as far as `answer` says it, or that its message was never let out. */
 function endOf(session: LiveSession, answer?: PromptResponse): { turn: Turn } | ReturnType<typeof notSentOf> {

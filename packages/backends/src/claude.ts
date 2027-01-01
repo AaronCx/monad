@@ -1294,14 +1294,26 @@ export const CLAUDE_HARNESS: AcpHarness = {
 };
 
 /**
+ * What becomes of a session whose conversation could not be restored, as a clause for the log, and the vendor's error where it gave one.
+ * Right behind "what was said before" that error would read as what was said.
+ */
+const startsFresh = (hooks: BackendHooks, error?: unknown): string => {
+  const [clause, leadsTo] = hooks.hearsRecord?.()
+    ? ["starting a fresh session, and monad tells it what was said before", ". The error was: "]
+    : ["previous context was NOT restored, starting a fresh session", ": "];
+  return error === undefined ? clause : `${clause}${leadsTo}${errorMessage(error)}`;
+};
+
+/**
  * BackendFactory for SessionManager. Per session it spawns the vendor agent
  * and either creates a fresh vendor session (session/new) or, when the
  * record carries an agentSessionId from before a daemon restart, restores it
  * via vendor session/load. Both carry vendorSessionMeta(record).
  *
  * A failed or unsupported restore is never silent: an error event is
- * appended through hooks.onError saying context was not restored, then a
- * fresh vendor session is started so the user can keep working. Either way
+ * appended through hooks.onError saying context was not restored, or that
+ * monad tells it where another AI had the session too, then a fresh vendor
+ * session is started so the user can keep working. Either way
  * the vendor mode is set next, and a session whose mode cannot be set does
  * not start (the error reaches the caller, which logs it).
  */
@@ -1404,15 +1416,13 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
               throw error;
             }
             hooks.onError({
-              message: `vendor session/load failed; previous context was NOT restored, starting a fresh session: ${errorMessage(error)}`,
+              message: `vendor session/load failed; ${startsFresh(hooks, error)}`,
               agentSessionId: record.agentSessionId,
             });
           }
         } else {
           hooks.onError({
-            message:
-              "vendor agent does not support session/load; previous context was NOT " +
-              "restored, starting a fresh session",
+            message: `vendor agent does not support session/load; ${startsFresh(hooks)}`,
             agentSessionId: record.agentSessionId,
           });
         }
