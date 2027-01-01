@@ -45,8 +45,8 @@ realtest:
 # As it goes to the store, where nothing of `#if DEBUG` may exist: the keys that tests use, the computer's side of the proof, the
 # computers of the demo, and the way to a monadd of a test on this device. The other name shows that the look is at the right place.
 # The names of types and functions are in this file because it is not stripped. A text as short as MONAD_APP_PORT is not in it, whether
-# the code is there or not, so the look is for the name of the function that takes the port.
-DEBUG_NAMES = Software(Request)?Key|ProofComputer|Fake(Machine|Harnesses|Door|Mixed|Secrets|Network|Home|Line|Photos)|Demo(Phone|Terminal|Photos)|loopbackPort
+# the code is there or not, so the look is for the names of the functions that take the port, and the code of a test in the place of the camera.
+DEBUG_NAMES = Software(Request)?Key|ProofComputer|Fake(Machine|Harnesses|Door|Mixed|Secrets|Network|Home|Line|Photos)|Demo(Phone|Terminal|Photos)|loopbackPort|codeOfATest
 release: generate
 	xcodebuild -project Monad.xcodeproj -scheme Monad -configuration Release -destination 'generic/platform=iOS Simulator' \
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) CODE_SIGNING_ALLOWED=NO build
