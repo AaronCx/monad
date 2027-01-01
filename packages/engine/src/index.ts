@@ -30,6 +30,7 @@ export * from "./sockets.ts";
 export * from "./store.ts";
 export * from "./story.ts";
 export * from "./summary.ts";
+export { standsInHere } from "./takeover.ts";
 export * from "./transport/index.ts";
 export * from "./usage.ts";
 export * from "./vendor-commands.ts";

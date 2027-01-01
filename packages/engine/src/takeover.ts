@@ -54,6 +54,17 @@ export const shouldWorkAgain = (name: string, id: string): string => ` ${name} s
 /** The same for those who were at their limit in this chat before: without it nobody passes the chat on to them, also once they work. */
 export const bringsBack = (names: string[], id: string): string => ` For ${names.join(" or ")} run this first: monad back ${id}`;
 
+/** The chat's line for a person as its first AI has it again, to whom nothing was sent yet. `stoodIn` is who had the chat meanwhile. */
+export const comesBack = (first: string, stoodIn: string[]): string =>
+  `${first} goes on here from your next message. It hears what ${new Intl.ListFormat("en-GB").format(stoodIn)} did.`;
+
+/** What somebody can do who wants something of the first AI of a chat while another one stands in for it. */
+export const toGoBack = (id: string, first: string): string => `To go back to ${first}, on the computer: monad back ${id}`;
+
+/** What somebody hears who chooses another harness for a chat in which `now` stands in for `first`. */
+export const standsInHere = (id: string, now: string, first: string): string =>
+  `${now} stands in for ${first} in this chat, and no other agent can be chosen for it. ${toGoBack(id, first)}`;
+
 /** The vendor's own words, as a sentence that another one can follow. */
 export const asSentence = (said: string): string => `${said}${/[.!?]$/.test(said) ? "" : "."}`;
 
