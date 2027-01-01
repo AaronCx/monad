@@ -82,9 +82,12 @@ public enum FileName {
     }
 
     /// Nobody allows anything by a name, so one in a script from the right is laid out as it is read, or it would stand there backwards. It is one piece among
-    /// the words around it, and its ending stays at the end. What steers a line is written out all the same. `most`: letters of it.
+    /// the words around it, and its ending stays at the end: a mark before it keeps an ending such as ".7z" together. What steers a line is written out all the
+    /// same. `most`: letters of it.
     public static func readable(_ name: String, atMost most: Int = .max) -> String {
         let shown = Exact.shown(name, fromTheLeft: false), start = Exact.cut(shown, to: most)
-        return shown == Exact.shown(name) ? start : "\u{2066}\(start)\u{2069}"
+        if shown == Exact.shown(name) { return start }
+        let (stem, ending) = cut(start)
+        return "\u{2066}\(stem)\(ending.isEmpty ? "" : "\u{200E}")\(ending)\u{2069}"
     }
 }

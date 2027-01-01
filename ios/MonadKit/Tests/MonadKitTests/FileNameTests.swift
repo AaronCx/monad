@@ -81,8 +81,10 @@ import Testing
     @Test func aNameIsLaidOutAsItIsRead() {
         func isShown(_ name: String, _ shown: String) -> Bool { FileName.shown(name).unicodeScalars.elementsEqual(shown.unicodeScalars) }
         #expect(isShown("build.log", "build.log") && isShown("", "File") && isShown("a\nb.log", #"a\u{A}b.log"#))
-        #expect(isShown("\u{5D0}\u{5D1} 2.txt", "\u{2066}\u{5D0}\u{5D1} 2.txt\u{2069}"))
-        #expect(isShown("\u{5D0}\u{202E}\u{2069}b.txt", "\u{2066}\u{5D0}\\u{202E}\\u{2069}b.txt\u{2069}"))
+        #expect(isShown("\u{5D0}\u{5D1} 2.txt", "\u{2066}\u{5D0}\u{5D1} 2\u{200E}.txt\u{2069}"))
+        // Its ending would stand on both sides of the name without the mark.
+        #expect(isShown("\u{5D0}\u{5D1}.7z", "\u{2066}\u{5D0}\u{5D1}\u{200E}.7z\u{2069}") && isShown("\u{5D0}", "\u{2066}\u{5D0}\u{2069}"))
+        #expect(isShown("\u{5D0}\u{202E}\u{2069}b.txt", "\u{2066}\u{5D0}\\u{202E}\\u{2069}b\u{200E}.txt\u{2069}"))
         let long = String(repeating: "\u{5D0}", count: 50)
         #expect(FileName.readable(long, atMost: 40).unicodeScalars.elementsEqual("\u{2066}\(long.prefix(40))...\u{2069}".unicodeScalars))
     }
