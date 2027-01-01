@@ -31,7 +31,7 @@ const put = (path: string, content: unknown) => {
 const can = (more: Parameters<typeof claudeCanDecide>[1] = {}, env: Record<string, string> = {}) =>
   claudeCanDecide({ HOME: root, ...env }, { platform: "darwin", managed: join(root, "managed"), ...more });
 /** What the person at the computer is told of a changed address. */
-const where = () => otherAddress(root, join(root, "managed"));
+const where = (env: Record<string, string> = { HOME: root }, platform: NodeJS.Platform = "darwin") => otherAddress(env, { platform, managed: join(root, "managed") });
 
 test("not on Windows, where what it does was never measured, and only with a version that has a judge on the server", () => {
   expect(can()).toBe(true);
@@ -100,6 +100,31 @@ test("nor where the profile that Anthropic's programs share has another address:
   mkdirSync(join(root, ".config", "anthropic", "configs", "folder.json"));
   put(active, "folder");
   expect(can()).toBe("changed_address");
+});
+
+test("on Windows the home folder is the one that Claude Code gets there, and the shared profile is in APPDATA too", () => {
+  // A shell such as Git Bash sets HOME, which Claude Code is not given there (defaultChildEnv).
+  const env = { HOME: join(root, "of-the-shell"), UserProfile: join(root, "me"), AppData: join(root, "roaming") };
+  const on = () => where(env, "win32");
+  const [address, profile] = [{ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" } }, { base_url: "https://gateway.example.com" }];
+  put("of-the-shell/.claude/settings.json", address);
+  put("me/AppData/Roaming/Anthropic/configs/default.json", profile);
+  expect(on()).toBeUndefined();
+  // Without APPDATA it is where Windows has it by itself.
+  expect(where({ USERPROFILE: join(root, "me") }, "win32")).toBe(`${join(root, "me/AppData/Roaming/Anthropic/configs/default.json")} sets base_url.`);
+  for (const [folder, name] of [["roaming/Anthropic", "work"], ["me/.config/anthropic", "default"]] as const) {
+    if (name !== "default") {
+      put(`${folder}/active_config`, name);
+    }
+    put(`${folder}/configs/${name}.json`, profile);
+    expect(on()).toBe(`${join(root, folder, "configs", `${name}.json`)} sets base_url.`);
+    put(`${folder}/configs/${name}.json`, {});
+    expect(on()).toBeUndefined();
+  }
+  put("me/.claude/settings.json", address);
+  expect(on()).toBe(`${join(root, "me/.claude/settings.json")} sets ANTHROPIC_BASE_URL.`);
+  // Elsewhere neither counts.
+  expect(where({ ...env, HOME: join(root, "nobody"), APPDATA: join(root, "me/AppData/Roaming") })).toBeUndefined();
 });
 
 test("nor where monad cannot read which profile is the active one, or which settings an administrator has", async () => {

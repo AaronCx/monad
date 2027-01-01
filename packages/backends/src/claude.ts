@@ -434,8 +434,8 @@ function rulesIn(path: string, starts: "review" | "session"): RefusingRules {
 }
 
 /** The home folder of a process with this environment. */
-export function homeOf(env: Record<string, string | undefined>): string {
-  return envValue(env, process.platform === "win32" ? "USERPROFILE" : "HOME") ?? homedir();
+export function homeOf(env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform): string {
+  return envValue(env, platform === "win32" ? "USERPROFILE" : "HOME", platform) ?? homedir();
 }
 
 /** A rule about files: its tool, with the "!" of an exception, and its path. */
@@ -1266,29 +1266,47 @@ function inSettings({ env = {} }: Record<string, unknown>): string | undefined {
 }
 
 /**
+ * The folders with the profiles that Claude Code shares with Anthropic's other programs. On Windows their own library looks in APPDATA
+ * (READ in the one that the adapter has). Which one Claude Code takes there was never measured, so both count.
+ */
+function profileFolders(env: Record<string, string | undefined>, home: string, platform: NodeJS.Platform): string[] {
+  const shared = join(home, ".config", "anthropic");
+  return platform === "win32" ? [join(envValue(env, "APPDATA", platform) ?? join(home, "AppData", "Roaming"), "Anthropic"), shared] : [shared];
+}
+
+/**
  * What may have Claude Code talk to another address than Anthropic's own, for the person at the computer: a file, and the setting
- * in it. Undefined where nothing does. No phone gets it. `home` is the folder that the vendor's process is given for one, and
- * `managed` that of an administrator's settings.
+ * in it. Undefined where nothing does. No phone gets it. `env` is monadd's own, of which the vendor's process gets what says where its
+ * home is (defaultChildEnv), and `managed` is the folder of an administrator's settings.
  *
  * Read are the settings that Claude Code itself reads, and the profile that it shares with Anthropic's other programs, whose
  * address counts where no setting names one. Not seen: a sign-in that leads to a gateway of a company, settings that a device
  * management keeps, and a proxy that opens the connection. Claude Code itself says there that its judge is missing
  * (VendorDecides.noJudgement).
  */
-export function otherAddress(home: string = homedir(), managed: string | undefined = MANAGED[process.platform]): string | undefined {
-  const profiles = join(home, ".config", "anthropic");
-  const active = join(profiles, "active_config");
-  let looksAt = active;
+export function otherAddress(
+  env: Record<string, string | undefined> = process.env,
+  { platform = process.platform, managed = MANAGED[platform] }: { platform?: NodeJS.Platform; managed?: string } = {},
+): string | undefined {
+  const home = homeOf(env, platform);
+  let looksAt = managed === undefined ? home : join(managed, "managed-settings.d");
   try {
-    const profile = (existsSync(active) && readFileSync(active, "utf8").trim()) || "default";
-    looksAt = managed === undefined ? active : join(managed, "managed-settings.d");
     for (const file of settingsFiles(home, managed)) {
       const found = namesAddress(file, inSettings);
       if (found) {
         return found;
       }
     }
-    return namesAddress(join(profiles, "configs", `${profile}.json`), ({ base_url }) => (isVendorAddress(base_url) ? undefined : "base_url"));
+    for (const profiles of profileFolders(env, home, platform)) {
+      const active = join(profiles, "active_config");
+      looksAt = active;
+      const profile = (existsSync(active) && readFileSync(active, "utf8").trim()) || "default";
+      const found = namesAddress(join(profiles, "configs", `${profile}.json`), ({ base_url }) => (isVendorAddress(base_url) ? undefined : "base_url"));
+      if (found) {
+        return found;
+      }
+    }
+    return undefined;
   } catch {
     return `monad cannot read ${looksAt}.`;
   }
@@ -1322,7 +1340,7 @@ export function claudeCanDecide(
   if (env[BACKEND_CMD_ENV]?.trim() || !isAtLeast(version, DECIDES_SINCE)) {
     return "version_too_old";
   }
-  return otherAddress(env.HOME, managed) === undefined ? true : "changed_address";
+  return otherAddress(env, { platform, managed }) === undefined ? true : "changed_address";
 }
 
 /** Claude Code behind claude-agent-acp: its row in the table of harnesses. */

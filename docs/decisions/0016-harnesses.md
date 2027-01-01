@@ -197,8 +197,10 @@ the words that the list of the next AIs uses too (record 0026).
   second one a moment later has it, which is how the app reads the list as a session is set up (at once, and two seconds later). The sentence with "may"
   promises nothing and stays. Waiting for the look in the request would hold up each connection of a phone, whose first question is this one.
 - **No file of a project changes it,** in a registered folder, a copy or a picked folder (record 0007, "What a project brings").
-- **Not seen:** an address that a device management or the registry of Windows gives, and a proxy that opens the connection. An administrator's
-  folder on Windows is read, and none of this was tried there. A setting that changes between the list and the start is in the next list only.
+- **Not seen:** an address that a device management or the registry of Windows gives, and a proxy that opens the connection. A setting that changes
+  between the list and the start is in the next list only.
+- **On Windows** the home folder is that of `USERPROFILE`, as Claude Code gets no `HOME` there (record 0005), and an administrator's folder is read. The profile that
+  Anthropic's programs share counts in `%APPDATA%\Anthropic`, where their library looks for it there, and in `.config\anthropic`. All of it is READ, and nothing was tried there.
 
 All of these are optional for the reader, and an entry may lack any of them. Claude stays first: an app from before this record
 takes the first entry it can use. The phone sends nothing new. Whole answers are in

@@ -289,7 +289,7 @@ const nextAis: NextList = new NextList({
   harnesses: () => harnesses,
   provider: (backend) => providerNow(backend, process.env, computer()),
   opencode: () => lookAtOpencode.receivers(),
-  otherAddress: () => otherAddress(process.env.HOME),
+  otherAddress: () => otherAddress(),
   clean: keysOut(process.env),
   computer,
   dbPath,
@@ -365,7 +365,7 @@ const claudeDoorRoute = createClaudeDoorRoute({
 const harnesses = new Harnesses({
   // In the state directory, which is no project: the vendor reads the settings of the folder it starts in.
   lookAtClaude: (signal) => lookAtHarness(HARNESSES["claude-acp"], { cwd: stateDir, signal }),
-  otherAddress: () => otherAddress(process.env.HOME),
+  otherAddress: () => otherAddress(),
   gated: {
     "codex-acp": { look: codexLooks({ cwd: stateDir, ...codexTest }), isHere: codexUnavailable(process.platform, process.arch, codexTest.passedOn) === undefined },
     "opencode-acp": {
@@ -404,7 +404,7 @@ const door = new AppDoor({
   lookFor: (backend) => harnesses.lookFor(backend),
   next: nextAis,
   canDecide: () => claudeCanDecide(),
-  otherAddress: () => otherAddress(process.env.HOME),
+  otherAddress: () => otherAddress(),
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,
