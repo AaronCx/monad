@@ -25,6 +25,8 @@ final class Server: @unchecked Sendable {
     private let bodyTaken: Int?
 
     var requests: [String] { lock.withLock { heads } }
+    /// Where it listens once it has started.
+    var port: UInt16? { listener.port?.rawValue }
 
     /// `tls`: what it is behind, as the door for the home network is.
     init(bodyTaken: Int? = nil, tls: NWProtocolTLS.Options? = nil, _ answer: @escaping @Sendable (String, NWConnection) -> Void) throws {

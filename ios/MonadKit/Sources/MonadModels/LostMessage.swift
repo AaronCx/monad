@@ -8,6 +8,8 @@ public enum LostMessage: Equatable, Sendable {
     case again
     /// The chat is too long for its model, and the same one would not take it a second time either.
     case chooseFirst
+    /// It has a file of a kind that is not known here, and this app would send the message without it.
+    case hasOtherFile
 
     /// `rows`: what is here of the conversation, to its end. `hasLeft`: a queue that was asked for after the log said it did not have the message.
     init(_ row: TranscriptRow, in rows: [TranscriptRow], hasLeft: Bool) {
@@ -23,6 +25,11 @@ public enum LostMessage: Equatable, Sendable {
             // It did wait then, so a person took it back.
             if case .refused(let refused)? = end, refused.waits != nil { return }
         }
+        // Another model changes nothing of that.
+        if row.hasOtherFile == true {
+            self = .hasOtherFile
+            return
+        }
         self = .again
         guard end == .stopped(reason: "max_tokens") else { return }
         let choices = rows.compactMap { row in if case .options(let choice) = row.content { (at: row.position, choice) } else { nil } }
@@ -31,7 +38,13 @@ public enum LostMessage: Equatable, Sendable {
     }
 
     /// At the text, for as long as this is so.
-    public var words: String { self == .chooseFirst ? ModelWords.tooLong : ModelWords.didNotArrive }
+    public var words: String {
+        switch self {
+        case .none, .again: ModelWords.didNotArrive
+        case .chooseFirst: ModelWords.tooLong
+        case .hasOtherFile: ModelWords.hasOtherFile
+        }
+    }
 
     /// Of the message that goes out in the place of the one with this number. It is the same at each tap and on every phone, and the computer takes
     /// an id once, so it runs once.

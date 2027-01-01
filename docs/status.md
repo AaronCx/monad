@@ -63,33 +63,15 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app's side is the next row |
 | Claude Code on a local model, in the app | `feat/phone-local-models` | its own pull request: such a chat keeps its model, and agrees once more when the computer wants that. Tried with a stand-in for the computer, not with a real `monadd` and not on an iPhone |
 | Pairing without Tailscale | `feat/pair-at-home` | built on the computer's side, its own pull request: see below. The app does not read the new code yet, and no iPhone has tried it |
-| Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app does not use it yet |
-| A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
-| Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
+| Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app's side is the next row |
+| Photos in a message, in the app | `feat/phone-photos-app` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried with a stand-in for the computer only, not yet with a real `monadd` and not on an iPhone |
+| A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one: see below. The next row uses it |
+| The way through a relay, in the app | `feat/phone-relay` | its own pull request: see below. Tried with monad's own relay and a real `monadd` over loopback, not on a simulator and not on an iPhone |
+| Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app's side is the next row |
+| Text files in a message, in the app | `feat/phone-files` | its own pull request: text files and PDFs, chosen in the browser of iOS, read before they are sent, and made shorter where they are too long. See below. Not on an iPhone yet |
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
-| A trial with real models | `fix/real-models` | its own pull request: see below. On one computer with Ollama, not from a phone |
 | 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
 | 7, 8 and 10 | | not started |
-
-## A trial with real models
-
-2026-12-31, on `fix/real-models`. Until then no session of this kind had met a real local model since the pictures, the text files and Claude Code on a local model were built. The trial ran on a graphics card with 16 GB and Ollama 0.40.26, with the pinned Claude Code and in monad's own loop: two
-photos and their comparison, a text file, a repair with approvals, a restart, long chats that were shortened, a stop, two chats at once, and four small tasks over and over, whose results were checked by running them.
-
-| Model | What was seen |
-|---|---|
-| gemma4:12b | all of it right in both, 2 to 13 seconds an answer |
-| Qwen3.8 27B (3 bits) | all of it right in both; 4 to 12 seconds an answer in monad's own loop, 40 to 60 in Claude Code |
-| gpt-oss:20b (no pictures) | fast, and the reason for most of what changed |
-
-- **A tool call that nobody can read ended the turn** with words of Ollama's. It is asked for again now, at most twice in a row (record 0011, "Retries").
-- **Giving a model back what it thought before a call** was tried in monad's own loop on an Ollama: 40 of 40 small tasks done, and 35 of 39 without. That can still be chance (one-sided p = 0.055), and it is a change to the loop, so it is not in: it waits for a run of the dev suite like every other such change
-  (`bench/JOURNAL.md`, experiment 3). Behind Claude Code it made no difference that counts.
-- **Claude Code's word of where a picture lies** sent gpt-oss after a file that no local model may open. The place is left out (record 0025, "The door").
-- **Why the 27B is slow in Claude Code:** MEASURED with 65,536 tokens, which Claude Code gets, 81 of 100 parts of the model lie on the card and it writes 10 tokens a second; with 49,152 it is 89 and 20, and with the 32,768 of monad's own loop all of it and 44. gemma4:12b and gpt-oss:20b fit whole with
-  65,536. Whoever has such a model can write `"contextWindow": 49152` for it into `providers.json`. monad does not do that by itself yet.
-- Two messages of an agent in a row no longer run together in the terminal and in the search.
-- Known and open: `read_file` of monad's own loop gives a model no picture, also one that sees.
 
 ## Pictures for a local model in Claude Code
 
@@ -141,6 +123,108 @@ the rules, what gets worse and what was measured.
 - **The log has a name and no bytes.** The pictures are in a folder of monad's for a while: the oldest go when 2 GB are full, and a sentence stands for one that is gone.
 - `photos-examples.json` is for the app's tests. An older app shows such a message as a link, and sends none.
 - Not tried: a real model, an iPhone, and a slow line.
+
+## Photos in a message, in the app
+
+Built 2026-12-31 on `feat/phone-photos-app`. A person chooses up to five photos, in a conversation or for a new session, and the agent sees them. The computer's half is
+`photos-v1`, in a pull request of its own. [The iPhone guide](../ios/README.md#photos-in-a-message) says what a person sees.
+
+| Command | Result |
+|---|---|
+| `make test` | 2,331 pass, 0 fail: 898 of the engine (`MonadKit`), 1,433 of what the screens know and do (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the drawn photos is in the release |
+| the UI tests, the pictures of the gallery, `make realtest` | not run when this was written: they need a simulator with iOS 27, and the last one a `monadd` with `photos-v1` |
+| an iPhone | not tried |
+
+- **What goes out is drawn anew**: at most 2,000 pixels on its longest edge and at most 1,500,000 bytes, the right way up, without anything that the camera wrote. The same file
+  gives the same bytes, and with them the same hash.
+- **The photos go first, one after the other, and then their message.** Its number and its finger come after the last photo. A break of the line is tried once more by itself,
+  and "Again" sends only what is missing. What was sent behind such a message stays on the phone with it, also when that one is taken back.
+- **Nothing goes to a model that cannot see**, to one of which that is not known, or to somebody else than at the tap. That is asked again before each photo and before the message.
+  Who gets a chat goes by what the computer says of it, not by its title. While another model is being chosen the message waits, and can be taken back. When no answer comes to that
+  choice, nobody knows who would get the photos, so the message stays on the phone until somebody taps "Again".
+- **Nobody signs a message in a conversation before each of its photos was to be seen.** Each photo tells what stands in its place: a spinner, a sign, the picture, or the picture with
+  at least half of it on screen. The app asks for the finger once each was there that last way, and while at least half of the place of all of them is on screen. They need not be there
+  at the same time, because five do not fit above the keyboard of a folded phone. Each screen of a conversation counts for itself, and what it saw goes with it and with the message.
+  Without that the app asks for no finger, and says which it is: the photos are not on screen, one is not there yet, one did not come through, or not each was looked at. What did
+  not come is loaded again by a tap on it, and the app says that too. A photo that this app cannot show, or that is neither on the phone nor on the computer, is said before the finger,
+  with what to do: take the message back and that photo out. A session in which nothing is signed waits for none of this.
+- **There is room to see them.** Long words below them scroll in a box of their own, and the keyboard closes when a message with photos is sent that needs a finger. For a start the
+  sheet in which they were chosen has to be open, and the photos can be scrolled away there or behind the page that says who gets the chat.
+- **The photos of what was not sent are on the phone's disk** beside the draft and the outbox, and are written in one transaction with them. Where the disk has no room for
+  the photos, the words are kept without them, and the photos stay in memory until the app ends or the session is archived. After that such a message does not go out alone: it says
+  that a photo of it is gone. They go with the message, and are wiped from the file. Those of a conversation are not kept there.
+- **A new session has its photos in memory only.** Its sheet cannot be pulled away while there are some, and "Stop" ends the start before anything has begun.
+
+Measured in a simulator with iOS 26.5, in a small app of its own:
+
+- The app stays active while the picker is open, with its search and without, so the lock of the app does not cover it there.
+- iOS can take a row away and put it back without saying again that it is on screen. So a row says its last word again when it comes back.
+- iOS puts the copy that it hands over into the caches of the app, in the folder with the name of the app, and one stays there when the app ends in the middle of that. So
+  pictures there are deleted at each start.
+
+Measured on a Mac with macOS 27.2, in a small Catalyst app with those parts of the views that tell what is on screen:
+
+- "To the newest" makes the rows anew, and an old one can speak after the new one has. So each row has an identity, and takes back only what it said itself.
+- A photo is told as seen when its picture comes after its place is on screen, when it comes before that, when a sheet over it goes, and in the new row after "To the newest".
+- With 200 points above the keyboard two of five photos were seen, and all five once the keyboard had gone, also where somebody had scrolled up by 30 points before.
+
+What only an iPhone can show:
+
+- The lock and its cover with the picker open: after a minute elsewhere, and while it is folded and unfolded.
+- A photo that is only in iCloud, with a connection and without one. RAW, Live Photos, HDR and 48 megapixels: colours, time and memory.
+- That the copy which iOS hands over is in the same folder there and none is left in it, and whether it is encrypted while the phone is locked.
+- A signed message with five photos and long words on the outer screen, upright and on its side, and with the largest letters: whether each photo and "Again" can be reached there.
+- Five photos on the go and in weak Wi-Fi: how long they take, and whether the conversation goes on meanwhile. One that takes longer than 30 seconds, through Tailscale.
+- Leaving the app, or locking the phone, right after "Send". Face ID after a long upload.
+- VoiceOver on a photo in the field. And whether a photographed screen can still be read at 2,000 pixels, by a person and by the model.
+
+Limits that remain:
+
+- Photos that went up before a "Take back" stay on the computer until their room is needed: there is no request that deletes them.
+- Whoever goes back to an app of before loses the photos of messages that were not sent, and "Again" sends their words alone.
+- There is no camera button, no pasting, and no bar that shows how much of a photo has gone. Mixed sessions and the words of a no have no photos.
+
+## Text files in a message, in the app
+
+Built 2027-01-01 on `feat/phone-files`, on top of the photos and of the way through a relay. A person chooses logs, code, tables and PDFs in the browser of iOS, in a conversation or for a new
+session, and every model reads them. The computer's half is `files-v1`, above. [The iPhone guide](../ios/README.md#text-files-in-a-message) says what a person sees.
+
+| Command | Result |
+|---|---|
+| `make test` | 2,574 pass, 0 fail: 1,019 of the engine (`MonadKit`), 1,555 of what the screens show (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the made-up files is in the release |
+| the UI tests of files and photos, the pictures of the gallery | on the simulator of the iPhone Duo 19 pass, and 5 skip: the picker and the browser of iOS, which run only when asked for, and the end of 3 that turn the phone, which that simulator did not do. The 92 pictures of files are drawn and looked at |
+| `make realtest` | its two tests with files and photos pass, against a real monadd with pretend models. A local model got the name and the text of a file, and after a new start of the app a photo and a file that went to Claude Code came back from the computer |
+| an iPhone | not tried |
+
+- **A file in UTF-8 goes out as it is, byte for byte.** A few broken places get a sign each, and the app counts them. UTF-16 is known by its mark, and of anything else the encoding is guessed, which the
+  app says for as long as the file is in the field. The rules of the computer are asked before anything goes up, so nothing comes back for its form.
+- **Of a PDF the text goes, page after page, until the room is full.** Where most pages have less than 40 letters the app asks whether the pages should go as photos. White letters on white are text too, and
+  an agent follows them where nobody has seen them, so the screen of the file says that all the text in the PDF is there.
+- **The app asks what a file is before anything of it is loaded.** One of more than 20 MB that is not on the phone needs a yes, and a large film or an archive is not fetched at all. While iOS
+  lends a file only its bytes are taken, because iOS ends an app that keeps one for long in the background. All else comes after it was given back.
+- **The 256 KB are of the words and the files together.** The app says how much room is left once that is less than half, and sends nothing that is too much. A file that is longer by itself goes as its
+  beginning or its end, cut at a line near there, and its name says so. A model can have room for less, so a file of 2 KB or more can be cut in half, also more than once.
+- **Where a message is signed the card of each file has to have been on screen.** It has the whole name, the size and the first lines that have something in them, and it is so low that half of it always fits. Of
+  the cards one has to be there at the finger: five can be higher than the screen, and then nobody could ever sign. A tap shows all of the file, and those are the bytes that are signed.
+- **What is known of a file stays with its message**, on the phone's disk too. A message has only hashes and names, and with the name alone a file that was taken back would return as a photo.
+- **A message for which the model has no room can come back into the field** with its words, photos and files. Until now another model was the only way on. The old one stays where it was.
+
+What only an iPhone can show:
+
+- The browser of iOS: whether folders are grey in it, whether it loads a file from iCloud before the app is asked, and what other places say of a file that is not here.
+- The browser while the phone is folded, and its keyboard when the lock of the app comes.
+- What PDFKit makes of papers with two columns and of tables, and the memory and time for a PDF of 100 MB.
+- A file from iCloud over a slow line, and one that a program is still writing.
+- A signed message with five files on the outer screen with the largest letters, and VoiceOver on the menu, the cards and a long text.
+
+Limits that remain:
+
+- A document of a word processor or a spreadsheet is no text for the app. It can be saved as a PDF first, and the app says so.
+- Files do not come by pasting, by dragging or from the share sheet of another app. Mixed sessions and the words of a no have none.
+- Files that went up before a "Take back" stay on the computer until their room is needed, as photos do.
+- Whoever goes back to an app of before loses the files of messages that were not sent.
 
 ## Claude Code on a local model
 
@@ -244,9 +328,30 @@ Built 2026-12-30 on `feat/relay`, on top of the door for the home network. `mona
 phone calls it, and it joins the two. It cannot read what passes, and it needs neither monadd nor a state directory there. Decision record 0023, "The relay", has what is said on the wire, the limits, and what whoever runs one can see.
 
 - `monad device expose --relay <host:port>` has monadd keep a line to one while a phone is paired, and prints the line that starts it. What comes through leads to a TLS door of its own on loopback, so nothing listens in the home network for it.
-- `ways` in the machine's answer has one more kind, `relay`. The app comes next: it asks the relay with CONNECT, which iOS can do by itself, and an app that does not know the kind leaves it out.
+- `ways` in the machine's answer has one more kind, `relay`. The app asks the relay with CONNECT, which iOS can do by itself (next section), and an app that does not know the kind leaves it out.
 - The relay's tests also ran on Linux, in a container, and so did the compiled program without rights and without a file that it could write. Not tried: a real server, a router, an iPhone, and a Mac's question about the local network.
 - Nobody pairs through it. A phone pairs over Tailscale, or since "Pairing without Tailscale" above at home.
+
+## The way through a relay, in the app
+
+Built 2026-12-31 on `feat/phone-relay`, on top of the way home and of the photos. On the go without Tailscale the phone reaches the computer through the relay that the computer named. Nobody chooses that by
+hand, and a conversation that is open goes on when the way changes. `ios/README.md`, "Through a relay of your own", has the rules.
+
+- `AwayTransport` stands in the place of Tailscale below `WaysTransport`, which knows nothing of it. It knocks at Tailscale and at the relay before anything goes out, because what goes out into silence is lost,
+  and nobody can tell then whether it arrived. A message goes out again by itself only when no connection was made.
+- What the relay passes on is TLS 1.3 with the computer itself, with the same look at its key as at home. The relay hears the computer's name and nothing else.
+- With a computer that names no relay nobody knocks, and everything goes as before. Only Settings, while it is open, asks a computer that could name one every five seconds whether it does by now.
+- Photos go that way too, up and down. Settings names the way that is used, and says what to look at where neither Tailscale nor the relay answers.
+- Tried by hand on a Mac, with monad's own relay and a real `monadd` of the same source on loopback and the app's own model without its screens: paired, Tailscale gone in the middle of an answer of 4000 pieces, each of which came once and in order,
+  a message, a photo of 1.5 MB up and down, 30 requests at once, the relay gone and back, Tailscale back, the relay switched off at the computer, and the phone taken off there while it came through the relay. Tailscale was a stand-in in that.
+
+Limits that remain:
+
+- No iPhone and no simulator has used it: the test of the screens for it was only compiled. Not known: what iOS's App Transport Security says of the computer's name at a relay, whether iOS says as reliably as macOS that
+  no connection was made, how long Tailscale takes to wake up, and mobile data. A real server and a router were not tried either.
+- Pairing needs Tailscale still, and a phone hears of a relay only when it reaches the computer in another way first.
+- A phone that is signed in to Tailscale with another account than at the pairing is refused there and does not try the relay by itself.
+- After a longer stop of `monadd` the phone can stay on the relay until its next reason to look, also when Tailscale works.
 
 ## monadd starts by itself
 

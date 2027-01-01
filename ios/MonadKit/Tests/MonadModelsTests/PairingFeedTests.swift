@@ -939,6 +939,23 @@ actor Between: Transport {
         await app.end()
     }
 
+    /// Each break makes the next wait longer. A conversation can be there long before that is over, and then the computer is there as well.
+    @Test func aLiveConversationEndsTheWaitForTheComputer() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Ordinary", turns: [("Start", [.say("Ready")])])
+        let (app, machine, between) = try await appWithSomethingBetween(studio, pause: .seconds(600))
+        try await eventually("all is read") { machine.feeds == 1 }
+        await studio.hangUp()
+        try await eventually("it waits") { machine.reach == .connecting }
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        try await eventually("online") { machine.reach == .online && machine.feeds == 2 }
+        #expect(await between.count("GET /stream") == 2)
+        await talk.close()
+        await app.end()
+    }
+
     @Test func nothingIsTriedWhileTheAppIsAway() async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, machine, between) = try await appWithSomethingBetween(studio, active: false)

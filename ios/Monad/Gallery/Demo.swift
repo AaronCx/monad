@@ -18,6 +18,8 @@ final class Demo {
     /// The network that the phone and the computers are in. Without `opensDoors` none of them is looked for there.
     let home: FakeHome
     private(set) var sessions: [String: String] = [:]
+    /// False for a Studio that takes photos and no text files. `-onlyPhotos YES` does the same.
+    var takesFiles = !UserDefaults.standard.bool(forKey: "onlyPhotos")
 
     nonisolated static let now = Date(timeIntervalSince1970: 1_797_500_000 + 200)
 
@@ -73,9 +75,14 @@ final class Demo {
         git push origin retry-uploads
         """
 
-    /// What an agent of the demo does with any message.
+    /// Drawn once, for the conversation that has them.
+    nonisolated private static let board = [[DemoPhotos.whiteboard, .failure], [.note, .chart]].map { $0.compactMap { try? $0.photo() } }
+
+    /// What an agent of the demo does with any message. At photos and files it only looks.
     private static let script: @Sendable (String) -> [FakeMachine.Step] = { text in
-        [
+        if text.contains("files") { return [.say("I read what is in them. The build found one file too many.")] }
+        if text.isEmpty || text.contains("photo") { return [.say("I see what is on them. The board and the run do not agree.")] }
+        return [
             .think("Look at the code before changing it."), .say("I will look at how this works today, and then change as little as I can."),
             .call(title: "Read upload.ts", kind: "read"), .call(title: "Search for \"timeoutMs\"", kind: "search"),
             .call(title: "Edit upload.ts", kind: "edit", change: FileChange(path: "src/upload.ts", old: before, new: after)),
@@ -113,6 +120,9 @@ final class Demo {
         return environment
     }
 
+    /// The one that Studio names, where it has a relay.
+    nonisolated static let relay = "relay.example.net"
+
     /// Studio has a door for this network, Tower could have one, and Attic has an older monadd.
     func opensDoors() async {
         await studio.set(homes: [HomeAddress(host: "192.168.50.20", port: 7333)])
@@ -127,6 +137,10 @@ final class Demo {
 
     /// Fills the computers and pairs them.
     func start(only names: Set<String> = ["Studio", "Tower", "Attic"]) async {
+        // Tower and Attic are computers of before.
+        await studio.set(takesPhotos: true)
+        await studio.set(takesFiles: takesFiles)
+        let log = takesFiles ? try? await DemoFiles.log.read() : nil
         sessions["starter"] = await studio.tell(
             "Names for a sourdough starter", context: 0.04, lastLine: "Clint Yeastwood is hard to beat, but here are nine more.", at: Self.ago(3),
             turns: [("Names for a sourdough starter?", [.say("Clint Yeastwood is hard to beat, but here are nine more.")])])
@@ -140,6 +154,13 @@ final class Demo {
         sessions["upload"] = await studio.tell("Retry uploads that time out", project: "harbor-api", context: 0.46, pinned: true)
         sessions["warm"] = await studio.tell("Warm the tile cache", project: "atlas", context: 0.22)
         sessions["clean"] = await studio.tell("Clean up old builds", project: "harbor-api", context: 0.35, at: Self.ago(20))
+        sessions["whiteboard"] = await studio.tell(
+            "Read the whiteboard", project: "harbor-api", context: 0.12, at: Self.ago(48),
+            turns: [
+                ("What does the board say about uploads, and does the run agree?", [.say("Three tries, and all of them with one key. The run does not agree: the same file sent twice still makes two.")]),
+                ("This is the whole log, with the list for Monday and the times.", [.say("Two uploads had no key. They are the two that took longest.")]),
+            ],
+            pictures: Self.board, files: [[], [log].compactMap(\.self)])
         sessions["notes"] = await tower.tell("Tidy the release notes", project: "atlas", model: "qwen", context: 0.18, lastLine: "Done. Nine entries, two of them merged into one.", at: Self.ago(6))
         sessions["runner"] = await tower.tell("Move the build to the new runner", project: "harbor-api", context: 0.88, lastLine: "The model server did not answer", at: Self.ago(70))
         await tower.set(state: .error, of: sessions["runner"]!)
@@ -320,6 +341,8 @@ struct DemoScreen: View {
     @State private var isHome = true
     /// `-home YES`: the phone finds Studio in the network that both are in.
     private let hasDoors = UserDefaults.standard.bool(forKey: "home")
+    /// With `-relay YES` as well: Studio names a relay, and nobody has Tailscale there while the phone is on the go.
+    private let hasRelay = UserDefaults.standard.bool(forKey: "relay")
     @Environment(\.scenePhase) private var phase
 
     init() {
@@ -341,6 +364,7 @@ struct DemoScreen: View {
                     ForTests(name: isHome ? "Leave home" : "Come home") {
                         isHome.toggle()
                         demo.home.set(isHome: isHome)
+                        if hasRelay { await demo.studio.set(isReachable: isHome) }
                         // On a phone iOS says it.
                         await demo.app.networkChanged()
                     }
@@ -353,8 +377,12 @@ struct DemoScreen: View {
             .task {
                 // Behind Claude Code, as monadd names them.
                 await demo.studio.add(backend: Offered.codex(), at: 1)
+                // It is said of the others that they see photos.
+                await demo.studio.set(models: [["id": "qwen", "name": "Qwen3.8 27B", "seesPictures": false]], ofBackend: DemoUsage.loop)
                 if hasDoors { await demo.opensDoors() }
+                if hasRelay { await demo.studio.set(relay: Demo.relay) }
                 await demo.start()
+                if UserDefaults.standard.bool(forKey: "signs"), let session = demo.sessions["whiteboard"] { await demo.studio.set(signsMessages: true, of: session) }
                 switch UserDefaults.standard.string(forKey: "asks") {
                 case "long": await demo.askLong()
                 case "folder": await demo.askInLongFolder()
@@ -368,9 +396,12 @@ struct DemoScreen: View {
                 }
                 // The vendor does not have this model any more, and nobody knows it until a message goes out.
                 if UserDefaults.standard.bool(forKey: "refuses") { await demo.studio.set(refusedModels: ["opus"]) }
+                // The next photo does not get through. The phone tries once more by itself, so two lines break.
+                if UserDefaults.standard.bool(forKey: "losesPhoto") { for _ in 0..<2 { await demo.studio.loseAnswer(to: "POST /attachments") } }
                 // A conversation with a past, for those who scroll.
                 if UserDefaults.standard.bool(forKey: "long") {
                     let talk = await demo.studio.tell("A long talk", project: "atlas", turns: (1...400).map { ("Question \($0)", [.say("Answer \($0).")]) })
+                    if UserDefaults.standard.bool(forKey: "signs") { await demo.studio.set(signsMessages: true, of: talk) }
                     await demo.app.machines.first?.refresh()
                     if UserDefaults.standard.string(forKey: "asks") == "open" { Task { await demo.askInTheOpen(talk, after: .seconds(10)) } }
                 }

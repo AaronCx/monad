@@ -27,6 +27,12 @@ struct WaysExamples: Decodable {
         ["kind": "home", "hosts": .array(hosts.map { .string($0) }), "port": .integer(Int64(port))]
     }
 
+    private static let name = "m-53b713696e6d8b0db77292f50a8a90e4"
+
+    private static func relay(_ host: JSONValue, _ port: JSONValue = 7334, _ name: JSONValue = .string(name)) -> JSONValue {
+        ["kind": "relay", "host": host, "port": port, "name": name]
+    }
+
     private static func written(_ info: MachineInfo) -> [String] { info.homeAddresses.map { "\($0.host):\($0.port)" } }
 
     @Test func anOpenDoorNamesWhereItIs() throws {
@@ -37,38 +43,79 @@ struct WaysExamples: Decodable {
         // In the computer's order, with the name as the last.
         #expect(hosts.count == 3 && Self.written(info) == hosts.map { "\($0):\(port)" })
         #expect(info.homeAddresses.map(\.isName) == [false, false, true])
+        #expect(info.relay == nil)
     }
 
     @Test func aDoorThatIsShutNamesNothing() throws {
         let info = try Self.read(try #require(WaysExamples.read().answers.first { $0.name.hasSuffix("was closed") }).answer)
-        #expect(info.supportsWays && info.ways == [] && info.homeAddresses.isEmpty)
+        #expect(info.supportsWays && info.ways == [] && info.homeAddresses.isEmpty && info.relay == nil)
     }
 
-    /// This app does not go through a relay yet. It leaves that one out and keeps the door.
-    @Test func aRelayBesideTheDoorIsLeftOut() throws {
-        let example = try #require(WaysExamples.read().answers.first { $0.name.contains("a relay") }).answer
-        #expect(example["ways"]?.array?.compactMap { $0["kind"]?.string } == ["home", "relay"])
-        #expect(try Self.written(Self.read(example)) == ["192.168.50.20:7333", "build-box.local:7333"])
-        #expect(try Self.read(example).ways?.map(\.kind) == [.home])
+    /// It stands beside the door, and says all that the phone needs to ask there.
+    @Test func aRelayIsReadBesideTheDoor() throws {
+        let examples = try WaysExamples.read()
+        let info = try Self.read(try #require(examples.answers.first { $0.name.contains("a relay") }).answer)
+        #expect(Self.written(info) == ["192.168.50.20:7333", "build-box.local:7333"] && info.ways?.map(\.kind) == [.home])
+        #expect(info.relay == RelayAddress(host: "relay.example.net", port: 7334, name: Self.name))
+    }
+
+    /// What it is called at a relay comes from its key. Any other name there would be another computer's.
+    @Test func theNameAtARelayIsTheOneOfTheKey() throws {
+        let examples = try WaysExamples.read()
+        let (key, other) = (try #require(Base64URL.decode(examples.signKey)), try #require(Base64URL.decode(examples.otherKey)))
+        #expect(RelayAddress.name(of: key) == Self.name && RelayAddress.name(of: other) == "m-9a6518b9431694f6dc7efe22220f6ebf")
+        let relay = RelayAddress(host: "relay.example.net", port: 7334, name: Self.name)
+        #expect(relay.fits(key) && !relay.fits(other))
+        // The Keychain gives back whatever was written there.
+        #expect(!RelayAddress(host: "", port: 7334, name: Self.name).fits(key) && !RelayAddress(host: "relay.example.net", port: 0, name: Self.name).fits(key))
     }
 
     /// It knows no other way than the one of its pairing, and says nothing of it.
     @Test func anOlderComputerHasNone() throws {
         let info = try JSONText.read(MachineInfo.self, from: Data(#"{"id":"m","name":"Studio","platform":"darwin","version":"1","capabilities":["machine-v1"]}"#.utf8))
-        #expect(!info.supportsWays && info.ways == nil && info.homeAddresses.isEmpty)
+        #expect(!info.supportsWays && info.ways == nil && info.homeAddresses.isEmpty && info.relay == nil)
     }
 
     /// A way in a form of later takes no other one away, and not the whole computer.
     @Test func whatIsNotKnownIsLeftOut() throws {
-        let good = Self.home(["192.168.50.20"])
-        for broken in [["kind": "relay", "hosts": ["10.1.2.3"], "port": 7333], ["kind": "home", "port": 7333], ["kind": "home", "hosts": "10.1.2.3", "port": 7333], 7, .null] as [JSONValue] {
-            let info = try Self.read(ways: [broken, good])
-            #expect(info.ways?.count == 1 && Self.written(info) == ["192.168.50.20:7333"], "\(broken)")
+        let good = Self.home(["192.168.50.20"]), relay = Self.relay("relay.example.net")
+        for broken in [
+            ["kind": "tailnet", "address": "https://studio.example.ts.net:7443"], ["kind": "pigeon", "hosts": ["10.1.2.3"], "port": 7333],
+            ["kind": "home", "port": 7333], ["kind": "home", "hosts": "10.1.2.3", "port": 7333], ["kind": "relay", "hosts": ["10.1.2.3"], "port": 7333],
+            ["kind": "relay", "host": "other.example.net", "port": 7334], Self.relay(7), 7, .null,
+        ] as [JSONValue] {
+            let info = try Self.read(ways: [broken, good, relay])
+            #expect(info.ways?.count == 1 && Self.written(info) == ["192.168.50.20:7333"] && info.relay?.host == "relay.example.net", "\(broken)")
         }
-        for broken in [7, .null, "home", good] as [JSONValue] {
+        for broken in [7, .null, "home", good, relay] as [JSONValue] {
             let info = try Self.read(ways: broken)
-            #expect(info.name == "Build box" && info.ways == nil && info.homeAddresses.isEmpty, "\(broken)")
+            #expect(info.name == "Build box" && info.ways == nil && info.homeAddresses.isEmpty && info.relay == nil, "\(broken)")
         }
+    }
+
+    /// A name or an address as the computer takes it for its settings, without the brackets. What some read as another one is none.
+    @Test func onlyWhatCanBeARelayIsKept() throws {
+        let longest = String(repeating: "a.", count: 126) + "a"
+        for host in ["relay.example.net", "relay-1.example.net", "studio", "1.example.net", "203.0.113.7", "192.168.50.20", "2001:db8::7", "::1", longest] {
+            let relay = try Self.read(ways: [Self.relay(.string(host))]).relay
+            #expect(relay == RelayAddress(host: host, port: 7334, name: Self.name), "\(host)")
+        }
+        let bad = [
+            "", " ", "a b", "Relay.example.net", "relay..example.net", ".example.net", "relay.example.net.", "-relay.net", "relay-.net", "relay_1.net", "m\u{FC}ll.net",
+            "relay.example.net:7334", "http://relay.example.net", "me@relay.example.net", "relay.example.net/x", "relay.example.net\n", "\(longest)a",
+            "\(String(repeating: "a", count: 64)).net", "010.0.0.8", "1.2.3", "1.2.3.4.5", "203.0.113.256", "0x7f.1", "7", "[2001:db8::7]", "fe80::1%en0", "2001:db8::7::1",
+        ]
+        for host in bad { #expect(try Self.read(ways: [Self.relay(.string(host)), Self.relay("good.example.net")]).relay?.host == "good.example.net", "\(host)") }
+        for port in [1, 443, 65_535] as [Int64] { #expect(try Self.read(ways: [Self.relay("a.net", .integer(port))]).relay?.port == UInt16(port)) }
+        for port in [0, -1, 65_536, "7334", .null] as [JSONValue] { #expect(try Self.read(ways: [Self.relay("a.net", port)]).relay == nil, "\(port)") }
+        let digits = String(repeating: "0123456789abcdef", count: 2)
+        for name in [
+            "", "m-", digits, "m-\(digits)0", "m-\(digits.dropLast())", "M-\(digits)", "m-\(digits.uppercased())", "m-\(digits.dropLast())g", "m-\(digits)\n",
+            "x.m-\(digits)",
+        ] {
+            #expect(try Self.read(ways: [Self.relay("a.net", 7334, .string(name))]).relay == nil, "\(name)")
+        }
+        #expect(try Self.read(ways: [Self.relay("a.net", 7334, .string("m-\(digits)"))]).relay != nil)
     }
 
     /// Only what can be in the network of a home. Anything else would be somebody's in the internet, or one whom the phone's servers for names choose.

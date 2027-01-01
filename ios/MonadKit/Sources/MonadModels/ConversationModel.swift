@@ -1,14 +1,15 @@
+import CoreGraphics
 import Foundation
 import MonadKit
 import Observation
 
 /// One conversation on screen.
 @Observable @MainActor
-public final class ConversationModel: Identifiable, OffersModels {
+public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     /// A message that is not in the log yet.
     public struct Outgoing: Identifiable, Equatable, Codable, Sendable {
         public enum State: Equatable, Codable, Sendable {
-            /// Behind another message, and this try has not gone out. `isUnsure`: an earlier one may have arrived.
+            /// Behind another message, or its photos and files are on their way. This try has not gone out. `isUnsure`: an earlier one may have arrived.
             case waiting(isUnsure: Bool)
             case sending
             /// On the computer, and any moment in the conversation.
@@ -43,6 +44,13 @@ public final class ConversationModel: Identifiable, OffersModels {
             case .waiting, .sending, .sent, .queued, .unsure: false
             }
         }
+        /// It is not known to be on the computer, so this phone keeps its photos and files.
+        var isNotThere: Bool {
+            switch state {
+            case .waiting, .sending, .failed, .unsure: true
+            case .sent, .queued, .withdrawn: false
+            }
+        }
     }
 
     /// What lets a message go out whose model or effort was refused.
@@ -57,7 +65,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         }
     }
 
-    /// A message whose text is in the field again, or was. Sent unchanged, it is the same message, so it cannot run twice.
+    /// A message that is in the field again, or was. Sent unchanged, it is the same message, so it cannot run twice.
     private struct Taken: Equatable, Codable {
         var prompt: NewPrompt
         /// As in `Outgoing`.
@@ -65,6 +73,9 @@ public final class ConversationModel: Identifiable, OffersModels {
         /// The computer could not be asked for it.
         var mayRun: Bool
     }
+
+    /// What the chat was on at a tap, and who gets it by that. `address`: what stands for the one that the name of its provider leads to.
+    private struct Runs { var backend, model, whom, address: String? }
 
     /// The place of a message among those that go out, from the tap on.
     private final class Place {
@@ -81,14 +92,17 @@ public final class ConversationModel: Identifiable, OffersModels {
         var isUnsure: Bool
         /// Sent again from the field, so its place is the new one. An earlier try is asked back before it goes out, and before any ahead of it.
         let wasTakenBack: Bool
+        /// Of a message with photos or text files. Those are for whoever had the chat at the tap, and photos for a model that sees them. Any other
+        /// goes to whatever the chat is on.
+        let photosFor: Runs?
         /// Its request can be on the computer. Before that it can need a number, a finger or a door, and what fails or is stopped while it
         /// waits for those says nothing of the message, which is still here then.
         var isOut = false
         var turn: CheckedContinuation<Void, Never>?
 
-        init(message: String, word: SessionSummary.Permissions, since: Date, knowsHold: Bool, isAfterStop: Bool, isUnsure: Bool, wasTakenBack: Bool) {
+        init(message: String, word: SessionSummary.Permissions, since: Date, knowsHold: Bool, isAfterStop: Bool, isUnsure: Bool, wasTakenBack: Bool, photosFor: Runs?) {
             (self.message, self.word, self.since, self.knowsHold, self.isAfterStop) = (message, word, since, knowsHold, isAfterStop)
-            (self.isUnsure, self.wasTakenBack) = (isUnsure, wasTakenBack)
+            (self.isUnsure, self.wasTakenBack, self.photosFor) = (isUnsure, wasTakenBack, photosFor)
         }
     }
 
@@ -111,10 +125,10 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     /// A message that the agent did not get, and that is not among those here. The computer knows whether it waits there and is one of this phone.
     private struct Returned {
-        var text: String
+        var prompt: NewPrompt
         /// Where the log says that.
         var seq: Int64
-        /// It left the outbox for that. When it does not wait there and its row is further up, its text would be nowhere to be seen.
+        /// It left the outbox for that. When it does not wait there and its row is further up, it would be nowhere to be seen.
         var wasHere = false
         /// A queue that was asked for before the phone knew of it says nothing of it.
         let since = UUID()
@@ -169,13 +183,39 @@ public final class ConversationModel: Identifiable, OffersModels {
         /// Whoever wrote it calls a message failed only when it is not there, and writes that it is on its way before it goes out. Nil from an
         /// earlier version.
         var isExact: Bool?
+        /// The photos and text files in the field. Nil without any.
+        var photos: [Attachment]?
+        /// What is known of the text files among all of them, by their hash. Whatever is not in it is a photo.
+        var files: [String: KnownFile]?
+        /// How many photos more were being made for the field, and how many files. Somebody can have been asked about one of those.
+        var loading: Int?, loadingFiles: Int?
 
         init(outbox: [Outgoing], taken: [Taken], isExact: Bool? = true) { (self.outbox, self.taken, self.isExact) = (outbox, taken, isExact) }
 
-        init(_ data: Data) {
+        init(_ data: Data) { self = Self.read(data) ?? Kept(outbox: [], taken: [], isExact: nil) }
+
+        /// Nil for what this version cannot read.
+        static func read(_ data: Data) -> Kept? {
             let decoder = JSONDecoder()
             // An earlier version of the app kept the list alone.
-            self = (try? decoder.decode(Self.self, from: data)) ?? Kept(outbox: (try? decoder.decode([Outgoing].self, from: data)) ?? [], taken: [], isExact: nil)
+            return (try? decoder.decode(Self.self, from: data)) ?? (try? decoder.decode([Outgoing].self, from: data)).map { Kept(outbox: $0, taken: [], isExact: nil) }
+        }
+
+        /// The photos and files that this phone has to keep for all that.
+        var named: Set<String> { Set(((photos ?? []) + outbox.filter(\.isNotThere).flatMap(\.prompt.photos)).map(\.sha256)) }
+
+        /// All that it speaks of, wherever the bytes are.
+        private var hashes: Set<String> { Set(((photos ?? []) + (outbox.map(\.prompt) + taken.map(\.prompt)).flatMap(\.photos)).map(\.sha256)) }
+        mutating func note(_ known: [String: KnownFile]) {
+            let own = known.filter { [hashes] in hashes.contains($0.key) }
+            files = own.isEmpty ? nil : own
+        }
+
+        /// What was not there yet when the app ended. Nil where nothing was missing.
+        var missing: Things? { loading == nil && loadingFiles == nil ? nil : Things(photos: loading ?? 0, files: loadingFiles ?? 0) }
+        mutating func miss(_ what: Things) {
+            if what.photos > 0 { loading = what.photos }
+            if what.files > 0 { loadingFiles = what.files }
         }
     }
 
@@ -233,6 +273,13 @@ public final class ConversationModel: Identifiable, OffersModels {
         didSet { if !draft.utf8.elementsEqual(oldValue.utf8), isDraftLoaded { keepDraft() } }
     }
 
+    /// The photos beside it, which survive that too.
+    public let tray = PhotoTray()
+    /// Of the first message in the line: which of its photos is on its way. With the place, because the same message can be taken back and sent once
+    /// more meanwhile.
+    private var bringing: (place: Place, photo: PhotoOnItsWay)?
+    public var onItsWay: PhotoOnItsWay? { bringing?.photo }
+
     /// Steps that the person opened, and those of them whose output is shown from its beginning. They are kept here, because the screen is another
     /// one after folding.
     public var opened: Set<Int64> = []
@@ -251,6 +298,11 @@ public final class ConversationModel: Identifiable, OffersModels {
     @ObservationIgnored private var writing: Task<Void, Never>?
     @ObservationIgnored private var willWrite = false
     @ObservationIgnored private var isDraftLoaded = false
+    /// Photos that the disk has not taken yet. The computer keeps them, because this goes with its last screen, and nothing else has them.
+    private var unsaved: [String: Data] {
+        get { machine.unsaved[session] ?? [:] }
+        set { machine.unsaved[session] = newValue.isEmpty ? nil : newValue }
+    }
     private var taken: [Taken] = [] {
         didSet {
             guard taken != oldValue else { return }
@@ -346,6 +398,13 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// Whether something lies over it, by the word of each screen that is there: a sheet, the list, or the app's own lock. The question of the phone
     /// for a finger is nothing of that, although the app is not in front then either: the computer can want it a second time right after.
     private var covered: [UUID: Bool] = [:] { didSet { cameOnScreen() } }
+    private struct Sight: Hashable { let message: String, screen: UUID, row: UUID }
+    /// Which messages with photos or files can be seen below the conversation, by the word of each row. "To the newest" makes them all anew, and then an
+    /// old one goes after the new one has spoken.
+    @ObservationIgnored private var inSight: Set<Sight> = []
+    struct Square: Hashable { let sha256: String, message: String, screen: UUID }
+    /// How the photos and the cards of the files of those messages look on each screen.
+    @ObservationIgnored private(set) var looks: [Square: PhotoLook] = [:]
     /// How many notices there had been when something came to lie over the conversation. One that came later nobody has seen there.
     @ObservationIgnored private var readNotices: Int?
     private(set) var queueRevision = UUID()
@@ -369,6 +428,12 @@ public final class ConversationModel: Identifiable, OffersModels {
         choosing = Shown { await machine.pause($0) }
         openPage = OpenPage { await machine.pause($0) }
         wordOpen = OpenPage { await machine.pause($0) }
+        tray.made = { [weak self] one in
+            guard let self else { return }
+            unsaved[one.sha256] = one.bytes
+            if let file = tray.file(one.sha256) { files[one.sha256] = file }
+        }
+        tray.changed = { [weak self] in self?.keep() }
     }
 
     public var summary: SessionSummary? { machine.summary(of: session) }
@@ -391,9 +456,9 @@ public final class ConversationModel: Identifiable, OffersModels {
     }
     private var readsUnasked: Bool? { present.flatMap { entries.entry($0)?.readsUnasked } }
     /// By its name, or whose it is where nobody chose one.
-    public var model: String? {
-        guard let summary else { return nil }
-        return whoHasIt?.name ?? machine.model(of: summary) ?? machine.info?.backend(summary.backend) ?? summary.backend
+    public var model: String? { summary.map(model(of:)) }
+    private func model(of now: SessionSummary) -> String {
+        whoHasIt(now)?.name ?? machine.model(of: now) ?? machine.info?.backend(now.backend) ?? now.backend
     }
     /// Who decides what the agent may do there, in as few words as a row has room for.
     public var permissions: String { asking.map { AskingWords.permissions($0, summary?.mode) } ?? "" }
@@ -448,8 +513,18 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     /// What to say at a message that is `queued`, instead of only that. Nil when there is no more to say.
     public func note(for one: Outgoing) -> String? {
-        guard one.state == .queued, let held, let refused = waitsFor?.refusal, refused.promptId == one.id else { return nil }
-        return ModelWords.queued(refused.refused, canStartOthers: held.count > 1 && held.needsSignature == false, isMonad: canAgree)
+        guard one.state == .queued else { return nil }
+        if let held, let refused = waitsFor?.refusal, refused.promptId == one.id {
+            return ModelWords.queued(refused.refused, canStartOthers: held.count > 1 && held.needsSignature == false, isMonad: canAgree)
+        }
+        // The computer would give the agent a sentence in the place of each photo. A file every model reads.
+        guard things(one.prompt.photos).photos > 0, photoOffer == .off(.blind) else { return nil }
+        return PhotoWords.waitsForEyes(modelName, canChoose: canChoose, keepsModel: keepsModel)
+    }
+    /// Whether a choice helps such a message. Where its model was refused, that can be the same one again. For its photos it is another one.
+    public func offersChoice(for one: Outgoing) -> Bool {
+        guard note(for: one) != nil else { return false }
+        return waitsFor?.refusal.promptId == one.id ? canChoose : wantsAnotherModel
     }
 
     /// Messages wait for a person there, from this phone or another one, and the next one that is sent goes behind them. Where
@@ -852,10 +927,17 @@ public final class ConversationModel: Identifiable, OffersModels {
             let kept = (try? await machine.store.draft(for: session)) ?? ""
             let sent = (try? await machine.store.outbox(for: session)).map(Kept.init)
             if !isDraftLoaded {
-                if draft.isEmpty { draft = kept }
+                // What was chosen since is newer.
+                files.merge(sent?.files ?? [:]) { now, _ in now }
+                if isFieldEmpty {
+                    draft = kept
+                    tray.show(sent?.photos ?? [], files: files, saying: sent?.missing.map(PhotoWords.notLoadedAnyMore))
+                }
                 outbox = (sent.map { Self.found($0, on: machine.name) } ?? []) + outbox
                 taken = (sent?.taken ?? []) + taken
                 isDraftLoaded = true
+                // That is said once.
+                if sent?.missing != nil { keep() }
                 // What the phone could not keep is not here any more, and the list would go on about it.
                 machine.say(undelivered: Self.undelivered(outbox), in: session)
             }
@@ -951,6 +1033,8 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// left has read the notice, unless it came while something lay over it. While the phone is folded another screen has it.
     public func leave(_ screen: UUID) {
         leaving += 1
+        inSight = inSight.filter { $0.screen != screen }
+        looks = looks.filter { $0.key.screen != screen }
         let wasCovered = covered.removeValue(forKey: screen) == true
         guard covered.isEmpty else { return }
         if !wasCovered || machine.noticesSoFar == readNotices { machine.forgetNotice() }
@@ -959,6 +1043,36 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     /// The question of Face ID and Touch ID has only the last name of the folder, so what it is about has to be there to be seen.
     private var isOnScreen: Bool { screens > leaving && machine.isOn && !covered.values.contains(true) }
+
+    /// The outbox is below the end of the conversation, and somebody can have scrolled up while the photos went out. `row`: its photos together, or the
+    /// card of one file. Five cards can be higher than the screen, so one of them in sight is enough.
+    public func sees(_ message: String, _ isSeen: Bool, on screen: UUID, by row: UUID) {
+        let one = Sight(message: message, screen: screen, row: row)
+        if isSeen { inSight.insert(one) } else { inSight.remove(one) }
+    }
+
+    /// What such a photo or card looks like there, each time that this changes. One that was seen stays seen for as long as that screen is there: on a
+    /// small one five of them have no room at once.
+    public func shows(_ look: PhotoLook, for sha256: String, of message: String, on screen: UUID) {
+        // Nobody signs any more what has left meanwhile.
+        looks = looks.filter { one in outbox.contains { $0.id == one.key.message } }
+        let square = Square(sha256: sha256, message: message, screen: screen)
+        if looks[square] != .seen { looks[square] = look }
+    }
+
+    /// How those photos and files of a message look that nobody has seen yet, on a screen that has the message in sight. Nil where none has. Of two
+    /// screens, as there are while the phone is folded, the one that lacks fewer counts.
+    private func unseen(_ place: Place) -> [(what: Attachment, look: PhotoLook)]? {
+        let all = photos(of: place)
+        return inSight.filter { $0.message == place.message }.map { sight in
+            all.map { (what: $0, look: looks[Square(sha256: $0.sha256, message: sight.message, screen: sight.screen)] ?? .loading) }.filter { $0.look != .seen }
+        }.min { $0.count < $1.count }
+    }
+    private func photos(of place: Place) -> [Attachment] { outbox.first { $0.id == place.message }?.prompt.photos ?? [] }
+
+    /// What a finger is for is what was on screen: each photo, as a picture, and each file, as the card with its name and its beginning. At this moment at
+    /// least half of the place of the photos is there, or half of one card. Of words the question itself is enough.
+    private func isInSight(_ place: Place) -> Bool { place.photosFor == nil || unseen(place)?.isEmpty == true }
 
     /// What was not signed says so here at each message, so nobody has to be told to open the conversation.
     func cameOnScreen() { if isOnScreen { machine.forgetNotAsked(in: session) } }
@@ -1018,6 +1132,9 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// The same of what the phone has kept, for a list whose conversations nobody has opened since the app started.
     static func undelivered(in kept: Data, on machine: String) -> String? { undelivered(found(Kept(kept), on: machine)) }
 
+    /// The photos and files that it needs. Nil where this version cannot read it, and so cannot know.
+    nonisolated static func photos(in kept: Data) -> Set<String>? { Kept.read(kept)?.named }
+
     private var waitsNoMore: String { "This message does not wait on \(machine.name) any more." }
     /// A message that could not go out for so long may not be what the person wants any more. iOS can stop the app for hours meanwhile.
     private static let longestWait = 300.0
@@ -1040,7 +1157,13 @@ public final class ConversationModel: Identifiable, OffersModels {
     }
 
     /// Where a phone cannot write, the place to write goes, but not with something in it.
-    public var showsComposer: Bool { summary?.writable != false || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    public var showsComposer: Bool { summary?.writable != false || hasSomething }
+    /// Something to send: words, a photo or a file.
+    public var hasSomething: Bool { !tray.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// What is in the field can go out as it is.
+    public var canSendThis: Bool { hasSomething && canSend && tray.making == 0 && whyNotThese == nil }
+    /// Nothing is written and nothing is chosen, so a message can come back into the field.
+    public var isFieldEmpty: Bool { draft.isEmpty && tray.isEmpty }
 
     /// Why nothing can be sent, for where one writes. Nil when it can.
     public var whyNotSend: String? {
@@ -1052,6 +1175,12 @@ public final class ConversationModel: Identifiable, OffersModels {
         if let cannotWrite { return cannotWrite }
         if isSigned, machine.isKeyGone { return "This phone has no key any more. Pair it again to write here." }
         return "\(machine.name) has not said yet what this session is, so nothing can be sent."
+    }
+
+    /// The first that there is, in the one place that it has below the field. `isLoading`: photos load for longer than a moment.
+    public func underTheField(isLoading: Bool) -> String? {
+        if let whyNotSend { return [whyNotSend, whyTheButtonDoesNothing].compactMap(\.self).joined(separator: " ") }
+        return photoNotice ?? (isLoading ? PhotoWords.loading(tray.reading) : nil)
     }
 
     private func take(_ news: SessionFeed<ContinuousClock>.News) async {
@@ -1091,6 +1220,7 @@ public final class ConversationModel: Identifiable, OffersModels {
             isCatchingUp = false
             link = .live
             connections += 1
+            Task { await machine.isThere() }
             askForOlderAgain()
             if let stop = unstopped, stop.hasFailed || problem != nil {
                 // Nothing sends a Stop again that did not get through. What it was to end can be over, and only the computer knows that.
@@ -1150,9 +1280,15 @@ public final class ConversationModel: Identifiable, OffersModels {
         return LostMessage(one, in: window.rows, hasLeft: one.promptId.map { hasLeft[$0] == one.lastSeq } ?? false)
     }
 
+    /// What this phone knows of the text files of this conversation, by their hash. It comes where they come in: when one is chosen, from the disk, with
+    /// their rows, from the queue, or with their bytes. None goes while the conversation is in memory: a message has only hashes, and can come back by many ways.
+    private var files: [String: KnownFile] = [:]
+    public func file(_ sha256: String) -> KnownFile? { files[sha256] }
+
     /// Before `show`, which goes by it.
     private func note(_ rows: [TranscriptRow]) {
         for row in rows {
+            for one in row.pictures ?? [] { if let file = one.file, files[one.sha256] == nil { files[one.sha256] = file } }
             if let held = row.held, held.heldFor == .asking { keptBack[held.promptId] = max(keptBack[held.promptId] ?? 0, row.position) }
             switch row.content {
             case .prompt(_, let id?): messages[id] = max(messages[id] ?? 0, row.position)
@@ -1241,32 +1377,49 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     public func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, canSend else { return }
+        guard canSendThis else { return }
+        let photos = tray.attachments
         // Whoever writes on has read both.
-        (problem, outcome) = (nil, nil)
+        problem = nil
+        outcomeWasRead()
         machine.startNotices[session] = nil
-        let same = taken.first { $0.prompt.text.utf8.elementsEqual(text.utf8) }
-        var one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text)
+        let same = taken.first { $0.prompt.says(text, with: photos.map(\.sha256)) }
+        var one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text, with: photos)
         // Before anything is waited for, or a later one could be faster.
-        let place = queueUp(one.id, for: asking?.word, isUnsure: same?.mayRun == true, wasTakenBack: same != nil)
+        let place = queueUp(one.prompt, for: asking?.word, isUnsure: same?.mayRun == true, wasTakenBack: same != nil)
         defer { leave(place) }
-        if line.first !== place { one.state = .waiting(isUnsure: place.isUnsure) }
+        one.state = atFirst(place, one.prompt)
         // Taken back once more at its row it is among them already.
         outbox = outbox.filter { $0.id != one.id } + [one]
         taken.removeAll { !$0.mayRun || $0.prompt.id == one.id }
         draft = ""
+        tray.clear()
         await goOut(from: place)
     }
 
-    private func new(_ text: String, _ state: Outgoing.State = .sending) -> Outgoing {
-        Outgoing(prompt: NewPrompt(text: text), state: state, after: summary?.lastSeq)
+    private func new(_ text: String, with photos: [Attachment] = [], _ state: Outgoing.State = .sending) -> Outgoing {
+        Outgoing(prompt: NewPrompt(text: text, attachments: photos), state: state, after: summary?.lastSeq)
+    }
+
+    /// What stands at a message that was just sent.
+    private func atFirst(_ place: Place, _ prompt: NewPrompt) -> Outgoing.State {
+        line.first === place ? atItsTurn(place, prompt) : .waiting(isUnsure: place.isUnsure)
+    }
+
+    /// What stands at a message whose turn it is. One with photos or files has not gone out until all of them are there: until then it can be taken back,
+    /// and after an end of the app nobody doubts where it is.
+    private func atItsTurn(_ place: Place, _ prompt: NewPrompt) -> Outgoing.State {
+        guard let first = prompt.photos.firstIndex(where: { !machine.photos.isThere($0.sha256) }) else { return .sending }
+        bringing = (place, PhotoOnItsWay(message: prompt.id, number: first + 1, count: prompt.photos.count))
+        return .waiting(isUnsure: place.isUnsure)
     }
 
     /// The computer gave it back and would not take it again, so it is a new one from here on, in the same place.
     private func renew(_ place: Place) {
         guard let index = outbox.firstIndex(where: { $0.id == place.message }) else { return }
-        let other = new(outbox[index].prompt.text, line.first === place ? .sending : .waiting(isUnsure: false))
+        var other = new(outbox[index].prompt.text, with: outbox[index].prompt.photos)
         (place.message, place.isUnsure) = (other.id, false)
+        other.state = atFirst(place, other.prompt)
         outbox[index] = other
     }
 
@@ -1274,17 +1427,18 @@ public final class ConversationModel: Identifiable, OffersModels {
     public func sendAgain(_ id: String) async { await sendAgain(id, for: asking?.word) }
 
     private func sendAgain(_ id: String, for word: SessionSummary.Permissions?) async {
-        guard canSend, !withdrawing.contains(id), let one = outbox.first(where: { $0.id == id }) else { return }
+        guard canSend, !withdrawing.contains(id), let one = outbox.first(where: { $0.id == id }), whyNotAgain(one.prompt) == nil else { return }
         let isUnsure: Bool
         switch one.state {
         case .failed: isUnsure = false
         case .unsure: isUnsure = true
         case .waiting, .sending, .sent, .queued, .withdrawn: return
         }
-        (problem, outcome) = (nil, nil)
-        let place = queueUp(id, for: word, isUnsure: isUnsure, wasTakenBack: false)
+        problem = nil
+        outcomeWasRead()
+        let place = queueUp(one.prompt, for: word, isUnsure: isUnsure, wasTakenBack: false)
         defer { leave(place) }
-        set(line.first === place ? .sending : .waiting(isUnsure: isUnsure), of: id)
+        set(atFirst(place, one.prompt), of: id)
         await goOut(from: place)
     }
 
@@ -1321,21 +1475,30 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// Sends a message in the place of one that the agent did not get, by the row of that. It is a new one: the computer sends the old one no more.
     /// What is being written stays. The computer is asked first, because it can know more than this phone.
     public func sendAnew(_ row: Int64) async {
-        guard !isSendingAnew, lost(row) == .again, case .prompt(let text, let old?)? = items.first(where: { $0.id == row })?.row.content else { return }
+        guard !isSendingAnew, lost(row) == .again, let old = items.first(where: { $0.id == row })?.row.prompt, whyNotAgain(old) == nil else { return }
         (isSendingAnew, problem) = (true, nil)
         let (id, word, knewHold) = (LostMessage.id(insteadOf: row), asking?.word, machine.heldMessages(in: session) > 0)
-        let why = await whyNotAnew(old, after: row)
+        let why = await whyNotAnew(old.id, after: row)
         isSendingAnew = false
         guard canSend else { return }
         // Meanwhile the person can have sent something else.
         problem = why ?? (lost(row) == .again ? nil : Self.anotherCame)
         guard problem == nil else { return }
-        let place = queueUp(id, for: word, isUnsure: false, wasTakenBack: false)
+        // All of it as the log has it: another phone can send the very same one.
+        let prompt = NewPrompt(id: id, text: old.text, attachments: old.photos)
+        let place = queueUp(prompt, for: word, isUnsure: false, wasTakenBack: false)
         place.knowsHold = knewHold
         defer { leave(place) }
-        outbox.append(Outgoing(prompt: NewPrompt(id: id, text: text), state: line.first === place ? .sending : .waiting(isUnsure: false), after: row))
+        outbox.append(Outgoing(prompt: prompt, state: atFirst(place, prompt), after: row))
         taken.removeAll { $0.prompt.id == id }
         await goOut(from: place)
+    }
+
+    /// The words of a message for which the model had no room, and all that was with them, in the field again. There it can be made shorter, or only a part of
+    /// a file goes. The old one stays where it is, and what is sent from the field is a new one: no other phone can send that one too.
+    public func writeAnew(_ row: Int64) {
+        guard isFieldEmpty, lost(row) == .chooseFirst, let old = items.first(where: { $0.id == row })?.row.prompt else { return }
+        putBack(old)
     }
 
     /// First the queue and then the log: a message goes back into the queue in the same step in which the log says that nobody got it. So one that
@@ -1360,10 +1523,10 @@ public final class ConversationModel: Identifiable, OffersModels {
         return "This message was sent again already, and the agent did not get it then either."
     }
 
-    private func queueUp(_ id: String, for word: SessionSummary.Permissions?, isUnsure: Bool, wasTakenBack: Bool) -> Place {
+    private func queueUp(_ prompt: NewPrompt, for word: SessionSummary.Permissions?, isUnsure: Bool, wasTakenBack: Bool) -> Place {
         let place = Place(
-            message: id, word: word ?? .ask, since: machine.now, knowsHold: machine.heldMessages(in: session) > 0, isAfterStop: isStopped, isUnsure: isUnsure,
-            wasTakenBack: wasTakenBack)
+            message: prompt.id, word: word ?? .ask, since: machine.now, knowsHold: machine.heldMessages(in: session) > 0, isAfterStop: isStopped, isUnsure: isUnsure,
+            wasTakenBack: wasTakenBack, photosFor: prompt.photos.isEmpty ? nil : runs)
         line.append(place)
         return place
     }
@@ -1381,16 +1544,53 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// stays here, and its row says so.
     private func goesOn(_ place: Place) -> Bool {
         guard line.contains(where: { $0 === place }) else { return false }
-        let why = notFor(place)
+        let why = notWithPhotos(place).map { PhotoWords.notSent($0, inDoubt: place.isUnsure) } ?? notFor(place).map { unsent(place, $0) }
         guard why != nil || isOnHold && !place.knowsHold && !(place.isAfterStop && isStopped) else { return true }
-        let others = place.word == .ask ? [] : outOfLine(behind: place)
+        let others = heldBack(behind: place)
         if let why {
-            set(unsent(place, why), of: place.message)
+            set(why, of: place.message)
             leave(place)
         } else { keepBack(place) }
-        stay(others)
+        stay(others, after: place)
         return false
     }
+
+    /// By what the computer says, and not by the title that stands at the chat: that one names a server only where the computer has two.
+    private var runs: Runs {
+        let now = byNow, backend = now?.backend
+        return Runs(
+            backend: backend, model: now?.model, whom: now.flatMap(whoHasIt)?.description ?? backend.flatMap(LoopModel.init)?.provider,
+            address: backend.flatMap(provided)?.mark)
+    }
+
+    /// Why its photos and files do not go to what the chat is on now. Neither goes to somebody else than at the tap. An agent that cannot see gets a
+    /// sentence in the place of each photo, and nobody might tell the person. Files are for every model, and not for every computer.
+    private func notWithPhotos(_ place: Place) -> String? {
+        guard let then = place.photosFor else { return nil }
+        let now = runs, isSameModel = (now.backend, now.model) == (then.backend, then.model)
+        // That the computer says it only now of the same model, or not any more, is no change.
+        let isOther = now.whom != then.whom && !(isSameModel && (now.whom == nil || then.whom == nil))
+        let isElsewhere = if let now = now.address, let then = then.address { now != then } else { false }
+        if isOther || isElsewhere { return isSameModel ? PhotoWords.isWithSomebodyElse(on: machine.name) : PhotoWords.runsOn(modelName) }
+        let what = things(photos(of: place))
+        return (what.photos > 0 ? PhotoWords.fact(photoOffer, modelName, on: machine.name) : nil)
+            ?? (what.files > 0 ? PhotoWords.fact(fileOffer, nil, on: machine.name, .file) : nil) ?? (isModelInDoubt ? PhotoWords.noAnswer(on: machine.name) : nil)
+    }
+
+    /// No answer came to the choice of another model, and what this phone knows is not that one. So the chat is on either of them. Which effort it has makes
+    /// no difference to photos.
+    private var isModelInDoubt: Bool {
+        guard optionsProblem != nil, let now = byNow else { return false }
+        return switch outcome {
+        case .unsure(let change, _): change.model.map { !$0.isSameId(now.model) } ?? false
+        case .unsureMove(let asked, _): !asked.isSameId(now.backend)
+        case .unsureYes(let yes): !yes.backend.isSameId(now.backend)
+        default: false
+        }
+    }
+    /// The person has read what came of the last choice. Of photos that are on their way it is still true, and without it they would go to whatever the chat
+    /// was on before.
+    private func outcomeWasRead() { if !isModelInDoubt || !line.contains(where: { $0.photosFor != nil }) { outcome = nil } }
 
     /// Why it does not go into the session as that is now. What was read for one word is agreed to for no other one, but where a person is asked it
     /// can always go: that is more careful than what they read.
@@ -1418,8 +1618,12 @@ public final class ConversationModel: Identifiable, OffersModels {
         return others
     }
 
-    /// What stands at them. Each can have been taken back meanwhile.
-    private func stay(_ others: [Place]) {
+    /// Those behind a message that did not go out, and that stay here with it. Where the agent asks each goes for itself. But "And the second one?"
+    /// means nothing without the photos before it.
+    private func heldBack(behind place: Place) -> [Place] { place.word == .ask && place.photosFor == nil ? [] : outOfLine(behind: place) }
+
+    /// What stands at them. Each can have been taken back meanwhile. `why`: where that message had photos and nobody has to sign.
+    private func stay(_ others: [Place], after place: Place, _ why: String = PhotoWords.behind) {
         for other in others {
             guard case .waiting? = outbox.first(where: { $0.id == other.message })?.state else { continue }
             if let whyKept {
@@ -1427,15 +1631,23 @@ public final class ConversationModel: Identifiable, OffersModels {
             } else if other.word != .ask, !isSigned {
                 // It asks by now, and nobody has to be told of a finger.
                 keepBack(other)
+            } else if place.photosFor != nil, !isSigned {
+                set(unsent(other, why), of: other.message)
             } else { needsFinger(other) }
         }
     }
 
     /// It goes out only when the person says so once more.
     private func keepBack(_ place: Place) {
-        set(place.isUnsure ? .unsure(Self.unsure) : .failed(notSent), of: place.message)
+        guard let prompt = outbox.first(where: { $0.id == place.message })?.prompt else { return leave(place) }
+        set(place.isUnsure ? .unsure(withPhotos(Self.unsure, prompt)) : .failed(withPhotos(notSent, prompt)), of: place.message)
         leave(place)
     }
+
+    /// `words`, and what is said of the photos of a message that did not go out: nobody may think that they are nowhere.
+    private func withPhotos(_ words: String, _ prompt: NewPrompt) -> String { [words, stayThere(prompt)].compactMap(\.self).joined(separator: " ") }
+    /// Nil where none is there.
+    private func stayThere(_ prompt: NewPrompt) -> String? { machine.photos.stay(prompt.photos, on: machine.name, as: things) }
 
     /// Waits for its turn, and sends it then.
     private func goOut(from place: Place) async {
@@ -1465,16 +1677,24 @@ public final class ConversationModel: Identifiable, OffersModels {
         await deliver(one, from: place)
     }
 
-    /// The next one is on its way from here on, so it cannot be taken back as one that waits.
+    /// The next one is on its way from here on, so it cannot be taken back as one that waits, unless it has photos that go first.
     private func leave(_ place: Place) {
+        if bringing?.place === place { bringing = nil }
         guard let index = line.firstIndex(where: { $0 === place }) else { return }
         line.remove(at: index)
         place.turn?.resume()
         place.turn = nil
         guard index == 0, let next = line.first else { return }
-        set(.sending, of: next.message)
+        if let prompt = outbox.first(where: { $0.id == next.message })?.prompt { set(atItsTurn(next, prompt), of: next.message) }
         next.turn?.resume()
         next.turn = nil
+    }
+
+    /// For one that somebody took back. What was written after its photos would go out without them. `why`: what stands at those behind it.
+    private func leaveTakenBack(_ place: Place, _ why: String = PhotoWords.behindTaken) {
+        let others = place.photosFor == nil ? [] : outOfLine(behind: place)
+        leave(place)
+        stay(others, after: place, why)
     }
 
     /// Said until the computer can be asked, or until the message is in the conversation.
@@ -1486,7 +1706,13 @@ public final class ConversationModel: Identifiable, OffersModels {
         }
     }
 
-    /// Takes a message back. Its text is in the field again, unless something else is there.
+    /// At a message that was taken back while something else was in the field.
+    public var restoresLater: String {
+        let isOnlyPhotos = !tray.isEmpty && draft.allSatisfy(\.isWhitespace)
+        return "Taken back. Restore when \(isOnlyPhotos ? "no \(tray.things.many) are in the message field any more" : "the message field is empty")."
+    }
+
+    /// Takes a message back. It is in the field again, unless something else is there.
     public func takeBack(_ id: String) async {
         guard var one = outbox.first(where: { $0.id == id }), withdrawing.insert(id).inserted else { return }
         defer {
@@ -1496,7 +1722,8 @@ public final class ConversationModel: Identifiable, OffersModels {
         }
         problem = nil
         if case .waiting(let isUnsure) = one.state {
-            line.first { $0.message == id }.map(leave)
+            // Of one in doubt nobody knows yet whether it can be taken back.
+            if let place = line.first(where: { $0.message == id }) { leaveTakenBack(place, isUnsure ? PhotoWords.behind : PhotoWords.behindTaken) }
             // It is nowhere but here, so there is nobody to ask.
             guard isUnsure else { return giveBack(one, mayRun: false) }
             one.state = .unsure(Self.unsure)
@@ -1505,9 +1732,9 @@ public final class ConversationModel: Identifiable, OffersModels {
         switch one.state {
         case .waiting, .sending, .sent: return
         case .withdrawn: restore(one)
-        case .failed: if draft.isEmpty { giveBack(one, mayRun: false) }
+        case .failed: if isFieldEmpty { giveBack(one, mayRun: false) }
         case .queued, .unsure:
-            guard one.state == .queued || draft.isEmpty else { return }
+            guard one.state == .queued || isFieldEmpty else { return }
             let knewHold = isOnHold
             switch await askBack(id, after: one.after, onceMoreIf: { knewHold || !self.isOnHold }) {
             case .back:
@@ -1542,7 +1769,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         return switch one.state {
         case .waiting, .queued: true
         case .sending, .sent: false
-        case .withdrawn, .failed, .unsure: draft.isEmpty
+        case .withdrawn, .failed, .unsure: isFieldEmpty
         }
     }
 
@@ -1564,7 +1791,7 @@ public final class ConversationModel: Identifiable, OffersModels {
     }
 
     /// Takes back one that waits there. It can be one that never was among those here, as the first one of a session or one of another phone, and then
-    /// its text comes from the queue. From there on it is like any that waits, so it is not lost when no answer comes.
+    /// it comes from the queue. From there on it is like any that waits, so it is not lost when no answer comes.
     public func takeBack(waiting id: String) async {
         guard canTakeBack(waiting: id) else { return }
         problem = nil
@@ -1573,11 +1800,12 @@ public final class ConversationModel: Identifiable, OffersModels {
             if one.why != nil { set(.queued, of: id) }
         } else {
             // One that starts right after the answer has a higher number in the log than this.
-            let after = known, text: String?
-            do { text = try await machine.client.text(ofWaiting: id, in: session) } catch { return problem = machine.words(for: error) }
-            guard let text else { return problem = waitsNoMore }
+            let after = known, one: (prompt: NewPrompt, files: [String: KnownFile])?
+            do { one = try await machine.client.message(ofWaiting: id, in: session) } catch { return problem = machine.words(for: error) }
+            guard let one else { return problem = waitsNoMore }
+            // No row of it was here yet. What is known already can say more than a size.
             if !outbox.contains(where: { $0.id == id }) {
-                outbox.insert(Outgoing(prompt: NewPrompt(id: id, text: text), state: .queued, after: after), at: 0)
+                outbox.insert(Outgoing(prompt: one.prompt, state: .queued, after: after), at: 0)
             }
         }
         await takeBack(id)
@@ -1641,11 +1869,11 @@ public final class ConversationModel: Identifiable, OffersModels {
             returned[id] = nil
             if !queue.prompts.contains(where: { $0.id == id }) { hasLeft[id] = one.seq }
             if own.contains(id) {
-                // It is the first one there, and its text is the one that it has in the log: the queue gives only a part.
-                outbox.insert(Outgoing(prompt: NewPrompt(id: id, text: one.text), state: .queued, after: one.seq), at: 0)
+                // It is the first one there, and it is as the log has it: the queue gives only a part.
+                outbox.insert(Outgoing(prompt: one.prompt, state: .queued, after: one.seq), at: 0)
             } else if one.wasHere, one.seq <= newest, !window.rows.contains(where: { $0.promptId == id }) {
                 // The computer would only say that the old one has started.
-                outbox.insert(new(one.text, .failed(waitsNoMore)), at: 0)
+                outbox.insert(new(one.prompt.text, with: one.prompt.photos, .failed(waitsNoMore)), at: 0)
             }
         }
         var isOld = false
@@ -1696,7 +1924,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         if waits {
             outbox[index].state = .queued
         } else {
-            returned[id] = Returned(text: outbox[index].prompt.text, seq: seq, wasHere: true)
+            returned[id] = Returned(prompt: outbox[index].prompt, seq: seq, wasHere: true)
             drop([id])
         }
         // It has a place on the computer, so it goes out no more from here.
@@ -1722,9 +1950,10 @@ public final class ConversationModel: Identifiable, OffersModels {
         // Its rows come with the news.
         if seq > newest { return set(.sent, of: id) }
         loses(id, at: seq)
-        // They are further up, and its text would be nowhere to be seen.
+        // They are further up, and it would be nowhere to be seen.
         guard prompt < window.rows.first?.position ?? 0 else { return }
-        outbox.insert(Outgoing(prompt: NewPrompt(id: LostMessage.id(insteadOf: prompt), text: one.prompt.text), state: .failed(waitsNoMore), after: prompt), at: 0)
+        let anew = NewPrompt(id: LostMessage.id(insteadOf: prompt), text: one.prompt.text, attachments: one.prompt.photos)
+        outbox.insert(Outgoing(prompt: anew, state: .failed(waitsNoMore), after: prompt), at: 0)
     }
 
     private func settle(_ one: Taken, onceMoreIf mayAsk: @escaping () -> Bool) async {
@@ -1760,7 +1989,7 @@ public final class ConversationModel: Identifiable, OffersModels {
                     set(.withdrawn, of: id)
                 } else if let index = outbox.firstIndex(where: { $0.id == id && $0.state == .queued }) {
                     // It was to go out again, and lost its place when the news said that it waited there.
-                    outbox[index] = new(outbox[index].prompt.text, .failed(notSent))
+                    outbox[index] = new(outbox[index].prompt.text, with: outbox[index].prompt.photos, .failed(notSent))
                 }
             }
             return answer
@@ -1881,43 +2110,212 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// For a message that the computer did not take back. While something else is in the field, it keeps its place.
     private func giveBack(_ one: Outgoing, mayRun: Bool) {
         guard outbox.contains(where: { $0.id == one.id }) else { return }
-        guard draft.isEmpty else {
-            set(mayRun ? .unsure(Self.unsure) : .failed(notThere), of: one.id)
+        guard isFieldEmpty else {
+            set(mayRun ? .unsure(withPhotos(Self.unsure, one.prompt)) : .failed(withPhotos(notThere, one.prompt)), of: one.id)
             return
         }
         taken.append(Taken(prompt: one.prompt, after: one.after, mayRun: mayRun))
-        draft = one.prompt.text
+        putBack(one.prompt)
         outbox.removeAll { $0.id == one.id }
     }
 
     private func restore(_ one: Outgoing) {
         guard outbox.contains(where: { $0.id == one.id }) else { return }
-        guard draft.isEmpty else { set(.withdrawn, of: one.id); return }
-        draft = one.prompt.text
+        guard isFieldEmpty else { set(.withdrawn, of: one.id); return }
+        putBack(one.prompt)
         outbox.removeAll { $0.id == one.id }
+    }
+
+    /// Into the field, with its photos and files.
+    private func putBack(_ prompt: NewPrompt) {
+        draft = prompt.text
+        tray.show(prompt.photos, files: files, saying: stayThere(prompt))
+    }
+
+    // MARK: Photos and text files
+
+    public var computer: MachineModel? { machine }
+    public var written: String { draft }
+
+    /// What stands at a message while its photos and files are on their way. Nil for any other: that one waits for the message before it.
+    public func sendingPhotos(of one: Outgoing) -> String? {
+        guard let onItsWay, onItsWay.message == one.id, case .waiting(let isUnsure) = one.state else { return nil }
+        return PhotoWords.sending(onItsWay, isSigned: isSigned, inDoubt: isUnsure, things(one.prompt.photos))
+    }
+
+    /// The photos and files go first, one after the other. None of this is the message, so a line that breaks here leaves no doubt about that. False when the
+    /// message does not go out.
+    private func bring(_ prompt: NewPrompt, from place: Place) async -> Bool {
+        let photos = prompt.photos
+        for (index, photo) in photos.enumerated() where !machine.photos.isThere(photo.sha256) {
+            guard goesOn(place) else { return false }
+            bringing = (place, PhotoOnItsWay(message: place.message, number: index + 1, count: photos.count))
+            do throws(MachineFailure) {
+                // One that is not here was on the computer already. When it is not there any more, the computer says so.
+                if let photo = try await kept(photo.sha256), goesOn(place) { try await machine.photos.bring(photo) }
+            } catch {
+                // Taken back or stopped meanwhile: whoever did that has said what became of it.
+                guard line.contains(where: { $0 === place }) else { return false }
+                let others = heldBack(behind: place)
+                set(notThrough(error, inDoubt: place.isUnsure, things([photo])), of: place.message)
+                stay(others, after: place)
+                return false
+            }
+        }
+        repeat {
+            // While it waits for that it has not gone out, and can be taken back like one whose last photo is on its way.
+            if isChoosing, line.contains(where: { $0 === place }) {
+                bringing = (place, PhotoOnItsWay(message: place.message, number: photos.count, count: photos.count))
+                set(.waiting(isUnsure: place.isUnsure), of: place.message)
+            }
+            await choiceIsOver()
+            guard goesOn(place) else { return false }
+            bringing = nil
+            // From here on it can have arrived, and the disk has to say so before it goes out.
+            set(.sending, of: place.message)
+            await writing?.value
+        } while isChoosing
+        return goesOn(place)
+    }
+
+    /// While another model is being chosen on this phone nobody knows whom a message would go to. The computer can have the choice before its answer is
+    /// here.
+    private func choiceIsOver() async {
+        if !isChoosing { return }
+        // Another one can have begun by the time that this is heard.
+        for await _ in Observations({ self.isChoosing }) where !isChoosing { return }
+    }
+
+    private func notThrough(_ failure: MachineFailure, inDoubt: Bool, _ what: Things) -> Outgoing.State {
+        if failure == .locked { return PhotoWords.locked(inDoubt: inDoubt) }
+        return PhotoWords.notSent(PhotoWords.notThrough(failure, isOn: machine.isOn, machine.words(for: failure), what), inDoubt: inDoubt)
+    }
+
+    /// One that this phone has: in the field, or in a message that is not known to be on the computer. Nil where it has it no more.
+    private func kept(_ sha256: String) async throws(MachineFailure) -> (any Attached)? {
+        // The computer goes by the bytes, so what a row called a text and is none goes to it all the same.
+        func attached(_ bytes: Data) -> any Attached {
+            if files[sha256] != nil, let file = TextFile(bytes) { return file }
+            return Photo(jpeg: bytes)
+        }
+        if let known = unsaved[sha256] ?? machine.photos.jpeg(sha256) { return attached(known) }
+        // The disk says nothing while the phone is locked.
+        do { return try await machine.store.picture(sha256, in: session).map { attached($0) } } catch { throw .locked }
+    }
+
+    /// Those of them that this phone does not have.
+    private func lacking(_ photos: [Attachment]) async -> [Attachment] {
+        var all: [Attachment] = []
+        for photo in photos where (try? await kept(photo.sha256)) == nil { all.append(photo) }
+        return all
+    }
+
+    /// Whether photos can go with the next message.
+    public var photoOffer: PhotoOffer {
+        guard let info = machine.info, let now = byNow else { return .off(.notSaid) }
+        guard info.supportsPhotos else { return .none }
+        let ofModel = now.model.flatMap { model in listed(now).first { $0.id.isSameId(model) && $0.seesPictures != nil }?.seesPictures }
+        let sees = (areOptionsOfNow ? options?.seesPictures : nil) ?? ofModel ?? info.backends?.entry(now.backend)?.seesPictures
+        return sees == nil && info.isMissing(now.backend) ? .off(.notOffered) : PhotoOffer(sees)
+    }
+    /// The answer about the options can be of the model of before.
+    private var areOptionsOfNow: Bool { newsBeforeOptions?.backend == summary?.backend && newsBeforeOptions?.runsOn == summary?.runsOn }
+    /// The session on what its next message runs on. The answer to a choice on this phone is here before the news of it.
+    private var byNow: SessionSummary? {
+        guard var now = summary, let options, areOptionsOfNow else { return summary }
+        // Where the options name no model, that is no change.
+        (now.backend, now.model) = (options.backend ?? now.backend, options.model ?? now.model)
+        return now
+    }
+    /// The chat has this model for good, so nobody is told to choose another one for its photos.
+    private var keepsModel: Bool { summary.map { MachineInfo.keepsItsModel($0.backend) } ?? false }
+    private var modelName: String { byNow.map { Exact.shown(model(of: $0)) } ?? "" }
+
+    /// Photos by the model, and files by the computer.
+    private func whyNot(_ what: Things, _ moment: PhotoWords.Moment) -> String? {
+        let ofPhotos = what.photos > 0 ? PhotoWords.why(photoOffer, modelName, on: machine.name, canChoose: canChoose, keepsModel: keepsModel, moment) : nil
+        return ofPhotos ?? (what.files > 0 ? PhotoWords.why(fileOffer, nil, on: machine.name, canChoose: false, moment, .file) : nil)
+    }
+    public var whyNotThese: String? {
+        let gone = tray.gone
+        return whyNot(tray.things, .chosen) ?? (gone.count > 0 ? PhotoWords.goneFromTheField(machine.name, gone) : nil) ?? whyTooMuch
+    }
+    public var whyNoMore: String? { photoOffer == .none ? nil : whyNot(1, .adding) ?? whyFull }
+    /// With another model it could, and one can be chosen.
+    public var wantsAnotherModel: Bool { canChoose && !keepsModel && [.off(.blind), .off(.notKnown)].contains(photoOffer) }
+    /// The same of a message that is not sent. Its files need no other one.
+    public func wantsAnotherModel(for prompt: NewPrompt) -> Bool { wantsAnotherModel && prompt.photos.count > 0 }
+    /// Why a message cannot go out once more with its photos and files, as that is now. Another try would only bring the same refusal.
+    public func whyNotAgain(_ prompt: NewPrompt) -> String? { whyNot(things(prompt.photos), .again) }
+
+    public func readyPhoto(_ sha256: String, longest: Int) -> CGImage? { machine.photos.ready(sha256, longest: longest) }
+
+    public func photo(_ sha256: String, longest: Int, isFirst: Bool) async throws(PhotoMiss) -> CGImage {
+        do throws(PhotoMiss) {
+            return try await machine.photos.image(sha256, longest: longest, isFirst: isFirst) { (try? await kept(sha256))?.bytes }
+        } catch {
+            if error == .gone { tray.lost(sha256) }
+            if error == .unreadable { await isNoPhoto(sha256) }
+            throw error
+        }
+    }
+
+    public func readyText(_ sha256: String) -> FileText? { machine.photos.readyText(sha256) }
+
+    public func text(_ sha256: String, isFirst: Bool) async throws(PhotoMiss) -> FileText {
+        do throws(PhotoMiss) {
+            return try await machine.photos.text(sha256, isFirst: isFirst) { (try? await kept(sha256))?.bytes }
+        } catch {
+            if error == .gone { tray.lost(sha256) }
+            throw error
+        }
+    }
+
+    /// The app before photos kept only the address of what a message had, so a text file looks like a photo until its bytes are here. From then on it is
+    /// one, also for a model that sees none.
+    private func isNoPhoto(_ sha256: String) async {
+        guard files[sha256] == nil, let bytes = (try? await kept(sha256))?.bytes, TextFile(bytes) != nil else { return }
+        let file = KnownFile(size: Int64(bytes.count))
+        files[sha256] = file
+        tray.isFile(sha256, file)
     }
 
     private func deliver(_ one: Outgoing, from place: Place) async {
         // The app can end at any moment. Whoever starts it then must not find this text in the field, as if it had never gone out.
         await writing?.value
         guard goesOn(place) else { return }
+        // Nobody has to be in front of the phone for photos, where nobody has to sign.
+        let done = place.photosFor == nil || isSigned ? nil : machine.keepsGoing()
+        defer { done?() }
+        if place.photosFor != nil { guard await bring(one.prompt, from: place) else { return } }
+        // It can be another one by now, in the same place.
+        guard let one = outbox.first(where: { $0.id == place.message }) else { return }
         let isTooOld = machine.now.timeIntervalSince(place.since) > Self.longestWait
         guard !isEnded, !isTooOld else {
-            let why = isTooOld ? "\(notThere) It waited here for more than 5 minutes." : notThere, others = isEnded || place.word == .ask ? [] : outOfLine(behind: place)
+            let why = isTooOld ? "\(notThere) It waited here for more than 5 minutes." : notThere, others = isEnded ? [] : heldBack(behind: place)
             set(place.isUnsure ? .unsure(Self.unsure) : .failed(why), of: one.id)
-            return stay(others)
+            return stay(others, after: place)
         }
         // Since the tap. Nobody should confirm what cannot go out. Of one that can have arrived the computer still says what became of it.
         if let summary, !summary.writable, !place.isUnsure { return set(.failed(FolderWords.readOnly(isClosed: summary.state == .closed)), of: one.id) }
+        // Its row can come a moment later than photos that were all there already, and so can their pictures.
+        if isSigned, isOnScreen, !isInSight(place) { await machine.waitsOut(.milliseconds(500)) }
+        if isSigned, let why = await whyNeverSigned(one.prompt) {
+            guard goesOn(place) else { return }
+            let others = heldBack(behind: place)
+            set(unsent(place, why), of: one.id)
+            return stay(others, after: place)
+        }
         // Where it asks by now it goes as any message there. The words for the finger are of the same moment.
         let word = asking?.isFree == true ? place.word : .ask
         let folder = FolderWords.reason(ofMessageTo: summary, reads: readsUnasked, on: machine.name, onMac: machine.isMac)
         do {
             let receipt = try await machine.client.send(
                 one.prompt, to: session, word: word, reason: !isSigned ? nil : word == .ask ? folder : AskingWords.reason(ofMessageFor: word, on: machine.name),
-                ifCurrent: { self.goesOn(place) }, mayAsk: { self.isOnScreen }, onSending: { place.isOut = $0 })
+                ifCurrent: { self.goesOn(place) }, mayAsk: { self.isOnScreen && self.isInSight(place) && !(self.isChoosing && place.photosFor != nil) },
+                onSending: { place.isOut = $0 })
             // With an answer it has its place on the computer. What is asked for from here on is for its row alone.
-            leave(place)
+            if receipt.id == one.id, receipt.state == .withdrawn { leaveTakenBack(place) } else { leave(place) }
             // It can be in the log already, and what that says of it is newer.
             let isOpen = outbox.contains { $0.id == one.id && $0.state == .sending }
             guard receipt.id == one.id else {
@@ -1947,6 +2345,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         } catch {
             // Whoever took it out of the line meanwhile has said what became of it.
             guard line.contains(where: { $0 === place }) else { return }
+            if case .refused(_, "attachment_missing", _) = error { return await lacksPhotos(one, from: place) }
             let why = machine.words(for: error)
             // An earlier try can have arrived, whatever became of this one.
             let isUnsure = error.mayHaveRun && place.isOut || place.isUnsure
@@ -1955,16 +2354,42 @@ public final class ConversationModel: Identifiable, OffersModels {
             } else if isUnsure, case .notConfirmed = error {
                 // That nothing was sent is true of this try alone.
                 set(.unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), of: one.id)
+            } else if error == .locked, place.photosFor != nil {
+                set(PhotoWords.locked(inDoubt: isUnsure), of: one.id)
+            } else if case .notConfirmed = error, place.photosFor != nil {
+                set(.failed(PhotoWords.notConfirmed("the message was not sent", on: machine.name)), of: one.id)
             } else {
                 set(isUnsure ? .unsure(error.isDoubt ? Self.unsure : "\(Self.unsure) \(why)") : .failed(why), of: one.id)
             }
             let isUnsigned = if case .refused(_, "signature_required", _) = error { true } else { error == .notAsked }
-            let others = isUnsigned || place.word != .ask ? outOfLine(behind: place) : []
+            let others = isUnsigned ? outOfLine(behind: place) : heldBack(behind: place)
             // This one is not signed by itself: "Again" does it, when the person says so.
             await readAnew(after: error)
             // Only now it is known whether that helps the others.
-            stay(others)
+            stay(others, after: place)
         }
+    }
+
+    /// Why no finger helps such a message, however long somebody waits or looks. Nil where one can, or where nobody knows yet.
+    private func whyNeverSigned(_ prompt: NewPrompt) async -> String? {
+        for photo in prompt.photos {
+            let looks = looks.filter { ($0.key.message, $0.key.sha256) == (prompt.id, photo.sha256) }.values
+            if looks.contains(.missed(.unreadable)) { return PhotoWords.neverShown(things([photo])) }
+            // A picture can be here without its bytes. Where a square still waits for them, that asks the computer already.
+            guard looks.contains(where: { ![.loading, .missed(.missed)].contains($0) }), await !lacking([photo]).isEmpty else { continue }
+            if await machine.photos.isGone(photo.sha256) { return PhotoWords.nowhere(on: machine.name, things([photo])) }
+        }
+        return nil
+    }
+
+    /// The computer looks whether it knows the message before it looks for the photos, so no earlier try arrived either. Nothing goes out by itself:
+    /// the person may have to sign it once more.
+    private func lacksPhotos(_ one: Outgoing, from place: Place) async {
+        let photos = one.prompt.photos
+        machine.photos.forget(photos.map(\.sha256))
+        let others = heldBack(behind: place), nowhere = things(await lacking(photos))
+        set(.failed(nowhere.count == 0 ? PhotoWords.missing(on: machine.name, things(photos)) : PhotoWords.nowhere(on: machine.name, nowhere)), of: one.id)
+        stay(others, after: place)
     }
 
     /// What stands at a message that cannot go out. An earlier try can have arrived all the same.
@@ -1982,7 +2407,19 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// It goes out with its own "Again" and no other way. That is said where the person is.
     private func needsFinger(_ place: Place) {
         set(place.isUnsure ? .unsure(FolderWords.notAskedAgain) : .failed(FolderWords.notAsked), of: place.message)
-        if !isOnScreen { machine.sayNotAsked(place.message, in: session, isUnsure: place.isUnsure) }
+        if !isOnScreen {
+            machine.sayNotAsked(place.message, in: session, isUnsure: place.isUnsure)
+        } else if !isInSight(place) {
+            problem = whyUnseen(place)
+        }
+    }
+    private func whyUnseen(_ place: Place) -> String {
+        guard let all = unseen(place) else { return PhotoWords.notInSight(inDoubt: place.isUnsure, things(photos(of: place))) }
+        func those(_ isMeant: (PhotoLook) -> Bool) -> Things { things(all.filter { isMeant($0.look) }.map { $0.what }) }
+        let (loading, missed) = (those { $0 == .loading }, those(\.isMissed))
+        // Nothing brings it by itself, so whoever waits for it waits for nothing.
+        if loading.count == 0, missed.count > 0 { return PhotoWords.didNotCome(missed) }
+        return all.contains { $0.look == .drawn } ? PhotoWords.notEachSeen(those { _ in true }) : PhotoWords.notThereYet(loading)
     }
 
     private func set(_ state: Outgoing.State, of id: String) {
@@ -2020,7 +2457,8 @@ public final class ConversationModel: Identifiable, OffersModels {
     private func takeIn(_ rows: [TranscriptRow]) {
         var (isTaken, isOpen) = (false, false)
         for row in rows where row.wentBack == true && isNewest(row) {
-            guard case .prompt(let text, let id?) = row.content else { continue }
+            guard let prompt = row.prompt else { continue }
+            let id = prompt.id
             if row.becomes == .dropped {
                 loses(id, at: row.lastSeq)
                 continue
@@ -2031,7 +2469,7 @@ public final class ConversationModel: Identifiable, OffersModels {
             } else if outbox.contains(where: { $0.id == id }) {
                 isOpen = goesBack(id, at: row.lastSeq, waits: waits) || isOpen
             } else {
-                returned[id] = Returned(text: text, seq: row.lastSeq)
+                returned[id] = Returned(prompt: prompt, seq: row.lastSeq)
                 isOpen = true
             }
         }
@@ -2048,7 +2486,7 @@ public final class ConversationModel: Identifiable, OffersModels {
         }
     }
 
-    /// The field, and what left it and is not in the conversation yet. All of it together, and once for all that changes together: a text goes
+    /// The field, and what left it and is not in the conversation yet. All of it together, and once for all that changes together: a message goes
     /// from one to the other, and wherever the app ends, it is in one of them. At once, because leaving a conversation must not lose a message.
     private func keep() {
         guard isDraftLoaded, !willWrite else { return }
@@ -2058,8 +2496,21 @@ public final class ConversationModel: Identifiable, OffersModels {
             await before?.value
             willWrite = false
             typing?.cancel()
-            let data = outbox.isEmpty && taken.isEmpty ? nil : try? JSONEncoder().encode(Kept(outbox: outbox, taken: taken))
-            try? await machine.store.save(draft: draft, outbox: data, for: session)
+            var all = Kept(outbox: outbox, taken: taken)
+            if !tray.attachments.isEmpty { all.photos = tray.attachments }
+            all.miss(tray.unfinished)
+            all.note(files)
+            let named = all.named
+            unsaved = unsaved.filter { named.contains($0.key) }
+            let (new, text) = (unsaved, draft)
+            let data = outbox.isEmpty && taken.isEmpty && tray.isEmpty ? nil : try? JSONEncoder().encode(all)
+            do {
+                try await machine.store.save(draft: text, outbox: data, photos: new, naming: named, for: session)
+                for sha256 in new.keys { unsaved[sha256] = nil }
+            } catch where !new.isEmpty {
+                // A disk without room for photos can still have it for the words, and for what became of a message.
+                try? await machine.store.save(draft: text, outbox: data, naming: named, for: session)
+            } catch {}
         }
     }
 
@@ -2164,14 +2615,17 @@ public final class ConversationModel: Identifiable, OffersModels {
     /// What the chat is on by the last answer. An older computer says it only of the session.
     private var present: String? { options?.backend ?? summary?.backend }
     /// The models of its agent, by the list of the chat and by that of the computer.
-    private var listed: [ModelChoice] { (options?.models ?? []) + (summary.flatMap { machine.info?.backends?.entry($0.backend)?.models } ?? []) }
+    private var listed: [ModelChoice] { summary.map(listed) ?? options?.models ?? [] }
+    private func listed(_ now: SessionSummary) -> [ModelChoice] { (options?.models ?? []) + (machine.info?.backends?.entry(now.backend)?.models ?? []) }
     /// Whether its model says who gets it, so that it can go only to the others that say the same.
     private var modelDecides: Bool { summary.map { MachineInfo.Backend.modelDecides($0.backend, listed) } ?? false }
     /// Then, in the words of the computer. Nil where it does not say it of this one: the name in front of an id is no promise of anybody.
     public var whoGetsIt: String? { whoHasIt?.description.map(Exact.shown) }
     /// The entry with those words. The name beside them is of the same one, because it can say who is paid too.
-    private var whoHasIt: ModelChoice? {
-        guard modelDecides, let model = summary?.model else { return nil }
+    private var whoHasIt: ModelChoice? { summary.flatMap(whoHasIt) }
+    private func whoHasIt(_ now: SessionSummary) -> ModelChoice? {
+        let listed = listed(now)
+        guard MachineInfo.Backend.modelDecides(now.backend, listed), let model = now.model else { return nil }
         return listed.first { $0.id.isSameId(model) && $0.description != nil }
     }
     /// The page with all models is open. It ends with a choice or with the way back, and not with the sheet, which iOS closes while the phone is folded.
@@ -2442,7 +2896,7 @@ public final class ConversationModel: Identifiable, OffersModels {
 
     /// For whoever closes the sheet: the problem and the notice were read by then. What comes of a tap after that is said in the conversation.
     public func forgetOptionsProblem() {
-        outcome = nil
+        outcomeWasRead()
         choosing.end()
         secondLook?.cancel()
     }
@@ -2555,13 +3009,13 @@ public final class ConversationModel: Identifiable, OffersModels {
         let said = answer.backend ?? backend
         if answer.backend == nil || isAgainst(said, since: seq) {
             if let holds = await askSession() {
-                options?.backend = holds
+                isOn(holds)
             } else if isAgainst(said, since: seq) {
-                options?.backend = otherThan(backend, said, since: seq)
+                isOn(otherThan(backend, said, since: seq))
                 outcome = .unsureMove(backend, before: before)
                 return false
             } else {
-                options?.backend = said
+                isOn(said)
             }
         }
         if backend.isSameId(present) { return true }
@@ -2611,8 +3065,16 @@ public final class ConversationModel: Identifiable, OffersModels {
         if let said, !isAgainst(said, since: seq) { return said }
         var now = isRead ? await askSession() : nil
         now = now ?? otherThan(asked, said, since: seq)
-        if let now { options?.backend = now }
+        isOn(now)
         return now
+    }
+
+    /// The options have to go by what the session or the log says. What else they say of the model is of another one then: the id names the model, and the
+    /// list of the computer says whether that sees photos.
+    private func isOn(_ backend: String?) {
+        guard let backend, var now = options, !backend.isSameId(now.backend) else { return }
+        (now.backend, now.model, now.seesPictures) = (backend, LoopModel(backend)?.model ?? now.model, nil)
+        options = now
     }
 
     /// Opens the page for this model, with who gets the chat and what stands for that as one entry has them now. Nothing was changed yet, so without

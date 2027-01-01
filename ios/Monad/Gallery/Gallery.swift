@@ -115,6 +115,7 @@ enum Gallery {
                 await $0.opensDoors()
                 $0.home.set(isAllowed: false)
             }),
+            relay("144-settings-relay"),
         ]
         let models = [
             model("44-model-sheet"),
@@ -155,7 +156,8 @@ enum Gallery {
         let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots) + PrintStep.allCases.flatMap(\.shots) + UsagePicture.allCases.flatMap(\.shots)
         let agents = OpencodePicture.allCases.flatMap(\.shots) + OpencodeChat.allCases.flatMap(\.shots) + CardStep.allCases.flatMap(\.shots) + AskingPicture.allCases.flatMap(\.shots)
             + ChoosingPicture.allCases.flatMap(\.shots)
-        return (screens + notices + models + messages + steps + pages + agents).sorted { $0.name < $1.name }
+        let photos = PhotoPicture.allCases.flatMap(\.shots) + FilePicture.allCases.flatMap(\.shots)
+        return [screens, notices, models, messages, steps, pages, agents, photos].joined().sorted { $0.name < $1.name }
     }
 
     /// Of the conversation that several pictures share, with its edits open or closed.
@@ -241,6 +243,22 @@ enum Gallery {
                 return studio.reach == .online && studio.canAllowWay != isAllowed && studio.wayLine?.hasPrefix("In the same network") == isAllowed && attic.trouble != nil
             }
             guard isSaid else { throw NotReached(name: name) }
+            return Stage(view: AnyView(NavigationStack { SettingsScreen(app: demo.app) {} }))
+        })
+    }
+
+    /// The same on the go, for somebody without Tailscale and with a relay.
+    private static func relay(_ name: String) -> Shot {
+        Shot(name, stage: {
+            let demo = Demo(pace: .milliseconds(1), patience: .milliseconds(50))
+            await demo.opensDoors()
+            await demo.studio.set(relay: Demo.relay)
+            await demo.start()
+            guard await Demo.comes({ demo.app.machines.first?.way.hasRelay == true && demo.app.machines.last?.trouble != nil }) else { throw NotReached(name: name) }
+            demo.home.set(isHome: false)
+            await demo.studio.set(isReachable: false)
+            await demo.app.networkChanged()
+            guard await Demo.comes({ demo.app.machines.first?.wayLine == "Through the relay" }) else { throw NotReached(name: name) }
             return Stage(view: AnyView(NavigationStack { SettingsScreen(app: demo.app) {} }))
         })
     }

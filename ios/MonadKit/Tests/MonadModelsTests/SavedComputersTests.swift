@@ -1,7 +1,7 @@
 import Foundation
-import MonadKit
 import Testing
 
+@testable import MonadKit
 @testable import MonadModels
 
 /// A Keychain that knows what was deleted and written, and that can refuse to change anything.
@@ -192,6 +192,14 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
 
     private static let homes = SavedHomes(addresses: [HomeAddress(host: "192.168.50.20", port: 7333), HomeAddress(host: "studio.local", port: 7333)])
 
+    /// An address and a network, and beside them a relay.
+    private nonisolated static func kept(relay: String) -> String {
+        #"{"addresses":[{"host":"10.0.0.4","port":7333}],"networks":[{"address":167772160,"mask":4278190080}],"relay":\#(relay)}"#
+    }
+    private nonisolated static func known(_ relay: RelayAddress? = nil) -> SavedHomes {
+        SavedHomes(addresses: [HomeAddress(host: "10.0.0.4", port: 7333)], networks: [PhoneNetwork(address: 0x0A00_0000, mask: 0xFF00_0000)], relay: relay)
+    }
+
     /// At home without Tailscale there would be no answer to learn them from. An answer says them each time, and the Keychain is not written for that.
     @Test func whereItIsAtHomeIsKeptOverAStart() async throws {
         let studio = FakeMachine(name: "Studio")
@@ -212,6 +220,30 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         await again.load()
         let saved = try #require(try again.savedComputer(studio.id))
         #expect(again.machines.count == 1 && saved.homes == Self.homes && saved.name == "Other")
+        await again.end()
+    }
+
+    /// Without Tailscale there is no other way to learn on the go where the relay is. One that the computer took back is forgotten.
+    @Test func itsRelayIsKeptOverAStart() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let store = CountingSecrets()
+        var services = environment([studio])
+        services.secrets = store
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: "Studio", key: key)
+        let phone = try #require(try app.savedComputer(studio.id)).credentials
+        let before = store.written.count
+        var homes = Self.homes
+        homes.relay = RelayAddress(host: "relay.example.net", port: 7334, name: "m-53b713696e6d8b0db77292f50a8a90e4")
+        for homes in [Self.homes, homes, homes] { app.remember(homes: homes, of: phone) }
+        #expect(store.written.count == before + 2)
+        await app.end()
+        let again = AppModel(services)
+        await again.load()
+        #expect(try again.savedComputer(studio.id)?.homes == homes)
+        again.remember(homes: Self.homes, of: phone)
+        #expect(try again.savedComputer(studio.id)?.homes == Self.homes)
         await again.end()
     }
 
@@ -237,6 +269,9 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         (#"{"addresses":[{"host":"10.0.0.4","port":7333}]}"#, SavedHomes(addresses: [HomeAddress(host: "10.0.0.4", port: 7333)])),
         (#"{"addresses":[{"host":"10.0.0.4","port":7333}],"networks":"x"}"#, SavedHomes(addresses: [HomeAddress(host: "10.0.0.4", port: 7333)])),
         (#"{"addresses":[{"host":"10.0.0.4","port":99999}],"networks":[]}"#, SavedHomes()),
+        (kept(relay: #"{"host":"relay.example.net","port":7334,"name":"m-0"}"#), known(RelayAddress(host: "relay.example.net", port: 7334, name: "m-0"))),
+        (kept(relay: "7"), known()), (kept(relay: "null"), known()), (kept(relay: #"{"host":"relay.example.net","port":7334}"#), known()),
+        (kept(relay: #"{"host":"relay.example.net","port":99999,"name":"m-0"}"#), known()),
     ] as [(String?, SavedHomes?)])
     func homesInAnotherFormCostNoPairing(kept: String?, read: SavedHomes?) async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))

@@ -302,6 +302,75 @@ final class RealComputerTests: XCTestCase {
         XCTAssertEqual(answer.frame.minY, place, accuracy: 2, "the conversation moved with the step")
     }
 
+    /// Two photos go there before their message. The app that is started anew has them from the computer: what it had itself went once they were there.
+    func testPhotosInAMessage() async throws {
+        app.launchArguments = ["-handsIn", "2"]
+        try await begin()
+        try await start("Claude Code", "Say hello.")
+        try await rest()
+        let send = app.buttons["Send"].firstMatch
+        XCTAssert(app.buttons["Add photos or files"].firstMatch.waitForExistence(timeout: 20), "the computer takes no photos, or no files")
+        app.pick("Photos")
+        XCTAssert(element("Photo 2 of 2").waitForExistence(timeout: 20))
+        say("What is on these photos?")
+        try await wait("the message") {
+            try JSONDecoder().decode([String: [String]].self, from: await self.computer("messages"))["messages"]?.last?.contains("What is on these photos?") == true
+        }
+        try await rest()
+        XCTAssert(element("Photo 1 of 2").waitForNonExistence(timeout: 10) && send.exists, "they are still in the field")
+        app.terminate()
+        app.launch()
+        press(app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Say hello.'")).firstMatch, "the session")
+        for number in 1...2 {
+            let photo = element("You: photo \(number) of 2")
+            XCTAssert(photo.waitForExistence(timeout: 30), "photo \(number) is not in the conversation")
+            // It says that it loads, or why it does not come.
+            try await wait("photo \(number)") { (photo.value as? String ?? "").isEmpty }
+        }
+        picture("two photos from the computer")
+    }
+
+    /// The model of this computer says back what it was asked, and so which file it got and how that begins. The app that is started anew has the text from the
+    /// computer. Beside a photo it is another model that gets one.
+    func testFilesInAMessage() async throws {
+        app.launchArguments = ["-handsIn", "1", "-handsInFiles", "report"]
+        try await begin()
+        let (report, first) = ("Report.pdf.txt", "Uploads over slow connections")
+        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "File \(report)")).firstMatch
+        let mine = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "You: file \(report)")).firstMatch
+        try await start("monad", model: "qwen3:8b", "Say hello.")
+        XCTAssert(text("echo: Say hello.").waitForExistence(timeout: 60), "no answer")
+        try await rest()
+        app.pick("Files")
+        XCTAssert(card.waitForExistence(timeout: 20), "the file is not in the field")
+        say("What is in this file?")
+        XCTAssert(text(#"attached the file "\#(report)""#).waitForExistence(timeout: 60), "the model did not get its name")
+        XCTAssert(text(first).exists, "the model did not get its text")
+        picture("what the model got")
+        try await rest()
+
+        app.goBack()
+        try await start("Claude Code", "Look at what comes next.")
+        try await rest()
+        app.pick("Photos")
+        app.pick("Files")
+        XCTAssert(card.waitForExistence(timeout: 20) && element("Photo 1 of 1").exists, "they are not in the field")
+        say("And what is on these?")
+        try await wait("the message") {
+            try JSONDecoder().decode([String: [String]].self, from: await self.computer("messages"))["messages"]?.last?.contains("And what is on these?") == true
+        }
+        try await rest()
+        app.terminate()
+        app.launch()
+        press(app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Look at what comes next.'")).firstMatch, "the session")
+        let photo = element("You: photo 1 of 1")
+        XCTAssert(mine.waitForExistence(timeout: 30) && photo.exists, "they are not in the conversation")
+        try await wait("the photo") { (photo.value as? String ?? "").isEmpty }
+        mine.tap()
+        XCTAssert(app.navigationBars[report].waitForExistence(timeout: 10) && text(first).waitForExistence(timeout: 30), "its text does not come from the computer")
+        picture("the text from the computer")
+    }
+
     // MARK: What gets lost
 
     /// The app is ended while a question waits, and the question is there again.

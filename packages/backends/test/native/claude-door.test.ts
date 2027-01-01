@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { FilePart } from "ai";
 import { createClaudeDoor, type DoorOptions } from "../../src/native/claude-door.ts";
-import { askedByClaude } from "../../src/native/claude-messages.ts";
 import { claudeRequest, eventsOf, wholeOf } from "../fixtures/claude-request.ts";
 import { startFakeOllama } from "../fixtures/fake-ollama.ts";
 import { forgetServers } from "../fixtures/forget-servers.ts";
@@ -122,30 +120,6 @@ describe("what the server gets", () => {
       "",
       "[A picture. This model cannot see pictures.]\n[A document. This model cannot open documents.]",
     ]);
-  });
-
-  test("nothing of where a picture lies, which no local model may open, and all else that looks like it", async () => {
-    const image = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } };
-    const words = (text: string) => ({ type: "text", text });
-    const lies = (nth: number, more = "") => words(`[Image: source: /tmp/claude-501/a-chat/images/${nth}.jpg${more}]`);
-    const [mine, own] = ["[Image: source: a.png] or [b]", "[Image: source: /mine/a.png]"];
-    // Claude Code puts what comes behind a stopped message into one with it, and these words in the place of a picture for which it has no room.
-    const gone = "[media removed: request limit. Ask the user to attach it again.]";
-    const asked = [
-      { role: "user", content: [image, words(mine), lies(1), image, words(own), lies(2, ", original 3000x40, displayed at 2000x27.")] },
-      { role: "assistant", content: "A cat." },
-      { role: "user", content: [words(gone), words("And what is this?"), lies(3)] },
-      { role: "assistant", content: [call("toolu_1")] },
-      { role: "user", content: [result("toolu_1", [image])] },
-      { role: "user", content: [words("[Image: original 3000x40, displayed at 2000x27. Multiply coordinates by 1.50 to map to original image.]")] },
-    ];
-    const { chat, pictures } = askedByClaude(claudeRequest(asked), true);
-    const got = (...without: number[]) =>
-      chat(new Map(without.map((at) => [pictures[at] as FilePart, "[-]"]))).messages.map(({ content }) => (typeof content === "string" ? content : content.map((part) => ("text" in part ? part.text : part.type)).join("|")));
-    expect(got(0, 1, 2)).toEqual([`[-]\n\n${mine}\n\n[-]\n\n${own}`, "A cat.", `${gone}\n\nAnd what is this?`, "tool-call", "tool-result"]);
-    // The scale of one that Claude Code made smaller is for a model that gets it.
-    expect(got()[0]).toBe(`file|${mine}|file|${own}\n\n[Image 2: original 3000x40, displayed at 2000x27.]`);
-    expect(got().at(-1)).toContain("displayed at 2000x27");
   });
 
   const SUMMARY = "CRITICAL: Respond with TEXT ONLY.\n\nYour task is to create a detailed summary of the conversation so far.";

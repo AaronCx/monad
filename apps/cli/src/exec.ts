@@ -168,7 +168,7 @@ export async function cmdExec(argv: string[]): Promise<void> {
     const { line, diagnostics } = last;
     trySave(last);
     if (diagnostics.scaffoldEstimated) {
-      console.error("monad exec: scaffold_tokens estimated (the first answer came without a count)");
+      console.error("monad exec: scaffold_tokens estimated (the server reported no usage)");
     }
     renderer.ensureLine();
     // The renderer's stream, so the line cannot overtake transcript text still queued on it.

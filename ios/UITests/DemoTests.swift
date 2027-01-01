@@ -50,6 +50,37 @@ extension XCUIApplication {
         field.typeText(text)
     }
 
+    /// "Photos" or "Files", out of the menu of the paper clip. On a busy Mac a tap can come to nothing.
+    func pick(_ what: String) {
+        let clip = buttons["Add photos or files"].firstMatch, entry = buttons[what].firstMatch
+        XCTAssert(clip.waitForExistence(timeout: 10), "no way to add \(what.lowercased())")
+        for _ in 0..<3 {
+            clip.tap()
+            if entry.waitForExistence(timeout: 8) { break }
+        }
+        XCTAssert(entry.exists, "no menu came")
+        entry.tap()
+    }
+
+    /// Something in the row that scrolls beside what stops and sends. The row moves under a finger, and they stay where they are.
+    func bringIn(_ wanted: XCUIElement) {
+        let send = buttons["Send"].firstMatch
+        var isIn: Bool {
+            let (place, end) = (wanted.frame, send.frame.minX)
+            // The name of a model can be wider than the row.
+            return wanted.isHittable && (place.minX >= frame.minX && place.maxX <= end || place.width > end - frame.minX - 40)
+        }
+        for _ in 0..<12 {
+            if isIn { break }
+            let (place, all, end) = (wanted.frame, frame, send.frame.minX), isFurther = place.maxX > end
+            // No further than it has to go, or a wide one is out at the other end then. iOS needs some of the way to see what the finger wants.
+            let way = min(all.width * 0.3, (isFurther ? place.maxX - end : max(0, all.minX - place.minX)) + 24)
+            let from = coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: all.width * (isFurther ? 0.6 : 0.2), dy: place.midY - all.minY))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: isFurther ? -way : way, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssert(isIn, "\(wanted.label) cannot be reached: \(wanted.frame)")
+    }
+
     /// The field on the page with all models.
     var modelSearch: XCUIElement { descendants(matching: .any)["models.search"].firstMatch }
 
@@ -92,6 +123,8 @@ extension XCUIElement {
     /// What was typed can stand in the field a moment after the last key.
     func waitForValue(_ text: String) -> Bool { waits(NSPredicate(format: "value == %@", text)) }
     func waitForValue(containing text: String) -> Bool { waits(NSPredicate(format: "value CONTAINS %@", text)) }
+    /// An empty one can come as none at all.
+    func waitForNoValue() -> Bool { waits(NSPredicate(format: "value == nil OR value == ''")) }
 
     /// One look into the app takes seconds on a busy machine. The time can be over before the first one has ended, so what
     /// counts is the last look and not the clock.
@@ -1313,16 +1346,27 @@ final class DemoTests: XCTestCase {
 
     /// The phone leaves the house. Only the list of the computers says that Studio is reached in another way now, and a message arrives as at home.
     func testAMessageArrivesAfterThePhoneLeftHome() {
-        start(["-home", "YES"])
+        leaveHomeAndSend(["-home", "YES"], home: "In the same network, without Tailscale", away: "Through Tailscale")
+    }
+
+    /// The same without Tailscale there. Studio has named a relay.
+    func testAMessageArrivesThroughARelay() {
+        leaveHomeAndSend(
+            ["-home", "YES", "-relay", "YES"], home: "In the same network, without Tailscale. On the go, through Tailscale or the relay.", away: "Through the relay")
+    }
+
+    /// `home`, `away`: what the list of the computers says before and after that.
+    private func leaveHomeAndSend(_ arguments: [String], home: String, away: String) {
+        start(arguments)
         func isReached(_ way: String) {
             app.buttons["Settings"].firstMatch.tap()
             XCTAssert(app.staticTexts[way].waitForExistence(timeout: 15), "the list of the computers does not say: \(way)")
             app.buttons["Close"].firstMatch.tap()
             XCTAssert(app.staticTexts[way].waitForNonExistence(timeout: 10), "the sheet is still there")
         }
-        isReached("In the same network, without Tailscale")
+        isReached(home)
         app.buttons["Leave home"].tap()
-        isReached("Through Tailscale")
+        isReached(away)
         open("Names for a sourdough starter")
         XCTAssert(composer.waitForExistence(timeout: 10))
         app.write("Make it shorter", in: composer)

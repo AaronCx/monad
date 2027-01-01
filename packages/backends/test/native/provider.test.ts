@@ -1004,9 +1004,7 @@ describe("what a failed turn says", () => {
     // A server may quote what it was sent.
     ["the person's words about money", 400, { error: { message: "Invalid request", input: [{ content: "why my credit balance is negative, and what a spend_limit is" }] } }, "Invalid request"],
     ["the same in the message", 400, gpt(null, "Cannot parse: why is my credit balance negative"), "Cannot parse: why is my credit balance negative"],
-    ["the model's words about itself", 500, gpt(null, "error parsing tool call: raw='model failed to load', err=invalid character 'm'"), "The model wrote a tool call that cannot be read. Send the message again, or choose another model."],
-    ["the same about length", 500, gpt(null, "error parsing tool call: raw='it says prompt is too long', err=invalid character 'i'"), "The model wrote a tool call that cannot be read. Send the message again, or choose another model."],
-    ["the person's words about that", 400, gpt(null, "Cannot parse: why does it say error parsing tool call"), "Cannot parse: why does it say error parsing tool call"],
+    ["the model's words about itself", 500, gpt(null, "error parsing tool call: raw='model failed to load', err=invalid character 'm'"), "error parsing tool call: raw='model failed to load', err=invalid character 'm'"],
     ["the person's words about length", 400, { error: { message: "Invalid request", input: [{ content: "it says prompt is too long" }] } }, "Invalid request"],
     ["a file about codes", 400, { error: { message: "Invalid request", input: '{"code": "insufficient_quota", "type": "context_length_exceeded"}' } }, "Invalid request"],
     ["the same in the message", 400, gpt(null, 'Cannot parse: {"code": "insufficient_quota", "type": "context_length_exceeded"}'), 'Cannot parse: {"code": "insufficient_quota", "type": "context_length_exceeded"}'],

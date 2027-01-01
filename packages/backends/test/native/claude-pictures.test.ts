@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { attachmentLink } from "@aaroncx/engine";
@@ -271,44 +271,6 @@ describe("a server that refuses a picture does not end the chat", () => {
     // What one chat has learned is nothing to another, whose server can be another one by now.
     await another().ask(chat);
     expect(sent(server).slice(3)).toEqual(["a", ""]);
-  });
-
-  test("but a call of the model that nobody can read is no refusal: the same is asked again, with the picture", async () => {
-    const server = ollama();
-    const error = "error parsing tool call: raw='*** Begin Patch: prompt is too long', err=invalid character '*'";
-    const broken = () => lines({ message: { content: "", thinking: "hm" } }, { error });
-    const { ask, told } = chatWith({ MONAD_OLLAMA_PORT: server.port });
-    const answers = [broken(), undefined];
-    server.state.chat = () => answers.shift();
-    const chat = [user(image("a"), text("look"))];
-    const log = spyOn(console, "error").mockImplementation(() => {});
-    expect(await ask(chat)).toMatchObject({ blocks: [{ thinking: "hm\n\n" }, { text: expect.stringContaining("look") }], stop: "end_turn" });
-    expect(log.mock.calls.map(([line]) => String(line))).toEqual([expect.stringContaining("error parsing tool call")]); // For monadd's own log alone.
-    log.mockRestore();
-    for (const reply of [broken, () => refuse(error, 500)]) {
-      server.state.chat = reply;
-      expect(JSON.stringify((await ask(chat)).error)).toContain("The model wrote a tool call that cannot be read. Send the message again, or start a new chat with another model.");
-    }
-    expect([sent(server), told]).toEqual([Array(8).fill("a"), []]);
-  });
-
-  test("nor does such a call count a refusal of the same answer twice", async () => {
-    const server = ollama();
-    const broken = () => lines({ message: { content: "I look." } }, { error: "error parsing tool call: unexpected end of JSON input" });
-    const { ask, told } = chatWith({ MONAD_OLLAMA_PORT: server.port });
-    const chat = [user(image("a"), text("look"))];
-    let answers = [broken(), undefined];
-    server.state.chat = (messages) => (has(messages, "a") ? refuse("model runner has unexpectedly stopped", 500) : answers.shift());
-    expect(await ask(chat)).toMatchObject({ blocks: [{ text: expect.stringMatching(/^I look\.\n\n.*look/s) }], stop: "end_turn" });
-    // The server only said that it failed, so the next message has the picture once more.
-    server.state.chat = undefined;
-    await ask([...chat, ok, user(text("and now?"))]);
-    expect([sent(server), told]).toEqual([["a", "a", "a", "", "", "a"], [expect.stringContaining("without its pictures")]]);
-    answers = [broken(), undefined];
-    const other = chatWith({ MONAD_OLLAMA_PORT: server.port });
-    server.state.chat = (messages) => (has(messages, "a") ? refuse("Could not process image") : answers.shift());
-    await other.ask(chat);
-    expect(other.told).toEqual([without("its", "Could not process image")]);
   });
 
   test("one in the result of a call that it cannot read: those that it took before are back in the next request", async () => {

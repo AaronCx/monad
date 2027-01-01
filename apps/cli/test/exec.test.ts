@@ -255,7 +255,7 @@ test("when the server reports no usage, scaffold_tokens is an estimate and says 
   expect(run.summary).toMatchObject({ status: "end_turn", steps: 1, input_tokens: null, output_tokens: null });
   // A quarter of the characters of the instructions and the tool definitions, which are well over 400.
   expect(run.summary.scaffold_tokens).toBeGreaterThan(100);
-  expect(run.stderr).toBe("monad exec: scaffold_tokens estimated (the first answer came without a count)\n");
+  expect(run.stderr).toBe("monad exec: scaffold_tokens estimated (the server reported no usage)\n");
   expect(JSON.parse(readFileSync(summaryFile, "utf8"))).toEqual({ ...run.summary, diagnostics: { scaffoldEstimated: true } });
 }, 30_000);
 
