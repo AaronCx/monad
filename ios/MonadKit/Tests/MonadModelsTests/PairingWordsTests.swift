@@ -137,6 +137,23 @@ import Testing
                 && Self.words(.broke, hasTailnet: false) == Self.words(.broke, hasTailnet: true))
     }
 
+    /// The computer can have this phone by then. Its command ended with that and took the code off the screen, so nothing is wrong, and a new code would leave
+    /// an entry without a phone in its list. It was reached at an address of the code already, too.
+    @Test(arguments: [true, false]) func nobodyMakesANewCodeOnceTheApprovalWentOut(hasTailnet: Bool) {
+        func words(_ miss: HomeMiss, _ state: PairingFlow.State) -> String { PairingWords.of(.notAtHome(miss, hasTailnet: hasTailnet), in: state, "192.168.50.20") }
+        for state in [PairingFlow.State.finishing(isLate: false), .finishing(isLate: true)] {
+            for miss in HomeMiss.allCases {
+                #expect(!words(miss, state).contains("new one") && !words(miss, state).contains("not in the code"), "\(words(miss, state))")
+                #expect(words(miss, state).hasSuffix(" This phone keeps trying."))
+            }
+            for part in ["guest network", "firewall"] { #expect(words(.silent, state).contains(part), "\(part)") }
+        }
+        // Before that it is what a code that is gone looks like.
+        for state in [PairingFlow.State.asking, .revealing, .confirming(isLate: false)] {
+            #expect(words(.silent, state).contains("If the code is gone there, make a new one."))
+        }
+    }
+
     /// The name that a code brings is only the word of whoever made it. Beside it stands the address, which the computer's own screen has too.
     @Test func aNameThatNobodyCheckedIsCalledThat() {
         #expect(PairingWords.unchecked(Self.host) == "The code calls it studio.example.ts.net. That name was not checked.")

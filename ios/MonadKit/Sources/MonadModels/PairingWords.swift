@@ -102,7 +102,7 @@ public enum PairingWords {
         switch trouble {
         // Also when the line broke or was too slow, so it is not said that nobody is there.
         case .unreachable: "No answer from \(host). Is it awake, and is Tailscale on here and there? \(goesOn)"
-        case .notAtHome(let miss, let hasTailnet): notAtHome(miss, hasTailnet, host)
+        case .notAtHome(let miss, let hasTailnet): notAtHome(miss, hasTailnet, in: state, host)
         case .noMonadd:
             "\(host) is on, but monadd does not answer there. \(goesOn) If you ended \"monad device pair\" there, run it again and scan the new "
                 + "code."
@@ -131,10 +131,14 @@ public enum PairingWords {
     }
 
     /// A person who has no Tailscale is not told to switch it on. iOS does not say what the person answered, so its no is only said after a look.
-    private static func notAtHome(_ miss: HomeMiss, _ hasTailnet: Bool, _ host: String) -> String {
-        let inTheWay =
-            "A guest network or the computer's firewall can be in the way, and the computer's screen names addresses that are not in the code. "
-            + "If the code is gone there, make a new one."
+    private static func notAtHome(_ miss: HomeMiss, _ hasTailnet: Bool, in state: PairingFlow.State, _ host: String) -> String {
+        var inTheWay = "A guest network or the computer's firewall can be in the way"
+        // Once the approval went out, a code that is gone there can mean that the computer has this phone. A new one would leave a second entry in its list.
+        if case .finishing = state {
+            inTheWay += "."
+        } else {
+            inTheWay += ", and the computer's screen names addresses that are not in the code. If the code is gone there, make a new one."
+        }
         let either = "Join the network that the computer is in, or switch Tailscale on here and there."
         return switch (miss, hasTailnet) {
         case (.silent, false): "No answer from \(host). This phone has to be in the same network as the computer. \(inTheWay) \(goesOn)"
