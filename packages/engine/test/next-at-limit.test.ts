@@ -1044,6 +1044,34 @@ describe("the next one that does not come to it", () => {
     await fails({ starting: throws(atLimit(UNTIL)) }, atItsLimit(UNTIL));
   });
 
+  test("leaves it to one behind it, and never to the one that is at its limit, which has the chat still and can be on the list", async () => {
+    const { id, turn, ...s } = await working({ list: [CLAUDE, CODEX, OPENCODE, LOCAL] });
+    for (const kind of ["codex-acp", "opencode-acp"]) {
+      s.vendors[kind] = { starting: throws(new Error("it does not start")) };
+    }
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    expect([second.record.backend, s.log(id).at(-1)]).toEqual([LOCAL.backend, `line: ${CLAUDE_AT_LIMIT} Codex could not start, opencode could not start, so qwen3:8b goes on here with your message.`]);
+
+    // Nobody is behind that one, and who did not start for this message is not started for it again.
+    second.end(atLimit());
+    await s.isOver(id);
+    expect(s.log(id).slice(3)).toEqual([
+      `error of ${LOCAL.backend}: qwen3:8b ${atItsLimit(UNTIL)}. Nobody could take over: Codex could not start, opencode could not start, ${CLAUDE_AT_LIMIT.slice(0, -1)}. ${NOT_FINISHED}`,
+    ]);
+    expect(s.starts.map(({ record }) => record.backend)).toEqual(["claude-acp", "codex-acp", "opencode-acp", LOCAL.backend]);
+  });
+
+  test("leaves it to one behind it where a stand-in is at its limit, and not to that one again", async () => {
+    const { id, turn, ...s } = await working({ list: [CLAUDE, CODEX, OPENCODE, LOCAL] });
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    s.vendors["opencode-acp"] = { starting: throws(new Error("it does not start")) };
+    const third = await s.nextTurn(() => second.end(atLimit()));
+    third.end();
+    await s.isOver(id);
+    expect(s.starts.map(({ record }) => record.backend)).toEqual(["claude-acp", "codex-acp", "opencode-acp", LOCAL.backend]);
+    expect(s.store.get(id)?.backend).toBe(LOCAL.backend);
+  });
+
   test("is one that refuses what the list has for it, before it sends the message", async () => {
     const s = await fails({ sending: throws(new SessionOptionError("model", "no such model")) }, "does not have the model that the list has for it");
     await until(() => s.closed.length === 2, "the end of both");

@@ -2651,7 +2651,7 @@ export class SessionManager {
       if (isOff !== undefined) {
         throw fails(nobodyMay(limit.says, isOff));
       }
-      const entry = await this.chooseNext(session, takeover, runsOn, prompt);
+      const entry = await this.chooseNext(session, takeover, prompt);
       if (ends.signal.aborted) {
         continue;
       }
@@ -2712,12 +2712,13 @@ export class SessionManager {
    * The first of the list that can go on with this message, and in `passed` why each before it cannot. Undefined where none can, or
    * nobody is to any more.
    */
-  private async chooseNext(session: LiveSession, takeover: Takeover, { backend, model }: RunOptions, prompt: PromptRequest["prompt"]): Promise<NextAi | undefined> {
+  private async chooseNext(session: LiveSession, takeover: Takeover, prompt: PromptRequest["prompt"]): Promise<NextAi | undefined> {
+    const { from: hasChat } = takeover.from; // The one at its limit, also after another one was to go on for it and could not.
     const had = this.store.next.ofSession(session.id);
     const passed = new Map(takeover.failed);
     let chosen: NextAi | undefined;
     for (const entry of this.store.next.list()) {
-      if (entry.ai === aiOf(backend, model) || passed.has(entry.ai)) {
+      if (entry.ai === aiOf(hasChat.backend, hasChat.model) || passed.has(entry.ai)) {
         continue;
       }
       takeover.lateAt = Date.now() + this.nextStartMs;
