@@ -2018,6 +2018,27 @@ describe("a message of another monadd behind the one at the limit", () => {
     expect([textsOf(second), read]).toEqual([["Mend it."], [[record, "Mend it."], [record, "Mend it.", "And now?"]]]);
     expect(read[1]?.[0]).toBe(read[0]?.[0] as string);
   });
+
+  test("is the one with which the loop goes on in that monadd, whose own AI had not begun with it yet", async () => {
+    const { id, turn, ...s } = await working({ list: [LOOP], ...SEEN });
+    const other = monad({ home: s.home, ...SEEN });
+    const [held, read] = [gate(), [] as string[][]];
+    other.vendors["claude-acp"] = { sending: held.wait };
+    other.vendors.native = { sending: (hooks) => void read.push(wordsOfPrompts(hooks)) };
+    void other.manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "And this?" }] });
+    await held.reached;
+    const mends = await s.nextTurn(() => turn.end(atLimit()));
+    const theirs = await other.nextTurn(held.go);
+    expect([mends, theirs].map(({ record, prompt }) => [record.backend, prompt])).toEqual(["Mend it.", "And this?"].map((text) => [LOOP.backend, [{ type: "text", text }]]));
+    expect(read).toEqual([[expect.stringContaining('"wrote":"Mend it."'), "And this?"]]);
+    for (const [each, one] of [[s, mends], [other, theirs]] as const) {
+      one.end();
+      await each.isOver(id);
+    }
+    // From the next message on both have the words of the change again, with the other one in the record.
+    await other.say(id, "And now?");
+    expect(read[1]).toEqual([expect.stringContaining('"wrote":"And this?"'), "Mend it.", "And now?"]);
+  });
 });
 
 describe("the next one that does not come to it", () => {

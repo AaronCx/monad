@@ -4506,7 +4506,7 @@ export class SessionManager {
           leftMode(reportedModeId);
         },
         isNext: () => next?.state === "starts",
-        replayLog: () => logForLoop(this.soFar(session, this.store.replay(id)), this.readerOf(id, record.backend)),
+        replayLog: () => logForLoop(this.soFar(session, this.store.replay(id)), { ...this.readerOf(id, record.backend), prompt: session.promptSeq }),
         replayTurns: () => {
           const events = ownPart(this.soFar(session, this.store.replayKinds(id, [...PROMPTS_AND_ENDS, "options_changed"])), aiOf(record.backend, record.model));
           const letOut = new Set(promptsLetOut(events).map(({ seq }) => seq));

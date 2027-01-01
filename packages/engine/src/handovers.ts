@@ -172,16 +172,20 @@ export function recordFor(events: readonly EventRecord[], { backend, prompt, ...
  * message with which the chat came and what was since. So no call, picture or token count of another AI's is among its own.
  *
  * It goes by the last change in the log, and the record is of the log up to there. So it has the same words at every later turn, and the
- * server need not read them again. That change is always one at a limit: the loop reaches none, so nobody brings it back. The change names
- * the message: behind that can stand one of another monadd, which the loop then finds in the record.
+ * server need not read them again. That change is always one at a limit: the loop reaches none, so nobody brings it back.
+ *
+ * The change names its message, which need not be the last one before it: another monadd on the same database can have sent one meanwhile,
+ * and then the loop goes on there too. `prompt` is the message of the turn that reads the log. Where that stands before the change, the
+ * loop goes on with it, and with the one of the change at every other turn. The record has whichever it is not.
  */
-export function logForLoop(events: EventRecord[], reader: Omit<Reader, "prompt" | "behind">): EventRecord[] {
+export function logForLoop(events: EventRecord[], { prompt, ...reader }: Omit<Reader, "prompt" | "behind"> & { prompt?: number }): EventRecord[] {
   const letOut = new Set(promptsLetOut(events));
   const at = events.findLastIndex((event) => handoverOf(event) !== undefined);
   const before = events.slice(0, at + 1);
   const since = events.slice(at + 1).filter((event) => event.kind === "update" || letOut.has(event));
   const named = before.map(handoverOf).at(-1)?.prompt;
-  const handed = before.findLast((event) => letOut.has(event) && (named === undefined || event.seq === named));
+  const waited = before.filter((event) => letOut.has(event));
+  const handed = waited.find(({ seq }) => seq === prompt) ?? waited.findLast(({ seq }) => named === undefined || seq === named);
   if (handed === undefined) {
     return since;
   }

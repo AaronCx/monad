@@ -291,6 +291,15 @@ describe("the log for monad's own loop", () => {
     expect([got.slice(1), got[0]?.includes('{"who":"person","wrote":"And this?","now":true}'), got[0]?.includes("Mend it.")]).toEqual([["Mend it.", "agent_message_chunk"], true, false]);
   });
 
+  test("goes on with its own turn's message where the chat came to it behind that, and by the change at every later one", () => {
+    const events = log(...begun, wrote("And this?"), moves("limit", claude, loop, { said: LIMIT, prompt: 7 }), said("I go on."), wrote("And now?")); // 12 to 15
+    const of = (prompt: number) => shown(logForLoop(events.slice(0, prompt === 15 ? 15 : 14), { ...reader, prompt }));
+    const own = of(12);
+    expect([own.slice(1), own[0]?.includes('{"who":"person","wrote":"Mend it."}'), own[0]?.includes("And this?")]).toEqual([["And this?", "agent_message_chunk"], true, false]);
+    expect(of(15)).toEqual([...of(7), "And now?"]);
+    expect(of(7)).toEqual(shown(read(events.slice(0, 14))));
+  });
+
   test("has one record where the loop goes on a second time, and its own calls from before are only in that", () => {
     const again = [...begun, passed, ["update", toolCall(ID, "own")], ["update", toolUpdate(ID, "own")], ...since.slice(0, 3), moves("back", loop, claude), wrote("Once more."), said("I look."), passed, said("So.")] satisfies Step[];
     const got = shown(read(log(...again)));
