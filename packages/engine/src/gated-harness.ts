@@ -3,7 +3,7 @@ import { parseBackendId, type SessionMode } from "@aaroncx/protocol";
 /**
  * What holds for a vendor's program that runs behind a gate of monad's, Codex (decision record 0020) and opencode (0021), and for
  * Claude Code on a local model (0025). It is there for a session that a person talks with and nothing else yet, it asks before
- * everything, and a chat never leaves it.
+ * everything, and a chat leaves it only at a limit, for the next AI of the person's list (SessionManager.nextFor).
  */
 const NAMES = new Map([
   ["codex-acp", "Codex"],
