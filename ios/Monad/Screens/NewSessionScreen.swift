@@ -342,6 +342,7 @@ struct NewSessionScreen: View {
         if let words = new.keepOpen { QuietLine(text: words) }
         whyNot
         if new.whyNotThese == nil, let notice = new.photoNotice { QuietLine(text: notice) }
+        ForEach(Array(new.fileLines.enumerated()), id: \.offset) { QuietLine(text: $0.element) }
         if isLoadingLong { QuietLine(text: PhotoWords.loading(new.tray.reading)) }
         if let notice = new.effortNotice { QuietLine(text: notice) }
         if let notice = new.fixNotice { QuietLine(text: notice) }

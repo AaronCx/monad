@@ -8,7 +8,7 @@ public final class NewSessionModel: OffersModels, TakesPhotos {
     public var text = "" {
         didSet { if text != oldValue { forget(.command) } }
     }
-    /// The photos beside it. They stay when another computer is chosen.
+    /// The photos and text files beside it. They stay when another computer is chosen.
     public let tray = PhotoTray()
     /// Those themselves. In memory only, as the text is.
     @ObservationIgnored var chosenPhotos: [String: any Attached] = [:]
@@ -646,7 +646,7 @@ public final class NewSessionModel: OffersModels, TakesPhotos {
     /// what it said on the page or on the sheet, where it is the one that says it.
     private func isStillSo(_ read: ModelItem?, on machine: MachineModel) async -> Bool {
         if let failure = await machine.askForOffer() {
-            // The photos are on the computer already, so it cannot say that nothing was sent.
+            // The photos and files are on the computer already, so it cannot say that nothing was sent.
             let words = withEarlier((tray.isEmpty ? nil : whyNotWithPhotos(failure, on: machine)) ?? machine.words(for: failure))
             if page == nil { outcome = Outcome(words: words) } else { page?.stays(words) }
             return false
@@ -732,7 +732,7 @@ public final class NewSessionModel: OffersModels, TakesPhotos {
             // And of who says yes there it compares nothing with what was read.
             return self.word == named.word && self.page?.isRead ?? !self.needsPage
         }
-        // Until the last photo is there somebody can have gone to something else, and a finger counts for what was in sight.
+        // Until the last photo or file is there somebody can have gone to something else, and a finger counts for what was in sight.
         let mayAsk: @MainActor @Sendable () -> Bool = { (photos.isEmpty || self.isInSight(on: machine)) && (!isToBeRead || isRead()) }
         let isOneTry = provider != nil || read != nil || named.word != .ask
         let whom = read?.name ?? (page == nil ? nil : provider?.inWords(on: named.machine))
