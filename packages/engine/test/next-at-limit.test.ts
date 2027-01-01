@@ -1335,15 +1335,16 @@ describe("the way back to the first AI", () => {
     expect(String(await s.manager.goBack("gone").catch((error) => error))).toContain("gone");
   });
 
-  test("two at once are one", async () => {
+  test("two at once are one: whoever comes second waits for the first and has its answer", async () => {
     const { id, ...s } = await stoodIn();
     const ends = gate();
     s.vendors["codex-acp"] = { closing: ends.wait };
-    const first = s.manager.goBack(id);
+    const first = codeOf(s.manager.goBack(id));
     await ends.reached;
-    expect(await codeOf(s.manager.goBack(id))).toBe("turn_running");
+    const second = codeOf(s.manager.goBack(id, { kind: "device", deviceId: "phone", name: "Phone" }));
     ends.go();
-    expect([await first, await s.manager.goBack(id)]).toEqual([true, false]);
+    expect([await first, await second, await codeOf(s.manager.goBack(id))]).toEqual([true, true, false]);
+    expect([s.log(id).filter((line) => line === CLAUDE_AGAIN).length, s.closed]).toEqual([1, ["claude-acp", "codex-acp"]]);
   });
 
   test("names everybody whom it has to hear of, and nobody of the time before", async () => {
@@ -1382,13 +1383,13 @@ describe("the way back to the first AI", () => {
     const { id, ...s } = await stoodIn();
     const ends = gate();
     s.vendors["codex-acp"] = { closing: ends.wait };
-    const back = codeOf(s.manager.goBack(id));
+    const two = Promise.all([codeOf(s.manager.goBack(id)), codeOf(s.manager.goBack(id))]);
     await ends.reached;
     const closed = s.manager.close(id);
     expect(await codeOf(s.manager.goBack(id))).toBe("session_closed");
     ends.go();
     await closed;
-    expect([await back, await codeOf(s.manager.goBack(id)), s.log(id).at(-1), s.has(id)]).toEqual(["session_closed", "session_closed", "closed", "codex-acp"]);
+    expect([await two, await codeOf(s.manager.goBack(id)), s.log(id).at(-1), s.has(id)]).toEqual([["session_closed", "session_closed"], "session_closed", "closed", "codex-acp"]);
   });
 
   test("is refused where the first one cannot have the chat in its mode, also when that is switched meanwhile", async () => {

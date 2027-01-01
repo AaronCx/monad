@@ -714,6 +714,8 @@ interface LiveSession {
   /** One was started for that, so vendors end and start here without a word from anybody. */
   hasDecided?: boolean;
   backendStarting?: Promise<SessionBackend>;
+  /** The return to its first AI that runs, with its answer for whoever wants one meanwhile (goBack). */
+  goesBack?: Promise<boolean>;
   /** For which AI that one was started (startedFor). The session can have gone to another one since, also by another monadd. */
   runs?: string;
   /** What the AI did not know of the chat as the message of the running turn was made, which has the record of it (forVendor). */
@@ -3144,9 +3146,9 @@ export class SessionManager {
    * It holds the lock of a turn, as a switch of the mode does (switchMode): the program of the one that stood in ends first, and a message
    * that comes meanwhile waits and goes to the first one. What nothing asked about ends as at a takeover: it was chosen for the other one.
    *
-   * Safe to repeat: false where nobody stands in, and then nothing was changed. Throws SessionWriteError: `turn_running` while an answer
-   * or a switch of the mode runs, here or in another monadd, `session_closed`, and `mode_refused` where the first one cannot have the
-   * session in the mode that it is in now.
+   * Safe to repeat: false where nobody stands in, and then nothing was changed. Whoever wants it while it runs already waits for that and
+   * has the same answer. Throws SessionWriteError: `turn_running` while an answer or a switch of the mode runs, here or in another monadd,
+   * `session_closed`, and `mode_refused` where the first one cannot have the session in the mode that it is in now.
    */
   async goBack(id: SessionId, by: Answerer = { kind: "computer" }): Promise<boolean> {
     this.endAbandoned(id);
@@ -3157,6 +3159,14 @@ export class SessionManager {
       throw new Error(SHUTTING_DOWN);
     }
     const session = this.ensureLive(id);
+    session.goesBack ??= this.giveBack(session, by).finally(() => {
+      session.goesBack = undefined;
+    });
+    return await session.goesBack;
+  }
+
+  private async giveBack(session: LiveSession, by: Answerer): Promise<boolean> {
+    const { id } = session;
     if (!session.promptLock.tryAcquire("reopen")) {
       throw stillWorks(id);
     }
