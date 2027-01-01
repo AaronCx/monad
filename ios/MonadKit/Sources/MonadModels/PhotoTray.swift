@@ -26,7 +26,7 @@ public struct FileLoad: Sendable {
             try await picked.photo(page: page)
         }
     }
-    init(
+    public init(
         name: String, text: @escaping @Sendable (_ mayWait: Bool) async throws(FileMiss) -> ReadFile,
         photo: @escaping @Sendable (_ page: Int?) async throws(FileMiss) -> Photo
     ) { (self.name, self.text, self.photo) = (name, text, photo) }

@@ -167,7 +167,7 @@ enum Gallery {
         let pages = AgreementStep.allCases.map(\.shot) + StartPage.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots) + PrintStep.allCases.flatMap(\.shots) + UsagePicture.allCases.flatMap(\.shots)
         let agents = OpencodePicture.allCases.flatMap(\.shots) + OpencodeChat.allCases.flatMap(\.shots) + CardStep.allCases.flatMap(\.shots) + AskingPicture.allCases.flatMap(\.shots)
             + ChoosingPicture.allCases.flatMap(\.shots)
-        let photos = PhotoPicture.allCases.flatMap(\.shots)
+        let photos = PhotoPicture.allCases.flatMap(\.shots) + FilePicture.allCases.flatMap(\.shots)
         return [screens, notices, models, messages, steps, pages, agents, photos].joined().sorted { $0.name < $1.name }
     }
 

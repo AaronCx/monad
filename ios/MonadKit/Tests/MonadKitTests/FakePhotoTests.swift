@@ -237,6 +237,18 @@ import Testing
         #expect(try await phone.client.attachment(Self.two.sha256) == Self.two.jpeg)
     }
 
+    @Test func thePastCanHaveFiles() async throws {
+        let phone = try await Phone(), log = ReadFile(name: "build.log", file: try #require(TextFile(Data("error: it broke".utf8))), note: FileNote())
+        let session = await phone.studio.tell("Chat", turns: [("Look", []), ("And here", []), ("", [])], pictures: [[Self.one]], files: [[log], [], [log]])
+        let messages = await phone.studio.log(of: session).filter { $0.kind == .prompt }.compactMap { $0.payload["prompt"]?.array }
+        try #require(messages.count == 3)
+        #expect(messages[0].compactMap { $0["name"]?.string } == ["Photo 1.jpg", "build.log"] && messages[0].last?["text"] == "Look")
+        #expect(messages[0].compactMap { $0["mimeType"]?.string } == ["image/jpeg", "text/plain"])
+        #expect(messages[1].count == 1 && messages[2].count == 1)
+        #expect(messages[2].first?["size"] == 15 && messages[2].first?["uri"] == .string("monad-attachment:\(log.file.sha256)"))
+        #expect(try await phone.client.attachment(log.file.sha256) == log.file.bytes)
+    }
+
     // MARK: One that is gone
 
     /// What a message says is known by its id, and then nobody looks for its photos any more.

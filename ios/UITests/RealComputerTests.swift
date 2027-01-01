@@ -317,11 +317,9 @@ final class RealComputerTests: XCTestCase {
         try await begin()
         try await start("Claude Code", "Say hello.")
         try await rest()
-        let add = app.buttons["Add photos or files"].firstMatch, photos = app.buttons["Photos"].firstMatch, send = app.buttons["Send"].firstMatch
-        XCTAssert(add.waitForExistence(timeout: 20), "the computer takes no photos, or no files")
-        add.tap()
-        XCTAssert(photos.waitForExistence(timeout: 10), "no menu came")
-        photos.tap()
+        let send = app.buttons["Send"].firstMatch
+        XCTAssert(app.buttons["Add photos or files"].firstMatch.waitForExistence(timeout: 20), "the computer takes no photos, or no files")
+        app.pick("Photos")
         XCTAssert(element("Photo 2 of 2").waitForExistence(timeout: 20))
         say("What is on these photos?")
         try await wait("the message") {
@@ -339,6 +337,45 @@ final class RealComputerTests: XCTestCase {
             try await wait("photo \(number)") { (photo.value as? String ?? "").isEmpty }
         }
         picture("two photos from the computer")
+    }
+
+    /// The model of this computer says back what it was asked, and so which file it got and how that begins. The app that is started anew has the text from the
+    /// computer. Beside a photo it is another model that gets one.
+    func testFilesInAMessage() async throws {
+        app.launchArguments = ["-handsIn", "1", "-handsInFiles", "report"]
+        try await begin()
+        let (report, first) = ("Report.pdf.txt", "Uploads over slow connections")
+        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "File \(report)")).firstMatch
+        let mine = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "You: file \(report)")).firstMatch
+        try await start("monad", model: "qwen3:8b", "Say hello.")
+        XCTAssert(text("echo: Say hello.").waitForExistence(timeout: 60), "no answer")
+        try await rest()
+        app.pick("Files")
+        XCTAssert(card.waitForExistence(timeout: 20), "the file is not in the field")
+        say("What is in this file?")
+        XCTAssert(text(#"attached the file "\#(report)""#).waitForExistence(timeout: 60), "the model did not get its name")
+        XCTAssert(text(first).exists, "the model did not get its text")
+        picture("what the model got")
+        try await rest()
+
+        app.goBack()
+        try await start("Claude Code", "Look at what comes next.")
+        try await rest()
+        app.pick("Photos")
+        app.pick("Files")
+        XCTAssert(card.waitForExistence(timeout: 20) && element("Photo 1 of 1").exists, "they are not in the field")
+        say("And what is on these?")
+        try await arrives("And what is on these?")
+        try await rest()
+        app.terminate()
+        app.launch()
+        press(app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Look at what comes next.'")).firstMatch, "the session")
+        let photo = element("You: photo 1 of 1")
+        XCTAssert(mine.waitForExistence(timeout: 30) && photo.exists, "they are not in the conversation")
+        try await wait("the photo") { (photo.value as? String ?? "").isEmpty }
+        mine.tap()
+        XCTAssert(app.navigationBars[report].waitForExistence(timeout: 10) && text(first).waitForExistence(timeout: 30), "its text does not come from the computer")
+        picture("the text from the computer")
     }
 
     // MARK: At home
@@ -417,9 +454,8 @@ final class RealComputerTests: XCTestCase {
         try await wait("the file") { try await self.file("relay.txt") == "from afar\n" }
         try await rest()
 
-        let add = app.buttons["Add photos"].firstMatch
-        XCTAssert(add.waitForExistence(timeout: 20), "the computer takes no photos")
-        add.tap()
+        XCTAssert(app.buttons["Add photos or files"].firstMatch.waitForExistence(timeout: 20), "the computer takes no photos")
+        app.pick("Photos")
         XCTAssert(element("Photo 1 of 1").waitForExistence(timeout: 20))
         say("What is on this photo?")
         try await arrives("What is on this photo?")
