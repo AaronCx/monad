@@ -608,7 +608,15 @@ describe("a vendor that says that its account is at a limit", () => {
       expect((await talk([{ pools }, {}, { pools: [pool("codex", ["ok", later])] }, {}])).known).toEqual([soon, soon, "no limit", "no limit"]);
       const past = inMs(-MINUTE);
       expect((await talk([{ pools: [pool("codex", ["exceeded", past])] }, {}])).known).toEqual([past, "no limit"]);
-      expect((await talk([{ pools: [pool("codex", ["exceeded"])] }, {}])).known).toEqual(["nobody knows", "no limit"]);
+    }, 60_000);
+
+    test("a limit without a time holds for the next messages too, until a new word", async () => {
+      const ok = [pool("codex", ["ok"])];
+      for (const time of [undefined, inMs(400 * DAY)]) {
+        const { known } = await talk([{ pools: [pool("codex", ["exceeded", time])] }, {}, { model: "sonnet" }, { pools: ok }, {}]);
+        expect({ time, known }).toEqual({ time, known: ["nobody knows", "nobody knows", "nobody knows", "no limit", "no limit"] });
+      }
+      expect((await talk([{ pools: [pool("codex", ["exceeded", inMs(-DAY)])] }, {}])).known).toEqual(["nobody knows", "no limit"]);
     }, 60_000);
 
     test("another model has the same limit without another word, where it has no pool of its own, and a model with one has that one's", async () => {

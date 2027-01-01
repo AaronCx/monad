@@ -99,12 +99,13 @@ export function planPools(update: unknown, before: PlanPools): PlanPools {
 
 /**
  * What of `pools` still holds as the next message goes out. codex-acp does not say the same twice: where a second message meets the
- * same limit, only the error comes (measured on 2.17.0). So what it said before a message holds for as long as its own time is ahead,
- * for whatever model the message goes to, and nothing else from before does.
+ * same limit, only the error comes (measured on 2.17.0). So what it said before a message holds until its own time has come, for
+ * whatever model the message goes to. Without a time it holds until the next word, as it does for the adapter itself: nobody knows
+ * when it is over, and it counts only where an error says that the account has nothing left (orLimit).
  */
 export function stillUsedUp(pools: PlanPools): PlanPools {
-  const isAhead = (plan: UsedUpPlan) => (waitOf(plan, Date.now()) ?? 0) > 0;
-  return new Map([...pools].map(([id, plan]) => [id, plan && isAhead(plan) ? plan : undefined]));
+  const isOver = ({ resetsAt }: UsedUpPlan) => resetsAt !== undefined && Date.parse(resetsAt) <= Date.now();
+  return new Map([...pools].map(([id, plan]) => [id, plan && !isOver(plan) ? plan : undefined]));
 }
 
 /**

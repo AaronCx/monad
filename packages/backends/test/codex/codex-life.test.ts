@@ -654,6 +654,18 @@ describe("a limit of the account", () => {
     expect(JSON.stringify(monad.store.replay(id))).not.toMatch(/resetsAt|usedPercent|exceeded/);
   }, LIMIT);
 
+  test("a window that is used up and has no time is a limit for the next message too", async () => {
+    const { bench, monad } = setUp();
+    const id = await monad.open();
+    const { headers, ...rest } = withoutType(Math.floor(Date.now() / 1000) + 3 * 3_600, 40);
+    const { "x-codex-primary-reset-at": _, ...timeless } = headers;
+    bench.model.refuse = { ...rest, headers: timeless };
+    for (const nth of ["first", "second"]) {
+      const error = await prompt(monad, id);
+      expect([nth, error instanceof LimitReachedError, (error as LimitReachedError).until]).toEqual([nth, true, undefined]);
+    }
+  }, LIMIT);
+
   test("another model has the same limit, also where Codex has to make the conversation shorter for it first: then its adapter says nothing of the windows but that it knows none", async () => {
     const { bench, monad } = setUp();
     const id = await monad.open();
