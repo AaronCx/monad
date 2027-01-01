@@ -1,17 +1,20 @@
 #!/bin/sh
 # What monad does on a server that is to be a relay (decision record 0023, "A server by one command"). monad relay install me@server
 # sends this text there over ssh and runs it, and monad relay install --show prints it. It is for Debian and Ubuntu with systemd.
+# monad relay install --paste packs the same text into a start script for a server that is still to be ordered.
 #
-#   look PORT...        changes nothing, and says in lines of key=value what is there. Needs no root, and sees more with it
-#   install PORT NAME   puts the relay there or renews it, for the computer NAME and for those that it has already
-#   allow NAME          lets one more computer have its line there
-#   uninstall NAME      takes that computer away, and with the last one all of it. With "all" in place of a name, all of it at once
+#   look PORT...             changes nothing, and says in lines of key=value what is there. Needs no root, and sees more with it
+#   install PORT NAME...     puts the relay there or renews it, for the computers named and for those that it has already
+#   start PORT... NAME...    the same on a server that has just been made: with the first port that is free, and with nobody there to ask
+#   allow NAME               lets one more computer have its line there
+#   uninstall NAME           takes that computer away, and with the last one all of it. With "all" in place of a name, all of it at once
 #
 # What it makes and changes is this and nothing else:
 #
 #   /opt/monad-relay                             Bun, which runs the relay, and the relay
 #   /etc/systemd/system/monad-relay.service      the service
 #   one rule of the firewall ufw                 where ufw is on and has none for the port yet. Its comment is "monad relay"
+#   curl, by apt                                 with start alone, and only where neither curl nor wget is there
 #
 # Everything is written beside its place first and then put there in one step. A run that breaks off takes back what it did, and one
 # that could not even do that, as when the server loses its power, is mended by the next one.
@@ -31,6 +34,8 @@ made=made-by-monad
 # The comment of the rule in ufw. One without it is somebody else's, and stays as it is.
 ufw_mark="monad relay"
 bun_version=1.3.14
+# So often a step is tried that needs the network, or apt. Once, where somebody watches and can try again himself.
+tries_most=1
 
 say() {
   printf '%s\n' "$*"
@@ -69,6 +74,21 @@ package() {
 # Whether a program listens on this port, as the system writes it down. No tool has to be there for that.
 taken() {
   grep -Eqs "^ *[0-9]+: [0-9A-F]+:$(printf %04X "$1") [0-9A-F]+:0000 0A " /proc/net/tcp /proc/net/tcp6
+}
+
+# The port for a relay that may have one of these: the one that it has already, or else the first that no other program uses.
+port_for() {
+  before=$(port_there)
+  for each in $before "$@"; do
+    if [ "$each" = "$before" ] || ! taken "$each"; then
+      echo "$each"
+      return 0
+    fi
+  done
+}
+
+has_fetcher() {
+  command -v curl >/dev/null || command -v wget >/dev/null
 }
 
 # Whether the Bun that is there came out of the package with this SHA-256.
@@ -168,6 +188,7 @@ look() {
       echo "taken=$each"
     fi
   done
+  echo "use=$(port_for "$@")"
   if ufw_is_on; then
     echo firewall=ufw
   elif [ "$rights" = none ]; then
@@ -226,7 +247,32 @@ ending() {
       ;;
   esac
   rm -rf /opt/monad-relay/new.* /opt/monad-relay/before
+  last_words "$code"
   exit "$code"
+}
+
+# A server that starts by itself has a log and nobody who sees it fail. So its last line says what to do, to whoever looks there later.
+last_words() {
+  if [ "$1" -ne 0 ] && [ "$tries_most" -gt 1 ]; then
+    say "monad: this did not work, and the lines above say why. Delete this server at the provider, and order one with Ubuntu and the same script. Or sign in here, mend it, and run as root: sh $0"
+  fi
+}
+
+# Runs a command until it works, $tries_most times at most and ten seconds apart. What it said is shown when it did not work.
+insist() {
+  tries=1
+  until said=$("$@" 2>&1); do
+    if [ "$tries" -ge "$tries_most" ]; then
+      say "$said" >&2
+      return 1
+    fi
+    if [ "$tries" -eq 1 ]; then
+      say "$said"
+      say "A server that has just started can need a while for that. It is tried again every ten seconds, $tries_most times at most."
+    fi
+    tries=$((tries + 1))
+    sleep 10
+  done
 }
 
 # What has to be true before anything is changed.
@@ -294,6 +340,15 @@ keep_before() {
   undo=back
 }
 
+# Gets what is at the address $1 into the file $2.
+fetch() {
+  if command -v curl >/dev/null; then
+    curl --fail --silent --show-error --proto =https --connect-timeout 20 --max-time 900 --output "$2" "$1"
+  else
+    wget --no-verbose --max-redirect=0 --tries=2 --timeout=20 --output-document="$2" "$1"
+  fi
+}
+
 put_bun() {
   found=$(package)
   [ -n "$found" ] || fail "there is no Bun for the processor of this server."
@@ -305,14 +360,8 @@ put_bun() {
   new=$(mktemp -d "$folder/new.XXXXXX")
   url=https://registry.npmjs.org/@oven/$name/-/$name-$bun_version.tgz
   say "Fetching Bun $bun_version, 37 MB: $url"
-  if command -v curl >/dev/null; then
-    curl --fail --silent --show-error --proto =https --connect-timeout 20 --max-time 900 --output "$new/bun.tgz" "$url" ||
-      fail "Bun could not be fetched."
-  elif command -v wget >/dev/null; then
-    wget --no-verbose --max-redirect=0 --tries=2 --timeout=20 --output-document="$new/bun.tgz" "$url" || fail "Bun could not be fetched."
-  else
-    fail "neither curl nor wget is here. Run: apt-get update && apt-get install -y curl"
-  fi
+  has_fetcher || fail "neither curl nor wget is here. Run: apt-get update && apt-get install -y curl"
+  insist fetch "$url" "$new/bun.tgz" || fail "Bun could not be fetched."
   # Before anything of it is unpacked.
   [ "$(sha256sum "$new/bun.tgz" | cut -d ' ' -f 1)" = "$sum" ] || fail "what came is not the Bun that monad knows, so it is not used."
   tar -xzf "$new/bun.tgz" -C "$new" --no-same-owner package/bin/bun
@@ -459,11 +508,32 @@ install() {
   put_bun
   put_relay
   open_port "$1"
-  # shellcheck disable=SC2046 # Names have no spaces.
-  put_service "$1" $(names_there | grep -vx "$2") "$2"
+  # shellcheck disable=SC2046 # Names have no spaces. Each once, and those first that were there before.
+  put_service "$1" $({ names_there && printf '%s\n' "$@"; } | awk '/^m-/ && !seen[$0]++')
   keep_only_port "$1"
   undo=nothing
   say "The relay runs on port $1."
+}
+
+get_curl() {
+  apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates
+}
+
+# On a server that has just been ordered nobody is signed in, and nothing may be ready: not the network, not apt, which is often at work
+# then. So this waits where install gives up, and does by itself what install tells a person to do. It is for $ports and $names.
+start() {
+  tries_most=30
+  trap 'last_words $?' EXIT
+  begin
+  # shellcheck disable=SC2086
+  port=$(port_for $ports)
+  [ -n "$port" ] || fail "other programs use all of these ports already:$ports."
+  if ! has_fetcher; then
+    say "Neither curl nor wget is here to fetch Bun with, so apt installs curl."
+    insist get_curl || fail "curl could not be installed."
+  fi
+  # shellcheck disable=SC2086
+  install "$port" $names
 }
 
 allow() {
@@ -531,6 +601,23 @@ is_name() {
   esac
 }
 
+# Puts the ports among these into $ports and the names into $names, each with a space in front. With anything else among them both stay empty.
+take_apart() {
+  ports=
+  names=
+  for each in "$@"; do
+    if is_port "$each"; then
+      ports="$ports $each"
+    elif is_name "$each"; then
+      names="$names $each"
+    else
+      ports=
+      names=
+      return 0
+    fi
+  done
+}
+
 asked=${1:-}
 [ "$#" -eq 0 ] || shift
 case "$asked" in
@@ -541,8 +628,15 @@ case "$asked" in
     look "$@"
     ;;
   install)
-    { [ "$#" -eq 2 ] && is_port "$1" && is_name "$2"; } || fail "install takes a port and the name of a computer."
-    install "$1" "$2"
+    take_apart "$@"
+    { [ -n "$names" ] && is_port "${ports# }"; } || fail "install takes a port and the name of a computer."
+    # shellcheck disable=SC2086 # Neither has a space in it, here and below.
+    install "${ports# }" $names
+    ;;
+  start)
+    take_apart "$@"
+    { [ -n "$names" ] && [ -n "$ports" ]; } || fail "start takes ports and the names of computers."
+    start
     ;;
   allow)
     { [ "$#" -eq 1 ] && is_name "$1"; } || fail "allow takes the name of a computer."
@@ -552,5 +646,5 @@ case "$asked" in
     { [ "$#" -eq 1 ] && { [ "$1" = all ] || is_name "$1"; }; } || fail "uninstall takes the name of a computer, or all."
     uninstall "$1"
     ;;
-  *) fail "this takes look, install, allow or uninstall." ;;
+  *) fail "this takes look, install, start, allow or uninstall." ;;
 esac

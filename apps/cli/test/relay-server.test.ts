@@ -95,6 +95,7 @@ describe.skipIf(process.platform === "win32")("the script on a server", () => {
       freeMb: expect.any(Number),
       // The other one is a connection, and nobody listens there.
       taken: [443],
+      use: 8080,
       firewall: "ufw",
       relay: "none",
       port: undefined,
@@ -105,9 +106,9 @@ describe.skipIf(process.platform === "win32")("the script on a server", () => {
     } satisfies Look;
     expect(await look(server, [443, 8080, 7334])).toEqual(found);
     // A person who is not root can read whether ufw is on all the same.
-    expect(await look(server, [], false)).toEqual({ ...found, root: "sudo", taken: [] });
+    expect(await look(server, [], false)).toEqual({ ...found, root: "sudo", taken: [], use: undefined });
     server.set({ "sudo-asks": "" });
-    expect(await look(server, [], false)).toEqual({ ...found, root: "password", taken: [] });
+    expect(await look(server, [], false)).toEqual({ ...found, root: "password", taken: [], use: undefined });
     // But not whether another firewall is, and then it says so.
     server.ufw(false);
     expect((await look(server, [], false))?.firewall).toBe("unknown");
@@ -323,7 +324,7 @@ WantedBy=multi-user.target
     await refused("allow takes the name of a computer.", () => {}, ["allow", "all"]);
     await refused("uninstall takes the name of a computer, or all.", () => {}, ["uninstall"]);
     await refused("look takes ports.", () => {}, ["look", "$(id)"]);
-    await refused("this takes look, install, allow or uninstall.", () => {}, []);
+    await refused("this takes look, install, start, allow or uninstall.", () => {}, []);
     await refused("no relay that monad relay install made is here, or it is not whole. That command mends it.", () => {}, ["allow", name]);
   });
 
