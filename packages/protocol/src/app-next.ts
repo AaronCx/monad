@@ -20,7 +20,7 @@ export const NextEntrySchema = z.strictObject({
   name: z.string(),
   /** Who gets a chat and what it costs, word for word as the person agreed to it. To be shown as it is. */
   ask: z.string(),
-  /** Whether it is paid by use, as far as monad knows. A plan counts as no even though an API key behind it is paid so, which `ask` says. */
+  /** Whether it is paid by use, by what `ask` says. A plan counts as no even though an API key behind it is paid so, which is said there too. */
   paid: z.boolean(),
   /** Whether its model runs on the computer that monadd runs on. */
   here: z.boolean(),

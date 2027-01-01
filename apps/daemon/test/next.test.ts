@@ -350,13 +350,27 @@ describe("the list for the computer", () => {
     expect((await next.read({ look: true })).offers.find(({ id }) => id === "codex-acp")).toMatchObject({ ready: false, hint: "Codex is not signed in." });
   });
 
+  test("who is paid by use is said as it was agreed to, also of one that is away", async () => {
+    const pc = (models: object) => providers({ providers: { pc: { baseURL: "http://127.0.0.1:8081/v1", paid: true } }, models });
+    now.server = { is: "other" };
+    pc({ "pc/mine": {} });
+    agree({ backend: "opencode-acp", model: ROUTED.id }, { backend: "native:pc/mine" }, { backend: "native:openai/gpt-x" }, QWEN);
+    const paid = async () => (await next.read({ look: true })).entries.map((entry) => [entry.id, entry.paid, entry.here]);
+    const all = [["opencode-acp:openrouter", true, false], ["native:pc", true, true], ["native:openai", true, false], ["native:ollama", false, true]];
+    expect(await paid()).toEqual(all as never);
+    now.opencode = { state: "unreachable" };
+    now.receivers = [];
+    now.server = { is: "off" };
+    expect(await paid()).toEqual(all as never);
+  });
+
   test("one that is not there any more, that changed, or that nobody can be sure of stays, and says so", async () => {
     agree({ ...GPT, name: "opencode" }, { backend: "native:ollama/old", name: "old" }, { ...CLAUDE, name: "Claude" });
     now.receivers = [{ ...CHATGPT, mark: "openai, OpenAI", ask: "You pay by use.", paid: true }];
     now.otherAddress = "ANTHROPIC_BASE_URL in settings.json";
     const { entries, offers } = await next.read({ look: true });
     expect(entries.map(({ name, ask, paid, ready, hint }) => [name, ask, paid, ready, hint])).toEqual([
-      ["opencode", CHATGPT.ask, true, false, "opencode is set up in another way than you agreed to."],
+      ["opencode", CHATGPT.ask, false, false, "opencode is set up in another way than you agreed to."],
       ["old", expect.any(String), false, false, "old is not there any more."],
       ["Claude", PLAN("Anthropic", "Claude"), false, false, "Claude talks to another address than Anthropic's."],
     ]);

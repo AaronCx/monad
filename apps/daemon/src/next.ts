@@ -160,11 +160,10 @@ export class NextList implements NextAis {
     return this.options.store.next.keep(ids);
   }
 
-  /** One of the list, or that could be, and how it stands. */
-  private entry(ai: RunOptions & { name: string; ask: string }, known: Known): NextEntry {
-    const { backend, model, effort, name, ask } = ai;
+  /** One of the list, or that could be, and how it stands. What is said of its price goes with the sentence, also while it is away. */
+  private entry(ai: RunOptions & Receiver & { name: string }, known: Known): NextEntry {
+    const { backend, model, effort, name, ask, mark } = ai;
     const obstacle = this.obstacle(ai, known);
-    const { paid = false, here = false }: { paid?: boolean; here?: boolean } = (backend === OPENCODE ? known.opencode?.get(model ?? "") : saidOf(backend, known)?.provider) ?? {};
     return {
       id: aiOf(backend, model),
       backend,
@@ -172,8 +171,8 @@ export class NextList implements NextAis {
       ...(effort === undefined ? {} : { effort }),
       name,
       ask,
-      paid,
-      here,
+      paid: mark.endsWith(PAID),
+      here: this.options.provider(backend)?.here ?? false,
       ready: obstacle === undefined,
       ...(obstacle && { hint: obstacle.hint ?? `${name} ${obstacle.why}.` }),
     };
@@ -192,7 +191,7 @@ export class NextList implements NextAis {
       const receiver = this.receiver(ai, known);
       const agreed = agreedTo(ai, known);
       const listed = agreed !== undefined && agreed.mark === receiver?.mark && agreed.ask === receiver.ask;
-      return receiver ? [{ ...this.entry({ ...ai, ask: receiver.ask }, known), mark: receiver.mark, listed }] : [];
+      return receiver ? [{ ...this.entry({ ...ai, ...receiver }, known), mark: receiver.mark, listed }] : [];
     });
   }
 
