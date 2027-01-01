@@ -11,11 +11,19 @@ public struct WayNow: Hashable, Sendable {
     public var isRefused = false
     /// An address of the computer is in a network of this phone, and nobody with its key answered there.
     public var isSilent = false
-    /// The computer named a relay. This and the next one are for the model to set, from `AwayTransport`.
+    /// The computer named a relay. This and all that follow are for the model to set, from `AwayTransport`.
     public var hasRelay = false
     /// Requests go through it now.
     public var isRelay = false
+    /// The computer is in Tailscale, as far as this phone knows.
+    public var hasTailnet = true
+    /// It was not when this phone was paired. So nobody knows whether the phone has Tailscale.
+    public var isTailnetNamed = false
     public init() {}
+    /// There is no way to it but the one at home.
+    public var isHomeOnly: Bool { hasHome && !hasTailnet && !hasRelay }
+    /// The same, and this phone is in no network where it could have asked for it.
+    public var isAwayFromHome: Bool { isHomeOnly && !isHome && !isRefused && !isSilent }
 }
 
 /// Brings the requests of one computer to it by the way that works now (decision record 0023): straight in the network that both are in, or

@@ -137,6 +137,7 @@ public final class FakeHome: Sendable {
         var looks = 0
         var lines: [FakeLine] = []
         var relayLines: [FakeLine] = []
+        var tailnetLines: [FakeLine] = []
         /// Knocks that iOS does not let through.
         var refused: [AsyncStream<Void>.Continuation] = []
     }
@@ -150,6 +151,8 @@ public final class FakeHome: Sendable {
     public var lines: [FakeLine] { state.withLock { $0.lines } }
     /// The same to one behind a relay (`FakeMachine.relay`).
     public var relayLines: [FakeLine] { state.withLock { $0.relayLines } }
+    /// The same to where one said that it is in Tailscale (`FakeMachine.tailnet`).
+    public var tailnetLines: [FakeLine] { state.withLock { $0.tailnetLines } }
     /// How often the phone looked in which networks it is. Each look for a computer begins so.
     public var looks: Int { state.withLock { $0.looks } }
 
@@ -204,9 +207,11 @@ public final class FakeHome: Sendable {
             return line
         }
         // Whether Tailscale is off here or there is the same for a phone.
-        net.knockAtTailnet = { [self] address in
-            for machine in machines where machine.address == address { return await machine.isReachable }
-            return false
+        net.knockAtTailnet = { [self] address in await machines.first { await $0.isInTailnet(at: address) }?.isReachable == true }
+        net.tailnetLine = { [self] tailnet in
+            let line = FakeLine(behind: Straight(machines: machines, way: .tailnet) { await $0.isInTailnet(at: tailnet.address) })
+            state.withLock { $0.tailnetLines.append(line) }
+            return line
         }
         net.knockAtRelay = { [self] relay, signKey in await machines.first { await $0.isBehind(relay, signKey) } != nil }
         net.relayLine = { [self] relay, signKey in
@@ -219,13 +224,13 @@ public final class FakeHome: Sendable {
 }
 
 extension [FakeMachine] {
-    fileprivate func first(_ isIt: (FakeMachine) async -> Bool) async -> FakeMachine? {
+    func first(_ isIt: (FakeMachine) async -> Bool) async -> FakeMachine? {
         for machine in self { if await isIt(machine) { return machine } }
         return nil
     }
 }
 
-/// To the computer that is it, without Tailscale. What is asked has the address of the pairing all the same.
+/// To the computer that is it, wherever that is. What is asked has the address of the pairing all the same.
 private struct Straight: Transport {
     let machines: [FakeMachine]
     let way: FakeMachine.Way

@@ -267,6 +267,32 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         await app.end()
     }
 
+    /// A pairing at home has found it there, and the computer can be nowhere else. So that is kept with it before it has said a word, and the next start of the
+    /// app goes there, with Tailscale off.
+    @Test(arguments: [false, true]) func aComputerPairedAtHomeIsFoundThereAtOnce(hasTailscale: Bool) async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: hasTailscale), home = FakeHome([studio]), secrets = FakeSecrets(), key = SoftwareKey()
+        let address = HomeAddress(host: "192.168.50.20", port: 7333), found = SavedHomes(addresses: [address], networks: home.net.networks())
+        await studio.set(homes: [address])
+        await studio.set(isReachable: false)
+        await studio.tell("Old work")
+        let app = AppModel(environment([studio], secrets: secrets))
+        try await app.add(studio.device(named: "Duo", key: key), name: "192.168.50.20", key: key, homes: found)
+        #expect(try app.savedComputer(studio.id)?.homes == found)
+        #expect(await studio.requests.isEmpty)
+        await app.end()
+
+        let tailnet = FakeLine(behind: FakeNetwork([studio]))
+        var services = environment([studio], secrets: secrets)
+        (services.homeNet, services.transport) = (home.net, { tailnet })
+        let again = AppModel(services)
+        await again.becomeActive()
+        try await eventually("its sessions") { again.sessions.map(\.summary.title) == ["Old work"] }
+        try await eventually("its name") { again.machines.map(\.name) == ["Studio"] }
+        #expect(again.machines[0].way.isHome && home.lines.count == 1 && tailnet.sent.isEmpty)
+        #expect(try again.savedComputer(studio.id)?.homes == found)
+        await again.end()
+    }
+
     /// The list of an app from before has none, and one of an app of later can have others. Neither costs a pairing.
     @Test(arguments: [
         (nil, nil), ("7", nil), ("null", nil), (#"{"addresses":"x","networks":[7]}"#, SavedHomes()), ("{}", SavedHomes()),
