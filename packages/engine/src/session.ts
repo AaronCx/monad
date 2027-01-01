@@ -3185,7 +3185,8 @@ export class SessionManager {
       }
     } finally {
       session.promptLock.release();
-      if (!this.startNext(id, session)) {
+      // Another live monadd that began to work in the session meanwhile goes on with the queue as its turn ends.
+      if (this.takenOver(id) || !this.startNext(id, session)) {
         this.scheduleIdleEnd(id, session);
       }
     }

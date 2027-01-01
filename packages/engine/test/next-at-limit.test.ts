@@ -1519,6 +1519,30 @@ describe("the way back to the first AI", () => {
     expect([await back, s.log(id).filter((line) => line === CLAUDE_AGAIN).length]).toEqual([false, 1]);
   });
 
+  test("another monadd begins to work in the chat meanwhile: what waits there is for that one to go on with", async () => {
+    for (const goesBackToo of [false, true]) {
+      const { id, ...s } = await stoodIn({ pid: 4242, processAlive: () => true });
+      const other = monad({ home: s.home, pid: 5151, processAlive: () => true });
+      const ends = gate();
+      s.vendors["codex-acp"] = { closing: ends.wait };
+      const back = codeOf(s.manager.goBack(id));
+      await ends.reached;
+      if (goesBackToo) {
+        await other.manager.goBack(id);
+      }
+      const turn = await other.ask(id, "And now?");
+      other.send(id, "This one waits.");
+      ends.go();
+      // A second turn beside the one that runs would have two AIs at work in one folder.
+      expect([await back, s.manager.inTurn(id), s.turns.length, s.manager.queue(id).prompts.length]).toEqual([goesBackToo ? false : "turn_running", false, 2, 1]);
+      const waited = await other.nextTurn(() => turn.end());
+      waited.end();
+      await other.isOver(id);
+      const runs = goesBackToo ? "claude-acp" : "codex-acp";
+      expect([wordsOf(waited), s.log(id).slice(-4)]).toEqual([["This one waits."], ["person: And now?", `end of ${runs}: end_turn`, "person: This one waits.", `end of ${runs}: end_turn`]]);
+    }
+  });
+
   test("another harness is nobody's to choose there, and whoever tries hears how to go back", async () => {
     const { id, ...s } = await stoodIn();
     const choose = (backend: string) => () => s.manager.setOptions(id, { backend });
