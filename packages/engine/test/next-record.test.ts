@@ -355,7 +355,7 @@ describe("the first AI, once it has the session again", () => {
     s.goBack(id, CODEX, CLAUDE);
     s.world.isLost = true;
     const turn = await s.say(id, "And the test?", "It passes.");
-    expect([heard(turn), headOf(turn)?.includes("Your own conversation of this chat is gone")]).toEqual([[...FIRST, "person: Then mend it.", "Codex: Mended."], true]);
+    expect([heard(turn), headOf(turn)?.includes("That conversation may not have the whole chat")]).toEqual([[...FIRST, "person: Then mend it.", "Codex: Mended."], true]);
     await s.end();
     const next = monad(s.home);
     next.world.isLost = true;

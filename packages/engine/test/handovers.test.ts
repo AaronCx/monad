@@ -143,6 +143,27 @@ describe("the record for an AI", () => {
     expect(again?.head).toContain("It was not finished.");
   });
 
+  test("says of a message at its own limit what became of it, also to one that stands in again", () => {
+    // Codex stood in, reached its limit too, and now gets the chat a second time.
+    const again = (...end: Step[]) =>
+      log(...begun, passed, ended(), wrote("more"), moves("limit", codex, opencode), ...end, moves("back", opencode, claude), wrote("last"), said("so"), passed);
+    for (const [end, words] of [[ended(), "It was answered."], [failed(), "It was not finished."]] as const) {
+      const events = again(end);
+      expect([words, told(events, { prompt: events.length - 2 })?.head.includes(words)]).toEqual([words, true]);
+      // And with the next message, where nobody had begun with that.
+      expect([words, told([...events, ...log(ended())].map((event, at) => ({ ...event, seq: at + 1 })))?.head.includes(words)]).toEqual([words, true]);
+    }
+    expect(told(log(...begun, passed), { prompt: 4 })?.head).not.toContain("unanswered");
+  });
+
+  test("that goes on with a message hears that the one before it was not finished", () => {
+    const tail = (end: Step) => told(log(wrote("Why?"), said("I look."), end, wrote("Go on."), passed), { prompt: 4 })?.tail;
+    expect(tail(ended())).not.toContain("was not finished");
+    for (const end of [ended("cancelled"), failed()]) {
+      expect(tail(end)).toContain("The message before it was not finished.");
+    }
+  });
+
   test("is empty where nothing was said since, and not there where the log does not say who went on for whom", () => {
     expect(record(log(...begun, passed, moves("back", codex, claude)), { backend: "claude-acp", behind: 6 })).toBe("");
     const later = { ...handover("limit", claude, codex).handover, why: "asked" }; // Of a monad that came after this one.

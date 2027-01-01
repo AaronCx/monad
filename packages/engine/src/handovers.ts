@@ -84,21 +84,17 @@ export function recordFor(events: readonly EventRecord[], { backend, prompt, ...
   // Either the AI before had begun with this very message, or it is a new one, and then the record ends before it.
   const goesOn = last.why === "limit" && last.seq > prompt;
   const told = goesOn ? events : events.filter(({ seq }) => seq < prompt);
-  const unfinished = () => {
-    const message = promptsLetOut(told).at(-1);
-    return message !== undefined && !isAnswered(told, message.seq);
-  };
-  const answered = () => {
-    const limit = handovers.findLast(({ why, from }) => why === "limit" && aiOf(from.backend, from.model) === aiOf(last.to.backend, last.to.model));
-    return limit !== undefined && isAnswered(told, limit.seq);
-  };
+  const before = promptsLetOut(told).findLast(({ seq }) => seq < prompt);
+  const unfinished = before !== undefined && !isAnswered(told, before.seq);
+  const limit = handovers.findLast(({ why, from }) => why === "limit" && aiOf(from.backend, from.model) === aiOf(last.to.backend, last.to.model));
+  const answered = limit && isAnswered(told, limit.seq);
   const story = storyOf(told, {
     ...reader,
     situation: goesOn
-      ? { kind: "limit", prompt }
+      ? { kind: "limit", prompt, unfinished, answered }
       : last.why === "limit"
-        ? { kind: "later", unfinished: unfinished() }
-        : { kind: "return", answered: answered(), unfinished: unfinished() },
+        ? { kind: "later", unfinished, answered }
+        : { kind: "return", answered: answered ?? false, unfinished },
     before: last.from.backend,
     ais: [{ from: 0, name: first.from.name }, ...handovers.map(({ seq, to }) => ({ from: seq, name: to.name }))],
     room: /^(claude-local|native)$/.test(parseBackendId(backend)?.kind ?? "") ? ROOM_OF_LOCAL : ROOM,
