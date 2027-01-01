@@ -119,6 +119,18 @@ struct FakeHarnesses: Sendable {
         }
     }
 
+    /// So many answers to a phone do not say that a company gets the messages to Claude Code: the last look is too old for that, and the new one is not over.
+    var answersWithoutWho = 0
+    /// The list as the next answer has it.
+    mutating func answered() -> [JSONValue] {
+        guard answersWithoutWho > 0 else { return listed }
+        answersWithoutWho -= 1
+        return listed.map { one in
+            guard one["id"] == "claude-acp", one["receiver"]?["name"] != nil, let fields = one.object else { return one }
+            return .object(fields.filter { $0.key != "receiver" })
+        }
+    }
+
     private func entry(_ backend: String) -> JSONValue? { backends.first { $0["id"]?.string == backend } }
 
     /// Of the models of a backend, what is known for every start.

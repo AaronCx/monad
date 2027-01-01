@@ -277,17 +277,18 @@ them too. For Claude Code and Codex it is the computer's own sentence, such as "
 that the session reads." Where something on the computer may lead Claude Code to another address, that sentence
 says so. The computer looks at Claude Code only now and then. When its last look is old, or on an older `monadd`,
 the app says "Claude Code sends this message and all that the session reads to the company that it is set up with,
-usually Anthropic." For a model of a server on the computer itself it is what the computer says of that server.
-Where it says something longer besides, that stands under the chosen model. When somebody else stands there than
-you read, a sentence above it says so, and the button is **Next**.
+usually Anthropic.", and asks again for up to ten seconds. Right before the finger it asks once more. When the
+answer names Anthropic, it stands there for a second and the finger follows. When it is any other one than you
+read, nothing is signed, and you read the new one first. For a model of a server on the computer itself it is what
+the computer says of that server. Where it says something longer besides, that stands under the chosen model. When
+somebody else stands there than you read, a sentence above it says so, and the button is **Next**.
 
 When the provider is paid by use or runs elsewhere, and on a `monadd` without `details-v1`, the button of the sheet
 is **Next** and starts nothing: it opens a page with the computer's words. **Start** is there, once all of them
 were on screen. It is the same for every AI where the sentence has no room above the button, as with very large
-letters. **Not now** goes back to the sheet, where nothing has changed. Before it asks for your finger on that
-page, the phone reads the words once more. When they are others by then, nothing is signed, and the page shows the
-new ones. What went wrong stands on the sheet once the page is gone, or on the page when you can try again there.
-The name of a model alone, also one with `native:`, says nothing about where it runs.
+letters. **Not now** goes back to the sheet, where nothing has changed. What went wrong stands on the sheet once
+the page is gone, or on the page when you can try again there. The name of a model alone, also one with `native:`,
+says nothing about where it runs.
 
 On an agent such as opencode the model decides **who gets the chat**, so the app marks none by itself. After a
 tap on that agent the sheet asks you to choose one, and until then nothing can start. The models stand under who

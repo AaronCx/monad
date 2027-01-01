@@ -18,7 +18,9 @@ import Testing
     let new: NewSessionModel
     var machine: MachineModel { app.machines[0] }
 
-    init(on backend: String = claude, takesFiles: Bool = false, others: [FakeMachine] = [], lock: PhoneLock = PhoneLock()) async throws {
+    init(
+        on backend: String = claude, takesFiles: Bool = false, others: [FakeMachine] = [], lock: PhoneLock = PhoneLock(), set: (inout AppEnvironment) -> Void = { _ in }
+    ) async throws {
         let host = host, line = Line(host), read = read
         await host.set(takesPhotos: true)
         await host.set(takesFiles: takesFiles)
@@ -30,6 +32,7 @@ import Testing
         services.transport = { transport }
         services.key = { ReadingKey(key: try SoftwareKey(rawRepresentation: $0), read: read) }
         services.requestKey = { handle throws(KeyMiss) in PhoneLock.Key(key: try SoftwareRequestKey(handle: handle), lock: lock) }
+        set(&services)
         app = AppModel(services)
         for one in [host] + others {
             let key = SoftwareKey()

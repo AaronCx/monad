@@ -414,6 +414,133 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    // MARK: Who gets a message to Claude Code
+
+    private static let usually = "Claude Code sends this message and all that the session reads to the company that it is set up with, usually Anthropic."
+    private static let anthropic = "Anthropic gets this message and all that the session reads."
+
+    /// monadd leaves it out once its last look is too old, and looks then. On a busy computer that takes longer than the two seconds of the pair. An older
+    /// one never says it, so after six answers nobody waits for it: not in this sheet, not in the next one, and not at a start.
+    @Test(arguments: [(1, 2), (3, 4), (Int.max, 6)]) func theListIsReadAgainUntilItSaysIt(answers: Int, reads: Int) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude()])
+        let sheet = try await Sheet(studio, opens: false)
+        await sheet.new.load()
+        await studio.forgetsWhoGetsIt(for: answers)
+        let (before, watching) = (await studio.looks, Task { await sheet.new.watch() })
+        for read in 1..<reads {
+            try await sheet.rests(2)
+            #expect(await studio.looks == before + read)
+            #expect(sheet.new.whoLine == Self.usually && sheet.new.canStart)
+            sheet.pauses.end(2)
+        }
+        for pause in [5, 15, 30, 30, 30, 30, 30, 30, 30, 30] {
+            try await sheet.rests(Int64(pause))
+            #expect(await studio.looks == before + reads)
+            sheet.pauses.end(pause)
+        }
+        try await sheet.rests(30)
+        #expect(await studio.looks == before + reads)
+        #expect(sheet.new.whoLine == (reads == 6 ? Self.usually : Self.anthropic) && sheet.new.changeNotice == nil)
+        watching.cancel()
+        await watching.value
+        await sheet.close()
+    }
+
+    @Test func anOlderComputerMakesNobodyWaitTwice() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude()])
+        let sheet = try await Sheet(studio, opens: false)
+        await sheet.new.load()
+        await studio.forgetsWhoGetsIt(for: .max)
+        // Whatever reads of the computer, each answer counts.
+        for _ in 0..<6 { await sheet.app.machines[0].refresh() }
+        let (before, watching) = (await studio.looks, Task { await sheet.new.watch() })
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(await studio.looks == before + 2)
+        #expect(await sheet.new.startInSight() != nil)
+        #expect(await studio.looks == before + 3)
+        watching.cancel()
+        await watching.value
+        await sheet.close()
+    }
+
+    /// Nobody knows when it is ready, or it is a program in its place and never says it. Both are read as before.
+    @Test(arguments: [(Entry.Said.replaced.entry, [2, 5, 15], 2), (Entry.claude("unknown"), [2, 5, 15], 3), (Entry.codex(), [2, 5, 15], 2)]) func theseAreNotWaitedFor(
+        entry: JSONValue, pauses: [Int], reads: Int
+    ) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [.object((entry.object ?? [:]).filter { $0.key != "receiver" })])
+        let sheet = try await Sheet(studio, opens: false)
+        await sheet.new.load()
+        if sheet.new.model == nil { sheet.new.model = sheet.new.models.first }
+        let (before, watching) = (await studio.looks, Task { await sheet.new.watch() })
+        for pause in pauses {
+            try await sheet.rests(Int64(pause))
+            #expect(!sheet.app.machines[0].saysWhoSoon)
+            if pause != pauses.last { sheet.pauses.end(pause) }
+        }
+        #expect(await studio.looks == before + reads)
+        watching.cancel()
+        await watching.value
+        await sheet.close()
+    }
+
+    /// A read without an answer says nothing of it. It is no reason to ask every two seconds either.
+    @Test func whereNoAnswerComesNobodyAsksMoreOften() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude()])
+        let sheet = try await Sheet(studio, opens: false)
+        await sheet.new.load()
+        await studio.forgetsWhoGetsIt(for: 3)
+        let watching = Task { await sheet.new.watch() }
+        try await sheet.rests(2)
+        await studio.refuse("GET /machine", 500, "internal", times: 2)
+        for pause in [2, 5, 15, 2] {
+            try await sheet.rests(Int64(pause))
+            sheet.pauses.end(pause)
+        }
+        try await sheet.rests(2)
+        #expect(sheet.new.whoLine == Self.usually && sheet.app.machines[0].saysWhoSoon)
+        sheet.pauses.end(2)
+        try await sheet.rests(30)
+        #expect(sheet.new.whoLine == Self.anthropic && !sheet.app.machines[0].saysWhoSoon)
+        watching.cancel()
+        await watching.value
+        await sheet.close()
+    }
+
+    /// Six answers in a row. One that came too late and was thrown away is none of them, and one that says it begins anew.
+    @Test func whichAnswersCount() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (line, gate) = (Line(studio), Gate())
+        await studio.set(backends: [Entry.claude()])
+        let sheet = try await Sheet(studio, transport: line, opens: false), machine = sheet.app.machines[0]
+        #expect(!machine.saysWhoSoon)
+        await studio.forgetsWhoGetsIt(for: .max)
+        await line.after("GET machine") { await gate.wait() }
+        let first = Task { await machine.readOffer() }
+        try await eventually("the first answer is on its way") { await gate.isWaitedFor }
+        for _ in 0..<5 {
+            _ = await machine.readOffer()
+            #expect(machine.saysWhoSoon)
+        }
+        await gate.open()
+        #expect(await first.value)
+        #expect(machine.saysWhoSoon)
+        _ = await machine.readOffer()
+        #expect(!machine.saysWhoSoon)
+        await studio.forgetsWhoGetsIt(for: 0)
+        _ = await machine.readOffer()
+        #expect(!machine.saysWhoSoon)
+        await studio.forgetsWhoGetsIt(for: 1)
+        _ = await machine.readOffer()
+        #expect(machine.saysWhoSoon)
+        await sheet.close()
+    }
+
     /// The list that the person chose from was old, or the settings of a folder leave something out. One whose agent did not start is perhaps off
     /// by now, with a word of what to do. What is wrong with a folder says nothing of the list.
     @Test(arguments: [
@@ -430,7 +557,8 @@ extension FakeMachine {
         await studio.refuse("POST /sessions", 400, code)
         #expect(await sheet.new.startInSight() == nil)
         try await sheet.rests(reads ? 2 : 5)
-        #expect(await studio.looks == looks + (reads ? 1 : 0))
+        // The tap asks once by itself, before the finger.
+        #expect(await studio.looks == looks + 1 + (reads ? 1 : 0))
         #expect(sheet.new.problem != nil)
         await sheet.close()
     }
@@ -577,6 +705,8 @@ extension FakeMachine {
         await studio.set(backends: [Entry.claude(), Self.codex])
         let sheet = try await Sheet(studio), new = sheet.new, machine = sheet.app.machines[0]
         new.choose(harness: "codex")
+        // Or what is found below was found before the tap, and nothing is refused.
+        try await sheet.rests(2)
         for isEarlier in [false, true] {
             if isEarlier {
                 await studio.refuse("POST /sessions", 500, "internal", ran: true)
@@ -607,11 +737,12 @@ extension FakeMachine {
         await studio.set(backends: Self.ready)
         let sheet = try await Sheet(studio)
         try await sheet.rests(2)
-        let looks = await studio.looks
         await studio.refuse("POST /sessions", 502, "start_failed")
         await studio.hold("/sessions")
         let starting = Task { await sheet.new.startInSight() }
         try await eventually("the start is out") { await studio.isHolding }
+        // The start itself asked once, before the finger.
+        let looks = await studio.looks
         sheet.pauses.end(2)
         try await sheet.rests(5)
         #expect(await studio.looks == looks)
@@ -1182,8 +1313,8 @@ extension FakeMachine {
         try await sheet.rests(5)
         await new.lookAgain()
         try await sheet.rests(5, 2)
-        let (looks, second) = (await studio.looks, try #require(new.secondLook))
-        var starting: Task<SessionItem?, Never>?
+        let second = try #require(new.secondLook)
+        var (looks, starting): (Int, Task<SessionItem?, Never>?) = (await studio.looks, nil)
         switch what {
         case "a row": new.touched(stays: true)
         case "a start":
@@ -1191,6 +1322,8 @@ extension FakeMachine {
             await studio.hold("/sessions")
             starting = Task { await new.startInSight() }
             try await eventually("the start is out") { await studio.isHolding }
+            // The start itself asked once, before the finger.
+            looks += 1
         default:
             new.model = new.models.first { $0.backend == "native:pc/llama" }
             new.next()

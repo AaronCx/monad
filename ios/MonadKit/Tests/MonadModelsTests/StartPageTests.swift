@@ -44,6 +44,7 @@ private actor Known: Transport {
 /// Who gets a new chat: what stands on the sheet or on a page of its own before the person confirms, and that this is what goes out.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct StartPageTests {
     private typealias Stage = FolderStage
+    private typealias Said = Entry.Said
     private typealias Provider = FakeMachine.Provider
     nonisolated private static let studio = Provider("studio", ["qwen"], address: "one", isHere: true)
     nonisolated private static let pc = Provider("pc", ["llama"], address: "two")
@@ -397,39 +398,6 @@ private actor Known: Transport {
 
     nonisolated private static let saysNow = "Studio says now who gets this message. Read it before you start."
     nonisolated private static let meanwhile = "Something changed meanwhile. Read it once more."
-
-    /// What the computer says of who gets a message to Claude Code.
-    private enum Said: CaseIterable {
-        case anthropic, elsewhere, nothing, replaced
-
-        var entry: JSONValue {
-            var fields = Entry.claude().object ?? [:]
-            switch self {
-            case .anthropic: break
-            case .elsewhere: fields["receiver"] = FakeMachine.receiver(elsewhereOn: "Studio")
-            case .nothing: fields["receiver"] = nil
-            case .replaced: (fields["receiver"], fields["version"]) = (nil, nil)
-            }
-            return .object(fields)
-        }
-        var line: String {
-            switch self {
-            case .anthropic: "Anthropic gets this message and all that the session reads."
-            case .elsewhere: "Claude Code on Studio may talk to another address than Anthropic's. Whoever answers there gets this message and all that the session reads."
-            case .nothing: "Claude Code sends this message and all that the session reads to the company that it is set up with, usually Anthropic."
-            case .replaced: "Studio does not say who gets this message."
-            }
-        }
-        var reason: String {
-            let whom = switch self {
-            case .anthropic: ", with Anthropic"
-            case .elsewhere: ", maybe not with Anthropic"
-            case .nothing: ", usually with Anthropic"
-            case .replaced: ""
-            }
-            return "Start a session in \u{201C}monad\u{201D} on Studio\(whom)"
-        }
-    }
 
     /// A sheet on Claude Code. Nothing of it was on screen yet.
     private func claude(_ said: Said) async throws -> (stage: FolderStage, new: NewSessionModel) {

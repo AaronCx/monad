@@ -804,6 +804,9 @@ public actor FakeMachine: Transport {
     /// The same with the settings of monad's own loop and the servers that are there by then.
     public func look(finds providers: [Provider]) { harnesses.found = { $0.set(providers) } }
 
+    /// The next answers, so many of them, lack who gets a message to Claude Code. The one after that has it again.
+    public func forgetsWhoGetsIt(for answers: Int) { harnesses.answersWithoutWho = answers }
+
     /// The next agent that is no loop does not start, for this reason. Its session is there, and is closed.
     public func set(startFails message: String?) { harnesses.startFails = message }
 
@@ -1181,7 +1184,7 @@ public actor FakeMachine: Transport {
             defer { harnesses.look() }
             var info: [String: JSONValue] = [
                 "id": .string(id), "name": .string(name), "platform": .string(platform), "version": "0.1.0", "capabilities": value(capabilities),
-                "backends": .array(harnesses.listed.map { one in
+                "backends": .array(harnesses.answered().map { one in
                     guard hasModes, let fields = one.object, let backend = fields["id"]?.string else { return one }
                     return .object(fields.merging(["permissions": permissions.offers(to: device, about: about(backend))]) { $1 })
                 }),

@@ -25,7 +25,7 @@ import Testing
     /// Without `areas` it is a computer from before folders-v1.
     init(
         projects: [Project] = [monad, harbor], areas: [(area: Area, folders: [Folder])]? = [(developer, tree)], used: [(folder: FolderRef, at: String)] = [],
-        others: [FakeMachine] = [], meanwhile: @escaping @Sendable (FakeMachine) async -> Void = { _ in }
+        others: [FakeMachine] = [], meanwhile: @escaping @Sendable (FakeMachine) async -> Void = { _ in }, set: (inout AppEnvironment) -> Void = { _ in }
     ) async throws {
         let host = FakeMachine(name: "Studio")
         await host.set(projects: projects)
@@ -38,6 +38,7 @@ import Testing
         phone.transport = { transport }
         read.meanwhile = { await meanwhile(host) }
         phone.key = { [read] in ReadingKey(key: try SoftwareKey(rawRepresentation: $0), read: read) }
+        set(&phone)
         app = AppModel(phone)
         await app.load()
         for machine in [host] + others {

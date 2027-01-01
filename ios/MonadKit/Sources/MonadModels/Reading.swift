@@ -14,6 +14,9 @@ public struct Reading: Equatable, Sendable {
 
     public init() {}
 
+    /// Nothing of it is on screen, as where something covers it, or nothing is known yet.
+    public var isEmpty: Bool { total == 0 }
+
     /// Where the first part begins that was not seen. Nil when there is none, or nothing is known yet.
     public var firstUnseen: Double? {
         if isComplete || total == 0 { return nil }

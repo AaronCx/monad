@@ -286,7 +286,15 @@ struct NewSessionScreen: View {
                 // The button is pale meanwhile.
                 ZStack {
                     if let widest = new.longestSending { Text(verbatim: widest).opacity(0) }
-                    if let words = new.sending { Text(verbatim: words).foregroundStyle(Look.ink) } else { ProgressView().tint(Look.ink) }
+                    // The name of a computer can be long, and with the largest letters it would leave no room for anything else.
+                    if let widest = new.longestAsking { Text(verbatim: widest).lineLimit(2).opacity(0) }
+                    if let words = new.sending {
+                        Text(verbatim: words).foregroundStyle(Look.ink)
+                    } else if let words = new.askingWho {
+                        Text(verbatim: words).foregroundStyle(Look.ink).lineLimit(2)
+                    } else {
+                        ProgressView().tint(Look.ink)
+                    }
                 }
                 .monospacedDigit()
             } else if new.needsPage {
@@ -297,7 +305,7 @@ struct NewSessionScreen: View {
         }
         .buttonStyle(MainButton()).disabled(!new.isReady)
         .accessibilityLabel(Text(verbatim: new.needsPage ? ModelWords.next : ModelWords.start))
-        .accessibilityValue(Text(verbatim: new.isBusy ? new.sending ?? "In progress" : ""))
+        .accessibilityValue(Text(verbatim: new.isBusy ? new.sending ?? new.askingWho ?? "In progress" : ""))
     }
 
     /// Whoever looks for something else than that finds it by this line: the rows are below the models.
@@ -376,8 +384,8 @@ struct NewSessionScreen: View {
     private var page: some View {
         AgreementScreen(
             page: new.page, machine: new.machine?.name ?? "", yes: ModelWords.start, canSayYes: new.canStart, isEndFirst: true,
-            progress: new.longestSending.map { (new.sending, $0, { new.stopPhotos() }) }, saw: { new.saw($0, of: $1) },
-            notNow: { new.notNow() }, agree: start
+            progress: new.longestSending.map { (new.sending, $0, { new.stopPhotos() }) }, asking: new.longestAsking.map { (new.askingWho, $0) },
+            saw: { new.saw($0, of: $1) }, notNow: { new.notNow() }, agree: start
         ) {
             whyNot
             if let place = new.placeLine ?? new.placeNotice { QuietLine(text: place) }

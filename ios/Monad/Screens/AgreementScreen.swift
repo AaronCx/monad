@@ -25,6 +25,9 @@ struct AgreementScreen<Above: View>: View {
     /// For a yes that has to bring photos to the computer first. `words`: which one is on its way, and nil before the first and after the last one. `widest`:
     /// the longest of those words. The button has the room for it from the beginning, so that nothing moves once the page was read.
     var progress: (words: String?, widest: String, stop: () -> Void)?
+    /// The same for a yes before which the computer is asked who gets the message, more than once if need be. Nothing stops that: it is over by itself. The name
+    /// of a computer can be long, so the button shows two lines of it at most, and the page keeps its room.
+    var asking: (words: String?, widest: String)?
     /// What of the page is on screen, each time that this changes.
     var saw: (Reading, AgreementPage.ID) -> Void
     var notNow: () -> Void
@@ -142,15 +145,22 @@ private struct OnePage<Above: View>: View {
                 Group { if screen.isSigned { Label(screen.yes, systemImage: "touchid") } else { Text(verbatim: screen.yes) } }.opacity(isYes && !page.isBusy ? 1 : 0)
                 Label(ModelWords.readOn, systemImage: "arrow.down").opacity(isYes ? 0 : 1)
                 if let widest = screen.progress?.widest { Text(verbatim: widest).monospacedDigit().opacity(0) }
+                if let widest = screen.asking?.widest { Text(verbatim: widest).lineLimit(2).opacity(0) }
                 // The button is pale meanwhile.
                 if page.isBusy {
-                    if let words = screen.progress?.words { Text(verbatim: words).monospacedDigit().foregroundStyle(Look.ink) } else { ProgressView().tint(Look.ink) }
+                    if let words = screen.progress?.words {
+                        Text(verbatim: words).monospacedDigit().foregroundStyle(Look.ink)
+                    } else if let words = screen.asking?.words {
+                        Text(verbatim: words).foregroundStyle(Look.ink).lineLimit(2)
+                    } else {
+                        ProgressView().tint(Look.ink)
+                    }
                 }
             }
         }
         .buttonStyle(MainButton(isQuiet: !isYes)).disabled(isOff || page.isRead && !(page.canSign && screen.canSayYes))
         .accessibilityLabel(Text(verbatim: isYes ? screen.yes : ModelWords.readOn))
-        .accessibilityValue(Text(verbatim: page.isBusy ? screen.progress?.words ?? "In progress" : isYes ? whom : ""))
+        .accessibilityValue(Text(verbatim: page.isBusy ? screen.progress?.words ?? screen.asking?.words ?? "In progress" : isYes ? whom : ""))
         .id(isYes)
     }
 

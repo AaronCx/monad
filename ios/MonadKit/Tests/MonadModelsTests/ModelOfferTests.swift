@@ -59,6 +59,41 @@ enum Entry {
         let more: [String: JSONValue?] = ["efforts": efforts.map(JSONValue.array), "description": description]
         return .object(["id": .string(id), "name": .string(name)].merging(more.compactMapValues { $0 }) { $1 })
     }
+
+    /// What the computer says of who gets a message to Claude Code.
+    enum Said: CaseIterable, Sendable {
+        case anthropic, elsewhere, nothing, replaced
+
+        var entry: JSONValue {
+            var fields = Entry.claude().object ?? [:]
+            switch self {
+            case .anthropic: break
+            case .elsewhere: fields["receiver"] = FakeMachine.receiver(elsewhereOn: "Studio")
+            case .nothing: fields["receiver"] = nil
+            case .replaced: (fields["receiver"], fields["version"]) = (nil, nil)
+            }
+            // For a start with photos.
+            fields["seesPictures"] = true
+            return .object(fields)
+        }
+        var line: String {
+            switch self {
+            case .anthropic: "Anthropic gets this message and all that the session reads."
+            case .elsewhere: "Claude Code on Studio may talk to another address than Anthropic's. Whoever answers there gets this message and all that the session reads."
+            case .nothing: "Claude Code sends this message and all that the session reads to the company that it is set up with, usually Anthropic."
+            case .replaced: "Studio does not say who gets this message."
+            }
+        }
+        var reason: String {
+            let whom = switch self {
+            case .anthropic: ", with Anthropic"
+            case .elsewhere: ", maybe not with Anthropic"
+            case .nothing: ", usually with Anthropic"
+            case .replaced: ""
+            }
+            return "Start a session in \u{201C}monad\u{201D} on Studio\(whom)"
+        }
+    }
 }
 
 @Suite struct ModelOfferTests {

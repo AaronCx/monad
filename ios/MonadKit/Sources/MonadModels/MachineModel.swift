@@ -136,6 +136,19 @@ public final class MachineModel: Identifiable {
         made = (name, offer)
         return offer
     }
+    /// Claude Code is ready, and the newest answer does not say who gets a message: the last look of the computer is too old, and with that answer a new one
+    /// began. A program in its place has no version, and of that the computer never says it.
+    private var isWhoLacking: Bool {
+        guard let claude = info?.backends?.entry("claude-acp") else { return false }
+        return claude.state == .ready && claude.version != nil && claude.receiver == nil
+    }
+    /// How many answers in a row were like that. An older computer never says it, so after six nobody waits for it, until one says it.
+    @ObservationIgnored private var answersWithoutWho = 0
+    private static let enough = 6
+    /// Whether the next answer can have it.
+    var saysWhoSoon: Bool { isWhoLacking && answersWithoutWho < Self.enough }
+    /// Somebody waited for it for long enough. However slow the computer is, nobody does that twice.
+    func nobodyWaitsForWho() { answersWithoutWho = max(answersWithoutWho, Self.enough) }
     /// For `Exact.name`: an accent apart from its letter is the same name there.
     public var isMac: Bool { info?.platform == "darwin" }
     @ObservationIgnored private var infoOrder = AnswerOrder()
@@ -668,6 +681,7 @@ public final class MachineModel: Identifiable {
         guard infoOrder.takes(asked) else { return }
         if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
         self.info = info
+        answersWithoutWho = isWhoLacking ? answersWithoutWho + 1 : 0
         takeWays(of: info)
         // It stands in what a finger confirms. monadd checks the name in its settings, and sends that of a host as it is.
         let name = DeviceName.clean(info.name, fallback: ownName, atMost: 64)

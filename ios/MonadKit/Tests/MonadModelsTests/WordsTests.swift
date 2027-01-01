@@ -514,8 +514,7 @@ import Testing
         let new = NewSessionModel(app)
         await new.load()
         new.text = "Try this"
-        // The app asks for the finger once more by itself.
-        await studio.refuse("POST /sessions", 401, "nonce_refused", times: 2)
+        await studio.refuse("POST /sessions", 401, "nonce_refused")
         #expect(await new.startInSight() == nil)
         #expect(new.problem == words)
         await app.end()
