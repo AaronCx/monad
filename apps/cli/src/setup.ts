@@ -237,7 +237,7 @@ async function way({ say, ask, asking, probe }: Setup, handle: DaemonHandle | un
     return "left";
   }
   say("");
-  if (door.tailscale && (await exposeDoor({ ...door, terminal: asking, yes: false })) === 0) {
+  if (door.tailscale && (await exposeDoor({ ...door, terminal: asking, yes: false, asksAlways: true })) === 0) {
     say(`You can add the door at home (monad device expose --home), or ${A_RELAY}`);
     return "there";
   }

@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLAUDE_AGENT_ACP } from "@aaroncx/backends";
 import { readAppConfig } from "@aaroncx/engine";
-import { type DaemonInfo, parseProofPairingLink, type ProofPairingLink } from "@aaroncx/protocol";
+import { APP_DEFAULT_PORT, type DaemonInfo, parseProofPairingLink, type ProofPairingLink } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { TestPhone } from "../../daemon/test/fixtures/proof-phone.ts";
 import { waitFor } from "../../daemon/test/helpers.ts";
@@ -72,6 +72,12 @@ function hasTailscale(backendState: string): void {
   writeFileSync(join(tailscale, "status.json"), JSON.stringify({ BackendState: backendState, Self: { DNSName: `${DNS}.` }, CertDomains: [DNS], CurrentTailnet: { MagicDNSEnabled: true } }));
 }
 
+/** As after a `tailscale serve` of somebody's, which leads to this port here. */
+function serves(port: number): void {
+  const Web = { [`${DNS}:7443`]: { Handlers: { "/": { Proxy: `http://127.0.0.1:${port}` } } } };
+  writeFileSync(join(tailscale, "serve.json"), JSON.stringify({ TCP: { "7443": { HTTPS: true } }, Web }));
+}
+
 function served(): DaemonInfo | undefined {
   try {
     return JSON.parse(readFileSync(join(state, "monadd.json"), "utf8"));
@@ -95,6 +101,7 @@ const FETCH = "Fetch them? [Y/n]";
 const START = "Start it now? [Y/n]";
 const FOLDER = "Folder (Enter for none now):";
 const PUBLISH = "Publish it? [y/N]";
+const USE = "Use it? [y/N]";
 const OPEN = "Open it? [y/N]";
 const PAIR = "Pair a phone now? [Y/n]";
 
@@ -244,6 +251,18 @@ describe("monad setup", () => {
     const again = await setup(["", "n"]);
     expect(again.asked).toEqual([FOLDER, PAIR]);
     expect(again.output).toContain("The door for the home network opens when you pair a phone");
+  });
+
+  test("what Tailscale leads to monad's door already is used only after a yes", async () => {
+    await setup(["", "", "n", "n"]);
+    serves(APP_DEFAULT_PORT);
+    const no = await setup(["", "n", "n"]);
+    expect(no.asked).toEqual([FOLDER, USE, OPEN]);
+    expect(no.output).toContain(`phones will look for this computer at ${ADDRESS}`);
+    expect(readAppConfig()?.address).toBeUndefined();
+    const yes = await setup(["", "y", "n"]);
+    expect(yes.asked).toEqual([FOLDER, USE, PAIR]);
+    expect(readAppConfig()?.address).toBe(ADDRESS);
   });
 
   test("where nobody can be asked it changes nothing, and says what it would ask", async () => {

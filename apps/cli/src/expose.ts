@@ -31,6 +31,8 @@ export interface DoorDeps {
   runningAppPort?: number;
   /** Fetches the address once; undefined when anything answered, otherwise why not. */
   probe?: (address: string) => Promise<string | undefined>;
+  /** Asks also where Tailscale leads to the door already, for a person who has not typed this command (monad setup). */
+  asksAlways?: true;
 }
 
 export interface ExposeFlags {
@@ -215,6 +217,13 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
     }
   } else {
     say(`tailscale serve already publishes port ${SERVE_PORT} to ${target}.`);
+    if (deps.asksAlways) {
+      say(`If monad uses that, phones will look for this computer at ${address}. Only devices in the same Tailscale network can connect to that address, and of those only phones you pair get in.`);
+      if (!isYes(await terminal.ask("Use it? [y/N] "))) {
+        say("Nothing was saved.");
+        return 1;
+      }
+    }
   }
 
   saveAppAddress(address, deps.configPath);
