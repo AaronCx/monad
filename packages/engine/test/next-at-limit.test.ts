@@ -1090,35 +1090,35 @@ describe("as the next one takes the message", () => {
     s.turns[2]?.end();
   });
 
-  test("where that cannot be written the chat is the first one's still, and the sentence blames nobody on the list", async () => {
+  test("where any of it cannot be written the chat is the first one's as it was, and the sentence blames nobody on the list", async () => {
     const fails = () => {
       throw new Error("database is locked");
     };
-    for (const [what, asks] of [["the numbers", false], ["the change", true]] as const) {
+    for (const what of ["the numbers", "the change", "that it asks again"]) {
       const s = monad({ list: [CODEX, OPENCODE] });
       const id = await s.session();
       s.manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" });
       const turn = await s.ask(id, "Mend it.", { signed: true, permissions: "skip" });
-      const passOn = what === "the change" ? spyOn(s.store.next, "passOn").mockImplementation(fails) : undefined;
-      s.manager.takeBackNumbers(passOn ? () => {} : fails);
+      const failing = what === "the change" ? spyOn(s.store.next, "passOn").mockImplementation(fails) : what === "the numbers" ? undefined : spyOn(s.store, "setPermissions").mockImplementation(fails);
+      s.manager.takeBackNumbers(failing ? () => {} : fails);
       turn.end(atLimit());
       await s.isOver(id);
-      passOn?.mockRestore();
+      failing?.mockRestore();
+      expect(s.manager.recheckPermissions()).toBe(0); // Nor does a later look at it write that it asks.
       expect([what, ...s.log(id).slice(1)]).toEqual([
         ...[what, "person: Mend it."],
-        ...(asks ? ["asks: true, handover"] : []),
         `error of claude-acp: ${CLAUDE_AT_LIMIT} No other AI took over: monad could not write to its database. Your message is not finished. Send it again when you want.`,
       ]);
-      expect([s.has(id), s.turns.length, s.store.next.ofSession(id), s.store.get(id)?.permissions]).toEqual(["claude-acp", 1, [], asks ? undefined : "skip"]);
+      expect([s.has(id), s.turns.length, s.store.next.ofSession(id), s.store.get(id)?.permissions]).toEqual(["claude-acp", 1, [], "skip"]);
       expect([s.starts.map(({ record }) => record.backend), logged.at(-1)]).toEqual([
         ["claude-acp", "codex-acp"],
         `monadd: session ${id} could not go to codex-acp: database is locked`,
       ]);
       // It goes on once monad can write again.
       s.manager.takeBackNumbers(() => {});
-      (await s.nextTurn(() => s.send(id, "Mend it now.", { signed: true, permissions: asks ? "ask" : "skip" }))).end(atLimit());
+      (await s.nextTurn(() => s.send(id, "Mend it now.", { signed: true, permissions: "skip" }))).end(atLimit());
       await until(() => s.turns.length === 3, "the next AI");
-      expect([s.has(id), s.log(id).at(-1)]).toEqual(["codex-acp", CODEX_GOES_ON]);
+      expect([s.has(id), s.log(id).slice(-2)]).toEqual(["codex-acp", ["asks: true, handover", CODEX_GOES_ON]]);
       s.turns[2]?.end();
       await s.isOver(id);
     }
@@ -1155,17 +1155,19 @@ describe("as the next one takes the message", () => {
       s.manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" });
       const turn = await s.ask(id, "Mend it.", { signed: true, permissions: "skip" });
       let isWritten = false;
-      // That the chat asks again is said once Codex was judged, and before the chat is written to be its own.
-      const onEvent = ({ kind }: EventRecord) => {
-        if (kind === "permissions_changed" && !isWritten) {
+      // The numbers are taken back once Codex was judged, and before the chat is written to be its own.
+      s.manager.takeBackNumbers(() => {
+        if (!isWritten) {
           isWritten = true;
           writeNextAis(join(s.home, "monad.db"), [...changed]);
         }
-      };
-      s.manager.attach(id, { onEvent, requestPermission: () => new Promise(() => {}) });
+      });
       turn.end(atLimit());
       await until(() => s.turns.length === 2 || !s.manager.inTurn(id), "the next AI, or the end of the turn");
-      expect([isWritten, s.log(id).slice(1)]).toEqual([true, ["person: Mend it.", "asks: true, handover", ends]]);
+      // Only a chat that goes to another one asks again. Otherwise what was chosen for the first one stays.
+      const moves = changed[0] === OPENCODE;
+      expect([isWritten, s.log(id).slice(1)]).toEqual([true, ["person: Mend it.", ...(moves ? ["asks: true, handover"] : []), ends]]);
+      expect(s.manager.permissionsOf(id).permissions).toBe(moves ? "ask" : "skip");
       expect([s.turns.slice(1).map(({ record }) => record.backend), s.has(id)]).toEqual(changed[0] === OPENCODE ? [["opencode-acp"], "opencode-acp"] : [[], "claude-acp"]);
       await s.end();
     }
@@ -1642,6 +1644,23 @@ describe("the way back to the first AI", () => {
       await s.manager.goBack(id, by);
       expect([s.log(id).slice(-2), s.store.get(id)?.permissions]).toEqual([["asks: true, handover", CLAUDE_AGAIN], undefined]);
       expect(s.store.replayKinds(id, ["permissions_changed"]).at(-1)?.payload).toMatchObject(log);
+    }
+  });
+
+  test("leaves the chat with the other one as it was where it cannot be written, and says nothing of a change", async () => {
+    for (const what of ["the change", "that it asks again"]) {
+      const { id, ...s } = await stoodIn();
+      s.manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" });
+      const log = s.log(id);
+      const fails = () => {
+        throw new Error("database is locked");
+      };
+      const failing = what === "the change" ? spyOn(s.store.next, "goBack").mockImplementation(fails) : spyOn(s.store, "setPermissions").mockImplementation(fails);
+      expect(await codeOf(s.manager.goBack(id))).toBe("Error: database is locked");
+      failing.mockRestore();
+      expect(s.manager.recheckPermissions()).toBe(0);
+      expect([what, s.log(id), s.has(id), s.manager.permissionsOf(id).permissions]).toEqual([what, log, "codex-acp", "skip"]);
+      expect([await codeOf(s.manager.goBack(id)), s.log(id).slice(log.length)]).toEqual([true, ["asks: true, handover", CLAUDE_AGAIN]]);
     }
   });
 

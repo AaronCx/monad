@@ -94,6 +94,7 @@ import {
   LOG_READ_BATCH,
   type LoggedEvent,
   PermissionsMovedError,
+  type PermissionsRow,
   type RunEnd,
   type Runner,
   type RunOptions,
@@ -2321,21 +2322,20 @@ export class SessionManager {
       }
       return false;
     }
-    const payload: PermissionsChangedPayload = {
-      from: row.permissions,
-      to: "ask",
-      ...(by === undefined ? { by: "monad" } : by.kind === "computer" ? { by: "human" } : { by: deviceLabel(by.name), deviceId: by.deviceId }),
-      reason,
-      message: asksAgain(row.permissions, reason, stopped),
-    };
     try {
-      this.appendAndPublish(id, "permissions_changed", payload, () => this.store.setPermissions(id, row, null));
+      this.appendAndPublish(id, "permissions_changed", endOfPermissions(row, reason, by, stopped), () => this.store.setPermissions(id, row, null));
     } catch (error) {
       if (error instanceof PermissionsMovedError) {
         return this.endPermissions(id, reason, by); // By another monadd, since it was read.
       }
       throw error;
     }
+    this.asksNow(session, row, reason);
+    return true;
+  }
+
+  /** What follows here once it is written down that a session asks again. `row` is what was so before. */
+  private asksNow(session: LiveSession | undefined, row: PermissionsRow, reason: PermissionsReason): void {
     if (this.runnerStopped(row)) {
       this.store.forgetRunner(row); // One that runs needs its locks, to say so of its other sessions.
     }
@@ -2351,7 +2351,30 @@ export class SessionManager {
       this.waitsAnew(session);
       session.letGo?.(); // What waited until the session asks may go out now.
     }
-    return true;
+  }
+
+  /**
+   * A session goes to another AI (`move`), with the `line` that says so. What nothing asked about was chosen for the one before, so it ends in
+   * the same step, before that line. Where any of it cannot be written, or `move` throws, the session is with that one as it was, and no event
+   * says otherwise. Nothing of the one before runs any more, so there is no answer to stop (endPermissions).
+   */
+  private goesTo(session: LiveSession, line: ErrorPayload, move: () => void, by?: Answerer): void {
+    const { id } = session;
+    let ended = undefined as { row: PermissionsRow; event: EventRecord } | undefined;
+    const event = this.store.append(id, "error", line, () => {
+      move(); // First, since it waits for another program that writes. From here on no other one can.
+      const row = this.store.permissionsRow(id);
+      const asks = () => this.store.setPermissions(id, row, null);
+      ended = row && { row, event: this.store.append(id, "permissions_changed", endOfPermissions(row, "handover", by), asks) };
+    });
+    if (ended === undefined) {
+      session.asksAgain = undefined; // It asked already, as somebody wanted it.
+      this.publishCommitted(event);
+      return;
+    }
+    this.toPublish.push(ended.event);
+    this.publishCommitted(event);
+    this.asksNow(session, ended.row, "handover");
   }
 
   /** The time without a message begins now: a phone chose that nothing asks, or the answer to one that went out has ended. */
@@ -2943,10 +2966,10 @@ export class SessionManager {
   }
 
   /**
-   * The next AI takes the message, and with that the session: in one step the line that says so, who the session is with, and what it said
-   * as it started. First, what nothing asked about ends, and what somebody signed for the one before and has not arrived yet is void
-   * (takeBackNumbers). Throws where any of that cannot be written, and the session stays with the one before. The caller has made sure that
-   * this one may go on (judgeNext).
+   * The next AI takes the message, and with that the session: in one step the line that says so, who the session is with, and that what nothing
+   * asked about ends (goesTo). First, what somebody signed for the one before and has not arrived yet is void (takeBackNumbers). Then comes
+   * what this one said as it started. Throws where any of that cannot be written, and the session stays with the one before, as it was. The
+   * caller has made sure that this one may go on (judgeNext).
    */
   private handOver(session: LiveSession, agreed: Array<[string, string]>): void {
     const { id } = session;
@@ -2961,8 +2984,7 @@ export class SessionManager {
     };
     try {
       this.takesBackNumbers?.(); // Only now: until here phones get numbers for the one before.
-      this.endPermissions(id, "handover");
-      this.appendAndPublish(id, "error", line, () => {
+      this.goesTo(session, line, () => {
         this.store.next.passOn(id, { was: from.from, to: entry, limitedUntil: from.until, isAtNoLimit, agreed });
         // The command line writes the list by itself (writeNextAis). From here on it cannot any more: this step has the database alone.
         if (!this.isListed(entry)) {
@@ -3263,7 +3285,6 @@ export class SessionManager {
       this.mustBeOpen(session, "the session was closed meanwhile");
       if (this.mayGoBack(id, judge) !== undefined) {
         this.takesBackNumbers?.(); // Only now: until that program has ended, phones get numbers for the one that stands in.
-        this.endPermissions(id, "handover", by); // Before the line, as at a takeover.
       }
       for (;;) {
         const change = this.mayGoBack(id, judge);
@@ -3274,12 +3295,13 @@ export class SessionManager {
         const others = didMeanwhile(this.store.replay(id));
         const line: ErrorPayload = { message: comesBack(first.name, others, ends), notice: true, handover: { why: "back", from: now, to: first } };
         try {
-          this.appendAndPublish(id, "error", line, () => {
+          const move = () => {
             this.store.next.goBack(id, was);
             if (ends) {
               this.store.setMode(id, "interactive");
             }
-          });
+          };
+          this.goesTo(session, line, move, by);
           if (ends) {
             this.changed({ sessionId: id, kind: "mode" });
           }
@@ -4617,6 +4639,17 @@ function endOf(session: LiveSession, answer?: PromptResponse): { turn: Turn } | 
  */
 function notSentOf({ sent, hadIt, promptSeq }: LiveSession, becomes: Unsent = "dropped"): { notSent?: number; becomes?: Unsent } {
   return sent || hadIt ? {} : { notSent: promptSeq, becomes };
+}
+
+/** What the log says as a session asks again in which `permissions` held, and who wanted that, absent where it ended by itself. */
+function endOfPermissions({ permissions }: PermissionsRow, reason: PermissionsReason, by: Answerer | undefined, stopped?: boolean): PermissionsChangedPayload {
+  return {
+    from: permissions,
+    to: "ask",
+    ...(by === undefined ? { by: "monad" } : by.kind === "computer" ? { by: "human" } : { by: deviceLabel(by.name), deviceId: by.deviceId }),
+    reason,
+    message: asksAgain(permissions, reason, stopped),
+  };
 }
 
 /** What the chat's event says of the change, and the record for the next one before that is written. */
