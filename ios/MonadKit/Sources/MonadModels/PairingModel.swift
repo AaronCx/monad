@@ -14,6 +14,8 @@ public final class PairingModel {
     public private(set) var isHeld = false
     /// Whom the person pairs with.
     public private(set) var host = ""
+    /// Whom `trouble` is about. That can be Tailscale's name while `host` is the address at home.
+    private var troubleHost = ""
     /// What the code calls the computer, where that answers at home and so nobody has checked it.
     public private(set) var uncheckedName: String?
     /// False while `host` is a list of places.
@@ -76,7 +78,7 @@ public final class PairingModel {
     public var problem: String? {
         if isLooking || state == .scan { return notice.map(PairingWords.of) }
         if case .replace = state { return nil }
-        return trouble.map { PairingWords.of($0, in: state, host) }
+        return trouble.map { PairingWords.of($0, in: state, troubleHost) }
     }
 
     /// What a tap on "go on" is, where nothing goes on without one. The question about another computer has answers of its own.
@@ -227,6 +229,7 @@ public final class PairingModel {
         if let name = flow.host {
             if host != name { host = name }
             if hasOneName != flow.hasOneName { hasOneName = flow.hasOneName }
+            if let name = flow.troubleHost, troubleHost != name { troubleHost = name }
         }
         if uncheckedName != flow.uncheckedName { uncheckedName = flow.uncheckedName }
         let news = flow.notice == known ? nil : flow.notice
