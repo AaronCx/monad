@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionRecord } from "@aaroncx/protocol";
-import { aiOf, type NextAi } from "../src/next-tables.ts";
+import { aiOf, type NextAi, writeNextAis } from "../src/next-tables.ts";
 import { BackendChangedError, SessionStore } from "../src/store.ts";
 
 /**
@@ -93,6 +93,20 @@ describe("the list", () => {
     expect(openStore(dbPath).next.list()).toEqual([listed.local, listed.claude]);
     store.next.set([]);
     expect(store.next.list()).toEqual([]);
+  });
+
+  test("is written by the command line beside a monadd that has the file open, which has it at once", () => {
+    const dbPath = tempDbPath();
+    const { next } = openStore(dbPath);
+    next.set([claude]);
+    writeNextAis(dbPath, [local, codex]);
+    expect(next.list()).toEqual([listed.local, listed.codex]);
+    expect(() => writeNextAis(dbPath, [codex, codex])).toThrow("codex-acp is there twice");
+    expect(next.list()).toEqual([listed.local, listed.codex]);
+    // A wrong path is no reason to begin a new database there.
+    const nowhere = join(dirs[0] as string, "other.db");
+    expect(() => writeNextAis(nowhere, [codex])).toThrow();
+    expect(existsSync(nowhere)).toBe(false);
   });
 
   test("has no AI twice, by whatever model, and one that would stays as it was", () => {
