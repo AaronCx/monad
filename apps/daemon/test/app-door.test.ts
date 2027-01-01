@@ -19,7 +19,7 @@ import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.t
 import { createRelay } from "../../cli/src/relay.ts";
 import { APP_ROUTES } from "../src/app/routes.ts";
 import { type PhoneResponse, TestPhone } from "./fixtures/proof-phone.ts";
-import { bootDaemon, DAEMON_MAIN, type TestDaemon, waitFor } from "./helpers.ts";
+import { bootDaemon, DAEMON_MAIN, type DaemonAddress, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
  * The door and the keys against a real monadd (decision record 0014): src/main.ts under bun, a MONAD_HOME of
@@ -51,10 +51,11 @@ afterAll(async () => {
   await removeDir(home);
 });
 
-async function master(method: string, path: string, options: { body?: unknown; token?: string | null; host?: string } = {}) {
+async function master(method: string, path: string, options: { body?: unknown; token?: string | null; host?: string; at?: DaemonAddress } = {}) {
+  const { at = daemon } = options;
   const headers: Record<string, string> = {};
   if (options.token !== null) {
-    headers.authorization = `Bearer ${options.token ?? daemon.token}`;
+    headers.authorization = `Bearer ${options.token ?? at.token}`;
   }
   if (options.host) {
     headers.host = options.host;
@@ -62,7 +63,7 @@ async function master(method: string, path: string, options: { body?: unknown; t
   if (options.body !== undefined) {
     headers["content-type"] = "application/json";
   }
-  const response = await fetch(`http://127.0.0.1:${daemon.port}${path}`, {
+  const response = await fetch(`http://127.0.0.1:${at.port}${path}`, {
     method,
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -448,14 +449,25 @@ describe("monadd's app door", () => {
     expect((await master("DELETE", `/v1/app/devices/${first.deviceId}`)).status).toBe(404);
   });
 
-  test("when the last device removes itself, the listener closes and monadd.json says so", async () => {
-    const removed = await second.removeSelf();
-    expect(removed.json).toEqual({ removed: true });
-    await waitFor(() => daemonInfo().appPort === undefined, "monadd.json to drop appPort");
-    expect(await accepts(appPort)).toBe(false);
+  test("when the last device removes itself, one that the computer removed a moment before hears that all the same", async () => {
+    expect((await second.removeSelf()).json).toEqual({ removed: true });
     expect((await master("GET", "/v1/app/devices")).json).toEqual({ devices: [] });
-    // monadd itself goes on.
-    expect((await master("GET", "/v1/status")).status).toBe(200);
+    expect(said(await first.machine())).toEqual(refused(401, "device_revoked"));
+    expect(daemonInfo().appPort).toBe(appPort);
+  });
+
+  test("the last device that the computer removes hears it afterwards too, at home, where it was not connected", async () => {
+    const next = await openPairing();
+    const last = phone("Last device");
+    expect((await last.pair(next.link)).status).toBe(200);
+    await last.collect();
+    expect((await confirm(next.opened.id, last.digits())).status).toBe(200);
+    expect((await last.collect()).json.status).toBe("paired");
+    const { port } = (await master("PUT", "/v1/app/ways", { body: { home: true } })).json.ways[0];
+    expect((await master("DELETE", `/v1/app/devices/${last.deviceId}`)).status).toBe(200);
+    expect((await master("GET", "/v1/app/devices")).json).toEqual({ devices: [] });
+    expect(said(await last.atHome(port).machine())).toEqual(refused(401, "device_revoked"));
+    expect(daemonInfo().appPort).toBe(next.opened.appPort);
   });
 
   test("the audit tells the story without a secret", () => {
@@ -488,6 +500,32 @@ describe("monadd's app door", () => {
 });
 
 describe("monadd and the app port", () => {
+  test("when the last device removes itself, the listener closes and monadd.json says so", async () => {
+    const otherHome = mkdtempSync(join(tmpdir(), "monad-app-port-"));
+    const at = await bootDaemon(otherHome, { MONAD_APP_TEST: "1" }, ["--app-port", "0"]);
+    const portInFile = () => (JSON.parse(readFileSync(join(otherHome, "monadd.json"), "utf8")) as DaemonInfo).appPort;
+    try {
+      writeAppConfig({ machineId: crypto.randomUUID(), address: ADDRESS }, join(otherHome, "app.json"));
+      const opened = (await master("POST", "/v1/app/pairing", { at })).json as OpenPairingResponse;
+      const only = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, login: LOGIN });
+      expect((await only.pair(parseProofPairingLink(opened.link) as ProofPairingLink)).status).toBe(200);
+      expect((await only.collect()).json).toEqual({ status: "waiting" });
+      expect((await master("POST", `/v1/app/pairing/${opened.id}/confirm`, { body: { digits: only.digits() }, at })).status).toBe(200);
+      expect((await only.collect()).json.status).toBe("paired");
+      expect(portInFile()).toBe(opened.appPort);
+      expect((await only.removeSelf()).json).toEqual({ removed: true });
+      await waitFor(() => portInFile() === undefined, "monadd.json to drop appPort");
+      expect(await accepts(opened.appPort)).toBe(false);
+      expect((await master("GET", "/v1/app/devices", { at })).json).toEqual({ devices: [] });
+      // monadd itself goes on.
+      expect((await master("GET", "/v1/status", { at })).status).toBe(200);
+    } finally {
+      at.proc.kill("SIGKILL");
+      await at.proc.exited;
+      await removeDir(otherHome);
+    }
+  });
+
   test("goes on when the port is taken, and the pairing says why", async () => {
     const holder: Server = createServer(() => {});
     await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));

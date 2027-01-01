@@ -82,8 +82,8 @@ the pairing is done, also drafts and messages that were not sent. Nothing of it 
 
 After a removal and with a lost key only a new pairing helps. In the other cases the phone keeps the pairing and
 tries again. Where it cannot know whether something that you sent arrived, it says that. When you revoke the only
-phone that is paired, `monadd` stops listening for phones. That phone hears that it was removed only when it asks
-something at that moment, as it can with the app open. Otherwise it says that the computer cannot be reached, or
+phone that is paired, `monadd` stops listening for phones a minute later. That phone hears that it was removed only when
+it asks something by then, as it does with the app open. Otherwise it says that the computer cannot be reached, or
 that `monadd` does not answer there.
 
 **Deleting the app does not end a pairing.** iOS keeps the Keychain of an app that is deleted. After a new install

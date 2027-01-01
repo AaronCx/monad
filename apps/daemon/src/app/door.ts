@@ -45,7 +45,7 @@ import { openLogStream } from "./log-stream.ts";
 import { MachineFeed } from "./machine-feed.ts";
 import { AppNext } from "./next.ts";
 import { NonceBook } from "./nonces.ts";
-import { PairingBook } from "./pairing.ts";
+import { PAIRING_KEPT_MS, PairingBook } from "./pairing.ts";
 import { OpenDoor } from "./proof.ts";
 import { AppQuestions } from "./questions.ts";
 import { openRelayLine, type RelayLine } from "./relay-line.ts";
@@ -76,6 +76,8 @@ export interface AppDoorOptions {
   requestTimeoutMs?: number;
   /** For tests: how long a body may take whose proof fits (30 s). */
   provenTimeoutMs?: number;
+  /** For tests: how much longer the door stays open behind the last phone that the computer removed (a minute). */
+  removedKeptMs?: number;
   /** The sessions a phone reads: monadd's own manager and store. */
   manager: SessionManager;
   store: SessionStore;
@@ -131,10 +133,10 @@ interface Opening {
 
 /**
  * monadd's second door (decision record 0014): the app listener, which runs only while a pairing is live, or ended a
- * moment ago, or a device is paired, and everything behind it. The master listener reaches it through the /v1/app routes
- * (apps/daemon/src/app/master.ts); the phone only through APP_ROUTES. While the app listener runs, and the person switched
- * it on, the same routes are behind the door for the home network too, and behind another such door that only the line to
- * the person's relay leads to (decision record 0023).
+ * moment ago, or a device is paired, or the computer removed one a moment ago, and everything behind it. The master
+ * listener reaches it through the /v1/app routes (apps/daemon/src/app/master.ts); the phone only through APP_ROUTES. While
+ * the app listener runs, and the person switched it on, the same routes are behind the door for the home network too, and
+ * behind another such door that only the line to the person's relay leads to (decision record 0023).
  */
 export class AppDoor {
   readonly devices: DeviceStore;
@@ -162,13 +164,15 @@ export class AppDoor {
   /** The door for the home network, while it is open. */
   private home: { port: number; hosts(): string[]; close(): Promise<void> } | undefined;
   private homeError: string | undefined;
-  /** The line to the person's relay with the door of its own that it leads to, while a phone is paired. */
+  /** The line to the person's relay with the door of its own that it leads to, while a phone is paired, or the last one may still ask. */
   private relay: { address: string; way: Way; line: RelayLine; close(): Promise<void> } | undefined;
   private relayError: string | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private queue: Promise<void> = Promise.resolve();
   /** Answers to phones that are paired no longer and that are not out yet. */
   private lastAnswers = 0;
+  /** Until when the door stays for a phone that the computer removed, and what ends that. */
+  private removed: { until: number; timer: ReturnType<typeof setTimeout> } | undefined;
   private closed = false;
   private lastConfigError: string | undefined;
   /** Asked for once: the next monadd has a name that was changed since. */
@@ -272,13 +276,17 @@ export class AppDoor {
     if (address === undefined) {
       return undefined;
     }
-    let name: string | undefined;
-    try {
-      const keys = this.opening?.keys ?? readAppKeys(this.keysPath);
-      name = keys && relayName(keys.signKey);
-    } catch {
-      // What is wrong with the file is in the reason below: without it the app listener does not start either.
+    let keys = this.opening?.keys;
+    // Who is paired or pairs knows those that the door answers with. In the minute behind the last one the file can have others
+    // by now, and the next phone will know these.
+    if (!keys || (this.devices.activeCount() === 0 && !this.pairings.canPair())) {
+      try {
+        keys = readAppKeys(this.keysPath) ?? keys;
+      } catch {
+        // What is wrong with the file is in the reason below: without it the app listener does not start either.
+      }
     }
+    const name = keys && relayName(keys.signKey);
     const down: Pick<RelayStanding, "state" | "error"> =
       this.devices.activeCount() > 0
         ? { state: "unreachable", error: this.relayError ?? this.listenError ?? "it is not running" }
@@ -459,6 +467,9 @@ export class AppDoor {
       deviceId,
       detail: { name: device.name },
     });
+    if (by === "computer") {
+      this.stayForRemoved();
+    }
     void this.refresh();
     return device;
   }
@@ -568,6 +579,27 @@ export class AppDoor {
     });
   }
 
+  /**
+   * The computer removed a phone. One that is not connected now hears of it only when it asks, and if it was the last one, and the
+   * door went with it, it would see a computer that is not there. So every way that is open stays so for as long as behind a pairing
+   * that ended without a device. The timer ends that whatever the clock says by then: somebody can have put it back.
+   */
+  private stayForRemoved(): void {
+    this.stayNoLonger();
+    const ms = this.options.removedKeptMs ?? PAIRING_KEPT_MS;
+    const timer = setTimeout(() => {
+      this.stayNoLonger();
+      void this.refresh();
+    }, ms);
+    timer.unref?.();
+    this.removed = { until: Date.now() + ms, timer };
+  }
+
+  private stayNoLonger(): void {
+    clearTimeout(this.removed?.timer);
+    this.removed = undefined;
+  }
+
   /** What a stream of a device needs: its signs of life, its device checked at each, and its place among its kind. */
   private streamDeps(device: DeviceRecord, kind: StreamKind): EventStreamDeps {
     const streams = kind === "machine" ? this.streams : this.logStreams;
@@ -576,8 +608,13 @@ export class AppDoor {
       stillPaired: () => {
         const paired = this.devices.stillActive(device);
         if (!paired) {
-          // Another process revoked it, and only a stream finds that out.
+          // Another process revoked it, and only a stream finds that out. That stream ends without a word, so the phone asks now, and
+          // the minute begins here. Not for one that removed itself there, which had its answer, nor for one whose keys are gone,
+          // which would take none.
           this.endDevice(device);
+          if (this.devices.byRequestId(device.id)?.revokedBy === "computer") {
+            this.stayForRemoved();
+          }
           void this.refresh();
         }
         return paired;
@@ -634,8 +671,22 @@ export class AppDoor {
     };
   }
 
+  /** Whether somebody can pair or is paired: only for them a listener starts. */
   private needed(): boolean {
     return !this.closed && (this.pairings.needsDoor() || this.devices.activeCount() > 0);
+  }
+
+  /** Whether what is open stays so for a phone that the computer removed a moment ago. Nothing opens for it. */
+  private staysForRemoved(): boolean {
+    return this.removed !== undefined && Date.now() < this.removed.until;
+  }
+
+  /**
+   * Whether every phone that is paired no longer has its last answer, and none may still come for one. Asked anew for each
+   * thing that closes: the computer can remove the last phone while a door opens, and that one has its minute on every way.
+   */
+  private allSaid(): boolean {
+    return (this.lastAnswers === 0 || this.closed) && !this.staysForRemoved();
   }
 
   private async apply(): Promise<void> {
@@ -650,24 +701,23 @@ export class AppDoor {
     if (!unread && this.relay?.address !== config?.relay) {
       await this.closeRelay();
     }
-    const answered = this.lastAnswers === 0 || this.closed;
     if (!this.server && this.needed()) {
       const keys = this.readKeys();
       // Without keys every phone would be refused. With others than the phones know, none of them is paired any more.
       if (keys && this.needed()) {
         await this.listenNow(keys);
       }
-    } else if (this.server && !this.needed() && answered) {
+    } else if (this.server && !this.needed() && this.allSaid()) {
       await this.stop();
       this.log("monadd: the app listener closed: no pairing is open and no device is paired");
     }
     if (this.opening && unread) {
       this.tryAgainLater();
-    } else if (this.opening && config?.home && !this.home) {
+    } else if (this.opening && config?.home && !this.home && this.needed()) {
       await this.openHome(this.opening);
     }
-    // Only for phones that are paired: nobody pairs through it.
-    if (this.relay && answered && this.devices.activeCount() === 0) {
+    // Only for phones that are paired, or may still hear that they are not: nobody pairs through it.
+    if (this.relay && this.allSaid() && this.devices.activeCount() === 0) {
       await this.closeRelay();
     } else if (this.opening && !this.relay && config?.relay !== undefined && this.devices.activeCount() > 0) {
       await this.openRelay(this.opening, config.relay);
@@ -857,6 +907,7 @@ export class AppDoor {
 
   private async stop(): Promise<void> {
     const { server, home, relay } = this;
+    this.stayNoLonger();
     if (!server) {
       return;
     }

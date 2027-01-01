@@ -31,6 +31,24 @@ export async function waitFor(
   throw new Error(`timed out waiting for ${label}`);
 }
 
+/**
+ * Puts the clock of this process ahead, which is that of a monadd and of a phone in it too. No timer comes earlier for that: who waits
+ * for a time has to look at the clock again.
+ */
+export function clockAhead(): { by(ms: number): void; restore(): void } {
+  const now = Date.now;
+  let ahead = 0;
+  Date.now = () => now() + ahead;
+  return {
+    by: (ms) => {
+      ahead += ms;
+    },
+    restore: () => {
+      Date.now = now;
+    },
+  };
+}
+
 export function alive(pid: number): boolean {
   try {
     return process.kill(pid, 0);

@@ -71,8 +71,20 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
 | A trial with real models | `fix/real-models` | its own pull request: see below. On one computer with Ollama, not from a phone |
 | The next AI goes on at a limit | `feat/typed-limit`, `feat/story-for-the-next-ai`, `feat/who-answers`, `feat/the-takeover`, `feat/next-list`, `feat/own-loop-goes-on`, `feat/first-ai-back`, `feat/phone-next`, joined in `feat/next-ai` (PR #142, merged); `feat/next-says` | built on the computer's side, for a phone too (`next-v1`, and then `next-v2`): see below. The app has no screen for it yet |
+| The last phone hears that it was removed | `fix/last-phone-hears-it` | built on the computer's side, its own pull request: see below. The app needs nothing new for it |
 | 5, the rest | | what an agent changed, and how much of a plan is left: studied, not built |
 | 7, 8 and 10 | | not started |
+
+## The last phone hears that it was removed
+
+Built 2027-01-01 on `fix/last-phone-hears-it`. When `monad device revoke` removed the last phone, monadd closed its door at once. A phone that was not connected in that
+moment then saw a computer that is not there, and one that is paired only at home never heard of its removal: seen with a real monadd.
+
+- The door stays for one more minute, on every way that was open: Tailscale, the door for the home network, the relay. Whoever asks in it gets the signed
+  `device_revoked`, and then all closes as before. Nobody else hears more than with another phone paired, and nothing opens that was shut.
+- A phone that removed itself knows it, so behind that one the door closes at once. So it does when monadd is shut down. One that is started again does not open for it.
+- A phone that asks nothing in that minute hears it when the door opens for the next pairing, as before. Decision record 0014, "The door", has the rest.
+- Tried with test phones at a real monadd on loopback. Not tried: an iPhone.
 
 ## The next AI goes on at a limit
 
@@ -2455,9 +2467,9 @@ Measured on the development Mac, beside other work.
 - Not tried with a real monadd: a turn of a mixed session, with its preview, its confirmation and its stop, and a session
   in fix mode as the screens use it. Only single requests that the app's engine signed and sealed went there: the start of
   a session in fix mode, a message to it, and the start of a mixed session. The tests of both use the stand-in.
-- When the only paired phone is revoked, monadd closes its door. That phone hears that it was removed only when it asks
-  something at that moment, as it can with the app open. Otherwise it reads that the computer cannot be reached, or that
-  monadd does not answer there, and hears of the removal when the door opens for the next pairing.
+- When the only paired phone is revoked, monadd closes its door a minute later (at once until 2027-01-01). That phone hears that it
+  was removed only when it asks something by then, as it does with the app open. Otherwise it reads that the computer cannot be
+  reached, or that monadd does not answer there, and hears of the removal when the door opens for the next pairing.
 - Nothing in CI runs the app's code against a real monadd. Each side is tested with the shared examples and with a stand-in
   for the other.
 
