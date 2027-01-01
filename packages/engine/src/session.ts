@@ -2466,7 +2466,8 @@ export class SessionManager {
       }
       const provider = providerName(runsOn.backend);
       const isNext = session.takeover?.next !== undefined; // Until here the session was another one's.
-      moved = outdated || (!isNext && !leadsAsBefore(runsOn.backend, this.mustGet(id).backend)) || this.receiverOf?.(runsOn.backend)?.mark !== mark;
+      const now = this.mustGet(id); // Another model of the same AI is for the next message.
+      moved = outdated || (!isNext && aiOf(runsOn.backend, runsOn.model) !== aiOf(now.backend, now.model)) || this.receiverOf?.(runsOn.backend)?.mark !== mark;
       if (moved) {
         session.sent = false;
         throw new Error("the provider or its settings changed before the message was sent");
@@ -4485,11 +4486,6 @@ function withDecider(params: SessionNotification, asked: Set<string> | undefined
 function providerName(backend: string): string | undefined {
   const spec = parseBackendId(backend);
   return spec?.kind === "claude-local" || (spec?.kind === "native" && spec.baseURL === undefined) ? spec.provider : undefined;
-}
-
-/** Whether a session that is on `now` is with the same harness still as on `was`, and with the same provider: another model of that changes neither. */
-function leadsAsBefore(was: string, now: string): boolean {
-  return parseBackendId(was)?.kind === parseBackendId(now)?.kind && providerName(was) === providerName(now);
 }
 
 function runOptions({ backend, model, effort }: RunOptions): RunOptions {

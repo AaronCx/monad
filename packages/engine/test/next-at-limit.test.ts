@@ -1272,26 +1272,47 @@ describe("after the next one has the message", () => {
 
 describe("another monadd on the same database", () => {
   test("gives the chat to another AI as a message is about to go out here: it goes to that one, and never to the one from before", async () => {
-    for (const to of [LOCAL, CODEX]) {
+    for (const [from, to] of [[CLAUDE, LOCAL], [CLAUDE, CODEX], [OPENCODE, entry("opencode-acp", "opencode", { model: "anthropic/claude" })]] as const) {
       const s = monad();
-      const id = await s.session();
+      const id = await s.session(from);
       await s.say(id, "one", "1");
       const held = gate();
-      s.vendors["claude-acp"] = { sending: held.wait };
+      s.vendors[from.backend] = { sending: held.wait };
       s.send(id, "two");
       await held.reached;
-      const handover = { why: "limit", from: { backend: CLAUDE.backend, name: CLAUDE.name }, to: { backend: to.backend, name: to.name } };
+      const on = ({ backend, model, name }: NextAi) => ({ backend, ...(model ? { model } : {}), name });
+      const handover = { why: "limit", from: on(from), to: on(to) };
       const agreed: Array<[string, string]> = to === LOCAL ? [["ollama", LOCAL.mark]] : [];
       const { store } = monad({ home: s.home });
-      store.append(id, "error", { message: "Another one goes on.", notice: true, handover }, () => store.next.passOn(id, { was: CLAUDE, to, agreed }));
+      store.append(id, "error", { message: "Another one goes on.", notice: true, handover }, () => store.next.passOn(id, { was: from, to, agreed }));
       const two = await s.nextTurn(held.go);
-      expect([two.record.backend, heard(two), wordsOf(two), s.closed]).toEqual([to.backend, ["person: one", "Claude: 1"], ["two"], ["claude-acp"]]);
+      expect([two.record.backend, two.record.model, heard(two), wordsOf(two), s.closed]).toEqual([to.backend, to.model, ["person: one", `${from.name}: 1`], ["two"], [from.backend]]);
       two.says("2");
       two.end();
       await s.isOver(id);
       expect(s.log(id).slice(-2)).toEqual(["says: 2", `end of ${to.backend}: end_turn`]);
       const three = await s.say(id, "three");
       expect([three.record.backend, heard(three), s.turns.length]).toEqual([to.backend, undefined, 3]);
+    }
+  });
+
+  test("chooses another model of the same provider as a message is about to go out here: that is for the one after it", async () => {
+    for (const from of [CLAUDE, OPENCODE]) {
+      const s = monad();
+      const id = await s.session(from);
+      const held = gate();
+      s.vendors[from.backend] = { sending: held.wait };
+      s.send(id, "one");
+      await held.reached;
+      monad({ home: s.home }).manager.setOptions(id, { backend: from.backend, model: "openai/gpt-6" });
+      const one = await s.nextTurn(held.go);
+      one.end();
+      await s.isOver(id);
+      expect([one.record.model, s.starts.length, s.store.replayKinds(id, ["turn_ended"])[0]?.payload]).toEqual([
+        from.model,
+        1,
+        { stopReason: "end_turn", turn: { backend: from.backend, ...(from.model ? { model: from.model } : {}) } },
+      ]);
     }
   });
 });
