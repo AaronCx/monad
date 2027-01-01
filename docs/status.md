@@ -504,12 +504,12 @@ Not tried: a rented server and its provider's firewall, sudo that asks for a pas
 
 Built 2027-01-01 on `feat/relay-paste`, on top of the one command. A provider's form for a new server has a field for a start script. `monad relay install --paste` prints one that makes the server the relay, and `monad relay install` without a word leads a person through the order. Decision record 0023, "A server without ssh", has why.
 
-- It is the script of before, `relay-server.sh`, with one more word, `start`: no second copy of any rule. Packed and without its comments it is about 13 KB, and a test holds it below the 16 KB that some providers take, with ten computers in it too.
-- A new server has no ssh to say what went wrong, so each step that needs the network or `apt` is tried up to 30 times, ten seconds apart, and the last line in `/var/log/cloud-init-output.log` says what to do. A run that fails leaves nothing, and a second one changes nothing.
-- The command waits up to ten minutes for a relay at 443 or 7334, and then does what it does after the ssh way. The address is noted first, so Ctrl-C loses nothing.
+- It is the script of before, `relay-server.sh`, with one more word, `start`: no second copy of any rule. Packed and without its comments it is about 14 KB, and a test holds it below the 16 KB that some providers take, with ten computers in it too.
+- A new server has no ssh to say what went wrong, so each step that needs the network or `apt` is tried up to 30 times, ten seconds apart, and the last line in `/var/log/cloud-init-output.log` says what to do. A run that fails leaves nothing, or the relay that was there before, and a second one changes nothing. A firewall of the server's that is not `ufw` stays as it is, and the log says so, with what to run.
+- The command waits up to ten minutes for a relay at 443 or 7334, and then does what it does after the ssh way. The address is noted first, so Ctrl-C loses nothing. A name of one's own for the same server is known to be that: nobody is told to delete the server that he goes on using.
 - `status`, `allow` and `uninstall` say what to do for a server that monad never signed in to. With ssh to it after all they work as before.
 
-Tried by hand in containers without a network, with Debian 12 and Ubuntu 24.04: the script as root, without an environment and with no input, where `apt` was at work and the name could not be looked up at first, and a second time. systemd, `apt-get` and `curl` were made up there. CI runs it on GitHub's Ubuntu with the real ones, but for `apt`, because curl is there.
+Tried by hand in containers without a network, with Debian 12 and Ubuntu 24.04: the script as root, without an environment and with no input, where `apt` was at work and the name could not be looked up at first, and a second time. Ubuntu also with rules of iptables such as Oracle's, with a second run beside the first one, and ended in the middle. systemd, `apt-get`, `iptables` and `curl` were made up there. CI runs it on GitHub's Ubuntu with the real ones, but for `apt`, because curl is there.
 Not tried: a provider's form, a server that really starts for the first time, and whether the terminals of phones take the script into their clipboard.
 
 ## The way through a relay, in the app

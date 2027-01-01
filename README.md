@@ -845,7 +845,7 @@ monad relay install
 4. Have monad hand you its start script, and paste all of it into that field. **This comes before the order:** most servers run it at their first start and never later. monad puts it into the clipboard of the computer, or asks your terminal to put it into that of the device at which you sit, such as a phone that came by ssh. Whether the terminal did that monad cannot see, so look at both ends of it in the form: it begins with `#!/bin/sh` and ends with `# The end of monad's start script.`
 5. Order the server, and type the address that the provider shows into monad. It waits up to ten minutes for the relay there, has `monadd` call it, and says how to try the phone. Ctrl-C loses nothing: `monad relay install` goes on with the same address.
 
-There is no secret in the script: only what stands for your computer at a relay, which opens nothing. `monad relay install --paste > start-script.txt` writes it into a file, and `monad relay install --address <address>` is the second half without the questions. It is about 13 KB, because some providers take no more than 16.
+There is no secret in the script: only what stands for your computer at a relay, which opens nothing. `monad relay install --paste > start-script.txt` writes it into a file, and `monad relay install --address <address>` is the second half without the questions. It is about 14 KB, because some providers take no more than 16.
 
 | Provider | The smallest, a month | Takes a start script | What to know |
 |---|---|---|---|
