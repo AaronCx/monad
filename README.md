@@ -884,7 +884,7 @@ your computer, has `monadd` call it, and says how to try the phone. `monad relay
 - **Your provider can have a firewall of its own in front of the server**, and monad cannot see it from there. If the port is closed, it says so at the end, and what to look for.
 - Run it again to renew the relay, for instance with a newer monad. It keeps its port and its address, and nothing else on the server is touched.
 - What was there before stays as it is: a rule in `ufw` that is not monad's, and a folder or a service of the relay's name that monad did not make. Where that is in the way, monad says so and changes nothing.
-- With several computers, run the same on each. Or run `monad relay status` there, which says its name, and then `monad relay allow <name>` here.
+- With several computers, run the same on each. Or run `monad relay status` there, which says its name, and then `monad relay allow <name>` here. `--allow <name>` behind `install` does that at once.
 - `monad relay status root@203.0.113.5` says how it stands, seen from here and on the server.
 - `monad relay uninstall` takes all of it off the server again, or only this computer where others use it. The server itself stays, and you end it at the provider. For one that you gave back already, `monad relay uninstall --gone` has your computer forget it.
 - To move to another server, install there. The one before goes on and stays open to everybody until you run `monad relay uninstall` with its name. Do that once your phones have heard of the new one.

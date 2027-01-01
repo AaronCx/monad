@@ -142,6 +142,15 @@ describe.skipIf(process.platform === "win32")("the order of a server", () => {
     expect(text).toContain("That is no name of a user and a server as ssh takes it.\n");
   });
 
+  test("with ssh the other computers that were named are let in too, and not forgotten on the way there", async () => {
+    const { say, server, name, note } = atHome();
+    server.set({ host: "127.0.0.1" });
+    const [other, port] = [newKey().name, ownPort()];
+    const { code } = await say(installRelay, ["1", "root@127.0.0.1", "y"], parseRelayServerFlags("install", ["--allow", other, "--port", String(port)]));
+    expect({ code, note: note() }).toEqual({ code: 0, note: { server: "root@127.0.0.1", address: `127.0.0.1:${port}` } });
+    expect(readFileSync(server.unit, "utf8")).toContain(` --port ${port} --allow ${name} --allow ${other}\n`);
+  });
+
   test("where nobody can be asked it changes nothing, and says what to run", async () => {
     const { order, told, note } = atHome();
     expect(await order([], {}, { interactive: false })).toEqual({ code: 1, text: WITHOUT_TERMINAL, asked: [] });
@@ -392,9 +401,8 @@ describe("the words of the command", () => {
     for (const argv of [["--paste", TARGET], ["--paste", "--address", "203.0.113.5"], ["--paste", "--yes"]]) {
       expect(() => parseRelayServerFlags("install", argv)).toThrow("--paste prints a start script for a server that is still to be ordered, and does nothing else.");
     }
-    for (const argv of [["--allow", name, TARGET], ["--allow", name, "--address", "203.0.113.5"]]) {
-      expect(() => parseRelayServerFlags("install", argv)).toThrow("A relay that runs learns one by monad relay allow <name>");
-    }
+    expect(parseRelayServerFlags("install", [TARGET, "--allow", name, "--address", "203.0.113.5"])).toEqual({ ...nothing, server: TARGET, allow: [name], address: "203.0.113.5" });
+    expect(() => parseRelayServerFlags("install", ["--allow", name, "--address", "203.0.113.5"])).toThrow("A relay that runs learns one by monad relay allow <name>");
     for (const argv of [["--allow"], ["--allow", "me"], ["--allow", "$(id)"]]) {
       expect(() => parseRelayServerFlags("install", argv)).toThrow("--allow needs the name of a computer, as monad relay status prints it there");
     }

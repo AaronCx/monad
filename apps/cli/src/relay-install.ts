@@ -50,7 +50,7 @@ export interface RelayFlags {
   gone?: true;
   /** Only print the start script for the order of a server. */
   paste?: true;
-  /** More computers whose names are to be in that script. */
+  /** More computers that are to have a line at the relay, besides this one. */
   allow?: string[];
 }
 
@@ -112,8 +112,8 @@ export function parseRelayServerFlags(command: string, argv: readonly string[]):
   if (flags.paste && (flags.server !== undefined || flags.address !== undefined || flags.yes)) {
     throw new Error("--paste prints a start script for a server that is still to be ordered, and does nothing else. It goes with --port and --allow alone");
   }
-  if (flags.allow && (flags.server !== undefined || flags.address !== undefined)) {
-    throw new Error("--allow puts the name of another computer into the start script for an order. A relay that runs learns one by monad relay allow <name>");
+  if (flags.allow && flags.server === undefined && flags.address !== undefined) {
+    throw new Error("--allow names another computer while a server is made the relay, and behind --address is one that is there already. A relay that runs learns one by monad relay allow <name>");
   }
   return flags;
 }
@@ -222,6 +222,8 @@ interface Put {
   /** Where phones are to find it, and the addresses that this leads to. */
   host: string;
   port: number;
+  /** Other computers that the person named. */
+  allow: string[];
   address: string;
   addresses: string[];
   /** Where ssh goes, when nothing says that this is the same server. */
@@ -240,9 +242,10 @@ interface Put {
 
 /** What the person reads before the yes. */
 function plan(
-  { look, host, port, target, mine, before, left, isKnown, elsewhere, onlyIPv6 }: Omit<Put, "address" | "addresses" | "movedFrom" | "again"> & { mine: boolean; onlyIPv6: boolean },
+  { look, host, port, allow, target, mine, before, left, isKnown, elsewhere, onlyIPv6 }: Omit<Put, "address" | "addresses" | "movedFrom" | "again"> & { mine: boolean; onlyIPv6: boolean },
 ): string {
   const there = look.computers.length - (mine ? 1 : 0);
+  const more = allow.filter((each) => !look.computers.includes(each));
   const script = Math.round(serverScript().length / 1024);
   const firewall = {
     ufw: `  let everybody in at port ${port} in the server's firewall (ufw), if it does not yet`,
@@ -265,6 +268,7 @@ function plan(
     ...(look.hasBun ? [] : [`  fetch Bun ${BUN_VERSION}, the program that runs the relay, from npm's registry, and compare it with the one that monad knows (93 MB on the disk)`]),
     `  put ${look.hasBun ? "the relay" : "it and the relay"} into the folder /opt/monad-relay`,
     "  start the relay as the service monad-relay, which comes back after a restart, as a user that can change nothing there",
+    ...(more.length === 0 ? [] : [`  give a line there to ${more.join(" and ")} too, as you named them`]),
     ...(firewall === undefined ? [] : [firewall]),
     ...(look.relay === "ours" ? ["The relay starts anew for that, so the lines through it break for a few seconds."] : []),
     ...(look.port !== undefined && look.port !== port ? [`It leaves port ${look.port}. Each other computer that uses it has to be told: monad device expose --relay ${placeText(host, port)}`] : []),
@@ -382,11 +386,15 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
     }
     const address = placeText(host, port);
     const sshAddresses = sshHost === host ? where.addresses : await addressesOf(sshHost);
+    const keys = keysOf(home);
+    const own = keys && relayName(keys.signKey);
+    const allow = [...new Set(flags.allow)].filter((each) => each !== own);
     const put: Put = {
       look,
       target,
       host,
       port,
+      allow,
       address,
       addresses: where.addresses,
       elsewhere: sshAddresses.some((each) => where.addresses.includes(each)) ? undefined : sshHost,
@@ -395,10 +403,9 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
         look.relay === "ours" && look.port !== undefined && look.port !== port && now.ways.relay?.address === (await addressThere(saved, ssh, look)) ? look.port : undefined,
       left: saved === undefined ? note.saved : undefined,
       isKnown: saved !== undefined,
-      again: `monad relay install ${target}${flags.address === undefined ? "" : ` --address ${host}`}`,
+      again: `monad relay install ${target}${flags.address === undefined ? "" : ` --address ${host}`}${allow.map((each) => ` --allow ${each}`).join("")}`,
     };
-    const keys = keysOf(home);
-    const mine = keys !== undefined && look.computers.includes(relayName(keys.signKey));
+    const mine = own !== undefined && look.computers.includes(own);
     say(`\n${plan({ ...put, mine, onlyIPv6: where.addresses.every(isIPv6) })}`);
     if (!(await agreed(deps, flags.yes, "install"))) {
       return 1;
@@ -410,7 +417,7 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
     if (note.saved === undefined) {
       writeNote(home, { ...note, saved: noted });
     }
-    if (!(await change(deps, ssh, look, ["install", String(port), computer]))) {
+    if (!(await change(deps, ssh, look, ["install", String(port), computer, ...allow]))) {
       say(`That did not work. Above is what the server said. The same command can be run again, and monad relay uninstall ${target} makes sure that nothing is left there.`);
       return 1;
     }
@@ -426,7 +433,7 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
 
 /** Behind a relay that runs: whether it is reached, and then what monadd and the person do with it. */
 async function tellMonadd(deps: RelayDeps, put: Put): Promise<number> {
-  const { target, host, port, address, addresses, elsewhere, before, left, again } = put;
+  const { target, host, port, allow, address, addresses, elsewhere, before, left, again } = put;
   const say = (text: string): void => deps.terminal.write(`${text}\n`);
   say("Asking the relay from this computer.");
   const answers = await askRelay(addresses, port, { forMs: deps.askForMs });
@@ -447,7 +454,10 @@ async function tellMonadd(deps: RelayDeps, put: Put): Promise<number> {
     back: before !== undefined && put.movedFrom !== undefined ? afterMove(put) : undefined,
     again: `The relay on ${target} stays there, and monad relay uninstall ${target} takes it off. To try again, run: ${again}`,
     left: left && endingOf(left).after,
-    next: ["For another computer of yours, run the same there. Or run monad relay status there, which says its name, and here monad relay allow <name>."],
+    next: [
+      ...(allow.length === 0 ? [] : [`On each computer that you named with --allow, run: monad device expose --relay ${address}`]),
+      "For another computer of yours, run the same there. Or run monad relay status there, which says its name, and here monad relay allow <name>.",
+    ],
   };
   return await haveItCalled(deps, { address, answers, before, words });
 }
@@ -747,7 +757,8 @@ export function relayUsage(): string {
     "                              you reach with ssh, and leads through the order of one if not, without ssh",
     "  install <me@server>         do it on a rented server with Debian or Ubuntu, with your own ssh. Run",
     "          [--port N]          once more it renews the relay, and from another computer it adds that one.",
-    "          [--address <host>]  It asks first. --address is what phones are told, where ssh goes another way",
+    "          [--address <host>]  It asks first. --address is what phones are told, where ssh goes another way.",
+    "          [--allow <name>]    --allow adds one more computer of yours too, by the name that status says there",
     "  install --show              print the script that it runs on the server, and do nothing",
     "  install --paste             print the start script for the order of a server that needs no ssh: the field is",
     "          [--port N]          called \"User data\", \"Startup script\" or \"Cloud-init\". Nothing in it is secret.",
