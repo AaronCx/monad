@@ -101,12 +101,12 @@ describe("set", () => {
 
 This holds for each of them, until you take it off the list:
 - It goes on in every chat of yours where another AI reaches its limit, older chats too: in a registered folder, in a copy of one, and in a chat without a folder. Left out are folders that are not registered or were only picked on a phone, reviews, fixes, pull requests and mixed sessions.
-- It gets your messages, the answers and what was done, but not the private thinking of the first. What a chat holds goes along: a password or a key in it too, unless monad knows it as one.
+- It gets your messages, the answers and what was done, but not the private thinking of the first. From what was there before, monad removes the passwords and keys that it recognizes. The message at the limit and the text files in it stay as they are: a password or a key in there goes along.
 - It may read files again, very long chats are shortened, and a local model is weaker.
 - It asks before it acts, also where nothing asked before.
 - It keeps the chat, which does not go back by itself once the limit is over.
 
-Claude reports no limit while paid extra usage is on in your Claude account and not used up. Nobody goes on then, and you pay. If you want another AI to go on instead, switch extra usage off in your Claude account. With an API key Claude reports no limit either.
+Claude reports no limit while paid extra usage is on in your Claude account and not used up. Nobody goes on then, and you pay. If you want another AI to go on instead, switch extra usage off in your Claude account. Codex does the same with credits that you bought beside your ChatGPT plan: another AI goes on only once those are used up too. With an API key nobody goes on for either of them.
 
 Type AGREE to go on.
 > 
@@ -272,7 +272,7 @@ To have some go on, the first one first: monad next set <id> ...
      Not now: Codex is not signed in.
      Codex gets this whole chat.
 
-Claude reports no limit while paid extra usage is on in your Claude account and not used up. Nobody goes on then, and you pay. If you want another AI to go on instead, switch extra usage off in your Claude account. With an API key Claude reports no limit either.
+Claude reports no limit while paid extra usage is on in your Claude account and not used up. Nobody goes on then, and you pay. If you want another AI to go on instead, switch extra usage off in your Claude account. Codex does the same with credits that you bought beside your ChatGPT plan: another AI goes on only once those are used up too. With an API key nobody goes on for either of them.
 
 These can be on the list:
   claude-acp
