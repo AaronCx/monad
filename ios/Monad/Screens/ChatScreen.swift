@@ -620,8 +620,11 @@ struct ChatScreen: View {
                 }
                 .opacity(talk.isSendingAnew ? 0 : 1).overlay { if talk.isSendingAnew { ProgressView().controlSize(.small) } }
                 .disabled(talk.isSendingAnew || whyNot != nil)
-            case .chooseFirst where talk.canChoose: small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts")
-            case .chooseFirst, .hasOtherFile, .none: EmptyView()
+            case .chooseFirst:
+                // This model would not take it a second time either. It can take a part of it.
+                small("Restore") { talk.writeAnew(row.id) }.disabled(!talk.isFieldEmpty)
+                if talk.canChoose { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
+            case .hasOtherFile, .none: EmptyView()
             }
         }
     }
