@@ -73,6 +73,12 @@ public final class NetworkTransport: Transport {
             largestAnswer: ProofLimit.sealedAnswer, patience: patience, silence: silence, otherAddress: "https://\(home.host):\(home.port)", signKey: signKey)
     }
 
+    /// To a computer whose address in Tailscale is another one than that of its pairing. The system checks its name and its certificate there, as it does for
+    /// that one.
+    convenience init(tailnet: TailnetAddress, patience: TimeInterval = 20, silence: Duration = longestSilence) {
+        self.init(largestAnswer: ProofLimit.sealedAnswer, patience: patience, silence: silence, otherAddress: tailnet.address)
+    }
+
     #if DEBUG
     /// For a monadd in test mode, which listens on this device and has no Tailscale in front of it.
     public convenience init(loopbackPort: UInt16) {
@@ -149,7 +155,10 @@ public final class NetworkTransport: Transport {
     }
 
     private func begin(_ request: URLRequest, _ body: BodyBuffer) async throws -> (HTTPURLResponse, BodyReader) {
-        let (task, session) = try requests.make(prepared(request, isStream: body.isStream), body: body)
+        let request = prepared(request, isStream: body.isStream)
+        // Nobody has this name, and no server for names has to hear of it either.
+        guard request.url?.host() != ProofForm.nowhereHost else { throw URLError(.cannotConnectToHost) }
+        let (task, session) = try requests.make(request, body: body)
         let reader = BodyReader(transport: self, session: session, task: task, body: body)
         let head = try await listen(to: body, on: session, ifSilent: .notMade) {
             try await withCheckedThrowingContinuation { requests.start(task, body, head: $0) }

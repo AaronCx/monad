@@ -4,9 +4,14 @@ import Foundation
 /// What the code on the computer holds:
 /// `monad-pair://v2?u=<address>&p=<pairing id>&s=<secret>&m=<machine id>&k=<sign key>&a=<agree key>`. The phone knows the machine's
 /// keys from the screen and not from the network.
+///
+/// The code of a computer with a door in its home network is `monad-pair://v3?`, and has behind all that
+/// `&h=<ip>[,<ip>[,<ip>]]:<port>` (decision record 0023, "Pairing at home").
 public struct ProofLink: Hashable, Sendable {
     static let prefix = "monad-pair://v2?"
+    static let homePrefix = "monad-pair://v3?"
     static let names = ["u=", "p=", "s=", "m=", "k=", "a="]
+    private static let forms = [(prefix, names), (homePrefix, names + ["h="])]
 
     public let address: String
     public let pairingId: String
@@ -17,9 +22,14 @@ public struct ProofLink: Hashable, Sendable {
     let signKey: String
     /// Bodies are sealed to it.
     let agreeKey: String
+    /// Where the computer is in its own network, the likeliest first, and with one port for all. Empty in a link of the second form.
+    public let homes: [HomeAddress]
+
+    /// Only the screen of the computer may show it: a text can have come from anybody.
+    public var isForTheCameraOnly: Bool { !homes.isEmpty }
 
     /// Nil unless `text` is the one spelling of a link, to the byte, and its computer one that this app may ask: only a Debug build
-    /// takes one outside the tailnet, for a test's monadd. White space that came with a paste is for the caller.
+    /// takes one that is neither in the tailnet nor at home, for a test's monadd. White space that came with a paste is for the caller.
     public init?(_ text: String) {
         #if DEBUG
         self.init(text, takesTestAddress: true)
@@ -30,21 +40,42 @@ public struct ProofLink: Hashable, Sendable {
 
     /// With `takesTestAddress` it says what a link names, and not that anybody may ask there.
     init?(_ text: String, takesTestAddress: Bool) {
-        guard text.utf8.starts(with: Self.prefix.utf8) else { return nil }
-        let parts = text.utf8.dropFirst(Self.prefix.utf8.count).split(separator: UInt8(ascii: "&"), omittingEmptySubsequences: false)
-        guard parts.count == Self.names.count, zip(parts, Self.names).allSatisfy({ $0.starts(with: $1.utf8) }) else { return nil }
+        guard let (prefix, names) = Self.forms.first(where: { text.utf8.starts(with: $0.0.utf8) }) else { return nil }
+        let parts = text.utf8.dropFirst(prefix.utf8.count).split(separator: UInt8(ascii: "&"), omittingEmptySubsequences: false)
+        guard parts.count == names.count, zip(parts, names).allSatisfy({ $0.starts(with: $1.utf8) }) else { return nil }
         let values = parts.map { String(decoding: $0.dropFirst(2), as: UTF8.self) }
-        guard ProofForm.isTailnetAddress(values[0]) || takesTestAddress && ProofForm.isAddress(values[0]),
+        // Asked first: it has the form of an address, and without a home a Debug build would take it for one.
+        let isNowhere = values[0].utf8.elementsEqual(ProofForm.nowhere.utf8)
+        guard let homes = values.count > Self.names.count ? ProofForm.homes(values[6], takesLoopback: takesTestAddress) : [],
+            isNowhere ? !homes.isEmpty : ProofForm.isTailnetAddress(values[0]) || takesTestAddress && ProofForm.isAddress(values[0]),
             ProofForm.isId(values[1]), ProofForm.isBytes(values[2], 32), ProofForm.isId(values[3]),
             let signKey = ProofForm.expandedKey(values[4]), let agreeKey = ProofForm.expandedKey(values[5]), signKey != agreeKey
         else { return nil }
         (address, pairingId, secret, machineId) = (values[0], values[1], values[2], values[3])
         self.signKey = signKey
-        self.agreeKey = agreeKey
+        (self.agreeKey, self.homes) = (agreeKey, homes)
     }
 
-    /// Whom the person pairs with, for the screen.
-    public var host: String { ProofForm.host(of: address) ?? "" }
+    /// The same pairing of the same computer. Its code has addresses at home on the screen, and none in the link to copy, so `homes` do not
+    /// count.
+    func isSamePairing(as other: ProofLink) -> Bool {
+        func parts(_ link: ProofLink) -> [String] { [link.address, link.pairingId, link.secret, link.machineId, link.signKey, link.agreeKey] }
+        return parts(self) == parts(other)
+    }
+
+    /// What the code calls the computer: its name in Tailscale, or its addresses at home where it has none. Nobody has checked it.
+    public var host: String { name ?? Self.oneOf(homes.map(\.host)) }
+    /// Every place that the code leads to, home first.
+    public var places: String { Self.oneOf(allPlaces) }
+    var hasOnePlace: Bool { allPlaces.count == 1 }
+    private var allPlaces: [String] { homes.map(\.host) + [name].compactMap(\.self) }
+
+    /// Nil for a computer that has none in Tailscale.
+    var name: String? { address == ProofForm.nowhere ? nil : ProofForm.host(of: address) }
+
+    private static func oneOf(_ all: [String]) -> String {
+        all.count < 2 ? all.joined() : all.dropLast().joined(separator: ", ") + " or " + all[all.count - 1]
+    }
 
     /// Whether only Tailscale can have given out its name. A link that was changed on its way could name any server otherwise.
     public var isInTailnet: Bool { ProofForm.isTailnetAddress(address) }
@@ -55,7 +86,7 @@ public struct ProofLink: Hashable, Sendable {
 extension ProofLink: CustomStringConvertible, CustomReflectable {
     /// Without the secret and the keys.
     public var description: String { "ProofLink(\(pairingId))" }
-    public var customMirror: Mirror { Mirror(self, children: ["address": address, "pairingId": pairingId, "machineId": machineId]) }
+    public var customMirror: Mirror { Mirror(self, children: ["address": address, "pairingId": pairingId, "machineId": machineId, "homes": homes]) }
 }
 
 /// What both codes of a pairing are made of, each as base64url.

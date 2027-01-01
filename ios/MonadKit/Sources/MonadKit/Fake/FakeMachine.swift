@@ -49,7 +49,10 @@ public actor FakeMachine: Transport {
         let requestKey: String
         /// The pairing that made it. Its id stands for the device when the phone asks for the end of the pairing again.
         var pairingId: String?
-        var login = FakeMachine.login
+        /// Nil for one that was paired without Tailscale, where nobody says who is logged in to that.
+        var login: String?
+        /// The computer's, as the code of the pairing had it. The phone signs this one for good.
+        let address: String
         /// The row stays, so that the phone hears of it.
         var isRevoked = false
     }
@@ -60,10 +63,12 @@ public actor FakeMachine: Transport {
         let secret = ProofForm.random(32)
         /// The phone that takes it gets this one each time that it asks.
         let random = ProofForm.random(32)
+        /// The computer's, as the code has it.
+        let address: String
         let openedAt: Int64
         var phone: FakeDoor.Taken?
         var name = ""
-        var login = ""
+        var login: String?
         var reveal: String?
         var wrongEntries = 0
         var isTyped = false
@@ -131,6 +136,7 @@ public actor FakeMachine: Transport {
 
     public nonisolated let id: String
     public nonisolated let name: String
+    /// What a phone signs that was paired before `set(tailnet:)` changed something.
     public nonisolated let address: String
 
     private var talks: [String: Talk] = [:]
@@ -199,6 +205,8 @@ public actor FakeMachine: Transport {
     public var pace: Duration
     private let keepalive: Duration
     public var script: @Sendable (String) -> [Step]
+    /// Where it is in Tailscale now. Nil: it is not in it.
+    public private(set) var tailnet: TailnetAddress?
     /// Through Tailscale.
     public private(set) var isReachable = true
     /// Straight in the network of `homes`.
@@ -209,7 +217,7 @@ public actor FakeMachine: Transport {
     public private(set) var relay: RelayAddress?
     public private(set) var isRelayReachable = true
     /// By which a request comes.
-    enum Way { case tailnet, home, relay }
+    enum Way: CaseIterable { case tailnet, home, relay }
     /// Method and path of everything that was asked.
     public private(set) var requests: [String] = []
     /// What came with those of them that went through the door, out of the seal. Without a name where a test answers in its place.
@@ -219,9 +227,9 @@ public actor FakeMachine: Transport {
     public var limits: JSONValue?
     public var projects: [Project] = []
 
-    /// `address`: the name that Tailscale has for it, when that is another one.
+    /// `address`: the name that Tailscale has for it, when that is another one. Without `hasTailscale` nobody finds it there before `set(tailnet:)`.
     /// `mixedDemo` enables the synthetic mixed routes on this fixture.
-    public init(name: String, address host: String? = nil, id: String = UUID().uuidString.lowercased(), mixedDemo: Bool = false, pace: Duration = .zero, keepalive: Duration = .seconds(15), script: @escaping @Sendable (String) -> [Step] = { [.say("You said: \($0)")] }) {
+    public init(name: String, address host: String? = nil, hasTailscale: Bool = true, id: String = UUID().uuidString.lowercased(), mixedDemo: Bool = false, pace: Duration = .zero, keepalive: Duration = .seconds(15), script: @escaping @Sendable (String) -> [Step] = { [.say("You said: \($0)")] }) {
         self.name = name
         self.id = id
         self.pace = pace
@@ -229,7 +237,11 @@ public actor FakeMachine: Transport {
         self.script = script
         harnesses = FakeHarnesses(machine: name)
         mixed = mixedDemo ? FakeMixed() : nil
-        address = "https://\(host ?? name.lowercased()).example.ts.net:7332"
+        let tailnet = hasTailscale ? TailnetAddress(host: "\(host ?? name.lowercased()).example.ts.net", port: 7332) : nil
+        self.tailnet = tailnet
+        address = tailnet?.address ?? ProofForm.nowhere
+        // Every monadd that can be without Tailscale knows the other ways.
+        homes = hasTailscale ? nil : []
         door = FakeDoor(ProofComputer(), address: address, machineId: id)
     }
 
@@ -240,6 +252,20 @@ public actor FakeMachine: Transport {
         self.isReachable = isReachable
         if !isReachable { hangUp { $0.way == .tailnet } }
     }
+
+    /// `monad device expose` at a computer that was not in Tailscale, or has another name there by now. Nil: it left Tailscale. No phone is told of it
+    /// before it asks, and each goes on signing the address of its pairing.
+    public func set(tailnet host: String?) {
+        let named = host.map { TailnetAddress(host: $0, port: 7443) }
+        if named != tailnet { hangUp { $0.way == .tailnet } }
+        tailnet = named
+        door.address = signed
+    }
+
+    func isInTailnet(at address: String) -> Bool { tailnet?.address == address }
+
+    /// What the next phone will sign.
+    private var signed: String { tailnet?.address ?? ProofForm.nowhere }
 
     /// The same for whoever comes straight to it in its own network.
     public func set(isHomeReachable: Bool) {
@@ -269,15 +295,19 @@ public actor FakeMachine: Transport {
 
     private func isOpen(_ way: Way) -> Bool {
         switch way {
-        case .tailnet: isReachable
-        case .home: isHomeReachable
+        case .tailnet: isReachable && tailnet != nil
+        case .home: isHomeReachable && isNeeded
         case .relay: isRelayReachable
         }
     }
 
+    /// monadd opens its door at home only while a phone is paired, or a pairing is open or ended a minute ago. Here one that was removed finds it too, and
+    /// hears why.
+    private var isNeeded: Bool { !devices.isEmpty || pairing.map { now < $0.end + 60_000 } == true }
+
     /// Whether whoever looks for this computer at the address finds it there.
     func isAtHome(_ address: HomeAddress, _ signKey: Data) -> Bool {
-        isHomeReachable && homes?.contains(address) == true && Base64URL.decode(door.computer.signKey) == signKey
+        isOpen(.home) && homes?.contains(address) == true && Base64URL.decode(door.computer.signKey) == signKey
     }
 
     /// Who answers at the computer's address in the place of monadd.
@@ -440,12 +470,24 @@ public actor FakeMachine: Transport {
 
     /// `monad device pair`: the code that it shows. Whatever pairing there was before is forgotten.
     public func openPairing() -> String {
-        let opened = Pairing(openedAt: now)
+        let code = openCode()
+        return code.toCopy ?? code.onScreen
+    }
+
+    /// The same with both of its texts. With an open door at home the code on the screen says where that is, and only a camera may take it. The other one
+    /// is there to be copied, and a computer that is not in Tailscale has none.
+    public func openCode() -> (onScreen: String, toCopy: String?) {
+        let opened = Pairing(address: signed, openedAt: now)
         pairing = opened
-        guard let link = door.computer.link(address: address, pairingId: opened.id, secret: opened.secret, machineId: id) else {
+        func link(_ homes: [HomeAddress]) -> String? {
+            door.computer.link(address: opened.address, pairingId: opened.id, secret: opened.secret, machineId: id, homes: homes)
+        }
+        let toCopy = tailnet == nil ? nil : link([])
+        // It has room for three addresses with one port, and for no name.
+        guard let onScreen = link(Array((homes ?? []).filter { !$0.isName }.prefix(3))) else {
             preconditionFailure("this computer has no address for a link")
         }
-        return link
+        return (onScreen, toCopy)
     }
 
     /// What the person types on the computer. When they are the six digits of the phone, it shows four for the phone.
@@ -477,10 +519,11 @@ public actor FakeMachine: Transport {
     public func device(named name: String, key: any DeviceKey) -> Credentials {
         let device = UUID().uuidString.lowercased()
         let requestKey = SoftwareRequestKey()
-        devices[device] = Device(name: name, key: key.publicKey, requestKey: Base64URL.encode(requestKey.publicKey))
+        devices[device] = Device(
+            name: name, key: key.publicKey, requestKey: Base64URL.encode(requestKey.publicKey), login: tailnet == nil ? nil : Self.login, address: signed)
         let proof = Credentials.Proof(
             signKey: door.computer.signKey, agreeKey: door.computer.agreeKey, door: door.id, requestKey: requestKey.handle)
-        return Credentials(machineId: id, address: address, deviceId: device, proof: proof)
+        return Credentials(machineId: id, address: signed, deviceId: device, proof: proof)
     }
 
     /// `monad device list`: the names of the phones that are paired.
@@ -828,7 +871,7 @@ public actor FakeMachine: Transport {
         let name = note(request)
         var opened: AsyncThrowingStream<Data, any Error>?
         let (data, head) = try await come(request, name, way, &opened)
-        return (head, opened ?? AsyncThrowingStream { $0.yield(data); $0.finish() })
+        return (head, opened ?? AsyncThrowingStream { if !data.isEmpty { $0.yield(data) }; $0.finish() })
     }
 
     private func come(_ request: URLRequest, _ name: String, _ way: Way) async throws -> (Data, HTTPURLResponse) {
@@ -854,9 +897,9 @@ public actor FakeMachine: Transport {
     private func admit(
         _ request: URLRequest, _ way: Way, plan: Int? = nil, _ stream: inout AsyncThrowingStream<Data, any Error>?
     ) async -> (Data, HTTPURLResponse) {
-        // monadd's door behind a relay hangs up on whoever names no phone, before anything else is looked at.
-        let isStranger = way == .relay && sender(request.value(forHTTPHeaderField: ProofHeader.device.rawValue) ?? "", by: way) == nil
-        switch isStranger ? door.unsigned(401, "unauthorized") : door.admit(request, now: now, { sender($0, by: way) }) {
+        // monadd's doors at home and behind a relay hang up on whoever names nobody that they know, before anything else is looked at.
+        if way != .tailnet, sender(request.value(forHTTPHeaderField: ProofHeader.device.rawValue) ?? "", by: way) == nil { return Self.hangsUp(on: request) }
+        switch door.admit(request, now: now, { sender($0, by: way) }) {
         case .refused(let data, let head): return (data, head)
         case .admitted(let asked, let body):
             let asking = asking(asked, body, way)
@@ -888,6 +931,14 @@ public actor FakeMachine: Transport {
         else { return }
         if heldLook != nil { await withCheckedContinuation { heldLook?.append($0) } }
         harnesses.look()
+    }
+
+    /// The same few bytes for everybody, which nobody signed.
+    private static func hangsUp(on request: URLRequest) -> (Data, HTTPURLResponse) {
+        guard let url = request.url,
+            let head = HTTPURLResponse(url: url, statusCode: 401, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "0", "Connection": "close"])
+        else { preconditionFailure("this is no request") }
+        return (Data(), head)
     }
 
     /// By its name in `requests`.
@@ -983,11 +1034,14 @@ public actor FakeMachine: Transport {
     private func device(madeBy pairing: String) -> Device? { devices.values.first { $0.pairingId == pairing && !$0.isRevoked } }
 
     /// Who has this id, or nobody. A pairing without a device is known for one more minute than it is good, and one with a device until it
-    /// is over. The device answers for it as long as it is paired. Only on Tailscale's way somebody says who is logged in to it.
+    /// is over. The device answers for it as long as it is paired. Only on Tailscale's way somebody says who is logged in to it, and that counts where
+    /// somebody said it at the pairing too.
     private func sender(_ id: String, by way: Way = .tailnet) -> FakeDoor.Sender? {
+        func isOther(_ kept: String?) -> Bool { way == .tailnet && kept != nil && kept != login }
         func sender(_ device: Device) -> FakeDoor.Sender {
             FakeDoor.Sender(
-                requestKey: device.requestKey, refusal: device.isRevoked ? "device_revoked" : nil, hasOtherLogin: way == .tailnet && device.login != login)
+                requestKey: device.requestKey, refusal: device.isRevoked ? "device_revoked" : nil, hasOtherLogin: isOther(device.login),
+                address: device.address)
         }
         if let device = devices[id] { return sender(device) }
         let made = device(madeBy: id).map(sender)
@@ -995,7 +1049,7 @@ public actor FakeMachine: Transport {
         if way == .relay { return made }
         guard let open = pairing, open.id == id, open.phone?.isPaired == true ? made != nil && now < open.end : now < open.end + 60_000 else { return made }
         var known = made ?? FakeDoor.Sender(
-            requestKey: open.phone?.requestKey, refusal: open.refusal(at: now), hasOtherLogin: open.phone != nil && open.login != login)
+            requestKey: open.phone?.requestKey, refusal: open.refusal(at: now), hasOtherLogin: isOther(open.login), address: open.address)
         (known.secret, known.taken) = (open.secret, open.phone)
         return known
     }
@@ -1089,7 +1143,7 @@ public actor FakeMachine: Transport {
 
     private func route(_ asking: Asking) -> (Int, JSONValue) {
         let (method, path, query, body, nothing) = (asking.method, asking.path, asking.query, asking.body, Self.nothing)
-        if method == "POST", path == ["pair"] { return pair(body) }
+        if method == "POST", path == ["pair"] { return pair(asking) }
         // The id of a pairing may ask for its device and for nothing else, and that of a device for everything but that.
         guard let key = devices[asking.sender].map({ Base64URL.encode($0.key) }) else {
             return method == "POST" && path == ["pair", "token"] ? token(asking) : nothing
@@ -1126,8 +1180,10 @@ public actor FakeMachine: Transport {
             ]
             if let homes {
                 let doors = homes.map { value(MachineInfo.Way(kind: .home, hosts: [$0.host], port: Int($0.port))) }
-                let relays = relay.map { [JSONValue.object((value($0).object ?? [:]).merging(["kind": "relay"]) { $1 })] }
-                info["ways"] = .array(doors + (relays ?? []))
+                func way(_ kind: String, _ to: some Encodable) -> JSONValue { .object((value(to).object ?? [:]).merging(["kind": .string(kind)]) { $1 }) }
+                // Where it is in Tailscale is news only to a phone that signs another address.
+                let named = tailnet.flatMap { $0.address == devices[device]?.address ? nil : way("tailnet", $0) }
+                info["ways"] = .array(doors + [named, relay.map { way("relay", $0) }].compactMap(\.self))
             }
             return (200, photos.said(.object(info)))
         case ("POST", "attachments", 1): return photos.take(asking.data)
@@ -1394,12 +1450,12 @@ public actor FakeMachine: Transport {
     }
 
     /// The phone takes the code, or asks once more. Whoever comes with anything else was refused by the door.
-    private func pair(_ body: JSONValue) -> (Int, JSONValue) {
+    private func pair(_ asking: Asking) -> (Int, JSONValue) {
         guard var open = pairing else { return Self.invalid }
         if open.phone == nil {
-            func text(_ name: String) -> String { body[name]?.string ?? "" }
+            func text(_ name: String) -> String { asking.body[name]?.string ?? "" }
             open.phone = FakeDoor.Taken(approvalKey: text("approvalKey"), requestKey: text("requestKey"), commit: text("commit"))
-            (open.name, open.login) = (DeviceName.clean(text("name")), login)
+            (open.name, open.login) = (DeviceName.clean(text("name")), asking.way == .tailnet ? login : nil)
             pairing = open
         }
         return (200, ["status": "requested", "random": .string(open.random)])
@@ -1421,7 +1477,8 @@ public actor FakeMachine: Transport {
         if let refusal = refusal(of: asking, with: phone.approvalKey, for: open.id) { return refusal }
         let device = UUID().uuidString.lowercased()
         devices[device] = Device(
-            name: open.name, key: Base64URL.decode(phone.approvalKey) ?? Data(), requestKey: phone.requestKey, pairingId: open.id, login: open.login)
+            name: open.name, key: Base64URL.decode(phone.approvalKey) ?? Data(), requestKey: phone.requestKey, pairingId: open.id, login: open.login,
+            address: open.address)
         pairing?.phone?.isPaired = true
         return paired(device)
     }

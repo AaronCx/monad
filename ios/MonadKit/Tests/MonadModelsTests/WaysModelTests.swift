@@ -875,9 +875,32 @@ import Testing
         try await page.has("\(Self.atHome). \(Self.away)")
         #expect(here.home.relayLines.isEmpty)
         try await here.hasRead(streams: 2)
+        // Any of them can change or go again, so it is asked as long as the page is open.
         let asked = here.tailnet.sent.count + here.home.lines.flatMap(\.sent).count
         await machine.lookForWay()
-        #expect(here.tailnet.sent.count + here.home.lines.flatMap(\.sent).count == asked)
+        #expect(here.tailnet.sent.count + here.home.lines.flatMap(\.sent).count == asked + 1)
+        await here.app.end()
+    }
+
+    /// The phone knows all three ways and is at home, where nothing tells it that the other two changed. Whoever leaves the house next goes where the computer
+    /// is by then, and not to the name that it had.
+    @Test func thePageHearsWhatChangesForTheGo() async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: false)
+        let here = try await phone(with: studio), machine = here.machine, page = HeardPage(machine)
+        await studio.set(relay: "relay.example.net")
+        await studio.set(tailnet: "studio.tail0000ab.example.ts.net")
+        await machine.lookForWay()
+        try await page.has("\(Self.atHome). \(Self.away)")
+        func kept() throws -> String? { try here.app.savedComputer(studio.id)?.homes?.tailnet?.host }
+        try await eventually("the first name") { try kept() == "studio.tail0000ab.example.ts.net" }
+        await studio.set(tailnet: "den.tail0000ab.example.ts.net")
+        await machine.lookForWay()
+        try await eventually("the new name") { try kept() == "den.tail0000ab.example.ts.net" }
+        #expect(machine.way.isHome && page.words == "\(Self.atHome). \(Self.away)")
+        await studio.set(tailnet: nil)
+        await machine.lookForWay()
+        try await page.has(Self.relayToo)
+        #expect(try kept() == nil)
         await here.app.end()
     }
 
@@ -981,6 +1004,196 @@ import Testing
         await next.app.end()
     }
 
+
+    // MARK: Without Tailscale
+
+    private static let expose = "monad device expose"
+    private static let onlyAtHome =
+        "Only in the same network. To reach it on the go too, it needs Tailscale, here and there, or a relay of yours. "
+        + "For Tailscale, run this on the computer, and keep this page open until this line changes:"
+    private static let tailscaleToo = "In the same network. On the go, through Tailscale, which has to be on here and there."
+    private static let relayToo = "In the same network. On the go, through the relay."
+    private nonisolated static let notAllowed = "This phone does not let monad use the local network."
+
+    /// The computer was paired at home and gets there later. The phone hears of it at home, without a new pairing, and finds it from everywhere then. All that it
+    /// signs keeps the address of the pairing, and the stand-in checks each proof against that one.
+    @Test func theComputerGetsTailscaleLater() async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: false), secrets = FakeSecrets()
+        let there = TailnetAddress(host: "studio.tail0000ab.example.ts.net", port: 7443)
+        let first = try await phone(with: studio, secrets: secrets), machine = first.machine, page = HeardPage(machine)
+        try await page.has("\(Self.onlyAtHome) \(Self.expose)")
+        #expect(machine.wayLine == Self.onlyAtHome && machine.wayCommand == Self.expose && machine.way.isHomeOnly)
+        let said = page.said.count
+        await studio.set(tailnet: there.host)
+        await machine.lookForWay()
+        try await page.has(Self.tailscaleToo)
+        #expect(machine.wayCommand == nil && page.said.dropFirst(said) == ["Studio: \(Self.tailscaleToo)"])
+        try await eventually("kept") { try first.app.savedComputer(studio.id)?.homes?.tailnet == there }
+
+        await first.leave()
+        try await first.isOnline(atHome: false)
+        try await page.has(Self.throughTailscale)
+        #expect(first.home.tailnetLines.count == 1 && first.home.tailnetLines[0].sent.contains("GET /stream") && first.tailnet.sent.isEmpty)
+        #expect(try first.app.savedComputer(studio.id)?.credentials.address == "https://monad.invalid:7443" && first.machine.name == "Studio")
+        await first.app.end()
+
+        // Also after a start on the go. When it is off, that is what is to be looked at.
+        let next = try await phone(with: studio, secrets: secrets) { $0.set(isHome: false) }
+        #expect(!next.machine.way.isHome && next.machine.wayLine == Self.throughTailscale && next.tailnet.sent.isEmpty)
+        await studio.set(isReachable: false)
+        next.patience.end()
+        try await eventually("away") { next.machine.trouble != nil }
+        #expect(next.machine.trouble?.text == "Is it awake? If it is, switch Tailscale on here and there." && next.machine.trouble?.symbol == "moon.zzz")
+        // It leaves Tailscale, and says so at home.
+        await studio.set(tailnet: nil)
+        await next.comeBack()
+        try await next.isOnline(atHome: true)
+        try await eventually("the line says it") { next.machine.wayLine == Self.onlyAtHome }
+        let homes = SavedHomes(addresses: [Self.address], networks: next.home.net.networks())
+        try await eventually("forgotten") { try next.app.savedComputer(studio.id)?.homes == homes }
+        await next.app.end()
+    }
+
+    /// A relay is all that leads there from elsewhere.
+    @Test func withoutTailscaleTheRelayIsForTheGo() async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: false)
+        let here = try await phone(with: studio), machine = here.machine, page = HeardPage(machine)
+        try await page.has("\(Self.onlyAtHome) \(Self.expose)")
+        await studio.set(relay: "relay.example.net")
+        await machine.lookForWay()
+        try await page.has(Self.relayToo)
+        #expect(machine.wayCommand == nil)
+        // With Tailscale it has all three, and the line has the words of today. Then it leaves that.
+        await studio.set(tailnet: "studio.tail0000ab.example.ts.net")
+        await machine.lookForWay()
+        try await page.has("\(Self.atHome). \(Self.away)")
+        try await here.hasRead(streams: 1)
+        await studio.set(tailnet: nil)
+        await machine.refresh()
+        try await page.has(Self.relayToo)
+        let streams = machine.feeds
+        await here.leave()
+        try await page.has("Through the relay")
+        #expect(machine.reach == .online && machine.wayCommand == nil)
+        try await here.hasRead(streams: streams + 1)
+        // The door at home is closed. The relay is a way too, so that list is taken.
+        await studio.set(homes: [])
+        await machine.refresh()
+        try await page.has(
+            "Through the relay. To reach it straight at home, run this on the computer, and keep this page open until this line changes: \(Self.command)")
+        #expect(here.tailnet.sent.isEmpty && here.home.tailnetLines.allSatisfy(\.sent.isEmpty))
+        await here.app.end()
+    }
+
+    enum Against: Sendable { case elsewhere, silent, notAllowed }
+
+    /// Nobody is told to switch on a Tailscale that the computer does not have. A new pairing helps where the computer could have another address since, and
+    /// where this was its only phone and was taken off: then monadd closes its door, and the phone never hears why.
+    @Test(arguments: [
+        // A router with other addresses is another network to the phone.
+        (false, .elsewhere, "This phone finds it only in the computer's own network. Are both there, and is the computer awake? "
+            + "If so, it may have another address since: add it once more in Settings. To reach it from elsewhere, it needs Tailscale or a relay. "
+            + "This phone has to be at home once more after that, to hear of it."),
+        (false, .silent, "It did not answer in this network, and this phone finds it only at home. Is this its network, is it awake, does monadd run there, "
+            + "and does its firewall let monadd take connections? If it has another address since, or took this phone off its list, pair again."),
+        (false, .notAllowed, "\(notAllowed) Allow that in Settings: there is no other way to this computer."),
+        (true, .elsewhere, "No answer came through the relay. Is it awake, does monadd run there, and is the relay on?"),
+        (true, .silent, "No answer came in this network or through the relay. "
+            + "Is it awake, does monadd run there, and does its firewall let monadd take connections? If it took this phone off its list, pair again."),
+        (true, .notAllowed, "No answer came through the relay. \(notAllowed) Allow that in Settings to reach it at home."),
+    ] as [(Bool, Against, String)])
+    func whatToLookAtWithoutTailscale(hasRelay: Bool, against: Against, text: String) async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: false), secrets = FakeSecrets()
+        if hasRelay {
+            // It told of it once.
+            await studio.set(relay: "relay.example.net")
+            let first = try await phone(with: studio, secrets: secrets)
+            try await eventually("kept") { try first.app.savedComputer(studio.id)?.homes?.relay != nil }
+            await first.app.end()
+            await studio.set(isRelayReachable: false)
+        }
+        if against == .silent { await studio.set(isHomeReachable: false) }
+        let here = try await phone(with: studio, isAway: true, secrets: secrets) {
+            $0.set(isHome: against != .elsewhere)
+            $0.set(isAllowed: against != .notAllowed)
+        }
+        let machine = here.machine, isHouse = !hasRelay && against == .elsewhere, page = HeardPage(machine)
+        here.patience.end()
+        let line = isHouse ? "Can be reached only at home" : "Cannot be reached"
+        try await page.has(against == .notAllowed ? "\(line). \(Self.notAllowed)" : line)
+        let trouble = try #require(machine.trouble)
+        #expect(trouble.title == (isHouse ? "Studio can be reached only at home" : "Studio cannot be reached"))
+        #expect(trouble.text == text && trouble.line == line && machine.stateLine == line && machine.absence == "Studio cannot be reached. \(text)")
+        #expect(trouble.symbol == (isHouse ? "house" : "moon.zzz"))
+        #expect(trouble.canTryAgain && trouble.canPairAgain == (against == .silent) && trouble.canOpenSettings == (against == .notAllowed))
+        #expect(!text.contains("switch Tailscale on") && here.tailnet.sent.isEmpty && here.home.tailnetLines.isEmpty)
+        await here.app.end()
+    }
+
+    /// On the go with a relay, what stands against the way at home is said behind it, as beside Tailscale.
+    @Test(arguments: [Against.silent, .notAllowed]) func whatStandsAgainstHomeWithoutTailscale(against: Against) async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: false), secrets = FakeSecrets()
+        await studio.set(relay: "relay.example.net")
+        let first = try await phone(with: studio, secrets: secrets)
+        try await eventually("kept") { try first.app.savedComputer(studio.id)?.homes?.relay != nil }
+        await first.app.end()
+        if against == .silent { await studio.set(isHomeReachable: false) }
+        let here = try await phone(with: studio, secrets: secrets) { $0.set(isAllowed: against != .notAllowed) }
+        let why = against == .silent ? "It did not answer in this network. At home, its firewall may keep this phone out." : Self.notAllowed
+        try await eventually("the line says it") { here.machine.wayLine == "Through the relay. \(why)" }
+        #expect(here.machine.reach == .online && here.machine.wayCommand == nil && here.machine.canAllowWay == (against == .notAllowed))
+        await here.app.end()
+    }
+
+    /// The computer names every way that is open to it, and here none is. It is answered by one that closes now, or by an older monadd. The phone could never hear
+    /// a better list without a way, so it keeps what it knows. One that has Tailscale is found there, and its list is taken.
+    @Test(arguments: [#","ways":[]"#, #","ways":[{"kind":"other","host":"x"}]"#, ""], [false, true])
+    func aListWithoutAnyWayIsNotTaken(ways: String, hasTailscale: Bool) async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: hasTailscale)
+        let (app, machine, between) = try await appWithSomethingBetween(studio, home: Self.address)
+        try await eventually("all is read") { machine.info != nil && machine.way.isHome }
+        // Whatever it is asked after that has the same answer from one with Tailscale.
+        if hasTailscale { await studio.set(homes: []) }
+        let info = #"{"id":"\#(studio.id)","name":"Den","platform":"linux","version":"9","capabilities":["ways-v1"]\#(ways)}"#
+        await between.next("GET /machine", .computer(200, info))
+        #expect(await machine.readOffer())
+        // The rest of what it says counts.
+        if !hasTailscale { #expect(machine.name == "Den" && machine.info?.homeAddresses == []) }
+        try await eventually("its ways") {
+            try machine.way.hasHome == !hasTailscale && app.savedComputer(studio.id)?.homes?.addresses == (hasTailscale ? [] : [Self.address])
+        }
+        await app.networkChanged()
+        try await eventually("online") { machine.reach == .online && machine.way.isHome == !hasTailscale }
+        await app.end()
+    }
+
+    /// Each of them has to be told from the others wherever something is allowed on one of them, and without Tailscale there is nothing but the id for that.
+    @Test func twoComputersOfOneNameWithoutTailscale() async throws {
+        let machines = [FakeMachine(name: "Studio", hasTailscale: false), FakeMachine(name: "Studio", hasTailscale: false)]
+        let app = try await paired(with: machines)
+        #expect(app.machines.map(\.name) == machines.map { "Studio \u{B7} \($0.id.suffix(8))" })
+        #expect(app.machines.allSatisfy { !$0.name.lowercased().contains("monad") })
+        _ = await app.remove(app.machines[1])
+        #expect(app.machines.map(\.name) == ["Studio"])
+        await app.end()
+    }
+
+    /// The name in Tailscale belongs to one of them, and the other one has none to show.
+    @Test func oneOfTwoHasNoTailscale() async throws {
+        let machines = [FakeMachine(name: "Studio"), FakeMachine(name: "Studio", hasTailscale: false)]
+        let app = try await paired(with: machines)
+        #expect(app.machines.map(\.name) == ["Studio (studio)", "Studio \u{B7} \(machines[1].id.suffix(8))"])
+        await app.end()
+    }
+
+    private func paired(with machines: [FakeMachine]) async throws -> AppModel {
+        let app = AppModel(environment(machines))
+        for machine in machines {
+            let key = SoftwareKey()
+            try await app.add(machine.device(named: "Duo", key: key), name: "Studio", key: key)
+        }
+        return app
+    }
 
     // MARK: The end
 

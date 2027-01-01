@@ -17,6 +17,7 @@ final class Demo {
     let shed: FakeMachine
     /// The network that the phone and the computers are in. Without `opensDoors` none of them is looked for there.
     let home: FakeHome
+    private let look: Duration?
     private(set) var sessions: [String: String] = [:]
 
     nonisolated static let now = Date(timeIntervalSince1970: 1_797_500_000 + 200)
@@ -88,24 +89,32 @@ final class Demo {
         ]
     }
 
-    /// `patience`: how long the app waits for a computer before it says what is wrong. Nil for as long as on a real phone.
-    init(pace: Duration = .milliseconds(45), patience: Duration? = nil, script: @escaping @Sendable (String) -> [FakeMachine.Step] = Demo.script) {
+    /// `patience`: how long the app waits for a computer before it says what is wrong. Nil for as long as on a real phone. `withoutTailscale`: those
+    /// computers are not in it. `look`: how long a look for one at home takes at most. Nil is for good: whoever is asked says at once whether he is there.
+    /// Only where iOS lets nobody through nothing is said, and then it has to end.
+    init(
+        pace: Duration = .milliseconds(45), patience: Duration? = nil, withoutTailscale: Set<String> = [], look: Duration? = nil,
+        script: @escaping @Sendable (String) -> [FakeMachine.Step] = Demo.script
+    ) {
         phone = DemoPhone()
-        studio = FakeMachine(name: "Studio", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01", mixedDemo: true, pace: pace, script: script)
+        self.look = look
+        studio = FakeMachine(name: "Studio", hasTailscale: !withoutTailscale.contains("Studio"), id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01", mixedDemo: true, pace: pace, script: script)
         tower = FakeMachine(name: "Tower", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a02", pace: pace, script: Self.script)
         attic = FakeMachine(name: "Attic", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a03", pace: pace)
-        shed = FakeMachine(name: "Shed", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a04", pace: pace)
+        shed = FakeMachine(name: "Shed", hasTailscale: !withoutTailscale.contains("Shed"), id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a04", pace: pace)
         home = FakeHome([studio, tower, attic, shed])
-        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), home, patience))
+        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), home, patience, look))
     }
 
     /// The app was ended, and is started again on the same phone.
     init(again demo: Demo) {
-        (phone, studio, tower, attic, shed, home) = (demo.phone, demo.studio, demo.tower, demo.attic, demo.shed, demo.home)
-        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), home, nil))
+        (phone, studio, tower, attic, shed, home, look) = (demo.phone, demo.studio, demo.tower, demo.attic, demo.shed, demo.home, demo.look)
+        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), home, nil, look))
     }
 
-    private static func environment(_ phone: DemoPhone, _ network: FakeNetwork, _ home: FakeHome, _ patience: Duration?) -> AppEnvironment {
+    private static func environment(
+        _ phone: DemoPhone, _ network: FakeNetwork, _ home: FakeHome, _ patience: Duration?, _ look: Duration?
+    ) -> AppEnvironment {
         var environment = AppEnvironment(
             secrets: phone.secrets, folder: nil, transport: { FakeLine(behind: network) }, newKey: { SoftwareKey() }, key: { try phone.approvalKey($0) },
             handle: { ($0 as? SoftwareKey)?.rawRepresentation ?? Data() }, phoneName: "Duo")
@@ -113,6 +122,7 @@ final class Demo {
         environment.newRequestKey = { SoftwareRequestKey() }
         environment.now = { phone.now }
         environment.homeNet = home.net
+        if let look { environment.homeNet.pause = { _ in try await Task.sleep(for: look) } }
         if let patience { environment.patience = patience }
         return environment
     }
@@ -126,10 +136,13 @@ final class Demo {
         await tower.set(homes: [])
     }
 
-    /// Paired without a pairing.
+    /// Shed has one too, so that a phone can be paired with it there.
+    nonisolated static let atShed = HomeAddress(host: "192.168.50.30", port: 7333)
+
+    /// Paired without a pairing. That of a computer without Tailscale would have found it at home, and the phone looks for it there.
     func adopt(_ machine: FakeMachine) async {
-        let key = SoftwareKey()
-        await app.adopt(machine.device(named: "Duo", key: key), name: machine.name, key: key)
+        let key = SoftwareKey(), homes = await machine.tailnet == nil ? machine.homes.map { SavedHomes(addresses: $0) } : nil
+        await app.adopt(machine.device(named: "Duo", key: key), name: machine.name, key: key, homes: homes)
     }
 
     /// Fills the computers and pairs them.
@@ -335,10 +348,17 @@ struct DemoScreen: View {
     private let hasDoors = UserDefaults.standard.bool(forKey: "home")
     /// With `-relay YES` as well: Studio names a relay, and nobody has Tailscale there while the phone is on the go.
     private let hasRelay = UserDefaults.standard.bool(forKey: "relay")
+    /// `-pairsAtHome YES`, with `-pairs YES`: Shed is not in Tailscale, and its code leads to it in the network that both are in.
+    private let pairsAtHome = UserDefaults.standard.bool(forKey: "pairsAtHome")
     @Environment(\.scenePhase) private var phase
 
     init() {
-        let demo = Demo(pace: .milliseconds(UserDefaults.standard.bool(forKey: "quick") ? 5 : 45))
+        // `-allowsHome NO`: iOS does not let the app into the local network.
+        let isKeptOut = UserDefaults.standard.string(forKey: "allowsHome") == "NO"
+        let demo = Demo(
+            pace: .milliseconds(UserDefaults.standard.bool(forKey: "quick") ? 5 : 45), withoutTailscale: pairsAtHome ? ["Shed"] : [],
+            look: isKeptOut ? .milliseconds(300) : nil)
+        if isKeptOut { demo.home.set(isAllowed: false) }
         // Not "locks": that was the name of the setting itself, and the app would start behind its lock.
         if UserDefaults.standard.bool(forKey: "asksWho") { _ = demo.app.lock.set(true) }
         _demo = State(initialValue: demo)
@@ -352,7 +372,7 @@ struct DemoScreen: View {
             .overlay(alignment: .topLeading) { if UserDefaults.standard.bool(forKey: "counts") { DrawnCounts() } }
             // Not at the top: there it lies over the navigation bar, which keeps every tap for itself.
             .overlay(alignment: .bottomTrailing) {
-                if hasDoors {
+                if hasDoors || pairsAtHome {
                     ForTests(name: isHome ? "Leave home" : "Come home") {
                         isHome.toggle()
                         demo.home.set(isHome: isHome)
@@ -373,6 +393,7 @@ struct DemoScreen: View {
                 await demo.studio.set(models: [["id": "qwen", "name": "Qwen3.8 27B", "seesPictures": false]], ofBackend: DemoUsage.loop)
                 if hasDoors { await demo.opensDoors() }
                 if hasRelay { await demo.studio.set(relay: Demo.relay) }
+                if pairsAtHome { await demo.shed.set(homes: [Demo.atShed]) }
                 await demo.start()
                 if UserDefaults.standard.bool(forKey: "signs"), let session = demo.sessions["whiteboard"] { await demo.studio.set(signsMessages: true, of: session) }
                 switch UserDefaults.standard.string(forKey: "asks") {
@@ -403,7 +424,9 @@ struct DemoScreen: View {
             }
             .onChange(of: phase) { _, now in
                 switch now {
-                case .active: Task { await demo.app.becomeActive() }
+                case .active:
+                    demo.app.isBack()
+                    Task { await demo.app.becomeActive() }
                 case .background:
                     Task {
                         await demo.app.becomeInactive()

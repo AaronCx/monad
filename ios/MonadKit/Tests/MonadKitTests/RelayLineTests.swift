@@ -39,9 +39,7 @@ private final class Relay: Sendable {
     init(_ does: Does, before door: UInt16) throws {
         self.door = door
         state = Mutex(State(does: does))
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        listener = try NWListener(using: parameters)
+        listener = try listening(.tcp)
     }
 
     /// What each phone said to it, up to the empty line.
@@ -262,7 +260,9 @@ private final class Relay: Sendable {
             try await eventually("a greeting") { !stage.relay.heard.isEmpty }
             knocking.cancel()
         }
-        #expect(await knocking.value == (does == .joins))
+        // The limit of time ends this test, and a task of its own only when it is told.
+        let isThere = await withTaskCancellationHandler { await knocking.value } onCancel: { knocking.cancel() }
+        #expect(isThere == (does == .joins))
         if [.joins, .joinsAndIsSilent].contains(does) { try await eventually("it goes as soon as it knows") { stage.relay.left == 1 } }
         #expect(stage.relay.asked.count == (does == .isOff ? 0 : 1) && stage.server.requests == [])
     }

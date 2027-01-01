@@ -39,7 +39,9 @@ struct MonadApp: App {
             }
             .onChange(of: phase, initial: true) { _, now in
                 switch now {
-                case .active: Task { await app.becomeActive() }
+                case .active:
+                    app.isBack()
+                    Task { await app.becomeActive() }
                 case .background: Task { await app.becomeInactive() }
                 default: break
                 }

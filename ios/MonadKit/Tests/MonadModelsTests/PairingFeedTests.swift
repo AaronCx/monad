@@ -1,7 +1,7 @@
 import Foundation
-import MonadKit
 import Testing
 
+@testable import MonadKit
 @testable import MonadModels
 
 private actor RefusedSessionRequest: Transport {
@@ -77,11 +77,12 @@ actor Between: Transport {
     static func refusal(_ code: String) -> String { #"{"error":{"code":"\#(code)","message":"Fixture"}}"# }
 
     private let machine: FakeMachine
+    private let way: FakeMachine.Way
     private var replies: [String: [Reply]] = [:]
     private var under: (start: String, reply: Reply)?
     private var asked: [String] = []
 
-    init(_ machine: FakeMachine) { self.machine = machine }
+    init(_ machine: FakeMachine, by way: FakeMachine.Way = .tailnet) { (self.machine, self.way) = (machine, way) }
 
     /// What the next requests of this kind get, one each: "GET /machine".
     func next(_ request: String, _ replies: Reply...) { next(request, replies) }
@@ -115,15 +116,15 @@ actor Between: Transport {
         case .says(let status, let body): return (Data(body.utf8), head(request, status))
         case .computer(let status, let body): return await machine.answer(request, status, Data(body.utf8))
         case .lost:
-            _ = try await machine.send(request)
+            _ = try await machine.send(request, by: way)
             throw URLError(.networkConnectionLost)
         case .late:
-            _ = try await machine.send(request)
+            _ = try await machine.send(request, by: way)
             throw URLError(.timedOut)
         case .silence:
             try await Task.sleep(for: .seconds(60))
             throw URLError(.timedOut)
-        case nil: return try await machine.send(request)
+        case nil: return try await machine.send(request, by: way)
         }
     }
 
@@ -139,23 +140,29 @@ actor Between: Transport {
         case .silence:
             try await Task.sleep(for: .seconds(60))
             throw URLError(.timedOut)
-        case nil: return try await machine.open(request)
+        case nil: return try await machine.open(request, by: way)
         }
     }
 }
 
-/// An app on screen that is paired with this computer, and what stands between the two.
+/// An app on screen that is paired with this computer, and what stands between the two. `home`: they are both at this one, and that is where it stands.
 @MainActor func appWithSomethingBetween(
-    _ machine: FakeMachine, active: Bool = true, key: (@Sendable (Data) throws -> any DeviceKey)? = nil, pause: Duration? = nil
+    _ machine: FakeMachine, active: Bool = true, home: HomeAddress? = nil, key: (@Sendable (Data) throws -> any DeviceKey)? = nil, pause: Duration? = nil
 ) async throws -> (AppModel, MachineModel, Between) {
-    let between = Between(machine)
+    let between = Between(machine, by: home == nil ? .tailnet : .home)
     var services = environment([machine])
-    services.transport = { between }
+    if let home {
+        await machine.set(homes: [home])
+        services.homeNet = FakeHome([machine]).net
+        services.homeNet.line = { _, _ in between }
+    } else {
+        services.transport = { between }
+    }
     if let key { services.key = key }
     if let pause { (services.backoff.first, services.backoff.longest) = (pause, pause) }
     let app = AppModel(services)
     let key = SoftwareKey()
-    try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key)
+    try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key, homes: home.map { SavedHomes(addresses: [$0]) })
     let model = try #require(app.machine(machine.id))
     if active {
         await app.becomeActive()
@@ -370,17 +377,19 @@ actor Between: Transport {
     }
 
     /// What the computer says above, from somebody who cannot show that he is the computer. He can keep something from working, and that
-    /// is all.
-    @Test(arguments: ["device_revoked", "unauthorized", "login_refused"]) func nobodyElseCanEndThePairing(code: String) async throws {
-        let studio = FakeMachine(name: "Studio", mixedDemo: true)
+    /// is all. Without a word it is what the computer's own door at home says to whoever it does not know, and that is not signed either. The computer that is
+    /// asked there is in no Tailscale, so nobody else could be asked.
+    @Test(arguments: ["device_revoked", "unauthorized", "login_refused", nil], [false, true])
+    func nobodyElseCanEndThePairing(code: String?, isAtHome: Bool) async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: !isAtHome, mixedDemo: true)
         let session = await studio.tell("Ordinary", turns: [("Start", [.say("Ready")])])
-        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let (app, machine, between) = try await appWithSomethingBetween(studio, home: isAtHome ? HomeAddress(host: "192.168.50.20", port: 7333) : nil)
         let talk = machine.conversation(session)
         await talk.open()
         try await eventually("live") { talk.link == .live && talk.canSend }
         try await eventually("all is read") { app.mixedAccess(to: machine) != nil }
         let access = try #require(app.mixedAccess(to: machine))
-        let page = Between.Reply.says(401, Between.refusal(code))
+        let page = Between.Reply.says(401, code.map(Between.refusal) ?? "")
         for stream in ["GET /stream", "GET /sessions/\(session)/events"] { await between.next(stream, page) }
         await studio.hangUp()
         try await eventually("both streams are back") { machine.reach == .online && talk.link == .live }
