@@ -46,6 +46,15 @@ export async function addressesOf(host: string): Promise<string[]> {
   }
 }
 
+/** Whether two hosts lead to one place, as a number and a name that somebody gave it do. */
+export async function isSameHost(one: string, other: string): Promise<boolean> {
+  if (one === other) {
+    return true;
+  }
+  const addresses = await addressesOf(one);
+  return (await addressesOf(other)).some((each) => addresses.includes(each));
+}
+
 /** Such as "203.0.113.5:443" and "[2001:db8::5]:443": what monadd and a phone take. */
 export const placeText = (host: string, port: number): string => `${isIPv6(host) ? `[${host}]` : host}:${port}`;
 

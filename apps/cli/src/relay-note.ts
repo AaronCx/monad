@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { replaceOwnFile } from "@aaroncx/engine";
 import { RelayAddressSchema, relayPlace } from "@aaroncx/protocol";
-import { addressesOf, placeText } from "./relay-ask.ts";
+import { isSameHost, placeText } from "./relay-ask.ts";
 import { isSshTarget, type Ssh } from "./ssh.ts";
 
 /** What `monad relay install` notes for the commands that come later (decision record 0023, "A server by one command"). Nothing in it is a secret. */
@@ -77,7 +77,5 @@ export async function savedOf(home: string, ssh: Ssh): Promise<Saved | undefined
     return (await ssh.isAlso(saved.server)) ? saved : undefined;
   }
   // No name that ssh has for it is known here, only where it is.
-  const [there = "", here = ""] = [await ssh.host(), relayPlace(saved.address)?.host];
-  const addresses = await addressesOf(here);
-  return there === here || (await addressesOf(there)).some((each) => addresses.includes(each)) ? saved : undefined;
+  return (await isSameHost((await ssh.host()) ?? "", relayPlace(saved.address)?.host ?? "")) ? saved : undefined;
 }

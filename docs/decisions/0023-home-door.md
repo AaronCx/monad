@@ -502,6 +502,7 @@ The one command above needs somebody who can sign in to a server. Who has never 
 - **The way into the form is the person's to choose,** because monad cannot know where the form is. Who sits at a phone with a terminal has another clipboard than the computer. There monad asks the terminal to take it (OSC 52, in tmux by tmux's own command). No terminal says whether it did, so monad says that it cannot know, and how the two ends of the script look. The last way is a file or the text itself.
 - **It waits for a relay that answers** at each port that the script could have taken, for ten minutes. When none does it says what to look at, the most likely first. A relay that does not know this computer is not taken for its own. Without a phone monadd calls nobody, so then the command itself proves at the relay who it is, once.
 - **The address is noted before the wait,** in `relay.json` beside the relay that monadd calls now. So a second order that fails does not lose the first relay, and the same command goes on after Ctrl-C.
+- **A server is known by where its name leads,** and not by how it is written. The end of an install advises a name of the person's own for a server that is a number so far. Who gives it one is not told that the same server was left behind and is to be deleted.
 - Without a terminal nothing is asked and nothing is changed: it says what to run.
 
 ### What gets worse
