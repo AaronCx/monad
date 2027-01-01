@@ -374,8 +374,10 @@ describe("the list for the computer", () => {
       ["old", expect.any(String), false, false, "old is not there any more."],
       ["Claude", PLAN("Anthropic", "Claude"), false, false, "Claude talks to another address than Anthropic's."],
     ]);
-    // Whoever puts it on the list again reads the new sentence. Claude at another address cannot be on it.
-    expect(offers.find(({ id }) => id === "opencode-acp:openai")).toMatchObject({ ask: "You pay by use.", listed: false });
+    // Whoever puts it on the list again reads the new sentence, and not that they agreed to another one. Claude at another address
+    // cannot be on it.
+    const again = offers.find(({ id }) => id === "opencode-acp:openai");
+    expect([again?.ask, again?.listed, again?.ready, again?.hint]).toEqual(["You pay by use.", false, true, undefined]);
     expect(offers.some(({ id }) => id === "claude-acp")).toBe(false);
     // It goes on where only the words changed, and they are read all the same.
     now.receivers = [{ ...CHATGPT, ask: "OpenAI gets everything." }];

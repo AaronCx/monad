@@ -152,7 +152,7 @@ export class NextList implements NextAis {
       await harnesses.look(computer());
     }
     const known = this.known(harnesses.seen(computer()));
-    return { entries: known.list.map((agreed) => this.entry(agreed, known)), offers: this.offers(known), database: resolve(dbPath) };
+    return { entries: known.list.map((agreed) => this.entry(agreed, this.obstacle(agreed, known))), offers: this.offers(known), database: resolve(dbPath) };
   }
 
   /** These of the list stay, in this order. False where one is not on it or is named twice, and then nothing changed. */
@@ -161,9 +161,7 @@ export class NextList implements NextAis {
   }
 
   /** One of the list, or that could be, and how it stands. What is said of its price goes with the sentence, also while it is away. */
-  private entry(ai: RunOptions & Receiver & { name: string }, known: Known): NextEntry {
-    const { backend, model, effort, name, ask, mark } = ai;
-    const obstacle = this.obstacle(ai, known);
+  private entry({ backend, model, effort, name, ask, mark }: RunOptions & Receiver & { name: string }, obstacle: Obstacle | undefined): NextEntry {
     return {
       id: aiOf(backend, model),
       backend,
@@ -178,7 +176,10 @@ export class NextList implements NextAis {
     };
   }
 
-  /** Everybody who can be put on the list now, in the order of the list of harnesses. */
+  /**
+   * Everybody who can be put on the list now, in the order of the list of harnesses. What somebody agreed to before is in nobody's way
+   * here: whoever reads this is about to agree anew.
+   */
   private offers(known: Known): NextOffer[] {
     const all = known.harnesses.flatMap(({ id: backend, name, models, provider }): Array<RunOptions & { name: string }> => {
       if (backend === OPENCODE) {
@@ -191,7 +192,7 @@ export class NextList implements NextAis {
       const receiver = this.receiver(ai, known);
       const agreed = agreedTo(ai, known);
       const listed = agreed !== undefined && agreed.mark === receiver?.mark && agreed.ask === receiver.ask;
-      return receiver ? [{ ...this.entry({ ...ai, ...receiver }, known), mark: receiver.mark, listed }] : [];
+      return receiver ? [{ ...this.entry({ ...ai, ...receiver }, this.inTheWay(ai, known)), mark: receiver.mark, listed }] : [];
     });
   }
 
@@ -222,14 +223,20 @@ export class NextList implements NextAis {
     return ON_PLAN.get(backend) ?? (provider && receiving(provider));
   }
 
+  /** Why it does not go on: what is in the way, or that it is not the one any more that somebody agreed to. */
   private obstacle(ai: RunOptions, known: Known): Obstacle | undefined {
+    const agreed = agreedTo(ai, known);
+    const isAgreed = agreed === undefined || agreed.mark === this.receiver(ai, known)?.mark;
+    return this.inTheWay(ai, known) ?? (isAgreed ? undefined : { why: "is set up in another way than you agreed to" });
+  }
+
+  /** What is in the way of this one, whatever somebody agreed to. */
+  private inTheWay(ai: RunOptions, known: Known): Obstacle | undefined {
     const { backend } = ai;
     if (backend === "claude-acp" && known.isClaudeElsewhere) {
       return { why: "talks to another address than Anthropic's" };
     }
-    const stands = backend === OPENCODE || ON_PLAN.has(backend) ? ofVendor(ai, known) : ofOwn(backend, known);
-    const agreed = agreedTo(ai, known);
-    return stands ?? (agreed === undefined || agreed.mark === this.receiver(ai, known)?.mark ? undefined : { why: "is set up in another way than you agreed to" });
+    return backend === OPENCODE || ON_PLAN.has(backend) ? ofVendor(ai, known) : ofOwn(backend, known);
   }
 
   /** Where nobody knows it, the model would get a sentence in the picture's place, which is no answer to a message with one. */
