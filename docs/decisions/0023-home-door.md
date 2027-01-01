@@ -219,7 +219,7 @@ other door, an address of Tailscale's stays in `app.json` for as long as one of 
 with the computer behind the 200, with the same check of the key. The relay stands in the list also while the line to it is down: a phone that is away hears nothing new, and needs it for later. **An app that does not know this
 kind leaves it out** and keeps the others, so nothing is asked of it. A list that it drops whole for one unknown entry would be the app's fault, and `ways-examples.json` has an answer to try that with.
 
-**The command.** `monad device expose --relay <host:port>` says who can see what and what it means for a lost phone, asks, and prints the line to run on the relay's machine, with this computer's name in it. `monad device unexpose --relay`
+**The command.** `monad device expose --relay <host:port>` says who can see what and what it means for a lost phone, asks, and prints the line to run on the relay's machine, with this computer's name in it, or how a relay that runs there already gets to know it. `monad device unexpose --relay`
 ends it, and what came through it, at once. `monad device list` says how it stands, with the reason of now.
 
 #### What whoever runs it can see
@@ -294,7 +294,9 @@ a server get there, without an account with us and without giving monad a key to
 - **One script for sh does everything** (`relay-server.sh`): `look`, `install`, `allow` and `uninstall`. `install --show` prints it whole. It goes along in ssh's command, packed, so it is never a file that somebody else on the server could change before root runs it, and the terminal stays
   free for sudo's question.
 - **Nothing that anybody says becomes a part of it.** It gets two words at most, a port and a computer's name, and both sides look at them against a narrow pattern. What the server says about itself is text to the script, and here only known words with a narrow pattern are taken from its answer.
-- It makes one folder, `/opt/monad-relay`, which is root's alone, one unit, and one rule in `ufw` where that is on and has none for the port. It notes the rule before it makes it, and takes back only its own. A unit of that name that somebody else made is never touched.
+- It makes one folder, `/opt/monad-relay`, which is root's alone, one unit, and one rule in `ufw` where that is on and has none for the port. Each of them says itself that it is monad's: the folder by a file `made-by-monad`, the unit by its first line, the rule by its comment `monad relay`. What does not
+  say so is somebody else's and is neither changed nor taken away. Where such a folder or unit is in the way, or a rule that closes the port, the install is refused before anything is changed. Notes of its own about the rule would be wrong as soon as somebody changes it: `ufw` has one rule for a port,
+  and a new one takes the place of the old one without a word.
 - **A run that fails goes back:** to the relay that was there before, or to nothing. Ctrl-C does the same, because the script has a terminal when the person has one. One that could not even go back, as when the server loses its power, is mended by the next, whatever step it was at. Running it again is also
   the update.
 - **The service** is the one of the README with these limits: a user that exists only while it runs, no home of anybody, no right but the one for a port below 1024, no connections but the internet's and the system's own, 256 MB of memory (it needs about 50). Each of them is looked at in CI where Linux has it.
@@ -305,15 +307,18 @@ a server get there, without an account with us and without giving monad a key to
 - Debian and Ubuntu with systemd 239 or later, on a processor of 64 bit that Bun has. Everything else is refused before anything is changed, with the way by hand.
 - **Port 443 where it is free, and otherwise 7334.** More networks let 443 out. That no web page can use it then is said before the yes. A relay that is there keeps its port.
 - **The address has to be one that means the same everywhere.** A private one, one of Tailscale's or a name that only ssh knows is refused, because all would look well from here and the phone would find nobody. `--address` names another.
-- Only `ufw` is changed. Another firewall, such as the iptables of Oracle's Ubuntu, stays as it is, and the line for it is said where the port turns out to be closed: to save such rules for good would save everything else in them too.
+- Only `ufw` is changed. Another firewall, such as the iptables of Oracle's Ubuntu, stays as it is, and what to run for it is said where the port turns out to be closed: to save such rules for good would save everything else in them too. Whatever could turn somebody away at the entrance counts as one,
+  because what a chain of somebody's own does with the port is not to be seen from outside it.
 
 #### What is said
 
 - **Before the yes:** what goes where, which port opens to whom, who can see what, how to take it back, and what cannot be known yet: whether the provider has a firewall in front, whether the server has another one where only root could see that, and whether the phone gets there.
-- **At the end no more than was seen.** This computer reaches the relay: it began like a computer and got a number, which nothing else answers. Where it does not, monadd is not told, so nothing changes for the phones. For the phone there are three steps: to open the app once where it still finds the computer, to
+- **At the end no more than was seen.** This computer reaches the relay: it began like a computer and got a number, which nothing else answers. Where it does not, monadd is not told, so nothing changes for the phones. Where monadd then gets no line, for instance because another relay answers at that address, it calls the one from before again. Where `--address` leads elsewhere than ssh does, the two may be two servers, and that is said instead of a success. For the phone there are three steps: to open the app once where it still finds the computer, to
   switch off Wi-Fi and Tailscale, and to open it again. Without the first it does not know of the relay, and without the second it would take another way.
-- **monad never sees a password.** ssh and sudo ask at the terminal. One sign-in serves for all steps: they share a connection in a folder of their own, which is ended with the command. A new password that the server wants first gets a terminal, and then a new sign-in.
-- `~/.monad/relay.json` has the server and the relay's address, for the commands that come later.
+- **monad never sees a password.** ssh and sudo ask at the terminal. One sign-in serves for all steps: they share a connection in a folder of their own, which is ended with the command, also when its window is closed. Only where monad is killed hard does ssh keep it, for five minutes. A new password that the server wants first gets a terminal, and then a new sign-in.
+- `~/.monad/relay.json` has the server, the relay's address, and whether somebody named that, for the commands that come later. It counts for that server alone, by whatever name ssh goes there: `ssh -G` says where a name leads and calls nobody. Only the very first one is written before the server is touched. After
+  that it changes when monadd calls the new relay, so a failed install on a second server does not lose the first one.
+- **A relay that is left behind is named.** One on the server before goes on and is open to everybody, so the plan and the end say how to take it off. `uninstall --gone` is for a server that was given back: it asks nothing there.
 
 ### What gets worse
 
@@ -333,10 +338,11 @@ a server get there, without an account with us and without giving monad a key to
 
 - `apps/cli/test/relay-server.test.ts` runs the script itself, with every sh that is there, on a made-up server: a folder in the place of its disk, and made-up programs for what would change this computer. Look, install, update, another port, allow, uninstall; who is refused; each failure and its way back; killed
   behind each step, then mended or taken away; words that are none.
-- `apps/cli/test/relay-install.test.ts`: the commands over a made-up ssh that leads to that server, with a real relay on loopback and once with a real monadd. What is read before the yes, word for word, and at the end.
+- `apps/cli/test/relay-install.test.ts`: the install over a made-up ssh that leads to that server, with a real relay on loopback and with a real monadd. What is read before the yes, word for word, and at the end, and what becomes of ssh's connection when somebody ends it. `relay-installed.test.ts`: what comes
+  after it, `allow`, `status`, `uninstall`, and a second server.
 - `apps/cli/test/relay.test.ts` runs twice, with the command and with the text out of the script.
 - `apps/cli/test/relay-on-runner.ts` is a step of CI and not of `bun test`: the compiled monad makes GitHub's own machine a relay, with the real systemd, ufw and Bun. It asks the relay, looks at each limit, starts the service anew, kills it, joins a phone and a computer there, moves it to another port, takes it off and
-  finds nothing left. It is the one place where a relay of a test listens in a network, at ports 443 and 8443 of a machine that is thrown away.
+  finds nothing left, also where somebody removed the unit by hand. Before all that `ufw` gets rules of somebody else's, which have to be there afterwards, word for word. It is the one place where a relay of a test listens in a network, at ports 443 and 8443 of a machine that is thrown away.
 - Tried by hand in containers without a network: the script with Debian 12 and Ubuntu 24.04 as root, with a made-up systemd, and the whole command with OpenSSH's own ssh and sshd, with a password that had to be changed first and with Ctrl-C in the middle. Not tried: a rented server, its firewalls, sudo with a password, Windows' ssh,
   and a phone.
 

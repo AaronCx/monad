@@ -383,8 +383,9 @@ Built 2027-01-01 on `feat/relay-install`. `monad relay install me@server` makes 
 
 - It is the same relay: one text of 11 KB, made from `relay.ts` while monad is built, which the relay's own tests run against too. Bun 1.3.14 runs it there. The server fetches that from npm, and its SHA-256 is in monad.
 - One script for sh does everything on the server. `monad relay install --show` prints it. It takes back what it did when it fails or is ended, and `uninstall` takes back the rest.
-- It says before the yes what cannot be known yet, and at the end only what was seen. Where this computer does not reach the relay, monadd is not told of it.
-- `monad relay allow <name>` lets one more computer in, and `monad relay status` says each computer's name and how the relay stands.
+- What somebody else made on the server stays as it is: a rule in `ufw` without monad's comment, and a folder or a service of that name without its mark.
+- It says before the yes what cannot be known yet, and at the end only what was seen. Where this computer does not reach the relay, monadd is not told of it. Where monadd gets no line to it, monadd calls the one from before again.
+- `monad relay allow <name>` lets one more computer in, and `monad relay status` says each computer's name and how the relay stands. `monad relay uninstall --gone` has this computer forget a server that is there no more.
 - A step of CI makes GitHub's Ubuntu machine the server, with the real systemd, ufw and Bun, and takes it off again. What the service may not do is looked at there.
 
 Not tried: a rented server and its provider's firewall, sudo that asks for a password, the ssh of Windows, and a phone through such a relay. A relay that moves to another address is not found by a phone that is out until that was at home once more.
