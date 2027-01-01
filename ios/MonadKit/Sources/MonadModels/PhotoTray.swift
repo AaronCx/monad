@@ -279,6 +279,8 @@ public final class PhotoTray {
             tally.twice += .file
         } else {
             (items[index].sha256, items[index].file) = (part.sha256, chosen(ReadFile(name: name, file: part, note: known.note?.of(part) ?? FileNote()), at: index))
+            // That was said of the whole file.
+            if notice == stay { notice = nil }
             made(part)
         }
         changed()

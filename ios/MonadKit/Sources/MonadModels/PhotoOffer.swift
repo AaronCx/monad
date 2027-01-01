@@ -80,7 +80,7 @@ extension TakesPhotos {
     public var otherNotice: String? {
         // Where the chosen photos cannot go either, it is the same reason. What keeps a file from going is another one.
         let why = whyTheButtonDoesNothing, isSaid = tray.things.photos > 0 && photoOffer != .open && why != whyFull
-        return inOnePiece(tray.notice, isSaid ? nil : why)
+        return inOnePiece(tray.notice, isSaid || why.map { tray.notice?.contains($0) == true } == true ? nil : why)
     }
     private func inOnePiece(_ said: String?...) -> String? {
         let said = said.compactMap(\.self)
