@@ -57,11 +57,22 @@ async function until(ready: () => boolean): Promise<void> {
   }
 }
 
-/** How long something took, in milliseconds. */
-async function timed(work: Promise<unknown>): Promise<number> {
+/** How long something took, in milliseconds, with the part of it that holds up everything else. */
+async function timed(work: () => Promise<unknown>): Promise<number> {
   const began = performance.now();
-  await work;
+  await work();
   return performance.now() - began;
+}
+
+/** A program that starts another one, and says which. */
+async function family(): Promise<[parent: number, child: number]> {
+  const wait = "setTimeout(() => {}, 60_000);";
+  const parent = Bun.spawn([process.execPath, "-e", `console.log(Bun.spawn([process.execPath, "-e", ${JSON.stringify(wait)}]).pid); ${wait}`], { stdout: "pipe" });
+  cleanups.push(() => parent.kill("SIGKILL"));
+  const { value } = await parent.stdout.getReader().read();
+  const child = Number(new TextDecoder().decode(value));
+  cleanups.push(() => isRunning(child) && process.kill(child, "SIGKILL"));
+  return [parent.pid, child];
 }
 
 posix("the program that the adapter started", () => {
@@ -83,7 +94,7 @@ posix("the program that the adapter started", () => {
     const manager = monadd();
     await manager.create({ cwd: dir, trust: "trusted" });
     const [program] = pids("program") as [number];
-    const took = await timed(manager.shutdown());
+    const took = await timed(() => manager.shutdown());
     // Less than the ten seconds that the end of monadd gives a start (SessionManagerOptions.shutdownStartWaitMs).
     expect([isRunning(program), took > 4_900, took < 9_500]).toEqual([false, true, true]);
     expect(logged()).toBe(`monadd: Claude Code (${program}) did not end, so monad ends it`);
@@ -119,7 +130,7 @@ posix("the program that the adapter started", () => {
     const { dir, pids, monadd, logged } = setUp("--program=300", "--ignore-sigterm");
     const manager = monadd();
     const { id } = await manager.create({ cwd: dir, trust: "trusted" });
-    const took = await timed(manager.close(id));
+    const took = await timed(() => manager.close(id));
     expect([isRunning(pids("program")[0] as number), took > 3_200, logged()]).toEqual([false, true, ""]);
   });
 
@@ -136,8 +147,15 @@ posix("the program that the adapter started", () => {
   });
 });
 
-/** On a Mac this can be made to happen. From a Linux nobody can take its /proc away for a test. */
+/** On a Mac each of these can be made to happen. From a Linux nobody can take its /proc away for a test. */
 describe.skipIf(process.platform !== "darwin")("a computer that does not say which programs run", () => {
+  const noPs = () => {
+    const started = spyOn(Bun, "spawnSync").mockImplementation(() => {
+      throw new Error("EAGAIN: no process is free");
+    });
+    cleanups.push(() => started.mockRestore());
+  };
+
   test("stops no message and no close: a Linux without /proc", async () => {
     const { dir, pids, monadd, logged } = setUp("--program=300");
     const manager = monadd();
@@ -147,22 +165,32 @@ describe.skipIf(process.platform !== "darwin")("a computer that does not say whi
     cleanups.push(() => Object.defineProperty(process, "platform", { value: "darwin" }));
     expect((await say(manager, id)).stopReason).toBe("end_turn");
     await manager.close(id);
-    expect([pids("start").filter(isRunning), logged()]).toEqual([[], ""]);
+    expect([pids("start").filter(isRunning), pids("program").filter(isRunning), logged()]).toEqual([[], [], ""]);
+  });
+
+  test("is no reason to go on before the program is gone", async () => {
+    const [parent, child] = await family();
+    const known = childrenOf(parent);
+    const { logged } = setUp();
+    noPs();
+    const end = endPrograms(known, false, "a program");
+    expect(await Promise.race([end, Bun.sleep(300).then(() => "it waits")])).toBe("it waits");
+    process.kill(child, "SIGKILL");
+    expect([(await timed(() => end)) < 2_000, logged()]).toEqual([true, ""]);
+  });
+
+  test("is a reason to end nobody, whose number can be another's by now, and monadd's log says so", async () => {
+    const [parent, child] = await family();
+    const known = childrenOf(parent);
+    const { logged } = setUp();
+    noPs();
+    const took = await timed(() => endPrograms(known, false, "a program"));
+    expect([isRunning(child), took > 4_900, took < 7_000]).toEqual([true, true, true]);
+    expect(logged()).toBe(`monadd: a program (${child}) did not end, and monad does not end it: the system does not say whether that number is still its own`);
   });
 });
 
 posix("processes", () => {
-  /** A program that starts another one, and says which. */
-  async function family(): Promise<[parent: number, child: number]> {
-    const wait = "setTimeout(() => {}, 60_000);";
-    const parent = Bun.spawn([process.execPath, "-e", `console.log(Bun.spawn([process.execPath, "-e", ${JSON.stringify(wait)}]).pid); ${wait}`], { stdout: "pipe" });
-    cleanups.push(() => parent.kill("SIGKILL"));
-    const { value } = await parent.stdout.getReader().read();
-    const child = Number(new TextDecoder().decode(value));
-    cleanups.push(() => isRunning(child) && process.kill(child, "SIGKILL"));
-    return [parent.pid, child];
-  }
-
   test("are found by who started them, and on Linux without another program: a small one has no `ps`", async () => {
     const [parent, child] = await family();
     const started = spyOn(Bun, "spawnSync");

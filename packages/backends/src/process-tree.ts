@@ -61,27 +61,35 @@ function inPs(pids?: number[]): Running[] {
 }
 
 /**
- * The processes of this account, or those with these numbers. None where the system does not say. On Windows monad does not ask: there is
- * no `ps`, and a PowerShell in its place would be started before each message and at each close. Whoever waits for these waits for none.
+ * The processes of this account, or those with these numbers and monadd. Undefined where the system does not say, which is not the same
+ * as none: a sandbox around monadd can forbid `ps`, a Linux can have no /proc, or no process or file is free for the look. On Windows
+ * monad does not ask: there is no `ps`, and a PowerShell in its place would be started before each message and at each close.
  */
-function processes(pids?: number[]): Running[] {
-  if (process.platform === "win32") {
-    return [];
-  }
+function processes(pids?: number[]): Running[] | undefined {
+  const asked = pids && [process.pid, ...pids];
+  let found: Running[] = [];
   try {
-    return process.platform === "linux" ? (pids ?? readdirSync("/proc").map(Number).filter(Number.isInteger)).flatMap(inProc) : inPs(pids);
+    if (process.platform === "linux") {
+      found = (asked ?? readdirSync("/proc").map(Number).filter(Number.isInteger)).flatMap(inProc);
+    } else if (process.platform !== "win32") {
+      found = inPs(asked);
+    }
   } catch {
-    return []; // A sandbox around monadd can forbid `ps`, and a Linux can have no /proc. A message goes out and a close goes on all the same.
+    // Said below: monadd itself runs, and an answer without it is none.
   }
+  return found.some(({ pid }) => pid === process.pid) ? found : undefined;
 }
 
-/** What a process has started itself and still runs. Only while that one runs: afterwards they have another parent. */
-export const childrenOf = (parent: number): Running[] => processes().filter((one) => one.parent === parent);
+/**
+ * What a process has started itself and still runs. Only while that one runs: afterwards they have another parent. None where the system
+ * does not say: whoever waits for these waits for none.
+ */
+export const childrenOf = (parent: number): Running[] => (processes() ?? []).filter((one) => one.parent === parent);
 
-/** Those of them that still run, without any other that got a number of theirs since. */
-function stillRunning(known: Running[]): Running[] {
+/** Those of them that still run, without any other that got a number of theirs since. Undefined where the system does not say. */
+function stillRunning(known: Running[]): Running[] | undefined {
   const now = known.length === 0 ? [] : processes(known.map(({ pid }) => pid));
-  return known.filter(({ pid, began }) => now.some((one) => one.pid === pid && one.began === began));
+  return now && known.filter(({ pid, began }) => now.some((one) => one.pid === pid && one.began === began));
 }
 
 /**
@@ -95,36 +103,46 @@ const KILLED_LIMIT_MS = 1_000;
 /**
  * Waits until these programs are gone, and ends those that do not end by themselves. They get a SIGTERM first where nobody has told them
  * (`isTold`), because Claude Code ends its commands at that, and not once its input is closed. No second one where somebody has: it
- * would cut short what the program still does. `name` is for monadd's log.
+ * would cut short what the program still does. Where the system does not say who has their numbers now, they are waited for all the same,
+ * as long as somebody has them, but nobody gets a signal. `name` is for monadd's log.
  */
 export async function endPrograms(programs: Running[], isTold: boolean, name: string): Promise<void> {
-  let left = stillRunning(programs);
-  const areGone = async (limitMs: number): Promise<boolean> => {
-    for (const end = performance.now() + limitMs; left.length > 0 && performance.now() < end; await Bun.sleep(20)) {
+  const limit = performance.now() + END_LIMIT_MS;
+  let left = programs;
+  const areGone = async (end: number): Promise<boolean> => {
+    for (; ; await Bun.sleep(20)) {
       // Elsewhere that would be a `ps` each time. Linux counts one that has ended until somebody takes it away, and in a container nobody may.
-      left = process.platform === "linux" ? stillRunning(left) : left.filter(({ pid }) => isRunning(pid));
+      left = (process.platform === "linux" ? stillRunning(left) : undefined) ?? left.filter(({ pid }) => isRunning(pid));
+      if (left.length === 0 || performance.now() > end) {
+        return left.length === 0;
+      }
     }
-    return left.length === 0;
   };
-  const signal = (signal: Signal): void => {
-    for (const { pid } of left) {
+  /** Signals those that are surely still the same, and says whether that is known. */
+  const signal = (signal: Signal): boolean => {
+    const same = stillRunning(left);
+    left = same ?? left;
+    for (const { pid } of same ?? []) {
       try {
         process.kill(pid, signal);
       } catch {
         // It ended just now.
       }
     }
+    return same !== undefined;
   };
   if (!isTold) {
     signal("SIGTERM");
   }
-  if (await areGone(END_LIMIT_MS)) {
+  if (await areGone(limit)) {
     return;
   }
-  left = stillRunning(left);
+  const isSent = signal("SIGKILL");
   for (const { pid } of left) {
-    console.error(`monadd: ${name} (${pid}) did not end, so monad ends it`);
+    const what = isSent ? "so monad ends it" : "and monad does not end it: the system does not say whether that number is still its own";
+    console.error(`monadd: ${name} (${pid}) did not end, ${what}`);
   }
-  signal("SIGKILL");
-  await areGone(KILLED_LIMIT_MS);
+  if (isSent) {
+    await areGone(limit + KILLED_LIMIT_MS);
+  }
 }
