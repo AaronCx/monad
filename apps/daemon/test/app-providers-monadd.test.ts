@@ -677,11 +677,20 @@ const listed = async (phone: TestPhone) =>
   (MachineResponseSchema.parse((await phone.machine()).json).backends ?? [])
     .filter(({ harness }) => harness?.id === "monad")
     .map(({ id, state, hint }) => `${id} ${state}${hint === undefined ? "" : `: ${hint}`}`);
-/** A port where nobody listens now. */
+/**
+ * A port where nobody listens now, nor will: not one that the system gave, since it gives that to the next one who asks for any. These
+ * are below the ports that Linux, macOS and Windows give away.
+ */
 function freePort(): number {
-  const { port, stop } = startFakeOllama();
-  stop();
-  return Number(port);
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    try {
+      startFakeOllama({ port }).stop();
+      return port;
+    } catch {
+      // Somebody has it.
+    }
+  }
 }
 
 test("an Ollama that comes, gets a model, loses one and goes: the phone sees it without a restart and without a file", async () => {
