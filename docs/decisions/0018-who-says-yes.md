@@ -446,6 +446,8 @@ ask, and sets the mode, each time.
   (`app_numbers` counts how often it was done, and a number from before the last time is void). A question that was open gets a new
   number as a phone reads it again. It is never counted and needs no right to write in the session: nothing may be in its way. So any
   paired phone can take the open numbers of the others whenever it wants, and they sign once more.
+- **Another AI takes every open number back too.** Where one goes on in the session at a limit, and where the first one has it again (record
+  0026), all of them are void before that one has the session, so that nothing signed for the one AI arrives late and holds for the other.
 - **Archiving ends it too.** No phone hears what an archived session does, so one in which nothing asks would go on out of sight. So
   `PATCH /app/v1/sessions/:id` with `"archived": true` has such a session ask again first, exactly as the request above does: the
   open numbers are void, the event is there with `person` and that phone, and what waited for that goes out, and a person is asked.

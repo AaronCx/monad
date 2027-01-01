@@ -150,6 +150,9 @@ approval key signs the request too ("Signed requests").
 | `GET /app/v1/sessions/:id/options` | device | The models a session can have, and the model and effort of its next message (`options-v1`) |
 | `PUT /app/v1/sessions/:id/options` | device | Another model or effort from the next message on, where the phone may write, ten times a minute at most (`options-v1`); with `backend`, a model of any provider that the chat is on or agreed to (`providers-v1`) |
 | `POST /app/v1/sessions/:id/provider` | device+signature | A person agrees that another provider gets the whole chat, and the chat goes on there (`providers-v1`) |
+| `GET /app/v1/next` | device | The computer's list of who goes on where an AI is at its limit, each with what the person agreed to and how it stands (`next-v1`, record 0026) |
+| `PUT /app/v1/next` | device | That list in another order, shorter or empty, ten times a minute at most (`next-v1`). Nobody is put on it: an id that is not there is refused |
+| `POST /app/v1/sessions/:id/back` | device | The AI that the session began with has it again, where the phone may write (`next-v1`) |
 | `POST /app/v1/sessions/:id/cancel` | device | End the running turn, or only the one that is named, where the phone may write, ten times a minute at most (milestones 3b and 4) |
 | `POST /app/v1/sessions/:id/close` | device | Close the session, where the phone may write (milestone 3b) |
 | `GET /app/v1/permissions` | device | Every question that waits for a person, each with its one-time number (milestone 4) |
@@ -173,7 +176,7 @@ elsewhere the host name without `.local`), `process.platform`, the version, and 
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
 `mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1`,
-`providers-v1`, `modes-v1`, `details-v1`, `auto-v1`, `usage-v1`, `ways-v1` and `photos-v1`) so that an app can ask an older monadd what it has. Since
+`providers-v1`, `modes-v1`, `details-v1`, `auto-v1`, `usage-v1`, `ways-v1`, `photos-v1` and `next-v1`) so that an app can ask an older monadd what it has. Since
 milestone 3b it also lists the backends it starts sessions with (section "Writing"),
 and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016), and with
 `modes-v1` who can say yes in a session with it, for the phone that asks (record 0018). Nothing
@@ -355,6 +358,7 @@ archived sessions and only they; without it they are left out. A summary holds n
 | `lastSeq` | the number of the newest event |
 | `backend`, `model` | the record's backend id; `model` from a native id, otherwise the one that was chosen, null where none was |
 | `effort` | the one that was chosen, null where none was |
+| `standsIn` | only where another AI has the session since a limit (`next-v1`, record 0026): `for` is the name of the one that it began with, `name` of the one that has it now, and `until` is when the limit of the first one ends, absent where its vendor did not say |
 | `project`, `writable` | null and false until milestone 3b registers folders |
 | `folder`, `picked` | where the folder of `project` is in an area, as its place, and that a phone picked it there when nobody had registered it (`details-v1`, "Folders of an area"). Each is absent where it is not so |
 | `signsMessages` | whether a message there needs the approval key's signature (`folders-v1`). An older monadd does not send it: then `mode` decides alone |

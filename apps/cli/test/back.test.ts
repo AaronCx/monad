@@ -48,14 +48,14 @@ describe("what it says", () => {
       ["native:ollama/qwen3:8b", "qwen3:8b"],
       ["claude-local:ollama/qwen3:8b", "qwen3:8b"],
     ] as const) {
-      const out = `${name} has session s-1 again. It gets your next message, and hears what was done meanwhile. To go on here: monad attach s-1\n`;
+      const out = `${name} has session s-1 again. It gets your next message, and with it what it missed: your messages, the answers, and what the tools read and wrote. To go on here: monad attach s-1\n`;
       expect(await run(standIn(true, backend))).toEqual({ code: 0, out });
     }
   });
 
   test("says that a mode has ended which the first one does not have, and nothing of one that stays", async () => {
     const begins = "Codex has session s-1 again. ";
-    const goesOn = "It gets your next message, and hears what was done meanwhile. To go on here: monad attach s-1\n";
+    const goesOn = "It gets your next message, and with it what it missed: your messages, the answers, and what the tools read and wrote. To go on here: monad attach s-1\n";
     for (const mode of ["fix", "review"] as const) {
       const ended = `Codex has no ${mode} mode, so that has ended, and it asks before it does something. `;
       expect(await run(standIn(true, "codex-acp"), mode)).toEqual({ code: 0, out: `${begins}${ended}${goesOn}` });
@@ -139,7 +139,7 @@ test("against a real monadd: the way back, and what the first one hears with the
   expect([store.get(id)?.backend, loaded?._meta?.[BACKEND_META_KEY]]).toEqual(["codex-acp", "claude-acp"]);
 
   const back = await monad("back", id.slice(0, -2));
-  expect(back).toEqual({ code: 0, stdout: `Claude has session ${id} again. It gets your next message, and hears what was done meanwhile. To go on here: monad attach ${id}\n`, stderr: "" });
+  expect(back).toEqual({ code: 0, stdout: `Claude has session ${id} again. It gets your next message, and with it what it missed: your messages, the answers, and what the tools read and wrote. To go on here: monad attach ${id}\n`, stderr: "" });
   expect(await monad("back", id)).toEqual({ code: 0, stdout: `Claude has session ${id} already: nobody stands in for it. Nothing was changed.\n`, stderr: "" });
   await waitFor(() => watcher.errors.length === 2, "the line in the chat");
   expect(watcher.errors.map(({ sessionId, handover }) => [sessionId, (handover as Handover).why])).toEqual([[id, "limit"], [id, "back"]]);
@@ -175,7 +175,7 @@ test("against a real monadd: the way back, and what the first one hears with the
   store.setMode(codexs, "fix");
   expect(await monad("back", codexs)).toEqual({
     code: 0,
-    stdout: `Codex has session ${codexs} again. Codex has no fix mode, so that has ended, and it asks before it does something. It gets your next message, and hears what was done meanwhile. To go on here: monad attach ${codexs}\n`,
+    stdout: `Codex has session ${codexs} again. Codex has no fix mode, so that has ended, and it asks before it does something. It gets your next message, and with it what it missed: your messages, the answers, and what the tools read and wrote. To go on here: monad attach ${codexs}\n`,
     stderr: "",
   });
   expect(store.get(codexs)).toMatchObject({ backend: "codex-acp", mode: "interactive" });

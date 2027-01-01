@@ -319,7 +319,8 @@ step and a second try then went to whatever had the port by that time (record 00
 | No answer that says who runs it | `ollama does not say who runs this model, so it gets no chat. Try again later, or choose another model.` |
 | It cannot use tools | The turn goes on without them, but for one in fix or review (record 0017, "Models that only talk"). Until 2026-12-24 every one ended here |
 
-In all of these the message stays in the chat, no other provider is asked, and monad changes no model by itself.
+In all of these the message stays in the chat, no other provider is asked, and monad changes no model by itself. Since 2027-01-01 there is
+one exception: where this model was to take the message over from an AI at its limit, the next one of the person's list gets it (record 0026).
 
 **What goes wrong with the chat itself.** A model that was removed since the look has the sentence of the table. Where the program that runs
 the model ends, or never comes, a turn says `ollama could not run this model. It may need more memory than there is. Try again later or choose

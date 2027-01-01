@@ -15,8 +15,10 @@ export function backUsage(): string {
     "Usage: monad back <session>",
     "",
     "  The AI that a chat began with has it again, where another one goes on with it since a",
-    "  limit. It gets your next message, and hears what was done meanwhile. Nothing is sent",
-    "  by this command itself. While an answer runs it is refused.",
+    "  limit. It gets your next message, and with it what it missed: your messages, the",
+    "  answers, and what the tools read and wrote, files included. So its company gets that",
+    "  too, also what you wrote to a model of your own. Nothing is sent by this command",
+    "  itself. While an answer runs it is refused.",
     "",
     "  It works before the limit is over, too: where it holds still, one of your list goes on",
     "  again with your next message. Who is on that list shows: monad next",
@@ -65,7 +67,7 @@ export async function runBack({ id, mode }: Pick<SessionRecord, "id" | "mode">, 
   const ended = mode !== "interactive" && now?.mode === "interactive" ? `${endsMode(first, mode)} ` : "";
   terminal.write(
     changed
-      ? `${first} has session ${id} again. ${ended}It gets your next message, and hears what was done meanwhile. To go on here: monad attach ${id}\n`
+      ? `${first} has session ${id} again. ${ended}It gets your next message, and with it what it missed: your messages, the answers, and what the tools read and wrote. To go on here: monad attach ${id}\n`
       : `${first} has session ${id} already: nobody stands in for it. Nothing was changed.\n`,
   );
   return 0;
