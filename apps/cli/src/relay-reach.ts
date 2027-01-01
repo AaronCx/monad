@@ -3,8 +3,8 @@ import { type AppKeys, appKeysPath, ensureAppKeys, readAppKeys } from "@aaroncx/
 import { type DeviceSummary, relayName, relayPlace, type RelayStanding, type WaysResponse } from "@aaroncx/protocol";
 import type { PairingControl } from "./app-control.ts";
 import { addressesOf, type Asked, askRelay, isSameHost, NOT_LET_IN, placeText } from "./relay-ask.ts";
-import { hostOf, othersThan, readNote, type Saved, savedOnes, uninstalls, withFirst } from "./relay-note.ts";
-import { callsOf, isSilent, moveText, ONE_ONLY, phoneSteps, type RelayMove, relayLines, relayMove, setRelay, whoHeard, whyNot } from "./relay-way.ts";
+import { hostOf, othersThan, readNote, type Saved, savedOnes, UNLESS_SAME, UNLESS_USED, uninstalls, withFirst } from "./relay-note.ts";
+import { callsOf, isSilent, moveText, ONE_ONLY, phoneSteps, type RelayMove, relayLines, relayMove, setRelay, stands, whoHeard, whyNot } from "./relay-way.ts";
 import type { Ssh } from "./ssh.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
@@ -180,10 +180,14 @@ export function whatChanges(moving: Moving, address?: string): string[] {
   return [...changes(), ...byHand.map((each) => `If the relay at ${each} is on another server, it goes on running there until you stop it.`), ...endings(moving, address).map(({ now }) => now)];
 }
 
-/** How each server that is left behind by the relay at `next` is ended, in words for before and for after: what runs there goes on by itself. */
-function endings({ move, left }: Moving, next?: string): { address: string; now: string; after: string }[] {
+/**
+ * How each server that is left behind by the relay at `next` is ended, in words for before and for after: what runs there goes on by itself. Only of one
+ * whose relay answers now it is known that it runs. Those for after are for one that monadd calls no more: of the other whoHeard says when it can end.
+ */
+function endings({ ways, move, left }: Moving, next?: string): { address: string; now: string; after: string }[] {
   return left.map((one, index) => {
     const { address } = one;
+    const runs = stands([ways.relay, ways.relayBefore].find((relay) => relay?.address === address));
     const [host, ends, too] = [hostOf(one), uninstalls(one), index === 0 ? "" : " too"];
     // The note has one place for a relay from before, so a phone can need only the first, and that only where monadd goes on calling it.
     const isNeeded = index === 0 && address === move.keeps;
@@ -191,20 +195,16 @@ function endings({ move, left }: Moving, next?: string): { address: string; now:
       const isSame = address === next;
       return {
         address,
-        now: `What monad put on ${one.server} is not taken off by that: a relay there goes on running and stays open to everybody, also when nobody uses it. ${isNeeded ? "Once your phones know the new one" : isSame ? "Your phones find the new one at the same address, so take it off" : "Nothing calls it any more then, so take it off"}: ${ends}`,
-        after: isNeeded
-          ? `What monad put on ${one.server} is still there, and a relay there is open to everybody. Once your phones have heard of this one, take it off: ${ends}`
-          : `What monad put on ${one.server} is still there${too}, and ${isSame ? "your phones find the new one at the same address" : "nothing calls it any more"}. Take it off: ${ends}`,
+        now: `What monad put on ${one.server} is not taken off by that: ${runs ? "a relay there goes on running and stays" : "if that server still runs, a relay there stays"} open to everybody, also when nobody uses it. ${isNeeded ? "Once your phones know the new one" : isSame ? "Your phones find the new one at the same address, so take it off" : "Nothing calls it any more then, so take it off"}: ${ends}`,
+        after: `What monad put on ${one.server} is still there${too}${runs ? "" : ", if that server is"}, and ${isSame ? "your phones find the new one at the same address" : "nothing calls it any more"}. Take it off: ${ends}`,
       };
     }
-    // A server that is deleted does not come back, and the start script can have let in another computer of the person's too.
-    const unless = `at the provider, unless another computer of yours uses it.${index === 0 ? ` Then this computer forgets it with: ${ends}` : ""}`;
+    const unless = `at the provider, ${runs ? UNLESS_USED : UNLESS_SAME}.${index === 0 ? ` Then this computer forgets it with: ${ends}` : ""}`;
+    const maybe = `If your server at ${host} still runs, it costs what it costs`;
     return {
       address,
-      now: `Your server at ${host} is not ended by that: it goes on, and costs what it costs. ${isNeeded ? "Once your phones know the new one," : "This computer calls its relay no more then, so"} delete it ${unless}`,
-      after: isNeeded
-        ? `Your server at ${host} still runs. Once your phones have heard of this one, delete it ${unless}`
-        : `Your server at ${host} still runs${too}, and this computer calls its relay no more. Delete it ${unless}`,
+      now: `${runs ? `Your server at ${host} is not ended by that: it goes on, and costs what it costs` : maybe}. ${isNeeded ? "Once your phones know the new one," : "This computer calls its relay no more then, so"} delete it ${unless}`,
+      after: `${runs ? `Your server at ${host} still runs${too}` : maybe}, and this computer calls its relay no more. Delete it ${unless}`,
     };
   });
 }
@@ -333,7 +333,7 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
   say("");
   if (relayBefore) {
     say(
-      `Until you end that, monadd calls the old relay at ${relayBefore.address} too, and whoever runs that one goes on seeing when a phone and this computer talk, and both network addresses.${isSilent(relayBefore) ? "" : " Do not end it before a phone came through the new one."}`,
+      `Until you end that, monadd calls the old relay at ${relayBefore.address} too${isSilent(relayBefore) ? ", in case it comes back. Whoever answers there then sees" : ", and whoever runs that one goes on seeing"} when a phone and this computer talk, and both network addresses.${isSilent(relayBefore) ? "" : " Do not end it before a phone came through the new one."}`,
     );
     whoHeard(told.ways, paired, home).forEach(say);
   }

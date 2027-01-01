@@ -6,7 +6,7 @@ import { daemonPairingControl } from "./app-control.ts";
 import { ensureDaemon } from "./daemon.ts";
 import { noWayLeft } from "./expose.ts";
 import { addressesOf, type Asked, askRelay, isPublic, placeText } from "./relay-ask.ts";
-import { addressOf, forget, hostOf, type Note, noteRelay, openOrder, orderAt, readNote, type Saved, savedOf, savedOnes, uninstalls, writeNote } from "./relay-note.ts";
+import { addressOf, forget, hostOf, nameOf, noteRelay, openOrder, orderAt, readNote, type Saved, savedOf, savedOnes, UNLESS_SAME, uninstalls, writeNote } from "./relay-note.ts";
 import { ANSWERED_BEFORE, howOrdered, orderRelay, portsText, withoutTerminal } from "./relay-order.ts";
 import { clipboardProgram, feed, pastedScript, sayOfScript, toTerminal } from "./relay-paste.ts";
 import {
@@ -477,9 +477,6 @@ async function tellMonadd(deps: RelayDeps, put: Put): Promise<number> {
 /** What is behind most that cannot be done for a server whose relay came by the start script. */
 const neverThere = (host: string): string => `monad never signed in to your server at ${host}, because its relay came there by the start script in the order.`;
 
-/** What a command takes for a server that install noted. Without a name for ssh that is its address, which goes with --gone. */
-const nameOf = (one: Saved): string => one.server ?? hostOf(one);
-
 const forgetOrder = (host: string): string => `To have this computer forget that one: monad relay uninstall ${host} --gone`;
 
 /** The server that a command is about: the one that it names, or the one that install used. `without` is what a person does who has no ssh to it. */
@@ -789,7 +786,7 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
     const isSame = before !== undefined && before.address === saved?.address;
     if (before !== undefined && (isSame || !callsOf(now.ways).includes(before.address))) {
       say(
-        `There is a note here of the relay from before too, ${isSame ? `on ${nameOf(before)}, which had the same address` : `at ${before.address}, and monadd does not call that one`}. ${before.server === undefined ? "If the server still runs, delete it at the provider, unless another computer of yours uses it. Then this computer forgets it with" : "This takes it off its server"}: ${uninstalls(before)}`,
+        `There is a note here of the relay from before too, ${isSame ? `on ${nameOf(before)}, which had the same address` : `at ${before.address}, and monadd does not call that one`}. ${before.server === undefined ? `If the server still runs, delete it at the provider, ${UNLESS_SAME}. Then this computer forgets it with` : "This takes it off its server"}: ${uninstalls(before)}`,
       );
     }
     if (ordered !== undefined) {

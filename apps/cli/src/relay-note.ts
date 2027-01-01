@@ -149,18 +149,43 @@ function savedAt(home: string, address: string): Saved | undefined {
   }
 }
 
-/** The command that ends a relay that install noted. Without ssh it only has this computer forget the server, which is ended at its provider. */
-export const uninstalls = (one: Saved): string => `monad relay uninstall ${one.server ?? `${hostOf(one)} --gone`}`;
+/**
+ * The command that ends a relay that install noted. Where nobody can sign in, because the server is gone or came without ssh, it only has this computer
+ * forget it.
+ */
+export const uninstalls = (one: Saved, isGone = false): string => `monad relay uninstall ${nameOf(one)}${isGone || one.server === undefined ? " --gone" : ""}`;
+
+/** What a command takes for a server that install noted. Without a name for ssh that is its address, which goes with --gone. */
+export const nameOf = (one: Saved): string => one.server ?? hostOf(one);
+
+/** Behind every word to delete a server, because one that is deleted does not come back: the start script can have let in another computer too. */
+export const UNLESS_USED = "unless another computer of yours uses it";
+/** And where nobody answers at its address, which nobody can tell from a server that has another address by now. */
+export const UNLESS_SAME = "unless the new relay is on it, because it only got another address, or another computer of yours uses it";
 
 /**
  * What ends the line to the old relay at `address`, in words that end a sentence. Where install put it on its server by ssh, the command also takes it
- * off there. A server without ssh is ended at its provider first, unless it is gone already.
+ * off there. A server without ssh is ended at its provider first, where its relay answers. Of one that is `silent` nobody knows whether there is
+ * something to end (stillToEnd), and one that is `gone` takes no ssh.
  */
-export function endsOldLine(home: string, address: string, isGone = false): string {
+export function endsOldLine(home: string, address: string, old: "answers" | "silent" | "gone"): string {
   const one = savedAt(home, address);
-  return one && one.server === undefined && !isGone
-    ? `delete the server of the old one at the provider, unless another computer of yours uses it, and then this ends the line to it: ${uninstalls(one)}`
-    : `this ends the line to the old one: ${one === undefined ? `monad device unexpose --relay ${address}` : uninstalls(one)}`;
+  return one && one.server === undefined && old === "answers"
+    ? `delete the server of the old one at the provider, ${UNLESS_USED}, and then this ends the line to it: ${uninstalls(one)}`
+    : `this ends the line to the old one: ${one === undefined ? `monad device unexpose --relay ${address}` : uninstalls(one, old === "gone")}`;
+}
+
+/** What is to do besides where the old relay at `address` does not answer and its server can still run. `isNeeded` while a phone has not heard of the new one. */
+export function stillToEnd(home: string, address: string, isNeeded: boolean): string[] {
+  const one = savedAt(home, address);
+  const ifItRuns = "If the server of the old one still runs,";
+  const once = "Once every phone has heard of the new one,";
+  if (one === undefined || (one.server !== undefined && !isNeeded)) {
+    return [];
+  }
+  return one.server !== undefined
+    ? [`${ifItRuns} what monad put there is open to everybody. ${once} this takes it off and ends the line: ${uninstalls(one)}`]
+    : [`${ifItRuns} it costs what it costs. ${isNeeded ? `${once} delete` : "Delete"} it at the provider, ${UNLESS_SAME}.${isNeeded ? ` Then run: ${uninstalls(one)}` : ""}`];
 }
 
 /** The command that makes the relay at `address` the present one again, while monadd still calls it beside another one. */

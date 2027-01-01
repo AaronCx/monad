@@ -191,8 +191,8 @@ The relay that Pocket has heard of last is another one than that at ${a.address}
       expect({ code, places: await s.places(), note: s.note() }).toEqual({ code: 0, places: [a.address, undefined], note: both });
       // No phone needs the old one: each finds the new one by what it knows already.
       const [plan = "", end = ""] = text.split("Go on? [y/N] ");
-      expect(plan).toContain(`also when nobody uses it. Your phones find the new one at the same address, so take it off: monad relay uninstall ${A}\n`);
-      expect(end).toContain(`\nWhat monad put on ${A} is still there, and your phones find the new one at the same address. Take it off: monad relay uninstall ${A}\n`);
+      expect(plan).toContain(`if that server still runs, a relay there stays open to everybody, also when nobody uses it. Your phones find the new one at the same address, so take it off: monad relay uninstall ${A}\n`);
+      expect(end).toContain(`\nWhat monad put on ${A} is still there, if that server is, and your phones find the new one at the same address. Take it off: monad relay uninstall ${A}\n`);
       const status = await b.run(relayStatus, [], { server: undefined });
       expect(status.text).toEndWith(`\nThere is a note here of the relay from before too, on ${A}, which had the same address. This takes it off its server: monad relay uninstall ${A}\n`);
 
@@ -258,11 +258,16 @@ The line to the relay at ${b.address} stands.
     expect(plan).toContain(
       `\nmonadd calls the relay at ${a.address} now, and that one does not answer. monadd goes on calling it beside this one until you end that, in case it comes back. Until it does, a phone that is out and knows only that one does not find this computer, until it is at home or in Tailscale once. There it hears of this one.\n`,
     );
+    expect(plan).toContain("\nFor as long as that lasts, whoever answers there sees when a phone and this computer talk, how much, and the network addresses of both. End it when you give that server back:");
+    expect(plan).toContain(`\nWhat monad put on ${A} is not taken off by that: if that server still runs, a relay there stays open to everybody, also when nobody uses it. Once your phones know the new one: monad relay uninstall ${A}\n`);
     expect(end).toContain("  1. Open monad on the phone, at home or with Tailscale on. If it was open there already, leave it and open it again.");
-    const list = `The old one does not answer, so a phone hears of the new one only at home or with Tailscale on, the next time that somebody opens monad on it. If the old one is gone for good, this ends the line to the old one: monad relay uninstall ${A}\n`;
+    expect(end).toContain(`\nUntil you end that, monadd calls the old relay at ${a.address} too, in case it comes back. Whoever answers there then sees when a phone and this computer talk, and both network addresses.\n`);
+    // The one command signs in there, and the other is for a server at which nobody can.
+    const list = `The old one does not answer, so a phone hears of the new one only at home or with Tailscale on, the next time that somebody opens monad on it. If the old one is gone for good, this ends the line to the old one: monad relay uninstall ${A} --gone
+If the server of the old one still runs, what monad put there is open to everybody. Once every phone has heard of the new one, this takes it off and ends the line: monad relay uninstall ${A}\n`;
     expect(end).toContain(`\n${list}`);
     expect(await s.list()).toEndWith(`\n${list}`);
-    for (const wrong of ["wherever it is", "hears of both", "Do not end it before", "To go back"]) {
+    for (const wrong of ["wherever it is", "hears of both", "To go back", "goes on running", "goes on seeing"]) {
       expect({ wrong, said: text.includes(wrong) }).toEqual({ wrong, said: false });
     }
   });
@@ -294,7 +299,7 @@ The line to the relay at ${b.address} stands.
     // Neither does.
     await a.server.remove();
     await waitFor(async () => (await ways()).relayBefore?.state === "unreachable", "the end of the old line");
-    expect(await list()).toEndWith(`\nNeither of the two answers now, so no phone comes through one. If the old one is gone for good, this ends the line to the old one: monad relay uninstall ${A}\n`);
+    expect(await list()).toEndWith(`\nNeither of the two answers now, so no phone comes through one. If the old one is gone for good, this ends the line to the old one: monad relay uninstall ${A} --gone\n`);
   });
 });
 

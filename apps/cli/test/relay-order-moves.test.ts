@@ -259,12 +259,41 @@ What monad put on ${A} is not taken off by that: a relay there goes on running a
     expect(text.split("  1. Open an account at a provider")[0]).toContain(
       `\nmonadd calls the relay at ${a.address} now, and that one does not answer. monadd goes on calling it beside this one until you end that, in case it comes back.`,
     );
+    const unless = "unless the new relay is on it, because it only got another address, or another computer of yours uses it.";
+    expect(text).toContain(`\nIf your server at ${ONE} still runs, it costs what it costs. Once your phones know the new one, delete it at the provider, ${unless} Then this computer forgets it with: monad relay uninstall ${ONE} --gone\n`);
     expect(text).toContain("  1. Open monad on the phone, at home or with Tailscale on. If it was open there already,");
-    expect(text).toContain(`If the old one is gone for good, this ends the line to the old one: monad relay uninstall ${ONE} --gone\n`);
-    for (const wrong of ["wherever it is", "hears of both", "Do not end it before", "To go back", "delete the server of the old one"]) {
+    expect(text).toContain(`If the old one is gone for good, this ends the line to the old one: monad relay uninstall ${ONE} --gone
+If the server of the old one still runs, it costs what it costs. Once every phone has heard of the new one, delete it at the provider, ${unless} Then run: monad relay uninstall ${ONE} --gone\n`);
+    for (const wrong of ["wherever it is", "hears of both", "To go back", "delete the server of the old one", "it goes on, and", "goes on seeing"]) {
       expect({ wrong, said: text.includes(wrong) }).toEqual({ wrong, said: false });
     }
+    // The line to it can have been ended by hand too, and then monadd says nothing of it.
+    expect((await s.control.setRelay(b.address, { before: null, calls: [b.address, a.address] })).ok).toBe(true);
+    const third = await s.bought(THREE).order(["n"], { address: THREE });
+    expect(third.text).toContain(`\nIf your server at ${ONE} still runs, it costs what it costs. This computer calls its relay no more then, so delete it at the provider, ${unless}\n`);
     expect((await a.run(uninstallRelay, ["y"], { server: ONE, gone: true })).code).toBe(0);
+    expect({ places: await s.places(), note: s.note() }).toEqual({ places: [b.address, undefined], note: byOrder(b) });
+  });
+
+  test("that is the same one at another address: nobody is told to delete it without that condition, and its old address can be forgotten", async () => {
+    const s = await atHome("Pocket");
+    const b = s.bought(TWO);
+    await b.starts();
+    const old = "127.0.0.1:1";
+    writeFileSync(join(s.home, "relay.json"), JSON.stringify({ address: old, named: true }));
+    expect((await s.control.setRelay(old)).ok).toBe(true);
+    const { code, text } = await b.order(["y"], { address: TWO });
+    expect({ code, places: await s.places() }).toEqual({ code: 0, places: [b.address, old] });
+    await s.asks(s.phones[0] as TestPhone, b.port);
+    const list = await s.list();
+    expect(list).toEndWith(`
+Every phone has heard of the new one, so this ends the line to the old one: monad relay uninstall ${ONE} --gone
+If the server of the old one still runs, it costs what it costs. Delete it at the provider, unless the new relay is on it, because it only got another address, or another computer of yours uses it.
+`);
+    for (const line of `${text}${list}`.split("\n").filter((each) => /delete/i.test(each) && !each.includes("To end the relay"))) {
+      expect(line).toContain("unless the new relay is on it, because it only got another address,");
+    }
+    expect((await b.run(uninstallRelay, ["y"], { server: ONE, gone: true })).code).toBe(0);
     expect({ places: await s.places(), note: s.note() }).toEqual({ places: [b.address, undefined], note: byOrder(b) });
   });
 });
@@ -301,7 +330,7 @@ describe.skipIf(process.platform === "win32" || !hasIPv6)("between the question 
     expect({ code: again.code, asked: again.asked, places: await places() }).toEqual({ code: 0, asked: [`You ordered a server, ${TWO}, whose relay monadd does not call yet. ${GO_ON_WITH_IT}`], places: [b.address, undefined] });
     expect(note()).toEqual({ ...byOrder(b), before: noted(a) });
     // The line to the other one ended, and not what is on its server.
-    expect(again.text).toContain(`\nWhat monad put on ${A} is still there, and nothing calls it any more. Take it off: monad relay uninstall ${A}\n`);
+    expect(again.text).toContain(`\nWhat monad put on ${A} is still there, if that server is, and nothing calls it any more. Take it off: monad relay uninstall ${A}\n`);
   });
 
   test("what is something else once the address is there is read and asked anew", async () => {
@@ -535,7 +564,7 @@ describe.skipIf(process.platform === "win32")("what is not there any more, or no
     const { deps, home } = around(control);
     relayName(ensureAppKeys(appKeysPath({ MONAD_HOME: home })).signKey);
     for (const [before, ends] of [
-      [{ address: "198.51.100.7:443", named: true }, "If the server still runs, delete it at the provider, unless another computer of yours uses it. Then this computer forgets it with: monad relay uninstall 198.51.100.7 --gone"],
+      [{ address: "198.51.100.7:443", named: true }, "If the server still runs, delete it at the provider, unless the new relay is on it, because it only got another address, or another computer of yours uses it. Then this computer forgets it with: monad relay uninstall 198.51.100.7 --gone"],
       [{ server: A, address: "198.51.100.7:443" }, `This takes it off its server: monad relay uninstall ${A}`],
     ] as const) {
       writeFileSync(join(home, "relay.json"), JSON.stringify({ address: "127.0.0.1:9", named: true, before }));

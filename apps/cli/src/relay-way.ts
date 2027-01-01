@@ -2,7 +2,7 @@ import { monadStateDir } from "@aaroncx/engine";
 import { type DeviceSummary, RELAY_PORT, type RelayPlace, type RelayStanding, relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import type { Beside, PairingControl, Refusal } from "./app-control.ts";
 import { noWayLeft } from "./expose.ts";
-import { endsOldLine, goesBackTo } from "./relay-note.ts";
+import { endsOldLine, goesBackTo, stillToEnd } from "./relay-note.ts";
 import { displayText, localTime } from "./render.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
@@ -12,7 +12,7 @@ import { isYes, type Terminal } from "./terminal.ts";
  * moves"). The relay itself is `monad relay` (relay.ts), on another machine or on this one.
  */
 
-const stands = (relay: RelayStanding | undefined): boolean => relay?.state === "connected" || relay?.state === "here";
+export const stands = (relay: RelayStanding | undefined): boolean => relay?.state === "connected" || relay?.state === "here";
 /** Nobody there lets this computer in. One that monadd has not tried yet is not silent. */
 export const isSilent = (relay: RelayStanding | undefined): boolean => relay?.state === "unreachable" || relay?.state === "refused";
 
@@ -111,17 +111,18 @@ export function whoHeard({ relay, relayBefore }: WaysResponse, devices: readonly
 
 /** `isTried`: a phone came through the new one. */
 function howItEnds({ relay, relayBefore }: { relay: RelayStanding; relayBefore: RelayStanding }, devices: readonly DeviceSummary[], home: string, isTried: boolean): string[] {
-  const ends = endsOldLine(home, relayBefore.address);
-  const endsGone = `If the old one is gone for good, ${endsOldLine(home, relayBefore.address, true)}`;
   const isLate = unaware(devices, relay.address).length > 0;
+  const ends = endsOldLine(home, relayBefore.address, stands(relayBefore) ? "answers" : "silent");
+  const endsGone = `If the old one is gone for good, ${endsOldLine(home, relayBefore.address, "gone")}`;
+  const still = stands(relayBefore) ? [] : stillToEnd(home, relayBefore.address, isLate);
   if (devices.length === 0) {
-    return [`No phone is paired that could need the old one, so ${ends}`];
+    return [`No phone is paired that could need the old one, so ${ends}`, ...still];
   }
   if (!stands(relay)) {
     // Until then monadd names the old one first, and an app that keeps one relay keeps that.
     const later = isLate ? "A phone hears of the new one once that answers too." : "It can end once the new one answers again.";
     if (!stands(relayBefore)) {
-      return [`Neither of the two answers now, so no phone comes through one. ${endsGone}`];
+      return [`Neither of the two answers now, so no phone comes through one. ${endsGone}`, ...(isLate ? still : [])];
     }
     return relayBefore.state === "here" && relayPlace(relay.address)?.port === relayPlace(relayBefore.address)?.port
       ? [`Only the old relay answers now. monadd found it on this computer, at the port that both have. If that is the new one, ${ends}`, `If it is not, leave the line to it as it is. ${later}`]
@@ -132,7 +133,7 @@ function howItEnds({ relay, relayBefore }: { relay: RelayStanding; relayBefore: 
   const unknown = unnoted(devices);
   const tried = isProven ? "" : `, and one came through it ${tries}`;
   if (isLate && isSilent(relayBefore)) {
-    return [`The old one does not answer, so a phone hears of the new one only at home or with Tailscale on, the next time that somebody opens monad on it. ${endsGone}`];
+    return [`The old one does not answer, so a phone hears of the new one only at home or with Tailscale on, the next time that somebody opens monad on it. ${endsGone}`, ...still];
   }
   return [
     isLate
@@ -143,6 +144,7 @@ function howItEnds({ relay, relayBefore }: { relay: RelayStanding; relayBefore: 
         ? `Every phone has heard of the new one, so ${ends}`
         : `Every phone has heard of the new one. Whether they get to it monadd cannot see from here, so try that first, ${tries}. Once one came through it, ${ends}`,
     ...(isProven || isSilent(relayBefore) ? [] : [`If one does not get through: ${givenUp(home, relayBefore.address)}`]),
+    ...still,
   ];
 }
 
@@ -212,6 +214,7 @@ export function moveText({ relay, relayBefore }: WaysResponse, { keeps, drops }:
     return [];
   }
   const late = unaware(devices, keeps);
+  const isDead = isSilent([relay, relayBefore].find((one) => one?.address === keeps));
   const drop = (at: string): string => {
     if (at === relay?.address) {
       const lost = whoLoses({ relay }, devices, keeps);
@@ -220,10 +223,10 @@ export function moveText({ relay, relayBefore }: WaysResponse, { keeps, drops }:
     return `It calls the one from before that too, at ${at}, and will not any more. ${late.length === 0 ? "Every phone has heard of a later one." : `${names(late)} ${have(late)} not heard of a later one yet. ${STRANDED}`}`;
   };
   return [
-    isSilent([relay, relayBefore].find((one) => one?.address === keeps))
+    isDead
       ? `monadd calls the relay at ${keeps} now, and that one does not answer. monadd goes on calling it beside this one until you end that, in case it comes back. Until it does, a phone that is out and knows only that one does not find this computer, until it is at home or in Tailscale once. There it hears of this one.`
       : `monadd calls the relay at ${keeps} now, and goes on calling it beside this one until you end that, because a phone that is out may know only that one. A phone that comes through either of them hears of both, this one first. The app keeps only the first.`,
-    "For as long as that lasts, whoever runs the old relay goes on seeing when a phone and this computer talk, how much, and the network addresses of both. End it when you give that server back: whoever has its address next sees the same, and can keep your phones from getting through the new one too. He can read nothing and change nothing.",
+    `For as long as that lasts, ${isDead ? "whoever answers there sees" : "whoever runs the old relay goes on seeing"} when a phone and this computer talk, how much, and the network addresses of both. End it when you give that server back: whoever has its address next sees the same, and can keep your phones from getting through the new one too. He can read nothing and change nothing.`,
     ...(drops === undefined ? [] : [drop(drops)]),
   ];
 }
