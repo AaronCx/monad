@@ -10,6 +10,7 @@ import {
   hostIn,
   hostOf,
   isOnePlace,
+  isOtherNow,
   isPlaced,
   nameOf,
   namesake,
@@ -596,6 +597,12 @@ async function forgetServer(deps: RelayDeps, flags: RelayFlags): Promise<number>
     say(`The server that you ordered, ${note.ordered.host}, stays noted. ${forgetOrder(note.ordered.host)}`);
   }
   if (!(await agreed(deps, flags.yes, "uninstall"))) {
+    return 1;
+  }
+  // An order can have come to its relay since, and then there is more to end than the person was asked about.
+  const late = end ? now : await control.ways();
+  if (isOtherNow(readNote(home), one) || (late.ok && end === undefined && callsOf(late.ways).some(isTheOne))) {
+    say(`What this computer has noted of ${named(one)} is something else by now than when this command began, so nothing was changed. Run it again.`);
     return 1;
   }
   if (end && !(await end.run())) {

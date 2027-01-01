@@ -153,6 +153,14 @@ export function openOrder(note: Note): Ordered | undefined {
   return ordered && savedOnes(note).some((one) => isOnePlace(placeOf(one), placeOf(ordered))) ? undefined : ordered;
 }
 
+/** Whether the note has the server of this one by now as something else, for instance an order as the relay that came of it. */
+export function isOtherNow(note: Note, one: Saved | Ordered): boolean {
+  const all = [...savedOnes(note), openOrder(note)].filter((each) => each !== undefined);
+  const server = serverOf(one);
+  const isIt = (each: Saved | Ordered): boolean => (server !== undefined && serverOf(each) !== undefined ? serverOf(each) === server : isOnePlace(placeOf(each), placeOf(one)));
+  return !all.some((each) => isEntry(each, one)) && all.some(isIt);
+}
+
 /**
  * Notes where the relay is now, which answered at `at`. `known` is what the note had of that server until now. Of the others the one that monadd
  * `keeps` beside it is the one from before then, or else the last one. An order of another server that is still open stays.

@@ -250,17 +250,22 @@ describe.skipIf(process.platform === "win32")("the order of a server", () => {
     expect(note()).toBeUndefined();
   });
 
-  test("another server takes the place of an order that is open, and not without a word: before it is ordered, or once its address is there", async () => {
+  test("another server takes the place of an order that is open, and not without a yes: before it is ordered, or once its address is there", async () => {
     const takes = "The server that you ordered before, 198.51.100.9, is noted no more then, because monad notes one order at a time. If a server runs there, it goes on, and costs what it costs, until you delete it at the provider.\n";
-    for (const answers of [["n", "2", "1", "127.0.0.1"], ["n", "3", "127.0.0.1"]]) {
+    // Whoever orders it has read that before he opened the provider's page. Whoever has it already reads it behind its address, and is asked there.
+    for (const [answers, yes] of [[["n", "2", "1"], []], [["n", "3"], ["y"]]] as const) {
       const { order, home, starts, note, port, ports, name } = atHome();
       await starts(pastedScript(ports, [name]));
       const ordered = { host: "198.51.100.9", ports: [443] };
       writeFileSync(join(home, "relay.json"), JSON.stringify({ ordered }));
       // Until an address is there it has its place.
-      expect((await order([...answers.slice(0, -1), undefined])).code).toBe(130);
+      expect((await order([...answers, undefined])).code).toBe(130);
       expect(note()).toEqual({ ordered });
-      const { code, text } = await order(answers);
+      if (yes.length > 0) {
+        const no = await order([...answers, "127.0.0.1", "n"]);
+        expect({ code: no.code, note: note(), end: no.text.endsWith("Nothing was changed.\n") }).toEqual({ code: 1, note: { ordered }, end: true });
+      }
+      const { code, text } = await order([...answers, "127.0.0.1", ...yes]);
       expect({ code, note: note(), said: text.split(takes).length }).toEqual({ code: 0, note: { address: `127.0.0.1:${port}`, named: true }, said: 2 });
       inOrder(text, takes, answers[1] === "2" ? "  1. Open an account at a provider" : "Looking for the relay at 127.0.0.1");
     }

@@ -342,7 +342,7 @@ ${scriptFacts(script)}${
       replaces,
       ports,
       isCalled: here.length > 0,
-      asks: present !== undefined && present !== next?.address && !moving.isRenamed,
+      asks: (present !== undefined && present !== next?.address && !moving.isRenamed) || replaces !== undefined,
       changes: [
         ...(isPresent && hostOf({ address: present }) === host ? [`${host} is the server whose relay monadd calls already.`] : []),
         ...whatChanges(moving, next?.address),
@@ -388,7 +388,7 @@ ${scriptFacts(script)}${
     if (!plan) {
       return 1;
     }
-    const { ports, changes, asks, saved } = plan;
+    const { ports, changes, asks, saved, replaces } = plan;
     if (this.flags.address !== undefined && !(isOrdered && terminal.interactive)) {
       this.say(`This has your phones and this computer meet at the server ${host}${saved?.server === undefined ? ", on which monad's start script made a relay" : ""}.`);
       this.say(`${this.whatItMeans(ports, changes).join("\n")}\n`);
@@ -409,6 +409,10 @@ ${scriptFacts(script)}${
     const other = open && !isOnePlace(placeOf(open), placeOf(ordered)) ? open : undefined;
     // A server that is in the note as a relay needs no place as an order, so that of another one stays.
     const isBesideOrder = saved !== undefined && other !== undefined;
+    if (other && !isBesideOrder && !(replaces && isOnePlace(placeOf(other), placeOf(replaces)))) {
+      this.say(`Since this command began another server was ordered, ${nameOf(other, [...allIn(note), ordered])}, and monad notes one order at a time. So nothing was changed. Run the same again.`);
+      return 1;
+    }
     if (!isBesideOrder) {
       writeNote(home, { ...note, ordered });
     }
