@@ -40,6 +40,8 @@ public struct Credentials: Codable, Hashable, Sendable {
     /// Which computer this is. Its id does not say it: that is in every link, and whoever changes one can put keys of his own beside it
     /// (decision record 0014, "Proof on both sides").
     public var computerKeys: String { "\(proof.signKey) \(proof.agreeKey)" }
+    /// Its host in Tailscale when this phone was paired. Nil for a computer that had none then.
+    public var tailnetHost: String? { ProofForm.host(of: address).flatMap { $0 == ProofForm.nowhereHost ? nil : $0 } }
     public func hasOtherKeys(than link: ProofLink) -> Bool { proof.signKey != link.signKey || proof.agreeKey != link.agreeKey }
 }
 

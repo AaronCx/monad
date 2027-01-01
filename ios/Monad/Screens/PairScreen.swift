@@ -31,7 +31,7 @@ struct PairScreen: View {
                     if pairing.isLooking { scan } else { step }
                     if type.isAccessibilitySize { VStack(spacing: Look.Gap.small) { otherButtons } }
                     #if DEBUG
-                    if let terminal { TerminalView(terminal: terminal) { pairing.take($0) } }
+                    if let terminal { TerminalView(terminal: terminal) { pairing.take($0, from: .camera) } }
                     #endif
                 }
                 // In the middle while it is short. An anchor of the scroll view would keep the middle in sight also once it is long.
@@ -132,7 +132,7 @@ struct PairScreen: View {
             if isAllowed || pairing.problem == nil {
                 ZStack {
                     if isAllowed, !isPasting {
-                        CodeCamera { text in if !isPasting { pairing.take(text) } }.frame(width: 186, height: 186).clipShape(.circle)
+                        CodeCamera { text in if !isPasting { pairing.take(text, from: .camera) } }.frame(width: 186, height: 186).clipShape(.circle)
                     }
                     BigRing(size: 236, point: nil)
                     if !isAllowed {
@@ -201,6 +201,7 @@ struct PairScreen: View {
             VStack(spacing: Look.Gap.small) {
                 Text(PairingWords.pairingWith).foregroundStyle(Look.quiet)
                 Text(pairing.host).font(.headline).foregroundStyle(Look.ink).multilineTextAlignment(.center)
+                if let name = pairing.uncheckedName { small(PairingWords.unchecked(name)) }
             }
             VStack(spacing: Look.Gap.medium) {
                 Text(PairingWords.typeThese).foregroundStyle(Look.quiet)
@@ -240,6 +241,7 @@ struct PairScreen: View {
     @ViewBuilder private var mainButton: some View {
         if !pairing.isLooking {
             if let tap = pairing.tap { Button(tap) { pairing.tryAgain() }.buttonStyle(MainButton()) }
+            if pairing.canOpenSettings { OpenSettings().buttonStyle(MainButton()) }
             switch pairing.state {
             // The way that is recommended is another code, so the yes does not look like it.
             case .replace(_, _, hasOtherKeys: true): Button("Scan another code") { pairing.replace(false) }.buttonStyle(MainButton())
@@ -255,7 +257,7 @@ struct PairScreen: View {
         if pairing.isLooking {
             switch pairing.state {
             case .scan, .done: EmptyView()
-            default: Button("Go on with \(pairing.host)") { pairing.keepThisOne() }.buttonStyle(MainButton(isQuiet: true))
+            default: Button(pairing.goOnTitle) { pairing.keepThisOne() }.buttonStyle(MainButton(isQuiet: true))
             }
         } else {
             switch pairing.state {

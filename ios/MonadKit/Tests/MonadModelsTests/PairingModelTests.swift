@@ -102,6 +102,19 @@ extension AppEnvironment {
     }
 }
 
+/// Tailscale that is off, and who tried it all the same.
+private struct Off: Transport {
+    let asked: Counted
+    func send(_: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        await asked.add()
+        throw URLError(.cannotConnectToHost)
+    }
+    func open(_: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        await asked.add()
+        throw URLError(.cannotConnectToHost)
+    }
+}
+
 /// Passes everything on, and does something after each answer.
 private struct After: Transport {
     let next: any Transport
@@ -152,6 +165,286 @@ private struct After: Transport {
         #expect(again.machines.map(\.name) == ["Studio"] && again.pairing.state == .scan && !again.pairing.goesOn)
         await again.end()
     }
+
+    // MARK: At home
+
+    private static let desk = HomeAddress(host: "192.168.50.20", port: 7333), attic = HomeAddress(host: "10.0.0.7", port: 7333)
+
+    /// A computer that is not in Tailscale, and a phone that has it off, with the same bytes. All that is known of where it is comes from the code.
+    @Test func aPhoneIsPairedAtHome() async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: false), home = FakeHome([studio]), secrets = FakeSecrets(), tailnet = Counted()
+        await studio.set(homes: [Self.desk])
+        await studio.tell("Old work", turns: [("go", [.say("done")])])
+        let atHome: (inout AppEnvironment) -> Void = {
+            $0.homeNet = home.net
+            $0.transport = { Off(asked: tailnet) }
+        }
+        let app = try await phone(with: studio, secrets: secrets, atHome)
+        let pairing = app.pairing, code = await studio.openCode()
+        #expect(code.toCopy == nil)
+        // Whoever pastes it could have it from anybody.
+        pairing.take(code.onScreen)
+        #expect(pairing.state == .scan && pairing.problem == PairingWords.of(.cameraOnly))
+        pairing.take(code.onScreen, from: .camera)
+        let six = try await theSix(pairing)
+        #expect(pairing.host == "192.168.50.20" && pairing.problem == nil && !pairing.isLooking)
+        guard case .done(let four) = await studio.type(digits: six) else { Issue.record("the six digits do not fit"); return }
+        #expect(await studio.requests == ["POST /pair", "POST /pair/token"])
+        #expect(app.machines.isEmpty && secrets.has("pairing"))
+        pairing.enter(four)
+        try await eventually("paired") { pairing.state == .done(name: "192.168.50.20") }
+        try await eventually("its sessions") { app.sessions.map(\.summary.title) == ["Old work"] }
+        try await eventually("its name") { pairing.newName == "Studio" }
+        #expect(await studio.requests.prefix(4) == ["POST /pair", "POST /pair/token", "POST /pair/token", "POST /pair/token"])
+        #expect(!secrets.has("pairing") && secrets.has("ended-pairings"))
+        #expect(try app.savedComputer(studio.id)?.credentials.address == "https://monad.invalid:7443")
+        await app.end()
+        // And after the app was ended.
+        let again = try await phone(with: studio, secrets: secrets, atHome)
+        try await eventually("its sessions") { again.sessions.count == 1 }
+        #expect(again.machines.map(\.name) == ["Studio"] && again.machines[0].way.isHome && again.pairing.state == .scan && !again.pairing.goesOn)
+        #expect(await tailnet.count == 0)
+        await again.end()
+    }
+
+    /// iOS says no, and only a person can change that, in Settings. Then nobody has to tap anything here.
+    @Test(arguments: [false, true]) func aNoToTheLocalNetworkIsSaid(hasTailscale: Bool) async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio", hasTailscale: hasTailscale), FakeMachine(name: "Tower")), home = FakeHome([studio])
+        await studio.set(homes: [Self.desk])
+        await studio.set(isReachable: false)
+        home.set(isAllowed: false)
+        let (isHeld, patience) = (Switch(), Patience())
+        let app = try await phone(with: studio, tower) { services in
+            let knock = home.net.knock
+            services.homeNet = home.net
+            services.homeNet.knock = { address, key, refused in
+                await knock(address, key) {
+                    refused()
+                    isHeld.turnOn()
+                }
+            }
+            // A look is over once iOS holds up the one who greets, and not when the machine is slow.
+            services.homeNet.pause = { _ in while !isHeld.isOn { try await Task.sleep(for: .milliseconds(2)) } }
+            // Nothing goes on by itself here.
+            services.pause = { _ in await patience.wait() }
+        }
+        let pairing = app.pairing
+        pairing.take(await studio.openCode().onScreen, from: .camera)
+        try await eventually("the no") { pairing.problem != nil }
+        #expect(
+            pairing.problem == (hasTailscale
+                ? "This phone does not let monad use the local network, and no answer came through Tailscale. Allow it in Settings, or switch Tailscale on "
+                    + "here and there. This phone keeps trying."
+                : "This phone does not let monad use the local network, and the computer is there. Allow it in Settings. This phone keeps trying."))
+        #expect(pairing.canOpenSettings && pairing.tap == nil && pairing.state == .asking)
+        // Beside the camera it is about the next code.
+        pairing.readAnother()
+        #expect(!pairing.canOpenSettings)
+        pairing.keepThisOne()
+        #expect(pairing.canOpenSettings)
+        try await eventually("the pause") { patience.begun == 1 }
+        #expect(await studio.requests.isEmpty)
+        // And a question about another computer is no place for it.
+        let key = SoftwareKey()
+        try await app.add(tower.device(named: "Duo", key: key), name: "Tower", key: key)
+        pairing.readAnother()
+        pairing.take(await tower.openPairing())
+        try await eventually("the question") { pairing.isAsked }
+        #expect(pairing.problem == nil && !pairing.canOpenSettings)
+        pairing.replace(false)
+        pairing.keepThisOne()
+        #expect(pairing.state == .asking && pairing.canOpenSettings)
+
+        await app.becomeInactive()
+        isHeld.turnOff()
+        home.set(isAllowed: true)
+        await app.becomeActive()
+        pairing.isOnScreen = true
+        _ = try await theSix(pairing)
+        #expect(pairing.host == "192.168.50.20" && pairing.problem == nil && !pairing.canOpenSettings)
+        await app.end()
+    }
+
+    /// Before anybody answered it can only be said where the code leads. After that it is the one address where somebody showed the key, for good. The name
+    /// that the code has for the computer is what its maker wrote there, and it is said so.
+    @Test(arguments: [false, true]) func itSaysWhoAnswered(hasTailscale: Bool) async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: hasTailscale), home = FakeHome([studio]), read = Read()
+        let name = "studio.example.ts.net", place = "192.168.50.20"
+        await studio.set(homes: [Self.desk, Self.attic])
+        let code = await studio.openCode().onScreen
+        // Nobody is at the second one.
+        await studio.set(homes: [Self.desk])
+        let app = try await phone(with: studio) {
+            $0.homeNet = home.net
+            $0.key = { ReadingKey(key: try SoftwareKey(rawRepresentation: $0), read: read) }
+        }
+        let pairing = app.pairing
+        await studio.hold("/pair")
+        pairing.take(code, from: .camera)
+        try await eventually("asked") { await studio.isHolding }
+        #expect(pairing.host == (hasTailscale ? name : "192.168.50.20 or 10.0.0.7") && pairing.uncheckedName == nil)
+        #expect(pairing.goOnTitle == (hasTailscale ? "Go on with \(name)" : "Go on with this computer"))
+        await studio.letGo()
+        let four = try await theFour(of: studio, for: pairing)
+        func isNamedByItsPlace() -> Bool {
+            pairing.host == place && pairing.uncheckedName == (hasTailscale ? name : nil) && pairing.goOnTitle == "Go on with \(place)"
+        }
+        #expect(isNamedByItsPlace())
+        // The phone leaves the house, and nobody can be asked anywhere else.
+        await studio.set(isReachable: false)
+        home.set(isHome: false)
+        pairing.enter(four)
+        try await eventually("nobody") { pairing.problem?.contains("in no home network now") == true }
+        #expect(isNamedByItsPlace())
+        home.set(isHome: true)
+        try await eventually("paired") { pairing.state == .done(name: place) }
+        #expect(read.reasons == ["Add this phone to \(place)"] && pairing.uncheckedName == nil)
+        await app.end()
+    }
+
+    /// The code has both, and whoever comes back to the computer by the other way is still the same phone. It says what Tailscale has checked then. Nobody said
+    /// at home who is logged in there, so that is no reason to refuse it.
+    @Test func aPairingThatBeganAtHomeEndsThroughTailscale() async throws {
+        let studio = FakeMachine(name: "Studio"), home = FakeHome([studio]), read = Read()
+        await studio.set(homes: [Self.desk])
+        let app = try await phone(with: studio) {
+            $0.homeNet = home.net
+            $0.key = { ReadingKey(key: try SoftwareKey(rawRepresentation: $0), read: read) }
+        }
+        let pairing = app.pairing
+        pairing.take(await studio.openCode().onScreen, from: .camera)
+        let four = try await theFour(of: studio, for: pairing)
+        #expect(pairing.host == "192.168.50.20")
+        let networks = home.net.networks()
+        home.set(isHome: false)
+        await studio.set(login: "somebody@example.com")
+        pairing.enter(four)
+        try await eventually("paired") { pairing.state == .done(name: "studio") }
+        #expect(read.reasons == ["Add this phone to studio.example.ts.net"])
+        let saved = try #require(try app.savedComputer(studio.id))
+        #expect(saved.credentials.address == studio.address)
+        // Where it is at home was in the code, and this phone was there.
+        #expect(saved.homes == SavedHomes(addresses: [Self.desk], networks: networks))
+        await app.end()
+    }
+
+    /// What covers the app, as its question for a finger or one of iOS, makes it inactive and not more, and it is active again after that. Whoever was in the
+    /// background can be somewhere else by then, so the next question looks first. What is under way goes on in both.
+    @Test(arguments: [false, true]) func aFingerDoesNotEndWhatIsUnderWay(wasAway: Bool) async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: false), home = FakeHome([studio]), knocks = Counted(), gate = Gate(), start = ContinuousClock.now
+        await studio.set(homes: [Self.desk])
+        let app = try await phone(with: studio) { services in
+            let knock = home.net.knock
+            services.homeNet = home.net
+            services.homeNet.knock = { address, key, refused in
+                await knocks.add()
+                return await knock(address, key, refused)
+            }
+            // However slow this machine is.
+            services.homeNet.now = { start }
+            services.key = { SlowKey(key: try SoftwareKey(rawRepresentation: $0)) { await gate.wait() } }
+        }
+        let pairing = app.pairing
+        pairing.take(await studio.openCode().onScreen, from: .camera)
+        let four = try await theFour(of: studio, for: pairing)
+        await studio.hold("/pair/token")
+        pairing.enter(four)
+        try await eventually("asked") { await studio.isHolding }
+        let asked = await studio.requests.count
+        if wasAway { await app.becomeInactive() }
+        await app.becomeActive()
+        pairing.isOnScreen = true
+        await studio.letGo()
+        try await eventually("the finger") { await gate.isWaitedFor }
+        #expect(await knocks.count == 1)
+        #expect(await studio.requests.count == asked)
+        await studio.hold("/pair/token")
+        await gate.open()
+        try await eventually("the approval") { await studio.isHolding }
+        #expect(await knocks.count == (wasAway ? 2 : 1))
+        await studio.letGo()
+        try await eventually("paired") { pairing.state == .done(name: "192.168.50.20") }
+        await app.end()
+    }
+
+    /// The Keychain has the code with its addresses, so the next app looks there again. What it finds is kept with the computer.
+    @Test(arguments: [Stop.atTheDigits, .afterTheApproval]) func theAppIsEndedInTheMiddle(_ stop: Stop) async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: false), home = FakeHome([studio]), secrets = FakeSecrets()
+        await studio.set(homes: [Self.desk])
+        let app = try await phone(with: studio, secrets: secrets) {
+            $0.homeNet = home.net
+            $0.key = { SlowKey(key: try SoftwareKey(rawRepresentation: $0)) { if stop == .afterTheApproval { await studio.hold("/pair/token") } } }
+        }
+        app.pairing.take(await studio.openCode().onScreen, from: .camera)
+        let six = try await theSix(app.pairing)
+        if stop == .afterTheApproval {
+            app.pairing.enter(try await theFour(of: studio, for: app.pairing))
+            try await eventually("the approval") { await studio.isHolding }
+        }
+        await app.end()
+        await studio.letGo()
+
+        let again = try await phone(with: studio, secrets: secrets) { $0.homeNet = home.net }
+        #expect(again.pairing.goesOn)
+        if stop == .atTheDigits {
+            #expect(try await theSix(again.pairing) == six && again.pairing.host == "192.168.50.20")
+            try await finish(again.pairing, with: studio)
+        }
+        try await eventually("paired") { again.pairing.state == .done(name: "192.168.50.20") }
+        try await eventually("online") { again.machines.first?.reach == .online }
+        #expect(try again.savedComputer(studio.id)?.homes == SavedHomes(addresses: [Self.desk], networks: home.net.networks()))
+        #expect(await studio.deviceList == ["Duo"] && !secrets.has("pairing"))
+        await again.end()
+    }
+
+    /// Two codes with addresses at home, one after the other. Each goes to the computer that it is of.
+    @Test func eachCodeHasAWayOfItsOwn() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio", hasTailscale: false), FakeMachine(name: "Tower", hasTailscale: false))
+        await studio.set(homes: [Self.desk])
+        await tower.set(homes: [Self.attic])
+        let home = FakeHome([studio, tower]), app = try await phone(with: studio, tower) { $0.homeNet = home.net }, pairing = app.pairing
+        pairing.take(await studio.openCode().onScreen, from: .camera)
+        _ = try await theSix(pairing)
+        pairing.readAnother()
+        pairing.take(await tower.openCode().onScreen, from: .camera)
+        try await eventually("the other one") { pairing.six != nil && pairing.host == "10.0.0.7" }
+        #expect(await tower.requests == ["POST /pair", "POST /pair/token"])
+        #expect(await studio.requests == ["POST /pair", "POST /pair/token"])
+        try await finish(pairing, with: tower)
+        #expect(app.machines.map(\.id) == [tower.id])
+        await app.end()
+    }
+
+    /// It began with the link, and Tailscale is off. The code on the screen is of the same pairing and says where the computer is at home.
+    @Test func theCodeOfTheScreenBringsTheWayHome() async throws {
+        let studio = FakeMachine(name: "Studio"), home = FakeHome([studio])
+        await studio.set(homes: [Self.desk])
+        await studio.set(isReachable: false)
+        let app = try await phone(with: studio) { $0.homeNet = home.net }, pairing = app.pairing, code = await studio.openCode()
+        pairing.take(try #require(code.toCopy))
+        try await eventually("no answer") { pairing.problem?.contains("No answer from studio.example.ts.net.") == true }
+        pairing.readAnother()
+        pairing.take(code.onScreen, from: .camera)
+        _ = try await theSix(pairing)
+        #expect(pairing.host == "192.168.50.20" && pairing.uncheckedName == "studio.example.ts.net" && !pairing.isLooking)
+        await app.end()
+    }
+
+    /// Somebody made another code since. The computer's own door hangs up on whoever comes with the first one, and only that code is over.
+    @Test func theDoorAtHomeDoesNotKnowTheCodeAnyMore() async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: false), home = FakeHome([studio])
+        await studio.set(homes: [Self.desk])
+        let app = try await phone(with: studio) { $0.homeNet = home.net }, old = await studio.openCode().onScreen
+        let new = await studio.openCode().onScreen
+        app.pairing.take(old, from: .camera)
+        try await eventually("over") { app.pairing.problem == PairingWords.of(.ended(.unknownThere)) }
+        #expect(await studio.requests == ["POST /pair"])
+        app.pairing.take(new, from: .camera)
+        try await finish(app.pairing, with: studio)
+        await app.end()
+    }
+
+    // MARK: One after the other
 
     /// The screen is for the next computer then.
     @Test func anotherComputerAfterTheFirst() async throws {
