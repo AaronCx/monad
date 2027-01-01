@@ -1,7 +1,7 @@
 # 0026: The next AI goes on at a limit
 
 Date: 2027-01-01
-Status: accepted. Built at the computer. The app has no screen for it yet.
+Status: accepted. Built at the computer, with the requests for a phone. The app has no screen for it yet.
 Context: who works with an agent on a plan reaches its limit in the middle of something: for some hours, or until next week. The
 chat then ends with the vendor's sentence, and whoever has another agent, or a model of their own, starts a new chat there and
 tells it everything once more. Until now a chat never left its harness (records 0016, 0017, 0020, 0021 and 0025).
@@ -49,7 +49,8 @@ the time at which the vendor says that it ends, if the vendor says one (`package
   chats and what that costs, as record 0017 has it, and what holds for all of them, and takes the word AGREE. It writes into
   monadd's database itself, like `monad permissions` (record 0018): monadd has no request that adds somebody, because every
   program of the person's can read its token. `GET` and `PUT /v1/app/next` read the list, sort it, shorten it and empty it, and
-  refuse an id that is not on it.
+  refuse an id that is not on it. A paired phone can do the same with `GET` and `PUT /app/v1/next` (capability `next-v1`). That needs no
+  signature, because the person agreed at the computer to everybody who is on it.
 - **Another order and a shorter list need no word,** because nobody gets anything by them, unless there is something new to read
   about one that stays: another address, or that it costs money now.
 - **Switching it off moves no chat.** After `monad next off` nobody takes over any more. But a chat that another AI has by then stays with
@@ -144,7 +145,11 @@ short chat and not a long one, one with 32,768 has room, and the line says "has 
 `monad back <session>` gives the chat to the AI that it began with: in its own conversation, with the model and the effort that it
 had there. Nothing is sent. Its next message brings what was done meanwhile, or the whole chat where its conversation is gone. It
 works before the limit is over too, and then the next message can be passed on again. "Nothing asks" ends with it, and so does a
-review or a fix that the first AI cannot do. While an answer runs it is refused. Done twice, it does no harm.
+review or a fix that the first AI cannot do. What a phone signed for the other AI and is still on its way counts no more, as at the
+takeover. While an answer runs it is refused. Done twice, it does no harm.
+
+A paired phone can do it with `POST /app/v1/sessions/:id/back` where it may write to the chat, so never in a review. That needs no
+signature either, because the first AI had the chat already, and asks.
 
 monad never does this by itself. Another harness cannot be chosen for a chat otherwise, as before. Where somebody stands in, the
 refusal says how to go back.
@@ -174,7 +179,8 @@ The owner can still decide each of these otherwise:
 - It shows no percentages of a plan, and tells nobody when the first AI can work again.
 - It does not stop a command that detached itself.
 - It sends no picture and no text file of an earlier message again.
-- A phone has no request for it yet, neither for the list nor for the way back. It sees in a chat who stands in for whom.
+- The app shows nothing of it yet but the line in the chat. monadd has the rest for a phone: the requests for the list and for the way back,
+  and `standsIn` in a session's summary, which says who stands in for whom and until when (record 0014). Nobody is put on the list by a phone.
 
 ## What gets worse
 
@@ -230,4 +236,7 @@ server that refuses the chat for its length), `packages/engine/test/next-at-limi
 close, another mode and a crash in each, and the way back), `next-tables.test.ts` (the list, who has the chat, an older monadd),
 `story.test.ts` and `handovers.test.ts` (the record: each vendor's log, forged lines, secrets, sizes, random logs),
 `next-record.test.ts` (when it is sent, and when not), `apps/daemon/test/next.test.ts` (the sentences, the marks, which chats, the
-routes), `apps/cli/test/next.test.ts` and `back.test.ts` (the commands, also with a real monadd).
+routes), `app-next.test.ts` (the phone's requests, each of `next-examples.json` against its answer), `next-monadd.test.ts` (a whole monadd
+with the real Claude Code and Codex, also one that is killed before and after the chat changes hands), `apps/cli/test/next.test.ts` and
+`back.test.ts` (the commands, also with a real monadd), `packages/protocol/test/next-examples.test.ts` (the shapes, and that the builds 7 and
+8 of the app can read the log).

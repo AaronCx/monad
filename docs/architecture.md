@@ -322,7 +322,7 @@ every request:
   `DELETE /v1/app/permissions/skip` or `/auto` takes it from all of them. No request lets a phone do it.
 - `GET /v1/app/next` (decision record 0026): who goes on at a limit, how each one stands after a new look, and who else can be on the list.
   `PUT` with `{"entries":[...]}` sorts it, shortens it or empties it, and refuses an id that is not on it: no request adds anybody.
-  `POST /v1/sessions/<id>/back` with `{}` gives a session to its first AI again and answers `{"changed":...}`. No route for a phone does any of this yet.
+  `POST /v1/sessions/<id>/back` with `{}` gives a session to its first AI again and answers `{"changed":...}`. A phone has routes of its own for both (`next-v1`, below).
 - `PATCH /v1/sessions/<id>` (Link): `{ "title": "..." }` sets a manual title that prompt
   derivation never overwrites; `{ "title": null }` re-derives it from the first prompt.
   `session/list` over ACP carries the title in `SessionInfo.title`.
