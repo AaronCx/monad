@@ -3257,6 +3257,9 @@ export class SessionManager {
           const waited = session.heldFor;
           session.heldFor = undefined; // Another model was for the one before. This one has its own, and goes on from the next message.
           this.waitsAnew(session, waited);
+          if (this.mustGet(id).mode !== "interactive") {
+            this.leaveUltracode(id, by); // As at the switch to that mode, when another one had the session.
+          }
           return true;
         } catch (error) {
           if (!(error instanceof BackendChangedError)) {

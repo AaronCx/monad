@@ -1499,6 +1499,28 @@ describe("the way back to the first AI", () => {
     expect(s.log(id).at(-1)).toBe("line: Claude goes on here from your next message.");
   });
 
+  test("does not give back the effort ultracode in a mode that cannot have it, and does where the chat is one to talk with again", async () => {
+    const by = { kind: "device", deviceId: "phone", name: "Phone" } as const;
+    for (const [modes, effort, more] of [[["fix"], "xhigh", ["options_changed"]], [["fix", "interactive"], "ultracode", []]] as const) {
+      const s = monad({ list: [LOOP] });
+      const id = await s.session({ ...CLAUDE, model: "opus", effort: "ultracode" });
+      const turn = await s.ask(id, "Mend it.");
+      (await s.nextTurn(() => turn.end(atLimit()))).end();
+      await s.isOver(id);
+      for (const mode of modes) {
+        await s.manager.setMode(id, mode);
+      }
+      expect([await s.manager.goBack(id, by), s.store.get(id)]).toMatchObject([true, { backend: "claude-acp", model: "opus", effort, mode: modes.at(-1) }]);
+      // The line first, and then what everybody reads of another effort, with who wanted the return.
+      const log = s.store.replay(id);
+      expect(log.slice(-1 - more.length).map(({ kind }) => kind)).toEqual(["error", ...more]);
+      if (more.length > 0) {
+        expect(log.at(-1)?.payload).toEqual({ backend: "claude-acp", model: "opus", effort, by: "Phone", deviceId: "phone" });
+      }
+      expect((await s.ask(id, "Thanks.", { signed: true })).record).toMatchObject({ backend: "claude-acp", effort });
+    }
+  });
+
   test("a message that comes while the other one's program ends goes to the first one, behind the line", async () => {
     const { id, ...s } = await stoodIn();
     const ends = gate();
