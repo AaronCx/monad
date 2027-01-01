@@ -180,14 +180,15 @@ Built 2026-12-31 on `feat/phone-pair-at-home`, on top of the way home, the photo
 
 | Command | Result |
 |---|---|
-| `make test` | 2,537 pass, 0 fail: 1,062 of the engine (`MonadKit`), 1,475 of what the screens know and do (`MonadModels`) |
+| `make test` | 2,542 pass, 0 fail: 1,063 of the engine (`MonadKit`), 1,479 of what the screens know and do (`MonadModels`) |
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and of the code in the place of a camera is in the release |
-| the UI tests and the pictures of it | in a simulator of the iPhone Duo with iOS 27.1, folded: the three new screen tests passed, and three older ones of a pairing. The new pictures were looked at in light, not in dark. The other screen tests were only compiled |
+| the UI tests and the pictures of it | in a simulator of the iPhone Duo with iOS 27.1, folded: the three new screen tests passed, and three older ones of a pairing. The new pictures were looked at in light, not in dark. The other screen tests were only compiled, and so were all of them after the last changes to what the app says |
 | `make realtest`, an iPhone | not tried: the made-up computer of that test has Tailscale |
 
 - **Nobody hears of the pairing before he has shown the key of the code.** The phone greets all addresses at home at once, and Tailscale a second later where the code has a name there. The first one with the key is asked, and the connection that
   takes the question compares the key once more. A pairing never goes through a relay.
 - **The screen names whoever answered by what was proved.** At home that is an address. What a code calls its computer stands below it, as a name that was not checked. Only Tailscale's certificate shows that a name is true.
+  Until somebody has answered, also after a new start of the app, it names every place that the code leads to.
 - **Such a code is for the camera only.** A pasted one is not taken, and nothing else can open one in the app. A code is known by the id of its pairing, because the screen and the link to copy have different texts for the same one. Where they
   differ in more than the addresses at home, one of the two was changed. The code is over then, unless this phone had already confirmed it.
 - **The phone keeps where the pairing found the computer**, and hears at home when the computer gets Tailscale or a relay. No new pairing is needed for either. A list of ways that leaves none is not taken, because the phone could never hear a better one.
@@ -198,7 +199,7 @@ Limits that remain:
 - The simulator has no camera, and it does not ask about the local network. So no one has seen when iOS asks during a pairing, what a no does to it and whether it goes on by itself after a yes. Guest networks, a firewall, two routers and the phone's
   own hotspot were not tried either, nor whether a camera reads the longest code from a terminal.
 - A phone in no private network greets nobody at home, so a VPN into the house is not enough for a pairing.
-- When the router gives the computer another address while the phone is away, the name in `.local` or a new pairing helps.
+- When the router gives the computer another address while the phone is away, the name in `.local` or a new pairing helps. A router with another range of addresses is another network to the phone. It does not ask for that name there, and says to add the computer once more.
 
 ## Pictures in a message
 
