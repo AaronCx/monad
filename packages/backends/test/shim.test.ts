@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { requireNode } from "../src/codex/harness.ts";
 import { type AcpHarness, createClaudeBackend, HARNESSES, lookAtHarness, prepareCodexStart, resolveBackendCommand, withNodeFolder } from "../src/index.ts";
@@ -9,6 +10,8 @@ import { nodeBehind } from "../src/shim.ts";
 import { THIS_KIND } from "./fixtures/codex.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 import { alive, stillAlive } from "./native/helpers.ts";
+
+const FAKE_AGENT = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
 
 /**
  * Decision record 0007: a version manager's shim under the name node picks its node by the files of the folder it runs in, and for a
@@ -45,6 +48,22 @@ describe.skipIf(process.platform === "win32")("a version manager's shim under th
   const started = () => lines("started").map(Number);
   const env = (...folders: string[]) => ({ PATH: folders.map((folder) => join(root, folder)).join(":"), MONAD_HOME: join(root, "monad"), HOME: join(root, "home") });
   const failure = (asked: Promise<unknown>) => asked.then(() => "", (error: Error) => error.message);
+  /** A session goes by monadd's own environment for the node. */
+  const asMonadd = async <T>({ PATH, MONAD_HOME }: { PATH: string; MONAD_HOME: string }, during: () => Promise<T>): Promise<T> => {
+    const before = { PATH: process.env.PATH, MONAD_HOME: process.env.MONAD_HOME };
+    Object.assign(process.env, { PATH, MONAD_HOME });
+    try {
+      return await during();
+    } finally {
+      for (const [name, value] of Object.entries(before)) {
+        if (value === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = value;
+        }
+      }
+    }
+  };
   const until = async (condition: () => boolean) => {
     for (let waited = 0; !condition(); waited += 10) {
       expect(waited).toBeLessThan(20_000);
@@ -180,6 +199,29 @@ describe.skipIf(process.platform === "win32")("a version manager's shim under th
     }
   });
 
+  test("where it starts none, the session's log, which a phone reads, names no folder of the person's", async () => {
+    shim("asdf/shims/node", "echo 'No version is set for node' >&2; exit 126");
+    const own = env("asdf/shims");
+    const store = new SessionStore({ dbPath: ":memory:" });
+    const agent = { HOME: own.HOME, PATH: "/usr/bin:/bin" };
+    const first = new SessionManager({ store, createBackend: createClaudeBackend({ command: [process.execPath, FAKE_AGENT], env: agent }) });
+    const { id } = await first.create({ cwd: join(root, "home") });
+    await first.shutdown();
+    const manager = new SessionManager({ store, createBackend: createClaudeBackend({ nodeDir: empty, env: agent }) });
+    const said = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const error = await asMonadd(own, () => manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "hello" }] }).then(() => undefined, (error: Error) => error));
+      expect(error?.message).toContain(join(root, "asdf/shims/node"));
+      const log = store.replayKinds(id, ["error"]);
+      expect(log).toMatchObject([{ payload: { message: expect.stringContaining("Claude Code is not set up for monad. On the computer run: monad harness") } }]);
+      expect(JSON.stringify(log)).not.toContain(root);
+    } finally {
+      said.mockRestore();
+      await manager.shutdown();
+      store.close();
+    }
+  });
+
   test("whatever runs below that node finds the node and the npx of that version first: the look, a session, and Codex", async () => {
     const real = node("installs/22/bin/node");
     shim("asdf/shims/node", `exec '${real}' "$@"`);
@@ -189,21 +231,11 @@ describe.skipIf(process.platform === "win32")("a version manager's shim under th
 
     const folder = join(root, "home", "project");
     mkdirSync(folder);
-    const before = { PATH: process.env.PATH, MONAD_HOME: process.env.MONAD_HOME };
     const store = new SessionStore({ dbPath: ":memory:" });
-    // A session goes by monadd's own environment for the node, and has the rest from here.
     const manager = new SessionManager({ store, createBackend: createClaudeBackend({ nodeDir: empty, env: { HOME: own.HOME, PATH: "/usr/bin:/bin" } }) });
     try {
-      Object.assign(process.env, { PATH: own.PATH, MONAD_HOME: own.MONAD_HOME });
-      expect(await failure(manager.create({ cwd: folder }))).not.toBe("");
+      expect(await asMonadd(own, () => failure(manager.create({ cwd: folder })))).not.toBe("");
     } finally {
-      for (const [name, value] of Object.entries(before)) {
-        if (value === undefined) {
-          delete process.env[name];
-        } else {
-          process.env[name] = value;
-        }
-      }
       await manager.shutdown();
       store.close();
     }

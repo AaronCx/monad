@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import { isBunForNode, realPath, versionManagerShim } from "@aaroncx/checks";
 import type { BackendFactory, BackendHooks, SessionBackend } from "@aaroncx/engine";
-import { isPathInside, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import { BackendSetupError, isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
 import type { AcpHarness, CommandLine } from "./harness.ts";
@@ -1410,6 +1410,16 @@ const startsFresh = (hooks: BackendHooks, error?: unknown): string => {
   return error === undefined ? clause : `${clause}${leadsTo}${errorMessage(error)}`;
 };
 
+/** What a session starts. A person sets it up once, and why it is not there names folders of theirs: that is for the computer, and no phone. */
+async function programOf(nodeDir: string | undefined, signal: AbortSignal | undefined): Promise<CommandLine> {
+  try {
+    return await resolveBackendCommand(process.env, nodeDir, undefined, signal);
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw new BackendSetupError(errorMessage(error), "Claude Code is not set up for monad. On the computer run: monad harness");
+  }
+}
+
 /**
  * BackendFactory for SessionManager. Per session it spawns the vendor agent
  * and either creates a fresh vendor session (session/new) or, when the
@@ -1425,7 +1435,7 @@ const startsFresh = (hooks: BackendHooks, error?: unknown): string => {
  */
 export function createClaudeBackend(options: ClaudeBackendOptions = {}): BackendFactory {
   return async (record, hooks: BackendHooks, signal) => {
-    const { argv: command, nodeFolder } = options.command ? { argv: options.command } : await resolveBackendCommand(process.env, options.nodeDir, undefined, signal);
+    const { argv: command, nodeFolder } = options.command ? { argv: options.command } : await programOf(options.nodeDir, signal);
     // Read off the record this start was handed, the same one the fresh and
     // restore paths below open with, so both carry identical options.
     const traits: VendorSessionTraits = {
