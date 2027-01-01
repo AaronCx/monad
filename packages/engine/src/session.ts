@@ -812,6 +812,11 @@ interface Takeover {
   isAtNoLimit?: boolean;
   /** Who could not go on with this message, and why: the clause of each for a sentence, by its name (aiOf). */
   failed: Map<string, string>;
+  /**
+   * Those of them that only could not be looked at. At this limit that is not tried again. The next one can come hours later, and then a
+   * model on a computer that was asleep can be there.
+   */
+  unseen: Set<string>;
   /** The same of those that the one that starts now stands behind in the list. */
   passed: Map<string, string>;
   /** Aborted by what ends the change at once: a Stop, a close, the end of monadd, another mode. */
@@ -2660,7 +2665,8 @@ export class SessionManager {
       session.takeover = {
         limit: { ai: aiOf(runsOn.backend, runsOn.model), says: `${from.name} ${atItsLimit(error.until)}`, error },
         from: { from, ...(error.until === undefined ? {} : { until: error.until }), ...(said === undefined ? {} : { said }) },
-        failed: before?.failed ?? new Map(),
+        failed: new Map([...(before?.failed ?? [])].filter(([ai]) => !before?.unseen.has(ai))),
+        unseen: new Set(),
         passed: new Map(),
         ends: new AbortController(),
         lateAt: 0,
@@ -2795,7 +2801,8 @@ export class SessionManager {
     const had = this.store.next.ofSession(session.id);
     const passed = new Map(takeover.failed);
     let chosen: NextAi | undefined;
-    for (const entry of this.store.next.list()) {
+    const list = this.store.next.list();
+    for (const [at, entry] of list.entries()) {
       if (entry.ai === aiOf(hasChat.backend, hasChat.model) || passed.has(entry.ai)) {
         continue;
       }
@@ -2803,11 +2810,12 @@ export class SessionManager {
       const why =
         whyPassedOver(entry, had.find(({ ai }) => ai === entry.ai), this.next?.receiverOf(entry), prompt) ??
         (await inTime(takeover, (this.next as NextAis).whyNotNow(entry, { hasPicture: hasPicture(prompt) })).catch((error) => {
-          // One that cannot be judged is no reason to ask no other. For this message it is not looked at again, which could take as long once more.
+          // One that cannot be judged is no reason to ask no other. At this limit it is not looked at again, which could take as long once more.
           const unknown = "could not be looked at";
           if (!takeover.ends.signal.aborted) {
             console.error(`monadd: whether ${entry.ai} can go on in session ${session.id} is not known: ${errorMessage(error)}`);
             takeover.failed.set(entry.ai, `${entry.name} ${unknown}`);
+            takeover.unseen.add(entry.ai);
           }
           return unknown;
         }));
@@ -2816,6 +2824,7 @@ export class SessionManager {
       }
       if (why === undefined) {
         chosen = entry;
+        list.slice(at + 1).forEach(({ ai }) => passed.delete(ai)); // One behind it can have failed before.
         break;
       }
       passed.set(entry.ai, `${entry.name} ${why}`);

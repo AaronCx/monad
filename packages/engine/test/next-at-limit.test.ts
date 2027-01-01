@@ -586,7 +586,7 @@ describe("who is passed over, and is named with the reason", () => {
     expect(s.log(id).at(-1)).toContain("Nobody could take over: Codex could not be looked at.");
   });
 
-  test("one that could not be looked at, or not in its time, is not looked at again for the same message", async () => {
+  test("one that could not be looked at, or not in its time, is not looked at again at the same limit, and at the next one it is", async () => {
     for (const look of [() => Promise.reject(new Error("no such file")), () => gate().wait()]) {
       const { id, turn, ...s } = await working({ list: [CODEX, LOCAL, OPENCODE], nextStartMs: 200 });
       s.world.looking = (ai) => (ai === CODEX.ai ? look() : undefined);
@@ -596,12 +596,17 @@ describe("who is passed over, and is named with the reason", () => {
         },
       };
       const second = await s.nextTurn(() => turn.end(atLimit()));
-      second.end(atLimit());
-      await s.isOver(id);
       expect(s.world.looks.map(([ai]) => ai)).toEqual([CODEX.ai, LOCAL.ai, OPENCODE.ai]);
+      // That one can work on the message for hours. A computer that slept is awake by then, and who did not start stays out.
+      s.world.looking = undefined;
+      const third = await s.nextTurn(() => second.end(atLimit()));
+      third.end();
+      await s.isOver(id);
+      expect(s.world.looks.slice(3).map(([ai]) => ai)).toEqual([CODEX.ai]);
       expect(s.log(id).slice(2)).toEqual([
         `line: ${CLAUDE_AT_LIMIT} Codex could not be looked at, qwen3:8b could not start, so opencode goes on here with your message.`,
-        `error of opencode-acp: opencode ${atItsLimit(UNTIL)}. Nobody could take over: Codex could not be looked at, qwen3:8b could not start. ${NOT_FINISHED}`,
+        `line: opencode ${atItsLimit(UNTIL)}. Codex goes on here with your message.`, // Who stands behind it in the list is no reason for it.
+        "end of codex-acp: end_turn",
       ]);
     }
   });
