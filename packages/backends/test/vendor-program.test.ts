@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { createClaudeBackend } from "../src/index.ts";
-import { childrenOf, endPrograms } from "../src/process-tree.ts";
+import { childrenOf, endPrograms, isRunning } from "../src/process-tree.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 // Not process.kill(pid, 0): on Linux that finds one that has ended, too, until somebody takes it away, and for monad that one is gone.
 import { alive } from "./native/helpers.ts";
@@ -121,7 +121,8 @@ posix("the program that the adapter started", () => {
     await say(manager, id);
     const [adapter] = pids("start") as [number];
     process.kill(adapter, "SIGKILL");
-    await until(() => !alive(adapter));
+    // Until monad has taken it away, and so knows of its end. Before that, Linux has it as ended already, and a message would still go to it.
+    await until(() => !isRunning(adapter));
     const next = say(manager, id);
     await until(() => pids("start").length === 2);
     expect(alive(pids("program")[0] as number)).toBe(false);
