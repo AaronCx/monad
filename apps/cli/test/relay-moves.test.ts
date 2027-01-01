@@ -26,6 +26,9 @@ setDefaultTimeout(60_000);
 const CLI_MAIN = join(import.meta.dir, "..", "src", "main.ts");
 const [A, B, C] = ["me@a.example.net", "me@b.example.net", "me@c.example.net"] as const;
 const STRANDED = "Away from home and without Tailscale, such a phone does not find this computer until it was at home or in Tailscale once.";
+const ONLY_NEAR = "For as long as that is so, your phones reach this computer only at home or through Tailscale, where that is set up.";
+/** Nobody answers there any more: where the line stood, and where it never did. */
+const GONE = "(?:the connection ended|it takes no connection \\(ECONN[A-Z]+\\))";
 
 let daemons: TestDaemon[] = [];
 let relays: Array<{ close(): void }> = [];
@@ -173,7 +176,7 @@ Pocket has not heard of the new relay yet. It last came through the old one, on 
     await asks(pad, a.port);
     expect(await list()).toEndWith(`\nEvery phone has heard of the new one, so this ends the line to the old one: monad relay uninstall ${A}\n`);
     const yes = await a.run(uninstallRelay);
-    expect({ code: yes.code, end: yes.text.split("Go on? [y/N] ")[1], lost: yes.text.includes("Away from home") }).toEqual({ code: 0, end: `\nmonadd calls only the relay at ${b.address} now.\n`, lost: false });
+    expect({ code: yes.code, end: yes.text.split("Go on? [y/N] ")[1], lost: yes.text.includes("Away from home") }).toEqual({ code: 0, end: `\nmonadd calls only the relay at ${b.address} now.\nThe line to the relay at ${b.address} stands.\n`, lost: false });
     expect({ places: await places(), files: a.server.files(), note: note(), file: existsSync(join(home, "relay-before.json")) }).toEqual({ places: [b.address, undefined], files: [], note: noted(b), file: false });
     expect(await asks(pad, b.port)).toEqual([b.port]);
   });
@@ -186,7 +189,7 @@ Pocket has not heard of the new relay yet. It last came through the old one, on 
 monadd then calls only the relay at ${a.address}, the one from before, which is the present one again.
 The relay that Pocket has heard of last is another one than that at ${a.address}. ${STRANDED}
 `);
-    expect(text).toEndWith(`\nmonadd calls only the relay at ${a.address} now.\n`);
+    expect(text).toEndWith(`\nmonadd calls only the relay at ${a.address} now.\nThe line to the relay at ${a.address} stands.\n`);
     expect({ places: await places(), note: note(), files: b.server.files() }).toEqual({ places: [a.address, undefined], note: noted(a), files: [] });
     await stand();
     expect(await asks(phones[1] as TestPhone, a.port)).toEqual([a.port]);
@@ -239,9 +242,25 @@ The relay that Pocket has heard of last is another one than that at ${a.address}
 monadd then calls only the relay at ${b.address}.
 Go on? [y/N] 
 monadd calls only the relay at ${b.address} now.
+The line to the relay at ${b.address} stands.
 `,
     });
     expect({ places: await places(), note: note() }).toEqual({ places: [b.address, undefined], note: noted(b) });
+  });
+
+  test("ends while the one that stays does not answer: that is said before the yes, and behind it how that one stands", async () => {
+    // Once the new one is taken off, and once the old one, and each time nobody is at the other one.
+    for (const ends of ["new", "old"] as const) {
+      const { a, b, places, ways } = await moved(1, "Pocket");
+      const [off, stays] = ends === "new" ? [b, a] : [a, b];
+      await stays.server.remove();
+      await waitFor(async () => [(await ways()).relay, (await ways()).relayBefore].find((relay) => relay?.address === stays.address)?.state === "unreachable", "the end of the line that is to stay");
+      const { code, text } = await off.run(uninstallRelay);
+      expect({ code, places: await places() }).toEqual({ code: 0, places: [stays.address, undefined] });
+      const [before = "", after = ""] = text.split("Go on? [y/N] ");
+      expect(before).toMatch(new RegExp(`\nThere is no line to the relay at ${stays.address}: ${GONE}\\. monadd tries again\\. ${ONLY_NEAR.replaceAll(".", "\\.")}\n`));
+      expect(after).toMatch(new RegExp(`\nmonadd calls only the relay at ${stays.address} now\\.\nThere is no line to the relay at ${stays.address}: ${GONE}\\. monadd tries again\\.\n$`));
+    }
   });
 });
 
@@ -355,6 +374,7 @@ describe("a relay that was put in by hand", () => {
     expect(await unexpose(first)).toEqual({
       code: 0,
       text: `monadd calls only the relay at ${second.address} now.
+The line to the relay at ${second.address} stands.
 What came through the one at ${first.address} was cut. If you run that one, it goes on until you stop it.
 Pocket has not heard of the relay at ${second.address} yet. ${STRANDED}
 `,
@@ -417,6 +437,28 @@ Pocket has not heard of the relay at ${second.address} yet. ${STRANDED}
     ]);
     expect({ code, places: await places() }).toEqual({ code: 1, places: [undefined, undefined] });
     expect(text).toEndWith("\nthe relays that monadd calls are others by now than when this command began, so it changed nothing at monadd. Run it again.\n");
+  });
+
+  test("and a phone that has not asked since monadd notes what each heard: nothing is claimed of it", async () => {
+    const s = await computer("Pocket");
+    const [first, second] = [await byHand(s.name), await byHand(s.name)];
+    const terminal = new FakeTerminal({ answers: ["y", "y"] });
+    for (const { address } of [first, second]) {
+      expect(await exposeRelay({ control: s.control, terminal, yes: false, address, home: s.home })).toBe(0);
+    }
+    expect(terminal.output).toContain("\nPocket has not heard of the new relay yet, as far as monadd knows.\n");
+    const end = new FakeTerminal();
+    expect(await unexposeRelay({ control: s.control, terminal: end, address: second.address })).toBe(0);
+    expect(end.output).toEndWith(`\nmonadd does not know whether Pocket has heard of the relay at ${first.address}. If not: ${STRANDED}\n`);
+  });
+
+  test("ends although the other one does not answer: that is said, with the way back", async () => {
+    const { first, expose, unexpose, places } = await exposed("Pocket");
+    const address = `127.0.0.1:${ownPort()}`;
+    await expose({ address });
+    const { code, text } = await unexpose(first);
+    expect({ code, places: await places() }).toEqual({ code: 0, places: [address, undefined] });
+    expect(text).toContain(`\nThere is no line to the relay at ${address}: it takes no connection (ECONNREFUSED). monadd tries again.\n${ONLY_NEAR} monad device expose --relay ${first.address} has monadd call the other one again.\n`);
   });
 
   test("as somebody types it: the list, and the end of one of the two", async () => {

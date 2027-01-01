@@ -12,6 +12,8 @@ import { isYes, type Terminal } from "./terminal.ts";
  * moves"). The relay itself is `monad relay` (relay.ts), on another machine or on this one.
  */
 
+const stands = (relay: RelayStanding | undefined): boolean => relay?.state === "connected" || relay?.state === "here";
+
 /** How a relay stands that the person named. */
 function standing({ address, name, state, error }: RelayStanding): string {
   switch (state) {
@@ -60,16 +62,29 @@ const have = (devices: readonly DeviceSummary[]): string => (devices.length === 
 /** The phones whose last answer did not have the relay at `address` in front, as far as monadd knows. An app that keeps one relay knows another one then, or none. */
 const unaware = (devices: readonly DeviceSummary[], address: string): DeviceSummary[] => devices.filter(({ relays }) => !relays?.some((relay) => relay.address === address && relay.heard));
 
+/** Those of which monadd has noted nothing that helps here: they have not asked since it began to, or heard last of a relay that it calls no more. */
+const unnoted = (devices: readonly DeviceSummary[]): DeviceSummary[] => devices.filter(({ relays }) => !relays?.some(({ heard }) => heard));
+
 const STRANDED = "Away from home and without Tailscale, such a phone does not find this computer until it was at home or in Tailscale once.";
+const ONLY_NEAR = "For as long as that is so, your phones reach this computer only at home or through Tailscale, where that is set up.";
 
 /** Whom it hits that of the two relays only the one at `stays` is called from now on. Nothing where every phone knows that one. */
 export function whoLoses({ relay }: WaysResponse, devices: readonly DeviceSummary[], stays: string): string[] {
   const lost = unaware(devices, stays);
-  if (lost.length === 0) {
-    return [];
-  }
-  const why = stays === relay?.address ? `${names(lost)} ${have(lost)} not heard of the relay at ${stays} yet.` : `The relay that ${names(lost)} ${have(lost)} heard of last is another one than that at ${stays}.`;
-  return [`${why} ${STRANDED}`];
+  const unknown = unnoted(lost);
+  const others = lost.filter((device) => !unknown.includes(device));
+  const why =
+    stays === relay?.address ? `${names(others)} ${have(others)} not heard of the relay at ${stays} yet.` : `The relay that ${names(others)} ${have(others)} heard of last is another one than that at ${stays}.`;
+  return [
+    ...(others.length === 0 ? [] : [`${why} ${STRANDED}`]),
+    ...(unknown.length === 0 ? [] : [`monadd does not know whether ${names(unknown)} ${have(unknown)} heard of the relay at ${stays}. If not: ${STRANDED}`]),
+  ];
+}
+
+/** That the one of the two that stays does not answer, for who is about to end the other one. Nothing where it stands, or where nobody is there for whom it would be called. */
+export function whatStays({ relay, relayBefore }: WaysResponse, stays: string): string[] {
+  const left = [relay, relayBefore].find((one) => one?.address === stays);
+  return left && left.state !== "nobody_paired" && !stands(left) ? [`${standing(left)} ${ONLY_NEAR}`] : [];
 }
 
 /** Which phones have heard of the present relay, and how the line to the old one ends. Nothing while monadd calls only one. */
@@ -81,7 +96,7 @@ export function whoHeard({ relay, relayBefore }: WaysResponse, devices: readonly
   const lines = devices.map((device) => {
     const [came, cameBefore] = [through(device, relay.address), through(device, relayBefore.address)];
     return unaware([device], relay.address).length > 0
-      ? `${displayText(device.name)} has not heard of the new relay yet${cameBefore === undefined ? "" : `. It last came through the old one, on ${localTime(cameBefore)}`}.`
+      ? `${displayText(device.name)} has not heard of the new relay yet${unnoted([device]).length > 0 ? ", as far as monadd knows" : ""}${cameBefore === undefined ? "" : `. It last came through the old one, on ${localTime(cameBefore)}`}.`
       : `${displayText(device.name)} has heard of the new relay${came === undefined ? "" : `, and last came through it on ${localTime(came)}`}.`;
   });
   const end = `this ends the line to the old one: ${ends(relayBefore.address)}`;
@@ -216,11 +231,15 @@ export async function exposeRelay(
   return 0;
 }
 
-/** Has monadd call only the relay at `stays` of the two that it called when it said `ways`, and says so, or why not. */
-export async function callOnly({ control, terminal }: { control: PairingControl; terminal: Terminal }, ways: WaysResponse, stays: string): Promise<boolean> {
+/** Has monadd call only the relay at `stays` of the two that it called when it said `ways`. Says so, and how that one stands, or why not. Undefined where it did not. */
+export async function callOnly({ control, terminal }: { control: PairingControl; terminal: Terminal }, ways: WaysResponse, stays: string): Promise<WaysResponse | undefined> {
   const ended = await control.setRelay(stays, { before: null, calls: callsOf(ways) });
-  terminal.write(ended.ok ? `monadd calls only the relay at ${stays} now.\n` : `${whyNot(ended)}\n`);
-  return ended.ok;
+  if (!ended.ok) {
+    terminal.write(`${whyNot(ended)}\n`);
+    return undefined;
+  }
+  terminal.write([`monadd calls only the relay at ${stays} now.`, ...relayLines(ended.ways), ""].join("\n"));
+  return ended.ways;
 }
 
 /** Ends the line to the relay at `address`, or to every one. */
@@ -239,8 +258,12 @@ export async function unexposeRelay({ control, terminal, address }: { control: P
   const stays = address === undefined ? undefined : calls.find((each) => each !== address);
   if (stays !== undefined) {
     const lost = whoLoses(now.ways, await control.devices(), stays);
-    if (!(await callOnly({ control, terminal }, now.ways, stays))) {
+    const then = await callOnly({ control, terminal }, now.ways, stays);
+    if (!then) {
       return 1;
+    }
+    if (whatStays(then, stays).length > 0) {
+      say(`${ONLY_NEAR} monad device expose --relay ${address} has monadd call the other one again.`);
     }
     say(`What came through the one at ${address} was cut. If you run that one, it goes on until you stop it.`);
     lost.forEach(say);

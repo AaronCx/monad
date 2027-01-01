@@ -25,7 +25,7 @@ import {
   USUAL_PORT,
 } from "./relay-reach.ts";
 import { BUN_VERSION, type Look, parseLook, RELAY_SHA256, remoteCommand, type Rights, serverScript } from "./relay-server.ts";
-import { callOnly, callsOf, moveText, ONE_ONLY, type RelayMove, relayLines, relayMove, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
+import { callOnly, callsOf, moveText, ONE_ONLY, type RelayMove, relayLines, relayMove, whatStays, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
 import { isSshTarget, Ssh } from "./ssh.ts";
 import { isUsualStateDir } from "./starter.ts";
 import { starterHere, starterInUse } from "./starters.ts";
@@ -611,8 +611,8 @@ async function endOf(deps: RelayDeps, ways: WaysResponse, isTheOne: (address: st
   }
   const isOld = stays === ways.relay?.address;
   return {
-    text: [`monadd then calls only the relay at ${stays}${isOld ? "" : ", the one from before, which is the present one again"}.`, ...whoLoses(ways, await deps.control.devices(), stays)],
-    run: () => callOnly(deps, ways, stays),
+    text: [`monadd then calls only the relay at ${stays}${isOld ? "" : ", the one from before, which is the present one again"}.`, ...whatStays(ways, stays), ...whoLoses(ways, await deps.control.devices(), stays)],
+    run: async () => (await callOnly(deps, ways, stays)) !== undefined,
   };
 }
 
