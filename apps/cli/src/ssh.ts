@@ -93,8 +93,12 @@ export class Ssh {
   /** Ends the shared connection, so that no other program can go on with it. The next call signs in anew. */
   async signOut(): Promise<void> {
     if (this.folder !== undefined) {
-      const proc = Bun.spawn([...this.bin, ...this.options, "-O", "exit", this.target], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-      await proc.exited;
+      try {
+        // It complains where there is no connection any more, which is what was asked for.
+        await Bun.spawn([...this.bin, ...this.options, "-O", "exit", this.target], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
+      } catch {
+        // There is no ssh, and so no connection. Whoever called it was told.
+      }
     }
   }
 

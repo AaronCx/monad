@@ -532,8 +532,13 @@ describe("ssh", () => {
   });
 
   test("where it cannot be started, that is said", async () => {
-    const error = await new Ssh(TARGET, false, [join(tmpdir(), "no-ssh-here")]).ask("true").then(() => undefined, (reason: Error) => reason);
+    const ssh = new Ssh(TARGET, false, [join(tmpdir(), "no-ssh-here")]);
+    const folder = (ssh as unknown as { folder?: string }).folder;
+    const deps: RelayDeps = { terminal: new FakeTerminal(), control: scripted().control, ssh: () => ssh, isPublic, home: newHome(), comesBack: "by-hand" };
+    const error = await installRelay(deps, { ...nothing, server: TARGET }).then(() => undefined, (reason: Error) => reason);
     expect(error?.message).toStartWith("there is no ssh on this computer.");
+    // And nothing of it stays.
+    expect({ windows: folder === undefined, stays: existsSync(folder ?? "") }).toEqual({ windows: process.platform === "win32", stays: false });
   });
 
   test.skipIf(process.platform === "win32")("shares one sign-in in a folder of its own, except on Windows, and asks nothing without a terminal", async () => {
