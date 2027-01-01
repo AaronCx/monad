@@ -73,7 +73,8 @@ beforeEach(() => {
     },
     native: (found) => nativeSetup(env, [], found),
     isListening: async () => await look("knock", () => now.isListening)(),
-    lookAtServer: () => look("server", () => now.server),
+    // Each look gives a new answer. The very same one means that it heard nothing (lookAtServer).
+    lookAtServer: () => async () => ({ ...(await look("server", () => now.server)()) }),
     used: () => inUse(store),
   });
   next = new NextList({

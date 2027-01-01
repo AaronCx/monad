@@ -249,7 +249,7 @@ const isStranger = ({ kind }: ProviderPlace, seen: ServerLook | undefined) =>
 class Kept<T> {
   seen: T | undefined;
   private until = 0;
-  private readonly looks = new SharedReadings<T>();
+  private readonly looks = new SharedReadings<{ seen: T; isNew: boolean }>();
 
   constructor(
     private readonly look: () => Promise<T>,
@@ -269,11 +269,17 @@ class Kept<T> {
   }
 
   /** After a look that ends from now on; one that is under way is not begun twice. */
-  fresh(): Promise<T> {
+  async fresh(): Promise<T> {
+    return (await this.nextLook()).seen;
+  }
+
+  private nextLook(): Promise<{ seen: T; isNew: boolean }> {
     return this.looks.get("", async () => {
-      this.seen = await this.look();
-      this.until = Date.now() + this.counts(this.seen);
-      return this.seen;
+      const before = this.seen;
+      const seen = await this.look();
+      this.seen = seen;
+      this.until = Date.now() + this.counts(seen);
+      return { seen, isNew: seen !== before };
     });
   }
 
@@ -281,6 +287,12 @@ class Kept<T> {
   anew(): Promise<T> {
     this.looks.outdate();
     return this.fresh();
+  }
+
+  /** Whether such a look heard anything. One at a server gives the very answer of the look before, once, where it did not (lookAtServer). */
+  async hears(): Promise<boolean> {
+    this.looks.outdate();
+    return (await this.nextLook()).isNew;
   }
 
   /** The end of a look that is under way. */
@@ -306,7 +318,10 @@ export interface HarnessesOptions {
   /** What providers.json sets up, and with `found` what servers have, read each time, so a change shows at once. */
   native: (found: Found) => NativeSetup;
   isListening: (baseURL: string) => Promise<boolean>;
-  /** Makes the look at a server that monad may ask for its models (lookAtServer), or at `only` one kind. It never throws. */
+  /**
+   * Makes the look at a server that monad may ask for its models (lookAtServer), or at `only` one kind. It never throws. Where it hears
+   * nothing in time it can give what it gave before, once: the very same object.
+   */
   lookAtServer: (baseURL: string, only?: ServerKind) => (stop: AbortSignal) => Promise<ServerLook>;
   /** What the sessions that are not closed run on and agreed to (SessionStore.providersInUse). */
   used: Found["used"];
@@ -424,9 +439,10 @@ export class Harnesses {
   }
 
   /**
-   * Waits for a look that begins now at what a session on this backend needs, whatever that is, and says whether it ended in time. It is
-   * for one that is to go on with a chat: whoever is not there shall not be tried, and no list waits for this, so a server may take
-   * longer. A company is not asked, since only a request with a key could do that.
+   * Waits for a look that begins now at what a session on this backend needs, whatever that is, and says whether it heard anything in
+   * time. It is for one that is to go on with a chat: whoever is not there shall not be tried, and no list waits for this, so a server may
+   * take longer. What a list keeps of a server that is slow this one time is no answer here. A company is not asked, since only a request
+   * with a key could do that.
    */
   async lookBefore(backend: string): Promise<boolean> {
     if (backend === "claude-acp") {
@@ -437,15 +453,16 @@ export class Harnesses {
       return true;
     }
     const name = providerName(backend);
-    const looks: Promise<unknown>[] = [];
+    const looks: Promise<boolean>[] = [];
     const native = this.native((server, { id }) => {
       if (id === name) {
-        looks.push(server.anew());
+        looks.push(server.hears());
       }
       return server.seen;
     });
     const knockedAt = this.serversOf(native).get(native.providers?.find(({ id }) => id === name)?.baseURL ?? "");
-    return await atMost(SERVER_LOOK_BEFORE_MS, Promise.all([...looks, knockedAt?.anew()]));
+    const heard = Promise.all([...looks, knockedAt?.hears()]);
+    return (await atMost(SERVER_LOOK_BEFORE_MS, heard)) && !(await heard).includes(false);
   }
 
   /**
@@ -577,7 +594,7 @@ const CATCH_UP_MS = 500;
 /** For a port where nobody was the last time. A server that was started there a moment ago answers in less. */
 const STRANGER_MS = 100;
 const LOOK_FOR_MS = 2000;
-/** More than a look at a server takes until it gives up (lookAtServer), so that one that hangs is known as that. */
+/** More than a look at a server takes until it gives up (lookAtServer). */
 const SERVER_LOOK_BEFORE_MS = 6000;
 /** A start of a session takes some seconds too, and a look at Codex or opencode three at most, but where it hangs. */
 const GATED_LOOK_FOR_MS = 20_000;
