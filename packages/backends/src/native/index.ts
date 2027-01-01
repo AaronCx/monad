@@ -120,7 +120,7 @@ export class NativeBackend implements SessionBackend {
    * The message of the turn that runs: whether it may go out (SessionBackend.prompt), and whether a model can have it, as
    * a request with it is under way or one was answered. A request that failed leaves it with nobody.
    */
-  private message: { ask: (outdated: boolean) => void; out: boolean } | undefined;
+  private message: { ask: (outdated: boolean, nobodyHasIt?: boolean) => void; out: boolean } | undefined;
   /** The id whose model `agent` has, and what providers.json said then. */
   private backend: string;
   private configured: ProvidersConfig;
@@ -237,7 +237,8 @@ export class NativeBackend implements SessionBackend {
 
   /**
    * The look before a turn. Where the server gets no chat, the message stays in it as one that a server did not answer, so
-   * whoever sends it is asked as before a request: it can have another provider by now, or another address.
+   * whoever sends it is asked as before a request: it can have another provider by now, or another address. And it hears that nobody
+   * has the message, for which another AI may be there.
    */
   private async lookFirst(looking: ReturnType<NonNullable<NativeModel["look"]>>, signal: AbortSignal): Promise<NativeModel["settings"]> {
     try {
@@ -248,7 +249,7 @@ export class NativeBackend implements SessionBackend {
       return settings;
     } catch (error) {
       if (!signal.aborted) {
-        this.message?.ask(this.isOutdated());
+        this.message?.ask(this.isOutdated(), true);
       }
       throw error;
     }
@@ -351,7 +352,7 @@ export class NativeBackend implements SessionBackend {
           } catch (error) {
             failed();
             if (error instanceof UnfitServerError && !abortSignal?.aborted && this.turn?.inFirstStep) {
-              message?.ask(this.isOutdated()); // As before a turn (lookFirst): the server got no chat.
+              message?.ask(this.isOutdated(), true); // As before a turn (lookFirst): the server got no chat.
             }
             throw error;
           }
@@ -361,7 +362,7 @@ export class NativeBackend implements SessionBackend {
   }
 
   /** The prompt itself is already in the log. Rejects when the model or monad fails, or `ask` kept it back. */
-  async prompt(_params: PromptRequest, ask: (outdated?: boolean) => void): Promise<PromptResponse> {
+  async prompt(_params: PromptRequest, ask: (outdated?: boolean, nobodyHasIt?: boolean) => void): Promise<PromptResponse> {
     if (this.closing !== undefined) {
       throw new Error("backend closed");
     }
@@ -377,7 +378,7 @@ export class NativeBackend implements SessionBackend {
       this.running = run.catch(() => {});
       const { stop, ...tokens } = await run;
       if (stop === "cancelled" && turn.inFirstStep && this.message?.out === false) {
-        ask(); // Stopped while no model had the message: whoever keeps it back says what becomes of it.
+        ask(false, true); // Stopped while no model had the message: whoever keeps it back says what becomes of it.
       }
       const stopReason = STOP_REASONS[stop] ?? (stop as StopReason);
       const { inputTokens, outputTokens, cacheTokens, cacheWriteTokens } = tokens;

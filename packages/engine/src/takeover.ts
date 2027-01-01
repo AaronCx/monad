@@ -1,5 +1,5 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import { type EventRecord, type HandoverAi, modelInId, parseBackendId, PICTURE_KIND } from "@aaroncx/protocol";
+import { type EventRecord, type HandoverAi, modelInId, PICTURE_KIND } from "@aaroncx/protocol";
 import { attachmentOf } from "./attachments.ts";
 import { harnessName } from "./gated-harness.ts";
 import { aiOf, type NextAi, type SessionAi } from "./next-tables.ts";
@@ -107,9 +107,6 @@ export function whyPassedOver(entry: NextAi, had: SessionAi | undefined, receive
   }
   if (receiver.mark !== entry.mark) {
     return "is set up in another way than you agreed to";
-  }
-  if (parseBackendId(entry.backend)?.kind === "native") {
-    return "cannot go on for another AI yet"; // monad's own loop reads the log, which does not say yet what it has to.
   }
   // `/ word` is one to Codex and to nobody else.
   return beginsWithCommand(entry.backend, prompt) || refusesCommand(entry.backend, prompt) ? "would take your message for a command" : undefined;

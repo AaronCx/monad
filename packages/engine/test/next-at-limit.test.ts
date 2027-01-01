@@ -114,6 +114,8 @@ interface Vendor {
   sending?: (hooks: BackendHooks) => unknown;
   /** Before it says that it did not, because monad kept it back. */
   keptBack?: () => unknown;
+  /** In place of that: how monad's own loop ends a turn in which its model never got the message. */
+  instead?: (beforeSend: (outdated?: boolean, nobodyHasIt?: boolean) => void) => PromptResponse | undefined;
   /** Right after it did, in the same step. */
   sent?: () => void;
   closing?: () => unknown;
@@ -180,6 +182,10 @@ function monad({ home = newDir(), list, without = false, ...options }: { home?: 
         prompt: async ({ prompt }, beforeSend) => {
           await vendor().sending?.(hooks);
           try {
+            const unsent = vendor().instead?.(beforeSend);
+            if (unsent) {
+              return unsent;
+            }
             beforeSend();
           } catch (error) {
             await vendor().keptBack?.();
@@ -382,7 +388,7 @@ describe("at a limit", () => {
   test("every one of them goes on for every other, with what the list has for it", async () => {
     const all = [CLAUDE, CODEX, OPENCODE, LOCAL];
     for (const from of all) {
-      for (const to of all.filter((each) => each !== from)) {
+      for (const to of [...all, LOOP].filter((each) => each !== from)) { // monad's own loop has no limit that it could reach.
         const s = monad({ list: [{ ...to, effort: "high" }] });
         const id = await s.session(from);
         const turn = await s.ask(id, "Mend it.");
@@ -526,11 +532,11 @@ describe("at a limit", () => {
 
   test("the first one stays as it is where nobody can go on, and has the next message", async () => {
     const { id, turn, ...s } = await working({ list: [CODEX, LOOP] });
-    s.world.not[CODEX.ai] = "is not signed in";
+    Object.assign(s.world.not, { [CODEX.ai]: "is not signed in", [LOOP.ai]: "does not answer" });
     turn.end(atLimit());
     await s.isOver(id);
     expect(s.log(id).slice(2)).toEqual([
-      `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex is not signed in, qwen3:8b in monad cannot go on for another AI yet. ${NOT_FINISHED}`,
+      `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex is not signed in, qwen3:8b in monad does not answer. ${NOT_FINISHED}`,
     ]);
     const again = await s.say(id, "Mend it now.");
     expect([again.record.backend, textsOf(again), s.starts.length, s.closed, s.store.next.ofSession(id)]).toEqual(["claude-acp", ["Mend it now."], 1, [], []]);
@@ -609,10 +615,6 @@ describe("who is passed over, and is named with the reason", () => {
         "end of codex-acp: end_turn",
       ]);
     }
-  });
-
-  test("monad's own loop, for now", async () => {
-    await passes([LOOP], "qwen3:8b in monad cannot go on for another AI yet");
   });
 
   test("Codex, for which the message would be a command and for Claude is none", async () => {
@@ -1267,6 +1269,105 @@ describe("after the next one has the message", () => {
     again.end();
     await s.isOver(id);
     expect(s.row(id, CODEX)?.behind).toBeUndefined();
+  });
+});
+
+describe("monad's own loop, which reads the log and not the message", () => {
+  const prompts = (hooks: BackendHooks) => hooks.replayLog().flatMap(({ kind, payload }) => (kind === "prompt" ? [(payload as { prompt: ContentBlock[] }).prompt.map((block) => (block.type === "text" ? block.text : block.type)).join()] : []));
+  const mark = { receiverOf: () => ({ mark: LOOP.mark, ask: LOOP.ask }) };
+
+  test("gets the message as it is, and finds the record in the log before and after the chat is its own", async () => {
+    const { id, turn, ...s } = await working({ list: [LOOP], ...mark });
+    const read: string[][] = [];
+    s.vendors.native = { sending: (hooks) => void read.push(prompts(hooks)) };
+    turn.says(SAID);
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    read.push(prompts(second.hooks));
+    second.says("Mended.");
+    second.end();
+    await s.isOver(id);
+    expect(s.log(id).slice(3)).toEqual([`line: ${CLAUDE_AT_LIMIT} qwen3:8b in monad goes on here with your message.`, "says: Mended.", `end of ${LOOP.backend}: end_turn`]);
+    expect([textsOf(second), read[1]]).toEqual([["Mend it."], read[0] as string[]]);
+    const [record, ...messages] = read[0] as [string, string];
+    expect([messages, record.startsWith(STORY_BEGINS), record.includes('{"who":"Claude","said":"I look.","now":true}'), record.includes(SAID)]).toEqual([["Mend it."], true, true, false]);
+    expect([s.has(id), s.store.get(id)?.agentSessionId, s.store.agreed(id).get("ollama")]).toEqual([LOOP.backend, "native 2", LOOP.mark]);
+
+    const third = await s.say(id, "And now?");
+    expect([textsOf(third), read[2], s.starts.length]).toEqual([["And now?"], [record, "Mend it.", "And now?"], 2]);
+  });
+
+  test("writes nothing where its look at the server failed: the one behind it goes on, and the chat says what the look found", async () => {
+    const looks: string[][] = [];
+    const { id, turn, ...s } = await working({ list: [LOOP, OPENCODE], ...mark });
+    s.vendors.native = {
+      instead: (beforeSend) => {
+        beforeSend(false, true);
+        looks.push(s.log(id), [s.has(id) as string]);
+        throw new Error("ollama does not answer. It may be off or asleep. Try again later or choose another model.");
+      },
+    };
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    second.end();
+    await s.isOver(id);
+    expect(looks).toEqual([BEGUN, ["claude-acp"]]);
+    expect(s.log(id).slice(2)).toEqual([
+      `line: ${CLAUDE_AT_LIMIT} qwen3:8b in monad did not take the message (ollama does not answer), so opencode goes on here with your message.`,
+      "end of opencode-acp: end_turn",
+    ]);
+    expect([heard(second), s.closed, s.store.next.ofSession(id).map(({ ai }) => ai)]).toEqual([["Claude: I look."], ["claude-acp", "native"], [CLAUDE.ai, OPENCODE.ai]]);
+  });
+
+  test("leaves the chat with the first one where nobody is behind it, whose next message is that one's", async () => {
+    const { id, turn, ...s } = await working({ list: [LOOP], ...mark });
+    s.vendors.native = {
+      instead: (beforeSend) => {
+        beforeSend(false, true);
+        throw new Error("ollama does not answer. It may be off or asleep.");
+      },
+    };
+    turn.end(atLimit());
+    await s.isOver(id);
+    expect(s.log(id).slice(2)).toEqual([`error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: qwen3:8b in monad did not take the message (ollama does not answer). ${NOT_FINISHED}`]);
+    expect([s.has(id), s.store.next.ofSession(id), (await s.say(id, "Go on.")).record.backend]).toEqual(["claude-acp", [], "claude-acp"]);
+  });
+
+  test("looks again where its settings are other ones by then", async () => {
+    let looks = 0;
+    const { id, turn, ...s } = await working({ list: [LOOP], ...mark });
+    s.vendors.native = {
+      instead: (beforeSend) => {
+        looks += 1;
+        if (looks === 1) {
+          beforeSend(true, true);
+        }
+        return undefined;
+      },
+    };
+    (await s.nextTurn(() => turn.end(atLimit()))).end();
+    await s.isOver(id);
+    expect([looks, s.starts.length, s.log(id).at(-1)]).toEqual([2, 2, `end of ${LOOP.backend}: end_turn`]);
+  });
+
+  test("leaves the message to the one behind it where its model has no room for the chat", async () => {
+    const { id, turn, ...s } = await working({ list: [LOOP, CODEX], ...mark });
+    s.vendors.native = { instead: () => ({ stopReason: "max_tokens" }) };
+    (await s.nextTurn(() => turn.end(atLimit()))).end();
+    await s.isOver(id);
+    expect(s.log(id).slice(2)).toEqual([`line: ${CLAUDE_AT_LIMIT} qwen3:8b in monad has no room for this chat, so Codex goes on here with your message.`, "end of codex-acp: end_turn"]);
+  });
+
+  test("says of the same look in a chat of its own what it always said, and the message counts as sent", async () => {
+    const s = monad({ list: [CODEX], ...mark });
+    const id = await s.session(LOOP);
+    s.vendors.native = {
+      instead: (beforeSend) => {
+        beforeSend(false, true);
+        throw new Error("ollama does not answer.");
+      },
+    };
+    s.send(id, "Mend it.");
+    await until(() => s.log(id).length === 2, "the end of the turn");
+    expect([s.log(id), s.starts.length]).toEqual([["person: Mend it.", `error of ${LOOP.backend}: ollama does not answer.`], 1]);
   });
 });
 

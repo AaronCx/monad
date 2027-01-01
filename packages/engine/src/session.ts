@@ -456,8 +456,12 @@ export interface SessionBackend {
    * and for each try, and when it throws it sends nothing and fails the turn. A check before this call is too old: setting
    * a model, for one, can take any time. `outdated` says that the settings are not the ones that useOptions read: the
    * message is then not sent, and the backend hears again what to run on and is asked for the turn once more.
+   *
+   * `nobodyHasIt` is for monad's own loop, which also asks where it saw that its server does not get the chat, and then fails the turn with
+   * a sentence that a person can read. The message counts as sent all the same, as one that a server did not answer. Only where the loop was
+   * to go on for another AI at a limit, that one has the chat still, and the next of the list is tried.
    */
-  prompt(params: PromptRequest, beforeSend: (outdated?: boolean) => void): Promise<PromptResponse>;
+  prompt(params: PromptRequest, beforeSend: (outdated?: boolean, nobodyHasIt?: boolean) => void): Promise<PromptResponse>;
   /**
    * What the vendor still works on for the answers that it has given: settles once it has nothing more to do or to say, and rejects when
    * it goes away before. Undefined where there is nothing. Asked as an answer is there, whose turn lasts as long (SessionManager.outlast).
@@ -838,6 +842,8 @@ interface NextToGoOn {
   /** What its vendor said so far. It is in the log once the chat is this one's, and never where that does not come. */
   held: Array<() => void>;
   state: "starts" | "hasIt" | "givenUp";
+  /** It did not send the message and says so to a person in its error (SessionBackend.prompt, `nobodyHasIt`). */
+  saysWhy?: boolean;
   /** Resolves as it takes the message. */
   taken: ReturnType<typeof Promise.withResolvers<void>>;
 }
@@ -2452,7 +2458,7 @@ export class SessionManager {
     let asks = false; // It may not any more, or cannot, so the message goes to one that asks.
     // The backend asks this as it sends the message (SessionBackend.prompt), so what is so then counts: a vendor that starts
     // or takes a model can need any time.
-    const beforeSend = (outdated = false) => {
+    const beforeSend = (outdated = false, nobodyHasIt = false) => {
       // Another monadd can have closed the session too.
       const over = session.cancelled || this.mustGet(id).status === "closed" || (this.shuttingDown && !message);
       kept = over ? { why: "over" } : message && this.keepsBack(session, message);
@@ -2466,14 +2472,18 @@ export class SessionManager {
         throw new Error("the session asks again since the vendor started");
       }
       const provider = providerName(runsOn.backend);
-      const isNext = session.takeover?.next !== undefined; // Until here the session was another one's.
+      const next = session.takeover?.next; // Until here the session was another one's.
       const now = this.mustGet(id); // Another model of the same AI is for the next message.
-      moved = outdated || (!isNext && aiOf(runsOn.backend, runsOn.model) !== aiOf(now.backend, now.model)) || this.receiverOf?.(runsOn.backend)?.mark !== mark;
+      moved = outdated || (!next && aiOf(runsOn.backend, runsOn.model) !== aiOf(now.backend, now.model)) || this.receiverOf?.(runsOn.backend)?.mark !== mark;
       if (moved) {
         session.sent = false;
         throw new Error("the provider or its settings changed before the message was sent");
       }
-      if (isNext) {
+      if (next && nobodyHasIt) {
+        next.saysWhy = true;
+        return; // So nothing is written, and the session stays with the one before.
+      }
+      if (next) {
         this.handOver(session, provider !== undefined && mark !== undefined ? [[provider, mark]] : []);
       } else if (provider !== undefined && mark !== undefined && this.store.agreed(id).get(provider) !== mark) {
         this.store.agree(id, [[provider, mark]]); // It has the chat from here on.
@@ -2508,16 +2518,20 @@ export class SessionManager {
           const answer = backend.prompt(
             this.forVendor(session, params, runsOn),
             next
-              ? (outdated) => {
+              ? (...how) => {
                   mustBeWanted(next);
-                  beforeSend(outdated);
+                  beforeSend(...how);
                 }
               : beforeSend,
           );
           if (takeover && next) {
             await inTime(takeover, Promise.race([answer, next.taken.promise]));
           }
-          response = await answer;
+          const answered = await answer;
+          if (next?.state === "starts" && answered.stopReason === "max_tokens") {
+            throw new BackendSetupError(`the chat is too long for ${runsOn.backend}`, `${next.entry.name} has no room for this chat`);
+          }
+          response = answered;
         } catch (error) {
           if (moved && next?.state !== "givenUp") {
             runsOn = next?.state === "starts" ? runsOn : runOptions(this.mustGet(id));
@@ -2654,7 +2668,7 @@ export class SessionManager {
       if (kept) {
         before.isOff = this.whyNobody(session) ?? NO_PHONE;
       } else if (before.isOff === undefined && !before.ends.signal.aborted && !before.failed.has(tried.entry.ai)) {
-        before.failed.set(tried.entry.ai, whyNotNext(id, tried.entry, error, hasStarted));
+        before.failed.set(tried.entry.ai, whyNotNext(id, tried, error, hasStarted));
       }
     } else if (!session.sent || isStopped()) {
       return undefined;
@@ -4426,7 +4440,7 @@ function mustBeWanted(next: NextToGoOn | undefined): void {
  * Why the next AI at a limit does not go on, as a clause of a sentence. What stands nowhere else is in monadd's own log. Once it has started,
  * the chat has what its vendor says of the message, as with any message that fails: one with a file in it can be none for opencode.
  */
-function whyNotNext(id: SessionId, { ai, name }: NextAi, error: unknown, hasStarted: boolean): string {
+function whyNotNext(id: SessionId, { entry: { ai, name }, saysWhy }: NextToGoOn, error: unknown, hasStarted: boolean): string {
   if (error instanceof TooLateError) {
     return `${name} did not start in time`;
   }
@@ -4436,7 +4450,7 @@ function whyNotNext(id: SessionId, { ai, name }: NextAi, error: unknown, hasStar
   if (error instanceof LimitReachedError) {
     return `${name} ${atItsLimit(error.until)}`;
   }
-  if (error instanceof BackendSetupError || (hasStarted && error instanceof RequestError)) {
+  if (error instanceof BackendSetupError || saysWhy || (hasStarted && error instanceof RequestError)) {
     return clauseOf(name, hasStarted ? "did not take the message" : "could not start", loggedMessage(id, error));
   }
   console.error(`monadd: ${ai} could not go on in session ${id}: ${errorMessage(error)}`);
