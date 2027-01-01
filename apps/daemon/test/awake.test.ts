@@ -368,7 +368,7 @@ describe("always", () => {
   test("holds for good while it is plugged in, and for nothing on battery", async () => {
     const { awake, clock, sessions, made, held } = setup({ setting: "always" });
     awake.start();
-    await clock.pass(6_000);
+    await clock.pass(200); // Longer than anything else holds: a review that hangs has an hour.
     expect({ held: held(), starts: made.starts }).toEqual({ held: 1, starts: 1 });
     expect(await awake.now()).toEqual({ setting: "always", held: true, needs: [{ kind: "always" }], power: { source: "plugged" } });
     made.power = { source: "battery", percent: 90 };
