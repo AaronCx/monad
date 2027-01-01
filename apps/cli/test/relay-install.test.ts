@@ -10,6 +10,7 @@ import { bootDaemon, ownPort, type TestDaemon } from "../../daemon/test/helpers.
 import { type Answer, daemonPairingControl, type PairingControl } from "../src/app-control.ts";
 import { askRelay, isPublic, placeText } from "../src/relay-ask.ts";
 import { allowComputer, installRelay, parseRelayServerFlags, type RelayDeps, relayStatus, uninstallRelay } from "../src/relay-install.ts";
+import { createRelay } from "../src/relay.ts";
 import { serverScript } from "../src/relay-server.ts";
 import { isSshTarget, Ssh, sshBin } from "../src/ssh.ts";
 import { FakeServer } from "./fixtures/fake-server.ts";
@@ -70,14 +71,14 @@ function around(control: PairingControl, { home = newHome(), answers = [] as Typ
 const nothing = { yes: false, all: false };
 
 /** A monadd that is scripted: no phone is paired with it, and it keeps the relay that it is told. */
-function scripted(relay?: RelayStanding, answers: { devices?: number; ways?: Answer<{ ways: WaysResponse }> } = {}) {
+function scripted(relay?: RelayStanding, answers: { devices?: number; ways?: Answer<{ ways: WaysResponse }>; stands?: Omit<RelayStanding, "address"> } = {}) {
   const told: Array<string | null> = [];
   const ways = (): Answer<{ ways: WaysResponse }> => answers.ways ?? { ok: true, ways: { home: false, relay } as unknown as WaysResponse };
   const control = {
     ways: async () => ways(),
     setRelay: async (address: string | null) => {
       told.push(address);
-      relay = address === null ? undefined : { address, state: "connected" };
+      relay = address === null ? undefined : { address, ...(answers.stands ?? { state: "connected" }) };
       return ways();
     },
     devices: async () => Array.from({ length: answers.devices ?? 0 }, () => ({})),
@@ -359,6 +360,55 @@ If it does, it works over mobile data. A hotel or an office can still have a net
 
 For another computer of yours, run the same there. Or run monad relay status there, which says its name, and here monad relay allow <name>.
 `);
+  });
+
+  test("where monadd gets no line to the relay, it calls the one from before again, and nothing is said to work", async () => {
+    const before = { address: "old.example.net:443", state: "connected" } as const;
+    const port = ownPort();
+    const at = `127.0.0.1:${port}`;
+    for (const [stands, was, why, back] of [
+      [
+        { state: "refused" },
+        before,
+        `A relay of monad's answers at ${at}, but it does not let this computer in. So it is not the one that was just put on ${TARGET}: 127.0.0.1 leads to another server.`,
+        "monadd calls the relay at old.example.net:443 again, as before.",
+      ],
+      [{ state: "unreachable", error: "it does not answer" }, undefined, `monadd gets no line to the relay at ${at}: it does not answer.`, "monadd calls no relay, as before."],
+      [{ state: "trying" }, before, `monadd has no answer yet from the relay at ${at}.`, "monadd calls the relay at old.example.net:443 again, as before."],
+      [{ state: "here" }, before, `monadd found a relay on this computer only, and none at ${at}.`, "monadd calls the relay at old.example.net:443 again, as before."],
+      [{ state: "unreachable", error: "it does not answer" }, { address: at, state: "connected" }, `monadd gets no line to the relay at ${at}: it does not answer.`, "monadd goes on trying."],
+    ] as const) {
+      const { control, told } = scripted(was, { stands });
+      const { deps, terminal, server } = around(control);
+      // Another relay stands at the address, and the new one is behind a firewall, as where a name still leads to an older server.
+      server.set({ closed: "" });
+      const another = createRelay({ allow: [newKey().name] });
+      await another.listen(port, ["127.0.0.1"]);
+      const code = await installRelay(deps(), { ...nothing, yes: true, server: TARGET, address: "127.0.0.1", port });
+      another.close();
+      expect({ stands, code, told }).toEqual({ stands, code: 1, told: was?.address === at ? [at] : [at, was?.address ?? null] });
+      expect(terminal.output.slice(terminal.output.indexOf("Asking the relay"))).toBe(`Asking the relay from this computer.
+
+${why}
+${back}
+The relay on ${TARGET} stays there, and monad relay uninstall ${TARGET} takes it off. To try again, run: monad relay install ${TARGET} --address 127.0.0.1
+`);
+    }
+  });
+
+  test("where the address is not the one that ssh goes to, it says before and at the end that the two may be two servers", async () => {
+    const { control } = scripted();
+    const { server, deps, terminal } = around(control, { answers: ["y"] });
+    server.set({ host: "10.0.0.5" });
+    const port = ownPort();
+    expect(await installRelay(deps(), { ...nothing, server: TARGET, address: "127.0.0.1", port })).toBe(0);
+    const [before = "", end = ""] = terminal.output.split("Go on? [y/N] ");
+    expect(before).toContain("\n  Whether 127.0.0.1 leads to this server. ssh goes to 10.0.0.5, and monad cannot compare the two.\n");
+    expect(end).toContain(`
+The relay runs on ${TARGET}, and a relay of monad's answers this computer at 127.0.0.1:${port}.
+Whether that is the same one monad cannot tell, because ssh goes to 10.0.0.5. If 127.0.0.1 led to another server until now, see that it leads to this one.
+`);
+    expect(end).not.toContain("The relay runs, and this computer reaches it");
   });
 
   test("sudo's password is asked for at the terminal, and only for what changes something", async () => {

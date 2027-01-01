@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { isIPv6 } from "node:net";
 import { join } from "node:path";
 import { type AppKeys, appConfigPath, appKeysPath, ensureAppKeys, monadStateDir, readAppConfig, readAppKeys, replaceOwnFile } from "@aaroncx/engine";
-import { RELAY_PORT, RelayAddressSchema, relayName, relayPlace } from "@aaroncx/protocol";
+import { RELAY_PORT, RelayAddressSchema, relayName, relayPlace, type RelayStanding } from "@aaroncx/protocol";
 import { RELAY_NAME } from "@aaroncx/protocol/relay";
 import { daemonPairingControl, type PairingControl } from "./app-control.ts";
 import { ensureDaemon } from "./daemon.ts";
@@ -259,9 +259,27 @@ async function agreed({ terminal }: RelayDeps, yes: boolean, command: string): P
 const keysOf = (home: string): AppKeys | undefined => readAppKeys(appKeysPath({ MONAD_HOME: home }));
 const others = (count: number): string => (count === 1 ? "one other computer" : `${count} other computers`);
 
+/** A relay that is to be put on a server, or was. */
+interface Put {
+  look: Look;
+  /** Whom ssh calls. */
+  target: string;
+  /** Where phones are to find it, and the addresses that this leads to. */
+  host: string;
+  port: number;
+  address: string;
+  addresses: string[];
+  /** Where ssh goes, when nothing says that this is the same server. */
+  elsewhere?: string;
+  /** What monadd calls now. */
+  before?: string;
+  /** The command, to run it once more. */
+  again: string;
+}
+
 /** What the person reads before the yes. */
 function plan(
-  { look, host, port, target, mine, before, onlyIPv6 }: { look: Look; host: string; port: number; target: string; mine: boolean; before?: string; onlyIPv6: boolean },
+  { look, host, port, target, mine, before, elsewhere, onlyIPv6 }: Pick<Put, "look" | "host" | "port" | "target" | "before" | "elsewhere"> & { mine: boolean; onlyIPv6: boolean },
 ): string {
   const there = look.computers.length - (mine ? 1 : 0);
   const script = Math.round(serverScript().length / 1024);
@@ -274,6 +292,7 @@ function plan(
   const notKnown = [
     ...(look.firewall === "unknown" ? ["Whether the server has another firewall of its own. monad can see that only as root."] : []),
     ...(look.firewall === "other" ? [`Whether the server's own firewall (iptables or nftables, not ufw) lets port ${port} in. monad does not change that one, and says what to do if it does not.`] : []),
+    ...(elsewhere === undefined ? [] : [`Whether ${host} leads to this server. ssh goes to ${elsewhere}, and monad cannot compare the two.`]),
     `Whether your provider has a firewall in front of the server. monad cannot see one from there. If port ${port} is closed, it says so at the end.`,
     "Whether your phone reaches the server. That you try yourself at the end, in three steps.",
   ];
@@ -298,7 +317,7 @@ function plan(
     } --port takes another one.`,
     "",
     "On this computer monadd will call the server and wait there for your phones. No port is opened here.",
-    ...(before === undefined
+    ...(before === undefined || before === placeText(host, port)
       ? []
       : [
           `It calls the relay at ${before} now, and will not any more. A phone that is out at this moment does not find this computer until it is at home or in Tailscale once, because it hears of the new one only there.`,
@@ -314,7 +333,7 @@ function plan(
   ].join("\n");
 }
 
-function whereItIsClosed({ look, host, port, again, closed }: { look: Look; host: string; port: number; again: string; closed: Asked[] }): string {
+function whereItIsClosed({ look, host, port, address, before, again }: Put, closed: Asked[]): string {
   const ownFirewall = ["other", "unknown"].includes(look.firewall);
   const sudo = sudoThere(look);
   return [
@@ -330,9 +349,27 @@ function whereItIsClosed({ look, host, port, again, closed }: { look: Look; host
           "    nftables with rules of its own: let the port in there, above the line that turns away the rest",
         ]
       : []),
-    "monadd was not told of this relay, so nothing has changed for your phones.",
+    before === address ? "monadd goes on trying." : "monadd was not told of this relay, so nothing has changed for your phones.",
     `When the port is open, run the same again: ${again}`,
   ].join("\n");
+}
+
+/** Why a relay that answers at the address is not shown to be the one that was just put on the server, or undefined. */
+function whyNoLine(relay: RelayStanding | undefined, { target, host, address }: Put): string | undefined {
+  switch (relay?.state) {
+    case "connected":
+    // Nobody to call it for yet, and then monadd does not.
+    case "nobody_paired":
+      return undefined;
+    case "refused":
+      return `A relay of monad's answers at ${address}, but it does not let this computer in. So it is not the one that was just put on ${target}: ${host} leads to another server.`;
+    case "here":
+      return `monadd found a relay on this computer only, and none at ${address}.`;
+    case "unreachable":
+      return `monadd gets no line to the relay at ${address}: ${relay.error}.`;
+    default:
+      return `monadd has no answer yet from the relay at ${address}.`;
+  }
 }
 
 const RESTART = {
@@ -402,10 +439,21 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       return 1;
     }
     const address = placeText(host, port);
-    const before = now.ways.relay?.address;
+    const sshAddresses = sshHost === host ? where.addresses : await addressesOf(sshHost);
+    const put: Put = {
+      look,
+      target,
+      host,
+      port,
+      address,
+      addresses: where.addresses,
+      elsewhere: sshAddresses.some((each) => where.addresses.includes(each)) ? undefined : sshHost,
+      before: now.ways.relay?.address,
+      again: `monad relay install ${target}${flags.address === undefined ? "" : ` --address ${host}`}`,
+    };
     const keys = keysOf(home);
     const mine = keys !== undefined && look.computers.includes(relayName(keys.signKey));
-    say(`\n${plan({ look, host, port, target, mine, before: before === address ? undefined : before, onlyIPv6: where.addresses.every(isIPv6) })}`);
+    say(`\n${plan({ ...put, mine, onlyIPv6: where.addresses.every(isIPv6) })}`);
     if (!(await agreed(deps, flags.yes, "install"))) {
       return 1;
     }
@@ -416,8 +464,7 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       say("That did not work. Above is what the server said. The same command can be run again, and monad relay uninstall makes sure that nothing is left there.");
       return 1;
     }
-    const again = `monad relay install ${target}${flags.address === undefined ? "" : ` --address ${host}`}`;
-    return await tellMonadd(deps, { look, host, port, again, address, addresses: where.addresses });
+    return await tellMonadd(deps, put);
   } finally {
     await ssh.close();
   }
@@ -434,17 +481,15 @@ async function ownName({ control, home }: RelayDeps): Promise<string> {
 }
 
 /** Behind a relay that runs: whether it is reached, and then what monadd and the person do with it. */
-async function tellMonadd(
-  deps: RelayDeps,
-  { look, host, port, again, address, addresses }: { look: Look; host: string; port: number; again: string; address: string; addresses: string[] },
-): Promise<number> {
+async function tellMonadd(deps: RelayDeps, put: Put): Promise<number> {
   const { terminal, control } = deps;
+  const { target, host, port, address, addresses, elsewhere, before, again } = put;
   const say = (text: string): void => terminal.write(`${text}\n`);
   say("Asking the relay from this computer.");
   const answers = await askRelay(addresses, port, { forMs: deps.askForMs });
   const closed = answers.filter(({ why }) => why !== undefined);
   if (closed.length === answers.length) {
-    say(whereItIsClosed({ look, host, port, again, closed }));
+    say(whereItIsClosed(put, closed));
     return 1;
   }
   let told = await control.setRelay(address);
@@ -459,9 +504,25 @@ async function tellMonadd(
     say(whyNot(told));
     return 1;
   }
-  const state = told.ways.relay?.state;
+  const why = whyNoLine(told.ways.relay, put);
   say("");
-  say(`The relay runs, and this computer reaches it at ${address}.`);
+  if (why !== undefined) {
+    say(why);
+    if (before === address) {
+      say("monadd goes on trying.");
+    } else {
+      const back = await control.setRelay(before ?? null);
+      say(!back.ok ? whyNot(back) : before === undefined ? "monadd calls no relay, as before." : `monadd calls the relay at ${before} again, as before.`);
+    }
+    say(`The relay on ${target} stays there, and monad relay uninstall ${target} takes it off. To try again, run: ${again}`);
+    return 1;
+  }
+  if (elsewhere === undefined) {
+    say(`The relay runs, and this computer reaches it at ${address}.`);
+  } else {
+    say(`The relay runs on ${target}, and a relay of monad's answers this computer at ${address}.`);
+    say(`Whether that is the same one monad cannot tell, because ssh goes to ${elsewhere}. If ${host} led to another server until now, see that it leads to this one.`);
+  }
   for (const { address: at, why } of closed) {
     say(
       `But not at ${at}, which the name leads to as well: ${why}. If this computer has no ${isIPv6(at) ? "IPv6" : "IPv4"}, that says nothing of the server. If it has, a phone can find that address closed too.`,
@@ -475,7 +536,7 @@ async function tellMonadd(
   }
   say(RESTART[deps.comesBack]);
   say("");
-  if (state === "nobody_paired") {
+  if (told.ways.relay?.state === "nobody_paired") {
     say("No phone is paired with this computer yet, and none pairs through a relay. Run monad device expose --home, then monad device pair, with the phone in the same network.");
   }
   say(PHONE_STEPS.join("\n"));
