@@ -1,6 +1,8 @@
-import { type ErrorPayload, type EventRecord, type Handover, parseBackendId, type TurnEndedPayload } from "@aaroncx/protocol";
+import { type ErrorPayload, type EventRecord, type Handover, modelInId, type OptionsChangedPayload, parseBackendId, type TurnEndedPayload } from "@aaroncx/protocol";
+import { plainName } from "./gated-harness.ts";
 import { aiOf } from "./next-tables.ts";
-import { type StoryOptions, storyOf, whoDid } from "./story.ts";
+import type { RunOptions } from "./store.ts";
+import { type StoryAi, type StoryOptions, storyOf, whoDid } from "./story.ts";
 import { handoverOf, type LogEntry } from "./summary.ts";
 
 /**
@@ -83,11 +85,42 @@ const handoversIn = (events: readonly EventRecord[]): Array<Handover & { seq: nu
     return handover === undefined ? [] : [{ seq: event.seq, ...handover }];
   });
 
-/** What a record has to know of the AIs that a log is of, and of what their vendors said of a limit. */
-const aisIn = (handovers: ReturnType<typeof handoversIn>): Pick<StoryOptions, "ais" | "said"> => ({
-  ais: [{ from: 0, name: handovers[0]?.from.name ?? "" }, ...handovers.map(({ seq, to }) => ({ from: seq, name: to.name }))],
-  said: handovers.flatMap(({ said }) => said ?? []),
-});
+/**
+ * What a record has to know of the AIs that a log is of, and of what their vendors said of a limit. A model of monad's own goes by its name,
+ * so another one that somebody chooses for the session is somebody else, from the next message on. Who gave an answer is in the end of
+ * that: one of another provider that was chosen after the message has it still, where nobody had begun with it.
+ */
+function aisIn(events: readonly EventRecord[], handovers: ReturnType<typeof handoversIn>): Pick<StoryOptions, "ais" | "said"> {
+  const known = handovers.flatMap(({ from, to }) => [from, to]);
+  const nameOf = ({ backend, model }: RunOptions) =>
+    known.find((ai) => aiOf(ai.backend, ai.model) === aiOf(backend, model) && modelInId(ai.backend) === modelInId(backend))?.name ?? plainName(backend);
+  const ais: StoryAi[] = [{ from: 0, name: known[0]?.name ?? "" }];
+  const speaks = (from: number, name: string) => {
+    if (ais.at(-1)?.from === from) {
+      ais.pop();
+    }
+    if (ais.at(-1)?.name !== name) {
+      ais.push({ from, name });
+    }
+  };
+  let chosen: RunOptions | undefined = known[0];
+  let begun: number | undefined; // Where what runs now has the message from.
+  for (const event of events) {
+    const { kind, payload, seq } = event;
+    const handover = handoverOf(event);
+    const turn = kind === "turn_ended" || kind === "error" ? (payload as ErrorPayload | TurnEndedPayload).turn : undefined;
+    if (kind === "options_changed") {
+      chosen = payload as OptionsChangedPayload;
+    } else if (chosen && (kind === "prompt" || handover)) {
+      chosen = handover?.to ?? chosen;
+      begun = seq;
+      speaks(seq, nameOf(chosen));
+    } else if (turn && begun !== undefined) {
+      speaks(begun, nameOf(turn));
+    }
+  }
+  return { ais, said: handovers.flatMap(({ said }) => said ?? []) };
+}
 
 /**
  * Who did something in a session since its first AI was left last, by name: of them it hears as it is back. One that reached its limit before
@@ -96,7 +129,7 @@ const aisIn = (handovers: ReturnType<typeof handoversIn>): Pick<StoryOptions, "a
 export function didMeanwhile(events: readonly EventRecord[]): string[] {
   const handovers = handoversIn(events);
   const left = handovers[handovers.findLastIndex(({ why }) => why === "back") + 1];
-  return left === undefined ? [] : whoDid(events, left.seq, aisIn(handovers));
+  return left === undefined ? [] : whoDid(events, left.seq, aisIn(events, handovers));
 }
 
 /**
@@ -127,7 +160,7 @@ export function recordFor(events: readonly EventRecord[], { backend, prompt, ...
         ? { kind: "later", unfinished, answered }
         : { kind: "return", answered: answered ?? false, unfinished },
     before: (had.at(-1) ?? last).from.backend,
-    ...aisIn(handovers),
+    ...aisIn(events, handovers),
     room: /^(claude-local|native)$/.test(parseBackendId(backend)?.kind ?? "") ? ROOM_OF_LOCAL : ROOM,
   });
   return story ?? "";

@@ -1,7 +1,7 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { type EventRecord, type HandoverAi, modelInId, PICTURE_KIND, type SessionMode } from "@aaroncx/protocol";
 import { attachmentOf } from "./attachments.ts";
-import { harnessName } from "./gated-harness.ts";
+import { plainName } from "./gated-harness.ts";
 import { aiOf, type NextAi, type SessionAi } from "./next-tables.ts";
 import type { Receiver } from "./session.ts";
 import type { RunOptions } from "./store.ts";
@@ -111,7 +111,7 @@ export function named({ backend, model, effort }: RunOptions, list: readonly Nex
     backend,
     ...(model === undefined ? {} : { model }),
     ...(effort === undefined ? {} : { effort }),
-    name: listed?.name ?? harnessName(backend) ?? modelInId(backend) ?? backend,
+    name: listed?.name ?? plainName(backend),
   };
 }
 

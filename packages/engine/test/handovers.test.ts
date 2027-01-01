@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EventKind, EventRecord } from "@aaroncx/protocol";
-import { hasMessages, logForLoop, ownPart, promptsLetOut, type Reader, recordFor, withHandover } from "../src/handovers.ts";
+import { didMeanwhile, hasMessages, logForLoop, ownPart, promptsLetOut, type Reader, recordFor, withHandover } from "../src/handovers.ts";
 import { SessionStore } from "../src/store.ts";
 import { STORY_BEGINS } from "../src/story.ts";
 import { chunk, handover, prompt, toolCall, toolUpdate, usage } from "./fixtures/log-events.ts";
@@ -190,6 +190,48 @@ describe("the record for an AI", () => {
       expect([backend, length(backend) <= room, length(backend) > room * 0.9]).toEqual([backend, true, true]);
     }
     expect(told(many, { clean: (text) => text.replaceAll("hunter-key-1", "[key]") })?.text).toContain("the key is [key].");
+  });
+});
+
+describe("a stand-in for which somebody chooses another model", () => {
+  const on = (model: string, provider = "ollama") => ({ backend: `native:${provider}/${model}`, name: model });
+  const [qwen, llama] = [on("qwen3:8b"), on("llama3:8b")];
+  const chose = ({ backend }: { backend: string }, model?: string): Step => ["options_changed", { backend, ...(model ? { model } : {}), by: "human" }];
+  const by = ({ backend, name }: { backend: string; name: string }) => ended("end_turn", { turn: { backend, model: name } });
+  const begun = [wrote("Mend it."), said("I begin."), said(LIMIT), moves("limit", claude, qwen, { said: LIMIT })];
+  /** Who wrote or said what, as Claude hears it at its return, and who the chat says that it hears of. */
+  const heard = (...steps: Step[]) => {
+    const events = log(...begun, ...steps);
+    const lines = told([...events, ...log(moves("back", llama, claude))].map((event, at) => ({ ...event, seq: at + 1 })), { backend: "claude-acp", behind: 3 })?.lines;
+    return [lines?.map(({ who, wrote: words, said: answer }) => `${who}: ${words ?? answer}`), didMeanwhile(events)];
+  };
+
+  test("is that one from the next message on: each has its own words, and the chat names both", () => {
+    expect(heard(said("I go on."), by(qwen), chose(llama), wrote("And now?"), said("Done."), by(llama))).toEqual([
+      ["qwen3:8b: I go on.", "person: And now?", "llama3:8b: Done."],
+      ["qwen3:8b", "llama3:8b"],
+    ]);
+    // And so is one of another provider, one that nobody said the end of, and the first one where that is chosen once more.
+    expect(heard(said("a"), by(qwen), chose(on("gpt-x", "pc")), wrote("b"), said("c"), wrote("d"), said("e"), chose(qwen), wrote("f"), said("g"))).toEqual([
+      ["qwen3:8b: a", "person: b", "gpt-x: c", "person: d", "gpt-x: e", "person: f", "qwen3:8b: g"],
+      ["qwen3:8b", "gpt-x"],
+    ]);
+  });
+
+  test("goes on with the answer that runs, but where its provider was left before it had said anything", () => {
+    expect(heard(said("I go"), chose(llama), said("on."), by(qwen))).toEqual([["qwen3:8b: I go", "qwen3:8b: on."], ["qwen3:8b"]]);
+    const pc = on("gpt-x", "pc");
+    expect(heard(said("Done."), by(qwen), wrote("And now?"), chose(pc), said("So."), by(pc))).toEqual([["qwen3:8b: Done.", "person: And now?", "gpt-x: So."], ["qwen3:8b", "gpt-x"]]);
+    expect(heard(chose(pc), said("So."), by(pc))).toEqual([["gpt-x: So."], ["gpt-x"]]);
+  });
+
+  test("keeps the name that it has on the person's list where its harness and its provider stay", () => {
+    const gpt = { ...opencode, name: "opencode (openai)" };
+    const steps = (...models: string[]) => models.flatMap((model): Step[] => [chose(gpt, model), wrote(model), said("so"), ended("end_turn", { turn: { backend: gpt.backend, model } })]);
+    const begins = [wrote("one"), moves("limit", claude, gpt), said("a"), ended()];
+    expect(didMeanwhile(log(...begins, ...steps("openai/gpt-y")))).toEqual(["opencode (openai)"]);
+    expect(didMeanwhile(log(...begins, ...steps("anthropic/x", "openai/gpt-x")))).toEqual(["opencode (openai)", "opencode"]);
+    expect(didMeanwhile(log(wrote("one"), moves("limit", claude, codex), chose(codex, "gpt-z"), said("a"), ended("end_turn", { turn: { backend: codex.backend, model: "gpt-z" } })))).toEqual(["Codex"]);
   });
 });
 
