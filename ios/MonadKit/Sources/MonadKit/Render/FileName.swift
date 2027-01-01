@@ -78,6 +78,13 @@ public enum FileName {
     public static func shown(_ name: String) -> String {
         if name.isEmpty { return "File" }
         let start = String(String.UnicodeScalarView(name.unicodeScalars.prefix(longest)))
-        return Exact.shown(start.replacingOccurrences(of: "\n", with: #"\u{A}"#, options: .literal))
+        return readable(start.replacingOccurrences(of: "\n", with: #"\u{A}"#, options: .literal))
+    }
+
+    /// Nobody allows anything by a name, so one in a script from the right is laid out as it is read, or it would stand there backwards. It is one piece among
+    /// the words around it, and its ending stays at the end. What steers a line is written out all the same. `most`: letters of it.
+    public static func readable(_ name: String, atMost most: Int = .max) -> String {
+        let shown = Exact.shown(name, fromTheLeft: false), start = Exact.cut(shown, to: most)
+        return shown == Exact.shown(name) ? start : "\u{2066}\(start)\u{2069}"
     }
 }

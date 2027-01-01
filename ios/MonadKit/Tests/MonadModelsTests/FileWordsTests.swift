@@ -124,7 +124,8 @@ import Testing
     @Test func aNameInASentence() {
         #expect(FileWords.quoted("a \u{201D} b.txt") == "\u{201C}a ' b.txt\u{201D}")
         #expect(FileWords.quoted(String(repeating: "a", count: 41)) == "\u{201C}\(String(repeating: "a", count: 40))...\u{201D}")
-        #expect(FileWords.quoted("\u{5D0}.txt") == "\u{201C}\(Exact.shown("\u{5D0}.txt"))\u{201D}")
+        // The quotes stand around all of it, whichever way it is read.
+        #expect(FileWords.quoted("\u{5D0}.txt").unicodeScalars.elementsEqual("\u{201C}\u{2066}\u{5D0}.txt\u{2069}\u{201D}".unicodeScalars))
     }
 
     @Test func whatIsToBeSaidOfAFile() {

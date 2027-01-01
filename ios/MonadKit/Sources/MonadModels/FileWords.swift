@@ -45,7 +45,7 @@ public enum FileWords {
     // MARK: Where one writes
 
     /// In a sentence. A name can have 60 letters, and a sentence with all of them is hard to read.
-    static func quoted(_ name: String) -> String { Exact.quoted(Exact.cut(Exact.shown(name), to: 40)) }
+    static func quoted(_ name: String) -> String { Exact.quoted(FileName.readable(name, atMost: 40)) }
 
     /// Why one that somebody picked is not in the field. Nil for what is no reason.
     static func why(_ miss: FileMiss, _ name: String) -> String? {
