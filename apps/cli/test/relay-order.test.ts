@@ -530,7 +530,7 @@ For the one that you ordered, whose relay monadd does not call yet: ${forgets}
   });
 
   test("where the relay answers no more, status and install say where to look without ssh, and not to delete a server that worked", async () => {
-    const { order, say, server, port } = await ordered();
+    const { order, say, server, port, control } = await ordered();
     process.kill(Number(server.get("pid")), "SIGKILL");
     await waitFor(async () => (await askRelay(["127.0.0.1"], port, { forMs: 0 }))[0]?.why !== undefined, "the relay's end");
     const look =
@@ -540,6 +540,10 @@ For the one that you ordered, whose relay monadd does not call yet: ${forgets}
     const again = await order(["3", "127.0.0.1"]);
     expect({ code: again.code, script: again.text.includes("The script. It") }).toEqual({ code: 1, script: false });
     expect(again.text).toEndWith(`${look}monadd goes on trying.\nTo wait again, or when something has changed: monad relay install --address 127.0.0.1\n`);
+
+    // Where monadd calls another one by now, its silence says nothing of this server.
+    await control.setRelay(`127.0.0.1:${ownPort()}`);
+    expect((await say(relayStatus, [])).text).not.toContain("It answered before.");
   });
 
   test("an order that never answered is forgotten by it too, and the relay from before stays", async () => {

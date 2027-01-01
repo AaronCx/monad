@@ -740,7 +740,7 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
     } else if (saved.server !== undefined) {
       say(`What the server itself says: monad relay status ${saved.server}`);
     } else {
-      const more = answers ? " " : `\n${ANSWERED_BEFORE}\n`;
+      const more = answers || address !== saved.address ? " " : `\n${ANSWERED_BEFORE}\n`;
       say(`${neverThere(hostOf(saved))} So this is all that can be seen from here.${more}If you can sign in there with ssh, it says more: monad relay status root@${hostOf(saved)}`);
     }
     if (ordered !== undefined) {
