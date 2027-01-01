@@ -517,6 +517,26 @@ describe("what was seen is kept", () => {
     expect([states(harnesses)[0], begun()]).toEqual(["unknown", 4]);
   });
 
+  test("who gets a message is said with the company's name only while the look counts: somebody can have signed in elsewhere since", async () => {
+    const { look, begun, end } = looks();
+    const harnesses = new Harnesses({ ...NONE_GATED, lookAtClaude: look, native: () => NONE, isListening: async () => true, ...NO_SERVERS });
+    const says = () => harnesses.list(BOX)[0];
+    says();
+    await end({ state: "ready", version: "1" });
+    now(299);
+    expect(says()?.receiver?.name).toBe("Anthropic");
+    // A phone that comes after a week. It hears no name, and the look that its list began has the answer for the next one.
+    now(7 * 86_400);
+    expect([says()?.state, says()?.receiver, begun()]).toEqual(["ready", undefined, 2]);
+    await end({ state: "ready", version: "1", elsewhere: true });
+    expect(says()?.receiver).toEqual({ ask: expect.stringContaining("may talk to another address") });
+    // That one promises nothing, so it stays until the new look has ended.
+    now(14 * 86_400);
+    expect([says()?.receiver?.ask, begun()]).toEqual([expect.stringContaining("may talk to another address"), 3]);
+    await end({ state: "ready", version: "1" });
+    expect(says()?.receiver?.name).toBe("Anthropic");
+  });
+
   test("the computer's own person gets a new look, which phones see too", async () => {
     const { look, begun, end } = looks();
     const harnesses = new Harnesses({ ...NONE_GATED, lookAtClaude: look, native: () => NONE, isListening: async () => true, ...NO_SERVERS });

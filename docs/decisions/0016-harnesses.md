@@ -192,6 +192,10 @@ the words that the list of the next AIs uses too (record 0026).
   the word for its state. It is "may" because a file that cannot be read says nothing for certain. The phone never learns which file or address it is.
 - **Absent is not known:** before the first look at Claude Code has ended, of a program that `MONAD_BACKEND_CMD` put in its place, and from an older monadd.
   There is no capability for it, since an app has nothing to send.
+- **Nor is it known from an old look.** `state` is advice and can be of last week, this is not: somebody can have signed in with another company
+  since. So once the look at Claude Code is older than its five minutes the company's name is not said. The answer that leaves it out begins a new look, and a
+  second one a moment later has it, which is how the app reads the list as a session is set up (at once, and two seconds later). The sentence with "may"
+  promises nothing and stays. Waiting for the look in the request would hold up each connection of a phone, whose first question is this one.
 - **No file of a project changes it,** in a registered folder, a copy or a picked folder (record 0007, "What a project brings").
 - **Not seen:** an address that a device management or the registry of Windows gives, and a proxy that opens the connection. An administrator's
   folder on Windows is read, and none of this was tried there. A setting that changes between the list and the start is in the next list only.

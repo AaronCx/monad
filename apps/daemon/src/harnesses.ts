@@ -576,7 +576,9 @@ export class Harnesses {
     const gated = Object.fromEntries(here.map((kind) => [kind, of(this.gated[kind]) ?? GATED[kind].unknown]));
     const claude = of(this.claude) ?? UNKNOWN;
     const isLedElsewhere = this.options.otherAddress() !== undefined;
-    return harnessList(isLedElsewhere ? { ...claude, elsewhere: true } : claude, native, computer, (server) => lookAt(server, seen), gated);
+    const list = harnessList(isLedElsewhere ? { ...claude, elsewhere: true } : claude, native, computer, (server) => lookAt(server, seen), gated);
+    // How it stands is advice and can be old. That its company gets a message is none: somebody can have signed in elsewhere since.
+    return list.map((entry) => (entry.id === "claude-acp" && entry.receiver?.name !== undefined && this.claude.isDue ? { ...entry, receiver: undefined } : entry));
   }
 
   /** What there is for monad's own loop, with what `seen` gives of each server that is asked. Any other is forgotten. */

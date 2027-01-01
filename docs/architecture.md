@@ -512,7 +512,8 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
 - `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`. The machine's answer
   has the list of harnesses (capability `harness-v1`, decision record 0016), which `apps/daemon/src/harnesses.ts` keeps:
   a request gets what was last seen at once, and starts a new look in the background when that is old. `receiver` in an entry is who gets a message to a
-  session with Claude Code or Codex, as a finished sentence; with any other the `provider` or the description of the chosen model says it. `ways` in it are the other ways to this
+  session with Claude Code or Codex, as a finished sentence; absent where that is not known, or was seen too long ago to say it. With any
+  other the `provider` or the description of the chosen model says it. `ways` in it are the other ways to this
   computer that are switched on now (`ways-v1`, decision record 0023), and for a phone that signs another address than Tailscale's of now that one too;
 - what a phone reads (milestone 3a): `GET /app/v1/sessions?cursor=&limit=&archived=` (summaries, newest activity first,
   at most 100 a page), `GET /app/v1/sessions/<id>` (one summary), `PATCH /app/v1/sessions/<id>` (`title`, `pinned`,

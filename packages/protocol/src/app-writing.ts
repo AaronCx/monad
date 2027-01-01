@@ -362,8 +362,9 @@ export const MachineBackendSchema = z.strictObject({
   version: z.string().optional(),
   /**
    * Who gets a message to a session with Claude Code or Codex. Absent is not known: while it is not `ready`, with a program that somebody
-   * put in Claude Code's place, and from an older monadd. Of the others something else says it: the `provider` of monad's own loop and
-   * of Claude Code on a local model, and with opencode the `description` of the chosen model.
+   * put in Claude Code's place, in the first answer after some minutes in which nobody asked, and from an older monadd. That first answer
+   * begins a new look at Claude Code, so the next one a moment later has it. Of the others something else says it: the `provider` of
+   * monad's own loop and of Claude Code on a local model, and with opencode the `description` of the chosen model.
    */
   receiver: BackendReceiverSchema.optional(),
   /** Of a backend of monad's own loop. Absent where the provider has no address, and from an older monadd. */
