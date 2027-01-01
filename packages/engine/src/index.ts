@@ -26,6 +26,7 @@ export * from "./projects.ts";
 export * from "./policy.ts";
 export * from "./proxy.ts";
 export { type MadeCard, questionCard } from "./question-card.ts";
+export * from "./relay-before.ts";
 export * from "./repos.ts";
 export * from "./session.ts";
 export * from "./sockets.ts";
