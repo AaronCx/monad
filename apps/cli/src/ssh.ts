@@ -27,7 +27,10 @@ export function isSshTarget(text: string): boolean {
 /** The system takes no longer path for the shared connection, and ssh itself puts 17 characters behind it for a moment. */
 const SOCKET_PATH_MAX = 103 - 17;
 
-/** So long a connection stays where nobody uses it, for instance while the person reads before the yes. */
+/**
+ * So long a connection stays where nobody uses it: who reads for a while before the yes is not to sign in again. monad ends it when it ends,
+ * so this counts only where somebody kills monad with a signal that it cannot hear.
+ */
 const KEEP_S = 300;
 
 export class Ssh {

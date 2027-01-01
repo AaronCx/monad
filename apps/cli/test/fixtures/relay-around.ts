@@ -26,8 +26,8 @@ export async function cleanUp(): Promise<void> {
   }
 }
 
-export function newHome(): string {
-  const home = mkdtempSync(join(tmpdir(), "monad-relay-install-"));
+export function newHome(prefix = "monad-relay-install-"): string {
+  const home = mkdtempSync(join(tmpdir(), prefix));
   homes.push(home);
   return home;
 }

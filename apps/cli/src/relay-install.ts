@@ -856,10 +856,17 @@ export async function cmdRelayServer(argv: string[]): Promise<number> {
   const terminal = processTerminal();
   const open = new Set<Ssh>();
   const home = monadStateDir();
-  // Ctrl-C while ssh or monad works: the shared connection is not to outlive this.
+  // However this is ended, the shared connection is not to outlive it: any program of this user could go on with it at the server.
+  const end = (code: number): void => {
+    void Promise.all([...open].map((ssh) => ssh.close())).finally(() => process.exit(code));
+  };
+  process.once("SIGTERM", () => end(143));
+  // The window was closed, so there is nobody to tell.
+  process.once("SIGHUP", () => end(129));
+  // While a question is open, Ctrl-C is an answer to that.
   terminal.onInterrupt(() => {
     terminal.write(`\nStopped.${command === "install" ? ` To go on, run the same again. To have nothing left of it on the server, run monad relay uninstall ${flags.server}.` : ""}\n`);
-    void Promise.all([...open].map((ssh) => ssh.close())).finally(() => process.exit(130));
+    end(130);
   });
   const control = daemonPairingControl(await ensureDaemon());
   return await COMMANDS[command](

@@ -101,6 +101,40 @@ At ${TARGET} (Ubuntu 24.04.5 LTS) the service monad-relay is active, on port ${p
     expect({ ok: end.ok, relay: end.ok && end.ways.relay }).toEqual({ ok: true, relay: undefined });
     expect((await monad("status")).code).toBe(1);
   });
+
+  test.each([
+    ["Ctrl-C", 1, (_: number, terminal: Bun.Terminal) => terminal.write("\x03")],
+    ["a SIGTERM", 143, (pid: number) => process.kill(pid, "SIGTERM")],
+    ["a SIGHUP, as from its shell", 129, (pid: number) => process.kill(pid, "SIGHUP")],
+    ["a terminal that closes", undefined, (_: number, terminal: Bun.Terminal) => terminal.close()],
+  ] as const)("while the person reads, by %s: the connection to the server is ended, and nobody else can go on with it", async (_, code, end) => {
+    const { server } = around(control);
+    server.set({ host: "127.0.0.1" });
+    // A short name: the path of the connection has to fit.
+    const [temporary, port] = [newHome("m-"), ownPort()];
+    let screen = "";
+    const asks = Promise.withResolvers<void>();
+    const run = Bun.spawn([process.execPath, CLI_MAIN, "relay", "install", TARGET, "--port", String(port)], {
+      env: { ...process.env, MONAD_HOME: home, MONAD_APP_TEST: "1", MONAD_DAEMON_BIN: `${process.execPath} --version`, MONAD_SSH_BIN: server.ssh.join(" "), TMPDIR: temporary },
+      terminal: {
+        data(_, data) {
+          screen += new TextDecoder().decode(data);
+          if (screen.includes("Go on? [y/N] ")) {
+            asks.resolve();
+          }
+        },
+      },
+    });
+    await Promise.race([asks.promise, run.exited]);
+    expect(server.get("ssh-calls")).toEndWith(`${TARGET} look 443 7334 ${port}\n`);
+    expect(readdirSync(temporary).filter((name) => name.startsWith("monad-ssh-"))).toHaveLength(1);
+    end(run.pid, run.terminal as Bun.Terminal);
+    const ended = await run.exited;
+    expect({ last: server.get("ssh-calls").trim().split("\n").at(-1), left: readdirSync(temporary).filter((name) => name.startsWith("monad-ssh-")), files: server.files() }).toEqual({ last: `-O exit ${TARGET}`, left: [], files: [] });
+    if (code !== undefined) {
+      expect(ended).toBe(code);
+    }
+  });
 });
 
 describe.skipIf(process.platform === "win32")("what the person reads before the yes", () => {
