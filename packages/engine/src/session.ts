@@ -2759,9 +2759,13 @@ export class SessionManager {
       const why =
         whyPassedOver(entry, had.find(({ ai }) => ai === entry.ai), this.next?.receiverOf(entry), prompt) ??
         (await inTime(takeover, (this.next as NextAis).whyNotNow(entry, { hasPicture: hasPicture(prompt) })).catch((error) => {
-          // One that cannot be judged is no reason to ask no other.
-          console.error(`monadd: whether ${entry.ai} can go on in session ${session.id} is not known: ${errorMessage(error)}`);
-          return "could not be looked at";
+          // One that cannot be judged is no reason to ask no other. For this message it is not looked at again, which could take as long once more.
+          const unknown = "could not be looked at";
+          if (!takeover.ends.signal.aborted) {
+            console.error(`monadd: whether ${entry.ai} can go on in session ${session.id} is not known: ${errorMessage(error)}`);
+            takeover.failed.set(entry.ai, `${entry.name} ${unknown}`);
+          }
+          return unknown;
         }));
       if (takeover.ends.signal.aborted) {
         return undefined;

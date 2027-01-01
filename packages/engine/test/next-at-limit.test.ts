@@ -579,6 +579,26 @@ describe("who is passed over, and is named with the reason", () => {
     expect(s.log(id).at(-1)).toContain("Nobody could take over: Codex could not be looked at.");
   });
 
+  test("one that could not be looked at, or not in its time, is not looked at again for the same message", async () => {
+    for (const look of [() => Promise.reject(new Error("no such file")), () => gate().wait()]) {
+      const { id, turn, ...s } = await working({ list: [CODEX, LOCAL, OPENCODE], nextStartMs: 200 });
+      s.world.looking = (ai) => (ai === CODEX.ai ? look() : undefined);
+      s.vendors["claude-local"] = {
+        starting: () => {
+          throw new Error("it does not start");
+        },
+      };
+      const second = await s.nextTurn(() => turn.end(atLimit()));
+      second.end(atLimit());
+      await s.isOver(id);
+      expect(s.world.looks.map(([ai]) => ai)).toEqual([CODEX.ai, LOCAL.ai, OPENCODE.ai]);
+      expect(s.log(id).slice(2)).toEqual([
+        `line: ${CLAUDE_AT_LIMIT} Codex could not be looked at, qwen3:8b could not start, so opencode goes on here with your message.`,
+        `error of opencode-acp: opencode ${atItsLimit(UNTIL)}. Nobody could take over: Codex could not be looked at, qwen3:8b could not start. ${NOT_FINISHED}`,
+      ]);
+    }
+  });
+
   test("monad's own loop, for now", async () => {
     await passes([LOOP], "qwen3:8b in monad cannot go on for another AI yet");
   });
