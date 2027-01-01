@@ -172,14 +172,16 @@ export function recordFor(events: readonly EventRecord[], { backend, prompt, ...
  * message with which the chat came and what was since. So no call, picture or token count of another AI's is among its own.
  *
  * It goes by the last change in the log, and the record is of the log up to there. So it has the same words at every later turn, and the
- * server need not read them again. That change is always one at a limit: the loop reaches none, so nobody brings it back.
+ * server need not read them again. That change is always one at a limit: the loop reaches none, so nobody brings it back. The change names
+ * the message: behind that can stand one of another monadd, which the loop then finds in the record.
  */
 export function logForLoop(events: EventRecord[], reader: Omit<Reader, "prompt" | "behind">): EventRecord[] {
   const letOut = new Set(promptsLetOut(events));
   const at = events.findLastIndex((event) => handoverOf(event) !== undefined);
   const before = events.slice(0, at + 1);
   const since = events.slice(at + 1).filter((event) => event.kind === "update" || letOut.has(event));
-  const handed = before.findLast((event) => letOut.has(event));
+  const named = before.map(handoverOf).at(-1)?.prompt;
+  const handed = before.findLast((event) => letOut.has(event) && (named === undefined || event.seq === named));
   if (handed === undefined) {
     return since;
   }

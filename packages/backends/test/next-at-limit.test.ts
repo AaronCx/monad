@@ -136,6 +136,7 @@ describe.skipIf(VENDOR === undefined)("at a limit in the middle of the work", ()
       to: { backend: "codex-acp", name: "Codex" },
       until: new Date(resetsAt * 1000).toISOString(),
       said: expect.stringMatching(/^You've hit your /),
+      prompt: monad.store.replayKinds(id, ["prompt"])[0]?.seq,
     });
     expect([readFileSync(poem, "utf8"), claudes]).toEqual(["The heron waits.\nThe water is still.\n", [[claudesPrograms().length, false]]]);
     expect(api.asked.length).toBe(2); // Claude Code did not try again.

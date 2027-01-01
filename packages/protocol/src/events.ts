@@ -259,6 +259,11 @@ export const HandoverSchema = z.object({
    * had begun with the message and reached a limit is in the last of these events before this one that does not say so.
    */
   neverGotIt: z.literal(true).optional(),
+  /**
+   * With `limit`, the number in the log of the message with which the next one goes on. Another monadd on the same database can have sent
+   * one behind it, so it need not be the last prompt before this event.
+   */
+  prompt: z.number().int().positive().optional(),
 });
 export type Handover = z.infer<typeof HandoverSchema>;
 

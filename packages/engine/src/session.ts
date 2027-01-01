@@ -2941,7 +2941,7 @@ export class SessionManager {
     const line: ErrorPayload = {
       message: goesOn(isAtNoLimit ? undefined : limit.says, [...passed.values()], entry.name),
       notice: true,
-      handover: changeTo(takeover, entry),
+      handover: changeTo(takeover, entry, session.promptSeq),
     };
     try {
       this.appendAndPublish(id, "error", line, () => {
@@ -3030,8 +3030,8 @@ export class SessionManager {
   }
 
   /** Events of a session, with the change that is about to be written where the next AI at a limit gets its first message. */
-  private soFar({ id, takeover }: LiveSession, events: EventRecord[]): EventRecord[] {
-    return takeover?.next ? withHandover(events, id, changeTo(takeover, takeover.next.entry)) : events;
+  private soFar({ id, takeover, promptSeq }: LiveSession, events: EventRecord[]): EventRecord[] {
+    return takeover?.next ? withHandover(events, id, changeTo(takeover, takeover.next.entry, promptSeq)) : events;
   }
 
   /**
@@ -4585,8 +4585,9 @@ function notSentOf({ sent, hadIt, promptSeq }: LiveSession, becomes: Unsent = "d
 }
 
 /** What the chat's event says of the change, and the record for the next one before that is written. */
-function changeTo({ from, isAtNoLimit }: Takeover, { backend, model, effort, name }: NextAi): Handover {
-  return { ...from, why: "limit", ...(isAtNoLimit ? { neverGotIt: true } : {}), to: { backend, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), name } };
+function changeTo({ from, isAtNoLimit }: Takeover, { backend, model, effort, name }: NextAi, prompt: number | undefined): Handover {
+  const to = { backend, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), name };
+  return { ...from, why: "limit", ...(isAtNoLimit ? { neverGotIt: true } : {}), to, ...(prompt === undefined ? {} : { prompt }) };
 }
 
 /**

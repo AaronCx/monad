@@ -359,7 +359,7 @@ describe("at a limit", () => {
       {
         message: CODEX_GOES_ON.slice("line: ".length),
         notice: true,
-        handover: { why: "limit", from: { backend: "claude-acp", name: "Claude" }, to: { backend: "codex-acp", name: "Codex" }, until: UNTIL, said: SAID },
+        handover: { why: "limit", from: { backend: "claude-acp", name: "Claude" }, to: { backend: "codex-acp", name: "Codex" }, until: UNTIL, said: SAID, prompt: 2 },
       },
     ]);
     // What Claude used nobody knows, so the turn's count is a part.
@@ -1904,6 +1904,30 @@ describe("another monadd on the same database", () => {
   });
 });
 
+describe("a message of another monadd behind the one at the limit", () => {
+  const SEEN = { receiverOf: () => ({ mark: LOOP.mark, ask: LOOP.ask }) };
+  const wordsOfPrompts = (hooks: BackendHooks) =>
+    hooks.replayLog().flatMap(({ kind, payload }) => (kind === "prompt" ? [(payload as { prompt: ContentBlock[] }).prompt.map((block) => (block.type === "text" ? block.text : block.type)).join()] : []));
+
+  test("is not the one with which monad's own loop goes on, neither at once nor at the next message", async () => {
+    const { id, turn, ...s } = await working({ list: [LOOP], ...SEEN });
+    const other = monad({ home: s.home });
+    const theirs = await other.nextTurn(() => void other.manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "And this?" }] }));
+    const read: string[][] = [];
+    s.vendors.native = { sending: (hooks) => void read.push(wordsOfPrompts(hooks)) };
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    second.says("Mended.");
+    second.end();
+    await s.isOver(id);
+    theirs.end();
+    await other.isOver(id);
+    await s.say(id, "And now?");
+    const record = expect.stringContaining('"wrote":"And this?"');
+    expect([textsOf(second), read]).toEqual([["Mend it."], [[record, "Mend it."], [record, "Mend it.", "And now?"]]]);
+    expect(read[1]?.[0]).toBe(read[0]?.[0] as string);
+  });
+});
+
 describe("the next one that does not come to it", () => {
   const fails = async (vendor: Vendor, why: string, options: Parameters<typeof monad>[0] = {}) => {
     const { id, turn, ...s } = await working({ list: [CODEX, OPENCODE], ...options });
@@ -2050,8 +2074,8 @@ describe("the next one that does not come to it", () => {
     const around = (turn: Turn) => [textsOf(turn)[0]?.split("\n")[0], textsOf(turn)[0]?.split("\n").at(-1)];
     expect(around(third)).toEqual([expect.stringContaining("this chat was with Claude before, which reached its limit. You go on with it."), expect.stringContaining("Claude had begun with the message below.")]);
     expect(s.store.replayKinds(id, ["error"]).map(({ payload }) => (payload as ErrorPayload).handover)).toEqual([
-      { why: "limit", from: { backend: "claude-acp", name: "Claude" }, to: { backend: "codex-acp", name: "Codex" }, until: UNTIL },
-      { why: "limit", from: { backend: "codex-acp", name: "Codex" }, neverGotIt: true, to: { backend: "opencode-acp", model: "openai/gpt-5.5", name: "opencode" } },
+      { why: "limit", from: { backend: "claude-acp", name: "Claude" }, to: { backend: "codex-acp", name: "Codex" }, until: UNTIL, prompt: 2 },
+      { why: "limit", from: { backend: "codex-acp", name: "Codex" }, neverGotIt: true, to: { backend: "opencode-acp", model: "openai/gpt-5.5", name: "opencode" }, prompt: 2 },
     ]);
 
     // So it is a new one to this chat where it comes to it after all.

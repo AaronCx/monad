@@ -285,6 +285,12 @@ describe("the log for monad's own loop", () => {
     expect(shown(read(log(wrote("Mend it."), said(LIMIT), passed, said("I go on."))))).toEqual(["Mend it.", "agent_message_chunk"]);
   });
 
+  test("goes on with the message that the change names, and has one of another monadd behind it in the record", () => {
+    const events = log(...begun, wrote("And this?"), moves("limit", claude, loop, { said: LIMIT, prompt: 7 }), said("I go on."));
+    const got = shown(read(events));
+    expect([got.slice(1), got[0]?.includes('{"who":"person","wrote":"And this?","now":true}'), got[0]?.includes("Mend it.")]).toEqual([["Mend it.", "agent_message_chunk"], true, false]);
+  });
+
   test("has one record where the loop goes on a second time, and its own calls from before are only in that", () => {
     const again = [...begun, passed, ["update", toolCall(ID, "own")], ["update", toolUpdate(ID, "own")], ...since.slice(0, 3), moves("back", loop, claude), wrote("Once more."), said("I look."), passed, said("So.")] satisfies Step[];
     const got = shown(read(log(...again)));

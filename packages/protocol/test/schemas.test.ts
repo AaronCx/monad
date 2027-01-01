@@ -180,20 +180,21 @@ describe("the error event that says that another AI has the session", () => {
     to: { backend: "codex-acp", name: "Codex" },
     until: "2027-01-07T13:00:00.000Z",
     said: "You've hit your session limit",
+    prompt: 7,
   };
   const parse = (change: Record<string, unknown>) =>
     ErrorPayloadSchema.safeParse({ message: "Claude is at its limit.", notice: true, handover: { ...handover, ...change } });
 
   test("keeps both with what each runs on, and the vendor's time and words where it gave them", () => {
     expect(parse({}).data?.handover).toEqual(handover as never);
-    expect(parse({ why: "back", until: undefined, said: undefined }).success).toBe(true);
+    expect(parse({ why: "back", until: undefined, said: undefined, prompt: undefined }).success).toBe(true);
     expect(parse({ until: undefined, said: undefined, neverGotIt: true }).data?.handover?.neverGotIt).toBe(true);
     // What a newer monad wrote still reads, as the backend of `turn` does.
     expect(parse({ to: { backend: "later:future/x", name: "x" } }).success).toBe(true);
   });
 
   test("and nothing that a reader could not go by", () => {
-    for (const change of [{ why: "bored" }, { from: undefined }, { to: { backend: "codex-acp" } }, { to: { backend: "", name: "Codex" } }, { until: "Thursday" }, { said: 1 }, { neverGotIt: false }]) {
+    for (const change of [{ why: "bored" }, { from: undefined }, { to: { backend: "codex-acp" } }, { to: { backend: "", name: "Codex" } }, { until: "Thursday" }, { said: 1 }, { neverGotIt: false }, { prompt: 0 }]) {
       expect([change, parse(change).success]).toEqual([change, false]);
     }
   });
