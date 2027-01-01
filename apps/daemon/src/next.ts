@@ -160,7 +160,7 @@ export class NextList implements NextAis {
     const known = this.known(harnesses.seen(computer()), silent);
     const { claudeDetail } = known;
     return {
-      entries: known.list.map((agreed) => this.entry(agreed, this.obstacle(agreed, known))),
+      entries: known.list.map((agreed) => ({ ...this.entry(agreed, this.obstacle(agreed, known)), mark: agreed.mark, agreedAt: agreed.agreedAt })),
       offers: this.offers(known),
       database: resolve(dbPath),
       ...(claudeDetail === undefined ? {} : { claudeDetail }),

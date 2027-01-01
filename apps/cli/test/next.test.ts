@@ -47,7 +47,7 @@ function standIn(offers: Offered[] = ALL, { keeps = true, claudeDetail }: { keep
   const state: { list: Array<Omit<NextAi, "ai">> } = { list: [] };
   const isListed = (each: Offered) => state.list.some(({ backend, model, ask, mark }) => backend === each.backend && model === each.model && ask === each.ask && mark === each.mark);
   const answer = (): NextControlResponse => ({
-    entries: state.list.map(({ agreedAt: _at, mark: _mark, ...agreed }): NextEntry => {
+    entries: state.list.map((agreed) => {
       const now = offers.find(({ backend, model }) => backend === agreed.backend && model === agreed.model);
       return { ...agreed, id: aiOf(agreed.backend, agreed.model), paid: now?.paid ?? false, here: now?.here ?? false, ready: now?.ready ?? false, hint: now ? now.hint : claudeDetail && agreed.backend === "claude-acp" ? "Claude may talk to another address than Anthropic's." : `${agreed.name} is not there any more.` };
     }),
@@ -142,7 +142,6 @@ The list is: opencode (opencode-acp=openrouter/z/glm), Codex (codex-acp). To swi
     expect((await run(["set", "codex", "opencode-acp=openai/gpt-x"], away)).code).toBe(0);
     expect(away.list_.map(({ backend }) => backend)).toEqual(["codex-acp", "opencode-acp"]);
     expect(await failure(["set", "codex", "codex"], away)).toBe("codex-acp is there twice");
-    expect(await failure(["set", "claude", "opencode-acp=openai/gpt-x"], away)).toContain('opencode has no model "openai/gpt-x" here');
     const other = await run(["set", LLAMA.backend], monadd, { answers: ["AGREE"] });
     expect(other.out).toContain("\nNot on the list any more: qwen3:8b (native:ollama/qwen3:8b), Codex (codex-acp).\nType AGREE to go on.\n");
     expect(monadd.list_.map(({ backend }) => backend)).toEqual([LLAMA.backend]);
@@ -156,6 +155,23 @@ The list is: opencode (opencode-acp=openrouter/z/glm), Codex (codex-acp). To swi
     const moved = standIn([{ ...QWEN, mark: "another" }]);
     moved.list_.push({ ...QWEN, agreedAt: "" });
     expect((await run(["set", QWEN.backend], moved, { answers: [""] })).questions).toEqual(["> "]);
+  });
+
+  test("whoever adds one keeps another that is away, as they agreed to it", async () => {
+    const away = standIn([CODEX, CLAUDE]);
+    const then = "2026-12-01T00:00:00.000Z";
+    const gpt = { ...GPT, ask: "OpenAI gets this whole chat.", mark: "openai, ChatGPT", agreedAt: then };
+    away.list_.push(gpt);
+    const { code, out } = await run(["set", "claude", "opencode=openai/gpt-x"], away, { answers: ["AGREE"] });
+    expect(code).toBe(0);
+    expect(out).toContain("  2. opencode (opencode-acp=openai/gpt-x)\n     OpenAI gets this whole chat.\n     Not now: opencode is not there any more.\n");
+    expect(out).not.toContain("Not on the list any more");
+    expect(away.list_.map(({ backend, model, ask, mark, agreedAt }) => [backend, model, ask, mark, agreedAt === then])).toEqual([
+      ["claude-acp", undefined, CLAUDE.ask, CLAUDE.mark, false],
+      ["opencode-acp", "openai/gpt-x", gpt.ask, gpt.mark, true],
+    ]);
+    // Another model of the same one is not on the list, and is not there.
+    expect(await failure(["set", "claude", "opencode=openai/gone"], away)).toContain('opencode has no model "openai/gone" here');
   });
 
   test("asks nobody without a terminal, and has no flag for that", async () => {

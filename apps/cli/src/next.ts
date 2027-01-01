@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { type NextAi, type RunOptions, writeNextAis } from "@aaroncx/engine";
-import { type NextControlResponse, NextControlResponseSchema, type NextEntry, type NextOffer } from "@aaroncx/protocol";
+import { type AgreedNextEntry, type NextControlResponse, NextControlResponseSchema, type NextEntry, type NextOffer } from "@aaroncx/protocol";
 import { call } from "./app-control.ts";
 import { type DaemonHandle, ensureDaemon } from "./daemon.ts";
 import { aligned } from "./device.ts";
@@ -132,6 +132,9 @@ function writeList({ entries, offers, claudeDetail = "" }: NextControlResponse, 
   terminal.write("\nTo change the list: monad next set <id> ...\nTo switch it off: monad next off\n");
 }
 
+/** One to be written down, and with `agreedAt` as it is there already. */
+type Chosen = NextOffer | AgreedNextEntry;
+
 /** Each of them once. Throws where somebody named an AI twice. */
 function once<T extends NextEntry>(chosen: T[]): T[] {
   for (const [at, ai] of chosen.entries()) {
@@ -155,13 +158,16 @@ function agreedTo(ids: string[], { entries, offers }: NextControlResponse): Next
   return kept.length === ids.length ? once(kept) : undefined;
 }
 
-/** Those that somebody named, as they are now. Throws before anybody reads on where one cannot be on the list. */
-function choose(ids: string[], { offers, claudeDetail }: NextControlResponse): NextOffer[] {
+/**
+ * Those that somebody named, as they are now. One of the list that is away stays on it as they agreed to it, so that nobody has to take it
+ * off to add another one. Throws before anybody reads on where one cannot be on the list.
+ */
+function choose(ids: string[], { entries, offers, claudeDetail }: NextControlResponse): Chosen[] {
   const chosen = ids.map((id) => {
     const named = runsOn(id);
-    const offer = offers.find((each) => isSame(each, named));
-    if (offer) {
-      return offer;
+    const found = offers.find((each) => isSame(each, named)) ?? entries.find((each) => isSame(each, named));
+    if (found) {
+      return found;
     }
     if (named.backend === CLAUDE) {
       const why = "Claude cannot be on the list: Claude Code may talk to another address than Anthropic's here, so nobody can say who would get your chats";
@@ -208,7 +214,7 @@ async function set(ids: string[], control: NextControl, terminal: Terminal): Pro
 }
 
 /** Shows a person who gets the chats and what that means, and writes the list once they agree. Else the exit code. */
-async function agree(chosen: NextOffer[], { entries, database }: NextControlResponse, control: NextControl, terminal: Terminal): Promise<number | undefined> {
+async function agree(chosen: Chosen[], { entries, database }: NextControlResponse, control: NextControl, terminal: Terminal): Promise<number | undefined> {
   if (!terminal.interactive) {
     terminal.write("monad next set needs a terminal: a person reads what it means and types a word.\n");
     return 1;
@@ -222,8 +228,11 @@ async function agree(chosen: NextOffer[], { entries, database }: NextControlResp
     terminal.write("Nothing was changed.\n");
     return word === undefined ? 130 : 1;
   }
-  const agreedAt = new Date().toISOString();
-  control.write(database, chosen.map(({ backend, model, effort, name, ask, mark }) => ({ backend, model, effort, name, ask, mark, agreedAt })));
+  const now = new Date().toISOString();
+  control.write(
+    database,
+    chosen.map(({ backend, model, effort, name, ask, mark, ...more }) => ({ backend, model, effort, name, ask, mark, agreedAt: "agreedAt" in more ? more.agreedAt : now })),
+  );
   return undefined;
 }
 

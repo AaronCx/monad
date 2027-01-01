@@ -386,8 +386,8 @@ describe("the list for the computer", () => {
     const { entries, offers, database } = NextControlResponseSchema.parse(await next.read({ look: true }));
     expect(database).toBe(join(root, "monad.db"));
     expect(entries).toEqual([
-      { id: "native:ollama", ...QWEN, name: "qwen3:8b", ask: expect.stringContaining("gets this whole chat"), paid: false, here: true, ready: false, hint: "The server ollama on the computer does not answer. Start it there." },
-      { id: "codex-acp", ...CODEX, effort: "high", name: "Codex", ask: PLAN("OpenAI", "ChatGPT"), paid: false, here: false, ready: true },
+      { id: "native:ollama", ...QWEN, name: "qwen3:8b", ask: expect.stringContaining("gets this whole chat"), paid: false, here: true, ready: false, hint: "The server ollama on the computer does not answer. Start it there.", mark: OLLAMA_MARK, agreedAt: expect.any(String) },
+      { id: "codex-acp", ...CODEX, effort: "high", name: "Codex", ask: PLAN("OpenAI", "ChatGPT"), paid: false, here: false, ready: true, mark: COMPANY_MARK, agreedAt: expect.any(String) },
     ] as never);
     expect(offers.map(({ id, backend, model, name, paid, ready, listed, mark }) => [id, model ?? backend, name, paid, ready, listed, mark])).toEqual([
       ["claude-acp", "claude-acp", "Claude", false, true, false, COMPANY_MARK],

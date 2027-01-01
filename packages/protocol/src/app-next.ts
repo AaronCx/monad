@@ -51,13 +51,17 @@ export const NextOfferSchema = NextEntrySchema.extend({
 });
 export type NextOffer = z.infer<typeof NextOfferSchema>;
 
+/** One of the list with what was written down as the person agreed to it, so that whoever writes the list anew can keep it as it is. */
+export const AgreedNextEntrySchema = NextEntrySchema.extend({ mark: z.string(), agreedAt: z.string() });
+export type AgreedNextEntry = z.infer<typeof AgreedNextEntrySchema>;
+
 /**
  * Answer of GET and PUT /v1/app/next, for the computer's own token: the list, who can be on it, and the file that monadd has it from. The
  * command line writes there who is on it, because no request does. `claudeDetail` is a file, and the setting in it, by which Claude Code may
- * talk to another address than Anthropic's: absent where nothing does. No phone gets `offers`, `database` or that.
+ * talk to another address than Anthropic's: absent where nothing does. No phone gets any of that, nor what AgreedNextEntry has beside NextEntry.
  */
 export const NextControlResponseSchema = z.object({
-  entries: z.array(NextEntrySchema),
+  entries: z.array(AgreedNextEntrySchema),
   offers: z.array(NextOfferSchema),
   database: z.string(),
   claudeDetail: z.string().optional(),
