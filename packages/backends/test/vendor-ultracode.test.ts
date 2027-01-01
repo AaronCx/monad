@@ -24,10 +24,9 @@ async function session({ record, ...options }: ChatOptions = {}) {
   const ran = async (): Promise<Array<string | undefined>> => {
     const before = its.api.sent.length;
     await its.send(`message ${++messages}`);
-    // Claude Code also asks for a title of the chat, with the same words, at an effort of its own and without tools. That can come first.
-    const requests = its.api.sent.slice(before).map((body) => JSON.parse(body) as { tools?: unknown[]; messages?: unknown; output_config?: { effort?: string } });
-    const request = requests.find(({ tools = [], messages: said }) => tools.length > 0 && JSON.stringify(said).includes(`message ${messages}`));
-    return [request?.output_config?.effort, JSON.stringify(request?.messages)?.match(/Ultracode is (on|off)/g)?.at(-1)];
+    const [body] = its.api.sent.slice(before).filter((body) => body.includes(`message ${messages}`));
+    const request = JSON.parse(body ?? "{}") as { messages?: unknown; output_config?: { effort?: string } };
+    return [request.output_config?.effort, JSON.stringify(request.messages)?.match(/Ultracode is (on|off)/g)?.at(-1)];
   };
   return { ...its, ran, choose: (effort?: string, model?: string) => its.manager().setOptions(its.id, { backend: "claude-acp", effort, model }) };
 }

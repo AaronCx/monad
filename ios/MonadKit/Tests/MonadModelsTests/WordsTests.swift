@@ -213,6 +213,28 @@ import Testing
         }
     }
 
+    /// The same for a computer that is not in Tailscale, whatever its ways are. Nobody is told to look at that, and only one that is out of reach has other words.
+    @Test func withoutTailscaleNobodyIsToldToLookAtIt() {
+        for bits in 0..<32 {
+            func has(_ bit: Int) -> Bool { bits >> bit & 1 == 1 }
+            var way = WayNow()
+            way.hasTailnet = false
+            (way.hasHome, way.hasRelay, way.isHome, way.isRefused, way.isSilent) = (has(0), has(1), has(2), has(3), has(4))
+            for failure in Self.all {
+                let (trouble, before) = (MachineTrouble(failure, Self.name, way: way), MachineTrouble(failure, Self.name)), isOut = failure.isOutOfReach
+                let isHouse = isOut && way.hasHome && !way.hasRelay && !way.isHome && !way.isRefused && !way.isSilent
+                #expect(
+                    [trouble.title, trouble.line, trouble.symbol]
+                        == (isHouse ? ["Studio can be reached only at home", "Can be reached only at home", "house"] : [before.title, before.line, before.symbol]),
+                    "\(failure), \(way)")
+                let isLost = isOut && way.hasHome && !way.hasRelay && way.isSilent
+                #expect(trouble.canPairAgain == (before.canPairAgain || isLost) && trouble.canTryAgain == before.canTryAgain, "\(failure), \(way)")
+                #expect(trouble.canOpenSettings == (isOut && way.isRefused), "\(failure), \(way)")
+                if isOut { #expect(!trouble.text.contains("Tailscale on"), "\(way)") } else { #expect(trouble.text == before.text, "\(failure), \(way)") }
+            }
+        }
+    }
+
     /// When the only phone is taken off a computer, its door closes, and nobody there can say so any more. A phone that hears nothing of it
     /// may still be paired or not.
     @Test func nobodyPromisesThatThePairingIsStillGood() {

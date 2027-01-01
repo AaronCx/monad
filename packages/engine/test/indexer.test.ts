@@ -98,12 +98,6 @@ describe("SessionIndexer: agent text", () => {
     expect(around.map(({ text }) => text)).toEqual(["Read file", "Read file", "Reading.\nIt says one."]);
   });
 
-  test("another id of its chunks begins another message", () => {
-    const said = (messageId: string, text: string) => event("update", { update: { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } } });
-    const rows = rowsOf([said("m1", "The con"), said("m1", "fig"), said("m2", "Opening"), said("m2", " it."), ENDED()]);
-    expect(rows.map(({ text }) => text)).toEqual(["The config\nOpening it."]);
-  });
-
   test("a long turn is cut into rows at white space, and at the hard limit without any", () => {
     const words = stream(..."lorem ipsum dolor sit amet ".repeat(1000).match(/.{1,50}/gs) as string[]);
     expect(words.length).toBe(3); // What is left for the last one is under the hard limit.

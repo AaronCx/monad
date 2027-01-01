@@ -1,12 +1,12 @@
 import { parseBackendId } from "@aaroncx/protocol";
 import { streamText } from "ai";
-import { answerToClaude, type AnswerEvent, askedByClaude, type ModelPart } from "./claude-messages.ts";
+import { answerToClaude, type AnswerEvent, askedByClaude } from "./claude-messages.ts";
 import { LearnedPictures, ShownPictures } from "./claude-pictures.ts";
 import { SIZE_FOR_CLAUDE } from "./claude-size.ts";
 import { type ChatCount, TooLongError } from "./lm-studio.ts";
 import { NO_ANSWER, PART_SIZE, STEP_SIZE_LIMIT } from "./loop.ts";
 import { Secrets } from "./output.ts";
-import { buildNativeModel, configuredKeys, isTooLong, isUnreadable, loadProvidersConfig, type NativeModel, providerErrorDetail, providerErrorText, refusalOf, UNREADABLE_TRIES } from "./provider.ts";
+import { buildNativeModel, configuredKeys, isTooLong, loadProvidersConfig, type NativeModel, providerErrorDetail, providerErrorText, refusalOf } from "./provider.ts";
 
 /**
  * The door through which Claude Code reaches a local server (decision record 0025). Claude Code never speaks to that server itself:
@@ -111,7 +111,6 @@ export function createClaudeDoor({ env = process.env, pingMs = PING_MS, silenceM
     if (Object.keys(asked.tools).length === 0) {
       return refused("monad gives a local model only the requests of the chat itself.");
     }
-    const log = (error: unknown) => console.error(`monad: Claude Code on ${provider}: ${secrets.scrub(providerErrorDetail(error, native.baseURL)).slice(0, 1000)}`);
     const wordsOf = (error: unknown) => inThisChat(secrets.scrub(providerErrorText(error, backend)));
     const stop = new AbortController();
     const stops = AbortSignal.any([signal, stop.signal]);
@@ -159,22 +158,12 @@ export function createClaudeDoor({ env = process.env, pingMs = PING_MS, silenceM
         }).stream;
       /**
        * The parts of the answer. Where the server refuses the request before it begins one, that can be for a picture, so the request goes
-       * out again without some of them (ShownPictures.leaveOut). `refusal` is what it said then. The same request goes out again where the
-       * answer ends in a call that nobody can read, and that was so `unreadable` times before it.
+       * out again without some of them (ShownPictures.leaveOut). `refusal` is what it said then.
        */
-      const parts = async function* (refusal?: unknown, unreadable = 0): ReturnType<typeof heard> {
+      const parts = async function* (refusal?: unknown): ReturnType<typeof heard> {
         let hasBegun = false;
         let isRefused = false;
-        let isBroken = false;
-        let hasCall = false;
-        /** The last words or thoughts. */
-        let said: ModelPart | undefined;
         for await (const part of heard(ask())) {
-          if (hasBegun && !hasCall && part.type === "error" && unreadable < UNREADABLE_TRIES && isUnreadable(part.error)) {
-            isBroken = true;
-            log(part.error);
-            break;
-          }
           if (!hasBegun && part.type === "error") {
             const kind = refusalOf(part.error, false); // No company is behind this door.
             isRefused = kind !== undefined && shown.leaveOut(kind, part.error instanceof TooLongError ? part.error.over : 0);
@@ -187,24 +176,17 @@ export function createClaudeDoor({ env = process.env, pingMs = PING_MS, silenceM
             hasBegun = true;
             const which = shown.answered();
             if (which !== undefined) {
-              log(refusal);
+              console.error(`monad: Claude Code on ${provider}: ${secrets.scrub(providerErrorDetail(refusal, native.baseURL)).slice(0, 1000)}`);
               // The usual sentence for a chat that is too long would be false: without them it fits.
               const why = isTooLong(refusal) ? "it has no room for them." : `a request with them was refused: ${wordsOf(refusal).slice(0, 500)}`;
               chat.tell?.(`The model gets this chat without ${which} pictures, because ${why}`);
             }
           }
-          hasCall ||= part.type === "tool-call";
-          said = part.type === "text-delta" || part.type === "reasoning-delta" ? part : said;
           yield part;
         }
         if (isRefused) {
           ({ messages, tokens } = asked.chat(shown.lines));
           yield* parts(refusal);
-        } else if (isBroken) {
-          if (said) {
-            yield { ...said, text: "\n\n" } as ModelPart;
-          }
-          yield* parts(undefined, unreadable + 1);
         }
       };
       yield* answerToClaude(parts(), { model, tokens: () => tokens });
@@ -225,7 +207,7 @@ export function createClaudeDoor({ env = process.env, pingMs = PING_MS, silenceM
           }
         } catch (error) {
           if (!stops.aborted) {
-            log(error);
+            console.error(`monad: Claude Code on ${provider}: ${secrets.scrub(providerErrorDetail(error, native.baseURL))}`);
             send(wrong(isTooLong(error) ? "prompt is too long" : wordsOf(error)));
           }
         } finally {

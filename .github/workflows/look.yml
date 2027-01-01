@@ -1,10 +1,9 @@
 name: Look
 
-# The app on computers that are not there: used as a person uses it, and drawn into pictures, which are files of the run.
+# One try of work that is not finished, away from a Mac that has to be quiet.
 on:
-  workflow_dispatch:
   push:
-    branches: ["app/look*", "app/screens*"]
+    branches: ["app/look-night-*"]
 
 permissions:
   contents: read
@@ -13,23 +12,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Three machines at once: one after the other it takes hours.
 jobs:
   look:
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        # The third takes what the two before leave, also a file of tests that is new. Not those that need a real monadd (make realtest).
-        include:
-          - { part: conversations, ui: "-only-testing:MonadUITests/DemoTests" }
-          - { part: starts and models, ui: "-only-testing:MonadUITests/StartTests -only-testing:MonadUITests/FolderTests -only-testing:MonadUITests/ModelListTests -only-testing:MonadUITests/SwitchTests -only-testing:MonadUITests/AgreementTests -only-testing:MonadUITests/ScrollTests" }
-          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests -skip-testing:MonadUITests/StartTests -skip-testing:MonadUITests/FolderTests -skip-testing:MonadUITests/ModelListTests -skip-testing:MonadUITests/SwitchTests -skip-testing:MonadUITests/AgreementTests -skip-testing:MonadUITests/ScrollTests -skip-testing:MonadUITests/RealComputerTests" }
-          - { part: pictures }
-    name: ${{ matrix.part }}
+    name: a try
     runs-on: xcode-27
-    # The slowest of these Macs need twice the time of the others.
-    timeout-minutes: 120
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: ios
@@ -41,43 +28,7 @@ jobs:
           build=$("$app/Contents/Developer/usr/bin/xcodebuild" -version | awk '/^Build version/ {print $3}')
           [[ "$build" == 27A9275 ]] || { echo "$app is build $build, not 27A9275" >&2; exit 1; }
           echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
-      - name: An iOS 27.1 simulator runtime
-        run: |
-          have() { xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; print(any(r["platform"]=="iOS" and r["isAvailable"] and [int(x) for x in r["version"].split(".")][:2]==[27,1] for r in json.load(sys.stdin)["runtimes"]))'; }
-          [[ "$(have)" == True ]] || xcodebuild -downloadPlatform iOS | tail -1
-          [[ "$(have)" == True ]]
-      - name: Start the simulator
-        # A new one keeps the machine busy for minutes after it has started, and an app that is launched then times out.
-        run: xcrun simctl boot "$(scripts/sim.sh "iPhone Duo")"
-      - name: Install XcodeGen 2.45.4
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
-          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  xcodegen.zip" | shasum -a 256 -c
-          unzip -q xcodegen.zip
-          echo "$PWD/xcodegen/bin" >> "$GITHUB_PATH"
-      - name: Build
-        run: |
-          set -o pipefail; make build | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
-      - name: Use
-        if: matrix.part != 'pictures'
-        run: |
-          set -o pipefail
-          for _ in {1..60}; do (( $(sysctl -n vm.loadavg | awk '{print int($2)}') < 6 )) && break; sleep 10; done; sysctl -n vm.loadavg
-          make uitest UI="${{ matrix.ui }}" | grep --line-buffered -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:"
-      - name: Draw
-        if: matrix.part == 'pictures'
-        run: scripts/gallery.sh "$RUNNER_TEMP/gallery"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        # Also when the time was over.
-        if: failure() || cancelled()
-        with:
-          name: uitests-${{ strategy.job-index }}
-          path: ios/build/UITests.xcresult
-          retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.part == 'pictures' && (success() || failure())
-        with:
-          name: gallery
-          path: ${{ runner.temp }}/gallery
-          retention-days: 14
+      - name: Try
+        env:
+          TRY: "set -uo pipefail\nexport SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=16\ncat > \"$RUNNER_TEMP/mut.py\" <<'PYEND'\nimport sys\nK='MonadKit/Sources/MonadKit/'; M='MonadKit/Sources/MonadModels/'\nF=K+'Pairing/PairingFlow.swift'; P=M+'PairingModel.swift'\ngroups={\n'f':[\n (P,'if let transport, transport.isFor(item) { return transport }','if let transport { return transport }'),\n (P,'            transport?.close()\\n            transport = nil\\n        }\\n        if wasOpening','            _ = transport\\n        }\\n        if wasOpening'),\n],\n'm':[\n (F,'    private var place: HomeAddress?\\n','    private var place: HomeAddress?\\n    private var isFromTailnet = false\\n'),\n (F,'if home != nil || answer.isSigned { place = home }','if home != nil || answer.isSigned { (place, isFromTailnet) = (home, home == nil) }'),\n (F,'        (self.item, place, isLate,','        isFromTailnet = false\\n        (self.item, place, isLate,'),\n (F,'item.map { place?.host ?? $0.link.host }','item.map { place?.host ?? (isFromTailnet || !$0.link.isForTheCameraOnly ? $0.link.host : $0.link.places) }'),\n (F,'        guard let link = item?.link, place == nil else { return true }\\n        return link.name != nil || link.homes.count == 1','        guard let link = item?.link, place == nil, !isFromTailnet else { return true }\\n        return !link.isForTheCameraOnly || link.name == nil && link.homes.count == 1'),\n],\n}\nfor path,old,new in groups[sys.argv[1]]:\n    t=open(path).read()\n    if t.count(old)!=1: print('MUT ??',path,t.count(old),old[:60]); continue\n    open(path,'w').write(t.replace(old,new)); print('MUT',sys.argv[1],path.split('/')[-1],old.strip()[:70].replace('\\n',' '))\n\nPYEND\nS='^(MonadKitTests\\.(Pairing(Item|Flow|WithAComputer|Transport|LineAtHome|Line|Examples)Tests|HomeLineTests|NetworkTransportTests|ProofPairingTests|ProofFormTests)|MonadModelsTests\\.(PairingModelTests|PairingFeedTests|WaysModelTests|SavedComputersTests))/'\ncp -R MonadKit/Sources \"$RUNNER_TEMP/Sources\"\necho \"LOOK begin $(date +%T) $(sysctl -n hw.ncpu)\"\nxcrun swift test --package-path MonadKit -j 4 --filter 'ReviewProbe' > \"$RUNNER_TEMP/p.log\" 2>&1; echo \"LOOK probes exit $? $(date +%T)\"\ngrep -E \"error:|\u2718 Test [^ ]*\\(.*(failed after|recorded an issue)|^SEEN|Test run with\" \"$RUNNER_TEMP/p.log\" | cut -c1-700 | sort -u | head -80 | sed \"s/^/LOOK probe: /\"\nif ! grep -q \"Test run with\" \"$RUNNER_TEMP/p.log\"; then echo \"LOOK the probes do not compile\"; fi\nfor g in f m; do\n  python3 -I \"$RUNNER_TEMP/mut.py\" $g | sed 's/^/LOOK /'\n  xcrun swift test --package-path MonadKit -j 4 --filter \"$S|whoIsNamedAfterAStart\" > \"$RUNNER_TEMP/m$g.log\" 2>&1; echo \"LOOK mut $g exit $? $(date +%T)\"\n  grep -E \"\u2718 Test [^ ]*\\(.*failed after|Test run with|error:\" \"$RUNNER_TEMP/m$g.log\" | cut -c1-200 | sort -u | head -80 | sed \"s/^/LOOK mut $g: /\"\n  grep \"^SEEN name\" \"$RUNNER_TEMP/m$g.log\" | cut -c1-300 | sed \"s/^/LOOK mut $g: /\"\n  grep \"recorded an issue\" \"$RUNNER_TEMP/m$g.log\" | cut -c1-260 | sort -u | head -40 | sed \"s/^/LOOK mut $g why: /\"\n  (cd \"$RUNNER_TEMP/Sources\" && find . -name \"*.swift\") | while read -r f; do cmp -s \"$RUNNER_TEMP/Sources/$f\" \"MonadKit/Sources/$f\" || { cp \"$RUNNER_TEMP/Sources/$f\" \"MonadKit/Sources/$f\"; echo \"LOOK back: $f\"; }; done\ndone\necho \"LOOK end $(date +%T)\""
+        run: bash -c "$TRY"

@@ -81,7 +81,7 @@ struct FakeHarnesses: Sendable {
             [
                 "id": "claude-acp", "name": "Claude", "state": "ready", "harness": ["id": "claude-code", "name": "Claude Code"], "version": "2.1.341",
                 "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]],
-                "modes": FakeMachine.Provider.modes(), "readsUnasked": true,
+                "modes": FakeMachine.Provider.modes(), "readsUnasked": true, "seesPictures": true,
             ],
             .object((local.object ?? [:]).merging(["name": "On this computer", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]]) { $1 }),
         ]
@@ -136,9 +136,10 @@ struct FakeHarnesses: Sendable {
 
     private static func models(_ list: JSONValue?) -> [ModelChoice]? {
         list?.array?.map { one in
-            ModelChoice(
+            let sees: Bool? = if case .bool(let sees)? = one["seesPictures"] { sees } else { nil }
+            return ModelChoice(
                 id: one["id"]?.string ?? "", name: one["name"]?.string ?? "", description: one["description"]?.string,
-                efforts: one["efforts"]?.array?.compactMap(\.string), seesPictures: one["seesPictures"].map { $0 == true })
+                efforts: one["efforts"]?.array?.compactMap(\.string), seesPictures: sees)
         }
     }
 

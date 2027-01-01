@@ -49,7 +49,10 @@ public actor FakeMachine: Transport {
         let requestKey: String
         /// The pairing that made it. Its id stands for the device when the phone asks for the end of the pairing again.
         var pairingId: String?
-        var login = FakeMachine.login
+        /// Nil for one that was paired without Tailscale, where nobody says who is logged in to that.
+        var login: String?
+        /// The computer's, as the code of the pairing had it. The phone signs this one for good.
+        let address: String
         /// The row stays, so that the phone hears of it.
         var isRevoked = false
     }
@@ -60,10 +63,12 @@ public actor FakeMachine: Transport {
         let secret = ProofForm.random(32)
         /// The phone that takes it gets this one each time that it asks.
         let random = ProofForm.random(32)
+        /// The computer's, as the code has it.
+        let address: String
         let openedAt: Int64
         var phone: FakeDoor.Taken?
         var name = ""
-        var login = ""
+        var login: String?
         var reveal: String?
         var wrongEntries = 0
         var isTyped = false
@@ -87,7 +92,7 @@ public actor FakeMachine: Transport {
         let device: String
         /// Nil for the stream of the computer.
         let session: String?
-        let isAtHome: Bool
+        let way: Way
         let out: AsyncThrowingStream<Data, any Error>.Continuation
         var sealer: StreamSealer
         /// It was not told of a part of its log.
@@ -123,7 +128,7 @@ public actor FakeMachine: Transport {
         let data: Data
         /// The id of a device, or of the pairing.
         let sender: String
-        let isAtHome: Bool
+        let way: Way
         let approval: Approval?
 
         var body: JSONValue { (try? JSONDecoder().decode(JSONValue.self, from: data)) ?? .null }
@@ -131,6 +136,7 @@ public actor FakeMachine: Transport {
 
     public nonisolated let id: String
     public nonisolated let name: String
+    /// What a phone signs that was paired before `set(tailnet:)` changed something.
     public nonisolated let address: String
 
     private var talks: [String: Talk] = [:]
@@ -155,7 +161,7 @@ public actor FakeMachine: Transport {
     private var unsent: [String: (seq: Int64, message: Waiting?)] = [:]
     private var queueCapabilities = ["prompt-v1", "queue-signatures-v1"]
     private var usageCapabilities = ["usage-v1", "changes-v1"]
-    private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
+    private var promptReceipts: [String: [String: (prompt: NewPrompt, state: PromptReceipt.State)]] = [:]
     /// How the next messages end without the agent.
     private var ends: [Unreached] = []
     private var longestPage: Int?
@@ -163,6 +169,7 @@ public actor FakeMachine: Transport {
     private var starts: [String: (body: Data, word: SessionSummary.Permissions, session: String, refusal: FakeHarnesses.Refusal?)] = [:]
     private var harnesses: FakeHarnesses
     private var permissions = FakePermissions()
+    private var photos = FakePhotos()
     private var arrived = 0
     /// Of the last choice that a phone made in each session, its place among all that arrived.
     private var chosen: [String: Int] = [:]
@@ -198,12 +205,19 @@ public actor FakeMachine: Transport {
     public var pace: Duration
     private let keepalive: Duration
     public var script: @Sendable (String) -> [Step]
+    /// Where it is in Tailscale now. Nil: it is not in it.
+    public private(set) var tailnet: TailnetAddress?
     /// Through Tailscale.
     public private(set) var isReachable = true
     /// Straight in the network of `homes`.
     public private(set) var isHomeReachable = true
     /// Where a phone in the same network finds it. Nil is a computer without ways-v1.
     public private(set) var homes: [HomeAddress]?
+    /// To which it keeps a line. A phone is told of it only by a computer with ways-v1.
+    public private(set) var relay: RelayAddress?
+    public private(set) var isRelayReachable = true
+    /// By which a request comes.
+    enum Way: CaseIterable { case tailnet, home, relay }
     /// Method and path of everything that was asked.
     public private(set) var requests: [String] = []
     /// What came with those of them that went through the door, out of the seal. Without a name where a test answers in its place.
@@ -213,9 +227,9 @@ public actor FakeMachine: Transport {
     public var limits: JSONValue?
     public var projects: [Project] = []
 
-    /// `address`: the name that Tailscale has for it, when that is another one.
+    /// `address`: the name that Tailscale has for it, when that is another one. Without `hasTailscale` nobody finds it there before `set(tailnet:)`.
     /// `mixedDemo` enables the synthetic mixed routes on this fixture.
-    public init(name: String, address host: String? = nil, id: String = UUID().uuidString.lowercased(), mixedDemo: Bool = false, pace: Duration = .zero, keepalive: Duration = .seconds(15), script: @escaping @Sendable (String) -> [Step] = { [.say("You said: \($0)")] }) {
+    public init(name: String, address host: String? = nil, hasTailscale: Bool = true, id: String = UUID().uuidString.lowercased(), mixedDemo: Bool = false, pace: Duration = .zero, keepalive: Duration = .seconds(15), script: @escaping @Sendable (String) -> [Step] = { [.say("You said: \($0)")] }) {
         self.name = name
         self.id = id
         self.pace = pace
@@ -223,7 +237,11 @@ public actor FakeMachine: Transport {
         self.script = script
         harnesses = FakeHarnesses(machine: name)
         mixed = mixedDemo ? FakeMixed() : nil
-        address = "https://\(host ?? name.lowercased()).example.ts.net:7332"
+        let tailnet = hasTailscale ? TailnetAddress(host: "\(host ?? name.lowercased()).example.ts.net", port: 7332) : nil
+        self.tailnet = tailnet
+        address = tailnet?.address ?? ProofForm.nowhere
+        // Every monadd that can be without Tailscale knows the other ways.
+        homes = hasTailscale ? nil : []
         door = FakeDoor(ProofComputer(), address: address, machineId: id)
     }
 
@@ -232,21 +250,64 @@ public actor FakeMachine: Transport {
     /// Through Tailscale. The other way is as it was.
     public func set(isReachable: Bool) {
         self.isReachable = isReachable
-        if !isReachable { hangUp { !$0.isAtHome } }
+        if !isReachable { hangUp { $0.way == .tailnet } }
     }
+
+    /// `monad device expose` at a computer that was not in Tailscale, or has another name there by now. Nil: it left Tailscale. No phone is told of it
+    /// before it asks, and each goes on signing the address of its pairing.
+    public func set(tailnet host: String?) {
+        let named = host.map { TailnetAddress(host: $0, port: 7443) }
+        if named != tailnet { hangUp { $0.way == .tailnet } }
+        tailnet = named
+        door.address = signed
+    }
+
+    func isInTailnet(at address: String) -> Bool { tailnet?.address == address }
+
+    /// What the next phone will sign.
+    private var signed: String { tailnet?.address ?? ProofForm.nowhere }
 
     /// The same for whoever comes straight to it in its own network.
     public func set(isHomeReachable: Bool) {
         self.isHomeReachable = isHomeReachable
-        if !isHomeReachable { hangUp(\.isAtHome) }
+        if !isHomeReachable { hangUp { $0.way == .home } }
     }
 
     /// `monad device expose --home`, which no phone is told of before it asks. An empty list is a computer that could open its door and has not.
     public func set(homes: [HomeAddress]?) { self.homes = homes }
 
+    /// `monad device expose --relay`, or nil for `unexpose --relay`. What came through the one before ends with it.
+    public func set(relay host: String?) {
+        let named = host.map { RelayAddress(host: $0, port: 7334, name: RelayAddress.name(of: Base64URL.decode(door.computer.signKey) ?? Data())) }
+        if named != relay { hangUp { $0.way == .relay } }
+        relay = named
+    }
+
+    /// The relay is off, or the computer has no line to it now.
+    public func set(isRelayReachable: Bool) {
+        self.isRelayReachable = isRelayReachable
+        if !isRelayReachable { hangUp { $0.way == .relay } }
+    }
+
+    func isBehind(_ relay: RelayAddress, _ signKey: Data) -> Bool {
+        isRelayReachable && self.relay == relay && Base64URL.decode(door.computer.signKey) == signKey
+    }
+
+    private func isOpen(_ way: Way) -> Bool {
+        switch way {
+        case .tailnet: isReachable && tailnet != nil
+        case .home: isHomeReachable && isNeeded
+        case .relay: isRelayReachable
+        }
+    }
+
+    /// monadd opens its door at home only while a phone is paired, or a pairing is open or ended a minute ago. Here one that was removed finds it too, and
+    /// hears why.
+    private var isNeeded: Bool { !devices.isEmpty || pairing.map { now < $0.end + 60_000 } == true }
+
     /// Whether whoever looks for this computer at the address finds it there.
     func isAtHome(_ address: HomeAddress, _ signKey: Data) -> Bool {
-        isHomeReachable && homes?.contains(address) == true && Base64URL.decode(door.computer.signKey) == signKey
+        isOpen(.home) && homes?.contains(address) == true && Base64URL.decode(door.computer.signKey) == signKey
     }
 
     /// Who answers at the computer's address in the place of monadd.
@@ -261,7 +322,7 @@ public actor FakeMachine: Transport {
     /// Nil for monadd itself again. Nobody else gets between a phone at home and it.
     public func set(standIn: StandIn?) {
         self.standIn = standIn
-        hangUp { !$0.isAtHome }
+        hangUp { $0.way == .tailnet }
     }
 
     private func page(_ request: URLRequest) -> (Data, HTTPURLResponse)? {
@@ -409,12 +470,24 @@ public actor FakeMachine: Transport {
 
     /// `monad device pair`: the code that it shows. Whatever pairing there was before is forgotten.
     public func openPairing() -> String {
-        let opened = Pairing(openedAt: now)
+        let code = openCode()
+        return code.toCopy ?? code.onScreen
+    }
+
+    /// The same with both of its texts. With an open door at home the code on the screen says where that is, and only a camera may take it. The other one
+    /// is there to be copied, and a computer that is not in Tailscale has none.
+    public func openCode() -> (onScreen: String, toCopy: String?) {
+        let opened = Pairing(address: signed, openedAt: now)
         pairing = opened
-        guard let link = door.computer.link(address: address, pairingId: opened.id, secret: opened.secret, machineId: id) else {
+        func link(_ homes: [HomeAddress]) -> String? {
+            door.computer.link(address: opened.address, pairingId: opened.id, secret: opened.secret, machineId: id, homes: homes)
+        }
+        let toCopy = tailnet == nil ? nil : link([])
+        // It has room for three addresses with one port, and for no name.
+        guard let onScreen = link(Array((homes ?? []).filter { !$0.isName }.prefix(3))) else {
             preconditionFailure("this computer has no address for a link")
         }
-        return link
+        return (onScreen, toCopy)
     }
 
     /// What the person types on the computer. When they are the six digits of the phone, it shows four for the phone.
@@ -446,10 +519,11 @@ public actor FakeMachine: Transport {
     public func device(named name: String, key: any DeviceKey) -> Credentials {
         let device = UUID().uuidString.lowercased()
         let requestKey = SoftwareRequestKey()
-        devices[device] = Device(name: name, key: key.publicKey, requestKey: Base64URL.encode(requestKey.publicKey))
+        devices[device] = Device(
+            name: name, key: key.publicKey, requestKey: Base64URL.encode(requestKey.publicKey), login: tailnet == nil ? nil : Self.login, address: signed)
         let proof = Credentials.Proof(
             signKey: door.computer.signKey, agreeKey: door.computer.agreeKey, door: door.id, requestKey: requestKey.handle)
-        return Credentials(machineId: id, address: address, deviceId: device, proof: proof)
+        return Credentials(machineId: id, address: signed, deviceId: device, proof: proof)
     }
 
     /// `monad device list`: the names of the phones that are paired.
@@ -473,16 +547,20 @@ public actor FakeMachine: Transport {
     }
 
     /// A session with a past. Without `backend` it is on the first one that has the model, and without `effort` it has a high one where there is
-    /// one. A model that is nil is the vendor's own.
+    /// one. A model that is nil is the vendor's own. `pictures`: the photos of the first message, those of the second one and so on, as if a phone
+    /// had brought them.
     @discardableResult
     public func tell(
         _ title: String?, project: String? = nil, backend: String? = nil, model: String? = "opus", effort: String? = nil, mode: SessionSummary.Mode = .interactive, context: Double? = nil,
-        pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = []
+        pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = [], pictures: [[Photo]] = []
     ) async -> String {
         let backend = backend ?? harnesses.backend(with: model) ?? "claude-acp"
         let id = make(title: title, project: project, backend: backend, model: model, effort: effort ?? harnesses.usualEffort(of: model, on: backend), mode: mode)
-        for (prompt, steps) in turns {
-            append(.prompt, ["prompt": [["type": "text", "text": .string(prompt)]]], to: id)
+        for (number, (text, steps)) in turns.enumerated() {
+            let own = number < pictures.count ? pictures[number] : []
+            for photo in own { _ = photos.take(photo.jpeg) }
+            let named = own.enumerated().map { Attachment(sha256: $1.sha256, name: "Photo \($0 + 1).jpg") }
+            append(.prompt, ["prompt": photos.blocks(NewPrompt(text: text, attachments: named))], to: id)
             for step in steps { await play(step, in: id, isPast: true) }
             append(.turnEnded, ["stopReason": "end_turn"], to: id)
         }
@@ -632,12 +710,22 @@ public actor FakeMachine: Transport {
     /// The next message that starts ends so. After several calls the next ones do, one after the other.
     public func endNext(_ how: Unreached) { ends.append(how) }
 
+    /// Until then it is a computer without photos-v1, which refuses a message that names some.
+    public func set(takesPhotos: Bool) { photos.isOn = takesPhotos }
+
+    /// From now on no photo arrives before monadd stops waiting for it. Nobody signs what it says then: it has not read who is there.
+    public func set(isSlow: Bool) { photos.isSlow = isSlow }
+
+    /// This photo had to go for others, or somebody deleted it there.
+    public func forget(photo sha256: String) { photos.forget(sha256) }
+
     /// Puts these messages into the queue, instead of what waits there. Without `signatures` it is an older computer. An id that begins with
     /// "note-", as monadd makes them, is the note of a denial.
     public func setQueueSample(in session: String, signatures: Bool, held: Bool, rows: [(id: String, text: String, recorded: Bool)]) {
         queueCapabilities = signatures ? ["prompt-v1", "queue-signatures-v1"] : ["prompt-v1"]
-        queued[session] = rows.map { Waiting(prompt: NewPrompt(id: $0.id, text: $0.text), isSigned: $0.recorded, device: nil, queuedAt: tick()) }
-        for row in rows { promptReceipts[session, default: [:]][row.id] = (row.text, .queued) }
+        let waiting = rows.map { Waiting(prompt: NewPrompt(id: $0.id, text: $0.text), isSigned: $0.recorded, device: nil, queuedAt: tick()) }
+        queued[session] = waiting
+        for one in waiting { promptReceipts[session, default: [:]][one.prompt.id] = (one.prompt, .queued) }
         if held { heldQueues.insert(session) } else { heldQueues.remove(session) }
         waitsFor[session] = nil
         queueChanged(session)
@@ -765,54 +853,56 @@ public actor FakeMachine: Transport {
 
     // MARK: Transport
 
-    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await send(request, isAtHome: false) }
-    public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { try await open(request, isAtHome: false) }
+    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await send(request, by: .tailnet) }
+    public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { try await open(request, by: .tailnet) }
 
-    /// `isAtHome`: it came straight, and not through Tailscale.
-    func send(_ request: URLRequest, isAtHome: Bool) async throws -> (Data, HTTPURLResponse) {
-        if isAtHome ? !isHomeReachable : !isReachable { throw URLError(.cannotConnectToHost) }
-        if !isAtHome, let page = page(request) { return page }
+    func send(_ request: URLRequest, by way: Way) async throws -> (Data, HTTPURLResponse) {
+        if !isOpen(way) { throw URLError(.cannotConnectToHost) }
+        if way == .tailnet, let page = page(request) { return page }
         let name = note(request)
-        let answer = try await come(request, name, isAtHome)
+        let answer = try await come(request, name, way)
         if let held, request.url?.path().hasSuffix(held.path) == true { await withCheckedContinuation { self.held?.go.append($0) } }
         return answer
     }
 
-    func open(_ request: URLRequest, isAtHome: Bool) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
-        if isAtHome ? !isHomeReachable : !isReachable { throw URLError(.cannotConnectToHost) }
-        if !isAtHome, let (data, head) = page(request) { return (head, AsyncThrowingStream { $0.yield(data); $0.finish() }) }
+    func open(_ request: URLRequest, by way: Way) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        if !isOpen(way) { throw URLError(.cannotConnectToHost) }
+        if way == .tailnet, let (data, head) = page(request) { return (head, AsyncThrowingStream { $0.yield(data); $0.finish() }) }
         let name = note(request)
         var opened: AsyncThrowingStream<Data, any Error>?
-        let (data, head) = try await come(request, name, isAtHome, &opened)
-        return (head, opened ?? AsyncThrowingStream { $0.yield(data); $0.finish() })
+        let (data, head) = try await come(request, name, way, &opened)
+        return (head, opened ?? AsyncThrowingStream { if !data.isEmpty { $0.yield(data) }; $0.finish() })
     }
 
-    private func come(_ request: URLRequest, _ name: String, _ isAtHome: Bool) async throws -> (Data, HTTPURLResponse) {
+    private func come(_ request: URLRequest, _ name: String, _ way: Way) async throws -> (Data, HTTPURLResponse) {
         var none: AsyncThrowingStream<Data, any Error>?
-        return try await come(request, name, isAtHome, &none)
+        return try await come(request, name, way, &none)
     }
 
     /// The whole answer to a request, or the headers of the stream that it asks for.
     private func come(
-        _ request: URLRequest, _ name: String, _ isAtHome: Bool, _ stream: inout AsyncThrowingStream<Data, any Error>?
+        _ request: URLRequest, _ name: String, _ way: Way, _ stream: inout AsyncThrowingStream<Data, any Error>?
     ) async throws -> (Data, HTTPURLResponse) {
-        guard let index = plans.firstIndex(where: { Self.isOne(name, of: $0.route) }) else { return await admit(request, isAtHome, &stream) }
+        if photos.isSlow, name == "POST /attachments", case .refused(let data, let head) = door.unsigned(408, "request_timeout") { return (data, head) }
+        guard let index = plans.firstIndex(where: { Self.isOne(name, of: $0.route) }) else { return await admit(request, way, &stream) }
         let fate = plans[index].fate
-        if case .refused = fate { return await admit(request, isAtHome, plan: index, &stream) }
+        if case .refused = fate { return await admit(request, way, plan: index, &stream) }
         plans.remove(at: index)
-        _ = await admit(request, isAtHome, &stream)
+        _ = await admit(request, way, &stream)
         if case .lost = fate { throw URLError(.networkConnectionLost) }
         stream = nil
-        return await admit(request, isAtHome, &stream)
+        return await admit(request, way, &stream)
     }
 
     private func admit(
-        _ request: URLRequest, _ isAtHome: Bool, plan: Int? = nil, _ stream: inout AsyncThrowingStream<Data, any Error>?
+        _ request: URLRequest, _ way: Way, plan: Int? = nil, _ stream: inout AsyncThrowingStream<Data, any Error>?
     ) async -> (Data, HTTPURLResponse) {
-        switch door.admit(request, now: now, { sender($0, isAtHome: isAtHome) }) {
+        // monadd's doors at home and behind a relay hang up on whoever names nobody that they know, before anything else is looked at.
+        if way != .tailnet, sender(request.value(forHTTPHeaderField: ProofHeader.device.rawValue) ?? "", by: way) == nil { return Self.hangsUp(on: request) }
+        switch door.admit(request, now: now, { sender($0, by: way) }) {
         case .refused(let data, let head): return (data, head)
         case .admitted(let asked, let body):
-            let asking = asking(asked, body, isAtHome)
+            let asking = asking(asked, body, way)
             bodies.append((requests.last ?? "", body))
             if let plan, case .refused(let status, let code, let ran) = plans.remove(at: plan).fate {
                 if ran { _ = answer(asking) }
@@ -841,6 +931,14 @@ public actor FakeMachine: Transport {
         else { return }
         if heldLook != nil { await withCheckedContinuation { heldLook?.append($0) } }
         harnesses.look()
+    }
+
+    /// The same few bytes for everybody, which nobody signed.
+    private static func hangsUp(on request: URLRequest) -> (Data, HTTPURLResponse) {
+        guard let url = request.url,
+            let head = HTTPURLResponse(url: url, statusCode: 401, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "0", "Connection": "close"])
+        else { preconditionFailure("this is no request") }
+        return (Data(), head)
     }
 
     /// By its name in `requests`.
@@ -874,7 +972,7 @@ public actor FakeMachine: Transport {
         out.yield(first)
         let session = asking.path == ["stream"] ? nil : asking.path[1]
         if session == nil, !listeners.values.contains(where: { $0.session == nil }) { gone = [] }
-        listeners[key] = Listener(device: asking.sender, session: session, isAtHome: asking.isAtHome, out: out, sealer: sealer)
+        listeners[key] = Listener(device: asking.sender, session: session, way: asking.way, out: out, sealer: sealer)
         if let session {
             let after = Int64(asking.query["after"] ?? "") ?? 0
             for event in talks[session]?.log ?? [] where event.seq > after { emit(frame(event), to: key) }
@@ -936,22 +1034,27 @@ public actor FakeMachine: Transport {
     private func device(madeBy pairing: String) -> Device? { devices.values.first { $0.pairingId == pairing && !$0.isRevoked } }
 
     /// Who has this id, or nobody. A pairing without a device is known for one more minute than it is good, and one with a device until it
-    /// is over. The device answers for it as long as it is paired. At home nobody says who is logged in to Tailscale.
-    private func sender(_ id: String, isAtHome: Bool = false) -> FakeDoor.Sender? {
+    /// is over. The device answers for it as long as it is paired. Only on Tailscale's way somebody says who is logged in to it, and that counts where
+    /// somebody said it at the pairing too.
+    private func sender(_ id: String, by way: Way = .tailnet) -> FakeDoor.Sender? {
+        func isOther(_ kept: String?) -> Bool { way == .tailnet && kept != nil && kept != login }
         func sender(_ device: Device) -> FakeDoor.Sender {
             FakeDoor.Sender(
-                requestKey: device.requestKey, refusal: device.isRevoked ? "device_revoked" : nil, hasOtherLogin: !isAtHome && device.login != login)
+                requestKey: device.requestKey, refusal: device.isRevoked ? "device_revoked" : nil, hasOtherLogin: isOther(device.login),
+                address: device.address)
         }
         if let device = devices[id] { return sender(device) }
         let made = device(madeBy: id).map(sender)
+        // Nobody pairs through a relay.
+        if way == .relay { return made }
         guard let open = pairing, open.id == id, open.phone?.isPaired == true ? made != nil && now < open.end : now < open.end + 60_000 else { return made }
         var known = made ?? FakeDoor.Sender(
-            requestKey: open.phone?.requestKey, refusal: open.refusal(at: now), hasOtherLogin: open.phone != nil && open.login != login)
+            requestKey: open.phone?.requestKey, refusal: open.refusal(at: now), hasOtherLogin: isOther(open.login), address: open.address)
         (known.secret, known.taken) = (open.secret, open.phone)
         return known
     }
 
-    private func asking(_ asked: FakeDoor.Asked, _ body: Data, _ isAtHome: Bool) -> Asking {
+    private func asking(_ asked: FakeDoor.Asked, _ body: Data, _ way: Way) -> Asking {
         let request = asked.fields.request
         let parts = request.target.split(separator: "?", maxSplits: 1)
         let pairs = (parts.count == 2 ? parts[1] : "").split(separator: "&").map { pair in
@@ -961,7 +1064,7 @@ public actor FakeMachine: Transport {
         arrived += 1
         return Asking(
             number: arrived, method: request.method, target: request.target, path: Self.path(String(parts[0])), query: Dictionary(pairs) { $1 }, data: body, sender: asked.id,
-            isAtHome: isAtHome, approval: asked.approval)
+            way: way, approval: asked.approval)
     }
 
     /// As monadd does it: the number first, which is used up by looking, and then the signature over what arrived. Nil when both
@@ -993,6 +1096,8 @@ public actor FakeMachine: Transport {
     /// These bytes and no others go out: a confirmation of a mixed turn has their hash.
     private func answer(_ asking: Asking) -> (Int, Data) {
         let said = route(asking)
+        // It comes back as it was sent, and is no JSON.
+        if said.0 == 200, asking.path == ["attachments", "read"], let photo = photos.kept[asking.body["sha256"]?.string ?? ""] { return (200, photo) }
         let answer = encoded(said)
         if answer.0 == 200, asking.method == "POST", asking.path.count == 3, asking.path[0] == "mixed", asking.path[2] == "preview",
             let confirmation = said.1["confirmation"]?.string
@@ -1032,17 +1137,19 @@ public actor FakeMachine: Transport {
         "POST /sessions/*/cancel": [], "POST /sessions/*/close": [],
         "GET /sessions/*/options": [], "PUT /sessions/*/options": [], "POST /sessions/*/provider": [], "POST /sessions/*/permissions/*": [], "GET /sessions/*/changes": [],
         "GET /sessions/*/changes/*": ["version"], "GET /mixed": ["before"], "GET /mixed/destinations": [], "POST /mixed": [],
+        "POST /attachments": [], "POST /attachments/read": [],
         "GET /mixed/*": ["before", "after"], "POST /mixed/*/preview": [], "POST /mixed/*/confirm": [], "POST /mixed/*/cancel": [],
     ]
 
     private func route(_ asking: Asking) -> (Int, JSONValue) {
         let (method, path, query, body, nothing) = (asking.method, asking.path, asking.query, asking.body, Self.nothing)
-        if method == "POST", path == ["pair"] { return pair(body) }
+        if method == "POST", path == ["pair"] { return pair(asking) }
         // The id of a pairing may ask for its device and for nothing else, and that of a device for everything but that.
         guard let key = devices[asking.sender].map({ Base64URL.encode($0.key) }) else {
             return method == "POST" && path == ["pair", "token"] ? token(asking) : nothing
         }
         if path.first == "mixed", mixed == nil { return nothing }
+        if path.first == "attachments", !photos.isOn { return nothing }
         let route = "\(method) /\(path.joined(separator: "/"))"
         guard let names = Self.routes.first(where: { Self.isOne(route, of: $0.key) })?.value else { return nothing }
         guard names.isSuperset(of: query.keys) else { return Self.invalid }
@@ -1062,7 +1169,7 @@ public actor FakeMachine: Transport {
         case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
         case ("GET", "machine", 1):
             let capabilities = ["sessions"] + usageCapabilities + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities + harnesses.capabilities
-                + (folders == nil ? [] : ["folders-v1"]) + (limits == nil ? [] : ["limits-v1"]) + (homes == nil ? [] : ["ways-v1"])
+                + (folders == nil ? [] : ["folders-v1"]) + (limits == nil ? [] : ["limits-v1"]) + (homes == nil ? [] : ["ways-v1"]) + (photos.isOn ? ["photos-v1"] : [])
             defer { harnesses.look() }
             var info: [String: JSONValue] = [
                 "id": .string(id), "name": .string(name), "platform": .string(platform), "version": "0.1.0", "capabilities": value(capabilities),
@@ -1071,8 +1178,18 @@ public actor FakeMachine: Transport {
                     return .object(fields.merging(["permissions": permissions.offers(to: device, about: about(backend))]) { $1 })
                 }),
             ]
-            if let homes { info["ways"] = value(homes.map { MachineInfo.Way(kind: .home, hosts: [$0.host], port: Int($0.port)) }) }
-            return (200, .object(info))
+            if let homes {
+                let doors = homes.map { value(MachineInfo.Way(kind: .home, hosts: [$0.host], port: Int($0.port))) }
+                func way(_ kind: String, _ to: some Encodable) -> JSONValue { .object((value(to).object ?? [:]).merging(["kind": .string(kind)]) { $1 }) }
+                // Where it is in Tailscale is news only to a phone that signs another address.
+                let named = tailnet.flatMap { $0.address == devices[device]?.address ? nil : way("tailnet", $0) }
+                info["ways"] = .array(doors + [named, relay.map { way("relay", $0) }].compactMap(\.self))
+            }
+            return (200, photos.said(.object(info)))
+        case ("POST", "attachments", 1): return photos.take(asking.data)
+        case ("POST", "attachments", 2):
+            guard let sha256 = body["sha256"]?.string else { return Self.invalid }
+            return photos.kept[sha256] == nil ? nothing : (200, .null)
         case ("GET", "projects", 1):
             guard let folders else { return (200, ["projects": value(projects)]) }
             return (200, ["projects": value(projects), "areas": value(folders.areas.map(\.area)), "recent": .array(folders.recent(projects: projects))])
@@ -1106,14 +1223,16 @@ public actor FakeMachine: Transport {
             guard let word = word(query) else { return Self.invalid }
             return signed {
                 // A start that comes again gives the session that the first one made, or fails like it.
-                let first = body["prompt"]?["id"]?.string ?? "", key = "\(device) \(first)", shown = body["shown"]
+                guard let prompt = photos.read(body["prompt"]) else { return Self.invalid }
+                let key = "\(device) \(prompt.id)", shown = body["shown"]
                 if let shown, !hasDetails || !Self.isShown(shown, hasFolder: body["projectId"]?.string != nil || body["folder"]?.object != nil) { return Self.invalid }
                 if let start = starts[key] {
                     guard start.body == asking.data, start.word == word else { return reused(for: start.session) }
                     if let refusal = start.refusal { return (refusal.status, refusal.body) }
                     // One that never went in goes in now.
-                    if promptReceipts[start.session]?[first] == nil {
-                        self.start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: start.session, isSigned: true, for: word, by: device)
+                    if promptReceipts[start.session]?[prompt.id] == nil {
+                        if photos.lacks(prompt) { return FakePhotos.isMissing }
+                        self.start(prompt, in: start.session, isSigned: true, for: word, by: device)
                     }
                     return (200, summary(start.session))
                 }
@@ -1124,12 +1243,13 @@ public actor FakeMachine: Transport {
                 if isFix, !isCopy || isChat { return (400, Self.refusal("mode_refused", "A phone starts interactive sessions, or fix sessions in their own copy.")) }
                 if isChat, isCopy { return Self.invalid }
                 let choice = FakeHarnesses.Choice(backend: body["backend"]?.string ?? "", model: body["model"]?.string, effort: body["effort"]?.string)
-                let text = body["prompt"]?["text"]?.string ?? ""
-                if let refusal = harnesses.refusal(of: choice, inFolder: !isChat, isFix: isFix, text: text) { return (refusal.status, refusal.body) }
+                if let refusal = harnesses.refusal(of: choice, inFolder: !isChat, isFix: isFix, text: prompt.text) { return (refusal.status, refusal.body) }
                 let project = if let ref { folders?.project(at: ref, among: projects) } else { projects.first { $0.id == named } }
                 let picked = project == nil ? ref.flatMap { folders?.folder(at: $0) } : nil
                 // Where a test named no folder at all, any is one.
                 if !isChat, project == nil, picked == nil, ref != nil || !projects.isEmpty { return Self.unseen }
+                // Before anything is made: what is refused later is refused for good.
+                if photos.lacks(prompt) { return FakePhotos.isMissing }
                 // What the person saw before the finger has to be so still. monadd registers no folder but a repository.
                 if let folder = shown?["folder"] {
                     let now = ["registered": picked == nil, "repository": picked?.isRepository != false]
@@ -1161,7 +1281,7 @@ public actor FakeMachine: Transport {
                 // While the agent starts, so the log has it before the first message.
                 if word != .ask { stopAsking(id, word, by: device) }
                 let failure = harnesses.failure(ofStarting: choice, in: id, at: place(of: id))
-                if !first.isEmpty { starts[key] = (asking.data, word, id, failure?.refusal) }
+                starts[key] = (asking.data, word, id, failure?.refusal)
                 if let (refusal, message) = failure {
                     append(.error, ["message": .string(message)], to: id)
                     close(id, by: device)
@@ -1172,7 +1292,7 @@ public actor FakeMachine: Transport {
                     askAgain(id, .restart)
                     return (500, Self.refusal("internal", "Something went wrong on the computer."))
                 }
-                start(NewPrompt(id: first, text: text), in: id, isSigned: true, for: word, by: device)
+                start(prompt, in: id, isSigned: true, for: word, by: device)
                 return (200, summary(id))
             }
         case (_, "sessions", 2...):
@@ -1209,8 +1329,7 @@ public actor FakeMachine: Transport {
                 guard query.isEmpty || includeSignatures else { return (400, Self.refusal("invalid_request", "Unsupported queue query.")) }
                 return (200, queue(of: id, includeSignatures: includeSignatures))
             case ("POST", "prompt", 3):
-                let prompt = NewPrompt(id: body["id"]?.string ?? "", text: body["text"]?.string ?? "")
-                guard let word = word(query) else { return Self.invalid }
+                guard let prompt = photos.read(body), let word = word(query) else { return Self.invalid }
                 // That word is never taken from an address that nobody signed.
                 if talk.summary.needsSignature || word != .ask {
                     if asking.approval == nil {
@@ -1331,12 +1450,12 @@ public actor FakeMachine: Transport {
     }
 
     /// The phone takes the code, or asks once more. Whoever comes with anything else was refused by the door.
-    private func pair(_ body: JSONValue) -> (Int, JSONValue) {
+    private func pair(_ asking: Asking) -> (Int, JSONValue) {
         guard var open = pairing else { return Self.invalid }
         if open.phone == nil {
-            func text(_ name: String) -> String { body[name]?.string ?? "" }
+            func text(_ name: String) -> String { asking.body[name]?.string ?? "" }
             open.phone = FakeDoor.Taken(approvalKey: text("approvalKey"), requestKey: text("requestKey"), commit: text("commit"))
-            (open.name, open.login) = (DeviceName.clean(text("name")), login)
+            (open.name, open.login) = (DeviceName.clean(text("name")), asking.way == .tailnet ? login : nil)
             pairing = open
         }
         return (200, ["status": "requested", "random": .string(open.random)])
@@ -1358,7 +1477,8 @@ public actor FakeMachine: Transport {
         if let refusal = refusal(of: asking, with: phone.approvalKey, for: open.id) { return refusal }
         let device = UUID().uuidString.lowercased()
         devices[device] = Device(
-            name: open.name, key: Base64URL.decode(phone.approvalKey) ?? Data(), requestKey: phone.requestKey, pairingId: open.id, login: open.login)
+            name: open.name, key: Base64URL.decode(phone.approvalKey) ?? Data(), requestKey: phone.requestKey, pairingId: open.id, login: open.login,
+            address: open.address)
         pairing?.phone?.isPaired = true
         return paired(device)
     }
@@ -1367,7 +1487,7 @@ public actor FakeMachine: Transport {
         order.reversed().compactMap { id in
             guard let talk = talks[id] else { return nil }
             for event in talk.log {
-                let text = event.kind == .prompt ? event.payload["prompt"]?.array?.first?["text"]?.string : event.payload["update"]?["content"]?["text"]?.string
+                let text = event.kind == .prompt ? event.payload["prompt"]?.array?.last?["text"]?.string : event.payload["update"]?["content"]?["text"]?.string
                 guard let text, let range = text.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) else { continue }
                 return [
                     "sessionId": .string(id), "title": talk.summary.title.map(JSONValue.string) ?? .null, "kind": event.kind == .prompt ? "prompt" : "agent",
@@ -1397,13 +1517,16 @@ public actor FakeMachine: Transport {
 
     private func options(of session: String, for device: String) -> JSONValue {
         let now = talks[session]?.summary
-        var fields = value(SessionOptions(models: choice(of: session).map { harnesses.models(of: session, on: $0) } ?? [], model: now?.model, effort: now?.effort)).object ?? [:]
+        let models = choice(of: session).map { harnesses.models(of: session, on: $0) } ?? [], own = harnesses.own(of: session)
+        var fields = value(SessionOptions(models: models, model: now?.model, effort: now?.effort)).object ?? [:]
         if hasDetails { fields["backend"] = now.map { .string($0.backend) } }
-        let own = harnesses.own(of: session)
+        // What is known of the model itself counts first.
+        fields["seesPictures"] = models.first { $0.id == now?.model }?.seesPictures.map(JSONValue.bool)
+            ?? (harnesses.backends + own).first { $0["id"]?.string == now?.backend }?["seesPictures"]
         if !own.isEmpty { fields["own"] = .array(own) }
         // Nothing is chosen in a closed one.
         if hasModes, let now, now.state != .closed { fields["permissions"] = permissions.offers(to: device, about: about(now)) }
-        return .object(fields)
+        return photos.said(.object(fields))
     }
 
     /// What a phone asks for. One that is closed is called closed, although nobody can write to it either. `number`: the place of the request. While
@@ -1557,6 +1680,7 @@ public actor FakeMachine: Transport {
                 "id": .string(waiting.prompt.id), "text": .string(waiting.prompt.text), "queuedAt": .string(waiting.queuedAt),
                 "deviceId": waiting.device.map(JSONValue.string) ?? .null,
             ]
+            fields["attachments"] = photos.row(waiting.prompt)
             if hasDetails, waiting.prompt.id.hasPrefix("note-") { fields["withDenial"] = true }
             if includeSignatures {
                 fields["signatureRecorded"] = .bool(waiting.isSigned)
@@ -1595,9 +1719,7 @@ public actor FakeMachine: Transport {
         _ prompt: NewPrompt, in session: String, isSigned: Bool, for word: SessionSummary.Permissions = .ask, withDenial: Bool = false, by device: String
     ) -> (Int, JSONValue) {
         if let receipt = promptReceipts[session]?[prompt.id] {
-            guard receipt.text.utf8.elementsEqual(prompt.text.utf8) else {
-                return Self.reused
-            }
+            guard receipt.prompt.says(prompt.text, with: prompt.photos.map(\.sha256)) else { return Self.reused }
             return (200, value(PromptReceipt(id: prompt.id, state: receipt.state)))
         }
         // One that it knows already is said again also where nothing new is taken.
@@ -1617,13 +1739,14 @@ public actor FakeMachine: Transport {
             }
             if let refusal = permissions.refusal(of: word, on: device) { return refusal }
         }
+        if photos.lacks(prompt) { return FakePhotos.isMissing }
         let mayGo = now == .ask || word == now
         if turns[session] != nil || queued[session]?.isEmpty == false || !mayGo {
             guard (queued[session]?.count ?? 0) < 20 else {
                 return (409, Self.refusal("queue_full", "Too many messages wait for this session already."))
             }
             queued[session, default: []].append(Waiting(prompt: prompt, isSigned: isSigned, word: word, device: device, queuedAt: tick()))
-            promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .queued)
+            promptReceipts[session, default: [:]][prompt.id] = (prompt, .queued)
             if mayGo { release(session) }
             queueChanged(session)
             startNext(in: session)
@@ -1637,7 +1760,7 @@ public actor FakeMachine: Transport {
         guard let index = queued[session]?.firstIndex(where: { $0.prompt.id == id }),
             let waiting = queued[session]?.remove(at: index)
         else { return (409, Self.refusal("not_queued", "This message does not wait any more.")) }
-        promptReceipts[session, default: [:]][id] = (waiting.prompt.text, .withdrawn)
+        promptReceipts[session, default: [:]][id] = (waiting.prompt, .withdrawn)
         if releasesHold || queued[session]?.isEmpty == true { release(session) }
         queueChanged(session)
         if releasesHold { startNext(in: session) }
@@ -1682,9 +1805,12 @@ public actor FakeMachine: Transport {
         _ prompt: NewPrompt, in session: String, isSigned: Bool?, for word: SessionSummary.Permissions = .ask, by device: String? = nil, hasWaited: Bool = false
     ) {
         waitsFor[session] = nil
-        promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .started)
-        if talks[session]?.summary.title == nil { talks[session]?.summary.title = String(prompt.text.prefix(60)) }
-        append(.prompt, ["prompt": [["type": "text", "text": .string(prompt.text)]], "_meta": ["monad.sh/promptId": .string(prompt.id)]], to: session)
+        promptReceipts[session, default: [:]][prompt.id] = (prompt, .started)
+        if prompt.text.isEmpty {
+            // Photos alone make no title. Until the agent says something the list has their names.
+            talks[session]?.summary.lastLine = prompt.photos.map(\.name).joined(separator: ", ")
+        } else if talks[session]?.summary.title == nil { talks[session]?.summary.title = String(prompt.text.prefix(60)) }
+        append(.prompt, ["prompt": photos.blocks(prompt), "_meta": ["monad.sh/promptId": .string(prompt.id)]], to: session)
         let number = seq
         unsent[session] = (number, isSigned.map { Waiting(prompt: prompt, isSigned: $0, word: word, device: device, queuedAt: tick()) })
         if hasWaited {
@@ -1776,7 +1902,7 @@ public actor FakeMachine: Transport {
         _ message: Waiting, _ why: String, _ fields: [String: JSONValue], in session: String, goesOn: Bool = false, for reason: HeldFor? = nil
     ) {
         queued[session, default: []].insert(message, at: 0)
-        promptReceipts[session, default: [:]][message.prompt.id] = (message.prompt.text, .queued)
+        promptReceipts[session, default: [:]][message.prompt.id] = (message.prompt, .queued)
         let isSent = goesOn && keepsBack(message, in: session) == nil && !heldQueues.contains(session)
         if !goesOn { heldQueues.insert(session) }
         waitsFor[session] = reason

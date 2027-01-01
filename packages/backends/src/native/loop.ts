@@ -9,7 +9,7 @@ import { callsApart, cutSaid, type History, type HistoryCall, historyName, messa
 import { CutChatError } from "./lm-studio.ts";
 import type { Secrets } from "./output.ts";
 import { PICTURE_TOKENS, picturesIn, withoutPicture } from "./pictures.ts";
-import { isTooLong, isUnreadable, type NativeModel, type Refusal, UNREADABLE_CALL, UNREADABLE_TRIES } from "./provider.ts";
+import { isTooLong, type NativeModel, type Refusal } from "./provider.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.ts";
 
 /** In one step. Every delta is a row in the log, and a server need not honor maxOutputTokens. */
@@ -166,8 +166,6 @@ export class Turn {
   private mostThought = 0;
   /** The steps whose server said what they used. */
   private counted = 0;
-  /** So many of the last answers ended in a call that nobody can read. */
-  private unreadable = 0;
   private timeLeft: number;
   private runningSince = 0;
   private timer: Timer | undefined;
@@ -453,12 +451,6 @@ export class Turn {
       const name = historyName(NATIVE_TOOLS.get(toolName)?.acpName ?? toolName);
       finished.push({ id, name, input, result });
     }
-    if (failure !== undefined && hasBegun && calls.length === 0 && !signal.aborted && this.unreadable < UNREADABLE_TRIES && isUnreadable(failure)) {
-      this.unreadable += 1;
-      agent.errorText(failure); // For monadd's own log.
-      return undefined; // The same request goes out again. Behind these words the model would only go on with them.
-    }
-    this.unreadable = 0;
     const step = stepMessages(text, finished, agent.saidLimit);
     if (thinking && usage?.inputTokens !== undefined) {
       this.weigh(usage, thinking.sent, this.charsIn([...messages, ...step.slice(0, 1)]));
@@ -485,7 +477,7 @@ export class Turn {
         throw failure;
       }
       const why = agent.errorText(failure);
-      agent.onError({ message: `the model's answer failed after a whole call; the turn goes on: ${isUnreadable(failure) ? UNREADABLE_CALL : why}` });
+      agent.onError({ message: `the model's answer failed after a whole call; the turn goes on: ${why}` });
     }
     if (signal.aborted || (calls.length > 0 && !agent.settings.onlyTalks)) {
       return undefined;

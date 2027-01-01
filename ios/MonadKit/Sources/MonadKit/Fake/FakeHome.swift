@@ -136,6 +136,8 @@ public final class FakeHome: Sendable {
         var isAllowed = true
         var looks = 0
         var lines: [FakeLine] = []
+        var relayLines: [FakeLine] = []
+        var tailnetLines: [FakeLine] = []
         /// Knocks that iOS does not let through.
         var refused: [AsyncStream<Void>.Continuation] = []
     }
@@ -147,6 +149,10 @@ public final class FakeHome: Sendable {
 
     /// Those that were made to a computer here, the newest last.
     public var lines: [FakeLine] { state.withLock { $0.lines } }
+    /// The same to one behind a relay (`FakeMachine.relay`).
+    public var relayLines: [FakeLine] { state.withLock { $0.relayLines } }
+    /// The same to where one said that it is in Tailscale (`FakeMachine.tailnet`).
+    public var tailnetLines: [FakeLine] { state.withLock { $0.tailnetLines } }
     /// How often the phone looked in which networks it is. Each look for a computer begins so.
     public var looks: Int { state.withLock { $0.looks } }
 
@@ -189,14 +195,28 @@ public final class FakeHome: Sendable {
                     for await _ in isLetThrough {}
                     if Task.isCancelled { return false }
                 }
-                let isThere = await machines.first(at: address, signKey) != nil
+                let isThere = await machines.first { await $0.isAtHome(address, signKey) } != nil
                 return isThere && state.withLock { $0.isHome }
             })
         // Whoever is asked here says it at once, or nothing before the person allows it. A busy Mac would only take its own slowness for a no.
         net.pause = { _ in try await Task.sleep(for: .seconds(3600)) }
+        net.relayGap = .zero
         net.line = { [self] address, signKey in
-            let line = FakeLine(behind: Straight(machines: machines, address: address, signKey: signKey))
+            let line = FakeLine(behind: Straight(machines: machines, way: .home) { await $0.isAtHome(address, signKey) })
             state.withLock { $0.lines.append(line) }
+            return line
+        }
+        // Whether Tailscale is off here or there is the same for a phone.
+        net.knockAtTailnet = { [self] address in await machines.first { await $0.isInTailnet(at: address) }?.isReachable == true }
+        net.tailnetLine = { [self] tailnet in
+            let line = FakeLine(behind: Straight(machines: machines, way: .tailnet) { await $0.isInTailnet(at: tailnet.address) })
+            state.withLock { $0.tailnetLines.append(line) }
+            return line
+        }
+        net.knockAtRelay = { [self] relay, signKey in await machines.first { await $0.isBehind(relay, signKey) } != nil }
+        net.relayLine = { [self] relay, signKey in
+            let line = FakeLine(behind: Straight(machines: machines, way: .relay) { await $0.isBehind(relay, signKey) })
+            state.withLock { $0.relayLines.append(line) }
             return line
         }
         return net
@@ -204,26 +224,26 @@ public final class FakeHome: Sendable {
 }
 
 extension [FakeMachine] {
-    fileprivate func first(at address: HomeAddress, _ signKey: Data) async -> FakeMachine? {
-        for machine in self { if await machine.isAtHome(address, signKey) { return machine } }
+    func first(_ isIt: (FakeMachine) async -> Bool) async -> FakeMachine? {
+        for machine in self { if await isIt(machine) { return machine } }
         return nil
     }
 }
 
-/// To the computer at this address, without Tailscale. What is asked has the address of the pairing all the same.
+/// To the computer that is it, wherever that is. What is asked has the address of the pairing all the same.
 private struct Straight: Transport {
     let machines: [FakeMachine]
-    let address: HomeAddress
-    let signKey: Data
+    let way: FakeMachine.Way
+    let isIt: @Sendable (FakeMachine) async -> Bool
 
     private func machine() async throws -> FakeMachine {
-        guard let found = await machines.first(at: address, signKey) else { throw URLError(.cannotConnectToHost) }
+        guard let found = await machines.first(isIt) else { throw URLError(.cannotConnectToHost) }
         return found
     }
 
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await machine().send(request, isAtHome: true) }
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await machine().send(request, by: way) }
     func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
-        try await machine().open(request, isAtHome: true)
+        try await machine().open(request, by: way)
     }
 }
 #endif

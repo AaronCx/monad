@@ -126,10 +126,12 @@ public actor MachineStore {
         }
     }
 
-    /// What is in the field and what left it, together or not at all: a text that moves from one to the other is always in one of them.
-    public func save(draft: String, outbox: Data?, for session: String) throws {
+    /// What is in the field and what left it, together or not at all: a text that moves from one to the other is always in one of them, and so is a photo.
+    /// `photos`: the bytes of those that are new, by their hashes. `named`: all that have to stay. Any other one of this session goes. The table for them
+    /// is made for the first one, as that of the star.
+    public func save(draft: String, outbox: Data?, photos: [String: Data] = [:], naming named: Set<String> = [], for session: String) throws {
         try onAnyDisk { db in
-            try db.transaction {
+            let hasLess = try db.transaction {
                 if draft.isEmpty {
                     try db.run("DELETE FROM drafts WHERE session = ?", .text(session))
                 } else {
@@ -140,15 +142,65 @@ public actor MachineStore {
                 } else {
                     try db.run("DELETE FROM outbox WHERE session = ?", .text(session))
                 }
+                if !photos.isEmpty {
+                    // SQLite is slow with large values in a table WITHOUT ROWID.
+                    try db.script(
+                        """
+                        CREATE TABLE IF NOT EXISTS pictures (
+                            session TEXT NOT NULL, sha256 TEXT NOT NULL, keys TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY (session, sha256)
+                        )
+                        """)
+                }
+                for (sha256, jpeg) in photos {
+                    try db.run(
+                        "INSERT OR REPLACE INTO pictures (session, sha256, keys, body) VALUES (?, ?, ?, ?)", .text(session), .text(sha256), .text(owner), .blob(jpeg))
+                }
+                guard try Self.has("pictures", db) else { return false }
+                let gone = try db.query("SELECT sha256 FROM pictures WHERE session = ?", .text(session)) { $0.text(0) }.filter { !named.contains($0) }
+                for sha256 in gone { try Self.delete(sha256, of: session, db) }
+                return !gone.isEmpty
             }
+            if hasLess { try? Self.wipe(db) }
         }
+    }
+
+    /// The bytes of a photo that was not sent. Nil when it is not here. That the phone is locked is something else, and then this throws.
+    public func picture(_ sha256: String, in session: String) throws -> Data? {
+        try onAnyDisk { db in
+            guard try Self.has("pictures", db) else { return nil }
+            return try db.query("SELECT body FROM pictures WHERE session = ? AND sha256 = ?", .text(session), .text(sha256)) { $0.blob(0) }.first
+        }
+    }
+
+    /// Once at the start: photos that nothing names any more go, as after a version of before had the file. `named` gives those that the outbox of a
+    /// session names, and nil for one that it cannot read. Then they stay.
+    public func sweep(naming named: @Sendable (Data) -> Set<String>?) throws {
+        try onAnyDisk { db in
+            guard try Self.has("pictures", db) else { return }
+            let hasLess = try db.transaction {
+                let all = try db.query("SELECT p.session, p.sha256, o.body FROM pictures p LEFT JOIN outbox o ON o.session = p.session") {
+                    (session: $0.text(0), sha256: $0.text(1), outbox: $0.isNull(2) ? nil : $0.blob(2))
+                }
+                let gone = all.filter { one in
+                    guard let outbox = one.outbox else { return true }
+                    return named(outbox).map { !$0.contains(one.sha256) } ?? false
+                }
+                for one in gone { try Self.delete(one.sha256, of: one.session, db) }
+                return !gone.isEmpty
+            }
+            if hasLess { try? Self.wipe(db) }
+        }
+    }
+
+    private static func delete(_ sha256: String, of session: String, _ db: SQLite) throws {
+        try db.run("DELETE FROM pictures WHERE session = ? AND sha256 = ?", .text(session), .text(sha256))
     }
 
     /// Where a new session starts first on this phone, as whoever asks writes it. Names of folders are private, so it is not in the
     /// preferences, which a backup has.
     public func star() throws -> Data? {
         try onAnyDisk { db in
-            try Self.hasStar(db) ? db.query("SELECT body FROM star WHERE keys = ?", .text(owner)) { $0.blob(0) }.first : nil
+            try Self.has("star", db) ? db.query("SELECT body FROM star WHERE keys = ?", .text(owner)) { $0.blob(0) }.first : nil
         }
     }
 
@@ -159,15 +211,15 @@ public actor MachineStore {
                 if let star {
                     try db.script("CREATE TABLE IF NOT EXISTS star (keys TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID")
                     try db.run("INSERT OR REPLACE INTO star (keys, body) VALUES (?, ?)", .text(owner), .blob(star))
-                } else if try Self.hasStar(db) {
+                } else if try Self.has("star", db) {
                     try db.run("DELETE FROM star")
                 }
             }
         }
     }
 
-    private static func hasStar(_ db: SQLite) throws -> Bool {
-        try !db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'star'") { $0.integer(0) }.isEmpty
+    private static func has(_ table: String, _ db: SQLite) throws -> Bool {
+        try !db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", .text(table)) { $0.integer(0) }.isEmpty
     }
 
     // MARK: Conversations
@@ -423,6 +475,7 @@ public actor MachineStore {
                     """
                     DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS rows; DROP TABLE IF EXISTS drafts;
                     DROP TABLE IF EXISTS outbox; DROP TABLE IF EXISTS owner; DROP TABLE IF EXISTS star;
+                    DROP TABLE IF EXISTS pictures;
                     CREATE TABLE sessions (
                         id TEXT PRIMARY KEY, active_at TEXT NOT NULL DEFAULT '', summary BLOB,
                         cursor INTEGER, has_start INTEGER NOT NULL DEFAULT 0, opened_at REAL, state BLOB
@@ -441,10 +494,13 @@ public actor MachineStore {
             }
             // The texts are still in the file until then, and iOS ends an app without closing it.
             try wipe(db)
-        } else if (try? hasStar(db)) == true, (try? db.query("SELECT 1 FROM star WHERE keys <> ?", .text(owner)) { $0.integer(0) })?.isEmpty == false {
-            // The version before does not know this table, and leaves it there when the file becomes that of another computer.
-            try? db.run("DELETE FROM star WHERE keys <> ?", .text(owner))
-            try? wipe(db)
+        } else {
+            // A version before does not know these tables, and leaves them there when the file becomes that of another computer.
+            let strange = ["star", "pictures"].filter { table in
+                (try? has(table, db)) == true && (try? db.query("SELECT 1 FROM \(table) WHERE keys <> ? LIMIT 1", .text(owner)) { $0.integer(0) })?.isEmpty == false
+            }
+            for table in strange { try? db.run("DELETE FROM \(table) WHERE keys <> ?", .text(owner)) }
+            if !strange.isEmpty { try? wipe(db) }
         }
         return db
     }
@@ -619,7 +675,7 @@ public actor MachineStore {
 
     private func read(_ session: String, _ sql: String, _ values: SQLite.Value...) throws -> [TranscriptRow] {
         let found = try onDisk { db in try db.query(sql, values: [.text(session)] + values) { $0.blob(0) } }
-        return try found.map { try decode(TranscriptRow.self, from: $0, of: session) }
+        return try found.map { try decode(TranscriptRow.self, from: $0, of: session).withItsPictures }
     }
 
     /// When a part of a conversation cannot be read, the conversation goes, and nothing else does: not the others, and not

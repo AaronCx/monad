@@ -6,6 +6,14 @@ import Testing
 
 @testable import MonadKit
 
+/// The computer by one of its ways, without a phone that chooses.
+private struct By: Transport {
+    let machine: FakeMachine
+    let way: FakeMachine.Way
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await machine.send(request, by: way) }
+    func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { try await machine.open(request, by: way) }
+}
+
 /// A phone that reads a code of this computer, and asks it with the real bytes.
 private final class Phone: Sendable {
     let machine: FakeMachine
@@ -15,6 +23,7 @@ private final class Phone: Sendable {
     private let state: Mutex<(item: PairingItem, record: PairingRecord?)>
     /// So much later than now, in milliseconds.
     private let later = Mutex<Int64>(0)
+    private let way = Mutex(FakeMachine.Way.tailnet)
 
     init(_ machine: FakeMachine, code: String? = nil) async throws {
         self.machine = machine
@@ -28,7 +37,9 @@ private final class Phone: Sendable {
 
     var item: PairingItem { state.withLock { $0.item } }
     var clock: PhoneClock { PhoneClock(wall: { PhoneClock.system.wall() + self.later.withLock { $0 } }, steady: PhoneClock.system.steady) }
-    var pairing: PairingLine { PairingLine(item, requestKey: requestKey, transport: machine, clock: clock) }
+    var transport: By { By(machine: machine, way: way.withLock { $0 }) }
+    func go(by way: FakeMachine.Way) { self.way.withLock { $0 = way } }
+    var pairing: PairingLine { PairingLine(item, requestKey: requestKey, transport: transport, clock: clock) }
 
     /// Time goes by for both of them.
     func wait(_ time: Duration) async {
@@ -64,7 +75,7 @@ private final class Phone: Sendable {
     var id: String { record?.deviceId ?? "" }
     func line() throws -> ProvenLine {
         let record = try #require(state.withLock { $0.record })
-        return ProvenLine(identity: ProofIdentity(code.computer, .device(record.deviceId), requestKey: requestKey), transport: machine, clock: clock)
+        return ProvenLine(identity: ProofIdentity(code.computer, .device(record.deviceId), requestKey: requestKey), transport: transport, clock: clock)
     }
     func courier() async throws -> Courier { Courier(line: try line(), door: Door(await machine.door.id)) }
 
@@ -391,6 +402,130 @@ private final class Phone: Sendable {
         _ = await machine.openPairing()
         #expect(try await first.ask() == .stranger(status: 403))
         #expect(await first.token() == .paired(deviceId: first.id))
+    }
+
+    // MARK: Without Tailscale, and with it later
+
+    private static let atHome = ["192.168.50.20", "10.0.0.7", "172.17.0.1", "10.9.8.7"].map { HomeAddress(host: $0, port: 7333) }
+    private static let nowhere = "https://monad.invalid:7443"
+
+    /// monadd builds the text of each proof with the address that the phone was paired with. So this one is not in Tailscale at first, gets there, has
+    /// another name there and leaves it, and each phone goes on signing its own, whichever way it comes.
+    @Test func eachPhoneSignsTheAddressOfItsPairing() async throws {
+        let machine = FakeMachine(name: "Studio", hasTailscale: false)
+        await machine.set(homes: Self.atHome)
+        await machine.set(relay: "relay.example.net")
+        let first = try await Phone(machine)
+        #expect(first.code.address == Self.nowhere && machine.address == Self.nowhere)
+        #expect(try await first.ask() == .nothing)
+        first.go(by: .home)
+        _ = try await first.paired()
+        #expect(first.record?.address == Self.nowhere)
+        /// What its list of ways has besides those at home, in its order.
+        func others(_ phone: Phone) async throws -> [String] {
+            let ways = try #require(await phone.body("GET", "machine")["ways"]?.array)
+            #expect(ways.prefix(Self.atHome.count).allSatisfy { $0["kind"]?.string == "home" })
+            return ways.dropFirst(Self.atHome.count).map { "\($0["kind"]?.string ?? "") \($0["host"]?.string ?? "")" }
+        }
+        #expect(try await others(first) == ["relay relay.example.net"])
+
+        await machine.set(tailnet: "studio.tail0000ab.example.ts.net")
+        let second = try await Phone(machine).paired()
+        #expect(second.code.address == "https://studio.tail0000ab.example.ts.net:7443" && machine.address == Self.nowhere)
+        for way in FakeMachine.Way.allCases {
+            for phone in [first, second] { phone.go(by: way) }
+            #expect(try await others(first) == ["tailnet studio.tail0000ab.example.ts.net", "relay relay.example.net"], "\(way)")
+            #expect(try await others(second) == ["relay relay.example.net"], "\(way)")
+        }
+        // Whoever signs the address that it has now, and was paired with another one, is nobody.
+        let record = try #require(first.record), now = second.code.address
+        var other = Credentials(record)
+        #expect(other.tailnetHost == nil)
+        other.address = now
+        #expect(other.tailnetHost == "studio.tail0000ab.example.ts.net")
+        for way in FakeMachine.Way.allCases {
+            let client = try #require(
+                MachineClient(other, key: first.approvalKey, requestKey: first.requestKey, transport: By(machine: machine, way: way)))
+            await #expect(throws: MachineFailure.stranger(status: 401), "\(way)") { _ = try await client.machine() }
+        }
+
+        await machine.set(tailnet: "studio-1.tail0000ab.example.ts.net")
+        for phone in [first, second] { #expect(try await others(phone) == ["tailnet studio-1.tail0000ab.example.ts.net", "relay relay.example.net"]) }
+        await machine.set(tailnet: nil)
+        for phone in [first, second] {
+            phone.go(by: .home)
+            #expect(try await others(phone) == ["relay relay.example.net"])
+            phone.go(by: .tailnet)
+            #expect(try await phone.says("GET", "machine").contains("unreachable"))
+        }
+    }
+
+    /// Nobody says at home who is logged in to Tailscale. Who came from there has no login that another one could differ from, and what was said through
+    /// Tailscale is compared only there.
+    @Test(arguments: [FakeMachine.Way.home, .tailnet]) func aLoginCountsOnlyWhereItIsSaid(at first: FakeMachine.Way) async throws {
+        let machine = FakeMachine(name: "Studio")
+        await machine.set(homes: Self.atHome)
+        let phone = try await Phone(machine)
+        phone.go(by: first)
+        try await phone.ask()
+        await machine.set(login: "somebody@example.com")
+        let isOther = first == .tailnet
+        phone.go(by: .tailnet)
+        #expect(try await phone.ask() == (isOther ? .refused(code: "pairing_used") : .requested(random: #require(phone.item.random))))
+        #expect(await phone.token() == (isOther ? .refused(code: "login_refused") : .waiting))
+        phone.go(by: .home)
+        #expect(try await phone.ask() == .requested(random: #require(phone.item.random)))
+        _ = try await phone.paired()
+        #expect(try await phone.says("GET", "machine") == "200")
+        phone.go(by: .tailnet)
+        #expect(try await phone.says("GET", "machine") == (isOther ? "403 login_refused" : "200"))
+        await machine.set(login: FakeMachine.login)
+        #expect(try await phone.says("GET", "machine") == "200")
+    }
+
+    /// The one on the screen says where the open door at home is, and the one to copy never does. Both are of one pairing.
+    @Test func oneCodeHasTwoTexts() async throws {
+        let studio = FakeMachine(name: "Studio")
+        var (onScreen, toCopy) = await studio.openCode()
+        #expect(onScreen == toCopy && ProofLink(onScreen)?.homes == [])
+        // A name has no place in it, and neither has a fourth address.
+        await studio.set(homes: [HomeAddress(host: "studio.local", port: 7333)] + Self.atHome)
+        (onScreen, toCopy) = await studio.openCode()
+        let (screen, copy) = (try #require(ProofLink(onScreen)), try #require(toCopy.flatMap(ProofLink.init)))
+        #expect(screen.homes == Array(Self.atHome.prefix(3)) && copy.homes == [] && screen.isSamePairing(as: copy) && screen.address == studio.address)
+        #expect(await ProofLink(studio.openPairing())?.homes == [])
+        // There is nothing to copy where nobody could go with it.
+        let shed = FakeMachine(name: "Shed", hasTailscale: false)
+        await shed.set(homes: [Self.atHome[0]])
+        let code = await shed.openCode()
+        #expect(code.toCopy == nil && ProofLink(code.onScreen)?.address == Self.nowhere && ProofLink(code.onScreen)?.homes == [Self.atHome[0]])
+        #expect(await ProofLink(shed.openPairing())?.homes == [Self.atHome[0]])
+        await shed.set(tailnet: "shed.tail0000ab.example.ts.net")
+        #expect(await shed.openCode().toCopy.flatMap(ProofLink.init)?.host == "shed.tail0000ab.example.ts.net")
+    }
+
+    /// monadd listens there only while it is of use to somebody.
+    @Test func theDoorAtHomeIsOpenForAPhoneOrACode() async throws {
+        let machine = FakeMachine(name: "Studio", hasTailscale: false)
+        await machine.set(homes: Self.atHome)
+        let signKey = try #require(Base64URL.decode(await machine.door.computer.signKey))
+        func isThere() async -> Bool { await machine.isAtHome(Self.atHome[0], signKey) }
+        #expect(await !isThere())
+        let phone = try await Phone(machine)
+        #expect(await isThere())
+        // Five minutes are the code's, and one more is for whoever comes late.
+        await phone.wait(.seconds(330))
+        #expect(await isThere())
+        await phone.wait(.seconds(31))
+        #expect(await !isThere())
+        phone.go(by: .home)
+        #expect(try await phone.ask() == .nothing)
+        let next = try await Phone(machine)
+        await next.wait(.seconds(361))
+        next.go(by: .home)
+        _ = try await next.paired()
+        await next.wait(.seconds(3600))
+        #expect(await isThere())
     }
 
     @Test func anotherRevealIsNone() async throws {

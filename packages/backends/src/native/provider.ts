@@ -1227,11 +1227,6 @@ const NO_LOAD = "model failed to load|failed to load model|model name=\\S+ faile
 const NOT_LOADED = new RegExp(`${WORDS}(?:${NO_LOAD})`, "im");
 /** The same, and that the program that runs it ended, which a picture can do to it as well. */
 const NOT_RUN = new RegExp(`${WORDS}(?:${NO_LOAD}|model runner has|llama runner|an error was encountered while running the model)`, "im");
-/**
- * How Ollama says that the model wrote a call that is no JSON, and what that was. It ends the answer in its middle, or is a 500 where the
- * model said nothing before it.
- */
-const UNREADABLE = new RegExp(`${WORDS}error parsing tool call`, "im");
 /** OpenAI's code for a chat that its rules forbid. Whoever sends one again and again can lose the account. */
 const FORBIDDEN = new RegExp(`${CODE}invalid_prompt`, "i");
 /** OpenAI's codes for a picture (image_parse_error, invalid_image), and how OpenRouter says that nobody has the model and sees. */
@@ -1265,17 +1260,8 @@ const toldBy = (cause: unknown) => {
 /** Whether a model call failed because the chat is longer than the model takes. */
 export function isTooLong(error: unknown): boolean {
   const cause = causeOf(error);
-  return (Object(cause) as Partial<APICallError>).statusCode === 413 || (TOO_LONG.test(toldBy(cause)) && !isUnreadable(cause));
+  return (Object(cause) as Partial<APICallError>).statusCode === 413 || TOO_LONG.test(toldBy(cause));
 }
-
-/** Whether a model call ended because the model wrote a call that nobody can read. The next answer to the same request is mostly well. */
-export const isUnreadable = (error: unknown): boolean => UNREADABLE.test(toldBy(causeOf(error)));
-
-/** What the person reads of it. */
-export const UNREADABLE_CALL = "The model wrote a tool call that cannot be read.";
-
-/** So many answers in a row may break off for that. Where the server says it before an answer, the client itself asks up to twice more each time. */
-export const UNREADABLE_TRIES = 2;
 
 /** "sure": the server says that it is for the request. "maybe": it says only that it failed, which it also does when it is in trouble. */
 export type Refusal = "sure" | "maybe";
@@ -1294,7 +1280,7 @@ export function refusalOf(error: unknown, isCompany: boolean): Refusal | undefin
   // One that comes in the answer itself, behind a success, may have no number.
   const isInAnswer = StreamProviderError.isInstance(cause) || !(cause instanceof Error);
   const status = (Object(cause) as Partial<APICallError>).statusCode ?? (isInAnswer ? 500 : 0);
-  const isOther = [NO_MONEY, CROWDED, ENDED_EARLY, NOT_LOADED, FORBIDDEN, UNREADABLE].some((words) => words.test(said));
+  const isOther = [NO_MONEY, CROWDED, ENDED_EARLY, NOT_LOADED, FORBIDDEN].some((words) => words.test(said));
   if (status < 400 || [401, 402, 403].includes(status) || isNotNow(status) || isOther) {
     return undefined;
   }
@@ -1324,10 +1310,6 @@ export function providerErrorText(error: unknown, backend: string): string {
   // The SDK gives an answer that breaks before its first words the status of a success, and a cause.
   if (isBroken(cause) || isBroken(Object(cause).cause) || ENDED_EARLY.test(toldBy(cause))) {
     return `${name} stopped in the middle of its answer. Try again later or choose another model.`;
-  }
-  // Before all others: it can quote what the model wrote.
-  if (isUnreadable(cause)) {
-    return `${UNREADABLE_CALL} Send the message again, or choose another model.`;
   }
   if (status === 402 || NO_MONEY.test(toldBy(cause))) {
     return `${name} says that there is no money left on this key, or that a spending limit is reached. Add money or raise the limit there, or choose another model.`;

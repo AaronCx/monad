@@ -185,13 +185,13 @@ public final class AppModel {
         try savedNow().first { $0.credentials.machineId == machineId }
     }
 
-    func add(_ credentials: Credentials, name: String, key: any DeviceKey) async throws {
-        try await add(credentials, name: name, handle: environment.handle(key))
+    func add(_ credentials: Credentials, name: String, key: any DeviceKey, homes: SavedHomes? = nil) async throws {
+        try await add(credentials, name: name, handle: environment.handle(key), homes: homes)
     }
 
-    /// `handle` is the one of the approval key.
-    func add(_ credentials: Credentials, name: String, handle: Data) async throws {
-        let one = SavedMachine(credentials: credentials, name: name, key: handle)
+    /// `handle` is the one of the approval key. `homes`: where the pairing found the computer, if that was at home.
+    func add(_ credentials: Credentials, name: String, handle: Data, homes: SavedHomes? = nil) async throws {
+        let one = SavedMachine(credentials: credentials, name: name, key: handle, homes: homes)
         let all = try savedNow().filter { $0.credentials.machineId != credentials.machineId } + [one]
         do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { throw NoKeychain() }
         saved = all
@@ -227,7 +227,9 @@ public final class AppModel {
 
     #if DEBUG
     /// A computer that did not have to be paired, for the demo.
-    public func adopt(_ credentials: Credentials, name: String, key: any DeviceKey) async { try? await add(credentials, name: name, key: key) }
+    public func adopt(_ credentials: Credentials, name: String, key: any DeviceKey, homes: SavedHomes? = nil) async {
+        try? await add(credentials, name: name, key: key, homes: homes)
+    }
     #endif
 
     /// Takes the phone off the computer, if it can be reached, and the computer off the phone in any case. Says when the

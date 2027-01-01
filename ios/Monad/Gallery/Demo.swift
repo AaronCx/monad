@@ -17,6 +17,7 @@ final class Demo {
     let shed: FakeMachine
     /// The network that the phone and the computers are in. Without `opensDoors` none of them is looked for there.
     let home: FakeHome
+    private let look: Duration?
     private(set) var sessions: [String: String] = [:]
 
     nonisolated static let now = Date(timeIntervalSince1970: 1_797_500_000 + 200)
@@ -73,9 +74,13 @@ final class Demo {
         git push origin retry-uploads
         """
 
-    /// What an agent of the demo does with any message.
+    /// Drawn once, for the conversation that has them.
+    nonisolated private static let board = [DemoPhotos.whiteboard, .failure].compactMap { try? $0.photo() }
+
+    /// What an agent of the demo does with any message. At photos it only looks.
     private static let script: @Sendable (String) -> [FakeMachine.Step] = { text in
-        [
+        if text.isEmpty || text.contains("photo") { return [.say("I see what is on them. The board and the run do not agree.")] }
+        return [
             .think("Look at the code before changing it."), .say("I will look at how this works today, and then change as little as I can."),
             .call(title: "Read upload.ts", kind: "read"), .call(title: "Search for \"timeoutMs\"", kind: "search"),
             .call(title: "Edit upload.ts", kind: "edit", change: FileChange(path: "src/upload.ts", old: before, new: after)),
@@ -84,24 +89,32 @@ final class Demo {
         ]
     }
 
-    /// `patience`: how long the app waits for a computer before it says what is wrong. Nil for as long as on a real phone.
-    init(pace: Duration = .milliseconds(45), patience: Duration? = nil, script: @escaping @Sendable (String) -> [FakeMachine.Step] = Demo.script) {
+    /// `patience`: how long the app waits for a computer before it says what is wrong. Nil for as long as on a real phone. `withoutTailscale`: those
+    /// computers are not in it. `look`: how long a look for one at home takes at most. Nil is for good: whoever is asked says at once whether he is there.
+    /// Only where iOS lets nobody through nothing is said, and then it has to end.
+    init(
+        pace: Duration = .milliseconds(45), patience: Duration? = nil, withoutTailscale: Set<String> = [], look: Duration? = nil,
+        script: @escaping @Sendable (String) -> [FakeMachine.Step] = Demo.script
+    ) {
         phone = DemoPhone()
-        studio = FakeMachine(name: "Studio", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01", mixedDemo: true, pace: pace, script: script)
+        self.look = look
+        studio = FakeMachine(name: "Studio", hasTailscale: !withoutTailscale.contains("Studio"), id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01", mixedDemo: true, pace: pace, script: script)
         tower = FakeMachine(name: "Tower", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a02", pace: pace, script: Self.script)
         attic = FakeMachine(name: "Attic", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a03", pace: pace)
-        shed = FakeMachine(name: "Shed", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a04", pace: pace)
+        shed = FakeMachine(name: "Shed", hasTailscale: !withoutTailscale.contains("Shed"), id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a04", pace: pace)
         home = FakeHome([studio, tower, attic, shed])
-        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), home, patience))
+        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), home, patience, look))
     }
 
     /// The app was ended, and is started again on the same phone.
     init(again demo: Demo) {
-        (phone, studio, tower, attic, shed, home) = (demo.phone, demo.studio, demo.tower, demo.attic, demo.shed, demo.home)
-        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), home, nil))
+        (phone, studio, tower, attic, shed, home, look) = (demo.phone, demo.studio, demo.tower, demo.attic, demo.shed, demo.home, demo.look)
+        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), home, nil, look))
     }
 
-    private static func environment(_ phone: DemoPhone, _ network: FakeNetwork, _ home: FakeHome, _ patience: Duration?) -> AppEnvironment {
+    private static func environment(
+        _ phone: DemoPhone, _ network: FakeNetwork, _ home: FakeHome, _ patience: Duration?, _ look: Duration?
+    ) -> AppEnvironment {
         var environment = AppEnvironment(
             secrets: phone.secrets, folder: nil, transport: { FakeLine(behind: network) }, newKey: { SoftwareKey() }, key: { try phone.approvalKey($0) },
             handle: { ($0 as? SoftwareKey)?.rawRepresentation ?? Data() }, phoneName: "Duo")
@@ -109,9 +122,13 @@ final class Demo {
         environment.newRequestKey = { SoftwareRequestKey() }
         environment.now = { phone.now }
         environment.homeNet = home.net
+        if let look { environment.homeNet.pause = { _ in try await Task.sleep(for: look) } }
         if let patience { environment.patience = patience }
         return environment
     }
+
+    /// The one that Studio names, where it has a relay.
+    nonisolated static let relay = "relay.example.net"
 
     /// Studio has a door for this network, Tower could have one, and Attic has an older monadd.
     func opensDoors() async {
@@ -119,14 +136,19 @@ final class Demo {
         await tower.set(homes: [])
     }
 
-    /// Paired without a pairing.
+    /// Shed has one too, so that a phone can be paired with it there.
+    nonisolated static let atShed = HomeAddress(host: "192.168.50.30", port: 7333)
+
+    /// Paired without a pairing. That of a computer without Tailscale would have found it at home, and the phone looks for it there.
     func adopt(_ machine: FakeMachine) async {
-        let key = SoftwareKey()
-        await app.adopt(machine.device(named: "Duo", key: key), name: machine.name, key: key)
+        let key = SoftwareKey(), homes = await machine.tailnet == nil ? machine.homes.map { SavedHomes(addresses: $0) } : nil
+        await app.adopt(machine.device(named: "Duo", key: key), name: machine.name, key: key, homes: homes)
     }
 
     /// Fills the computers and pairs them.
     func start(only names: Set<String> = ["Studio", "Tower", "Attic"]) async {
+        // Tower and Attic are computers of before.
+        await studio.set(takesPhotos: true)
         sessions["starter"] = await studio.tell(
             "Names for a sourdough starter", context: 0.04, lastLine: "Clint Yeastwood is hard to beat, but here are nine more.", at: Self.ago(3),
             turns: [("Names for a sourdough starter?", [.say("Clint Yeastwood is hard to beat, but here are nine more.")])])
@@ -140,6 +162,10 @@ final class Demo {
         sessions["upload"] = await studio.tell("Retry uploads that time out", project: "harbor-api", context: 0.46, pinned: true)
         sessions["warm"] = await studio.tell("Warm the tile cache", project: "atlas", context: 0.22)
         sessions["clean"] = await studio.tell("Clean up old builds", project: "harbor-api", context: 0.35, at: Self.ago(20))
+        sessions["whiteboard"] = await studio.tell(
+            "Read the whiteboard", project: "harbor-api", context: 0.12, at: Self.ago(48),
+            turns: [("What does the board say about uploads, and does the run agree?", [.say("Three tries, and all of them with one key. The run does not agree: the same file sent twice still makes two.")])],
+            pictures: [Self.board])
         sessions["notes"] = await tower.tell("Tidy the release notes", project: "atlas", model: "qwen", context: 0.18, lastLine: "Done. Nine entries, two of them merged into one.", at: Self.ago(6))
         sessions["runner"] = await tower.tell("Move the build to the new runner", project: "harbor-api", context: 0.88, lastLine: "The model server did not answer", at: Self.ago(70))
         await tower.set(state: .error, of: sessions["runner"]!)
@@ -320,10 +346,19 @@ struct DemoScreen: View {
     @State private var isHome = true
     /// `-home YES`: the phone finds Studio in the network that both are in.
     private let hasDoors = UserDefaults.standard.bool(forKey: "home")
+    /// With `-relay YES` as well: Studio names a relay, and nobody has Tailscale there while the phone is on the go.
+    private let hasRelay = UserDefaults.standard.bool(forKey: "relay")
+    /// `-pairsAtHome YES`, with `-pairs YES`: Shed is not in Tailscale, and its code leads to it in the network that both are in.
+    private let pairsAtHome = UserDefaults.standard.bool(forKey: "pairsAtHome")
     @Environment(\.scenePhase) private var phase
 
     init() {
-        let demo = Demo(pace: .milliseconds(UserDefaults.standard.bool(forKey: "quick") ? 5 : 45))
+        // `-allowsHome NO`: iOS does not let the app into the local network.
+        let isKeptOut = UserDefaults.standard.string(forKey: "allowsHome") == "NO"
+        let demo = Demo(
+            pace: .milliseconds(UserDefaults.standard.bool(forKey: "quick") ? 5 : 45), withoutTailscale: pairsAtHome ? ["Shed"] : [],
+            look: isKeptOut ? .milliseconds(300) : nil)
+        if isKeptOut { demo.home.set(isAllowed: false) }
         // Not "locks": that was the name of the setting itself, and the app would start behind its lock.
         if UserDefaults.standard.bool(forKey: "asksWho") { _ = demo.app.lock.set(true) }
         _demo = State(initialValue: demo)
@@ -337,10 +372,11 @@ struct DemoScreen: View {
             .overlay(alignment: .topLeading) { if UserDefaults.standard.bool(forKey: "counts") { DrawnCounts() } }
             // Not at the top: there it lies over the navigation bar, which keeps every tap for itself.
             .overlay(alignment: .bottomTrailing) {
-                if hasDoors {
+                if hasDoors || pairsAtHome {
                     ForTests(name: isHome ? "Leave home" : "Come home") {
                         isHome.toggle()
                         demo.home.set(isHome: isHome)
+                        if hasRelay { await demo.studio.set(isReachable: isHome) }
                         // On a phone iOS says it.
                         await demo.app.networkChanged()
                     }
@@ -353,8 +389,13 @@ struct DemoScreen: View {
             .task {
                 // Behind Claude Code, as monadd names them.
                 await demo.studio.add(backend: Offered.codex(), at: 1)
+                // It is said of the others that they see photos.
+                await demo.studio.set(models: [["id": "qwen", "name": "Qwen3.8 27B", "seesPictures": false]], ofBackend: DemoUsage.loop)
                 if hasDoors { await demo.opensDoors() }
+                if hasRelay { await demo.studio.set(relay: Demo.relay) }
+                if pairsAtHome { await demo.shed.set(homes: [Demo.atShed]) }
                 await demo.start()
+                if UserDefaults.standard.bool(forKey: "signs"), let session = demo.sessions["whiteboard"] { await demo.studio.set(signsMessages: true, of: session) }
                 switch UserDefaults.standard.string(forKey: "asks") {
                 case "long": await demo.askLong()
                 case "folder": await demo.askInLongFolder()
@@ -368,9 +409,12 @@ struct DemoScreen: View {
                 }
                 // The vendor does not have this model any more, and nobody knows it until a message goes out.
                 if UserDefaults.standard.bool(forKey: "refuses") { await demo.studio.set(refusedModels: ["opus"]) }
+                // The next photo does not get through. The phone tries once more by itself, so two lines break.
+                if UserDefaults.standard.bool(forKey: "losesPhoto") { for _ in 0..<2 { await demo.studio.loseAnswer(to: "POST /attachments") } }
                 // A conversation with a past, for those who scroll.
                 if UserDefaults.standard.bool(forKey: "long") {
                     let talk = await demo.studio.tell("A long talk", project: "atlas", turns: (1...400).map { ("Question \($0)", [.say("Answer \($0).")]) })
+                    if UserDefaults.standard.bool(forKey: "signs") { await demo.studio.set(signsMessages: true, of: talk) }
                     await demo.app.machines.first?.refresh()
                     if UserDefaults.standard.string(forKey: "asks") == "open" { Task { await demo.askInTheOpen(talk, after: .seconds(10)) } }
                 }

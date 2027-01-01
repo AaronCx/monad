@@ -7,18 +7,19 @@ WIDTH ?= 16
 
 # The engine, on this Mac, without a simulator. Left alone, Swift Testing begins all tests of a target at once. Those of MonadModels, more than
 # 900, share the main thread, and the clock of each runs while it waits for the others: on a slow Mac that is longer than a test may take. So
-# WIDTH of them run at the same time. The tests of LINES have real connections, where nothing may be silent for longer than 20 seconds. Those
-# of LONG go through very long texts and very many orders, and keep every processor busy for up to a minute. None of LONG has a limit of time,
-# and many of the others have one of a minute. So LINES and LONG run by themselves. All others follow, and all four parts run and count, also
-# when one fails.
-LINES = ^MonadKitTests\.(NetworkTransportTests|HomeLineTests)/
-LONG = ^MonadKitTests\.(MarkdownTests|ExactTests|PairingInAnyOrderTests|PartsTests)/
+# WIDTH of them run at the same time. The tests of LINES have real connections, where nothing may be silent for longer than 20 seconds, and
+# the tests of LONG keep every processor busy for longer than that: texts without an end, and a pairing in every order. A test that waits often
+# gets its turn only behind them, and on a slow Mac its minute is over before. So each of the two runs by itself. All others follow, and all
+# four parts run and count, also when one fails.
+LINES = ^MonadKitTests\.(NetworkTransportTests|HomeLineTests|RelayLineTests|PairingLineAtHomeTests)/
+LONG = ^MonadKitTests\.(MarkdownTests|ExactTests|PairingInAnyOrderTests)/
 test: export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = $(WIDTH)
 test:
 	xcrun swift test --package-path MonadKit -j $(JOBS) --filter '^MonadModelsTests\.'; \
 	  models=$$?; xcrun swift test --package-path MonadKit -j $(JOBS) --filter '$(LINES)'; \
 	  lines=$$?; xcrun swift test --package-path MonadKit -j $(JOBS) --filter '$(LONG)'; \
-	  long=$$?; xcrun swift test --package-path MonadKit -j $(JOBS) --skip '^MonadModelsTests\.' --skip '$(LINES)' --skip '$(LONG)' && exit $$((models + lines + long))
+	  long=$$?; xcrun swift test --package-path MonadKit -j $(JOBS) --skip '^MonadModelsTests\.' --skip '$(LINES)' --skip '$(LONG)' \
+	  && exit $$((models + lines + long))
 
 generate:
 	xcodegen generate --spec project.yml
@@ -45,8 +46,8 @@ realtest:
 # As it goes to the store, where nothing of `#if DEBUG` may exist: the keys that tests use, the computer's side of the proof, the
 # computers of the demo, and the way to a monadd of a test on this device. The other name shows that the look is at the right place.
 # The names of types and functions are in this file because it is not stripped. A text as short as MONAD_APP_PORT is not in it, whether
-# the code is there or not, so the look is for the name of the function that takes the port.
-DEBUG_NAMES = Software(Request)?Key|ProofComputer|Fake(Machine|Harnesses|Door|Mixed|Secrets|Network|Home|Line)|Demo(Phone|Terminal)|loopbackPort
+# the code is there or not, so the look is for the names of the functions that take the port, and the code of a test in the place of the camera.
+DEBUG_NAMES = Software(Request)?Key|ProofComputer|Fake(Machine|Harnesses|Door|Mixed|Secrets|Network|Home|Line|Photos)|Demo(Phone|Terminal|Photos)|loopbackPort|codeOfATest
 release: generate
 	xcodebuild -project Monad.xcodeproj -scheme Monad -configuration Release -destination 'generic/platform=iOS Simulator' \
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) CODE_SIGNING_ALLOWED=NO build

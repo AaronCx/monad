@@ -442,8 +442,7 @@ fake server (`packages/backends/test/fixtures/fake-ollama.ts`) does with a size,
 The native backend stores no conversation. At the start of every turn it rebuilds the model's
 messages from the session's `prompt` and `update` events (`messagesFromLog` in `history.ts`, reached
 through the engine hook `BackendHooks.replayLog`), and within the turn it builds them with the same
-functions, so the live messages equal a rebuild, but for the words of an answer that broke off and was asked for again ("Retries", below) where a call
-without words came next: a rebuild has those with the call (packages/backends/test/native/loop.test.ts, "a
+functions, so the live messages equal a rebuild (packages/backends/test/native/loop.test.ts, "a
 rebuild from the log equals what the loop built, in this backend and in the next"; at the commit it
 reviewed, a reviewer's fuzz run also rebuilt every prefix of 450 generated logs, every place monadd
 could die, into well-formed requests). For an `openai-compatible` server, calls made at once are then taken apart ("A
@@ -691,15 +690,7 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   `maxOutputTokens`. A step over it fails the turn, and none of its calls run.
 - Retries: the SDK retries a failed request twice (408, 409, 429, 5xx, and a connection that fails
   before any answer; a 410 or 400 is final), also when such an error is the first thing in an answer with
-  status 200. A stream that fails after the model has begun to answer is not retried, with one exception: a
-  tool call that nobody can read. A local model writes one now and then, and Ollama says `error parsing tool call`
-  of it, with a 500 or, behind the first words or thoughts, in the stream. MEASURED 2026-12-31 (Ollama 0.40.26,
-  gpt-oss:20b): the second form ended 3 of 5 turns of one trial and 1 of 10 of the next, and one such request, sent 8
-  more times, was answered well each time. So the same request goes out again as a step of its own, at most twice in a
-  row, with the look before it, to the model that has begun to answer the message; the words of the answer that broke
-  off are in no later request of the turn, and in a later turn only where a call without words came next. With the client's
-  own tries such an answer can take nine requests in its three steps, where a server gives both forms by turns. A turn with such a step says that its count of tokens lacks some. After the third the person reads that the model wrote a call that cannot be
-  read, and no picture is left out for it, whatever the model wrote there. Behind a whole call nothing is asked again: the turn goes on from that. Each request of a
+  status 200. A stream that fails after the model has begun to answer is not retried. Each request of a
   turn's first step asks whether the message may go out (decision record 0014, "The queue"). Each
   model call has a connection of its own (`keepalive: false` in `nativeProviderFetch`): on one kept
   open from an earlier call, the fetch of Bun 1.3.10 sends the POST again by itself when it drops,

@@ -370,19 +370,6 @@ describe.skipIf(VENDOR === undefined)("Claude Code on a local model", () => {
     expect(JSON.stringify(claude.chats())).not.toContain("iVBORw0KGgo");
   });
 
-  test("a model that cannot see hears nothing of where one lies, nor how large it was", async () => {
-    const place = placeOf();
-    const wide = join(place.cwd, "wide.png");
-    writeFileSync(wide, png(3000, 40));
-    const claude = await start({ steps: ["I cannot see it", read(wide), "nor this"] }, place);
-    await claude.prompt("what is this?", jpeg("mine", 3000));
-    await claude.prompt("read the other");
-    const [first, , last] = claude.chats().map(({ messages }) => messages.slice(1).map(({ role, content }: { role: string; content: string }) => [role, content]));
-    expect(first).toEqual([["user", expect.stringContaining("[A picture. This model cannot see pictures.]\n\nwhat is this?")]]);
-    expect(last.at(-1)).toEqual(["tool", expect.stringContaining("[A picture. This model cannot see pictures.]")]);
-    expect(JSON.stringify(claude.chats())).not.toMatch(/Image: (source|original)/);
-  });
-
   const SEES = { context: 131_072, capabilities: ["completion", "tools", "vision"] };
   const SMALL = {
     "a.png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -441,14 +428,6 @@ describe.skipIf(VENDOR === undefined)("Claude Code on a local model", () => {
     expect(claude.results()[3]).toContain("[A document. This model cannot open documents.]");
     expect(claude.told).toEqual([]);
     onlyTheDoor(claude);
-  });
-
-  test("of a large one it hears how much smaller it is than the person's, and not where that lies", async () => {
-    const claude = await start({ model: SEES });
-    await claude.prompt("where is the dot?", png(3000, 40));
-    const chat = JSON.stringify(claude.chats());
-    expect(chat).toMatch(/\[Image 1: original 3000x\d+, displayed at \d+x\d+\. Multiply coordinates by /);
-    expect(chat).not.toContain("[Image: source");
   });
 
   test("a server that refuses the pictures: every message is answered without them, and the person hears why, once", async () => {

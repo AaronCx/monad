@@ -212,7 +212,7 @@ export async function startLocalClaude(place: Place, options: LocalClaudeOptions
   });
   const prompt = async (text: string, ...pictures: Buffer[]): Promise<Json> => {
     backend.useOptions?.(record); // As the engine does before each.
-    const images = pictures.map((picture) => ({ type: "image" as const, mimeType: picture[0] === 0x89 ? "image/png" : "image/jpeg", data: picture.toString("base64") }));
+    const images = pictures.map((picture) => ({ type: "image" as const, mimeType: "image/jpeg", data: picture.toString("base64") }));
     return await backend.prompt({ sessionId: "s", prompt: [...images, { type: "text", text }] }, () => {});
   };
   return {

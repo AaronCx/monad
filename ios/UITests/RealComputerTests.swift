@@ -302,6 +302,34 @@ final class RealComputerTests: XCTestCase {
         XCTAssertEqual(answer.frame.minY, place, accuracy: 2, "the conversation moved with the step")
     }
 
+    /// Two photos go there before their message. The app that is started anew has them from the computer: what it had itself went once they were there.
+    func testPhotosInAMessage() async throws {
+        app.launchArguments = ["-handsIn", "2"]
+        try await begin()
+        try await start("Claude Code", "Say hello.")
+        try await rest()
+        let add = app.buttons["Add photos"].firstMatch, send = app.buttons["Send"].firstMatch
+        XCTAssert(add.waitForExistence(timeout: 20), "the computer takes no photos")
+        add.tap()
+        XCTAssert(element("Photo 2 of 2").waitForExistence(timeout: 20))
+        say("What is on these photos?")
+        try await wait("the message") {
+            try JSONDecoder().decode([String: [String]].self, from: await self.computer("messages"))["messages"]?.last?.contains("What is on these photos?") == true
+        }
+        try await rest()
+        XCTAssert(element("Photo 1 of 2").waitForNonExistence(timeout: 10) && send.exists, "they are still in the field")
+        app.terminate()
+        app.launch()
+        press(app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Say hello.'")).firstMatch, "the session")
+        for number in 1...2 {
+            let photo = element("You: photo \(number) of 2")
+            XCTAssert(photo.waitForExistence(timeout: 30), "photo \(number) is not in the conversation")
+            // It says that it loads, or why it does not come.
+            try await wait("photo \(number)") { (photo.value as? String ?? "").isEmpty }
+        }
+        picture("two photos from the computer")
+    }
+
     // MARK: What gets lost
 
     /// The app is ended while a question waits, and the question is there again.

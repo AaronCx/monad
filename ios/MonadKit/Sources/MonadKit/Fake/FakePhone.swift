@@ -31,8 +31,9 @@ public struct FakeNetwork: Transport {
 
     public init(_ machines: [FakeMachine]) { self.machines = machines }
 
-    private func machine(_ request: URLRequest) throws -> FakeMachine {
-        guard let found = machines.first(where: { $0.address == "https://\(request.url?.host() ?? ""):7332" }) else { throw URLError(.cannotFindHost) }
+    private func machine(_ request: URLRequest) async throws -> FakeMachine {
+        let address = "https://\(request.url?.host() ?? ""):\(request.url?.port ?? 443)"
+        guard let found = await machines.first({ await $0.isInTailnet(at: address) }) else { throw URLError(.cannotFindHost) }
         return found
     }
 

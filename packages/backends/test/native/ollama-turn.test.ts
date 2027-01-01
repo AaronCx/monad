@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { USAGE_PARTIAL_META_KEY } from "@aaroncx/protocol";
 import { KOBOLD, NOT_LOADED, RUNNER_GONE, startFakeOllama } from "../fixtures/fake-ollama.ts";
 import { cleanUpDaemons, errors, results, session, updateOf } from "./scripted.ts";
 
@@ -331,89 +330,6 @@ test("what Ollama says of a model that it cannot run, or has no more, is monad's
   } finally {
     log.mockRestore();
   }
-});
-
-describe("a call that nobody can read", () => {
-  const UNREADABLE = "error parsing tool call: invalid character ']' after object key:value pair";
-  const WHAT = "The model wrote a tool call that cannot be read.";
-  const PLAIN = `${WHAT} Send the message again, or choose another model.`;
-  const lines = (...each: object[]) => new Response(each.map((line) => `${JSON.stringify(line)}\n`).join(""));
-  const broken = (...before: object[]) => () => lines({ message: { content: "I look." } }, ...before, { error: UNREADABLE });
-
-  test("does not end the turn: the same request goes out again, behind a look at the server as each, and the turn's count says that it lacks some", async () => {
-    const server = ollama();
-    const run = await on(server.port);
-    const answers = [broken(), undefined, broken()];
-    server.state.chat = () => answers.shift()?.();
-    const ended = await run.prompt("read it");
-    expect([results(run.log()).length, errors(run.log()), ended._meta]).toEqual([1, [], { [USAGE_PARTIAL_META_KEY]: true }]);
-    const paths = server.paths();
-    expect(paths.flatMap((path, at) => (path === "POST /api/chat" ? [paths.slice(at - 2, at)] : []))).toEqual(Array(4).fill(LOOK));
-    const asked = server.chats().map(({ body }) => body.messages);
-    expect([asked[1], asked[3]]).toEqual([asked[0], asked[2]]);
-    // Two messages for whoever reads along, and no words of the broken one in the later requests of this turn.
-    const ids = run.log().flatMap((event) => (event.kind === "update" && updateOf(event).sessionUpdate === "agent_message_chunk" ? [(updateOf(event) as { messageId?: string }).messageId] : []));
-    expect(new Set(ids).size).toBe(4);
-    expect(asked[2]?.filter(({ role }: { role: string }) => role === "assistant")).toEqual([expect.objectContaining({ content: "I look. " })]);
-  });
-
-  test("ends it with a sentence after the third in a row, and Ollama's words are in the log; also where each comes before a word", async () => {
-    const log = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const server = ollama();
-      const run = await on(server.port);
-      server.state.chat = broken();
-      expect(await failed(run.prompt("one"))).toBe(PLAIN);
-      expect(server.chats()).toHaveLength(3);
-      expect(log.mock.calls.filter(([line]) => String(line).includes(UNREADABLE))).toHaveLength(3);
-      server.state.chat = () => Response.json({ error: UNREADABLE }, { status: 500, headers: { "retry-after-ms": "1" } });
-      expect(await failed(run.prompt("one"))).toBe(PLAIN);
-      expect(server.chats()).toHaveLength(6);
-    } finally {
-      log.mockRestore();
-    }
-  });
-
-  test("behind a whole call that one is made, and the model goes on from its result", async () => {
-    const server = ollama();
-    const run = await on(server.port);
-    const call = { message: { content: "", tool_calls: [{ id: "call_0", function: { name: "read_file", arguments: { path: "README.md" } } }] } };
-    const answers = [broken(call), undefined];
-    server.state.chat = () => answers.shift()?.();
-    await run.prompt("one");
-    const notice = `the model's answer failed after a whole call; the turn goes on: ${WHAT}`;
-    expect([results(run.log()).length, errors(run.log()), server.chats().length]).toEqual([1, [notice], 2]);
-  });
-
-  test("the message stays with the model that has begun to answer it, whatever is chosen meanwhile, and nobody else in its place gets it", async () => {
-    const server = ollama({ models: { "qwen3:8b": { context: 40_960 }, other: { context: 40_960 } } });
-    const run = await on(server.port);
-    const answers = [
-      () => {
-        run.manager.setOptions(run.id, { backend: "native:ollama/other" });
-        return broken()();
-      },
-      undefined,
-    ];
-    server.state.chat = () => answers.shift()?.();
-    await run.prompt("one");
-    expect([server.chats().map(({ body }) => body.model), said(run)]).toEqual([["qwen3:8b", "qwen3:8b"], "I look.echo: one"]);
-    // The next turn has what stood in this one: the answer without the words that broke off.
-    await run.prompt("two");
-    expect(server.chats().at(-1)?.body).toMatchObject({ model: "other", messages: [{ role: "system" }, { role: "user", content: "one" }, { role: "assistant", content: "echo: one" }, { role: "user", content: "two" }] });
-
-    let asked = 0;
-    const strange = other(async (path) => {
-      if (path === "/api/chat") {
-        asked += 1;
-        return broken()();
-      }
-      return asked > 0 ? new Response("I am another program") : await fetch(new URL(path, server.url), path === "/api/show" ? { method: "POST", body: '{"model":"qwen3:8b"}' } : {});
-    });
-    const next = await on(strange.port);
-    expect(await failed(next.prompt("one"))).toBe(STRANGER);
-    expect(asked).toBe(1);
-  });
 });
 
 test("a model that cannot use tools gets a chat without them, which Ollama would refuse", async () => {

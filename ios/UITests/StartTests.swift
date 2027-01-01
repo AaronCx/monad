@@ -131,7 +131,8 @@ final class StartTests: XCTestCase {
         app.launch()
         let agents = ["Claude Code", "Codex", "monad"].map { app.buttons[$0].firstMatch }
         XCTAssert(agents[2].waitForExistence(timeout: 60), "the sheet did not come")
-        XCTAssertLessThan(agents.map(\.frame.width).reduce(0, +) + 40, app.textViews.firstMatch.exists ? app.textViews.firstMatch.frame.width : app.frame.width, "they have no room here")
+        // The button below is as wide as the page. The field is not: another button stands beside it.
+        XCTAssertLessThan(agents.map(\.frame.width).reduce(0, +) + 40, start.frame.width, "they have no room here")
         for agent in agents { XCTAssertEqual(agent.frame.minY, agents[0].frame.minY, accuracy: 1, "\(agent.label) is in another line") }
         XCTAssertLessThanOrEqual(agents[2].frame.midY, app.staticTexts["The program that runs the session."].firstMatch.frame.minY, "one is over the words")
         picture("the agents")

@@ -108,6 +108,10 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public var backends: [Backend]?
     /// Those that are open now, and all of them. Nil from a computer without ways-v1.
     public var ways: [Way]? = nil
+    /// The relay that it calls (decision record 0023, "The relay"). Nil also where it is written in a form that this version does not know.
+    public var relay: RelayAddress? = nil
+    /// Where it is in Tailscale, when that is not the address that this phone signs (decision record 0023, "Pairing at home").
+    public var tailnet: TailnetAddress? = nil
 
     /// Its backends say to which harness they belong, and why one is not ready.
     public var supportsHarnesses: Bool { capabilities.contains("harness-v1") }
@@ -131,6 +135,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public var supportsLimits: Bool { capabilities.contains("limits-v1") }
     /// It says by which ways a phone reaches it without Tailscale.
     public var supportsWays: Bool { capabilities.contains("ways-v1") }
+    /// It takes photos in a message. An older one refuses a message that names some.
+    public var supportsPhotos: Bool { capabilities.contains("photos-v1") }
 
     /// What a model is called. A session has only its id, and the same id can be another model at another backend.
     public func model(_ id: String?, of backend: String) -> String? {
@@ -158,7 +164,25 @@ extension MachineInfo {
             platform: try fields.decode(String.self, forKey: .platform), version: try fields.decode(String.self, forKey: .version),
             capabilities: try fields.decode([String].self, forKey: .capabilities),
             backends: try fields.decodeIfPresent(Lenient<Backend>.self, forKey: .backends)?.items,
-            ways: (try? fields.decodeIfPresent(Lenient<Way>.self, forKey: .ways))?.items)
+            ways: (try? fields.decodeIfPresent(Lenient<Way>.self, forKey: .ways))?.items,
+            relay: (try? fields.decodeIfPresent(Lenient<RelayWay>.self, forKey: .ways))?.items.map(\.address).first(where: \.isGood),
+            tailnet: (try? fields.decodeIfPresent(Lenient<TailnetWay>.self, forKey: .ways))?.items.map(\.address).first(where: \.isGood))
+    }
+
+    /// One of `ways` of the kind `relay`.
+    private struct RelayWay: Decodable {
+        enum Kind: String, Decodable { case relay }
+        var kind: Kind
+        var host: String, port: UInt16, name: String
+        var address: RelayAddress { RelayAddress(host: host, port: port, name: name) }
+    }
+
+    /// One of the kind `tailnet`.
+    private struct TailnetWay: Decodable {
+        enum Kind: String, Decodable { case tailnet }
+        var kind: Kind
+        var host: String, port: UInt16
+        var address: TailnetAddress { TailnetAddress(host: host, port: port) }
     }
 
     /// Where it is in the network that it shares with this phone, in its own order. What cannot be there is left out, and so is what is more than any
@@ -461,14 +485,37 @@ public struct NewSession: Codable, Hashable, Sendable {
     }
 }
 
+/// A photo as a message names it. The computer has its bytes already.
+public struct Attachment: Codable, Hashable, Sendable {
+    public var sha256: String
+    /// Only for people.
+    public var name: String
+
+    public init(sha256: String, name: String) {
+        self.sha256 = sha256
+        self.name = name
+    }
+}
+
 public struct NewPrompt: Codable, Hashable, Sendable, Identifiable {
     /// The phone's own, kept in the log, so that sending it again after a lost connection does not say it twice.
     public var id: String
+    /// Empty only with photos.
     public var text: String
+    /// Nil without any. A computer of before refuses the field, and every one refuses an empty list.
+    public private(set) var attachments: [Attachment]?
 
-    public init(id: String = UUID().uuidString.lowercased(), text: String) {
+    public init(id: String = UUID().uuidString.lowercased(), text: String, attachments: [Attachment] = []) {
         self.id = id
         self.text = text
+        self.attachments = attachments.isEmpty ? nil : attachments
+    }
+
+    public var photos: [Attachment] { attachments ?? [] }
+
+    /// The same words by their bytes, and the same photos in their order. Names do not count, and neither do they for the computer.
+    public func says(_ text: String, with photos: [String]) -> Bool {
+        self.text.utf8.elementsEqual(text.utf8) && self.photos.map(\.sha256) == photos
     }
 }
 

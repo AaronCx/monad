@@ -19,7 +19,6 @@ What this is good for, plainly: Claude Code's way of working, with the settings 
 request has some 750 tokens, and Claude Code's 4,400, so more of the model's room is left for the work. And **nobody has shown that a model does better in Claude Code than in monad's own loop.** In a first trial with a model
 of 27B, before the limits on thinking and pictures below, it solved 2 of 8 tasks, and monad's own loop between two and three of the same on average. With both limits three of the
 tasks ran once more, and none was solved within its 15 minutes: a picture and an endless thought no longer ended a chat, and nothing was faster, because the time goes into what the model writes.
-In a second trial, on 2026-12-31 with four small tasks over and over, gpt-oss:20b solved 25 of 40 in Claude Code and 35 of 39 in monad's own loop. A model of 12B did everything that it was asked in both.
 
 ### The door
 
@@ -33,7 +32,6 @@ token does not, and no header goes any further. A phone cannot reach it. What it
 4. **It gives the request to the client that monad's own loop has for that server.** So who answers there is asked first, the size is set where a request can set it, a chat that is too long is refused by
    the server or by monad and never cut, and a model that an Ollama only passes on gets nothing (record 0017, "Other model servers").
 5. **It rewrites what a local server does not know.** A document, also in the answer of a tool, becomes the line `[A document. This model cannot open documents.]`, and so does a picture for a model that cannot see: `[A picture. This model cannot see pictures.]`.
-   Claude Code's line on where a picture of a message lies (`[Image: source: <path>]`) is left out, whether the model gets the picture or not: no local model may open that file, and MEASURED: gpt-oss:20b tried to and told the person about missing permissions. Where the same line has the scale of a picture that Claude Code made smaller, and the model gets the pictures of the message, that stays: `[Image 1: original 3000x1500, displayed at 2000x1000. ...]`.
    In the trial one picture ended a chat for good: the server answered 500, Claude Code tried eleven times, and the picture stayed in the chat. Any other model gets it ("Pictures", below). Thoughts of earlier answers, cache marks and the fields that only
    Anthropic has are left out.
 6. **It keeps the thinking within half of the longest answer** where a server can be told a number (llama.cpp's `thinking_budget_tokens`), and turns it off for the request that shortens a chat, on Ollama, llama.cpp and vLLM.
@@ -43,8 +41,6 @@ token does not, and no header goes any further. A phone cannot reach it. What it
 8. **It calls every failure a wrong request** (`invalid_request_error`), so that Claude Code asks once and not eleven times. What goes away by itself was tried again before. Only `prompt is too long` has another meaning
    there: Claude Code shortens the chat then and asks again. A request of more than 32 MiB is called that as well. It is so large by its pictures, and MEASURED (with a lower limit): Claude Code leaves the old ones out and goes on, where
    after a sentence of monad's own every later message failed.
-9. **It asks again where the model wrote a tool call that nobody can read,** by the rules of monad's own loop (record 0011, "Retries"). Claude Code has the beginning of the answer by then, so the next one goes on in it behind a blank line. The tokens of the answer that broke off are not in what Claude Code
-   counts, and the count of the turn does not say so.
 
 A request without tools is refused before a model hears of it. Those are Claude Code's own small ones, such as one for a title, and a server with one place for a chat forgets the big one for it.
 
