@@ -24,6 +24,7 @@ struct PhotoScreen: View {
             ask: { sha256 async throws(PhotoMiss) in try await photos.photo(sha256, longest: PhotoShelf.whole, isFirst: true) }
         ) { image, now in
             ZoomedPhoto(image: image).accessibilityElement().accessibilityLabel(Text(verbatim: now.title)).accessibilityAddTraits(.isImage)
+        } beside: { _, _ in
         }
     }
 }

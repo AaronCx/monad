@@ -317,9 +317,11 @@ final class RealComputerTests: XCTestCase {
         try await begin()
         try await start("Claude Code", "Say hello.")
         try await rest()
-        let add = app.buttons["Add photos"].firstMatch, send = app.buttons["Send"].firstMatch
-        XCTAssert(add.waitForExistence(timeout: 20), "the computer takes no photos")
+        let add = app.buttons["Add photos or files"].firstMatch, photos = app.buttons["Photos"].firstMatch, send = app.buttons["Send"].firstMatch
+        XCTAssert(add.waitForExistence(timeout: 20), "the computer takes no photos, or no files")
         add.tap()
+        XCTAssert(photos.waitForExistence(timeout: 10), "no menu came")
+        photos.tap()
         XCTAssert(element("Photo 2 of 2").waitForExistence(timeout: 20))
         say("What is on these photos?")
         try await wait("the message") {

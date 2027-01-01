@@ -70,15 +70,17 @@ extension TakesPhotos {
     }
     /// For photos and files together, where the computer takes both.
     var whyFull: String? { tray.room == 0 ? PhotoWords.most(fileOffer == .open ? .either : 1) : nil }
+    /// Why the button can add nothing at all. Beside a model that cannot see it still adds files.
+    public var whyNothingMore: String? { fileOffer == .open ? whyFull : whyNoMore }
 
     /// What is said of photos and files where one writes: the first that there is, and why the button does nothing, for whoever tapped it.
     public var photoNotice: String? {
         // Where the chosen photos cannot go either, it is the same reason. What keeps a file from going is another one.
-        let isSaid = tray.things.photos > 0 && photoOffer != .open
-        let said = [whyNotThese ?? tray.notice, isSaid ? nil : whyTheButtonDoesNothing].compactMap(\.self)
+        let why = whyTheButtonDoesNothing, isSaid = tray.things.photos > 0 && photoOffer != .open && why != whyFull
+        let said = [whyNotThese ?? tray.notice, isSaid ? nil : why].compactMap(\.self)
         return said.isEmpty ? nil : said.joined(separator: " ")
     }
-    var whyTheButtonDoesNothing: String? { tray.asksWhy ? whyNoMore : nil }
+    var whyTheButtonDoesNothing: String? { tray.asksWhy ? whyNothingMore ?? whyNoMore : nil }
 
     /// Nobody asks it for a photo or a file now, and it comes once this is over.
     public var isAway: Bool { computer?.reach.isHopeful != true }
@@ -98,6 +100,13 @@ extension TakesPhotos {
     public func addPhotos(_ loads: [PhotoTray.Load]) {
         Task {
             await tray.add(loads)
+            withExtendedLifetime(self) {}
+        }
+    }
+    /// Files are read in the same row.
+    public func addFiles(_ loads: [FileLoad]) {
+        Task {
+            await tray.add(files: loads)
             withExtendedLifetime(self) {}
         }
     }

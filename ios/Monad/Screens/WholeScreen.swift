@@ -25,7 +25,7 @@ struct LargeScreen: View {
 }
 
 /// The frame of such a screen: its title, and what stands there until the picture or the text has come, or where it does not come.
-struct WholeScreen<Thing, Content: View>: View {
+struct WholeScreen<Thing, Content: View, Beside: View>: View {
     var photos: any TakesPhotos
     var shown: ShownPhoto
     /// What is said of it where it is not there.
@@ -35,6 +35,8 @@ struct WholeScreen<Thing, Content: View>: View {
     var ready: (String) -> Thing? = { _ in nil }
     var ask: (String) async throws(PhotoMiss) -> Thing
     @ViewBuilder var content: (Thing, OnScreen) -> Content
+    /// Beside "Remove", where it was chosen here. From the beginning, so that nothing moves when the thing has come.
+    @ViewBuilder var beside: (Thing?, UUID) -> Beside
     @State private var tries = 0
     /// It stays while this goes away.
     @State private var last: OnScreen?
@@ -59,12 +61,18 @@ struct WholeScreen<Thing, Content: View>: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .bottomBar(isShown: chosen != nil) {
+                if let chosen {
+                    ButtonPair {
+                        // It closes this too, as everything does that takes it out.
+                        Button("Remove") { photos.takeOut(chosen) }
+                        beside(thing, chosen)
+                    }
+                    .buttonStyle(QuietButton())
+                }
+            }
         }
         .background { Look.page.ignoresSafeArea() }
-        .bottomBar(isShown: chosen != nil) {
-            // It closes this too, as everything does that takes it out.
-            Button("Remove") { if let chosen { photos.takeOut(chosen) } }.buttonStyle(QuietButton())
-        }
         .navigationTitle(Text(verbatim: now?.title ?? "")).navigationBarTitleDisplayMode(.inline).closeButton()
         .onChange(of: self.now, initial: true) { if let now = self.now { last = now } else { dismiss() } }
     }

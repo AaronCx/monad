@@ -33,7 +33,28 @@ struct FileScreen: View {
             }
             // Another text begins at its beginning.
             .id(now.sha256)
+        } beside: { text, id in
+            if let most = photos.part(of: id) { partMenu(most, of: id, text) }
         }
+    }
+
+    /// A model can have room for less than all of it.
+    private func partMenu(_ most: Int, of id: UUID, _ text: FileText?) -> some View {
+        Menu("Keep a part") {
+            Section(FileWords.theRestGoes) {
+                ForEach([FileName.End.first, .last], id: \.self) { end in
+                    Button {
+                        guard let text else { return }
+                        photos.keep(end, of: id, text)
+                        // Nobody hears that another name stands above it.
+                        if let file = photos.tray.items.first(where: { $0.id == id })?.file { announce(FileWords.chosen(FileName.shown(file.name), file.known?.size)) }
+                    } label: {
+                        Text(verbatim: FileWords.keep(end, most))
+                    }
+                }
+            }
+        }
+        .disabled(text == nil).opacity(text == nil ? 0.4 : 1)
     }
 
     /// The title has no room for all of the name.
