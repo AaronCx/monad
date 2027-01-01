@@ -22,7 +22,7 @@ import {
 } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
 import { STORY_BEGINS } from "../src/story.ts";
-import { atItsLimit, momentOf } from "../src/takeover.ts";
+import { atItsLimit, momentOf, onlyRegistered } from "../src/takeover.ts";
 import { mcpToolRequest } from "./fixtures/claude-agent-acp-0.117.1.ts";
 import { jpeg } from "./fixtures/jpeg.ts";
 import { chunk, permissionRequested, toolCall, toolUpdate } from "./fixtures/log-events.ts";
@@ -673,7 +673,7 @@ describe("a chat in which nobody takes over", () => {
 
   test("is one in a folder that the person did not agree to, and says how they do where only that is missing", async () => {
     const not = (s: Monad) => Object.assign(s.world, { allowed: false });
-    expect(await stays({}, {}, "Mend it.", not)).toBe(`${AS_EVER}. Another AI takes over only in a registered folder: monad project add /tmp/repo.`);
+    expect(await stays({}, {}, "Mend it.", not)).toBe(`${AS_EVER}. Another AI takes over only in a registered folder: monad project add /tmp/repo`);
     expect(await stays({}, { mode: "review", trust: "trusted" }, "Mend it.", not)).toBe(AS_EVER);
     // A phone picked this one, and registering is not what keeps another AI out of it.
     expect(await stays({}, {}, "Mend it.", (s, id) => {
@@ -1337,6 +1337,26 @@ describe("the next one that does not come to it", () => {
     const second = await s.nextTurn(() => again.end(atLimit()));
     expect([second.record.backend, heard(second)?.slice(0, 2)]).toEqual(["codex-acp", ["person: Mend it.", "Claude: I look."]]);
     second.end();
+  });
+});
+
+describe("a folder in a command", () => {
+  const before = process.platform;
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: before });
+  });
+
+  test("is one word for the shell, whatever is in its name, and the command ends with it", () => {
+    for (const [platform, folder, word] of [
+      ["linux", "/tmp/repo-1.2", "/tmp/repo-1.2"],
+      ["darwin", "/tmp/My Code", "'/tmp/My Code'"],
+      ["darwin", "/tmp/it's $HOME", "'/tmp/it'\\''s $HOME'"],
+      ["win32", "C:\\repo-1.2", "C:\\repo-1.2"],
+      ["win32", "C:\\it's My Code", '"C:\\it\'s My Code"'],
+    ] as const) {
+      Object.defineProperty(process, "platform", { value: platform });
+      expect(onlyRegistered(`${SAID}.`, folder)).toBe(`${SAID}. Another AI takes over only in a registered folder: monad project add ${word}`);
+    }
   });
 });
 

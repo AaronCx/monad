@@ -56,9 +56,17 @@ export const bringsBack = (names: string[], id: string): string => ` For ${names
 /** The vendor's own words, as a sentence that another one can follow. */
 export const asSentence = (said: string): string => `${said}${/[.!?]$/.test(said) ? "" : "."}`;
 
+/** A folder as the shell of this computer takes it for one word, in a command that a person types. */
+function asOneWord(folder: string): string {
+  if (process.platform === "win32") {
+    return /^[\w:.\\/-]+$/.test(folder) ? folder : `"${folder}"`; // No name has such a quote there.
+  }
+  return /^[\w:./-]+$/.test(folder) ? folder : `'${folder.replaceAll("'", "'\\''")}'`;
+}
+
 /** The vendor's own words, and behind them what would have had another AI go on. */
 export const onlyRegistered = (said: string, folder: string): string =>
-  `${asSentence(said)} Another AI takes over only in a registered folder: monad project add ${folder}.`;
+  `${asSentence(said)} Another AI takes over only in a registered folder: monad project add ${asOneWord(folder)}`;
 
 /**
  * Why an AI does not go on, as a clause of such a sentence, from what its backend tells a person of it (BackendSetupError.shown). That is a
