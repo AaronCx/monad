@@ -273,6 +273,33 @@ describe("a return", () => {
   });
 });
 
+test("a takeover and a return wait with their event for another program that is writing", async () => {
+  const dbPath = tempDbPath();
+  const store = openStore(dbPath);
+  const s = session(store);
+  const steps = [
+    ["codex-acp", () => store.next.passOn(s.id, { was: CLAUDE, to: CODEX })],
+    ["claude-acp", () => store.next.goBack(s.id, CODEX)],
+  ] as const;
+  for (const [backend, moves] of steps) {
+    const writer = Bun.spawn([
+      process.execPath, "--no-env-file", "--no-install", "-e", `
+        import { Database } from "bun:sqlite";
+        const db = new Database(process.env.DB);
+        db.exec("BEGIN IMMEDIATE");
+        console.log("writing");
+        Bun.sleepSync(300);
+        db.exec("COMMIT");
+        db.close();
+      `,
+    ], { env: { ...process.env, DB: dbPath }, stdout: "pipe" });
+    await writer.stdout.getReader().read();
+    // A transaction that has read already does not wait for a writer: "database is locked", at once.
+    const { seq } = store.append(s.id, "error", { message: "Another AI goes on here.", notice: true }, moves);
+    expect([s.runs().backend, store.newestSeq(s.id), await writer.exited]).toEqual([backend, seq, 0]);
+  }
+}, 20_000);
+
 describe("with other versions of monad", () => {
   test("a database of before opens, and its sessions are as they were", () => {
     const dbPath = tempDbPath();

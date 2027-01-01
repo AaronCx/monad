@@ -228,11 +228,11 @@ export class NextTables {
    */
   goBack(id: SessionId, was: RunOptions): void {
     this.atomically(() => {
-      const first = this.ofSession(id).find((each) => each.first)?.ai;
-      if (first === undefined || first === aiOf(was.backend, was.model)) {
+      const left = this.leave(id, was);
+      const first = this.ofSession(id).find((each) => each.first)?.ai; // In a session without rows that is now the one just left.
+      if (first === undefined || first === left) {
         throw new BackendChangedError(`nobody stands in for the first AI of session ${id}`);
       }
-      this.leave(id, was);
       this.db.query("UPDATE session_ais SET left_at = NULL WHERE session_id = $id").run({ id });
       this.enter(id, first);
     });
@@ -251,8 +251,14 @@ export class NextTables {
     this.db.query("UPDATE session_ais SET behind = NULL WHERE session_id = $id AND ai = $ai AND behind = $behind").run({ id, ai, behind });
   }
 
+  /**
+   * What the session is on now. It asks with a write that changes nothing, for the write lock: beside an event this runs in the transaction
+   * of SessionStore.append, which has none yet, and one that has read before it writes does not wait for another program that is writing.
+   */
   private current(id: SessionId): CurrentRow {
-    const row = this.db.query<CurrentRow, { id: string }>("SELECT backend, model, effort, agent_session_id FROM sessions WHERE id = $id").get({ id });
+    const row = this.db
+      .query<CurrentRow, { id: string }>("UPDATE sessions SET backend = backend WHERE id = $id RETURNING backend, model, effort, agent_session_id")
+      .get({ id });
     if (!row) {
       throw new Error(`unknown session ${id}`);
     }
@@ -294,7 +300,7 @@ export class NextTables {
     this.db.query("DELETE FROM backend_catalog WHERE backend = $id").run({ id });
   }
 
-  /** In one transaction, as a part of the one that runs already if there is one. It takes the write lock first, since each reads before it writes. */
+  /** In one transaction, or as a part of the one that runs already. Alone it has the write lock from its start, since `keep` reads first. */
   private atomically<T>(work: () => T): T {
     return this.db.transaction(work).immediate();
   }
