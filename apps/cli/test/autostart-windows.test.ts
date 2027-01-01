@@ -342,6 +342,18 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with Window
     expect([listed(), existsSync(file())]).toEqual([{}, false]);
   }, 180_000);
 
+  test("where it stops answering later, a start says what nobody knows, and asks once only", async () => {
+    await monad(["daemon", "install"]);
+    account.set("hangs");
+    account.set("calls");
+    expect(await monad(["daemon", "start"])).toMatchObject({
+      code: 0,
+      err: "monad: Windows gives no answer about its task for monadd (schtasks), so nobody knows whether monadd starts by itself. monad daemon start asks it again.\n",
+      out: expect.stringContaining("monadd already running"),
+    });
+    expect(account.get("calls")).toBe(`schtasks /query /tn ${TASK} /xml\n`);
+  });
+
   test("installing it again is the update, and a phone's mixed sessions stay", async () => {
     await monad(["daemon", "install"], { MONAD_APP_MIXED: "1" });
     const before = account.served()?.pid as number;

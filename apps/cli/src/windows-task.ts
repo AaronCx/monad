@@ -106,6 +106,8 @@ interface Task {
   isGuess?: true;
 }
 
+const LETTERS = { lt: "<", gt: ">", quot: '"', apos: "'", "#x27": "'", "#39": "'", amp: "&" };
+
 /**
  * The task as Windows has it, undefined where it shows none. What schtasks says is in the language of the computer, and its XML is
  * not.
@@ -119,7 +121,6 @@ async function taskNow(name: string): Promise<Task | undefined> {
   const program = out.match(/<Command>([^<]*)<\/Command>/)?.[1]?.replace(/&(lt|gt|quot|apos|#x27|#39|amp);/g, (_, each) => LETTERS[each as keyof typeof LETTERS]);
   return ok ? { name, isMonads: out.includes(MADE_BY), isOn: !/<Enabled>\s*false\s*<\/Enabled>/.test(settings), program } : undefined;
 }
-const LETTERS = { lt: "<", gt: ">", quot: '"', apos: "'", "#x27": "'", "#39": "'", amp: "&" };
 
 /** What the list of what starts at a sign-in has under monad's name. */
 async function inRunKey(): Promise<"monad's" | "somebody else's" | undefined> {
@@ -200,10 +201,15 @@ async function runTask(name: string, before: string | undefined): Promise<boolea
   return false;
 }
 
-/** Whether the task is on or off afterwards. One that is so already is left as it is: an account can have one that it may not change. */
-async function turn(task: Task, to: "/enable" | "/disable"): Promise<Said> {
-  const isSo = !task.isGuess && task.isOn === (to === "/enable");
-  return isSo ? { ok: true, out: "", says: "" } : await run("schtasks", "/change", "/tn", task.name, to);
+/**
+ * Whether the task is on or off afterwards. One that is so already is left as it is: an account can have one that it may not change. And
+ * where schtasks has just not answered, asking it once more would only take as long again.
+ */
+async function turn(task: Task, to: "/enable" | "/disable"): Promise<Omit<Said, "out">> {
+  if (task.isGuess) {
+    return { ok: false, says: "", isLate: true };
+  }
+  return task.isOn === (to === "/enable") ? { ok: true, says: "" } : await run("schtasks", "/change", "/tn", task.name, to);
 }
 
 /** From now on monadd starts by itself again, whoever stopped it, or it says why not. Gives the task that does it, where one can. */
@@ -216,8 +222,10 @@ async function switchOn(): Promise<string | undefined> {
   if (task === undefined) {
     return undefined;
   }
-  const { ok, says } = await turn(task, "/enable");
-  if (!ok) {
+  const { ok, says, isLate } = await turn(task, "/enable");
+  if (isLate) {
+    console.error("monad: Windows gives no answer about its task for monadd (schtasks), so nobody knows whether monadd starts by itself. monad daemon start asks it again.");
+  } else if (!ok) {
     console.error(
       `monad: Windows did not switch on its task for monadd (${says}), so monadd does not start by itself. In a terminal that runs as administrator this does it: schtasks /change /tn ${task.name} /enable. Or monad daemon install has monadd start when you sign in.`,
     );
@@ -304,7 +312,7 @@ export const windowsTask: Starter = {
   },
   async clear() {
     const task = await ownTask(saved());
-    if (task !== undefined) {
+    if (task !== undefined && !task.isGuess) {
       await run("schtasks", "/end", "/tn", task.name); // It could have been about to start monadd.
     }
   },
