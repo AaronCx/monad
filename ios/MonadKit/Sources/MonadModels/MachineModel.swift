@@ -54,15 +54,16 @@ public final class MachineModel: Identifiable {
     private var ownName: String
     /// Set when another computer of this phone has the same name.
     var isNamesake = false
-    /// Set when the first part of the address is the same as well, as it can be with computers of two tailnets.
+    /// Set when the first part of the address is the same as well, as it can be with computers of two tailnets, or when neither has one.
     var isTwin = false
     @ObservationIgnored var renamed: () -> Void = {}
     @ObservationIgnored var onRefusal: () -> Void = {}
     /// Where it is at home, and where this phone found it, or something else about its way is new.
     @ObservationIgnored var homesChanged: (SavedHomes) -> Void = { _ in }
+    /// The first part of its name in Tailscale. Empty for one that had none when this phone was paired.
     private let host: String
-    public var name: String { isTwin ? "\(nameWithHost) \u{B7} \(id.suffix(8))" : nameWithHost }
-    var nameWithHost: String { isNamesake ? "\(ownName) (\(host))" : ownName }
+    public var name: String { isTwin || isNamesake && host.isEmpty ? "\(nameWithHost) \u{B7} \(id.suffix(8))" : nameWithHost }
+    var nameWithHost: String { isNamesake && !host.isEmpty ? "\(ownName) (\(host))" : ownName }
     var plainName: String { ownName }
     /// The key that a finger unlocks is void: until it is paired again, nothing can be confirmed. What needs no finger goes on.
     public let isKeyGone: Bool
@@ -183,6 +184,8 @@ public final class MachineModel: Identifiable {
     private let transport: WaysTransport
     /// How it goes there while it is not at home.
     private let away: AwayTransport
+    /// The address that this phone signs for it leads into Tailscale. If not, it can only be found where it said that it is.
+    private let isTailnetSigned: Bool
     @ObservationIgnored private var following: Task<Void, Never>?
     /// The app wants news of it. The loop can have ended by itself all the same, after a refusal for good.
     @ObservationIgnored private(set) var isOn = false
@@ -227,14 +230,18 @@ public final class MachineModel: Identifiable {
         let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let signKey = Base64URL.decode(saved.credentials.proof.signKey) ?? Data()
         let away = AwayTransport(
-            tailnet: environment.transport(), address: saved.credentials.address, signKey: signKey, relay: saved.homes?.relay, net: environment.homeNet
+            tailnet: environment.transport(), address: saved.credentials.address, named: saved.homes?.tailnet, signKey: signKey,
+            relay: saved.homes?.relay, net: environment.homeNet
         ) { changed.yield() }
-        let transport = WaysTransport(tailnet: away, signKey: signKey, homes: saved.homes ?? SavedHomes(), net: environment.homeNet) { changed.yield() }
+        let transport = WaysTransport(
+            tailnet: away, signKey: signKey, homes: saved.homes ?? SavedHomes(), isAlone: Self.isHomeAlone(besides: away), net: environment.homeNet
+        ) { changed.yield() }
         let requestKey = KeptRequestKey(handle: saved.credentials.proof.requestKey, find: environment.requestKey)
         guard let client = MachineClient(saved.credentials, key: key ?? VoidKey(), requestKey: requestKey, transport: transport, onDoor: onDoor) else { return nil }
         (id, computerKeys) = (saved.credentials.machineId, saved.credentials.computerKeys)
         ownName = saved.name
-        host = URL(string: saved.credentials.address)?.host()?.split(separator: ".").first.map(String.init) ?? ""
+        let tailnetHost = saved.credentials.tailnetHost
+        (host, isTailnetSigned) = (tailnetHost?.split(separator: ".").first.map(String.init) ?? "", tailnetHost != nil)
         pairedClient = client
         self.store = store
         (self.transport, self.away) = (transport, away)
@@ -610,6 +617,8 @@ public final class MachineModel: Identifiable {
         var now = transport.now
         now.hasRelay = away.relay != nil
         now.isRelay = !now.isHome && away.isRelay
+        now.hasTailnet = away.hasTailnet
+        now.isTailnetNamed = now.hasTailnet && !isTailnetSigned
         if way != now { way = now }
         if isOpen || (openWay.isHome, openWay.isRelay) == (now.isHome, now.isRelay), openWay != now { openWay = now }
     }
@@ -617,16 +626,27 @@ public final class MachineModel: Identifiable {
     /// What the phone keeps of where the computer is.
     private var homes: SavedHomes {
         var homes = transport.homes
-        homes.relay = away.relay
+        (homes.relay, homes.tailnet) = (away.relay, away.tailnet)
         return homes
+    }
+
+    private static func isHomeAlone(besides away: AwayTransport) -> Bool { !away.hasTailnet && away.relay == nil }
+
+    /// Where it says that it is, all of it anew. A list that leaves no way to it is not taken: this phone could never hear a better one.
+    private func takeWays(of info: MachineInfo) {
+        guard isTailnetSigned || info.tailnet != nil || info.relay != nil || !info.homeAddresses.isEmpty else { return }
+        away.set(tailnet: info.tailnet)
+        away.set(relay: info.relay)
+        transport.set(isAlone: Self.isHomeAlone(besides: away))
+        transport.set(addresses: info.homeAddresses)
     }
 
     /// For whoever looks at the line about the way. Nothing else tells that the computer opened its door for the network at home, or that its firewall lets
     /// this phone in now.
     public func lookForWay() async {
         guard isOn, reach == .online else { return }
-        // Nobody answers where it was: it can have another address by now, or its door is closed again. Or it has a relay since a moment ago.
-        if info?.supportsWays == true, way.isSilent || !way.hasHome || !way.hasRelay { _ = await readOffer() }
+        // Nobody answers where it was: it can have another address by now, or its door is closed again. Or it has a relay or Tailscale since a moment ago.
+        if info?.supportsWays == true, way.isSilent || !way.hasHome || !way.hasRelay || !way.hasTailnet { _ = await readOffer() }
         if transport.now.isSilent { transport.lookAgain() }
     }
 
@@ -648,8 +668,7 @@ public final class MachineModel: Identifiable {
         guard infoOrder.takes(asked) else { return }
         if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
         self.info = info
-        away.set(relay: info.relay)
-        transport.set(addresses: info.homeAddresses)
+        takeWays(of: info)
         // It stands in what a finger confirms. monadd checks the name in its settings, and sends that of a host as it is.
         let name = DeviceName.clean(info.name, fallback: ownName, atMost: 64)
         if name != ownName {

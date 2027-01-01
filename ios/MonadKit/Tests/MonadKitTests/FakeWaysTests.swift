@@ -96,6 +96,54 @@ import Testing
         for way in [FakeMachine.Way.tailnet, .home, .relay] { #expect(try await phone.studio.send(asked.request, by: way).1.statusCode == 409) }
     }
 
+    /// Both doors that monadd opens itself hang up on whoever names nobody that it knows, with the same few bytes for all, before a word of it is read. Through
+    /// Tailscale that is a refusal in words. One that was removed is known, and hears it.
+    @Test(arguments: [FakeMachine.Way.home, .relay]) func aStrangerIsHungUpOn(by way: FakeMachine.Way) async throws {
+        let phone = try await Phone(), url = try #require(URL(string: "\(phone.studio.address)/app/v1/machine"))
+        for id in [nil, "", UUID().uuidString.lowercased()] {
+            var request = URLRequest(url: url)
+            request.setValue(id, forHTTPHeaderField: ProofHeader.device.rawValue)
+            let (body, head) = try await phone.studio.send(request, by: way)
+            #expect(head.statusCode == 401 && body.isEmpty && head.value(forHTTPHeaderField: "Connection") == "close", "\(id ?? "none")")
+            #expect(head.value(forHTTPHeaderField: "Content-Length") == "0" && AnswerHead(head, toStream: false) == .no)
+            let (stream, parts) = try await phone.studio.open(request, by: way)
+            #expect(stream.statusCode == 401)
+            for try await part in parts { Issue.record("\(part)") }
+            let (words, other) = try await phone.studio.send(request, by: .tailnet)
+            #expect(other.statusCode == 401 && String(decoding: words, as: UTF8.self).contains("unauthorized"))
+        }
+        await phone.studio.revokeAll()
+        let client = try #require(phone.clients[way])
+        await #expect(throws: MachineFailure.removed) { _ = try await client.machine() }
+    }
+
+    /// Whoever looks for it in Tailscale finds it under the name that it has now, and nobody under the address that a phone without Tailscale signs.
+    @Test func itIsInTailscaleWhereItIsNow() async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: false), home = FakeHome([studio]), network = FakeNetwork([studio])
+        await studio.set(homes: [HomeAddress(host: "192.168.50.20", port: 7333)])
+        let key = SoftwareKey(), credentials = await studio.device(named: "Duo", key: key)
+        func isFound(_ address: String) async -> Bool {
+            var request = URLRequest(url: URL(string: "\(address)/app/v1/machine") ?? URL(filePath: "/"))
+            request.setValue(credentials.deviceId, forHTTPHeaderField: ProofHeader.device.rawValue)
+            let isThere = (try? await network.send(request)) != nil
+            #expect(await home.net.knockAtTailnet(address) == isThere, "\(address)")
+            return isThere
+        }
+        let (old, new) = (TailnetAddress(host: "studio.tail0000ab.example.ts.net", port: 7443), TailnetAddress(host: "den.tail0000ab.example.ts.net", port: 7443))
+        #expect(await !isFound(ProofForm.nowhere))
+        await studio.set(tailnet: old.host)
+        #expect(await isFound(old.address))
+        #expect(await !isFound(ProofForm.nowhere))
+        let line = home.net.tailnetLine(old), client = try #require(MachineClient(credentials, key: key, transport: line))
+        #expect(try await client.machine().tailnet == old && home.tailnetLines.count == 1 && home.tailnetLines[0].sent == ["GET /machine"])
+        await studio.set(tailnet: new.host)
+        #expect(await isFound(new.address))
+        #expect(await !isFound(old.address))
+        await #expect(throws: MachineFailure.self) { _ = try await client.machine() }
+        await studio.set(isReachable: false)
+        #expect(await !isFound(new.address))
+    }
+
     /// The id of a pairing gets there what every stranger gets.
     @Test func nobodyPairsThroughARelay() async throws {
         let studio = FakeMachine(name: "Studio"), keys = (SoftwareKey(), SoftwareRequestKey())

@@ -14,6 +14,10 @@ public final class PairingModel {
     public private(set) var isHeld = false
     /// Whom the person pairs with.
     public private(set) var host = ""
+    /// What the code calls the computer, where that answers at home and so nobody has checked it.
+    public private(set) var uncheckedName: String?
+    /// False while `host` is a list of addresses.
+    private var hasOneName = true
     /// A pairing that began before the app was started, or what became of it. Its screen opens by itself.
     public private(set) var goesOn = false
     /// What the computer will call this phone. It can differ from the name of the phone by what nobody sees.
@@ -36,6 +40,9 @@ public final class PairingModel {
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private let environment: AppEnvironment
     @ObservationIgnored private var flow = PairingFlow()
+    /// How the questions of the code that is under way get to the computer. Nil where that is Tailscale alone. It knows who answered and where, so a code
+    /// has the same one from its first question to its last.
+    @ObservationIgnored private var transport: PairingTransport?
     @ObservationIgnored private var effects: [PairingFlow.Effect] = []
     /// Does them, one after the other.
     @ObservationIgnored private var work: Task<Void, Never>?
@@ -78,6 +85,19 @@ public final class PairingModel {
         return isHeld ? trouble == .notConfirmed ? "Confirm" : "Try again" : nil
     }
 
+    /// Whether what is wrong can be allowed in Settings of this phone.
+    public var canOpenSettings: Bool {
+        switch (state, trouble) {
+        // About another computer, and the words of this one do not stand there.
+        case (.replace, _): false
+        case (_, .notAtHome(.notAllowed, _)?): !isLooking
+        default: false
+        }
+    }
+
+    /// The button beside the camera, while another code is looked for.
+    public var goOnTitle: String { PairingWords.goOn(with: host, hasOneName: hasOneName) }
+
     /// That the computer can have this phone without its having heard of it, once that is so.
     public var lateWords: String? {
         switch state {
@@ -94,12 +114,12 @@ public final class PairingModel {
 
     // MARK: What the person does
 
-    /// A code that the camera saw, or a link that was pasted.
-    public func take(_ text: String) {
+    /// A code that the camera saw, or a link that was pasted. Only a camera may bring one that leads home, so whoever has one has to say so.
+    public func take(_ text: String, from source: CodeSource = .text) {
         guard !asksFinger, flow.state != .approving else { return }
         known = nil
-        if flow.has(text) { wantsAnother = false }
-        happen(.read(text))
+        if flow.has(text, from: source) { wantsAnother = false }
+        happen(.read(text, from: source))
     }
 
     /// Whether a new pairing may take the place of the old one. A no to a code with other keys is the wish for another code, and the screen can
@@ -137,6 +157,9 @@ public final class PairingModel {
     // MARK: The app
 
     func cameBack() {
+        // Whoever was away can be in another network now, and iOS ends what was open meanwhile. What only covers the app, as its question for a finger does,
+        // is no reason to look anew.
+        if !isActive { transport?.renew() }
         isActive = true
         happen(.returned)
         let events = late
@@ -153,6 +176,7 @@ public final class PairingModel {
     func end() {
         isEnded = true
         for task in [work, outside, waking] { task?.cancel() }
+        transport?.close()
     }
 
     // MARK: - How
@@ -165,6 +189,11 @@ public final class PairingModel {
         if case .approved = event, asksFinger { asksFinger = false }
         let wasOpening = flow.state == .opening
         effects += flow.on(event, now: now)
+        // The code is over, and nobody listens to what is still on its way.
+        if flow.host == nil {
+            transport?.close()
+            transport = nil
+        }
         if wasOpening, flow.state != .opening, flow.state != .scan || flow.notice != nil { goesOn = true }
         show()
         guard work == nil, !effects.isEmpty else { return }
@@ -195,7 +224,11 @@ public final class PairingModel {
         if state != flow.state { state = flow.state }
         if isHeld != flow.isHeld { isHeld = flow.isHeld }
         if trouble != flow.trouble { trouble = flow.trouble }
-        if let name = flow.host, host != name { host = name }
+        if let name = flow.host {
+            if host != name { host = name }
+            if hasOneName != flow.hasOneName { hasOneName = flow.hasOneName }
+        }
+        if uncheckedName != flow.uncheckedName { uncheckedName = flow.uncheckedName }
         let news = flow.notice == known ? nil : flow.notice
         if notice != news { notice = news }
     }
@@ -214,11 +247,13 @@ public final class PairingModel {
         case .deleteItem(let number): return .wrote(isDone { try secrets.delete(PairingItem.name) }, number: number)
         case .writeRecord(let record, let number): return .wrote(await save(record), number: number)
         case .askPair(let item, let number):
-            fetch { [environment, phoneName] in
-                await environment.ask(item, number) { await $0.pair(name: phoneName, keyKind: $1) }
+            fetch { [environment, phoneName, way = way(for: item)] in
+                await environment.ask(item, number, by: way) { await $0.pair(name: phoneName, keyKind: $1) }
             }
         case .askToken(let item, let approval, let number):
-            fetch { [environment] in await environment.ask(item, number) { line, _ in await line.token(approval) } }
+            fetch { [environment, way = way(for: item)] in
+                await environment.ask(item, number, by: way) { line, _ in await line.token(approval) }
+            }
         case .approve(let item, let nonce, let number):
             // The code can have ended since.
             guard flow.state == .approving else { return nil }
@@ -240,6 +275,13 @@ public final class PairingModel {
             }
         }
         return nil
+    }
+
+    private func way(for item: PairingItem) -> PairingTransport? {
+        if let transport, transport.isFor(item) { return transport }
+        transport?.close()
+        transport = PairingTransport(item, tailnet: environment.transport, net: environment.homeNet)
+        return transport
     }
 
     /// Whatever was under way before it is of no use any more, and the flow does not listen to it.
@@ -268,9 +310,10 @@ public final class PairingModel {
         return .keys(keys, replacing: old)
     }
 
-    /// It takes the place of an older pairing with the same computer, which was as good as ever until now.
+    /// It takes the place of an older pairing with the same computer, which was as good as ever until now. Where it was found at home goes with it: the
+    /// computer can be nowhere else, and it says where it is only to whoever has reached it.
     private func save(_ record: PairingRecord) async -> Bool {
-        do { try await app?.add(Credentials(record), name: record.name, handle: record.approvalKey) } catch { return false }
+        do { try await app?.add(Credentials(record), name: record.name, handle: record.approvalKey, homes: transport?.homes) } catch { return false }
         paired = record.machineId
         return app != nil
     }
@@ -290,15 +333,17 @@ extension AppEnvironment {
         }
     }
 
-    /// Asks the computer one thing. `question` gets the kind of the approval key too.
+    /// Asks the computer one thing. `question` gets the kind of the approval key too. `way`: nil where only Tailscale leads there.
     fileprivate func ask(
-        _ item: PairingItem, _ number: Int, _ question: @Sendable (PairingLine, _ kind: String) async -> (answer: PairingAnswer, door: String?)
+        _ item: PairingItem, _ number: Int, by way: PairingTransport?,
+        _ question: @Sendable (PairingLine, _ kind: String) async -> (answer: PairingAnswer, door: String?)
     ) async -> PairingFlow.Event {
         do throws(KeyMiss) {
             let request = try requestKey(item.keys.request.handle)
-            let said = await question(PairingLine(item, requestKey: request, transport: transport()), try approvalKey(of: item).kind)
-            return .answered(said.answer, door: said.door, number: number)
+            let said = await question(PairingLine(item, requestKey: request, transport: way ?? transport()), try approvalKey(of: item).kind)
+            return .answered(said.answer, door: said.door, at: way?.askedAt, number: number)
         } catch {
+            // Nobody was asked.
             return .answered(PairingAnswer(error), door: nil, number: number)
         }
     }
