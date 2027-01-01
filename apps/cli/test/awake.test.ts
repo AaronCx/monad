@@ -128,6 +128,36 @@ describe("monad daemon awake", () => {
     expect((await monad(home, "turns")).out).toContain("\nIt can fall asleep now: nothing needs it.\n");
   });
 
+  test("keeps the setting where monadd runs and does not answer, and says that it may go on as before", async () => {
+    const home = newHome();
+    // It takes every request and answers none, as a monadd that is too busy.
+    const busy = createServer(() => {});
+    await new Promise<void>((resolve) => busy.listen(0, "127.0.0.1", () => resolve()));
+    cleanups.push(() => {
+      busy.closeAllConnections();
+      busy.close();
+    });
+    const info = { port: (busy.address() as AddressInfo).port, pid: process.pid, startedAt: until(0) };
+    writeFileSync(join(home, "monadd.json"), JSON.stringify(info));
+    writeFileSync(join(home, "token"), `${"a".repeat(64)}\n`);
+    expect(await monad(home)).toEqual({
+      code: 1,
+      out: "",
+      err: `monad: monadd does not answer (pid ${process.pid}), so whether it keeps this computer awake now is not known. Try again, or run monad daemon stop, which ends monadd.\n`,
+    });
+    expect(await monad(home, "never")).toEqual({
+      code: 1,
+      out: "",
+      err: `monad: monadd does not answer (pid ${process.pid}), so it may go on as before. The setting is written down for its next start. Try again, or run monad daemon stop, which ends monadd.\n`,
+    });
+    expect(JSON.parse(readFileSync(join(home, "awake.json"), "utf8"))).toEqual({ awake: "never" });
+    // One that is gone without a word left that file behind.
+    const gone = Bun.spawn([process.execPath, "--version"], { stdio: ["ignore", "ignore", "ignore"] });
+    await gone.exited;
+    writeFileSync(join(home, "monadd.json"), JSON.stringify({ ...info, pid: gone.pid }));
+    expect(await monad(home, "turns")).toMatchObject({ code: 0, err: "", out: expect.stringContaining("\nmonadd is not running, so nothing keeps this computer awake now.\n") });
+  });
+
   test("says so when the running monadd is older", async () => {
     const home = newHome();
     // It answers these as a monadd from before.

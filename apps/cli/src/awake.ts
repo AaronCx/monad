@@ -10,7 +10,7 @@ import {
   AwakeSettingSchema,
 } from "@aaroncx/protocol";
 import { call } from "./app-control.ts";
-import { findRunningDaemon } from "./daemon.ts";
+import { findRunningDaemon, pidAlive, readDaemonInfo } from "./daemon.ts";
 
 /** `monad daemon awake`: whether monadd keeps this computer from falling asleep now, why, and when it does (decision record 0029). */
 
@@ -85,6 +85,13 @@ export async function cmdAwake(words: string[]): Promise<number> {
   if (!handle) {
     if (setting !== undefined) {
       saveAwake(setting);
+    }
+    const info = readDaemonInfo();
+    if (info && pidAlive(info.pid)) {
+      // It reads the file as it starts and not again, so what it does now may be another thing than what was asked for.
+      const unknown = setting === undefined ? "whether it keeps this computer awake now is not known" : "it may go on as before. The setting is written down for its next start";
+      console.error(`monad: monadd does not answer (pid ${info.pid}), so ${unknown}. Try again, or run monad daemon stop, which ends monadd.`);
+      return 1;
     }
     console.log([RULES[readAwake()], "monadd is not running, so nothing keeps this computer awake now.", ...more].join("\n"));
     return 0;
