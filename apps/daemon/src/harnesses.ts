@@ -441,9 +441,9 @@ export class Harnesses {
 
   /**
    * Waits for a look that begins now at what a session on this backend needs, whatever that is, and says whether it heard anything in
-   * time. It is for one that is to go on with a chat: whoever is not there shall not be tried, and no list waits for this, so a server may
-   * take longer. What a list keeps of a server that is slow this one time is no answer here. A company is not asked, since only a request
-   * with a key could do that. Any other server that wants a key, or whose models are those of the file, is knocked at, which sends nothing:
+   * time. It is for one that is to go on with a chat: whoever is not there shall not be tried, and no phone's list waits for this, so a server
+   * may take longer. What a list keeps of a server that is slow this one time is no answer here. A company is not asked, since only a
+   * request with a key could do that. Any other server that wants a key, or whose models are those of the file, is knocked at, which sends nothing:
    * it can be a computer that sleeps. Where a proxy is between, only a request could tell.
    */
   async lookBefore(backend: string): Promise<boolean> {
