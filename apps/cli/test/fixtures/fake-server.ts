@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { removeDir } from "../../../../packages/backends/test/fixtures/remove-dir.ts";
 import { waitFor } from "../../../daemon/test/helpers.ts";
 
@@ -33,10 +34,24 @@ ${MARK} exec "$@"`,
   mv: `[ ! "$2" -ef "\${3:-}" ] || { echo "mv: '$2' and '$3' are the same file" >&2; exit 1; }
 exec /bin/mv "$@"`,
   journalctl: `cat "$S/journal"`,
+  // The file `curl-fails` can have a number in it: so often it fails, as where the names cannot be looked up yet.
   curl: `echo "curl $*" >>"$S/calls"
-[ ! -e "$S/curl-fails" ] || { echo "curl: (6) Could not resolve host" >&2; exit 6; }
+if [ -e "$S/curl-fails" ]; then
+  left=$(cat "$S/curl-fails")
+  case "$left" in '') ;; 1) rm "$S/curl-fails";; *) echo $((left - 1)) >"$S/curl-fails";; esac
+  echo "curl: (6) Could not resolve host" >&2
+  exit 6
+fi
 while [ "$1" != --output ]; do shift; done
 cp "$S/bun.tgz" "$2"`,
+  // Another one has apt's lock for the first try.
+  "apt-get": `echo "apt-get $*" >>"$S/calls"
+if [ -e "$S/apt-works" ]; then
+  rm "$S/apt-works"
+  echo "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 612 (apt-get)" >&2
+  exit 100
+fi
+[ "$1" != install ] || mv "$S/curl" "$BIN/curl"`,
   // As far as ufw 0.36 is known here, which CI has for real (relay-on-runner.ts): it has one rule for a port, so another action or another
   // comment for that port takes the place of the rule that is there, and a rule is taken away by its words without the comment.
   ufw: `[ "$1" = show ] || echo "ufw $*" >>"$S/calls"
@@ -84,6 +99,9 @@ case "$1" in
 esac`,
 };
 
+/** What a start script has packed, without the END behind it, which by its letters could be one more line of it. */
+export const packedIn = (script: string): string => /<<'END' \| gzip -d\n([\s\S]*?\n)END\n/.exec(script)?.[1] ?? "";
+
 /** The script with the folder `root` in the place of the disk, and the made-up server's Bun in the place of npm's. Nothing else of it is another. */
 export function onFakeServer(script: string, root: string): string {
   const state = join(root, "state");
@@ -116,7 +134,7 @@ export class FakeServer {
     this.set({ host, system: "Linux", processor: "x86_64", architecture: "amd64", systemd: "255", cpuinfo: "flags : sse4_2 avx avx2\n", tcp: "", iptables: "-P INPUT ACCEPT\n", nftables: "", "ufw-rules": "", journal: "", calls: "" });
     for (const [name, text] of Object.entries(PROGRAMS)) {
       const path = join(this.bin, name);
-      writeFileSync(path, `#!/bin/sh\nS='${this.state}'\nUNIT='${this.unit}'\nWANTED='${this.wanted}'\n${text}\n`);
+      writeFileSync(path, `#!/bin/sh\nS='${this.state}'\nBIN='${this.bin}'\nUNIT='${this.unit}'\nWANTED='${this.wanted}'\n${text}\n`);
       chmodSync(path, 0o755);
     }
     const bun = join(this.root, "package/package/bin/bun");
@@ -163,6 +181,43 @@ export class FakeServer {
     const program = Bun.spawn([shell, "-c", onFakeServer(script, this.root), "monad-relay", ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const [out, err, code] = await Promise.all([new Response(program.stdout).text(), new Response(program.stderr).text(), program.exited]);
     return { out, err, code };
+  }
+
+  /** Takes curl and wget away from it, until apt brings one. */
+  removeFetchers(): void {
+    this.set({ curl: readFileSync(join(this.bin, "curl"), "utf8") });
+    chmodSync(join(this.state, "curl"), 0o755);
+    rmSync(join(this.bin, "curl"));
+    // Every program of this computer's but those two: the script finds no other folder then.
+    const tools = join(this.root, "tools");
+    mkdirSync(tools);
+    for (const folder of ["/bin", "/usr/bin", "/sbin", "/usr/sbin"]) {
+      for (const name of readdirSync(folder)) {
+        if (!["curl", "wget"].includes(name) && !existsSync(join(tools, name))) {
+          symlinkSync(join(folder, name), join(tools, name));
+        }
+      }
+    }
+  }
+
+  /**
+   * Runs a start script as a server does that starts for the first time (cloud-init): a file of root's, with nothing in its environment and
+   * with no input at all. Out of the script itself comes what it has packed, and goes in again for this server.
+   */
+  async start(script: string, { shell = "/bin/sh" } = {}) {
+    const path = join(this.root, "var/lib/cloud/instance/scripts/part-001");
+    mkdirSync(join(path, ".."), { recursive: true });
+    const packed = packedIn(script);
+    let text = onFakeServer(gunzipSync(Buffer.from(packed, "base64")).toString(), this.root);
+    const tools = join(this.root, "tools");
+    if (existsSync(tools)) {
+      text = text.replace(/PATH=\S+/, `PATH=${this.bin}:${tools}`);
+    }
+    writeFileSync(path, script.replace(packed, () => gzipSync(text).toString("base64").replace(/.{1,120}/g, "$&\n")));
+    this.set({ "signed-in-as-root": "" });
+    const program = Bun.spawn(["/bin/sh", "-c", 'exec <&-; exec env -i "$@"', "sh", shell, path], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(program.stdout).text(), new Response(program.stderr).text(), program.exited]);
+    return { out, err, code, path };
   }
 
   /** What is there of monad's: files below the folder and the service, each by its name. */
