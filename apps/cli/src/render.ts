@@ -217,10 +217,11 @@ export class Renderer {
     if (this.chosen === undefined) {
       return;
     }
-    const [isNamed, model] = [this.agentLabel !== labelOf(this.backend), modelInId(this.chosen)];
+    const isAnother = this.chosen !== this.backend && this.agentLabel !== labelOf(this.backend);
+    const model = modelInId(this.chosen);
     this.backend = this.chosen;
     this.chosen = undefined;
-    if (isNamed && model !== undefined && displayLine(model) !== this.agentLabel) {
+    if (isAnother && model !== undefined) {
       this.agentLabel = displayLine(model);
       this.isAnew = true;
     }

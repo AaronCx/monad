@@ -202,6 +202,17 @@ describe("Renderer replay divider", () => {
     expect(renderer.backend).toBe(qwen.backend);
   });
 
+  test("keeps the name that the chat has for the one that stands in where only its effort is another one", () => {
+    const renderer = new Renderer();
+    renderer.beginLive(0);
+    renderer.onError(passedOn("limit", claude, { ...qwen, name: "qwen3:8b (native:ollama)" }, "qwen3:8b (native:ollama) goes on here."));
+    renderer.onOptions({ sessionId: "s", backend: qwen.backend, effort: "high" });
+    renderer.newTurn();
+    renderer.onUpdate(chunk("Well."));
+    renderer.ensureLine();
+    expect(captured.split("\n").at(-2)).toBe("qwen3:8b (native:ollama): Well.");
+  });
+
   test("says nothing of another model where nobody stands in: there no text has the name of one", () => {
     const renderer = new Renderer({ backend: qwen.backend });
     renderer.onUpdate(chunk("One."));

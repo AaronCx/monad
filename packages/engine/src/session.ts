@@ -110,7 +110,8 @@ import {
   goesOn,
   hasNoRoom,
   hasPicture,
-  named,
+  type Names,
+  namesIn,
   nobodyCould,
   nobodyMay,
   onlyRegistered,
@@ -2707,7 +2708,7 @@ export class SessionManager {
       if (!this.mayGoOn(session, error, runsOn, prompt)) {
         return undefined;
       }
-      const from = named(runsOn, this.store.next.list());
+      const from = this.namesOf(this.mustGet(id)).nameOf(runsOn);
       const said = saidInChat(this.store.replay(id, session.promptSeq), error.message);
       session.hadIt = session.sentOn;
       session.takeover = {
@@ -2720,7 +2721,7 @@ export class SessionManager {
         lateAt: 0,
       };
     } else if (before && (error instanceof BackendSetupError || error instanceof NoRoomError)) {
-      const from = named(runsOn, this.store.next.list());
+      const from = this.namesOf(this.mustGet(id)).nameOf(runsOn);
       const why = error instanceof NoRoomError ? hasNoRoom(from.name) : clauseOf(from.name, "did not get the message", loggedMessage(id, error));
       before.failed.set(aiOf(runsOn.backend, runsOn.model), why);
       session.takeover = { ...before, from: { from }, isAtNoLimit: true, ends: new AbortController() };
@@ -2850,7 +2851,7 @@ export class SessionManager {
     const had = this.store.next.ofSession(session.id);
     const passed = new Map(takeover.failed);
     let chosen: NextAi | undefined;
-    const list = this.store.next.list();
+    const { list } = this.namesOf(this.mustGet(session.id));
     for (const [at, entry] of list.entries()) {
       if (entry.ai === aiOf(hasChat.backend, hasChat.model) || passed.has(entry.ai)) {
         continue;
@@ -2882,15 +2883,20 @@ export class SessionManager {
     return chosen;
   }
 
+  /** What a session calls those of the list, and everybody who has or had it. */
+  private namesOf(record: SessionRecord): Names {
+    return namesIn(this.store.next.list(), [record, ...this.store.next.ofSession(record.id)]);
+  }
+
   /**
    * How a person gets somebody back who reached their limit in this session before, or "": its first AI where that should be past its limit
    * by now, and otherwise those of the list. None of them gets it by itself (SessionAi.leftAt).
    */
   private wayBack(id: SessionId): string {
-    const [list, had] = [this.store.next.list(), this.store.next.ofSession(id)];
+    const [{ list, nameOf }, had] = [this.namesOf(this.mustGet(id)), this.store.next.ofSession(id)];
     const first = had.find(({ first }) => first);
     if (first?.limitedUntil !== undefined && Date.parse(first.limitedUntil) <= Date.now()) {
-      return shouldWorkAgain(named(first, list).name, id);
+      return shouldWorkAgain(nameOf(first).name, id);
     }
     const left = list.filter(({ ai }) => had.some((each) => each.ai === ai && each.leftAt !== undefined));
     return left.length === 0 ? "" : bringsBack(left.map(({ name }) => name), id);
@@ -3183,8 +3189,8 @@ export class SessionManager {
     if (first === undefined || first.ai === aiOf(record.backend, record.model)) {
       return undefined;
     }
-    const list = this.store.next.list();
-    return { first: named(first, list), now: named(record, list), ...(first.limitedUntil === undefined ? {} : { until: first.limitedUntil }) };
+    const { nameOf } = this.namesOf(record);
+    return { first: nameOf(first), now: nameOf(record), ...(first.limitedUntil === undefined ? {} : { until: first.limitedUntil }) };
   }
 
   /**

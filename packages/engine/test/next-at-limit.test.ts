@@ -2093,6 +2093,57 @@ describe("the next one that does not come to it", () => {
   });
 });
 
+describe("two that have one name", () => {
+  /** As monadd's list names them: by the model, wherever that runs. */
+  const IN_LOOP = { ...LOOP, name: "qwen3:8b" };
+
+  test("have their ids behind it: a model in monad's own loop and in Claude Code", async () => {
+    const mark = { receiverOf: () => ({ mark: LOOP.mark, ask: LOOP.ask }) };
+    const { id, turn, ...s } = await working({ list: [IN_LOOP, LOCAL], ...mark });
+    s.vendors.native = { sent: () => s.turns.at(-1)?.end(new NoRoomError("This chat no longer fits this model.")) };
+    turn.end(atLimit());
+    await until(() => s.turns.length === 3, "the one behind it");
+    const third = s.turns[2] as Turn;
+    third.says("Mended.");
+    third.end();
+    await s.isOver(id);
+    expect(s.manager.standsIn(s.store.get(id) as SessionRecord)).toMatchObject({ first: { name: "Claude" }, now: { name: "qwen3:8b (claude-local:ollama)" } });
+    await s.manager.goBack(id);
+    expect(s.log(id).filter((line) => line.startsWith("line: "))).toEqual([
+      `line: ${CLAUDE_AT_LIMIT} qwen3:8b (native:ollama) goes on here with your message.`,
+      "line: qwen3:8b (native:ollama) has no room for this chat, so qwen3:8b (claude-local:ollama) goes on here with your message.",
+      "line: Claude goes on here from your next message. It hears what qwen3:8b (claude-local:ollama) did.",
+    ]);
+    expect(heard(await s.say(id, "Thanks."))).toEqual(["qwen3:8b (claude-local:ollama): Mended."]);
+  });
+
+  test("have them too where the chat began with one of them, which need not be on the list", async () => {
+    const other = entry("opencode-acp", "opencode", { model: "anthropic/claude-x" });
+    const s = monad({ list: [other] });
+    const id = await s.session(OPENCODE);
+    const turn = await s.ask(id, "Mend it.");
+    turn.says("I look.");
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    expect(heard(second)).toEqual(["opencode (opencode-acp:openai): I look."]);
+    second.says("Mended.");
+    second.end();
+    await s.isOver(id);
+    await s.manager.goBack(id);
+    expect(s.log(id).filter((line) => line.startsWith("line: "))).toEqual([
+      `line: opencode (opencode-acp:openai) ${atItsLimit(UNTIL)}. opencode (opencode-acp:anthropic) goes on here with your message.`,
+      "line: opencode (opencode-acp:openai) goes on here from your next message. It hears what opencode (opencode-acp:anthropic) did.",
+    ]);
+  });
+
+  test("have them where nobody could go on as well", async () => {
+    const { id, turn, ...s } = await working({ list: [IN_LOOP, LOCAL] });
+    Object.assign(s.world.not, { [LOOP.ai]: "does not answer", [LOCAL.ai]: "does not run in Claude Code now" });
+    turn.end(atLimit());
+    await s.isOver(id);
+    expect(s.log(id).at(-1)).toContain("Nobody could take over: qwen3:8b (native:ollama) does not answer, qwen3:8b (claude-local:ollama) does not run in Claude Code now.");
+  });
+});
+
 describe("a folder in a command", () => {
   const before = process.platform;
   afterEach(() => {

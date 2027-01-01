@@ -104,7 +104,7 @@ export function clauseOf(name: string, what: string, shown: string): string {
 }
 
 /** What an AI runs on and what people call it: by the list, where that has this very model, and otherwise by its harness or its own name. */
-export function named({ backend, model, effort }: RunOptions, list: readonly NextAi[]): HandoverAi {
+function named({ backend, model, effort }: RunOptions, list: readonly NextAi[]): HandoverAi {
   const modelOf = (on: RunOptions) => modelInId(on.backend) ?? on.model;
   const listed = list.find((each) => each.ai === aiOf(backend, model) && modelOf(each) === modelOf({ backend, model }));
   return {
@@ -113,6 +113,26 @@ export function named({ backend, model, effort }: RunOptions, list: readonly Nex
     ...(effort === undefined ? {} : { effort }),
     name: listed?.name ?? plainName(backend),
   };
+}
+
+/** What a chat calls everybody in its sentences: the list with such names, and a name for what the chat runs on or ran on. */
+export interface Names {
+  list: NextAi[];
+  nameOf: (on: RunOptions) => HandoverAi;
+}
+
+/**
+ * Two can have one name: a model in monad's own loop and in Claude Code, one that two servers have, and opencode with two providers. Each of
+ * these has its id behind it, or a sentence would say of one name that it cannot go on and that it does. `others` are those that the chat
+ * has or had, which need not be on the list.
+ */
+export function namesIn(list: readonly NextAi[], others: readonly RunOptions[]): Names {
+  const nameOf = (on: RunOptions): HandoverAi => {
+    const [ai, its] = [aiOf(on.backend, on.model), named(on, list)];
+    const isShared = [...list, ...others].some((other) => aiOf(other.backend, other.model) !== ai && named(other, list).name === its.name);
+    return isShared ? { ...its, name: `${its.name} (${ai})` } : its;
+  };
+  return { list: list.map((entry) => ({ ...entry, name: nameOf(entry).name })), nameOf };
 }
 
 /**
