@@ -265,6 +265,16 @@ describe("monad setup", () => {
     expect(readAppConfig()?.address).toBe(ADDRESS);
   });
 
+  test("a way that the person wanted and that failed is a failed step, unless the other one is taken", async () => {
+    await setup(["", "", "n", "n"]);
+    writeFileSync(join(tailscale, "serve-fails"), "");
+    const { code, asked, output } = await setup(["", "y", "n"]);
+    expect({ code, asked }).toEqual({ code: 1, asked: [FOLDER, PUBLISH, OPEN] });
+    expect(output).toContain("tailscale serve failed (exit 1), so nothing was saved.\n");
+    const other = await setup(["", "y", "y", "n"]);
+    expect({ code: other.code, asked: other.asked }).toEqual({ code: 0, asked: [FOLDER, PUBLISH, OPEN, PAIR] });
+  });
+
   test("where nobody can be asked it changes nothing, and says what it would ask", async () => {
     const quiet = new FakeTerminal({ interactive: false });
     const options = withoutAdapter(() => expect.unreachable());

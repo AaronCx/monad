@@ -236,19 +236,29 @@ async function way({ say, ask, asking, probe }: Setup, handle: DaemonHandle | un
     }
     return "left";
   }
+  // For both of the commands below a no ends like a way that the person wanted and that failed.
+  let hasAgreed = false;
+  const terminal: Asking = {
+    ...asking,
+    async ask(question, signal) {
+      const typed = await asking.ask(question, signal);
+      hasAgreed ||= isYes(typed);
+      return typed;
+    },
+  };
   say("");
-  if (door.tailscale && (await exposeDoor({ ...door, terminal: asking, yes: false, asksAlways: true })) === 0) {
+  if (door.tailscale && (await exposeDoor({ ...door, terminal, yes: false, asksAlways: true })) === 0) {
     say(`You can add the door at home (monad device expose --home), or ${A_RELAY}`);
     return "there";
   }
   if (door.tailscale) {
     say("\nSo not with Tailscale now. At home:");
   }
-  if ((await exposeHome({ control, terminal: asking, yes: false })) === 0) {
+  if ((await exposeHome({ control, terminal, yes: false })) === 0) {
     say(`For when the phone is not at home you can add Tailscale (monad device expose), or ${A_RELAY}`);
     return "there";
   }
-  return readAppConfig()?.home ? "failed" : "left"; // Switched on, and it cannot open.
+  return hasAgreed ? "failed" : "left";
 }
 
 async function phone({ say, wants, terminal }: Setup, handle: DaemonHandle | undefined): Promise<Outcome> {
