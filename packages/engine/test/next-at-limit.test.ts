@@ -1172,7 +1172,15 @@ describe("the next one that does not come to it", () => {
   test("is one that cannot start, and the one behind it goes on", async () => {
     await fails({ starting: throws(new Error("spawn /Users/somebody/codex ENOENT")) }, "could not start");
     expect(logged.some((line) => line.includes("ENOENT"))).toBe(true);
-    await fails({ starting: throws(new BackendSetupError("no /Users/somebody/.codex", "Codex is not signed in")) }, "could not start (Codex is not signed in)");
+    // What a backend says of it is a sentence with the AI's name in it, and what to do in a second one.
+    for (const [shown, why] of [
+      ["Codex is not signed in. On the computer run: monad harness login codex", "is not signed in"],
+      ["Codex did not start. The reason is in monadd's log on the computer", "did not start"],
+      ["Codex 1.2.3 is not one that monad knows. Run on the computer: monad harness", "1.2.3 is not one that monad knows"],
+      ["The folder of this session is not there any more.", "could not start (The folder of this session is not there any more)"],
+    ] as const) {
+      await fails({ starting: throws(new BackendSetupError("no /Users/somebody/.codex", shown)) }, why);
+    }
     await fails({ starting: throws(atLimit(UNTIL)) }, atItsLimit(UNTIL));
   });
 
@@ -1270,7 +1278,7 @@ describe("the next one that does not come to it", () => {
     await s.isOver(id);
     expect(s.log(id).slice(2)).toEqual([
       CODEX_GOES_ON,
-      `line: Codex did not get the message (Codex ended before it had the message), ${CLAUDE_AT_LIMIT.slice(0, -1)}, so opencode goes on here with your message.`,
+      `line: Codex ended before it had the message, ${CLAUDE_AT_LIMIT.slice(0, -1)}, so opencode goes on here with your message.`,
       "end of opencode-acp: end_turn",
     ]);
     expect([heard(third), wordsOf(third), s.row(id, CODEX)?.leftAt, s.row(id, CLAUDE)?.leftAt]).toEqual([["Claude: I look."], ["Mend it."], undefined, expect.any(String)]);
@@ -1282,7 +1290,7 @@ describe("the next one that does not come to it", () => {
     turn.end(atLimit());
     await s.isOver(id);
     expect(s.log(id).slice(3)).toEqual([
-      `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex did not get the message (Codex ended before it had the message). ${NOT_FINISHED}`,
+      `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex ended before it had the message. ${NOT_FINISHED}`,
     ]);
     expect([s.has(id), s.manager.queue(id).prompts, JSON.stringify(s.store.replay(id)).includes("notSent")]).toEqual(["codex-acp", [], false]);
     s.vendors["codex-acp"] = {};

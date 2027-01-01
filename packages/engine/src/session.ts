@@ -104,6 +104,7 @@ import {
   atItsLimit,
   bringsBack,
   callsWithoutEnd,
+  clauseOf,
   goesOn,
   hasPicture,
   named,
@@ -2629,7 +2630,7 @@ export class SessionManager {
       if (kept) {
         before.isOff = this.whyNobody(session) ?? "a phone cannot write to this session any more";
       } else if (before.isOff === undefined && !before.ends.signal.aborted && !before.failed.has(tried.entry.ai)) {
-        before.failed.set(tried.entry.ai, `${tried.entry.name} ${whyNotStarted(id, tried.entry, error)}`);
+        before.failed.set(tried.entry.ai, whyNotStarted(id, tried.entry, error));
       }
     } else if (!session.sent || isStopped()) {
       return undefined;
@@ -2650,7 +2651,7 @@ export class SessionManager {
       };
     } else if (before && error instanceof BackendSetupError) {
       const from = named(runsOn, this.store.next.list());
-      before.failed.set(aiOf(runsOn.backend, runsOn.model), `${from.name} did not get the message (${loggedMessage(id, error)})`);
+      before.failed.set(aiOf(runsOn.backend, runsOn.model), clauseOf(from.name, "did not get the message", loggedMessage(id, error)));
       session.takeover = { ...before, from: { from }, isAtNoLimit: true, ends: new AbortController() };
     } else {
       return undefined;
@@ -4370,22 +4371,22 @@ function mustBeWanted(next: NextToGoOn | undefined): void {
   }
 }
 
-/** Why the next AI at a limit does not go on, as a sentence says it of it. What stands nowhere else is in monadd's own log. */
-function whyNotStarted(id: SessionId, { ai }: NextAi, error: unknown): string {
+/** Why the next AI at a limit does not go on, as a clause of a sentence. What stands nowhere else is in monadd's own log. */
+function whyNotStarted(id: SessionId, { ai, name }: NextAi, error: unknown): string {
   if (error instanceof TooLateError) {
-    return "did not start in time";
+    return `${name} did not start in time`;
   }
   if (error instanceof SessionOptionError) {
-    return `does not have the ${error.option} that the list has for it`;
+    return `${name} does not have the ${error.option} that the list has for it`;
   }
   if (error instanceof LimitReachedError) {
-    return atItsLimit(error.until);
+    return `${name} ${atItsLimit(error.until)}`;
   }
   if (error instanceof BackendSetupError) {
-    return `could not start (${loggedMessage(id, error)})`;
+    return clauseOf(name, "could not start", loggedMessage(id, error));
   }
   console.error(`monadd: ${ai} could not go on in session ${id}: ${errorMessage(error)}`);
-  return "could not start";
+  return `${name} could not start`;
 }
 
 /** Whether this opening of a session was closed: what goes on for it then leaves the log and everything else alone. */
