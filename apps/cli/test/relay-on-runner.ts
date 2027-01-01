@@ -135,15 +135,22 @@ async function joins(port: number, key: ReturnType<typeof newKey>): Promise<void
   }
 }
 
+/**
+ * Where npm does not answer, the start script tries for five minutes by itself, and that long has the whole step of CI. GitHub would end it
+ * before anything of what the script said was in the log. So it is ended here first, and then it takes back what it did, as after any TERM.
+ */
+const START_S = 100;
+
 /** Runs the start script as cloud-init does on a server that starts for the first time: as root, with no environment, no terminal and no input. */
 async function startsWith(script: string): Promise<string> {
   const path = join(work, "part-001");
   writeFileSync(path, script);
   chmodSync(path, 0o755);
   console.log(`\n# ${path}, as root, with an empty environment`);
-  const { code, out, err } = await run(["sudo", "-n", "env", "-i", "/bin/sh", "-c", 'exec "$0" <&-', path]);
+  const { code, out, err } = await run(["sudo", "-n", "timeout", "--kill-after=20", String(START_S), "env", "-i", "/bin/sh", "-c", 'exec "$0" <&-', path]);
   console.log(out + err);
-  check("it ended with 0", code, 0);
+  // 124 is what timeout says where it had to end it.
+  check(`it ended with 0, and by itself within ${START_S} seconds`, code, 0);
   return out;
 }
 
