@@ -16,6 +16,8 @@ const CREDITS = "credits";
  * account is at a limit. But its time is when the next month begins, and the plan can go on long before that. So that time is none.
  */
 const EXTRA_USAGE = "extra_usage";
+/** The pool in which it has the plan itself, which is used up for every model. Its others are each the week of one model. */
+const PLAN = "plan";
 /** What claude-agent-acp says of a limit of any kind, with ACP's code and without it. It tells no plan from a burst (namesAPlan). */
 const RATE_LIMIT = "rate_limit";
 
@@ -102,6 +104,8 @@ export function planPools(update: unknown, before: PlanPools): PlanPools {
   );
 }
 
+const isOver = ({ resetsAt }: UsedUpPlan): boolean => resetsAt !== undefined && Date.parse(resetsAt) <= Date.now();
+
 /**
  * What of `pools` still holds as the next message goes out. codex-acp does not say the same twice: where a second message meets the
  * same limit, only the error comes (measured on 2.17.0). So what it said before a message holds until its own time has come, for
@@ -109,7 +113,6 @@ export function planPools(update: unknown, before: PlanPools): PlanPools {
  * when it is over, and it counts only where an error says that the account has nothing left (orLimit).
  */
 export function stillUsedUp(pools: PlanPools): PlanPools {
-  const isOver = ({ resetsAt }: UsedUpPlan) => resetsAt !== undefined && Date.parse(resetsAt) <= Date.now();
   return new Map([...pools].map(([id, plan]) => [id, plan && !isOver(plan) ? plan : undefined]));
 }
 
@@ -122,12 +125,36 @@ export function usedUpPlan(pools: PlanPools, model: string | undefined, ordinary
   return id === undefined ? undefined : pools.get(id);
 }
 
+/** The limit that an error named, for the messages after it. `model` is absent where no model goes on. */
+export type NamedLimit = { plan: UsedUpPlan; model?: string };
+
+/** What `failure` (orLimit) names itself, where it does. `model` is the one that its message went to. */
+export function namedLimit(failure: unknown, model: string | undefined): NamedLimit | undefined {
+  const pool = failure instanceof LimitReachedError ? poolOf((failure.data ?? {}) as Record<string, unknown>) : undefined;
+  if (pool === undefined) {
+    return undefined;
+  }
+  const plan = { resetsAt: (failure as LimitReachedError).until };
+  return pool === PLAN || pool === EXTRA_USAGE ? { plan } : { plan, model };
+}
+
+/**
+ * The plan that `named` says is used up, where `error` can be about it alone. Claude Code tells of a limit once: for the next message at
+ * the same one it says nothing new, and claude-agent-acp then gives an ordinary error with RATE_LIMIT in it, without its `rateLimit`, a
+ * pool or a time (measured on 0.119.2 with Claude Code 2.1.355). Where the answer has a word of its own on the limit, that one counts.
+ */
+export function stillNamed(error: unknown, named: NamedLimit | undefined, model: string | undefined): UsedUpPlan | undefined {
+  const data = (error instanceof RequestError ? (error.data ?? {}) : {}) as Record<string, unknown>;
+  const isSilent = data.errorKind === RATE_LIMIT && data.rateLimit === undefined;
+  return named && isSilent && !isOver(named.plan) && (named.model === undefined || named.model === model) ? named.plan : undefined;
+}
+
 /**
  * What the engine gets for the error that an answer failed with: a LimitReachedError with its code, its words and its data where
  * the account of the vendor is at a limit, and the same error otherwise. An account without money is at none: nobody knows when
  * it goes on. Where the error can be about either it is none too, because a chat must not go to another company over a key that
  * nobody paid for. A burst is none, because it is over in minutes. `plan` is for an error that names no plan or no time itself, and
- * for the time of one that names CREDITS.
+ * for the time of one that names CREDITS. It makes a limit of RATE_LIMIT with an ordinary code too (stillNamed).
  *
  * monadd's log has a line for each error about a limit, also for one that does not count: no vendor sends a real one for a test,
  * and where one comes in another form than this expects, the line shows it. It is about the error alone. The vendor's words are not
@@ -147,7 +174,7 @@ export function orLimit(error: unknown, harness: string, plan?: UsedUpPlan): unk
   const now = Date.now();
   const wait = waitOf(data, now);
   const lasts = wait !== undefined && wait > A_LITTLE_MS;
-  const isLimit = name === CHATGPT_LIMIT || (code === QUOTA_EXCEEDED && (lasts || namesAPlan(data) || plan !== undefined));
+  const isLimit = name === CHATGPT_LIMIT || (code === QUOTA_EXCEEDED && (lasts || namesAPlan(data))) || plan !== undefined;
   const pool = poolOf(data);
   const facts = [
     `code ${code}`,

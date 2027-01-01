@@ -574,8 +574,11 @@ describe("a vendor that says that its account is at a limit", () => {
     const CREDITS = pool("credits", ["exceeded"]);
     const NOTHING_SAID = codexs();
 
-    /** Sends messages to one agent that has a plan in the pool "codex", and gives what monad knows of the limit after each. */
-    async function talk(messages: Array<{ pools?: unknown; failure?: Failure; model?: string }>, harness: Partial<typeof CLAUDE_HARNESS> = { planPool: "codex" }) {
+    /**
+     * Sends messages to one agent that has a plan in the pool "codex", and gives what monad knows of the limit after each. Each of them
+     * fails, but one whose `failure` is null.
+     */
+    async function talk(messages: Array<{ pools?: unknown; failure?: Failure | null; model?: string }>, harness: Partial<typeof CLAUDE_HARNESS> = { planPool: "codex" }) {
       const said: string[] = [];
       const log = spyOn(console, "error").mockImplementation((...line) => void said.push(line.join(" ")));
       const backend = await AcpClientBackend.start({
@@ -599,6 +602,11 @@ describe("a vendor that says that its account is at a limit", () => {
         const known: string[] = [];
         for (const { pools, failure = NOTHING_SAID, model } of messages) {
           backend.useOptions({ backend: "codex-acp", model });
+          if (failure === null) {
+            await backend.prompt(textPrompt("monad-session", "hello"), () => {});
+            known.push("answered");
+            continue;
+          }
           const text = `${pools === undefined ? "" : `fake-agent:quota=${JSON.stringify(pools)}\n`}fake-agent:fail=${JSON.stringify(failure)}`;
           const error = await backend.prompt(textPrompt("monad-session", text), () => {}).catch((thrown: unknown) => thrown);
           expect((error as RequestError).toErrorResponse()).toEqual({ data: undefined, ...failure });
@@ -694,6 +702,35 @@ describe("a vendor that says that its account is at a limit", () => {
       expect(CLAUDE_HARNESS.planPool).toBeUndefined();
       const { known } = await talk([{ pools: [pool("plan", ["exceeded", soon]), pool("codex", ["exceeded", soon])] }], { planPool: CLAUDE_HARNESS.planPool });
       expect(known).toEqual(["no limit"]);
+    });
+
+    describe("but of Claude Code only the error, which names the plan once", () => {
+      const talkToClaude = (messages: Parameters<typeof talk>[0]) => talk(messages, { name: "Claude Code", planPool: CLAUDE_HARNESS.planPool });
+      /** As the real adapter sent it for the next message at the same limit. */
+      const again: Failure = { code: -32603, message: "Internal error: You've hit your session limit", data: { errorKind: "rate_limit" } };
+
+      test("so the next messages are at the same limit, until its time", async () => {
+        const { known, said } = await talkToClaude([{ failure: claudes(soon) }, { failure: again }, { failure: again }]);
+        expect(known).toEqual([soon, soon, soon]);
+        const next = `${REACHED}: code -32603, rate_limit, without a pool, without a time`;
+        expect(said).toEqual([`${REACHED}: code -32003, rate_limit, with a pool, with a time`, next, next]);
+        const past = inMs(-MINUTE);
+        expect((await talkToClaude([{ failure: claudes(past) }, { failure: again }])).known).toEqual([past, "no limit"]);
+        expect((await talkToClaude([{ failure: claudes() }, { failure: again }])).known).toEqual(["nobody knows", "nobody knows"]);
+        expect((await talkToClaude([{ failure: again }])).known).toEqual(["no limit"]);
+      }, 60_000);
+
+      test("and not where the answer has a word of its own for it, where it is the week of another model, or after one that Claude answered", async () => {
+        const burst: Failure = { ...again, code: -32003, data: { errorKind: "rate_limit", rateLimit: { status: "rejected", isUsingOverage: false } } };
+        const overload: Failure = { code: -32603, message: "Internal error: Overloaded", data: { errorKind: "overloaded" } };
+        expect((await talkToClaude([{ failure: claudes(soon) }, { failure: burst }, { failure: overload }])).known).toEqual([soon, "no limit", "no limit"]);
+        // The plan is used up for every model, and its week can be for one alone.
+        const week = claudes(soon);
+        const others = (failure: Failure) => [{ failure, model: "haiku" }, { failure: again, model: "sonnet" }, { failure: again, model: "haiku" }];
+        expect((await talkToClaude(others(week))).known).toEqual([soon, soon, soon]);
+        expect((await talkToClaude(others({ ...week, data: { ...week.data, poolId: "seven_day_haiku" } }))).known).toEqual([soon, "no limit", soon]);
+        expect((await talkToClaude([{ failure: claudes(soon) }, { failure: null }, { failure: again }])).known).toEqual([soon, "answered", "no limit"]);
+      }, 60_000);
     });
   });
 
