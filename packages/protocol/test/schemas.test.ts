@@ -200,6 +200,26 @@ describe("the error event that says that another AI has the session", () => {
   });
 });
 
+describe("the end of a turn at a limit where nobody goes on", () => {
+  const limit = { name: "Claude", until: "2027-01-01T13:00:00.000Z", next: "nobody" };
+  const parse = (change: Record<string, unknown>) =>
+    ErrorPayloadSchema.safeParse({ message: "Claude is at its limit.", turn: { backend: "claude-acp" }, limit: { ...limit, ...change } });
+
+  test("says who is at it, until when where that is known, and by one of three words why nobody does", () => {
+    for (const next of ["off", "nobody", "not_here"]) {
+      expect(parse({ next }).data?.limit).toEqual({ ...limit, next } as never);
+    }
+    expect(parse({ until: undefined }).success).toBe(true);
+    expect(ErrorPayloadSchema.safeParse({ message: "It fell over." }).data).toEqual({ message: "It fell over." });
+  });
+
+  test("and nothing that a reader could not go by", () => {
+    for (const change of [{ next: "later" }, { next: undefined }, { name: undefined }, { name: 1 }, { until: "Thursday" }]) {
+      expect([change, parse(change).success]).toEqual([change, false]);
+    }
+  });
+});
+
 describe("UpdateSessionRequestSchema", () => {
   test("trims a title and accepts null to re-derive", () => {
     expect(UpdateSessionRequestSchema.parse({ title: "  my session  " }).title).toBe(

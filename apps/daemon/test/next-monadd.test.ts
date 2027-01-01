@@ -128,8 +128,10 @@ tool: toolu_${claude.calls.length} (completed)
 ${said}
 error: ${said}`;
     expect(run).toEqual({ code: 0, stderr: "", stdout: `session: ${id}\ntype a prompt and press enter (ctrl+D to exit)\n> ${first}\n> ${said}\nerror: Internal error: ${said}\n> > ` });
-    const turn = { backend: "claude-acp" };
-    expect(log.filter(({ kind }) => kind === "error").map(({ payload }) => payload)).toEqual([{ message: said, turn }, { message: `Internal error: ${said}`, turn }]);
+    // Only an app has more of it since then: that Claude is at its limit, and that nobody else is on the list.
+    const limit = { name: "Claude", until: new Date((claude.limit as number) * 1000).toISOString(), next: "off" };
+    const ends = { turn: { backend: "claude-acp" }, limit };
+    expect(log.filter(({ kind }) => kind === "error").map(({ payload }) => payload)).toEqual([{ message: said, ...ends }, { message: `Internal error: ${said}`, ...ends }]);
     expect(await lines(id)).toEqual(["prompt: Write the poem.", "says: its limit", `error: ${said}`, "prompt: And now?", "says: its limit", `error: Internal error: ${said}`]);
     const now = await session(id);
     expect([now?.backend, now?.state, now?.standsIn, JSON.stringify([log, now]).match(/handover|goes on/)]).toEqual(["claude-acp", "error", undefined, null]);

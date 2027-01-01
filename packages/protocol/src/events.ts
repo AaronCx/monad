@@ -25,8 +25,8 @@ import { PermissionsSchema, SessionIdSchema, TimestampSchema } from "./session.t
  * - checks: review playbook step 2, the full CheckRunResults
  * - review_report: the parsed ReviewReport, or { structured: false, raw }
  * - turn_ended: { stopReason, turn?, notSent?, becomes? }
- * - error: { message, turn?, notSent?, becomes?, ...context }; one with `turn` ended a turn in place of turn_ended, and from one with
- *   `handover` on another AI has the session (HandoverSchema)
+ * - error: { message, turn?, notSent?, becomes?, ...context }; one with `turn` ended a turn in place of turn_ended, one with `limit` did
+ *   that at a limit where nobody went on (ReachedLimitSchema), and from one with `handover` on another AI has the session (HandoverSchema)
  * - options_changed: what runs from the next prompt on, and who chose it (OptionsChangedPayload)
  * - permissions_changed: who says yes from here on, who chose it, and why (PermissionsChangedPayload)
  * - mixed_cancelled: null, invalidates pending mixed previews across daemons
@@ -268,6 +268,25 @@ export const HandoverSchema = z.object({
 export type Handover = z.infer<typeof HandoverSchema>;
 
 /**
+ * In the error event that ends a turn because its AI is at a limit and no other one went on with the message. An app can offer by it what
+ * fits; `message` is the same as without it. It is in no other error, so not in one about a burst, which is no limit, nor in the notice of a
+ * takeover, nor where the turn was stopped as the limit came, by a person or as monadd ended. A monadd before next-v2 never says it.
+ */
+export const ReachedLimitSchema = z.object({
+  /** Who is at the limit, as `message` names them and a handover would (HandoverAi.name). */
+  name: z.string(),
+  /** Until when. Absent where its vendor did not say. */
+  until: TimestampSchema.optional(),
+  /**
+   * Why nobody went on. `off`: no other AI is on the person's list, or there is none. `nobody`: there is one, and none of them could.
+   * `not_here`: the list is not for this chat, for its folder or its mode or because it belongs to a pull request or a mixed session, or not
+   * for this message, a command such as /compact.
+   */
+  next: z.enum(["off", "nobody", "not_here"]),
+});
+export type ReachedLimit = z.infer<typeof ReachedLimitSchema>;
+
+/**
  * Payload of an error event. `heldFor` with `promptId` (details-v1) are in the two that say of a message that it waits, though
  * no turn ended over it: `asking`, it is at the front where nothing asks and was not signed for that; `message`, somebody
  * stopped the session before its first message was sent. The word is the queue's as the event was written.
@@ -287,6 +306,8 @@ export const ErrorPayloadSchema = z.looseObject({
    */
   notice: z.literal(true).optional(),
   handover: HandoverSchema.optional(),
+  /** Only with `turn`, and never beside `notice` or `handover`. */
+  limit: ReachedLimitSchema.optional(),
 });
 export type ErrorPayload = z.infer<typeof ErrorPayloadSchema>;
 
