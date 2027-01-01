@@ -188,9 +188,11 @@ describe("who gets a chat", () => {
 describe("why one does not go on", () => {
   test("nothing, where it can", async () => {
     agree(CODEX, GPT, QWEN, IN_CLAUDE_CODE, CLAUDE);
-    for (const ai of [CLAUDE, CODEX, GPT, QWEN, IN_CLAUDE_CODE]) {
+    for (const ai of [CLAUDE, CODEX, GPT, QWEN]) {
       expect([ai.backend, await whyNot(ai)]).toEqual([ai.backend, undefined]);
     }
+    // monad has no Claude Code on a local model on Windows yet (claudeLocalUnavailable in packages/backends/src/claude-local.ts).
+    expect(await whyNot(IN_CLAUDE_CODE)).toBe(process.platform === "win32" ? "does not run in Claude Code now" : undefined);
   });
 
   test("of Claude and Codex, how their programs stand", async () => {

@@ -254,7 +254,9 @@ function monad({ home = newDir(), list, without = false, ...options }: { home?: 
   };
   const session = async (runsOn: Pick<NextAi, "backend" | "model" | "effort"> = CLAUDE, more: Partial<Parameters<SessionManager["create"]>[0]> = {}) => {
     const { backend, model, effort } = runsOn;
-    return (await manager.create({ cwd: "/tmp/repo", backend, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...more })).id;
+    const cwd = join(home, "repo"); // There, and written as Windows has it: a folder that is neither is not trusted there.
+    mkdirSync(cwd, { recursive: true });
+    return (await manager.create({ cwd, backend, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...more })).id;
   };
   const log = (id: string) => store.replay(id).flatMap(lineOf);
   const has = (id: string) => store.get(id)?.backend;
@@ -695,7 +697,7 @@ describe("a chat in which nobody takes over", () => {
     // A phone picked this one, and registering is not what keeps another AI out of it.
     expect(await stays({}, {}, "Mend it.", (s, id) => {
       not(s);
-      s.store.writing.setOrigin({ sessionId: id, kind: "folder", path: "/tmp/repo", projectId: "p" } as never);
+      s.store.writing.setOrigin({ sessionId: id, kind: "folder", path: join(s.home, "repo"), projectId: "p" } as never);
     })).toBe(AS_EVER);
   });
 

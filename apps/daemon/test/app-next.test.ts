@@ -299,7 +299,9 @@ describe("next-examples.json", () => {
       [examples.moment, momentOf(UNTIL)],
     ];
     const here = (text: string) => both.reduce((so, [theirs, ours]) => so.replaceAll(theirs, ours), text);
-    const there = (value: unknown) => JSON.parse(both.reduce((so, [theirs, ours]) => so.replaceAll(ours, theirs), JSON.stringify(value)));
+    /** As it stands within JSON, where a path of Windows has each backslash twice. */
+    const inJson = (text: string) => JSON.stringify(text).slice(1, -1);
+    const there = (value: unknown) => JSON.parse(both.reduce((so, [theirs, ours]) => so.replaceAll(inJson(ours), inJson(theirs)), JSON.stringify(value)));
     const before: Record<string, () => unknown> = {
       "back, while the other one still answers": async () => {
         s.vendors["claude-acp"] = { isAtLimit: true };
