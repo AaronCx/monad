@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { readAppConfig } from "@aaroncx/engine";
@@ -338,6 +338,31 @@ describe("the two lines", () => {
     await door.setRelay(`localhost:${old.port}`, null);
     await waitFor(() => states(door)[0] === "connected", "the line that is left");
     expect((await over(old).machine()).status).toBe(200);
+  });
+
+  test("stay as they are while nobody can read which one was there before, which is said once, and at the next start too", async () => {
+    const { dir, door, old, next, over, relayLines } = await moves();
+    await door.setRelay(next.address);
+    const note = join(dir, "relay-before.json");
+    const good = readFileSync(note, "utf8");
+    const spoil = [() => writeFileSync(note, ""), ...(process.platform === "win32" ? [] : [() => chmodSync(note, 0o664)])];
+    const why = () => relayLines().filter((line) => line.startsWith("monadd: cannot tell which relay was there before the present one: "));
+    for (const [index, spoils] of spoil.entries()) {
+      writeFileSync(note, good);
+      await door.refresh();
+      spoils();
+      await door.refresh();
+      await door.refresh();
+      expect({ places: places(door), states: states(door), said: why().length }).toEqual({ places: [next.address, old.address], states: BOTH, said: index + 1 });
+    }
+    expect((await over(old).machine()).status).toBe(200);
+    await door.close();
+    const again = openDoor(dir);
+    await again.door.start();
+    expect({ places: places(again.door), said: again.relayLines().filter((line) => line.includes("calls the present one only")).length }).toEqual({ places: [next.address, undefined], said: 1 });
+    // A person ends it as before, and then nothing is wrong with the file any more.
+    await again.door.setRelay(next.address, null);
+    expect(existsSync(note)).toBe(false);
   });
 
   test("stay as they are while nobody can read app.json", async () => {

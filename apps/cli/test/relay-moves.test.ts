@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appConfigPath, writeAppConfig } from "@aaroncx/engine";
 import { type DaemonInfo, type DeviceSummary, parseProofPairingLink, type ProofPairingLink, relayName, type WaysResponse } from "@aaroncx/protocol";
@@ -369,9 +369,16 @@ Pocket has not heard of the relay at ${second.address} yet. ${STRANDED}
   test("ends with the other one where nobody names one, and that is said", async () => {
     const { first, second, places, expose, unexpose, home } = await exposed("Pocket");
     await expose(second);
-    const terminal = new FakeTerminal();
-    expect(await unexposeDoor({ tailscale: undefined, terminal, configPath: appConfigPath({ MONAD_HOME: home }) })).toBe(0);
-    expect(terminal.output).toContain(`\nmonadd still calls the relays at ${second.address} and ${first.address}. monad device unexpose --relay ends that.\n`);
+    const without = async (): Promise<string> => {
+      const terminal = new FakeTerminal();
+      expect(await unexposeDoor({ tailscale: undefined, terminal, configPath: appConfigPath({ MONAD_HOME: home }) })).toBe(0);
+      return terminal.output;
+    };
+    expect(await without()).toContain(`\nmonadd still calls the relays at ${second.address} and ${first.address}. monad device unexpose --relay ends that.\n`);
+    writeFileSync(join(home, "relay-before.json"), "", { mode: 0o600 });
+    expect(await without()).toContain(
+      `\nmonadd still calls the relay at ${second.address}. monad device unexpose --relay ends that. There is a note of another one from before, which cannot be read: ${join(home, "relay-before.json")} is not what monadd wrote.\n`,
+    );
     const { code, text } = await unexpose();
     expect({ code, places: await places() }).toEqual({ code: 0, places: [undefined, undefined] });
     expect(text).toStartWith(`monadd calls no relay any more, neither ${second.address} nor ${first.address}, and what came through them was cut. A relay that you run goes on until you stop it.\n`);

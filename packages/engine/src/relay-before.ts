@@ -15,40 +15,76 @@ export function relayBeforePath(env: Record<string, string | undefined> = proces
   return join(monadStateDir(env), "relay-before.json");
 }
 
-const RelayBeforeSchema = z.object({ relay: RelayAddressSchema, before: RelayAddressSchema });
+const RelayBeforeSchema = z
+  .object({
+    /** The one in app.json for which this counts. */
+    relay: RelayAddressSchema,
+    before: RelayAddressSchema,
+    /** The one of the two that monadd found on this computer and not at its address, where that is known. */
+    here: RelayAddressSchema.optional(),
+  })
+  .refine(({ relay, before }) => relay !== before);
+export type RelayBefore = z.infer<typeof RelayBeforeSchema>;
 
-/**
- * The relay from before, where the file was written for `relay`, the one in app.json. Otherwise somebody has named another one since, an
- * older monadd or a person in the file, and what was before that one is over: nothing that somebody ended comes back.
- */
-export function readRelayBefore(relay: string | undefined, path = relayBeforePath()): string | undefined {
+/** One for each relay that app.json can name at this moment: two only while that is being written. */
+const FileSchema = z.array(RelayBeforeSchema);
+
+function readFile(path: string): RelayBefore[] {
+  let fd: number;
   try {
-    const fd = openSync(path, "r");
-    try {
-      checkOwnFile(fd, path, "monadd");
-      const noted = RelayBeforeSchema.parse(JSON.parse(readFileSync(fd, "utf8")));
-      return noted.relay === relay && noted.before !== relay ? noted.before : undefined;
-    } finally {
-      closeSync(fd);
+    fd = openSync(path, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return [];
     }
-  } catch {
-    return undefined;
+    throw error;
+  }
+  try {
+    checkOwnFile(fd, path, "monadd");
+    try {
+      return FileSchema.parse(JSON.parse(readFileSync(fd, "utf8")));
+    } catch {
+      throw new Error(`${path} is not what monadd wrote`);
+    }
+  } finally {
+    closeSync(fd);
   }
 }
 
 /**
- * Names the relay in app.json, with null for none, and the one that is called beside it. Each step leaves something that is true: a file for a
- * relay that app.json does not name counts for nothing, so it is written first and removed last.
+ * The relay from before, where the file was written for `relay`, the one in app.json. Otherwise somebody has named another one since, an
+ * older monadd or a person in the file, and what was before that one is over: nothing that somebody ended comes back. Throws where nobody can make
+ * anything of the file, or another user could have written it: then there was a relay, and nobody can say which.
  */
-export function saveAppRelays(relay: string | null, before: string | undefined, configPath = appConfigPath()): void {
+export function readRelayBefore(relay: string | undefined, path = relayBeforePath()): RelayBefore | undefined {
+  return readFile(path).find((noted) => noted.relay === relay);
+}
+
+/**
+ * Names the relay in app.json, with null for none, and the one that is called beside it, with `here` where one of the two is on this computer. Each
+ * step leaves something that is true: while app.json is written this file has what counts before it and what counts behind it.
+ */
+export function saveAppRelays(relay: string | null, { before, here }: { before?: string; here?: string } = {}, configPath = appConfigPath()): void {
   const path = join(dirname(configPath), "relay-before.json");
   // One that cannot be read throws here, before anything was changed.
-  ensureAppConfig(configPath);
-  if (relay !== null && before !== undefined) {
-    replaceOwnFile(path, `${JSON.stringify({ relay, before })}\n`);
-  }
-  saveAppWay({ relay }, configPath);
+  const { relay: present } = ensureAppConfig(configPath);
+  const write = (notes: RelayBefore[]): void => replaceOwnFile(path, `${JSON.stringify(notes)}\n`);
   if (relay === null || before === undefined) {
+    saveAppWay({ relay }, configPath);
     rmSync(path, { force: true });
+    return;
+  }
+  const next = { relay, before, ...(here === relay || here === before ? { here } : {}) };
+  write([next, ...(relay === present ? [] : notedFor(present, path))]);
+  saveAppWay({ relay }, configPath);
+  write([next]);
+}
+
+/** What the file has for the relay that app.json still names. A file that nobody can read has nothing that could be kept. */
+function notedFor(relay: string | undefined, path: string): RelayBefore[] {
+  try {
+    return readFile(path).filter((noted) => noted.relay === relay);
+  } catch {
+    return [];
   }
 }

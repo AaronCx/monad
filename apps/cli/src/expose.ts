@@ -293,8 +293,13 @@ export async function unexposeDoor(deps: DoorDeps): Promise<number> {
     say("The door for the home network is still open. monad device unexpose --home closes it.");
   }
   if (relay !== undefined) {
-    const before = readRelayBefore(relay, relayBeforePath({ MONAD_HOME: dirname(deps.configPath) }));
-    say(`monadd still calls the relay${before === undefined ? ` at ${relay}` : `s at ${relay} and ${before}`}. monad device unexpose --relay ends that.`);
+    let [before, why]: Array<string | undefined> = [];
+    try {
+      before = readRelayBefore(relay, relayBeforePath({ MONAD_HOME: dirname(deps.configPath) }))?.before;
+    } catch (error) {
+      why = ` There is a note of another one from before, which cannot be read: ${error instanceof Error ? error.message : String(error)}.`;
+    }
+    say(`monadd still calls the relay${before === undefined ? ` at ${relay}` : `s at ${relay} and ${before}`}. monad device unexpose --relay ends that.${why ?? ""}`);
   }
   if (code === 0 && (home || relay !== undefined)) {
     say(

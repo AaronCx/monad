@@ -194,6 +194,8 @@ export class AppDoor {
   private removed: { until: number; timer: ReturnType<typeof setTimeout> } | undefined;
   private closed = false;
   private lastConfigError: string | undefined;
+  /** The same of the file with the relay from before. */
+  private lastBeforeError: string | undefined;
   /** Asked for once: the next monadd has a name that was changed since. */
   private computerName: string | undefined;
   private readonly stopObserving: () => void;
@@ -331,10 +333,27 @@ export class AppDoor {
   /** The relays that the person named, the present one first. Those whose lines are there, where app.json cannot be read now. */
   private namedRelays(): string[] {
     const relay = this.config()?.relay;
+    const called = this.relays.map(({ address }) => address);
     if (this.lastConfigError !== undefined) {
-      return this.relays.map(({ address }) => address);
+      return called;
     }
-    return [relay, readRelayBefore(relay, relayBeforePath({ MONAD_HOME: dirname(this.options.configPath) }))].filter((address) => address !== undefined);
+    return [relay, this.relayBefore(relay, called)].filter((address) => address !== undefined);
+  }
+
+  /** The one that is called beside `relay`, the one in app.json. Where its file cannot be read it is the one that is `called` beside that now: only a person ends it. */
+  private relayBefore(relay: string | undefined, called: readonly string[]): string | undefined {
+    try {
+      const noted = readRelayBefore(relay, relayBeforePath({ MONAD_HOME: dirname(this.options.configPath) }));
+      this.lastBeforeError = undefined;
+      return noted?.before;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message !== this.lastBeforeError) {
+        this.log(`monadd: cannot tell which relay was there before the present one: ${message}. Where monadd calls it now, it goes on. From the next start on it calls the present one only`);
+        this.lastBeforeError = message;
+      }
+      return relay === this.presentRelay ? called.find((address) => address !== relay) : undefined;
+    }
   }
 
   /** How the line to a relay stands that the person named. */
@@ -395,7 +414,7 @@ export class AppDoor {
       if (relay !== null && phones.length === 0) {
         ensureAppKeys(this.keysPath);
       }
-      saveAppRelays(relay, stays === relay ? undefined : stays, this.options.configPath);
+      saveAppRelays(relay, { before: stays === relay ? undefined : stays }, this.options.configPath);
     } catch (error) {
       return refusal(500, "app_config", error instanceof Error ? error.message : String(error));
     }
