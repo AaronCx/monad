@@ -5,7 +5,7 @@ import Testing
 @testable import MonadModels
 
 /// A sheet of a new session on a phone that is in front, with a computer that takes photos.
-@MainActor private struct StartStage {
+@MainActor struct StartStage {
     typealias Provider = FakeMachine.Provider
     nonisolated static let studio = Provider("studio", ["qwen", "blind"], address: "one", isHere: true, sees: ["qwen": true, "blind": false])
     nonisolated static let pc = Provider("pc", ["llama", "mute"], address: "two", sees: ["llama": true])
@@ -18,9 +18,10 @@ import Testing
     let new: NewSessionModel
     var machine: MachineModel { app.machines[0] }
 
-    init(on backend: String = claude, others: [FakeMachine] = [], lock: PhoneLock = PhoneLock()) async throws {
+    init(on backend: String = claude, takesFiles: Bool = false, others: [FakeMachine] = [], lock: PhoneLock = PhoneLock()) async throws {
         let host = host, line = Line(host), read = read
         await host.set(takesPhotos: true)
+        await host.set(takesFiles: takesFiles)
         await host.set(providers: [Self.pc, Self.studio])
         self.line = line
         var services = environment([host] + others)
@@ -48,6 +49,7 @@ import Testing
         new.model = item
     }
     func choose(_ photos: Photo...) async { await new.tray.add(photos.map { photo in { photo } }) }
+    func choose(files: FileLoad...) async { await new.tray.add(files: files) }
 
     /// All of it was on screen, and for a moment.
     func readPage() async throws {
@@ -78,7 +80,7 @@ import Testing
 
     /// The words and the files of a start share one room too.
     @Test func whatIsTooLongDoesNotStart() async throws {
-        let stage = try await StartStage(), new = stage.new
+        let stage = try await StartStage(takesFiles: true), new = stage.new
         new.tray.show([Attachment(sha256: String(repeating: "a", count: 64), name: "build.log")], files: [String(repeating: "a", count: 64): KnownFile(size: 262_140)])
         new.text = "look"
         #expect(new.whyNotThese == nil && new.canStart)
