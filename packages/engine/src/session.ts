@@ -2089,8 +2089,12 @@ export class SessionManager {
    * checked the signature, and that it covered this choice. Throws PermissionsRefusedError where it is not possible
    * (whyItAsks), and SessionWriteError "turn_running" while an answer or a switch of the mode runs: nobody chose it for
    * what that does. A question that is open stays a person's. "same" when it is so already, which changes nothing.
+   *
+   * `stillCounts` is asked in the step that writes it: whether what was signed was not taken back meanwhile. Another monadd on the same
+   * database can have given the session to another AI since the signature was checked (takeBackNumbers), or had it ask. Where it does not
+   * count any more, that is SessionWriteError "permissions_changed", as where who says yes has changed.
    */
-  setPermissions(id: SessionId, to: Unasked, by: { deviceId: string; name: string }): "same" | "changed" {
+  setPermissions(id: SessionId, to: Unasked, by: { deviceId: string; name: string }, stillCounts: () => boolean = () => true): "same" | "changed" {
     const from = this.permissionsNow(id);
     const record = this.mustGet(id);
     if (record.status === "closed" || this.closing.has(id)) {
@@ -2122,7 +2126,10 @@ export class SessionManager {
     };
     try {
       this.appendAndPublish(id, "permissions_changed", payload, () => {
-        this.store.setPermissions(id, was, { permissions: to, deviceId: by.deviceId, pid: this.pid });
+        this.store.setPermissions(id, was, { permissions: to, deviceId: by.deviceId, pid: this.pid }); // From here on nobody else writes.
+        if (!stillCounts()) {
+          throw new PermissionsMovedError(`what was signed for session ${id} was taken back meanwhile`);
+        }
         this.countFree(session); // Before the event is handed out, which can start a look at the session.
       });
     } catch (error) {

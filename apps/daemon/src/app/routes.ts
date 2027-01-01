@@ -129,6 +129,11 @@ export interface RouteContext {
   query: unknown;
   /** Whether the dispatcher verified a signature of this request (a route of a signed kind, or one whose signature was due). */
   signed: boolean;
+  /**
+   * Whether no open number was taken back since this request spent its own for a signature (AppDoor.askAgain). Another monadd on the same
+   * database can do that while a handler works, so one that writes down what somebody signed asks this in the step that writes it.
+   */
+  stillCounts: () => boolean;
   /** For "device+signature-on-question": keeps what this request is answered, for the same one again. The first counts. */
   keepReply?: (reply: KeptReply) => void;
 }
@@ -575,7 +580,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
     signatureRefused,
     handle(ctx) {
       if (parseBody(ctx, EmptyBodySchema)) {
-        answer(ctx, ctx.services.writing.stopAsking(device(ctx), param(ctx, "id"), (ctx.query as StopAskingQuery).permissions));
+        answer(ctx, ctx.services.writing.stopAsking(device(ctx), param(ctx, "id"), (ctx.query as StopAskingQuery).permissions, ctx.stillCounts));
       }
     },
   },

@@ -546,6 +546,40 @@ describe("the way back from a phone", () => {
     }
   });
 
+  test("at another monadd counts too where a signed request is just being taken in here: what was signed for the other AI does not hold for the first one", async () => {
+    for (const [moment, moves] of [["before the chat is read", true], ["before it is written", true], ["before the chat is read", false]] as const) {
+      const { manager, store, door, phone, dbPath, stoodIn, signs } = await setup();
+      door.devices.allow("skip", [phone.deviceId as string]);
+      const id = await stoodIn();
+      const [otherStore, otherDevices] = [new SessionStore({ dbPath }), new DeviceStore({ dbPath })];
+      cleanups.push(() => void [otherStore, otherDevices].forEach((each) => each.close()));
+      /** What the other one writes as it gives the chat back, or as somebody there has the chat ask again. */
+      const writes = () => {
+        otherDevices.dropNumbers();
+        if (moves) {
+          const handover = { why: "back", from: { backend: "codex-acp", name: "Codex" }, to: { backend: "claude-acp", name: "Claude" } };
+          otherStore.append(id, "error", { message: "Claude goes on here.", notice: true, handover }, () => otherStore.next.goBack(id, CODEX));
+        }
+      };
+      const request = await signs(id, "asking");
+      const first = <How extends unknown[], Result>(act: (...how: How) => Result) => (...how: How): Result => {
+        writes();
+        return act.apply(door.devices, how);
+      };
+      // Its number is spent by then. The phone is noted as seen next, and whether it may choose this is the last thing that is asked.
+      if (moment === "before the chat is read") {
+        spyOn(door.devices, "touch").mockImplementationOnce(first(DeviceStore.prototype.touch));
+      } else {
+        spyOn(door.devices, "may").mockImplementationOnce(first(DeviceStore.prototype.may));
+      }
+      const answer = await phone.deliver(request);
+      const backend = moves ? "claude-acp" : "codex-acp";
+      expect([moment, refusal(answer), store.get(id)?.backend, manager.permissionsOf(id).permissions]).toEqual([moment, [409, "permissions_changed"], backend, "ask"]);
+      // What somebody signs from now on counts.
+      expect((await phone.deliver(await signs(id, "asking"))).json).toMatchObject({ backend, permissions: "skip" });
+    }
+  });
+
   test("that joins one which runs already did not do it: the audit names nobody twice, and a phone that is gone by then hears nothing", async () => {
     for (const [first, isRevoked] of [["computer", false], ["computer", true], ["phone", false], ["phone", true]] as const) {
       const { manager, store, door, phone, vendors, stoodIn, back, lines, audit } = await setup();

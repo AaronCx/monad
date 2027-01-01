@@ -682,14 +682,15 @@ export class AppWriting {
 
   /**
    * POST /app/v1/sessions/:id/asking, signed: from here on not a person says yes in a session, between two answers and where
-   * it is possible (SessionManager.setPermissions). Choosing what is so already changes nothing.
+   * it is possible (SessionManager.setPermissions). Choosing what is so already changes nothing. `stillCounts` is the request's
+   * (RouteContext).
    */
-  stopAsking(device: DeviceRecord, id: SessionId, permissions: Exclude<Permissions, "ask">): Outcome<SessionSummary> {
+  stopAsking(device: DeviceRecord, id: SessionId, permissions: Exclude<Permissions, "ask">, stillCounts: () => boolean): Outcome<SessionSummary> {
     if (!this.options.manager.get(id)) {
       return no("not_found");
     }
     try {
-      this.options.manager.setPermissions(id, permissions, { deviceId: device.id, name: device.name });
+      this.options.manager.setPermissions(id, permissions, { deviceId: device.id, name: device.name }, stillCounts);
     } catch (error) {
       return this.refusalOf(error, device, permissions, id);
     }
