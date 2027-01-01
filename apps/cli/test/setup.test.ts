@@ -159,7 +159,8 @@ describe("monad setup", () => {
     await waitFor(() => terminal.output.includes("Confirmed."), "the confirmation");
     await phone.collect();
     const code = await setting;
-    expect({ code, end: terminal.output.split("\n").slice(-4, -2) }).toEqual({ code: 0, end: ["", "Everything is set up."] });
+    expect({ code, end: terminal.output.split("\n").slice(-5, -3) }).toEqual({ code: 0, end: ["", "Everything is set up."] });
+    expect(terminal.output).toEndWith("When this one may fall asleep: monad daemon awake\n");
     expect(terminal.questions.slice(0, 4).map((question) => question.trim())).toEqual([START, FOLDER, PUBLISH, PAIR]);
     const handle = await running();
     expect((await daemonProjectControl(handle).list()).map(({ path, kind }) => [path, kind])).toEqual([[at, "folder"]]);

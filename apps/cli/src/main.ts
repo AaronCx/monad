@@ -12,6 +12,7 @@ import {
   type SessionMode,
   type SessionRecord,
 } from "@aaroncx/protocol";
+import { cmdAwake } from "./awake.ts";
 import { cmdBack } from "./back.ts";
 import { writeRunBanner } from "./banner.ts";
 import { cmdChecks } from "./checks.ts";
@@ -82,6 +83,11 @@ function usage(): string {
     "  daemon start|stop|status         manage monadd",
     "  daemon install|uninstall         whether monadd starts by itself when you sign in",
     "                                   to this computer, and again after a crash",
+    "  daemon awake [always|turns|never]",
+    "                                   whether monadd keeps this computer from falling",
+    "                                   asleep: while it is plugged in, only while it is",
+    "                                   needed (the default), or not at all. Alone it says",
+    "                                   how it is now",
     "  device pair [--name <text>]      pair a phone: it scans a code, you type here",
     "                                   the six digits it shows",
     "  device list                      the paired phones",
@@ -418,8 +424,11 @@ async function cmdDaemon(argv: string[]): Promise<void> {
       }
       return;
     }
+    case "awake":
+      process.exit(await cmdAwake(argv.slice(1)));
+      break;
     default:
-      fail("daemon needs one of: start, stop, status, install, uninstall");
+      fail("daemon needs one of: start, stop, status, install, uninstall, awake");
   }
 }
 
