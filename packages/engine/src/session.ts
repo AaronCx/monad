@@ -2414,7 +2414,7 @@ export class SessionManager {
     const message = options?.message;
     let kept: KeptBack | undefined;
     let mark: string | undefined; // Where the settings said that the provider is as the backend heard what to run on.
-    let moved = false; // It is another provider, address or key since then, so the message goes there, or with that.
+    let moved = false; // It is another AI, provider, address or key since then, so the message goes there, or with that.
     let deciding: Deciding | undefined; // Of the vendor that has the message, when that decides by itself.
     let looks: ReturnType<typeof setInterval> | undefined; // Whether it still may (checkDeciding).
     let asks = false; // It may not any more, or cannot, so the message goes to one that asks.
@@ -2435,7 +2435,7 @@ export class SessionManager {
       }
       const provider = providerName(runsOn.backend);
       const isNext = session.takeover?.next !== undefined; // Until here the session was another one's.
-      moved = outdated || (!isNext && providerName(this.mustGet(id).backend) !== provider) || this.receiverOf?.(runsOn.backend)?.mark !== mark;
+      moved = outdated || (!isNext && !leadsAsBefore(runsOn.backend, this.mustGet(id).backend)) || this.receiverOf?.(runsOn.backend)?.mark !== mark;
       if (moved) {
         session.sent = false;
         throw new Error("the provider or its settings changed before the message was sent");
@@ -2488,6 +2488,9 @@ export class SessionManager {
         } catch (error) {
           if (moved) {
             runsOn = next?.state === "starts" ? runsOn : runOptions(this.mustGet(id));
+            if (session.runs !== startedFor(runsOn)) {
+              [backend, deciding] = [undefined, undefined]; // Another AI has the session, by another monadd, and with that the message.
+            }
             continue;
           }
           if (error instanceof CannotDecideError && !kept && !session.sent) {
@@ -4372,6 +4375,11 @@ function withDecider(params: SessionNotification, asked: Set<string> | undefined
 function providerName(backend: string): string | undefined {
   const spec = parseBackendId(backend);
   return spec?.kind === "claude-local" || (spec?.kind === "native" && spec.baseURL === undefined) ? spec.provider : undefined;
+}
+
+/** Whether a session that is on `now` is with the same harness still as on `was`, and with the same provider: another model of that changes neither. */
+function leadsAsBefore(was: string, now: string): boolean {
+  return parseBackendId(was)?.kind === parseBackendId(now)?.kind && providerName(was) === providerName(now);
 }
 
 function runOptions({ backend, model, effort }: RunOptions): RunOptions {

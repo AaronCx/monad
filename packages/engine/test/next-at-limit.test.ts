@@ -1022,6 +1022,32 @@ describe("after the next one has the message", () => {
   });
 });
 
+describe("another monadd on the same database", () => {
+  test("gives the chat to another AI as a message is about to go out here: it goes to that one, and never to the one from before", async () => {
+    for (const to of [LOCAL, CODEX]) {
+      const s = monad();
+      const id = await s.session();
+      await s.say(id, "one", "1");
+      const held = gate();
+      s.vendors["claude-acp"] = { sending: held.wait };
+      s.send(id, "two");
+      await held.reached;
+      const handover = { why: "limit", from: { backend: CLAUDE.backend, name: CLAUDE.name }, to: { backend: to.backend, name: to.name } };
+      const agreed: Array<[string, string]> = to === LOCAL ? [["ollama", LOCAL.mark]] : [];
+      const { store } = monad({ home: s.home });
+      store.append(id, "error", { message: "Another one goes on.", notice: true, handover }, () => store.next.passOn(id, { was: CLAUDE, to, agreed }));
+      const two = await s.nextTurn(held.go);
+      expect([two.record.backend, heard(two), wordsOf(two), s.closed]).toEqual([to.backend, ["person: one", "Claude: 1"], ["two"], ["claude-acp"]]);
+      two.says("2");
+      two.end();
+      await s.isOver(id);
+      expect(s.log(id).slice(-2)).toEqual(["says: 2", `end of ${to.backend}: end_turn`]);
+      const three = await s.say(id, "three");
+      expect([three.record.backend, heard(three), s.turns.length]).toEqual([to.backend, undefined, 3]);
+    }
+  });
+});
+
 describe("the next one that does not come to it", () => {
   const fails = async (vendor: Vendor, why: string, options: Parameters<typeof monad>[0] = {}) => {
     const { id, turn, ...s } = await working({ list: [CODEX, OPENCODE], ...options });
