@@ -14,6 +14,15 @@ const NAMES = new Map([
 /** The name of such a program for people, by the id of its backend; undefined for any other backend. */
 export const gatedHarness = (backend: string): string | undefined => NAMES.get(parseBackendId(backend)?.kind ?? "");
 
+/**
+ * What a chat calls the harness that has it, in its lines and in the record for the next one. Undefined where the id of the backend names a
+ * model, which goes by its own name.
+ */
+export function harnessName(backend: string): string | undefined {
+  const kind = parseBackendId(backend)?.kind;
+  return kind === "claude-acp" ? "Claude" : kind === "claude-local" ? undefined : gatedHarness(backend);
+}
+
 /** What somebody hears who wants one for anything but a session to talk with; undefined where the backend can be had for that. */
 export function onlyTalks(backend: string): string | undefined {
   const name = gatedHarness(backend);

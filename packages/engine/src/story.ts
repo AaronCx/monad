@@ -1,6 +1,7 @@
 import { redactSecretsInWindow } from "@aaroncx/checks";
-import { CUT_OFF_META_KEY, parseBackendId, PICTURE_KIND, sha256Hex } from "@aaroncx/protocol";
+import { CUT_OFF_META_KEY, PICTURE_KIND, sha256Hex } from "@aaroncx/protocol";
 import { attachmentOf, shownSize } from "./attachments.ts";
+import { harnessName } from "./gated-harness.ts";
 import { PRINTED_META_KEY, pieceOf, withPrinted } from "./printed.ts";
 import { type LogEntry, sessionUpdateOf, textChunkOf } from "./summary.ts";
 
@@ -798,12 +799,6 @@ function nameIn(name: string, shown: Shown): string {
 
 // ---------------------------------------------------------------- the sentences around it
 
-/** What the sentences call a harness. Anything that has a model in its name is another AI there. */
-function harnessName(backend: string): string {
-  const names: Record<string, string> = { "claude-acp": "Claude", "codex-acp": "Codex", "opencode-acp": "opencode" };
-  return names[parseBackendId(backend)?.kind ?? ""] ?? "another AI";
-}
-
 interface Frame {
   /** Whether anything was done for the message that goes on. */
   hasNow: boolean;
@@ -832,7 +827,7 @@ function frameOf(
   sha256: string,
   { hasNow, hasUnknown, hasCalls, hasChanged }: Frame,
 ): { head: string; end: string; tail: string } {
-  const other = harnessName(before);
+  const other = harnessName(before) ?? "another AI"; // The name of a model is a server's, and nothing of a server's stands out here.
   const end = `[End of record ${sha256}]`;
   const { answered } = situation;
   const hadLimit = answered !== undefined;
