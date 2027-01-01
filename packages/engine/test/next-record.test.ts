@@ -354,6 +354,21 @@ describe("the first AI, once it has the session again", () => {
   });
 });
 
+test("another local model in Claude Code gets a program of its own, since each has the one model that it was started for", async () => {
+  const s = monad();
+  const local = (name: string) => ({ backend: `claude-local:ollama/${name}`, name });
+  const id = await s.session();
+  await s.say(id, "one");
+  s.passOn(id, CLAUDE, local("a"));
+  await s.say(id, "two");
+  // Another monadd brings Claude back and passes the session on again, while the program of the first time still runs here.
+  const other = monad(s.home);
+  other.goBack(id, local("a"), CLAUDE);
+  other.passOn(id, CLAUDE, local("b"));
+  await s.say(id, "three");
+  expect([s.turns.map(({ backend }) => backend), s.closed]).toEqual([["claude-acp", "claude-local:ollama/a", "claude-local:ollama/b"], ["claude-acp", "claude-local:ollama/a"]]);
+});
+
 describe("monad's own loop", () => {
   test("gets its messages as they are, and goes on in the same one with another provider's model", async () => {
     const s = monad(newDir(), { receiverOf: () => ({ mark: "m", ask: "It gets this chat." }) });

@@ -3904,9 +3904,13 @@ function runOptions({ backend, model, effort }: SessionRecord): RunOptions {
   return { backend, model, effort };
 }
 
-/** What a backend is started for. Only monad's own loop goes on with another provider's model in the same one (SessionBackend.useOptions). */
+/**
+ * What a backend is started for. Only monad's own loop goes on with another provider's model in the same one (SessionBackend.useOptions), and
+ * Claude Code on a local model takes no other one at all: it has that of its start, which its id names.
+ */
 function startedFor({ backend, model }: RunOptions): string {
-  return parseBackendId(backend)?.kind === "native" ? "native" : aiOf(backend, model);
+  const kind = parseBackendId(backend)?.kind;
+  return kind === "native" ? kind : kind === "claude-local" ? backend : aiOf(backend, model);
 }
 
 /**
