@@ -59,10 +59,10 @@ public enum PhotoLook: Equatable, Sendable {
 
     /// Whether the computer has it, as far as this start of the app knows.
     func isThere(_ sha256: String) -> Bool { there.contains(sha256) }
-    /// Said of the photos of what did not go out. One that is on its way can have arrived before its answer.
-    func stay(_ photos: [Attachment], on machine: String) -> String? {
-        let coming = photos.count { ways[$0.sha256] != nil }
-        return PhotoWords.stay(Things(photos: photos.count { isThere($0.sha256) } + coming), isSure: coming == 0, on: machine)
+    /// Said of the photos and files of what did not go out. One that is on its way can have arrived before its answer. `things`: which of them are what.
+    func stay(_ all: [Attachment], on machine: String, as things: @MainActor ([Attachment]) -> Things) -> String? {
+        let coming = all.filter { ways[$0.sha256] != nil }
+        return PhotoWords.stay(things(all.filter { isThere($0.sha256) } + coming), isSure: coming.isEmpty, on: machine)
     }
     /// The computer said that one of them is not there.
     func forget(_ sha256: [String]) { there.subtract(sha256) }

@@ -85,8 +85,12 @@ public final class PhotoTray {
     private func things(_ isMeant: (Item) -> Bool) -> Things {
         Things(photos: items.count { $0.file == nil && isMeant($0) }, files: items.count { $0.file != nil && isMeant($0) })
     }
-    /// How many cannot go out yet.
-    public var making: Int { items.count { $0.sha256 == nil } }
+    /// Those that cannot go out yet: they are read, or somebody is asked about them.
+    var unfinished: Things { things { $0.sha256 == nil } }
+    public var making: Int { unfinished.count }
+    var gone: Things { things(\.isGone) }
+    /// What is known of a text file. Nil of a photo, and of what is not here.
+    func file(_ sha256: String) -> KnownFile? { items.first { $0.sha256 == sha256 }?.file?.known }
     /// For how many more there is room. A message of another program that was taken back can have more than this app chooses.
     public var room: Int { max(0, Self.most - items.count) }
 
@@ -206,8 +210,8 @@ public final class PhotoTray {
         let what: Things = file == nil ? 1 : .file
         if let other = items.firstIndex(where: { $0.sha256 == one.sha256 }) {
             if items[other].isGone {
-                // It is here again.
-                items[other].isGone = false
+                // It is here again. What the phone took for a photo can turn out to be a text.
+                (items[other].isGone, items[other].file) = (false, items[other].file ?? file)
                 made(one)
                 tally.came += what
             } else { tally.twice += what }
@@ -292,6 +296,12 @@ public final class PhotoTray {
         items = all.map { one in Item(id: UUID(), sha256: one.sha256, file: files[one.sha256].map { ChosenFile(name: one.name, known: $0) }) }
         asked = [:]
         (notice, asksWhy) = (words, false)
+    }
+
+    /// Its bytes came, and it is no photo. It keeps the name by which it would have gone out.
+    func isFile(_ sha256: String, _ known: KnownFile) {
+        guard let index = items.firstIndex(where: { $0.sha256 == sha256 }), let name = attachments.first(where: { $0.sha256 == sha256 })?.name else { return }
+        items[index].file = ChosenFile(name: name, known: known)
     }
 
     /// It is nowhere to be found.
