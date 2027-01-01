@@ -44,7 +44,7 @@ export function around(control: PairingControl, { home = newHome(), answers = []
     ssh: (target) => new Ssh(target, over.interactive, server.ssh, platform),
     isPublic: (address) => address === "127.0.0.1",
     home,
-    comesBack: "can-install",
+    comesBack: { by: "can-install", here: "this Mac" },
     askForMs: 0,
   });
   const sshCalls = () => {

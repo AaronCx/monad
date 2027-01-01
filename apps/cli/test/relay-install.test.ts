@@ -502,7 +502,7 @@ describe("ssh", () => {
   test("where it cannot be started, that is said", async () => {
     const ssh = new Ssh(TARGET, false, [join(tmpdir(), "no-ssh-here")]);
     const folder = (ssh as unknown as { folder?: string }).folder;
-    const deps: RelayDeps = { terminal: new FakeTerminal(), control: scripted().control, ssh: () => ssh, isPublic, home: newHome(), comesBack: "by-hand" };
+    const deps: RelayDeps = { terminal: new FakeTerminal(), control: scripted().control, ssh: () => ssh, isPublic, home: newHome(), comesBack: { by: "by-hand", here: "this computer" } };
     const error = await installRelay(deps, { ...nothing, server: TARGET }).then(() => undefined, (reason: Error) => reason);
     expect(error?.message).toStartWith("there is no ssh on this computer.");
     // And nothing of it stays.
