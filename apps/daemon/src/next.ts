@@ -115,8 +115,9 @@ export class NextList implements NextAis {
   }
 
   /**
-   * Of opencode it is known once a look at it has ended, and until then this is what the person agreed to. So ask `whyNotNow` too, which
-   * looks first and then holds the mark against that of the list.
+   * Of opencode this is what its last look saw. Of a model that was not in that, it is what the person agreed to: monadd may not have
+   * looked yet, and somebody can have signed in since. So ask `whyNotNow` too, which looks first and then holds the mark against that of
+   * the list.
    */
   receiverOf(ai: RunOptions): Receiver | undefined {
     return this.receiver(ai, this.known([]));
@@ -203,7 +204,7 @@ export class NextList implements NextAis {
   private receiver(ai: RunOptions, known: Known): Receiver | undefined {
     const { backend, model } = ai;
     if (backend === OPENCODE) {
-      const found = known.opencode ? known.opencode.get(model ?? "") : agreedTo(ai, known);
+      const found = known.opencode?.get(model ?? "") ?? agreedTo(ai, known);
       return found && { mark: found.mark, ask: found.ask };
     }
     if (backend === "claude-acp" && known.isClaudeElsewhere) {

@@ -164,7 +164,7 @@ describe("who gets a chat", () => {
     expect(nobody.map((ai) => next.receiverOf(ai))).toEqual(nobody.map(() => undefined));
   });
 
-  test("of opencode is what was agreed to until a look at it has ended", () => {
+  test("of opencode is what was agreed to while no look at it has that model", async () => {
     now.receivers = undefined;
     expect(next.receiverOf(GPT)).toBeUndefined();
     now.receivers = [CHATGPT];
@@ -172,6 +172,11 @@ describe("who gets a chat", () => {
     now.receivers = undefined;
     expect(next.receiverOf(GPT)).toEqual({ mark: CHATGPT.mark, ask: CHATGPT.ask });
     expect(next.receiverOf({ ...GPT, model: "openai/other" })).toBeUndefined();
+    // Nobody was signed in an hour ago, which is no answer for now: the look for that is the one of whyNotNow.
+    now.receivers = [];
+    expect([next.receiverOf(GPT)?.mark, await whyNot(GPT)]).toEqual([CHATGPT.mark, "is not signed in with OpenAI"]);
+    now.receivers = [{ ...CHATGPT, mark: "openai, OpenAI" }];
+    expect([next.receiverOf(GPT)?.mark, await whyNot(GPT)]).toEqual(["openai, OpenAI", "is set up in another way than you agreed to"]);
   });
 });
 
