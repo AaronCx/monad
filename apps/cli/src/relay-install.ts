@@ -273,6 +273,8 @@ interface Put {
   elsewhere?: string;
   /** What monadd calls now. */
   before?: string;
+  /** That was this same relay, at the port that it had until now. */
+  movedFrom?: number;
   /** The other server that install was at before. What it put there stays until somebody takes it off. */
   left?: string;
   /** Install was at this server before. */
@@ -283,7 +285,7 @@ interface Put {
 
 /** What the person reads before the yes. */
 function plan(
-  { look, host, port, target, mine, before, left, isKnown, elsewhere, onlyIPv6 }: Omit<Put, "address" | "addresses" | "again"> & { mine: boolean; onlyIPv6: boolean },
+  { look, host, port, target, mine, before, left, isKnown, elsewhere, onlyIPv6 }: Omit<Put, "address" | "addresses" | "movedFrom" | "again"> & { mine: boolean; onlyIPv6: boolean },
 ): string {
   const there = look.computers.length - (mine ? 1 : 0);
   const script = Math.round(serverScript().length / 1024);
@@ -341,7 +343,8 @@ function plan(
   ].join("\n");
 }
 
-function whereItIsClosed({ look, host, port, address, before, again }: Put, closed: Asked[]): string {
+function whereItIsClosed(put: Put, closed: Asked[]): string {
+  const { look, host, port, address, before, movedFrom, again } = put;
   const ownFirewall = ["other", "unknown"].includes(look.firewall);
   const sudo = sudoThere(look);
   return [
@@ -357,9 +360,14 @@ function whereItIsClosed({ look, host, port, address, before, again }: Put, clos
           "    nftables with rules of its own: let the port in there, above the line that turns away the rest",
         ]
       : []),
-    before === address ? "monadd goes on trying." : "monadd was not told of this relay, so nothing has changed for your phones.",
+    before === address ? "monadd goes on trying." : movedFrom === undefined ? "monadd was not told of this relay, so nothing has changed for your phones." : afterMove(put),
     `When the port is open, run the same again: ${again}`,
   ].join("\n");
+}
+
+/** When the port is another one than before and monadd got no line there. */
+function afterMove({ port, movedFrom }: Put): string {
+  return `monadd still calls port ${movedFrom} of the server, and the relay is at port ${port} now. So no phone gets through from outside until monadd reaches it there.`;
 }
 
 /** Why a relay that answers at the address is not shown to be the one that was just put on the server, or undefined. */
@@ -457,6 +465,8 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       addresses: where.addresses,
       elsewhere: sshAddresses.some((each) => where.addresses.includes(each)) ? undefined : sshHost,
       before: now.ways.relay?.address,
+      movedFrom:
+        look.relay === "ours" && look.port !== undefined && look.port !== port && now.ways.relay?.address === (await addressThere(saved, ssh, look)) ? look.port : undefined,
       left: saved === undefined ? note?.server : undefined,
       isKnown: saved !== undefined,
       again: `monad relay install ${target}${flags.address === undefined ? "" : ` --address ${host}`}`,
@@ -531,7 +541,7 @@ async function tellMonadd(deps: RelayDeps, put: Put): Promise<number> {
       say("monadd goes on trying.");
     } else {
       const back = await control.setRelay(before ?? null);
-      say(!back.ok ? whyNot(back) : before === undefined ? "monadd calls no relay, as before." : `monadd calls the relay at ${before} again, as before.`);
+      say(!back.ok ? whyNot(back) : before === undefined ? "monadd calls no relay, as before." : put.movedFrom === undefined ? `monadd calls the relay at ${before} again, as before.` : afterMove(put));
     }
     say(`The relay on ${target} stays there, and monad relay uninstall ${target} takes it off. To try again, run: ${again}`);
     return 1;

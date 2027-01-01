@@ -143,7 +143,9 @@ Phones cannot reach monad here until monad device expose or monad device expose 
     const { server, told, say, port } = await installed();
     server.set({ closed: "" });
     const next = ownPort();
-    expect((await say(installRelay, ["y"], { server: TARGET, port: next })).code).toBe(1);
+    const { code, text } = await say(installRelay, ["y"], { server: TARGET, port: next });
+    expect({ code, saysNothingChanged: text.includes("nothing has changed for your phones") }).toEqual({ code: 1, saysNothingChanged: false });
+    expect(text).toContain(`\nmonadd still calls port ${port} of the server, and the relay is at port ${next} now. So no phone gets through from outside until monadd reaches it there.\n`);
     expect(readFileSync(server.unit, "utf8")).toContain(` --port ${next} `);
     expect((await say(uninstallRelay, ["y"])).code).toBe(0);
     expect(told).toEqual([`127.0.0.1:${port}`, null]);
