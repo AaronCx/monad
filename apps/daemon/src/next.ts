@@ -26,7 +26,7 @@ export interface NextListOptions {
   store: SessionStore;
   projects: Pick<Projects, "writable">;
   /** Asked each time: monadd has its harnesses only after the manager, which needs this. */
-  harnesses: () => Pick<Harnesses, "look" | "lookBefore" | "seen">;
+  harnesses: () => Pick<Harnesses, "look" | "lookBefore" | "seen" | "hasModel">;
   /** Who gets a chat on a model of monad's own loop, or in Claude Code on one (providerNow in harnesses.ts). */
   provider: (backend: string) => ModelProvider | undefined;
   /** The same for the models of opencode (OpencodeLooks.receivers). */
@@ -86,6 +86,8 @@ interface Obstacle {
 interface Known {
   /** Empty for whoever asks only who gets a chat. */
   harnesses: ListedHarness[];
+  /** Whether the server of a model has it (Harnesses.hasModel). */
+  hasModel: (backend: string) => boolean | undefined;
   list: NextAi[];
   /** The models of opencode by their names. Undefined before the first look at it has ended. */
   opencode: Map<string, OpencodeReceiver> | undefined;
@@ -203,6 +205,7 @@ export class NextList implements NextAis {
     const models = opencode();
     return {
       harnesses,
+      hasModel: (backend) => this.options.harnesses().hasModel(backend),
       list: store.next.list(),
       opencode: models && new Map(models.map((model) => [model.id, model])),
       isClaudeElsewhere: otherAddress() !== undefined,
@@ -247,15 +250,6 @@ export class NextList implements NextAis {
 
 const inList = (backend: string, { harnesses }: Known) => harnesses.find(({ id }) => id === backend);
 
-/**
- * What the list of harnesses says of a model of monad's own, or of Claude Code on one. Of such a model that is away only monad's loop has
- * an entry, and where that has none either, its provider can have one, which says why.
- */
-function saidOf(backend: string, known: Known): ListedHarness | undefined {
-  const spec = parseBackendId(backend);
-  return inList(backend, known) ?? inList(inOwnLoop(backend), known) ?? (spec && "provider" in spec ? inList(`native:${spec.provider}`, known) : undefined);
-}
-
 /** What the list has for this one, with this very model. */
 const agreedTo = ({ backend, model }: RunOptions, { list }: Known) => list.find((each) => each.backend === backend && each.model === model);
 
@@ -275,11 +269,20 @@ function ofVendor({ backend, model = "" }: RunOptions, known: Known): Obstacle |
   return { why: isSignedIn ? "does not have the model that you chose" : `is not signed in with ${opencodeProviderName(provider)}` };
 }
 
-/** What is in the way of a model of monad's own loop, or of Claude Code on one. */
+/**
+ * What is in the way of a model of monad's own loop, or of Claude Code on one. Of such a model that is away only monad's loop has an entry.
+ * Where that has none either, its provider can have one, which says why, unless the server does answer: then that entry is about the other
+ * models there.
+ */
 function ofOwn(backend: string, known: Known): Obstacle | undefined {
-  const said = saidOf(backend, known) ?? inList("native", known); // The last one is of settings that nobody can read.
+  const spec = parseBackendId(backend);
+  const provider = spec && "provider" in spec ? spec.provider : "";
+  const own = inList(backend, known) ?? inList(inOwnLoop(backend), known);
+  const has = own ? undefined : known.hasModel(backend);
+  // The last one is of settings that nobody can read.
+  const said = own ?? (has === false ? undefined : (inList(`native:${provider}`, known) ?? inList("native", known)));
   if (!said) {
-    return { why: "is not there any more" };
+    return { why: has ? "cannot be used now" : "is not there any more" };
   }
   if (said.state === "ready" && said.id !== backend) {
     return { why: "does not run in Claude Code now" };

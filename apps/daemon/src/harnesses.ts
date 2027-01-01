@@ -449,6 +449,20 @@ export class Harnesses {
   }
 
   /**
+   * Whether the server of this model of monad's own loop, or of Claude Code on one, has it, by what it said last. The list does not say it
+   * of a model that it has not. Undefined where the server did not: it gave no list, or one that was cut.
+   */
+  hasModel(backend: string): boolean | undefined {
+    const spec = parseBackendId(inOwnLoop(backend));
+    const look = this.native((server) => server.seen).servers?.find(({ provider }) => provider === providerName(backend))?.look;
+    if (spec?.kind !== "native" || !look || !("models" in look) || look.loading) {
+      return undefined;
+    }
+    const isThere = look.models.some(({ name }) => wholeName(name) === wholeName(spec.model));
+    return isThere || (look.more ? undefined : false);
+  }
+
+  /**
    * What Claude Code is told of this local model, after a look at its server that begins now. Throws where it cannot run on it, with why:
    * between the list and a start, or between two messages, a server can be off or have loaded its model with less.
    */

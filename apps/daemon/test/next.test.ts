@@ -234,6 +234,32 @@ describe("why one does not go on", () => {
     expect([await whyNot(QWEN), await whyNot(IN_CLAUDE_CODE)]).toEqual(["is not there any more", "is not there any more"]);
   });
 
+  test("of a model that is gone from a server that answers, not what the list leaves out of the others there", async () => {
+    agree(QWEN, IN_CLAUDE_CODE);
+    const gone = ["is not there any more", "is not there any more", "qwen3:8b is not there any more."];
+    const why = async () => [await whyNot(QWEN), await whyNot(IN_CLAUDE_CODE), (await next.read({ look: false })).entries[0]?.hint];
+    const has = (models: Extract<ServerLook, { models: unknown }>["models"], more = {}) => {
+      now.server = { is: "ollama", models, ...more };
+    };
+    const llama = { name: "llama4", fits: "yes" as const, context: 65_536 };
+    has([llama, { name: "gpt-oss:120b-cloud", fits: "elsewhere" }]);
+    expect(await why()).toEqual(gone);
+    has([llama], { odd: 1 });
+    expect(await why()).toEqual(gone);
+    has([llama, { name: "new" }]);
+    expect(await why()).toEqual(gone);
+    has([]);
+    expect(await why()).toEqual(gone);
+    // It is there, and no use: that is another reason, and what the list leaves out is this very one.
+    has([llama, { name: "qwen3:8b", fits: "no-chat" }]);
+    expect(await whyNot(QWEN)).toBe("cannot be used now");
+    has([llama, { name: "qwen3:8b" }]);
+    expect(await whyNot(QWEN)).toBe("is not ready yet");
+    // Of a list that was cut nobody knows whether it has the model.
+    has([llama], { more: 3 });
+    expect(await why()).toEqual(["cannot be used now", "cannot be used now", "monad leaves out 3 models of ollama: 3 are beyond the first 200."]);
+  });
+
   test("of a server that is only knocked at, and of settings that changed", async () => {
     const own = { providers: { "openai-compatible": { baseURL: "http://127.0.0.1:8081/v1" } } };
     const mine: RunOptions = { backend: "native:openai-compatible/mine" };
