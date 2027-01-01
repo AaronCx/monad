@@ -516,6 +516,8 @@ function entriesOf(events: readonly (LogEntry & { seq: number })[], ais: readonl
   );
   const entries: Entry[] = [];
   const calls = new Map<string, Extract<Entry, { kind: "did" }>>();
+  /** Those of them that so far only a question has named. They come among the entries when they begin, and never if they do not. */
+  const asked = new Set<Entry>();
   /** The words of this turn by the id of their message. */
   const messages = new Map<string, Extract<Entry, { kind: "said" }>>();
   /** What was asked: about which call, and which of the answers are a no. */
@@ -544,12 +546,19 @@ function entriesOf(events: readonly (LogEntry & { seq: number })[], ais: readonl
     const payload = asRecord(event.payload);
     if (kind === "permission_requested") {
       const toolCall = asRecord(payload?.toolCall);
-      const entry = calls.get(String(toolCall?.toolCallId));
-      if (toolCall !== undefined && entry !== undefined) {
+      const id = toolCall?.toolCallId;
+      if (toolCall !== undefined && typeof id === "string") {
+        let entry = calls.get(id);
+        // Nobody asks about a call that is over, so this is about another one with its id, which the log has not had yet.
+        if (entry === undefined || entry.who !== who || entry.call.end !== undefined) {
+          entry = { ...place, kind: "did", call: newCall() };
+          calls.set(id, entry);
+          asked.add(entry);
+        }
         learn(entry.call, toolCall);
         const options = recordsIn(payload?.options);
         questions.set(seq, { call: entry.call, kinds: new Map(options.map((option) => [option.optionId, option.kind])) });
-        newest.set(String(toolCall.toolCallId), seq);
+        newest.set(id, seq);
       }
       continue;
     }
@@ -613,6 +622,8 @@ function entriesOf(events: readonly (LogEntry & { seq: number })[], ais: readonl
       entry = { ...place, kind: "did", call: newCall() };
       calls.set(id, entry);
       entries.push(entry);
+    } else if (asked.delete(entry)) {
+      entries.push(Object.assign(entry, place));
     }
     const { call } = entry;
     learn(call, update);

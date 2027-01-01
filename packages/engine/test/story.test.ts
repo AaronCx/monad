@@ -435,6 +435,37 @@ describe("how a call ended", () => {
     expect(end(start, ask("a"), ["permission_resolved", { outcome: selected("n"), toolCallId: "a" }])).toBe("refused");
   });
 
+  test("a question is not about a call that is over, but about the one that comes with the same id", () => {
+    const ask = (title: string): [string, unknown] => [
+      "permission_requested",
+      { toolCall: { toolCallId: "1", title }, options: [{ optionId: "n", kind: "reject_once" }] },
+    ];
+    const no: [string, unknown] = ["permission_resolved", { outcome: { outcome: "selected", optionId: "n" }, toolCallId: "1" }];
+    const call = (title: string) => update("tool_call", { toolCallId: "1", title });
+    const fails = update("tool_call_update", { toolCallId: "1", status: "failed", content: content("2 fail") });
+    const first = { who: "Claude", did: "npm test", gave: "2 fail", end: "failed" };
+    const second = { who: "Claude", did: "rm -rf x", end: "refused" };
+    const go = { who: "person", wrote: "go on" };
+    const again = log(call("npm test"), fails, wrote("go on"), ask("rm -rf x"), no, call("rm -rf x"));
+    expect(linesOf(again)).toEqual([first, go, second]);
+    // No call comes: then there was none, and the old one stays as it was.
+    expect(linesOf(log(call("npm test"), fails, wrote("go on"), ask("rm -rf x"), no))).toEqual([first, go]);
+    expect(linesOf(log(call("npm test"), fails, ask("rm -rf x"), no))).toEqual([first]);
+    // The place of a call is where it begins, also where the question was before it.
+    const words = { who: "Claude", said: "I ask." };
+    expect(linesOf(log(ask("rm -rf x"), no, said("I ask."), call("rm -rf x")))).toEqual([words, second]);
+    // One that still runs is asked about, also from an earlier answer. That of another AI is not.
+    expect(linesOf(log(call("rm -rf x"), wrote("go on"), ask("rm -rf x"), no))).toEqual([second, go]);
+    const ais = [
+      { from: 1, name: "qwen3:8b" },
+      { from: 2, name: "Claude" },
+    ];
+    expect(linesOf(log(call("npm test"), ask("rm -rf x"), no, call("rm -rf x")), { ais })).toEqual([
+      { who: "qwen3:8b", did: "npm test", end: "unknown" },
+      second,
+    ]);
+  });
+
   test("an id that comes again in another answer is another call, and one that is said twice before its end is the same", () => {
     const call = (title: string) => update("tool_call", { toolCallId: "1", title });
     const end = update("tool_call_update", { toolCallId: "1", status: "completed", content: content("done") });
