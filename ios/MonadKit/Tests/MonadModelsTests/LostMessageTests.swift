@@ -136,7 +136,10 @@ import Testing
             talk.draft = text
             await talk.send()
         }
-        func isLive() async throws { try await eventually("live") { talk.link == .live && talk.canSend } }
+        /// And the computer has said what it takes. Until then nothing with photos or files can be sent again.
+        func isLive() async throws {
+            try await eventually("live") { talk.link == .live && talk.canSend && talk.options != nil && app.machines[0].info != nil }
+        }
         /// Goes away and comes back with all that happened meanwhile.
         func comeBack() async throws {
             await talk.close()
