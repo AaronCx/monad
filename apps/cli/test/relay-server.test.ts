@@ -221,24 +221,63 @@ WantedBy=multi-user.target
     expect(server.files()).toEqual([]);
   });
 
+  /** The rule that the script makes, as ufw prints it behind its own name. */
+  const ours = (port: number | string) => `allow ${port}/tcp comment 'monad relay'\n`;
+
   test("ufw lets the port through where it is on, and gets back only what came from here", async () => {
     const server = newServer();
     const key = newKey();
     const [first, second] = [ownPort(), ownPort()];
+    const before = `allow 22/tcp\nallow ${second}/tcp\n`;
     server.ufw(true);
-    server.set({ "ufw-rules": `22/tcp\n${second}/tcp\n` });
+    server.set({ "ufw-rules": before });
     expect((await server.run(SCRIPT, ["install", String(first), key.name])).code).toBe(0);
-    expect(server.get("ufw-rules")).toBe(`22/tcp\n${second}/tcp\n${first}/tcp\n`);
+    expect(server.get("ufw-rules")).toBe(before + ours(first));
     // Once more: no second rule, and it is still this one's to take back.
     await server.run(SCRIPT, ["install", String(first), key.name]);
-    expect(server.get("ufw-rules")).toBe(`22/tcp\n${second}/tcp\n${first}/tcp\n`);
+    expect(server.get("ufw-rules")).toBe(before + ours(first));
     // Another port, whose rule was there before: the first one is closed.
     expect((await server.run(SCRIPT, ["install", String(second), key.name])).code).toBe(0);
-    expect(server.get("ufw-rules")).toBe(`22/tcp\n${second}/tcp\n`);
+    expect(server.get("ufw-rules")).toBe(before);
     expect(await answers(second, key)).toBe(true);
     await server.run(SCRIPT, ["install", String(first), key.name]);
     expect((await server.run(SCRIPT, ["uninstall", key.name])).code).toBe(0);
-    expect({ rules: server.get("ufw-rules"), files: server.files() }).toEqual({ rules: `22/tcp\n${second}/tcp\n`, files: [] });
+    expect({ rules: server.get("ufw-rules"), files: server.files() }).toEqual({ rules: before, files: [] });
+  });
+
+  test("a rule in ufw that somebody else made for the port stays his: one that lets everybody in is enough, and behind any other nothing is changed", async () => {
+    for (const rule of ["allow PORT/tcp comment 'my web server'", "allow PORT", "allow log PORT/tcp"]) {
+      const server = newServer();
+      const [key, port] = [newKey(), ownPort()];
+      const rules = `allow 22/tcp\n${rule.replace("PORT", String(port))}\n`;
+      server.ufw(true);
+      server.set({ "ufw-rules": rules });
+      const { code } = await server.run(SCRIPT, ["install", String(port), key.name]);
+      expect({ rule, code, rules: server.get("ufw-rules") }).toEqual({ rule, code: 0, rules });
+      expect((await server.run(SCRIPT, ["uninstall", "all"])).code).toBe(0);
+      expect({ rule, rules: server.get("ufw-rules"), files: server.files() }).toEqual({ rule, rules, files: [] });
+    }
+    for (const action of ["deny", "limit", "reject"]) {
+      const server = newServer();
+      const port = ownPort();
+      const rules = `allow 22/tcp\n${action} ${port}/tcp comment 'not here'\n`;
+      server.ufw(true);
+      server.set({ "ufw-rules": rules });
+      const { code, err } = await server.run(SCRIPT, ["install", String(port), newKey().name]);
+      expect({ code, err, rules: server.get("ufw-rules"), files: server.files(), calls: server.calls() }).toEqual({
+        code: 1,
+        err: `monad: the firewall of this server (ufw) has a rule for port ${port} that turns people away: ufw ${action} ${port}/tcp. It stays as it is. Take it away first, or choose another port with --port.\n`,
+        rules,
+        files: [],
+        calls: [],
+      });
+    }
+    // One that somebody put in the place of this one's since is his, too.
+    const { server, port } = await withRelay();
+    server.ufw(true);
+    server.set({ "ufw-rules": `allow ${port}/tcp comment 'mine now'\n` });
+    expect((await server.run(SCRIPT, ["uninstall", "all"])).code).toBe(0);
+    expect(server.get("ufw-rules")).toBe(`allow ${port}/tcp comment 'mine now'\n`);
   });
 
   test("what it is not for it refuses, and changes nothing", async () => {
@@ -345,7 +384,7 @@ WantedBy=multi-user.target
     const body = /\ninstall\(\) \{\n([\s\S]*?)\n\}\n/.exec(SCRIPT)?.[1] ?? "";
     const steps = body.split("\n").filter((line) => /^ {2}(?:own_folder|keep_before|put_bun|put_relay|open_port|put_service|keep_only_port|undo)\b/.test(line));
     expect(steps).toHaveLength(8);
-    const inside = ['  rm -f "$folder/bun.sha256"', '  echo "$1" >>"$folder/ufw-ports"', '  mv -f "$unit.new" "$unit"', '  systemctl --quiet enable "$service"'];
+    const inside = ['  rm -f "$folder/bun.sha256"', '  ufw allow "$1/tcp" comment "$ufw_mark"', '  mv -f "$unit.new" "$unit"', '  systemctl --quiet enable "$service"'];
     for (const [index, step] of [...steps, ...inside].entries()) {
       const key = newKey();
       const server = newServer();
@@ -358,7 +397,7 @@ WantedBy=multi-user.target
       expect({ step, code: code !== 0 }).toEqual({ step, code: true });
       if (index % 2 === 0) {
         expect({ step, code: (await server.run(SCRIPT, ["install", port, key.name])).code }).toEqual({ step, code: 0 });
-        expect({ step, files: server.files().filter((name) => name !== "ufw-ports"), rules: server.get("ufw-rules") }).toEqual({ step, files: INSTALLED, rules: `${port}/tcp\n` });
+        expect({ step, files: server.files(), rules: server.get("ufw-rules") }).toEqual({ step, files: INSTALLED, rules: ours(port) });
         expect(await answers(Number(port), key)).toBe(true);
       }
       expect({ step, code: (await server.run(SCRIPT, ["uninstall", "all"])).code }).toEqual({ step, code: 0 });

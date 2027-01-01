@@ -9,9 +9,9 @@
 #
 # What it makes and changes is this and nothing else:
 #
-#   /opt/monad-relay                             Bun, which runs the relay, the relay, and notes of what has to be taken back
+#   /opt/monad-relay                             Bun, which runs the relay, and the relay
 #   /etc/systemd/system/monad-relay.service      the service
-#   one rule of the firewall ufw                 where ufw is on and does not let the port through yet
+#   one rule of the firewall ufw                 where ufw is on and has none for the port yet. Its comment is "monad relay"
 #
 # Everything is written beside its place first and then put there in one step. A run that breaks off takes back what it did, and one
 # that could not even do that, as when the server loses its power, is mended by the next one.
@@ -24,6 +24,8 @@ unit=/etc/systemd/system/monad-relay.service
 service=monad-relay.service
 # The first line of the service's file. Without it the file is somebody else's, and stays as it is.
 mark="# Made by monad relay install, and made anew with each run of it."
+# The comment of the rule in ufw. One without it is somebody else's, and stays as it is.
+ufw_mark="monad relay"
 bun_version=1.3.14
 
 say() {
@@ -89,6 +91,16 @@ names_there() {
 
 ufw_is_on() {
   grep -qsx 'ENABLED=yes' /etc/ufw/ufw.conf
+}
+
+# The rule that ufw has for everybody at the port $1, in the words that ufw takes. It has one for each port, and a new one would take its place.
+rule_for() {
+  ufw show added | grep -E "^ufw (allow|limit|deny|reject)( log| log-all)? $1(/tcp)?( comment .*)?\$" | head -n 1
+}
+
+# The ports that were opened here.
+opened_here() {
+  ufw show added | sed -n "s|^ufw allow \([0-9]\{1,5\}\)/tcp comment '$ufw_mark'\$|\1|p"
 }
 
 # Whether another firewall than ufw turns somebody away. $1 is what gives the rights to ask.
@@ -348,43 +360,41 @@ put_service() {
   fi
 }
 
-# Lets the port through ufw where that is on, and notes it first, so that it can be taken back. A rule that somebody else made for it is
-# enough, and stays his.
+# A rule that turns people away from the port was made by somebody who had a reason. He is told before anything is changed.
+look_at_rule() {
+  if ufw_is_on; then
+    rule=$(rule_for "$1")
+    case "$rule" in
+      '' | "ufw allow "*) ;;
+      *) fail "the firewall of this server (ufw) has a rule for port $1 that turns people away: ${rule%% comment *}. It stays as it is. Take it away first, or choose another port with --port." ;;
+    esac
+  fi
+}
+
+# Lets the port through ufw where that is on. A rule that somebody else made for it is enough, and stays his.
 open_port() {
-  if ! ufw_is_on || grep -qsx "$1" "$folder/ufw-ports"; then
+  if ! ufw_is_on || [ -n "$(rule_for "$1")" ]; then
     return 0
   fi
-  if ! ufw show added | grep -qx "ufw allow $1/tcp"; then
-    echo "$1" >>"$folder/ufw-ports"
-    say "Opening port $1 in the firewall of this server (ufw)."
-    ufw allow "$1/tcp"
-  fi
+  say "Opening port $1 in the firewall of this server (ufw)."
+  ufw allow "$1/tcp" comment "$ufw_mark"
 }
 
 # Closes each port that was opened here but the one named, which can be none.
 keep_only_port() {
-  [ -e "$folder/ufw-ports" ] || return 0
-  kept=
-  for each in $(grep -Ex '[0-9]{1,5}' "$folder/ufw-ports" | sort -u); do
-    if [ "$each" = "$1" ]; then
-      kept=$each
-    elif command -v ufw >/dev/null; then
+  command -v ufw >/dev/null || return 0
+  for each in $(opened_here); do
+    if [ "$each" != "$1" ]; then
       say "Closing port $each in the firewall of this server (ufw)."
       ufw delete allow "$each/tcp" || true
-      if ufw show added | grep -qx "ufw allow $each/tcp"; then
+      if opened_here | grep -qx "$each"; then
         fail "ufw still lets port $each through. Run: ufw delete allow $each/tcp"
       fi
     fi
   done
-  if [ -n "$kept" ]; then
-    echo "$kept" >"$folder/ufw-ports.new"
-    mv -f "$folder/ufw-ports.new" "$folder/ufw-ports"
-  else
-    rm -f "$folder/ufw-ports"
-  fi
 }
 
-# The notes go last: until then this can be run again.
+# The folder goes last: until then this can be run again.
 take_away() {
   if [ -e "$unit" ]; then
     systemctl --quiet disable --now "$service"
@@ -403,6 +413,7 @@ install() {
   if [ "$1" != "$before" ] && taken "$1"; then
     fail "port $1 is in use by another program."
   fi
+  look_at_rule "$1"
   own_folder
   keep_before
   put_bun

@@ -24,7 +24,9 @@ if (process.env.GITHUB_ACTIONS !== "true" || process.platform !== "linux" || !mo
 const SERVICE = "monad-relay.service";
 const UNIT = `/etc/systemd/system/${SERVICE}`;
 const TARGET = "me@this-runner";
-const [FIRST_PORT, SECOND_PORT] = [443, 8443];
+const [FIRST_PORT, SECOND_PORT, DENIED_PORT] = [443, 8443, 8444];
+/** What was in ufw before monad came, as on a server that somebody uses. */
+const RULES_BEFORE = [`deny ${DENIED_PORT}/tcp comment 'not from outside'`, "allow 22/tcp", `allow ${SECOND_PORT}/tcp comment 'my own page'`];
 
 const work = mkdtempSync(join(tmpdir(), "monad-on-this-machine-"));
 const home = join(work, "home");
@@ -129,13 +131,19 @@ async function everything(daemon: TestDaemon, hasUfw: boolean): Promise<void> {
   const asked = await relay(1, "install", TARGET);
   check("without a yes it only says what it would do", [asked.includes(`at port ${FIRST_PORT}`), await traces()], [true, before]);
 
+  if (hasUfw) {
+    check("ufw has the rules that this test gave it", rules, RULES_BEFORE.map((rule) => `ufw ${rule}`).sort());
+    await relay(1, "install", TARGET, "--port", String(DENIED_PORT), "--yes");
+    check("where somebody closed the port in ufw, nothing is changed", [await ufwRules(), await traces()], [rules, before]);
+  }
+
   const installed = await relay(0, "install", TARGET, "--yes");
   check("it says where the relay is", installed.includes(`The relay runs, and this computer reaches it at 127.0.0.1:${FIRST_PORT}.`), true);
   await answersAt(FIRST_PORT);
   await limits(FIRST_PORT);
   check("it starts with the machine", (await run(["systemctl", "is-enabled", SERVICE])).out.trim(), "enabled");
   if (hasUfw) {
-    check("ufw lets it in", await ufwRules(), [...rules, `ufw allow ${FIRST_PORT}/tcp`].sort());
+    check("ufw lets it in, by a rule that says whose it is", await ufwRules(), [...rules, `ufw allow ${FIRST_PORT}/tcp comment 'monad relay'`].sort());
   }
 
   console.log("\nThe service is started anew.");
@@ -160,7 +168,7 @@ async function everything(daemon: TestDaemon, hasUfw: boolean): Promise<void> {
   await limits(SECOND_PORT);
   check("nobody answers at the port before", (await askRelay(["127.0.0.1"], FIRST_PORT, { forMs: 0 }))[0]?.why, "it takes no connection (ECONNREFUSED)");
   if (hasUfw) {
-    check("ufw lets the new port in and the old one no more", await ufwRules(), [...rules, `ufw allow ${SECOND_PORT}/tcp`].sort());
+    check("ufw lets the old port in no more, and the rule that somebody else made for the new one is as it was", await ufwRules(), rules);
   }
 
   await relay(0, "uninstall", "--all", "--yes");
@@ -194,8 +202,10 @@ async function whatIsThere(): Promise<void> {
 let code = 1;
 const hasUfw = (await run(["sudo", "-n", "sh", "-c", "command -v ufw"])).code === 0;
 if (hasUfw) {
-  // On, as on a server whose owner was careful. ssh's port first, and this is the last step of its job.
-  await root("ufw", "allow", "22/tcp");
+  // On, as on a server whose owner was careful. ssh's port is among its rules, and this is the last step of its job.
+  for (const rule of RULES_BEFORE) {
+    await root("sh", "-c", `ufw ${rule}`);
+  }
   await root("ufw", "--force", "enable");
 } else {
   console.log("::warning::This machine has no ufw, so what monad does with a firewall was not tried here.");

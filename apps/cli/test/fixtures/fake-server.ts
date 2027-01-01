@@ -34,11 +34,21 @@ ${MARK} exec "$@"`,
 [ ! -e "$S/curl-fails" ] || { echo "curl: (6) Could not resolve host" >&2; exit 6; }
 while [ "$1" != --output ]; do shift; done
 cp "$S/bun.tgz" "$2"`,
-  ufw: `echo "ufw $*" >>"$S/calls"
-case "$*" in
-  "show added") echo "Added user rules (see 'ufw status' for running firewall):"; sed 's/^/ufw allow /' "$S/ufw-rules";;
-  "allow "*) echo "$2" >>"$S/ufw-rules"; echo "Rule added";;
-  "delete allow "*) grep -vxF "$3" "$S/ufw-rules" >"$S/ufw-rules.new"; mv "$S/ufw-rules.new" "$S/ufw-rules"; echo "Rule deleted";;
+  // As far as ufw 0.36 is known here, which CI has for real (relay-on-runner.ts): it has one rule for a port, so another action or another
+  // comment for that port takes the place of the rule that is there, and a rule is taken away by its words without the comment.
+  ufw: `[ "$1" = show ] || echo "ufw $*" >>"$S/calls"
+rules="$S/ufw-rules"
+case "$1 $2" in
+  "show added") echo "Added user rules (see 'ufw status' for running firewall):"; sed 's/^/ufw /' "$rules";;
+  "delete allow") grep -vE "^allow $3( comment .*)?$" "$rules" >"$rules.new"; mv "$rules.new" "$rules"; echo "Rule deleted";;
+  "allow "*)
+    new="allow $2"
+    [ "\${3:-}" != comment ] || new="$new comment '$4'"
+    if grep -Eq "^[a-z]+ $2( comment .*)?$" "$rules"; then
+      sed -E "s|^[a-z]+ $2( comment .*)?$|$new|" "$rules" >"$rules.new"; mv "$rules.new" "$rules"; echo "Rule updated"
+    else
+      echo "$new" >>"$rules"; echo "Rule added"
+    fi;;
 esac`,
   // It starts what the file said at the last daemon-reload, as the real one does.
   systemctl: `quiet=
