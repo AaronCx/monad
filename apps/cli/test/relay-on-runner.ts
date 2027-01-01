@@ -171,13 +171,23 @@ async function everything(daemon: TestDaemon, hasUfw: boolean): Promise<void> {
     check("ufw lets the old port in no more, and the rule that somebody else made for the new one is as it was", await ufwRules(), rules);
   }
 
-  await relay(0, "uninstall", "--all", "--yes");
-  // systemd forgets a unit a moment after its file is gone.
-  await waitFor(async () => Bun.deepEquals(await traces(), before), "nothing to be left", 10_000).catch(() => {});
-  check("nothing of it is left", await traces(), before);
-  if (hasUfw) {
-    check("ufw has its rules of before", await ufwRules(), rules);
-  }
+  const takeOff = async (): Promise<void> => {
+    await relay(0, "uninstall", "--all", "--yes");
+    // systemd forgets a unit a moment after its file is gone.
+    await waitFor(async () => Bun.deepEquals(await traces(), before), "nothing to be left", 10_000).catch(() => {});
+    check("nothing of it is left", await traces(), before);
+    if (hasUfw) {
+      check("ufw has its rules of before", await ufwRules(), rules);
+    }
+  };
+  await takeOff();
+
+  await relay(0, "install", TARGET, "--yes");
+  console.log("\nSomebody removes the service's file by hand, and the relay goes on without it.");
+  await root("rm", UNIT);
+  await root("systemctl", "daemon-reload");
+  await answersAt(FIRST_PORT);
+  await takeOff();
   const ways = (await (await fetch(`http://127.0.0.1:${daemon.port}/v1/app/ways`, { headers: { Authorization: `Bearer ${daemon.token}` } })).json()) as { relay?: unknown };
   check("monadd calls no relay", ways.relay, undefined);
   await relay(1, "status", TARGET);
