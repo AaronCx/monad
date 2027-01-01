@@ -626,7 +626,7 @@ describe("a limit of the account", () => {
       expect(message).toMatch(/^You.ve hit your usage limit\. /);
       expect((error as LimitReachedError).toErrorResponse()).toEqual({ code: -32603, message, data: undefined });
       expect(monad.store.replay(id).at(-1)?.payload).toEqual({ message, turn: { backend: "codex-acp" } });
-      expect(logged().split("\n").at(-1)).toBe(`monadd: Codex reached a limit of its account: code -32003, ${until === undefined ? "without" : "with"} a time`);
+      expect(logged().split("\n").at(-1)).toBe(`monadd: Codex reached a limit of its account: code -32003, with a pool, ${until === undefined ? "without" : "with"} a time`);
     }
   }, LIMIT);
 
@@ -639,7 +639,7 @@ describe("a limit of the account", () => {
     bench.model.refuse = bare;
     const error = await prompt(monad, id);
     expect([error instanceof LimitReachedError, (error as Error).message]).toEqual([false, expect.stringMatching(/^You.ve hit your usage limit\. /)]);
-    expect(logged()).toBe(`${NO_LIMIT}, without a time`);
+    expect(logged()).toBe(`${NO_LIMIT}, without a pool, without a time`);
   }, LIMIT);
 
   test("a key without money and a plan without Codex are none: the words are Codex's, and the log has one line of each", async () => {
@@ -653,7 +653,7 @@ describe("a limit of the account", () => {
       const error = await prompt(monad, id);
       expect({ type, isLimit: error instanceof LimitReachedError }).toEqual({ type, isLimit: false });
       expect((error as RequestError).toErrorResponse()).toEqual({ code: -32603, message: expect.stringMatching(says), data: undefined });
-      expect(logged().split("\n").at(-1)).toBe(`${NO_LIMIT}, without a time`);
+      expect(logged().split("\n").at(-1)).toBe(`${NO_LIMIT}, without a pool, without a time`);
     }
   }, LIMIT);
 

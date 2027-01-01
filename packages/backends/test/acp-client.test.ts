@@ -412,11 +412,11 @@ describe("a vendor that says that its account is at a limit", () => {
   test("the sender and the session's log get what they got before, and monadd's log has one line without a word of the vendor's", async () => {
     const until = inMs(3 * 60 * MINUTE);
     for (const [failure, says, line] of [
-      [claudes(until), until, `${REACHED}: code -32003, rate_limit, with a time`],
-      [claudes(), "nobody knows", `${REACHED}: code -32003, rate_limit, without a time`],
-      [codexs({ poolId: "codex", meterId: "primary", resetsAt: until }), until, `${REACHED}: code -32003, with a time`],
+      [claudes(until), until, `${REACHED}: code -32003, rate_limit, with a pool, with a time`],
+      [claudes(), "nobody knows", `${REACHED}: code -32003, rate_limit, with a pool, without a time`],
+      [codexs({ poolId: "codex", meterId: "primary", resetsAt: until }), until, `${REACHED}: code -32003, with a pool, with a time`],
       // The name of a plan's pool is the account's server's own, so it is not in the line.
-      [codexs({ poolId: "codex" }), "nobody knows", `${REACHED}: code -32003, without a time`],
+      [codexs({ poolId: "codex" }), "nobody knows", `${REACHED}: code -32003, with a pool, without a time`],
     ] as const) {
       const got = await failing(failure);
       expect(got.until).toBe(says);
@@ -429,14 +429,49 @@ describe("a vendor that says that its account is at a limit", () => {
 
   test("ACP's code alone is none, because it is the same for a key without money", async () => {
     const until = inMs(3 * 60 * MINUTE);
-    for (const [data, pool] of [[undefined, ""], [{}, ""], [{ poolId: null }, ""], [{ poolId: "credits", meterId: "balance" }, ", pool credits"]] as const) {
+    for (const [data, pool] of [
+      [undefined, "without a pool"],
+      [{}, "without a pool"],
+      [{ poolId: null }, "without a pool"],
+      [{ poolId: "" }, "without a pool"],
+      [{ poolId: "credits", meterId: "balance" }, "pool credits"],
+    ] as const) {
       const failure = codexs(data);
       const got = await failing(failure);
       expect({ data, until: got.until, answer: got.answer }).toEqual({ data, until: "no limit", answer: { data: undefined, ...failure } });
-      expect(got.own).toEqual([`${NOT_TAKEN}: code -32003${pool}, without a time`]);
+      expect(got.own).toEqual([`${NOT_TAKEN}: code -32003, ${pool}, without a time`]);
     }
     // What a workspace lets somebody spend in a month comes back by itself, and money that is gone does not.
     expect((await failing(codexs({ poolId: "credits", meterId: "spend_cap", resetsAt: until }))).until).toBe(until);
+  }, 30_000);
+
+  test("a burst at Claude Code's server has the same code for somebody who is signed in, and only the pool tells it from a used-up plan", async () => {
+    // Each as the real adapter sent it, signed in with a plan, after the answers of a server of monad's own.
+    const burst: Failure = {
+      code: -32003,
+      message: "API Error: Server is temporarily limiting requests (not your usage limit)",
+      data: { errorKind: "rate_limit", rateLimit: { status: "rejected", isUsingOverage: false } },
+    };
+    const got = await failing(burst);
+    expect([got.until, got.answer]).toEqual(["no limit", burst]);
+    expect(got.own).toEqual([`${NOT_TAKEN}: code -32003, rate_limit, without a pool, without a time`]);
+    const until = inMs(3 * 60 * MINUTE);
+    const session = await failing(claudes(until));
+    expect([session.until, session.answer]).toEqual([until, claudes(until)]);
+    const opus: Failure = {
+      code: -32003,
+      message: "You've hit your Opus limit",
+      data: { poolId: "seven_day_opus", meterId: "seven_day", errorKind: "rate_limit", rateLimit: { status: "rejected", rateLimitType: "seven_day_opus", isUsingOverage: false } },
+    };
+    const week = await failing(opus);
+    expect([week.until, week.answer]).toEqual(["nobody knows", opus]);
+    expect(week.own).toEqual([`${REACHED}: code -32003, rate_limit, with a pool, without a time`]);
+  }, 30_000);
+
+  test("without a pool a limit has to last for more than five minutes", async () => {
+    const [short, long] = [inMs(4 * MINUTE), inMs(6 * MINUTE)];
+    const without = (resetsAt: string) => ({ ...claudes(), data: { errorKind: "rate_limit", resetsAt } });
+    expect([(await failing(without(short))).until, (await failing(without(long))).until]).toEqual(["no limit", long]);
   }, 30_000);
 
   test("its time is a date, or how long it lasts; one that cannot be is none", async () => {
@@ -455,7 +490,7 @@ describe("a vendor that says that its account is at a limit", () => {
 
   test("of opencode's own names, that of a ChatGPT plan is one, and the one for any quota only where it lasts for more than minutes", async () => {
     const plan = await failing(opencodes("provider.chatgpt-limit", { code: -32603, status: 429 }));
-    const line = `${REACHED}: code -32603, provider.chatgpt-limit, HTTP 429, without a time`;
+    const line = `${REACHED}: code -32603, provider.chatgpt-limit, HTTP 429, without a pool, without a time`;
     expect([plan.until, plan.own]).toEqual(["nobody knows", [line]]);
     for (const more of [{ status: 402 }, { status: 429 }, { status: 429, retryAfterMs: MINUTE }, { status: 429, retryAfterMs: 400 * DAY }]) {
       const failure = opencodes("provider.quota", more);
@@ -472,7 +507,7 @@ describe("a vendor that says that its account is at a limit", () => {
     const { until, answer, own } = await failing(burst);
     expect([until, answer]).toEqual(["no limit", burst]);
     // Claude Code can say so of the account's limit too, and then only this line tells why nobody took it for that.
-    expect(own).toEqual([`${NOT_TAKEN}: code -32603, rate_limit, without a time`]);
+    expect(own).toEqual([`${NOT_TAKEN}: code -32603, rate_limit, without a pool, without a time`]);
     for (const other of [
       { code: -32603, message: "Internal error: Overloaded", data: { errorKind: "overloaded" } },
       { code: -32603, message: "Internal error: no", data: "a text" },
@@ -486,7 +521,7 @@ describe("a vendor that says that its account is at a limit", () => {
   test("a name that is none of a kind is not in monadd's log", async () => {
     const { data, ...failure } = claudes();
     const { own } = await failing({ ...failure, data: { ...data, errorKind: "You've hit\nyour limit" } });
-    expect(own).toEqual([`${REACHED}: code -32003, without a time`]);
+    expect(own).toEqual([`${REACHED}: code -32003, with a pool, without a time`]);
   });
 
   test("a close that comes first is the end of the turn", async () => {

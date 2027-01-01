@@ -7,15 +7,11 @@ export const QUOTA_EXCEEDED = -32003;
 const CHATGPT_LIMIT = "provider.chatgpt-limit";
 /**
  * What codex-acp says is used up where an account lives on credits that somebody has to buy. It says so of a used-up plan too where
- * the account has no credits beside it and its server did not send the header `x-codex-rate-limit-reached-type`. Whether the real
- * server always sends that is not known. So monadd's log names this pool: after a real limit it shows whether this was the reason
- * that it did not count.
+ * the account has no credits beside it and its server did not send the header `x-codex-rate-limit-reached-type`. That was measured
+ * with a server of monad's own. Whether the real one always sends the header is not known, so monadd's log names this pool.
  */
 const CREDITS = "credits";
-/**
- * What claude-agent-acp says of a limit of any kind. Without ACP's code it is a burst, or a limit of which Claude Code did not
- * say enough (isQuotaExceeded in its quota-status.js).
- */
+/** What claude-agent-acp says of a limit of any kind, with ACP's code and without it. It tells no plan from a burst (namesAPlan). */
 const RATE_LIMIT = "rate_limit";
 
 const MINUTE_MS = 60_000;
@@ -33,27 +29,40 @@ function waitOf({ resetsAt, retryAfterMs }: Record<string, unknown>, now: number
   return typeof wait === "number" && wait > -A_LITTLE_MS && wait < TOO_LONG_MS ? wait : undefined;
 }
 
+/** The pool that an error says is used up, if it has one. */
+function poolOf({ poolId }: Record<string, unknown>): string | undefined {
+  return typeof poolId === "string" && poolId !== "" ? poolId : undefined;
+}
+
 /**
- * Whether an error with ACP's code names a plan that is used up. The code alone is the same for an account without money:
- * - claude-agent-acp sends it only where Claude Code said that the plan is used up, and always with its name for a limit.
- * - codex-acp names what is used up. It names nothing for a key without money, for a plan that Codex is no part of, and where the
- *   account's server did not say how much of the plan is used. Nobody can tell these three apart by what it sends.
+ * Whether an error with ACP's code names a plan that is used up. Only the pool does, and the code alone is the same for a burst and
+ * for an account without money. Measured with the real adapters, each with a server of monad's own:
+ * - claude-agent-acp, signed in with a plan, names "plan", or "seven_day_opus" for the week of one model, also where it has no time.
+ *   A burst has the same code and the same RATE_LIMIT, after three minutes of trying again, and no pool. With a key instead of a
+ *   plan both have another code.
+ * - codex-acp names the plan's pool only where the account's server sent a header that says so (CREDITS). It names nothing for a key
+ *   without money, for a plan that Codex is no part of, and where the account's server did not say how much of the plan is used.
  * - opencode has one name, `provider.quota`, for a plan, for a key without money, and for a burst where the provider calls that a
- *   quota too. So it names none.
+ *   quota too, and it has no pools. So it names none.
+ *
+ * Not measured, because no real limit was seen: what the vendors' own servers send. Only read in the adapters: that Codex's names
+ * nothing for the spend limit of a key, a project or an organization either, and that Claude's has the pool "extra_usage" for the
+ * monthly limit of paid extra usage.
  */
-function namesAPlan({ errorKind, poolId }: Record<string, unknown>): boolean {
-  return errorKind === RATE_LIMIT || (typeof poolId === "string" && poolId !== CREDITS);
+function namesAPlan(data: Record<string, unknown>): boolean {
+  const pool = poolOf(data);
+  return pool !== undefined && pool !== CREDITS;
 }
 
 /**
  * What the engine gets for the error that an answer failed with: a LimitReachedError with its code, its words and its data where
  * the account of the vendor is at a limit, and the same error otherwise. An account without money is at none: nobody knows when
  * it goes on. Where the error can be about either it is none too, because a chat must not go to another company over a key that
- * nobody paid for.
+ * nobody paid for. A burst is none, because it is over in minutes.
  *
  * monadd's log has a line for each error about a limit, also for one that does not count: no vendor sends a real one for a test,
- * and where one comes in another form than this expects, the line shows it. The vendor's words are not in it, and nothing that
- * names an account.
+ * and where one comes in another form than this expects, the line shows it. The vendor's words are not in it,
+ * nothing that names an account, and no pool by its name but CREDITS: others can have the names of the account's server.
  */
 export function orLimit(error: unknown, harness: string): unknown {
   if (!(error instanceof RequestError)) {
@@ -69,11 +78,12 @@ export function orLimit(error: unknown, harness: string): unknown {
   const wait = waitOf(data, now);
   const lasts = wait !== undefined && wait > A_LITTLE_MS;
   const isLimit = name === CHATGPT_LIMIT || (code === QUOTA_EXCEEDED && (lasts || namesAPlan(data)));
+  const pool = poolOf(data);
   const facts = [
     `code ${code}`,
     ...(typeof name === "string" && /^[\w.-]{1,64}$/.test(name) ? [name] : []),
-    ...(data.poolId === CREDITS ? [`pool ${CREDITS}`] : []),
     ...(typeof data.status === "number" ? [`HTTP ${data.status}`] : []),
+    pool === CREDITS ? `pool ${CREDITS}` : `${pool === undefined ? "without" : "with"} a pool`,
     `${wait === undefined ? "without" : "with"} a time`,
   ];
   const what = isLimit ? "reached a limit of its account" : "stopped at a limit that monad does not take for one of its account";

@@ -714,7 +714,7 @@ describe.skipIf(NOT_HERE)("a provider whose account has nothing left", () => {
     bench.model.instead = refuse("subscription_sharing_usage_limit_exceeded", "The plan is used up");
     expect(await failing(chat)).toEqual({ answer, until: "nobody knows" });
     expect(chat.monad.store.replay(chat.id).at(-1)?.payload).toMatchObject({ message: NOT_FINISHED, turn: { backend: "opencode-acp" } });
-    expect(own()).toEqual(["monadd: opencode reached a limit of its account: code -32603, provider.chatgpt-limit, HTTP 429, without a time"]);
+    expect(own()).toEqual(["monadd: opencode reached a limit of its account: code -32603, provider.chatgpt-limit, HTTP 429, without a pool, without a time"]);
     bench.model.instead = refuse("subscription_sharing_usage_limit_exceeded", "The plan is used up", 3 * HOUR);
     const timed = await failing(chat);
     expect([timed.answer, inHours(timed.until)]).toEqual([answer, 3]);
