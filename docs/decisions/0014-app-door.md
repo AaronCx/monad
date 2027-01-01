@@ -408,7 +408,8 @@ replaced.
 **An `error` event that tells of no failure** has `"notice": true` in its payload since 2026-12-24, so that an app need not show it as one. It
 tells what a person or monad decided and what follows from that, or what still goes on: a no that ended an answer, a change that monad refused
 by itself, a command that Codex left running, a message that waits for a person or until the session asks again, an answer that
-was stopped because its phone may not have Claude decide any more, a mode that monad put back, instructions that were left out because of a link.
+was stopped because its phone may not have Claude decide any more, a mode that monad put back, instructions that were left out because of a link,
+and since 2027-01-01 another AI that goes on with the chat at a limit, or the first one that has it again (`handover`, record 0026).
 It is never on an event that ends a turn in the place of `turn_ended`, nor on one with `notSent`. An older monadd sends it on none, so absent
 means "not known". The kind of the event and its `message` stay as they were, and an app that does not know the field shows it as before.
 
