@@ -1,6 +1,6 @@
 import { type ErrorPayload, type EventRecord, type Handover, parseBackendId, type TurnEndedPayload } from "@aaroncx/protocol";
 import { aiOf } from "./next-tables.ts";
-import { type StoryOptions, storyOf } from "./story.ts";
+import { type StoryOptions, storyOf, whoDid } from "./story.ts";
 import { handoverOf, type LogEntry } from "./summary.ts";
 
 /**
@@ -76,18 +76,38 @@ export interface Reader extends Pick<StoryOptions, "behind" | "folder" | "home" 
   prompt: number;
 }
 
+/** Each time that another AI got the session, with its place in the log. */
+const handoversIn = (events: readonly EventRecord[]): Array<Handover & { seq: number }> =>
+  events.flatMap((event) => {
+    const handover = handoverOf(event);
+    return handover === undefined ? [] : [{ seq: event.seq, ...handover }];
+  });
+
+/** What a record has to know of the AIs that a log is of, and of what their vendors said of a limit. */
+const aisIn = (handovers: ReturnType<typeof handoversIn>): Pick<StoryOptions, "ais" | "said"> => ({
+  ais: [{ from: 0, name: handovers[0]?.from.name ?? "" }, ...handovers.map(({ seq, to }) => ({ from: seq, name: to.name }))],
+  said: handovers.flatMap(({ said }) => said ?? []),
+});
+
+/**
+ * Who did something in a session since its first AI was left last, by name: of them it hears as it is back. One that reached its limit before
+ * it did anything is none of them, and neither is one whose vendor never got the message. `events` is the whole log, without that return.
+ */
+export function didMeanwhile(events: readonly EventRecord[]): string[] {
+  const handovers = handoversIn(events);
+  const left = handovers[handovers.findLastIndex(({ why }) => why === "back") + 1];
+  return left === undefined ? [] : whoDid(events, left.seq, aisIn(handovers));
+}
+
 /**
  * What goes before a message to an AI that does not know all of its chat (storyOf), or "" where there is nothing that it has to hear.
  * Undefined where the log has nobody who went on for another one, as far as this monad can read it: that AI was told nothing then.
  * `events` is the whole log.
  */
 export function recordFor(events: readonly EventRecord[], { backend, prompt, ...reader }: Reader): string | undefined {
-  const handovers = events.flatMap((event) => {
-    const handover = handoverOf(event);
-    return handover === undefined ? [] : [{ seq: event.seq, ...handover }];
-  });
-  const [first, last] = [handovers[0], handovers.at(-1)];
-  if (first === undefined || last === undefined) {
+  const handovers = handoversIn(events);
+  const last = handovers.at(-1);
+  if (last === undefined) {
     return undefined;
   }
   // Either the AI before had begun with this very message, or it is a new one, and then the record ends before it.
@@ -107,9 +127,8 @@ export function recordFor(events: readonly EventRecord[], { backend, prompt, ...
         ? { kind: "later", unfinished, answered }
         : { kind: "return", answered: answered ?? false, unfinished },
     before: (had.at(-1) ?? last).from.backend,
-    ais: [{ from: 0, name: first.from.name }, ...handovers.map(({ seq, to }) => ({ from: seq, name: to.name }))],
+    ...aisIn(handovers),
     room: /^(claude-local|native)$/.test(parseBackendId(backend)?.kind ?? "") ? ROOM_OF_LOCAL : ROOM,
-    said: handovers.flatMap(({ said }) => said ?? []),
   });
   return story ?? "";
 }

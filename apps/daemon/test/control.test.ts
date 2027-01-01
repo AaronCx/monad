@@ -135,7 +135,7 @@ describe("POST /v1/sessions/<id>/back", () => {
   test("gives the session back to the AI that it began with, once", async () => {
     const id = stoodIn();
     expect(await back(id)).toEqual([200, { changed: true }]);
-    expect([store.get(id)?.backend, store.replay(id).at(-1)?.payload]).toMatchObject(["claude-acp", { message: "Claude goes on here from your next message. It hears what Codex did.", handover: { why: "back" } }]);
+    expect([store.get(id)?.backend, store.replay(id).at(-1)?.payload]).toMatchObject(["claude-acp", { message: "Claude goes on here from your next message.", handover: { why: "back" } }]);
     const events = store.newestSeq(id);
     expect([await back(id), await back(newSession().id), store.newestSeq(id)]).toEqual([[200, { changed: false }], [200, { changed: false }], events]);
   });

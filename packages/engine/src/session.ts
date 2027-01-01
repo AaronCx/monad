@@ -60,7 +60,7 @@ import {
   resolvePhysicalPath,
 } from "./containment.ts";
 import { isClaudeCode, onlyTalks, whyNoSession, whyNotThisModel } from "./gated-harness.ts";
-import { hasMessages, ownPart, promptsLetOut, recordFor, withHandover } from "./handovers.ts";
+import { didMeanwhile, hasMessages, ownPart, promptsLetOut, recordFor, withHandover } from "./handovers.ts";
 import { aiOf, type NextAi } from "./next-tables.ts";
 import { monadStateDir } from "./paths.ts";
 import {
@@ -3182,8 +3182,9 @@ export class SessionManager {
         if (change === undefined) {
           return false; // Another monadd did it meanwhile.
         }
-        const { was, first, now, stoodIn } = change;
-        const line: ErrorPayload = { message: comesBack(first.name, stoodIn), notice: true, handover: { why: "back", from: now, to: first } };
+        const { was, first, now } = change;
+        const others = didMeanwhile(this.store.replay(id));
+        const line: ErrorPayload = { message: comesBack(first.name, others), notice: true, handover: { why: "back", from: now, to: first } };
         try {
           this.appendAndPublish(id, "error", line, () => this.store.next.goBack(id, was));
           const waited = session.heldFor;
@@ -3206,10 +3207,9 @@ export class SessionManager {
   }
 
   /**
-   * What goBack changes as things are: who the session goes from and to, and by name who had it since the first one left it. Undefined
-   * where nobody stands in. Throws where it cannot be.
+   * What goBack changes as things are: who the session goes from and to. Undefined where nobody stands in. Throws where it cannot be.
    */
-  private mayGoBack(id: SessionId): { was: RunOptions; first: HandoverAi; now: HandoverAi; stoodIn: string[] } | undefined {
+  private mayGoBack(id: SessionId): { was: RunOptions; first: HandoverAi; now: HandoverAi } | undefined {
     const record = this.mustGet(id);
     const standsIn = this.standsIn(record);
     if (standsIn === undefined) {
@@ -3225,9 +3225,7 @@ export class SessionManager {
     if (record.mode !== "interactive" && onlyTalks(first.backend) !== undefined) {
       throw new SessionWriteError("mode_refused", `${first.name} is only for a session that you talk with, and this one is in ${record.mode} mode`);
     }
-    const list = this.store.next.list();
-    const others = this.store.next.ofSession(id).filter((ai) => !ai.first && ai.leftAt !== undefined && ai.ai !== aiOf(record.backend, record.model));
-    return { was: runOptions(record), first, now, stoodIn: [...new Set([...others.map((ai) => named(ai, list).name), now.name])] };
+    return { was: runOptions(record), first, now };
   }
 
   /**

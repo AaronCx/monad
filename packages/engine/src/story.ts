@@ -995,6 +995,28 @@ function changedLine(entries: readonly Entry[], { shown, short }: ReturnType<typ
     : lineOf({ changed: named, ...(named.length < files.length ? { more: files.length - named.length } : {}) });
 }
 
+/** Whether an entry has anything to tell, beside what a vendor said of a limit. */
+function tells(entry: Entry, said: readonly string[]): boolean {
+  switch (entry.kind) {
+    case "said":
+      return withoutLimit(entry.chunks.join(""), said).trim() !== "";
+    case "wrote":
+      return entry.sent.length > 0 || entry.texts.some((text) => text.trim() !== "");
+    default:
+      return true;
+  }
+}
+
+/** The names of the AIs of which a record has something to tell behind the event `from`, in the order of the log. */
+export function whoDid(
+  events: readonly (LogEntry & { seq: number })[],
+  from: number,
+  { ais, said = [] }: Pick<StoryOptions, "ais" | "said">,
+): string[] {
+  const done = entriesOf(events, ais).filter((entry) => entry.seq > from && entry.kind !== "wrote" && tells(entry, said));
+  return [...new Set(done.map(({ who }) => who))];
+}
+
 /**
  * The record of a session for the AI that goes on with it, as one text that stands before the person's message, or undefined where
  * there is nothing to tell. `events` is the log in its order, as the store gives it: also what the reader knows, because a call can
@@ -1006,16 +1028,7 @@ export function storyOf(events: readonly (LogEntry & { seq: number })[], options
   const handed = situation.kind === "limit" ? situation.prompt : Number.POSITIVE_INFINITY;
   const isNow = ({ seq }: Entry) => seq > handed;
   const all = entriesOf(events, options.ais);
-  const told = all.filter((entry) => {
-    if (entry.last <= behind || entry.seq === handed) {
-      return false;
-    }
-    return entry.kind === "said"
-      ? withoutLimit(entry.chunks.join(""), said).trim() !== ""
-      : entry.kind === "wrote"
-        ? entry.sent.length > 0 || entry.texts.some((text) => text.trim() !== "")
-        : true;
-  });
+  const told = all.filter((entry) => entry.last > behind && entry.seq !== handed && tells(entry, said));
   // A plan is whole each time, so the last one makes the others moot.
   const plan = told.findLast(({ kind }) => kind === "plan");
   const entries = told.filter((entry) => entry.kind !== "plan" || (entry === plan && entry.steps.length > 0));

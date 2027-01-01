@@ -1347,19 +1347,47 @@ describe("the way back to the first AI", () => {
     expect([s.log(id).filter((line) => line === CLAUDE_AGAIN).length, s.closed]).toEqual([1, ["claude-acp", "codex-acp"]]);
   });
 
-  test("names everybody whom it has to hear of, and nobody of the time before", async () => {
+  test("names everybody who did something meanwhile, and nobody of the time before", async () => {
     const { id, turn, ...s } = await working({ list: [CODEX, OPENCODE] });
+    const does = (next: Turn, end?: Error) => {
+      next.says("I go on.");
+      next.end(end);
+    };
     const second = await s.nextTurn(() => turn.end(atLimit()));
-    (await s.nextTurn(() => second.end(atLimit(undefined)))).end();
+    does(await s.nextTurn(() => does(second, atLimit(undefined))));
     await s.isOver(id);
     await s.manager.goBack(id);
     expect(s.log(id).at(-1)).toBe("line: Claude goes on here from your next message. It hears what Codex and opencode did.");
     s.world.not[CODEX.ai] = "is not signed in";
     const again = await s.ask(id, "Once more.");
-    (await s.nextTurn(() => again.end(atLimit()))).end();
+    does(await s.nextTurn(() => again.end(atLimit())));
     await s.isOver(id);
     await s.manager.goBack(id);
     expect(s.log(id).at(-1)).toBe("line: Claude goes on here from your next message. It hears what opencode did.");
+  });
+
+  test("does not name one that reached its limit before it did anything", async () => {
+    const { id, turn, ...s } = await working({ list: [CODEX, OPENCODE] });
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    second.says(SAID); // So Codex says it, and nothing is told of it.
+    const third = await s.nextTurn(() => second.end(atLimit(undefined)));
+    third.says("I go on.");
+    third.end();
+    await s.isOver(id);
+    await s.manager.goBack(id);
+    expect(s.log(id).at(-1)).toBe("line: Claude goes on here from your next message. It hears what opencode did.");
+    expect(heard(await s.say(id, "Thanks."))).toEqual(["opencode: I go on."]);
+  });
+
+  test("does not say that it hears anything where the other one never got the message", async () => {
+    const { id, turn, ...s } = await working();
+    s.vendors["codex-acp"] = { sent: () => s.turns.at(-1)?.end(new BackendSetupError("it ended", "Codex ended before it had the message")) };
+    turn.end(atLimit());
+    await s.isOver(id);
+    expect(s.log(id).at(-1)).toContain("Nobody could take over: Codex ended before it had the message.");
+    await s.manager.goBack(id);
+    expect(s.log(id).at(-1)).toBe("line: Claude goes on here from your next message.");
+    expect(heard(await s.say(id, "Again please."))).toBeUndefined();
   });
 
   test("is refused while an answer runs, and while the mode is switched, and changes nothing then", async () => {
