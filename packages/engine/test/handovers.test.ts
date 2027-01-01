@@ -111,6 +111,19 @@ describe("the record for an AI", () => {
     expect(before?.tail).toContain("Claude had begun with the message below.");
   });
 
+  test("names who had begun with the message, and not one that was to go on with it and never got it", () => {
+    const missed = moves("limit", codex, opencode, { neverGotIt: true });
+    const now = told(log(...begun, passed, missed), { prompt: 4, backend: "opencode-acp" });
+    expect(now?.head).toStartWith(`${STORY_BEGINS}this chat was with Claude before, which reached its limit. You go on with it. Below is a record`);
+    expect(now?.tail).toContain("Claude had begun with the message below.");
+    expect(now?.lines.at(-1)).toEqual({ who: "Claude", said: "I begin.", now: true });
+    const later = told(log(...begun, passed, missed, ended("cancelled")), { backend: "opencode-acp" });
+    expect(later?.head).toContain("this chat was with Claude before, which reached its limit.");
+    // That one was at no limit, and has nothing of this chat in its own conversation.
+    const atLast = told(log(...begun, passed, missed, ended(), wrote("more"), moves("limit", opencode, codex)), { prompt: 10 });
+    expect(atLast?.head).toStartWith(`${STORY_BEGINS}this chat was with opencode before, which reached its limit. You go on with it. Below is a record`);
+  });
+
   test("that stands in since an earlier message ends before the new one, and says whether the last one is finished", () => {
     const tail = (...steps: Step[]) => told(log(...begun, passed, ...steps))?.tail;
     const after = told(log(...begun, passed, said("Done."), ended(), wrote("And now?"), said("not yet said")), { prompt: 10 });

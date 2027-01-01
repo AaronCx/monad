@@ -95,7 +95,9 @@ export function recordFor(events: readonly EventRecord[], { backend, prompt, ...
   const told = goesOn ? events : events.filter(({ seq }) => seq < prompt);
   const before = promptsLetOut(told).findLast(({ seq }) => seq < prompt);
   const unfinished = before !== undefined && !isAnswered(told, before.seq);
-  const limit = handovers.findLast(({ why, from }) => why === "limit" && aiOf(from.backend, from.model) === aiOf(last.to.backend, last.to.model));
+  // One that never got the message reached no limit and did nothing here, whoever it was to go on for.
+  const had = handovers.filter(({ neverGotIt }) => !neverGotIt);
+  const limit = had.findLast(({ why, from }) => why === "limit" && aiOf(from.backend, from.model) === aiOf(last.to.backend, last.to.model));
   const answered = limit && isAnswered(told, limit.seq);
   const story = storyOf(told, {
     ...reader,
@@ -104,7 +106,7 @@ export function recordFor(events: readonly EventRecord[], { backend, prompt, ...
       : last.why === "limit"
         ? { kind: "later", unfinished, answered }
         : { kind: "return", answered: answered ?? false, unfinished },
-    before: last.from.backend,
+    before: (had.at(-1) ?? last).from.backend,
     ais: [{ from: 0, name: first.from.name }, ...handovers.map(({ seq, to }) => ({ from: seq, name: to.name }))],
     room: /^(claude-local|native)$/.test(parseBackendId(backend)?.kind ?? "") ? ROOM_OF_LOCAL : ROOM,
     said: handovers.flatMap(({ said }) => said ?? []),

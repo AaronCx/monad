@@ -254,6 +254,11 @@ export const HandoverSchema = z.object({
   until: TimestampSchema.optional(),
   /** What its vendor wrote into the chat about the limit, as if the AI had said it. The record for the next one leaves it out. */
   said: z.string().optional(),
+  /**
+   * With `limit`, where the one before is at none: it was to go on with the last message for another one, and its vendor never got that. Who
+   * had begun with the message and reached a limit is then in the event before this one.
+   */
+  neverGotIt: z.literal(true).optional(),
 });
 export type Handover = z.infer<typeof HandoverSchema>;
 

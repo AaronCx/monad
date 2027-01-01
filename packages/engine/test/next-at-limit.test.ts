@@ -1424,6 +1424,20 @@ describe("the next one that does not come to it", () => {
       "end of opencode-acp: end_turn",
     ]);
     expect([heard(third), wordsOf(third), s.row(id, CODEX)?.leftAt, s.row(id, CLAUDE)?.leftAt]).toEqual([["Claude: I look."], ["Mend it."], undefined, expect.any(String)]);
+    // Claude is who began with it and who is at a limit, in what the next one hears and in the log.
+    const around = (turn: Turn) => [textsOf(turn)[0]?.split("\n")[0], textsOf(turn)[0]?.split("\n").at(-1)];
+    expect(around(third)).toEqual([expect.stringContaining("this chat was with Claude before, which reached its limit. You go on with it."), expect.stringContaining("Claude had begun with the message below.")]);
+    expect(s.store.replayKinds(id, ["error"]).map(({ payload }) => (payload as ErrorPayload).handover)).toEqual([
+      { why: "limit", from: { backend: "claude-acp", name: "Claude" }, to: { backend: "codex-acp", name: "Codex" }, until: UNTIL },
+      { why: "limit", from: { backend: "codex-acp", name: "Codex" }, neverGotIt: true, to: { backend: "opencode-acp", model: "openai/gpt-5.5", name: "opencode" } },
+    ]);
+
+    // So it is a new one to this chat where it comes to it after all.
+    s.vendors["codex-acp"] = {};
+    const more = await s.ask(id, "And that.");
+    const last = await s.nextTurn(() => more.end(atLimit()));
+    expect([last.record.backend, around(last)[0]]).toEqual(["codex-acp", expect.stringContaining("this chat was with opencode before, which reached its limit. You go on with it. Below is a record")]);
+    last.end();
   });
 
   test("names the first one as the AI of the turn where nobody is left then, and its own conversation counts as empty", async () => {

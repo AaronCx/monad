@@ -4397,8 +4397,8 @@ function notSentOf({ sent, hadIt, promptSeq }: LiveSession, becomes: Unsent = "d
 }
 
 /** What the chat's event says of the change, and the record for the next one before that is written. */
-function changeTo({ from }: Takeover, { backend, model, effort, name }: NextAi): Handover {
-  return { ...from, why: "limit", to: { backend, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), name } };
+function changeTo({ from, isAtNoLimit }: Takeover, { backend, model, effort, name }: NextAi): Handover {
+  return { ...from, why: "limit", ...(isAtNoLimit ? { neverGotIt: true } : {}), to: { backend, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), name } };
 }
 
 /** What `work` gives, but no later than the end of a takeover or the time that an AI has for it: then nobody waits for it any more. */
