@@ -7,6 +7,7 @@ import { everyActionAsks, FIRST_MODEL } from "../../../packages/backends/test/fi
 import { everyOpencodeActionAsks } from "../../../packages/backends/test/fixtures/opencode-actions.ts";
 import { waitFor } from "../../daemon/test/helpers.ts";
 import { serverScript } from "../src/relay-server.ts";
+import { opensWindow } from "../src/windows-task.ts";
 import { caller, computerAt, connectLine, JOINED, newKey } from "./fixtures/relay-ends.ts";
 
 /**
@@ -117,6 +118,7 @@ describe("started in a directory with a bunfig.toml and a .env", () => {
     expect([token(planted), token(own)]).toEqual([false, true]);
 
     // What Windows starts by itself (decision record 0022): nothing without the file, and otherwise what it says, to its end.
+    expect(opensWindow(binary)).toBe(false);
     const byItself = () => Bun.spawnSync([binary, "--by-itself"], { cwd: hostile, env: { ...process.env, MONAD_HOME: planted, HOME: root, USERPROFILE: root } }).exitCode;
     expect(byItself()).toBe(0);
     const program = join(root, "given.js");
