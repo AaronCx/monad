@@ -58,7 +58,7 @@ import { createDaemonAgentFactory } from "./acp-agent.ts";
 import { AppDoor } from "./app/door.ts";
 import { createAppMixedRoutes } from "./app/mixed.ts";
 import { createAppControlRoute } from "./app/master.ts";
-import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
+import { APP_TEST_ENV, APP_TEST_HOME_PORT_ENV, appTestMode, isDefaultStateDir, testHomePort } from "./app/test-mode.ts";
 import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
 import { createClaudeDoorRoute, doorChats, isClaudeDoorPath } from "./claude-door.ts";
 import { createControlHandler } from "./control.ts";
@@ -183,6 +183,11 @@ if (testMode && isDefaultStateDir(stateDir)) {
   console.error(
     `monadd: refusing to start: ${APP_TEST_ENV}=1 is for tests, and needs a MONAD_HOME of its own, never ~/.monad.`,
   );
+  process.exit(2);
+}
+const homePort = testMode ? testHomePort() : undefined;
+if (testMode && homePort === undefined) {
+  console.error(`monadd: refusing to start: ${APP_TEST_HOME_PORT_ENV} is not a port.`);
   process.exit(2);
 }
 if (testMode) {
@@ -412,7 +417,7 @@ const door = new AppDoor({
   port: flags.appPort,
   testMode,
   // A test's door for the home network is in no network, and not where a real monadd has its own.
-  ...(testMode && { homeHost: "127.0.0.1", homePort: 0 }),
+  ...(testMode && { homeHost: "127.0.0.1", homePort }),
   version: VERSION,
   onListening: (appPort) => {
     writeDaemonInfo(appPort);

@@ -18,7 +18,7 @@ import { signedRequestRefusal } from "../src/app/signature.ts";
 import { openLogStream } from "../src/app/log-stream.ts";
 import { EventStream } from "../src/app/stream.ts";
 import { waitFor } from "./helpers.ts";
-import { appTestMode, isDefaultStateDir } from "../src/app/test-mode.ts";
+import { appTestMode, isDefaultStateDir, testHomePort } from "../src/app/test-mode.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
 
 /** A clock the test moves by hand. */
@@ -432,6 +432,14 @@ describe("test mode", () => {
     expect(appTestMode({ MONAD_APP_TEST: "1" })).toBe(true);
     for (const value of [undefined, "", "0", "true", " 1"]) {
       expect(appTestMode({ MONAD_APP_TEST: value })).toBe(false);
+    }
+  });
+
+  test("takes a port for the door at home, a free one where none is named, and nothing else", () => {
+    const port = (value?: string) => testHomePort({ MONAD_APP_TEST_HOME_PORT: value });
+    expect([port(), port("0"), port("47334"), port("65535")]).toEqual([0, 0, 47_334, 65_535]);
+    for (const wrong of ["", " 47334", "-1", "65536", "1e3", "0x10", "7443.0", "home"]) {
+      expect({ wrong, port: port(wrong) }).toEqual({ wrong, port: undefined });
     }
   });
 

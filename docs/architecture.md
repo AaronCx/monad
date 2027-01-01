@@ -433,7 +433,8 @@ value that names an existing file as that one path, so theirs can contain a spac
 hold a path that contains a space. `MONAD_TAILSCALE_BIN` swaps the `tailscale` that `monad device
 expose` and `unexpose` run, the same way as `MONAD_GH_BIN` (tests point it at a fake), and `MONAD_LAUNCHCTL_BIN` the `launchctl` that
 `monad daemon install`, `uninstall` and `start` run on a Mac (tests give their job a name of its own; decision record 0022). `MONAD_APP_TEST=1`
-is the app door's test mode (below), `MONAD_IDLE_END_MS` shortens the 30 minutes after which an idle vendor
+is the app door's test mode (below), and with it `MONAD_APP_TEST_HOME_PORT` the port of the door for the home network,
+which is else one that is free. `MONAD_IDLE_END_MS` shortens the 30 minutes after which an idle vendor
 process ends, and `MONAD_CHECKOUT_LIMIT_MS` the ten minutes that git has for the files of a session's own copy. `MONAD_SANDBOX` is a gate, not an override: `monad exec
 --policy sandbox` needs it set to `1`, and monadd refuses to start when it is set at all. With
 `HTTP_PROXY` set, `NO_PROXY` must name 127.0.0.1, or the CLI refuses to talk to monadd, and the host
