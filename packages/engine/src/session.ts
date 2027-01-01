@@ -57,7 +57,7 @@ import {
   resolvePhysicalPath,
 } from "./containment.ts";
 import { isClaudeCode, onlyTalks, whyNoSession, whyNotThisModel } from "./gated-harness.ts";
-import { ownPart, promptsLetOut, recordFor } from "./handovers.ts";
+import { hasMessages, ownPart, promptsLetOut, recordFor } from "./handovers.ts";
 import { aiOf } from "./next-tables.ts";
 import { monadStateDir } from "./paths.ts";
 import {
@@ -3681,7 +3681,7 @@ export class SessionManager {
       session.hasDecided ||= decides;
       const waits = session.promptLock.inTurn && !session.sent ? session.promptSeq : undefined;
       const keepsOnlyMessages = session.hasDecided || parseBackendId(record.backend)?.kind === "codex-acp";
-      if (keepsOnlyMessages && !promptsLetOut(this.store.replayKinds(id, PROMPTS_AND_ENDS)).some(({ seq }) => seq !== waits)) {
+      if (keepsOnlyMessages && !hasMessages(this.store.replayKinds(id, PROMPTS_AND_ENDS), aiOf(record.backend, record.model), waits)) {
         record.agentSessionId = undefined; // No message went out in it yet, so the vendor that ended kept nothing to load.
       }
       session.justLoaded = record.agentSessionId !== undefined;

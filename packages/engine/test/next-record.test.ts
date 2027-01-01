@@ -60,7 +60,7 @@ function monad(home = newDir(), options: Partial<SessionManagerOptions> = {}) {
   const world = {
     /** The vendor does not have a conversation any more. */
     isLost: false,
-    /** What keeps the message from it, once. */
+    /** What keeps the message from it, once. Its program ends with that. */
     refuses: undefined as Error | undefined,
   };
   const manager = new SessionManager({
@@ -73,11 +73,16 @@ function monad(home = newDir(), options: Partial<SessionManagerOptions> = {}) {
         hooks.setAgentSessionId(`${record.backend} ${store.newestSeq(record.id)}`);
       }
       let stop: (() => void) | undefined;
+      let isGone = false;
       return {
+        get ended() {
+          return isGone;
+        },
         prompt: async ({ prompt }, beforeSend) => {
           const { refuses } = world;
           world.refuses = undefined;
           if (refuses) {
+            isGone = true;
             throw refuses;
           }
           beforeSend();
@@ -250,6 +255,24 @@ describe("the next message after another AI got the session", () => {
     const turn = await s.ask(id, "second");
     expect([heard(turn), textsOf(turn).slice(1)]).toEqual([FIRST, ["first"]]);
     turn.end();
+  });
+
+  test("goes to a new conversation where that AI ended before it had any message, and to the same one after that", async () => {
+    const { id, ...s } = await passedOn();
+    const endsBefore = async (text: string) => {
+      s.world.refuses = new Error("it ended");
+      s.manager.submit(id, { promptId: crypto.randomUUID(), text });
+      await until(() => s.world.refuses === undefined && !s.manager.inTurn(id), "the failure");
+    };
+    await endsBefore("first");
+    await endsBefore("second");
+    await s.say(id, "third");
+    const conversation = s.store.get(id)?.agentSessionId;
+    await endsBefore("fourth");
+    const turn = await s.say(id, "fifth");
+    // Codex keeps nothing of a conversation without a message, and would say of it that it does not have it any more.
+    expect(s.starts.slice(1).map(({ record }) => record.agentSessionId)).toEqual([undefined, undefined, undefined, conversation as string]);
+    expect([conversation, heard(turn)]).toEqual([expect.stringMatching(/^codex-acp \d+$/), undefined]);
   });
 
   test("is without it where it is a command, and the one after that has it", async () => {

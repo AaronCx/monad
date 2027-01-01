@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EventKind, EventRecord } from "@aaroncx/protocol";
-import { ownPart, promptsLetOut, type Reader, recordFor } from "../src/handovers.ts";
+import { hasMessages, ownPart, promptsLetOut, type Reader, recordFor } from "../src/handovers.ts";
 import { SessionStore } from "../src/store.ts";
 import { STORY_BEGINS } from "../src/story.ts";
 import { chunk, handover, prompt } from "./fixtures/log-events.ts";
@@ -62,6 +62,33 @@ describe("an AI's own part of a log", () => {
   test("has every prompt but those that were never let out", () => {
     const some = log(wrote("one"), ended("cancelled", { notSent: 1 }), wrote("two"), failed({ notSent: 3 }), wrote("three"), ["closed", null]);
     expect(promptsLetOut(some).map(({ seq }) => seq)).toEqual([5]);
+  });
+});
+
+describe("the vendor's conversation of an AI", () => {
+  const on = (backend: string) => ({ turn: { backend } });
+  const begun = [wrote("one"), moves("limit", claude, codex)];
+  const has = (steps: Step[], ai = "codex-acp", waits?: number) => hasMessages(log(...steps), ai, waits);
+
+  test("has the message with which it took over only once that turn ended on it, since it can have ended before it had that", () => {
+    for (const end of [ended("end_turn", on("codex-acp")), ended("cancelled", on("codex-acp")), failed(on("codex-acp"))]) {
+      expect([end, has([...begun, end])]).toEqual([end, true]);
+    }
+    for (const rest of [[], [ended("cancelled", on("claude-acp"))], [failed({}), failed(on("claude-acp"))], [moves("limit", codex, opencode), ended("end_turn", on("opencode-acp"))]]) {
+      expect([rest, has([...begun, ...rest])]).toEqual([rest, false]);
+    }
+    expect(has(begun, "claude-acp")).toBe(true);
+  });
+
+  test("has every other one that went out to it, also where the end says nothing of whom it was", () => {
+    const later = [...begun, failed(on("claude-acp")), wrote("two")]; // 1 to 4
+    expect([has(later), has(later, "codex-acp", 4), has([...later, failed({ notSent: 4 })]), has([...later, ended()])]).toEqual([true, false, false, true]);
+    const back = [wrote("one"), ended(), moves("limit", codex, claude), wrote("two"), ended(), moves("back", claude, codex), wrote("three")];
+    expect([has(back, "codex-acp", 7), has(back, "claude-acp", 7), has(back, "opencode-acp:openai")]).toEqual([true, true, false]);
+  });
+
+  test("has what went out at all where nobody followed another one, whoever asks", () => {
+    expect([has([wrote("one")], "x"), has([wrote("one")], "x", 1), has([wrote("one"), ended("cancelled", { notSent: 1 })]), has([])]).toEqual([true, false, false, false]);
   });
 });
 

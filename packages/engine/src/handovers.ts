@@ -42,6 +42,20 @@ export function promptsLetOut(events: readonly EventRecord[]): EventRecord[] {
   return events.filter(({ kind, seq }) => kind === "prompt" && !notSent.has(seq));
 }
 
+/**
+ * Whether the vendor's conversation of an AI has a message in it. The one at which the AI got the session counts only once its turn ended on
+ * it: a vendor's program can end before it has the message. `waits` is the prompt that has yet to go out.
+ */
+export function hasMessages(events: EventRecord[], ai: string, waits?: number): boolean {
+  const own = ownPart(events, ai);
+  const handedOver = new Set(own.flatMap((event, at) => (handoverOf(event)?.why === "limit" ? [own[at - 1]?.seq] : [])));
+  const endedOnIt = (at: number) => {
+    const { turn } = (turnEnd(own, at)?.payload ?? {}) as ErrorPayload | TurnEndedPayload;
+    return turn !== undefined && aiOf(turn.backend, turn.model) === ai;
+  };
+  return promptsLetOut(own).some(({ seq }) => seq !== waits && (!handedOver.has(seq) || endedOnIt(seq)));
+}
+
 /** How long a record may be. A local model has a much smaller conversation, in Claude Code and in monad's own loop. */
 const ROOM = 60_000;
 const ROOM_OF_LOCAL = 24_000;
@@ -91,8 +105,12 @@ export function recordFor(events: readonly EventRecord[], { backend, prompt, ...
   });
 }
 
-/** Whether the turn that ran at this place of the log came to an answer, and not to a stop, a failure or the end of monadd. */
+/** The end of the turn that ran at this place of the log. */
+const turnEnd = (events: readonly EventRecord[], at: number): EventRecord | undefined =>
+  events.find(({ seq, kind, payload }) => seq > at && (kind === "turn_ended" || (kind === "error" && (payload as ErrorPayload).turn !== undefined)));
+
+/** Whether that turn came to an answer, and not to a stop, a failure or the end of monadd. */
 function isAnswered(events: readonly EventRecord[], at: number): boolean {
-  const end = events.find(({ seq, kind, payload }) => seq > at && (kind === "turn_ended" || (kind === "error" && (payload as ErrorPayload).turn !== undefined)));
+  const end = turnEnd(events, at);
   return end?.kind === "turn_ended" && (end.payload as TurnEndedPayload).stopReason === "end_turn";
 }
