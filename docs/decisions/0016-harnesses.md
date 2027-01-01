@@ -208,7 +208,8 @@ tests are to read them too, with the app's own pull request for this list; until
 - opencode is the third since record 0021, and goes the same way by the same code. It has a hint also where it is ready: its list of models has a bound,
   and the hint says of whom there are more, and a Copilot plan can lack some of them.
 - The model and effort of a session that is there can change, and on monad's own loop the provider (record 0017). Its harness
-  cannot: record 0014, "Another model or effort in a session". Who can say yes in a session is record 0018, and how the models of a server are found is record 0017.
+  cannot: record 0014, "Another model or effort in a session". Since 2027-01-01 one thing moves a session to another harness: a limit of the
+  first, where the person has a list for that at the computer (record 0026). Who can say yes in a session is record 0018, and how the models of a server are found is record 0017.
 - The app in `ios/` does not show any of this yet.
 
 ## Tests

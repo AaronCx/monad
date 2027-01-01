@@ -151,7 +151,8 @@ Or start one from your [paired phone](#pairing-a-phone), away from the computer:
 you can pick for a new session. The session then works on the computer, in one of your projects, in a copy of it, or in a folder of its own.
 
 `monad harness` says at any time how Codex stands and what to do next. Without `--backend` a session runs with Claude Code as before.
-A session stays with the program that it began with. For another one, start a new session.
+A session stays with the program that it began with. For another one, start a new session. Only at a limit of your plan
+[another AI can go on](#another-ai-goes-on-at-a-limit) in the same one, if you have a list for that.
 
 **What a yes means.** Codex asks before every command, also one that only reads, and before every change of a file. Nothing happens
 before your yes, and each yes is for that one thing. On the terminal and on the phone you see the command and its folder, or the change line by
@@ -210,6 +211,7 @@ begins, and after your first one the lists have only what your plan has. The wor
 whoever runs the model. With a key you pay for each request, so set a spending limit in your account there: monad counts no money. Or start a session from your
 [paired phone](#pairing-a-phone): its list shows up to 60 models of each company, with who gets the chat and how it is paid. Any other model you start here.
 You can change the model of a session later, but only to one of the same company, because another one would get all that was said. For that start a new session.
+At a limit of your plan the next one of [your list](#another-ai-goes-on-at-a-limit) can go on, if you have made one.
 
 **What a yes means.** opencode asks before every command, also one that only reads, and before every change of a file. Nothing happens before your yes, and
 each yes is for that one thing.
@@ -351,6 +353,37 @@ Keep the state directory local and private. Leave the lock files in place and av
 linking them into a project. A missing, unreadable or changed lock, older turns and turns
 started without a lock leave only the process ID: monad recovers the session when no
 process has it, and shows it as busy while one does.
+
+### Another AI goes on at a limit
+
+When the AI of a chat reaches the limit of its plan, another one can go on in the same chat with the message that failed. Nobody
+does until you make a list, the first one first:
+
+```sh
+monad next set codex native:ollama/qwen3:8b
+```
+
+`monad next` shows the list, how each one stands and who else can be on it. `monad next off` ends it.
+
+- **You agree once, at the computer.** `monad next set` shows who gets your chats and what that costs, and you type AGREE in a
+  terminal. Another order or a shorter list needs no word. No phone and no request to monadd can put anybody on the list. One that
+  has another address than you agreed to, or costs money now and did not, is passed over until you agree again. Whether Claude and
+  Codex use a plan or an API key monad cannot see: with a key you pay by use.
+- **Who can be on it.** Claude, Codex, a model of opencode's, a model of monad's own loop, and Claude Code on a model of your own. Each
+  program can be there once for each provider, so two models of one Ollama in monad's own loop cannot both be on it. Two programs can
+  share one limit: Codex and opencode signed in with ChatGPT use the same plan, so the second is of no use when the first has reached its limit.
+- **Which chats.** Yours in a registered folder, in a copy of one, and without a folder, older ones too. Left out are folders that
+  are not registered or were only picked on a phone, reviews, fixes, pull requests and mixed sessions.
+- **What it gets.** Your messages, the answers and what was done, but not the private thinking of the first, and no earlier picture. A
+  password in the chat goes along, unless monad knows it as a key. Very long chats are shortened, and a small model of your own can be
+  passed over for one.
+- **It asks before it acts,** also where nothing asked before.
+- **`monad back <session>` brings the first one back,** before its limit is over too. With your next message it hears what was done
+  meanwhile. monad never does that by itself.
+- **When nobody goes on.** While paid extra usage is on in your Claude account and not used up, Claude reports no limit, and you pay.
+  With an API key it reports none either. And where nobody on the list can go on, the chat says why, and you send the message again later.
+
+[Decision record 0026](docs/decisions/0026-the-next-ai-at-a-limit.md) has the rules.
 
 ## How it works
 
@@ -621,7 +654,7 @@ next message on, and the next model gets the whole chat: your messages, the answ
   waits until you agree to that.
 - **A message is not lost** when its provider cannot be used as it is set up: it waits until you choose another model.
 - **A program of a company keeps to its own models.** A chat on Claude Code stays on Claude Code, with every model that it
-  offers. No Claude or ChatGPT subscription is ever used in monad's own loop.
+  offers, unless [another AI goes on at a limit](#another-ai-goes-on-at-a-limit). No Claude or ChatGPT subscription is ever used in monad's own loop.
 - **It can cost more than it looks.** A paid model reads the whole chat again with every message, and often several times for one.
 
 The change is made on a paired iPhone, [below the message field](ios/README.md#the-model-of-a-session) of a conversation. There is

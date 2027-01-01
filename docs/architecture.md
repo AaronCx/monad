@@ -172,7 +172,7 @@ Decision records 0005, 0007 and 0009.
 Claude Code can also run on a model of the person's own server (`claude-local:<provider>/<model>`, decision record 0025). It never talks to that server itself. `src/claude-local.ts` changes the
 start of `claude.ts` so that Claude Code takes a door of monadd's for Anthropic's server, whatever the person's settings say, and keeps the files with the sign-in and the chats with Claude from the model. It refuses to start
 under an administrator's settings that lead elsewhere. `src/native/claude-door.ts` answers such a request with the client of monad's own loop, so that who answers and the size are looked after there.
-Such a session always asks, and keeps its model.
+Such a session always asks, and keeps its model. It can go on with a chat of another AI's that is at its limit (decision record 0026).
 
 A session can run with Codex (`codex-acp`, decision record 0020), when a person picks it at the computer or on a phone. It is for sessions that a person
 talks with, and everything asks there until a person has nothing ask. codex-acp starts monad's gate in Codex's place, and the gate
@@ -196,7 +196,7 @@ looks at the disk itself for what a person reads. In place of a shell opencode s
 an installed monadd is that gate when `MONAD_OPENCODE_GATE` is in its environment. Behind it a second lock holds where the gate's file is
 gone. Before each session opencode has to pass a trial in the same process, with monad as its model. `createOpencodeBackend` is its factory.
 opencode takes no model by itself, and the model says which provider gets the chat: so a session names one from its start on, has only that provider's
-part of opencode, and never goes to another provider (`packages/engine/src/gated-harness.ts`). Where nothing asks opencode asks all the same, and monad says yes. `src/opencode/look.ts` says how opencode stands and which models it has,
+part of opencode, and never goes to another provider by a choice in the chat (`packages/engine/src/gated-harness.ts`). Where nothing asks opencode asks all the same, and monad says yes. `src/opencode/look.ts` says how opencode stands and which models it has,
 with no way out of the computer: a proxy that refuses is all that it reaches. What a plan of GitHub Copilot's lacks of these a session hears, and `src/opencode/told.ts` keeps it for the lists. `src/opencode/sign-in.ts` runs opencode's own sign-in for `monad harness login opencode`.
 
 A native session has no second process to contain: its tools run inside monadd. So its file tools
@@ -245,11 +245,18 @@ Startup can distinguish a released runner from another process with the same ID 
 "Writing"). The locks require a private local filesystem. A missing or replaced file says nothing, and
 neither does a copy of the database on another computer: the pid then decides.
 
-Two more tables on that handle say which AI goes on where another one reached its limit (`packages/engine/src/next-tables.ts`):
+Two more tables on that handle say which AI goes on where another one reached its limit (decision record 0026, `packages/engine/src/next-tables.ts`):
 the person's list (`next_ais`), and the AIs that had a session, each with its conversation and with what it does not know of the
 log yet (`session_ais`). A session moves from one to the other in the transaction of the event that says so, an `error` with
 `handover`. What an AI missed goes before its next message as a record (`handovers.ts` and `story.ts`), which the log never has,
-and again with every one after that until it has answered one. Nothing moves a session yet, and one without rows is as before.
+and again with every one after that until it has answered one. A session without rows is as it was before there was a list.
+
+What moves a session is a `LimitReachedError` of its backend (`packages/backends/src/limit.ts` says which errors of a vendor are one). Inside the
+same turn `SessionManager` chooses the next one of the list, ends the first backend, starts the other, and writes the change in the step in
+which that one takes the message (`beforeSend`); `packages/engine/src/takeover.ts` has the sentences and the rules. What the engine cannot
+know it asks through `NextAis`, which only monadd gives it (`apps/daemon/src/next.ts`): which sessions the list is for, who gets a
+chat there now, and why one cannot go on. `SessionManager.goBack` gives the session to its first AI again, and only a person asks for that.
+monad's own loop has no conversation of its own, so it reads the record in the place of what was before the change (`logForLoop`).
 
 A fourth is what the phone's list of sessions shows of each log (`packages/engine/src/summary.ts`,
 table `session_summary`): the last line, the context of the newest `usage_update`, how the newest
@@ -313,6 +320,9 @@ every request:
   again (decision record 0018). Any other word is refused: only a phone can choose it, with a signature.
   `GET /v1/app/permissions` lists the phones that may, for each of the two by itself, and the sessions where it is so, and
   `DELETE /v1/app/permissions/skip` or `/auto` takes it from all of them. No request lets a phone do it.
+- `GET /v1/app/next` (decision record 0026): who goes on at a limit, how each one stands after a new look, and who else can be on the list.
+  `PUT` with `{"entries":[...]}` sorts it, shortens it or empties it, and refuses an id that is not on it: no request adds anybody.
+  `POST /v1/sessions/<id>/back` with `{}` gives a session to its first AI again and answers `{"changed":...}`. No route for a phone does any of this yet.
 - `PATCH /v1/sessions/<id>` (Link): `{ "title": "..." }` sets a manual title that prompt
   derivation never overwrites; `{ "title": null }` re-derives it from the first prompt.
   `session/list` over ACP carries the title in `SessionInfo.title`.
@@ -657,6 +667,9 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   Claude decides there, and the sessions where that is so. Each `allow` needs a terminal, the numbers of the phones where
   several are paired, and a typed word. It writes into monadd's database itself, whose path monadd says, because the daemon
   token is not to be enough for it.
+- `monad next`, `set <id> ...` and `off` (`apps/cli/src/next.ts`, decision record 0026): who goes on where an AI reached its limit. `set` needs
+  a terminal and a typed word where somebody comes new or changed, and writes into monadd's database itself, for the same reason.
+  `monad back <session>` (`back.ts`) gives a session to its first AI again.
 
 ## The native loop in monadd
 

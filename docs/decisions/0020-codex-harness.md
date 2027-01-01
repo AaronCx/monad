@@ -23,6 +23,8 @@ what it wants to do, says yes or no, stops it, and goes on with it after anythin
   Claude Code. At first it was only for the computer. A session from there is on the phone like every other, and a yes counts from both.
 - **A chat stays with its harness.** None goes from Codex to another one or from another one to Codex: each keeps the conversation in its own
   form. A request for that is refused, and nothing of the chat goes out.
+  Since 2027-01-01 there is one exception, and no request makes it: where an AI is at the limit of its plan, the next one of the person's list
+  goes on in the chat, and `monad back` gives it to the first one again (record 0026). Each still has a conversation of its own.
 - **No new field on a card for Codex alone.** An app that does not know a field takes the yes away (record 0014). What had to be said to
   ask well fits the fields that were there. Two came later the same day for every agent, `noEndsAnswer` and `part`, agreed with the app's side.
 
@@ -238,6 +240,7 @@ that is not ready has no models, or, as with Claude Code, those that the last se
   (`command_refused`), and a session in which it decides by itself (`permissions_refused`, `harness_cannot`).
 - **Another agent for a chat** gets 400 `model_unavailable` and `A chat stays with the agent that it began with. For another agent start a new
   chat.` That holds for `PUT options` and for the signed agreement of record 0017, before anything is looked at.
+  Where an AI stands in for another one since a limit, the sentence says that, and how to go back (record 0026, "The way back").
 - **No agreement is asked for.** Who picks Codex for a new chat has chosen who gets it, as with Claude Code.
 - **An app of today** shows Codex's models beside those of Claude Code, answers its questions, and shows what a command printed when it has ended.
 - **An older monadd** has no such entry and refuses the start as one on an agent that does not exist.

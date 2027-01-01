@@ -283,6 +283,10 @@ capability of its own, because an app from before would ask nobody. Then the eng
 
 The rule is held twice. The engine refuses the change (`whyNotThisModel`), and a session's opencode has only the one provider, so whatever asked for another would find none.
 
+Since 2027-01-01 the person's list of who goes on at a limit can have a model of opencode's for each provider, with the sentence and the mark for that
+provider (record 0026). So at a limit a chat can go from one provider of opencode's to another one of the list, in a new session of opencode's that has only that
+provider. A person still cannot choose it in the chat: the requests are as they were.
+
 ### The models
 
 They come from opencode itself, from the server that it starts for each session, which runs for that moment alone and needs no answer of a provider's: the pinned program brings its list along. With

@@ -412,7 +412,9 @@ chat and this provider: not for the way back, and not for another model there.
   says at each moment, as record 0011 has it. When it names no address any more, that is another matter ("The company itself").
 - **For every server,** also a free one on this computer. The engine only looks at the chat's own list, so no wrong guess
   about "here" or "paid" ever sends a chat out unasked. And a program on this computer can pass a chat on.
-- **For each chat by itself.** Agreeing for one says nothing of the next.
+- **For each chat by itself.** Agreeing for one says nothing of the next. Since 2027-01-01 there is one agreement for many chats, the list of who
+  goes on at a limit (record 0026): whoever puts a provider on it agrees at the computer, with the same sentence and the same mark, to every
+  chat in which another AI reaches its limit from then on. When such a chat goes there, the provider is written into its own list too.
 
 **The mark** stands for the address behind a name (`addressMark`). For a company's own address it is the word `company`, also where
 the file names that address: it is public, so nothing has to hide it, and which company it is the provider's name says. For the
@@ -452,6 +454,7 @@ the mark now:
 - When the address is back in the file, naming the model again sends the message, and nobody is asked.
 - A prompt from the computer does not wait. It gets the reason as its error, and with it the three ways on: the address back in
   the file, an agreement on a phone, or a new session. There is no command at the computer that agrees.
+  (Since 2027-01-01 `monad next set` is one, but only for who goes on at a limit: record 0026. It does not help a chat that waits here.)
 - `monad exec` is one run, and nobody can agree in it: it ends with that error, and the company got nothing.
 - A chat that was started on the company itself is never asked for it, at the computer as on a phone, nor after a new `token`.
 
@@ -489,6 +492,9 @@ here, may have the chat is judged there and before each message, by one function
 **What goes nowhere:** a session on Claude Code, whose program keeps to its own models, one in which Claude Code runs on a local model
 (record 0025), one whose id has an address of its own, and any chat to one of these. A chat with opencode has models of several providers and goes to none but the one that it was started with: record 0021,
 "One provider for each chat".
+
+That is so for what a person chooses in a chat. Since 2027-01-01 a chat with Claude Code, Codex or opencode whose plan is at its limit goes to the
+next AI of the person's list, whichever that is (record 0026). That one begins a conversation of its own with monad's record of the chat.
 
 The requests of a phone, the code `agreement_needed` and the event are in record 0014, "Another provider in a session".
 
