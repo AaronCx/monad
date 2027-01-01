@@ -42,12 +42,18 @@ interface Known {
 const ORDER_MS = { forMs: 10 * 60_000, pauseMs: 3_000, wordMs: 60_000 };
 const EXAMPLE = "such as 203.0.113.5";
 
+type Named = Partial<Pick<OrderFlags, "port" | "allow">>;
+
+/** What the command was started with goes into each one that it says to run: without it the script would be another one, or the relay not found. */
+const portWords = ({ port }: Named): string => (port === undefined ? "" : ` --port ${port}`);
+const allWords = ({ port, allow = [] }: Named): string => [portWords({ port }), ...allow.map((name) => ` --allow ${name}`)].join("");
+
 /** What to run where nobody can be asked. */
-export const WITHOUT_TERMINAL = `monad relay install asks some questions, and this is no terminal. Nothing was changed. In its place, for a server that you reach with ssh:
-  monad relay install root@<address> --yes
+export const withoutTerminal = (named: Named): string => `monad relay install asks some questions, and this is no terminal. Nothing was changed. In its place, for a server that you reach with ssh:
+  monad relay install root@<address>${allWords(named)} --yes
 For one that you still have to order, without ssh:
-  monad relay install --paste > start-script.sh      the script that goes into the form of the order
-  monad relay install --address <address> --yes      once the server is there
+  monad relay install${allWords(named)} --paste > start-script.sh      the script that goes into the form of the order
+  monad relay install --address <address>${portWords(named)} --yes      once the server is there
 `;
 
 /** Somebody pressed Ctrl-C at a question, or there is no more input. */
@@ -67,7 +73,7 @@ export async function orderRelay(deps: RelayDeps, flags: OrderFlags, bySsh: (ser
     return await order.goTo(flags.address, ordered);
   }
   if (!terminal.interactive) {
-    terminal.write(WITHOUT_TERMINAL);
+    terminal.write(withoutTerminal(flags));
     return 1;
   }
   try {
@@ -76,7 +82,7 @@ export async function orderRelay(deps: RelayDeps, flags: OrderFlags, bySsh: (ser
     if (!(error instanceof Stopped)) {
       throw error;
     }
-    say("Stopped. Nothing was changed. To go on, run monad relay install again.");
+    say(`Stopped. Nothing was changed. To go on, run ${order.command()} again.`);
     return 130;
   }
 }
@@ -88,6 +94,16 @@ class Order {
     /** What monadd calls now. */
     private readonly before: string | undefined,
   ) {}
+
+  /** The same once more, or with other words behind it. */
+  command(more = ""): string {
+    return `monad relay install${allWords(this.flags)}${more}`;
+  }
+
+  /** What finds the relay by its address. A port goes along where nobody looks at it by himself. */
+  private byAddress(host: string, ports: readonly number[]): string {
+    return `monad relay install --address ${host}${portWords({ port: this.flags.port ?? ports.find((port) => !this.flags.ports.includes(port)) })}`;
+  }
 
   private say(text: string): undefined {
     this.deps.terminal.write(`${text}\n`);
@@ -168,11 +184,11 @@ ${this.whatItMeans().join("\n")}
 ${scriptFacts(script)}${
       allow.length > 0
         ? ""
-        : "\nIt is for this computer. For another one of yours too, press Ctrl-C and run monad relay install --allow <name>, with the name that monad relay status says there. To add one later takes ssh."
+        : `\nIt is for this computer. For another one of yours too, press Ctrl-C and run ${this.command(" --allow <name>")}, with the name that monad relay status says there. To add one later takes ssh.`
     }`);
     await this.handOver(script);
     const question = `The address, ${EXAMPLE}: `;
-    this.say("\nOnce the server has an address, type it here. Until then this can wait, and so can you: when you press Ctrl-C and run monad relay install again, take 3 there. For the script once more, type script.");
+    this.say(`\nOnce the server has an address, type it here. Until then this can wait, and so can you: when you press Ctrl-C and run ${this.command()} again, take 3 there. For the script once more, type script.`);
     for (;;) {
       const address = await this.address(question, "script");
       if (address !== "script") {
@@ -192,6 +208,7 @@ ${scriptFacts(script)}${
     this.say("  2  On another device, at which you see this now, such as a phone that came here by ssh. monad hands the script to the terminal there, and some terminals put it into the clipboard");
     this.say("  3  Neither, or it did not arrive. monad prints the script here, for you to mark and copy");
     const way = await this.number(copyHere ? ["1", "2", "3"] : ["2", "3"]);
+    const file = `${this.command(" --paste")} > start-script.txt`;
     const look = `Paste it, and look at both ends in the form: it begins with ${FIRST_LINE} and ends with "${LAST_LINE}"`;
     if (way === "1" && (await copyHere?.(script))) {
       this.say(`It is in the clipboard of this computer. ${look}`);
@@ -200,10 +217,10 @@ ${scriptFacts(script)}${
     } else if (way === "2") {
       await copyThere(script);
       this.say(`It went to your terminal, and whether that took it cannot be seen from here. Some ask you first, some allow it only after a change in their settings, and some never do. ${look}`);
-      this.say("If something else comes, or nothing: type script below for another way. Or write it into a file that the other device can open, and copy it there: monad relay install --paste > start-script.txt. There is no secret in it, so you can also send it to yourself.");
+      this.say(`If something else comes, or nothing: type script below for another way. Or write it into a file that the other device can open, and copy it there: ${file}. There is no secret in it, so you can also send it to yourself.`);
     } else {
       terminal.write(`\n${script}\n`);
-      this.say("Copy all of it, without the empty lines around it. In a narrow window some terminals put a break of their own into each long line when they copy. Make it wider then, or take the script from a file: monad relay install --paste > start-script.txt");
+      this.say(`Copy all of it, without the empty lines around it. In a narrow window some terminals put a break of their own into each long line when they copy. Make it wider then, or take the script from a file: ${file}`);
     }
   }
 
@@ -248,13 +265,20 @@ ${scriptFacts(script)}${
   async goTo(host: string, ordered?: Ordered): Promise<number> {
     const { home, isPublic, terminal } = this.deps;
     const isOrdered = ordered?.host === host;
-    const ports = isOrdered && this.flags.port === undefined ? ordered.ports : this.flags.ports;
     const place = isHost(host) ? await publicPlace(host, isPublic, "Name the public address that the provider shows.") : { why: `"${host}" is no address at which a phone finds a server.` };
     if ("why" in place) {
       this.say(place.why);
       return 1;
     }
     const known = await this.known(host);
+    // Where nobody named a port: those in the script of the order, or first the one at which the relay was found before.
+    const noted = relayPlace(known.saved?.address ?? "")?.port;
+    let { ports } = this.flags;
+    if (this.flags.port === undefined && isOrdered) {
+      ports = ordered.ports;
+    } else if (this.flags.port === undefined && noted !== undefined) {
+      ports = [...new Set([noted, ...ports])];
+    }
     // Who typed the address in the conversation has read all of this, and so has who runs the same once more.
     if (this.flags.address !== undefined && !(isOrdered && terminal.interactive)) {
       this.say(`This has your phones and this computer meet at the server ${host}${known.saved?.server === undefined ? ", on which monad's start script made a relay" : ""}.`);
@@ -266,8 +290,6 @@ ${scriptFacts(script)}${
     const name = await ownName(this.deps);
     writeNote(home, { ...readNote(home), ordered: { host, ports: [...ports] } });
 
-    // One port alone is one that somebody named, and another computer does not know it.
-    const again = `monad relay install --address ${host}${ports.length === 1 ? ` --port ${ports[0]}` : ""}`;
     const { forMs, pauseMs, wordMs } = this.deps.order ?? ORDER_MS;
     this.say(`Looking for the relay at ${host}, ${portsText(ports)}. A new server often takes some minutes until it answers, and this waits ${minutesText(forMs)} at most. Ctrl-C loses nothing: monad relay install goes on with this address.`);
     const began = performance.now();
@@ -275,11 +297,11 @@ ${scriptFacts(script)}${
       const asked = await Promise.all(ports.map(async (port) => ({ port, answers: await askRelay(place.addresses, port, { forMs: 0 }) })));
       const found = asked.find(({ answers }) => answers.some(({ why }) => why === undefined));
       if (found) {
-        return await this.call(host, found, known, name, again);
+        return await this.call(host, found, known, name);
       }
       const waited = performance.now() - began;
       if (waited >= forMs) {
-        this.say(this.whereToLook(host, asked, known, minutesText(forMs), again));
+        this.say(this.whereToLook(host, asked, known, minutesText(forMs)));
         return 1;
       }
       if (Math.floor(waited / wordMs) > said) {
@@ -289,8 +311,9 @@ ${scriptFacts(script)}${
     }
   }
 
-  private async call(host: string, { port, answers }: { port: number; answers: Asked[] }, { saved, left }: Known, name: string, again: string): Promise<number> {
+  private async call(host: string, { port, answers }: { port: number; answers: Asked[] }, { saved, left }: Known, name: string): Promise<number> {
     const address = placeText(host, port);
+    const again = this.byAddress(host, [port]);
     const server = saved?.server;
     this.say(`A relay answers at port ${port}. Now monadd calls it.`);
     const code = await haveItCalled(this.deps, {
@@ -301,6 +324,7 @@ ${scriptFacts(script)}${
         runs: [`The relay runs, and this computer reaches it at ${address}.`],
         refused: `A relay of monad's answers at ${address}, but it does not let this computer in. Either that is another one than yours, or the start script of that server was made without the name of this computer: ${name}.`,
         again: `To try again, run: ${again}`,
+        byName: this.byAddress("<name>", [port]),
         left: left && endingOf(left).after,
         next:
           server === undefined
@@ -319,8 +343,9 @@ ${scriptFacts(script)}${
   }
 
   /** What to look at where nobody answered, the most likely first. */
-  private whereToLook(host: string, asked: { port: number; answers: Asked[] }[], { isCalled, saved }: Known, minutes: string, again: string): string {
-    const ports = asked.map(({ port }) => port).join(" and ");
+  private whereToLook(host: string, asked: { port: number; answers: Asked[] }[], { isCalled, saved }: Known, minutes: string): string {
+    const numbers = asked.map(({ port }) => port);
+    const ports = numbers.join(" and ");
     const none = `No relay answered at ${host} in ${minutes}:
 ${asked.flatMap(({ port, answers }) => answers.map(({ address, why }) => `  ${placeText(address, port)}: ${why}`)).join("\n")}`;
     if (saved?.server !== undefined) {
@@ -334,7 +359,7 @@ What to look at, the most likely first:
   4. The system. The script is for Ubuntu 20.04 and later and for Debian 10 and later, on a processor of 64 bit.
 What the script did is written on the server, in /var/log/cloud-init-output.log. Without ssh the server's page has a "Console" for that, in which you sign in as root with the password of the server. If you gave it a key, ssh goes there as well: tail -n 30 /var/log/cloud-init-output.log
 ${isCalled ? "monadd goes on trying." : "monadd was not told of this server, so nothing has changed for your phones."}
-To wait again, or when something has changed: ${again}`;
+To wait again, or when something has changed: ${this.byAddress(host, numbers)}`;
   }
 }
 

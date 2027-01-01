@@ -147,6 +147,8 @@ export interface Answering {
     back?: string;
     /** Behind a try that failed. */
     again: string;
+    /** The command for the same relay by another name of its server, which has `<name>` in it. */
+    byName: string;
     /** Of the server that is left behind by this, if there is one. */
     left?: string;
     /** What to do for another computer, and what else there is to know. */
@@ -221,7 +223,7 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
     say(line);
   }
   if (/^[\d.]+$/.test(host)) {
-    say(`${host} is a number and no name. Some mobile networks have trouble with that. With a name of your own that leads to it, run this again with --address <name>.`);
+    say(`${host} is a number and no name. Some mobile networks have trouble with that. With a name of your own that leads to it, run: ${words.byName}`);
   }
   say(`After a restart of ${deps.comesBack.here} ${RESTART[deps.comesBack.by]}`);
   say("");

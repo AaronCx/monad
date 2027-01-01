@@ -329,7 +329,7 @@ describe.skipIf(process.platform === "win32")("install, behind the yes", () => {
 
 The relay runs, and this computer reaches it at 127.0.0.1:${port}.
 The line to the relay at 127.0.0.1:${port} stands.
-127.0.0.1 is a number and no name. Some mobile networks have trouble with that. With a name of your own that leads to it, run this again with --address <name>.
+127.0.0.1 is a number and no name. Some mobile networks have trouble with that. With a name of your own that leads to it, run: monad relay install ${TARGET} --address <name>
 After a restart of this Mac nobody calls it until monadd runs again. monad daemon install has it start when you sign in.
 
 Your phone is still to try. monad cannot see from here whether it gets to the server.

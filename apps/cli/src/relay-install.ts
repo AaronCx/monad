@@ -7,7 +7,7 @@ import { ensureDaemon } from "./daemon.ts";
 import { noWayLeft } from "./expose.ts";
 import { addressesOf, type Asked, askRelay, isPublic, placeText } from "./relay-ask.ts";
 import { readNote, type Saved, savedOf, writeNote } from "./relay-note.ts";
-import { orderRelay, portsText, WITHOUT_TERMINAL } from "./relay-order.ts";
+import { orderRelay, portsText, withoutTerminal } from "./relay-order.ts";
 import { clipboardProgram, feed, pastedScript, sayOfScript, toTerminal } from "./relay-paste.ts";
 import {
   type Answering,
@@ -453,6 +453,7 @@ async function tellMonadd(deps: RelayDeps, put: Put): Promise<number> {
     refused: `A relay of monad's answers at ${address}, but it does not let this computer in. So it is not the one that was just put on ${target}: ${host} leads to another server.`,
     back: before !== undefined && put.movedFrom !== undefined ? afterMove(put) : undefined,
     again: `The relay on ${target} stays there, and monad relay uninstall ${target} takes it off. To try again, run: ${again}`,
+    byName: `monad relay install ${target} --address <name>`,
     left: left && endingOf(left).after,
     next: [
       ...(allow.length === 0 ? [] : [`On each computer that you named with --allow, run: monad device expose --relay ${address}`]),
@@ -814,7 +815,7 @@ export async function cmdRelayServer(argv: string[]): Promise<number> {
   }
   const terminal = processTerminal();
   if (command === "install" && !terminal.interactive && flags.server === undefined && flags.address === undefined) {
-    terminal.write(WITHOUT_TERMINAL);
+    terminal.write(withoutTerminal(flags));
     return 1;
   }
   const open = new Set<Ssh>();

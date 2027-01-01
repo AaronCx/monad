@@ -7,7 +7,7 @@ import { appKeysPath, ensureAppKeys, readAppKeys } from "@aaroncx/engine";
 import { relayName } from "@aaroncx/protocol";
 import { bootDaemon, ownPort, type TestDaemon } from "../../daemon/test/helpers.ts";
 import { allowComputer, installRelay, parseRelayServerFlags, relayStatus, uninstallRelay } from "../src/relay-install.ts";
-import { type OrderFlags, orderRelay, WITHOUT_TERMINAL } from "../src/relay-order.ts";
+import { type OrderFlags, orderRelay, withoutTerminal } from "../src/relay-order.ts";
 import { pastedScript } from "../src/relay-paste.ts";
 import { atTerminal } from "./fixtures/at-terminal.ts";
 import { type Answer as Typed, FakeTerminal } from "./fixtures/fake-terminal.ts";
@@ -160,11 +160,45 @@ describe.skipIf(process.platform === "win32")("the order of a server", () => {
 
   test("where nobody can be asked it changes nothing, and says what to run", async () => {
     const { order, told, note } = atHome();
-    expect(await order([], {}, { interactive: false })).toEqual({ code: 1, text: WITHOUT_TERMINAL, asked: [] });
+    expect(await order([], {}, { interactive: false })).toEqual({ code: 1, text: withoutTerminal({}), asked: [] });
     expect({ told, note: note() }).toEqual({ told: [], note: undefined });
     for (const words of ["monad relay install root@<address> --yes", "monad relay install --paste >", "monad relay install --address <address> --yes"]) {
-      expect(WITHOUT_TERMINAL).toContain(words);
+      expect(withoutTerminal({})).toContain(words);
     }
+  });
+
+  test("what it says to run has the computers and the port with it that it was started with", async () => {
+    const { order, name, port, starts, note, told } = atHome();
+    const other = newKey().name;
+    const flags = { allow: [other], port, ports: [port] };
+    const command = `monad relay install --port ${port} --allow ${other}`;
+    const { text, code } = await order(["2", "3", "script", "2", undefined], flags);
+    expect(code).toBe(130);
+    inOrder(
+      text,
+      `take the script from a file: ${command} --paste > start-script.txt\n`,
+      `when you press Ctrl-C and run ${command} again, take 3 there.`,
+      `copy it there: ${command} --paste > start-script.txt.`,
+      `Stopped. Nothing was changed. To go on, run ${command} again.\n`,
+    );
+    const nobody = await order([], flags, { interactive: false });
+    expect(nobody.text).toContain(`\n  monad relay install root@<address> --port ${port} --allow ${other} --yes\n`);
+    expect(nobody.text).toContain(`\n  ${command} --paste > start-script.sh `);
+    expect(nobody.text).toContain(`\n  monad relay install --address <address> --port ${port} --yes `);
+    // One computer more is offered with the port that was named.
+    expect((await order(["2", "3", undefined], { port, ports: [port] })).text).toContain(`press Ctrl-C and run monad relay install --port ${port} --allow <name>, with the name`);
+
+    // Who starts the server and goes on as it says finds the relay, at the port that only this script has.
+    await starts(pastedScript([port], [name, other]));
+    const then = await order(["3", "127.0.0.1"], flags);
+    expect({ code: then.code, told, note: note() }).toEqual({ code: 0, told: [`127.0.0.1:${port}`], note: { address: `127.0.0.1:${port}`, named: true } });
+    expect(then.text).toContain(`With a name of your own that leads to it, run: monad relay install --address <name> --port ${port}\n`);
+    expect(then.text).toContain(`run there: monad relay install --address 127.0.0.1 --port ${port}\n`);
+
+    // From then on this computer knows the port, and another one does not.
+    const later = await order(["y"], { address: "127.0.0.1", ports: [ownPort(), ownPort()] });
+    expect({ code: later.code, told: told.at(-1) }).toEqual({ code: 0, told: `127.0.0.1:${port}` });
+    expect(later.text).toContain(`run there: monad relay install --address 127.0.0.1 --port ${port}\n`);
   });
 
   test("Ctrl-C at any question changes nothing, and says how to go on", async () => {
@@ -306,7 +340,8 @@ describe.skipIf(process.platform === "win32")("a name of one's own for the serve
     expect(text).toContain(`\nAll other commands go to that server by ssh, such as monad relay status ${there}.\n`);
 
     // Where nobody answers, the script of an order is not what to look at, and the server is none to delete.
-    const none = await order(["y"], { address: OWN_NAME, ports: [ownPort()] });
+    const closed = ownPort();
+    const none = await order(["y"], { address: OWN_NAME, port: closed, ports: [closed] });
     expect({ code: none.code, end: none.text.trim().split("\n").at(-1) }).toEqual({ code: 1, end: `monad signed in to that server before, so it can say more: monad relay status ${there}` });
   });
 });
@@ -350,7 +385,8 @@ describe.skipIf(process.platform === "win32")("against monadd, as somebody types
   });
 
   test("without a terminal and without a server it says what to run", async () => {
-    expect(await monad()).toEqual({ code: 1, out: WITHOUT_TERMINAL, err: "" });
+    expect(await monad()).toEqual({ code: 1, out: withoutTerminal({}), err: "" });
+    expect(await monad("--port", "8443")).toEqual({ code: 1, out: withoutTerminal({ port: 8443 }), err: "" });
   });
 
   test("Ctrl-C while it waits loses nothing: the same again goes on with the address, and finds the relay", async () => {
