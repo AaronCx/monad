@@ -360,6 +360,9 @@ function textsOf(content: unknown): string[] {
   });
 }
 
+/** The words of the last part of what a call gave. */
+const lastWords = (end: Json): string => textIn(asRecord(recordsIn(end.content).at(-1)?.content)?.text) ?? "";
+
 /**
  * How Claude Code's adapter ends what a command printed that was aborted on its way, as it gives it to monad: in a fence, and perhaps
  * with a word about where all of it is.
@@ -373,8 +376,7 @@ const ABORTED_MAX = 5_000;
  * status for it there, and says it in the output. What the hook says of the command counts more, because any command can print words.
  */
 function isAborted({ isClaudes, kind, wasAborted }: Call, end: Json): boolean {
-  const last = asRecord(recordsIn(end.content).at(-1)?.content)?.text;
-  return wasAborted ?? (isClaudes && kind === "execute" && typeof last === "string" && ABORTED.test(last.slice(-ABORTED_MAX)));
+  return wasAborted ?? (isClaudes && kind === "execute" && ABORTED.test(lastWords(end).slice(-ABORTED_MAX)));
 }
 
 /** What Claude Code's adapter says of a call that it dropped before it ran. All others without a result it ends with other words. */
@@ -383,6 +385,13 @@ const NEVER_RAN = "before it ran";
 const NOT_ENDED_ALONE = ["interrupted", "cancelled", "user-rejected"];
 /** How opencode 2.6.7 begins to say that it ended a call in the middle. */
 const INTERRUPTED = "Tool execution interrupted";
+
+/**
+ * How monad's own loop ends what a command or a run of the checks gave that a stop or a limit of the turn ended (shell.ts and
+ * checks.ts in the backends). One that took too long ends with other words: that is a failure, as if it had failed by itself.
+ */
+const STOPPED = /(?:^|\n)(?:\[|\w+ was )stopped because the turn ended(?:; the process group was killed\])?$/;
+const STOPPED_MAX = 200;
 
 /**
  * Whether nobody knows how a call went that has ended as failed: monad or the agent wrote that because the answer was over, at a
@@ -400,6 +409,7 @@ function isCutOff({ isClaudes, hasTerminal }: Call, end: Json): boolean {
       end.rawOutput === undefined &&
       !textsOf(end.content).some((text) => text.includes(NEVER_RAN))) ||
     NOT_ENDED_ALONE.includes(String(claudes?.nonExecutionKind)) ||
+    (!isClaudes && STOPPED.test(lastWords(end).slice(-STOPPED_MAX))) ||
     String(asRecord(end.rawOutput)?.error).startsWith(INTERRUPTED)
   );
 }

@@ -335,6 +335,29 @@ describe("how a call ended", () => {
     ]);
   });
 
+  test("one of monad's own loop that a stop ended, and one that failed by itself or never ran", () => {
+    const end = (text: string, name = "shell") =>
+      linesOf(
+        log(
+          update("tool_call", { toolCallId: "call_1", title: name, name, kind: "execute", status: "pending", rawInput: {} }),
+          update("tool_call_update", { toolCallId: "call_1", title: "npm run migrate", rawInput: { command: "npm run migrate" } }),
+          update("tool_call_update", { toolCallId: "call_1", status: "failed", content: content(text) }),
+        ),
+      )[0];
+    const stopped = "step 1\n[stopped because the turn ended; the process group was killed]";
+    expect(end(stopped)).toEqual({ who: "Claude", did: "npm run migrate", gave: stopped, end: "unknown" });
+    expect(end("[stopped because the turn ended; the process group was killed]")).toMatchObject({ end: "unknown" });
+    expect(end("run_checks was stopped because the turn ended", "mcp__monad-checks__run_checks")).toMatchObject({ end: "unknown" });
+    for (const text of [
+      "step 1\n[timed out after 1000 ms; the process group was killed]",
+      "step 1\n[exit code 1]",
+      "The turn ended before this call ran.",
+      `${stopped}\n[exit code 1]`,
+    ]) {
+      expect(end(text)).toMatchObject({ end: "failed", gave: text });
+    }
+  });
+
   test("one of opencode's that it ended in the middle", () => {
     const words = "Tool execution interrupted: shell";
     expect(

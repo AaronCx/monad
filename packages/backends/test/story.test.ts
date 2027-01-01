@@ -1,8 +1,15 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type StoryOptions, storyOf } from "@aaroncx/engine";
+import { AcpOutlet } from "../src/native/acp.ts";
+import { httpChecksCaller } from "../src/native/tools/checks.ts";
+import { NATIVE_TOOLS, type NativeTool } from "../src/native/tools/index.ts";
+import { cleanUp, makeSession, until } from "./native/helpers.ts";
+
+afterEach(cleanUp);
 
 /**
  * What the record for the next AI makes of calls in the very form that the pinned adapters and monad's own code give them. Its own
@@ -58,4 +65,37 @@ test("Claude Code: a command that was aborted on its way is unknown, and one tha
   expect(of(all)).toEqual([aborted]);
   expect(of(all.slice(0, -1))).toEqual([aborted]);
   expect(of(await updates(false))).toMatchObject([{ ...line, end: "completed" }]);
+});
+
+test("monad's own loop: what the end of the turn stopped is unknown, and a command that took too long failed", async () => {
+  // Its request never goes out: the turn is over before it.
+  const checks = httpChecksCaller({ port: 1, mountToken: "t", sessionId: "s" });
+  const { ctx, cwd } = makeSession({ checks: (tool, input) => checks(tool, input, AbortSignal.abort()) });
+  /** One call, as the loop runs it, and what the record says of it. */
+  const run = async (name: string, args: object, signal: AbortSignal) => {
+    const updates: Update[] = [];
+    const outlet = new AcpOutlet(
+      "s",
+      {
+        onUpdate: ({ update }) => void updates.push(update),
+        requestPermission: async () => ({ outcome: { outcome: "selected", optionId: "allow-once" } }),
+      },
+      ctx.secrets,
+    );
+    const toolCallId = outlet.announce(name);
+    await outlet.call(NATIVE_TOOLS.get(name) as NativeTool<any>, args, { ...ctx, toolCallId }, signal);
+    return callsOf(updates, { name: "qwen3:8b", backend: "native:ollama/qwen3:8b" });
+  };
+  const turn = new AbortController();
+  const never = new AbortController().signal;
+  const command = "echo step 1; touch begun; sleep 30";
+  const stopped = run("shell", { command }, turn.signal);
+  await until(() => existsSync(join(cwd, "begun")), "the command has begun");
+  turn.abort("cancelled");
+  const gave = expect.stringContaining("step 1\n[stopped because the turn ended");
+  expect(await stopped).toEqual([{ who: "qwen3:8b", did: command, gave, end: "unknown" }]);
+  expect(await run("run_checks", {}, never)).toEqual([
+    { who: "qwen3:8b", did: "monad-checks: run_checks", gave: "run_checks was stopped because the turn ended", end: "unknown" },
+  ]);
+  expect(await run("shell", { command, timeout_ms: 1000 }, never)).toMatchObject([{ did: expect.any(String), end: "failed" }]);
 });
