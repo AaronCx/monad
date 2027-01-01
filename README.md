@@ -894,7 +894,8 @@ your computer, has `monadd` call it, and says how to try the phone. `monad relay
 
 CI installs it on a machine of GitHub's that stands for the server, in both ways, and takes it off again. It has not been tried on a rented one yet, and the start script in no provider's form.
 
-**To move to another server,** run `monad relay install` with the new one. Your phones still know the old one, so `monadd` calls both from then on, and a phone that comes through either hears of both. So none is lost, also one that is out just then.
+**To move to another server,** run `monad relay install` with the new one while the old one still runs. Your phones still know the old one, so `monadd` calls both from then on, and a phone that comes through either hears of both. So none is lost, also one that is out just then.
+If the old server is gone already, a phone that is out finds your computer again once it was at home or in your tailnet.
 
 ```sh
 monad relay install root@198.51.100.7      # the new one
@@ -902,8 +903,10 @@ monad device list                          # says for each phone whether it has 
 monad relay uninstall root@203.0.113.5     # the old one, once each of them has, and one of them came through the new one
 ```
 
-- Nothing ends the old one but you. Until then it stays open to everybody, and whoever runs it goes on seeing when a phone and your computer talk, and from which addresses.
-- A phone hears of the new one as soon as it reaches your computer on any way and the line to the new one stands. A phone with Tailscale on never comes through a relay, so "has heard of it" is enough for that one.
+- Nothing ends the old one but you. Until then it stays open to everybody, and whoever runs it goes on seeing when a phone and your computer talk, and from which addresses. End it when you give the server back: whoever has its address next sees the same, and can keep your phones
+  from getting through the new one too. He can read nothing and change nothing.
+- A phone hears of the new one when somebody opens monad on it, on any way, once the line to the new one stands. If the app is open there already, leave it and open it again. A phone with Tailscale on never comes through a relay, so "has heard of it" is enough for that one.
+- The app keeps one relay, and gives up the old one when it hears of the new one. So try that once, with Wi-Fi and Tailscale off. If the phone does not get through, run `monad relay install` with the old server, which makes that the present one again, and open monad once at home or in your tailnet.
 - `monad relay uninstall` with the new server takes that one off instead, and the old one is the place again. For a server that is gone already, add `--gone`.
 - `monadd` calls two at most. With a third one the oldest goes, and monad says first which phones know only that one.
 - Another `--port` on the same server is no second place, because the relay there has moved. A phone that is out finds your computer again once it was at home or in your tailnet.
@@ -939,6 +942,7 @@ only a server will do.
 
 - `monad device list` says how the line stands, and why not when it does not. `monad device unexpose --relay` switches it off.
 - With another address in `expose --relay`, `monadd` calls both, as above. `monad device unexpose --relay <host:port>` ends one of the two, and without an address it ends both.
+- If one of the two runs on this computer, give the new one another port than the old one has. Where your router does not lead back to your own address, `monadd` finds a relay here only by its port, and with one port for both it cannot always tell whose it is. `monad device list` says so then.
 - `monadd` opens no port in your network for this. It calls the relay while a phone is paired, and again by itself when the line breaks.
 - No phone pairs through a relay. For that it has to be at home (`expose --home`) or in your tailnet.
 - [Before you go back to an older monad](#before-you-go-back-to-an-older-monad), switch it off.

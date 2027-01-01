@@ -517,13 +517,15 @@ Not tried: a provider's form, a server that really starts for the first time, an
 
 Built 2027-01-01 on `feat/relay-moves`. With another server, monadd calls the new relay and goes on calling the old one, until the person ends that. Decision record 0023, "When the relay moves", has the rules and why.
 
-- A phone that comes through either one hears of both, and today's app takes the first. That is the new one, and the old one for as long as only that one stands.
-- `monad device list`, `monad relay status` and the end of `monad relay install` say for each phone whether it has heard of the new relay, when it came through, and which command ends the old line.
+- A phone that comes through either one hears of both, and today's app takes the first and gives up the other. That is the new one, and the old one for as long as only that one stands.
+- A relay on this computer at the port of both is not taken for the one that was named when it can be the other one's, and a line that found its relay only here goes on trying the address.
+- `monad device list`, `monad relay status` and the end of `monad relay install` say for each phone whether it has heard of the new relay, when it came through, and which command ends the old line, or why that should wait: the new one does not answer, or was found on this computer only. Before one of the two ends stands whether the other one answers.
 - `monad relay uninstall <server>` ends the one and leaves the other, whichever it is, also with `--gone`. `monad device unexpose --relay` ends both, and with an address only that one.
 - At most two. A third server takes the place of the oldest after a yes, which names the phones that have heard of no later one.
 - The old place stands in a file of its own, `relay-before.json`, which an older monadd does not read, so going back to one is no worse than before. With an older monadd running the commands refuse to change the server while a phone is paired.
 
-Not tried: two rented servers, and an iPhone that is out while they change. The app keeps one relay. When the line from the computer stands and the phone alone does not get to the new one, it has lost the old one until it is at home. What the app could do about it is in the record.
+Not tried: two rented servers, and an iPhone that is out while they change. The app keeps one relay. When the line from the computer stands and the phone alone does not get to the new one, it has lost the old one, also at home, until the person makes the old one the present one again: the commands say how. What the app could do about it is in the record.
+Whoever runs the old relay, or has its address by then, can take the computer's line at the new one for a moment again and again. He reads nothing, but a phone finds nobody then. The record says why nothing is built against it.
 
 ## The way through a relay, in the app
 

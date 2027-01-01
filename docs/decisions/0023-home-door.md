@@ -169,7 +169,7 @@ relay      HTTP/1.1 200 OK                         to the phone. From here on th
 - **A computer's name is the hash of its sign key:** `m-` and the first 32 hex digits of the SHA-256 of the 65 bytes. Nobody can take a name that is not his, nothing has to be handed out or
   stored, and the name says nothing of the computer. It is one word without a dot, for which iOS needs no exception in the app (measured in the study).
 - The computer signs a number that the relay made for this connection, so no signature serves twice, and the words before it are in no other text that monad signs. The relay's own address is not in it, because then
-  each relay would have to know it. Who carries the words of a computer to another relay gets no more than what a relay has.
+  each relay would have to know it. Who carries the words of a computer to another relay gets no more to read than what a relay has. But he can take the computer's line there, and for that time no phone gets through that one ("When the relay moves", "What gets worse").
 - **CONNECT is what an iPhone's own HTTP says to a proxy.** So the app needs no wire format of monad's for it.
 - The computer opens a new connection for each of a phone, so no connection carries two, and there is nothing to share out between them.
 - An empty line every 30 seconds from both sides says that the computer's line lives. Who heard nothing for 75 seconds takes the other for gone. A new line of the same computer takes the place of the one before, which can be
@@ -386,7 +386,20 @@ Today's app keeps one relay: the first good one in `ways` (`MachineInfo` in `ios
 - **Nobody is asked to wait for `cameAt`.** A phone with Tailscale on takes that first and never comes through a relay, so it would look lost for ever. What the person waits for is "has heard of the new relay", and the time is there for the try.
 - That an answer went out means that monadd handed on all of it. It can still get lost on the way, and then the phone says the same again a moment later.
 
-`monad device list` says it for each phone, with the command that ends the old line, for as long as there are two. So do `monad relay status` and the end of `monad relay install`.
+`monad device list` says it for each phone, with the command that ends the old line, for as long as there are two. So do `monad relay status` and the end of `monad relay install`. The command stands there only where the old line can go:
+
+| How the two stand | What is said |
+|---|---|
+| both stand | end the old one once each phone has heard of the new one |
+| the new one was found on this computer only, and no phone came through it yet | try it first with a phone that is out, and how to go back |
+| only the old one answers | leave it. Where it was found on this computer at the port of both, it can be the new one: then end it, otherwise leave it |
+| only the new one answers | a phone hears of it only at home or with Tailscale on. End the old one if it is gone for good |
+| neither answers | end the old one if it is gone for good |
+
+Before a line ends stands whether the other one answers, and behind it how that one stands. Of a phone for which nothing is noted, as after an update, it says that monadd does not know what it has heard of.
+
+**The app keeps one relay.** With the first answer that has the new one in front it gives up the old one, and it asks only when it is opened, or when somebody pulls its list down. So the steps say to leave an open app and to open it again, and what to do when the phone does not get through the new one:
+name the old one again, and open the app once at home or with Tailscale on. At home alone it would only hear of the new one once more.
 
 #### What changes which one
 
@@ -402,7 +415,8 @@ Today's app keeps one relay: the first good one in `ways` (`MachineInfo` in `ios
 
 monadd itself refuses a third place with 409 `relay_still_needed` while a phone needs the oldest, unless the request says with `before` which one is to stay. The commands do that behind the yes.
 
-`PUT /v1/app/ways` takes `{"relay":"<host>:<port>","before":"<host>:<port>"}` too, with null for none beside it. Without `before` the table holds. `relayBefore` in the answer is the old one, as `relay` is the present one, and `relays` in `GET /v1/app/devices` has what each phone knows.
+`PUT /v1/app/ways` takes `{"relay":"<host>:<port>","before":"<host>:<port>","calls":["<host>:<port>"]}` too, with null for none beside it. `calls` are the relays that monadd called when the person was asked, the present one first. Where it calls others by now it answers 409 `relay_changed` and changes nothing: otherwise a question that
+was open in one terminal would bring back what somebody ended in another. Without `before` the table holds. `relayBefore` in the answer is the old one, as `relay` is the present one, and `relays` in `GET /v1/app/devices` has what each phone knows.
 
 #### How it ends
 
@@ -412,12 +426,26 @@ monadd itself refuses a third place with 409 `relay_still_needed` while a phone 
 
 #### Where it stands
 
-`app.json` is strict: a monadd that does not know a field refuses the whole file, and then no phone gets in. So the old place is no field of it. It stands in `~/.monad/relay-before.json`, with the present one that it was written for, and counts only while `app.json` still names that. A monadd from before this leaves the file alone and calls the present relay,
+`app.json` is strict: a monadd that does not know a field refuses the whole file, and then no phone gets in. So the old place is no field of it. It stands in `~/.monad/relay-before.json`, with the present one that it was written for, and counts only while `app.json` still names that. Two files cannot be written at once, so the file is a list: while `app.json` is being written it has one entry for the relay that stood there and one for the next, and a stop in between loses neither.
+Where nobody can read it, monadd says so once in its log, and the line that it has goes on. The next start calls the present one alone, because nobody can say which the other was. A monadd from before this leaves the file alone and calls the present relay,
 which is what it always did; the newer one calls both again. If somebody named another relay in between, the old file counts for nothing. That older monadd is recognised by the list of devices, which has no `relays` from it. The commands then refuse to change the server while a phone is paired, before anything is done there, because that monadd would drop the old line.
 
 #### Two addresses of one relay
 
-A relay keeps one line for a computer, the last that came. With two names of the same relay the two lines would push each other out for ever. So a line whose address leads to where the other one stands already counts as standing and waits until that one ends. For the same reason the old line does not take a relay on this computer that the present line has found there.
+A relay keeps one line for a computer, the last that came. With two names of the same relay the two lines would push each other out for ever. So a line whose address leads to where the other one stands already counts as standing and waits until that one ends.
+
+#### A relay on this computer
+
+Where nobody is at the address, monadd looks for the relay at the same port of this computer, because a router may not lead back in. With two relays at one port that is a guess, and a wrong one is bad: the line to a server that does not answer yet would push out the one that stands here, pass for standing, and every phone would hear of the server alone.
+So a line takes the relay here only when it can be its own:
+
+- **The other line stands elsewhere:** monadd asks the relay here as a phone would. Only when that says that this computer is not there is it another relay than the other line's.
+- **The other line stands here:** it is that one's.
+- **Neither stands:** it belongs to the one that was found here last (`here` in `relay-before.json`), and otherwise to the present one. Both lines begin at once when monadd starts, so that a relay that answers at its address is known by then.
+
+**A line that found its relay here goes on trying the address,** at most a minute apart, and moves there when somebody answers. A server that was away for a moment is found again that way.
+
+Where the old one was found here before the new one was named at the same port, nobody can tell whose the relay here is. The old line keeps it, so no phone is lost, and the list says what to do in each case.
 
 ### What gets worse
 
@@ -426,6 +454,17 @@ A relay keeps one line for a computer, the last that came. With two names of the
 - **Two kept connections** instead of one, with a sign of life every 30 seconds on each.
 - **A person can forget it.** Each `monad device list` says it again, and nothing else does.
 - **Another port of the same server** still loses a phone that is out.
+- **Whoever answers at the old address can keep phones out of the new relay.** The computer signs the relay's number and not the relay's address, so he can hand a number of the new relay to the computer, take its line there with the answer, and do it again each time. He can read nothing and answer nothing: the TLS and the keys of the phone and the computer are not his.
+  As long as the old relay is the person's own, that is nobody. It becomes somebody when the server is given back and the line to it stays, so the commands and the README say to end it then. To bind the proof would change what computer and relay say to each other, each relay would have to know by which addresses it is called, and the relays that run already would let nobody in.
+- **A phone that does not get through the new one has given up the old one,** and finds it again only after the person went back and opened the app at home or with Tailscale on.
+- **A server that is gone before the next one is there** helps no phone that is out. It is said before the yes.
+
+### What the app should do later
+
+- Keep each relay that `ways` names, and try them in that order. Give one up only when an answer that came through another one does not name it any more. Then a try that fails costs nothing.
+- Ask for the computer's ways again while its settings are open, also when it knows a relay. Then nobody has to leave the app and open it again.
+
+Until then the computer's side says what to do, and nothing in `ways` has to change for it.
 
 ### Considered
 
@@ -436,9 +475,9 @@ A relay keeps one line for a computer, the last that came. With two names of the
 
 ### Tests
 
-- `apps/daemon/test/app-relay-moves.test.ts`: two real relays on loopback and a made-up phone. Who hears what in which order, each row of the table, a phone that knew only the old one, a flood at one beside a phone at the other, a dead old relay, a removed phone on both, a start with both, an old file, and two addresses of one relay.
-- `apps/cli/test/relay-moves.test.ts`: every command against a real monadd, with made-up servers whose relays are real ones, and with relays that were put in by hand.
-- `packages/engine/test/relay-before.test.ts` and `devices.test.ts`: the file, and what is kept of a phone. `apps/daemon/test/relay-line.test.ts`: two lines to one relay.
+- `apps/daemon/test/app-relay-moves.test.ts`: two real relays on loopback and a made-up phone. Who hears what in which order, each row of the table, a phone that knew only the old one, a flood at one beside a phone at the other, a dead old relay, a removed phone on both, a start with both, an old file and one that nobody can read, two addresses of one relay, a relay on this computer at the port of both, and a request from before somebody else's change.
+- `apps/cli/test/relay-moves.test.ts`: every command against a real monadd, with made-up servers whose relays are real ones, and with relays that were put in by hand. What is said while one of the two does not answer, before the yes and behind it.
+- `packages/engine/test/relay-before.test.ts` and `devices.test.ts`: the file, with a stop between its writes, and what is kept of a phone. `apps/daemon/test/relay-line.test.ts`: two lines to one relay, and whose a relay on this computer is.
 
 ## Pairing at home
 

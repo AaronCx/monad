@@ -615,7 +615,7 @@ record 0014 has the rules, "Reading".
 The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and `DELETE /v1/app/pairing/<id>`,
 `POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`; when they fit, the answer has the four digits that the person
 types on the phone), `GET /v1/app/devices`, `DELETE /v1/app/devices/<id>`, `GET` and `PUT /v1/app/ways` (the door for the home network,
-`{"home":true}`, and the relay, `{"relay":"<host>:<port>"}`, with `"before"` for the one that is called beside it), and since milestone 3b `GET` and
+`{"home":true}`, and the relay, `{"relay":"<host>:<port>"}`, with `"before"` for the one that is called beside it and `"calls"` for those that were called when the person was asked), and since milestone 3b `GET` and
 `POST /v1/projects` and `DELETE /v1/projects/<id>` (`apps/daemon/src/project-control.ts`), for the registered folders and
 the areas, which only the computer calls.
 The schemas of both are in `packages/protocol/src/app.ts`, `app-sessions.ts`, `app-writing.ts` and `app-questions.ts`, the

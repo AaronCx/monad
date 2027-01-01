@@ -213,7 +213,7 @@ The master listener's new routes, behind its daemon token and its loopback check
 | `DELETE /v1/app/pairing/:id` | Cancels it. A paired one is a device: revoke that instead |
 | `GET /v1/app/devices` | The devices paired now |
 | `DELETE /v1/app/devices/:id` | Revokes one |
-| `GET /v1/app/ways`, `PUT /v1/app/ways` | Whether the door for the home network may be open, which relay monadd calls, and how both stand. `{"home":true}` or `{"home":false}` switches the one, `{"relay":"<host>:<port>"}` or `{"relay":null}` the other, and `"before"` beside an address names the relay that is called too while it moves (record 0023) |
+| `GET /v1/app/ways`, `PUT /v1/app/ways` | Whether the door for the home network may be open, which relay monadd calls, and how both stand. `{"home":true}` or `{"home":false}` switches the one, `{"relay":"<host>:<port>"}` or `{"relay":null}` the other, and `"before"` and `"calls"` beside an address name the relay that is called too while it moves, and those that were called when the person was asked (record 0023) |
 | `GET /v1/app/permissions` | The phones that may choose that nothing asks in a session, those that may choose that Claude decides, why nothing can choose the second on this computer, the sessions where either is so, and the path of monadd's database (record 0018). That a phone may is no route |
 | `DELETE /v1/app/permissions/skip`, `/auto` | Takes the one or the other from every phone, and the sessions in which it is so ask again |
 | `POST /v1/sessions/:id/permissions` | `{"permissions":"ask"}`: one session asks again. 403 `phone_only` for the two other words |
