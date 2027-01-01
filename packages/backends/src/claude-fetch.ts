@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import { CLAUDE_AGENT_ACP, claudeAgentSearchRoots, resolveClaudeAgentBin } from "./claude.ts";
 import LOCK from "./claude-vendor-lock.txt" with { type: "text" };
 import { vendorFolder } from "./vendor-folder.ts";
@@ -30,20 +30,64 @@ export const claudeFetchSize = (platform: string = process.platform) => (platfor
  */
 const underWay = (env: Env) => join(vendorFolder(env), "fetching");
 
-/** Whether monadd finds the adapter in its one version, and all of it. */
+const CLAUDE_SDK = "@anthropic-ai/claude-agent-sdk";
+
+interface Manifest {
+  version?: string;
+  dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+}
+
+const manifestIn = (dir: string) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as Manifest;
+
+/** Where a package in `from` finds the package `name`, as Node.js looks for it, but never outside of `top`. */
+function packageFrom(from: string, name: string, top: string): string | undefined {
+  for (let dir = realpathSync(from); dir === top || dir.startsWith(top + sep); dir = dirname(dir)) {
+    const at = join(dir, "node_modules", name);
+    if (existsSync(join(at, "package.json"))) {
+      return at;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Claude Code itself in the vendor folder, and whether it is there: once for each kind that runs on this system, which on Linux are two,
+ * for glibc and for musl. The adapter cannot start a session without it. It is a package that the adapter's SDK names as an optional
+ * one, and where Bun does not get such a package, it only warns and ends with 0. So nobody but this look knows. One of another version
+ * does not count: an older adapter came with it. Nothing where the adapter is not there.
+ */
+function programs(env: Env): boolean[] {
+  const top = realpathSync(vendorFolder(env));
+  const adapter = packageFrom(top, CLAUDE_AGENT_ACP.name, top);
+  const sdk = adapter && packageFrom(adapter, CLAUDE_SDK, top);
+  if (sdk === undefined) {
+    return [];
+  }
+  const kind = `${CLAUDE_SDK}-${process.platform}-${process.arch}`;
+  return Object.entries(manifestIn(sdk).optionalDependencies ?? {})
+    .filter(([name]) => name === kind || name === `${kind}-musl`)
+    .map(([name, version]) => {
+      const at = packageFrom(sdk, name, top);
+      return at !== undefined && manifestIn(at).version === version && existsSync(join(at, process.platform === "win32" ? "claude.exe" : "claude"));
+    });
+}
+
+/** Whether monadd finds the adapter in its one version, and with it the Claude Code that it starts. */
 export function hasClaudeAdapter(env: Env = process.env, roots: string[] = claudeAgentSearchRoots(env)): boolean {
   try {
-    return !(resolveClaudeAgentBin(env, roots).startsWith(vendorFolder(env) + sep) && existsSync(underWay(env)));
+    const isFetched = resolveClaudeAgentBin(env, roots).startsWith(vendorFolder(env) + sep);
+    // One is enough on Linux: npm, by somebody's hand, takes only the one for it.
+    return !isFetched || (!existsSync(underWay(env)) && programs(env).includes(true));
   } catch {
     return false;
   }
 }
 
 /** Whether somebody has other programs there too, such as Codex by the line that is printed for it. */
-function isShared(manifest: string): boolean {
+function isShared(folder: string): boolean {
   try {
-    const { dependencies } = JSON.parse(readFileSync(manifest, "utf8")) as { dependencies?: Record<string, string> };
-    return Object.keys(dependencies ?? {}).some((name) => name !== CLAUDE_AGENT_ACP.name);
+    return Object.keys(manifestIn(folder).dependencies ?? {}).some((name) => name !== CLAUDE_AGENT_ACP.name);
   } catch {
     return false;
   }
@@ -58,11 +102,10 @@ function isShared(manifest: string): boolean {
  */
 export async function fetchClaudeAdapter({ env = process.env, program = process.execPath, lock = LOCK }: { env?: Env; program?: string; lock?: string } = {}): Promise<void> {
   const folder = vendorFolder(env);
-  const manifest = join(folder, "package.json");
   mkdirSync(underWay(env), { recursive: true, mode: 0o700 });
   let args = ["add", "--exact", `${CLAUDE_AGENT_ACP.name}@${CLAUDE_AGENT_ACP.version}`];
-  if (!isShared(manifest)) {
-    writeFileSync(manifest, claudeVendorManifest());
+  if (!isShared(folder)) {
+    writeFileSync(join(folder, "package.json"), claudeVendorManifest());
     writeFileSync(join(folder, "bun.lock"), lock);
     args = ["install", "--frozen-lockfile"];
   }
@@ -76,6 +119,13 @@ export async function fetchClaudeAdapter({ env = process.env, program = process.
   });
   if ((await run.exited) !== 0) {
     throw new Error(`Not all of it came into ${folder}. What Bun says above is the reason.`);
+  }
+  // Both of them on Linux: Bun tries for both, and nobody here knows which of the two this Linux starts.
+  const came = programs(env);
+  if (came.length === 0 || came.includes(false)) {
+    throw new Error(
+      `Not all of it came into ${folder}. What Bun warns of above is the reason. If it warns of nothing, a package.json of yours in that folder or a setting of Bun's keeps it out.`,
+    );
   }
   rmSync(underWay(env), { recursive: true, force: true });
 }

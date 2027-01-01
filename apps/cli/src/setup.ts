@@ -104,9 +104,6 @@ async function claudeCode({ terminal, say, wants, roots, fetchAdapter }: Setup):
     if (isStopped) {
       throw new Stopped();
     }
-    if (!hasClaudeAdapter(process.env, roots)) {
-      throw new Error(`Bun ended without an error, and the adapter is not in ${vendorFolder()}. Is there a package.json of yours in that folder? Take it away, and run monad setup again.`);
-    }
     await lookAgain().catch(() => {}); // For the phones' list. Where it does not work, the next look finds it.
   }
   if (!terminal.interactive) {

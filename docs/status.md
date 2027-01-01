@@ -96,7 +96,8 @@ It has only the order and the questions. Each step is done by what the single co
   Ctrl-C ends all of it. Where there is no terminal it changes nothing, starts nothing of the vendor's, and prints what it would ask.
 - **Claude Code is fetched with a lockfile of monad's own** into `~/.monad/vendor` (`packages/backends/src/claude-fetch.ts`): each of its packages in the version and with the bytes that the tests here run with. A test
   compares it with the `bun.lock` of this repository, so a new version of the adapter needs a new one. No script of a package runs. Where somebody has put Codex or opencode into that folder by
-  hand, the adapter comes beside them, and then only its own version is fixed.
+  hand, the adapter comes beside them, and then only its own version is fixed. Claude Code itself is an optional package to Bun, which ends without an error where it does not get it. So monad looks for it, after the
+  fetch and each time that setup runs, and fetches it again where it is missing.
 - **No Bun is needed for that.** A compiled `monad` carries one, and is started as such (`BUN_BE_BUN=1`). MEASURED on a Mac with no Bun on the PATH and the real registry: all but Claude Code's own program, which is
   most of the download. Node.js 22 or later still has to be there, and setup says so where it is not.
 - **Who is signed in** it learns from Claude Code's own `auth status`, as `monad harness` does, and prints the command for the sign-in. It never reads the sign-in.
