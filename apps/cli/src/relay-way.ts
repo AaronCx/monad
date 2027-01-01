@@ -196,17 +196,30 @@ export function relayMove({ relay, relayBefore }: WaysResponse, devices: readonl
   return { keeps, drops, isOlder, beside: { ...(devices.length === 0 ? {} : { before: keeps ?? null }), calls: callsOf({ relay, relayBefore }) } };
 }
 
+const CALLS_ONE = "The running monadd can call one relay only, and a phone that is out would not find this computer any more: it is older than this monad. Run monad daemon stop, then try again";
+export const ONE_ONLY = `${CALLS_ONE}.`;
+
 /**
  * Tells monadd which relay to call, or none, and which ones it called when the person was asked. A monadd that can call only one calls that word
- * invalid and is told without it: where a phone could lose something by that, the command ended before (`isOlder`).
+ * invalid and is told without it. It cannot compare then, so that is done here right before: nothing is told where it calls another relay by now, or
+ * where a phone was paired since that knows the one that would go. Where one was paired already, the command ended before (`isOlder`).
  */
 export async function setRelay(control: PairingControl, relay: string | null, beside: Beside): ReturnType<PairingControl["setRelay"]> {
   const told = await control.setRelay(relay, beside);
-  return !told.ok && told.code === "invalid_request" ? await control.setRelay(relay) : told;
+  if (told.ok || told.code !== "invalid_request") {
+    return told;
+  }
+  const now = await control.ways();
+  if (!now.ok) {
+    return now;
+  }
+  const calls = callsOf(now.ways);
+  if (calls.join() !== beside.calls.join()) {
+    return { ok: false, status: 409, code: "relay_changed", error: "the relays that monadd calls are others by now than when this command began, so it changed nothing at monadd. Run it again" };
+  }
+  const isReplaced = relay !== null && calls.length > 0 && !calls.includes(relay) && beside.before === undefined;
+  return isReplaced && (await control.devices()).length > 0 ? { ok: false, status: 409, code: "relay_still_needed", error: CALLS_ONE } : await control.setRelay(relay);
 }
-
-export const ONE_ONLY =
-  "The running monadd can call one relay only, and a phone that is out would not find this computer any more: it is older than this monad. Run monad daemon stop, then try again.";
 
 /** What the person reads of it before the yes. */
 export function moveText({ relay, relayBefore }: WaysResponse, { keeps, drops }: RelayMove, devices: readonly DeviceSummary[]): string[] {
@@ -349,7 +362,7 @@ export async function unexposeRelay({ control, terminal, address }: { control: P
     lost.forEach(say);
     return 0;
   }
-  const ended = await control.setRelay(null);
+  const ended = await setRelay(control, null, { calls });
   if (!ended.ok) {
     say(whyNot(ended));
     return 1;
