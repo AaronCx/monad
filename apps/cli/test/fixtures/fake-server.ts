@@ -29,6 +29,9 @@ ${MARK} exec "$@"`,
   sleep: "exec /bin/sleep 0.05",
   iptables: `[ "$(id)" = 0 ] && cat "$S/iptables"`,
   nft: "exit 1",
+  // A Mac's says nothing of two names of one file.
+  mv: `[ ! "$2" -ef "\${3:-}" ] || { echo "mv: '$2' and '$3' are the same file" >&2; exit 1; }
+exec /bin/mv "$@"`,
   journalctl: `cat "$S/journal"`,
   curl: `echo "curl $*" >>"$S/calls"
 [ ! -e "$S/curl-fails" ] || { echo "curl: (6) Could not resolve host" >&2; exit 6; }

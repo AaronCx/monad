@@ -191,7 +191,8 @@ ending() {
     back)
       say "This was not finished, so the relay that was there before is put back."
       for each in bun bun.sha256 relay.js; do
-        if [ -e "$folder/before/$each" ]; then
+        # One that was not replaced yet is there by both names, and mv takes that for a mistake.
+        if [ -e "$folder/before/$each" ] && [ ! "$folder/before/$each" -ef "$folder/$each" ]; then
           mv -f "$folder/before/$each" "$folder/$each"
         fi
       done

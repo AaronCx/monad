@@ -361,6 +361,15 @@ WantedBy=multi-user.target
     expect(await answers(port, key)).toBe(true);
   });
 
+  test("an update that fails before it replaced anything says why, and nothing that looks like damage", async () => {
+    const { server, key, port } = await withRelay();
+    writeFileSync(join(server.folder, "bun.sha256"), `${"0".repeat(64)}\n`);
+    server.set({ "curl-fails": "" });
+    const { code, err } = await server.run(SCRIPT, ["install", String(port), key.name]);
+    expect({ code, err }).toEqual({ code: 1, err: "curl: (6) Could not resolve host\nmonad: Bun could not be fetched.\n" });
+    expect({ files: server.files(), answers: await answers(port, key) }).toEqual({ files: INSTALLED, answers: true });
+  });
+
   test("two at the same time: the second one waits for nothing and changes nothing", async () => {
     const { server, key } = await withRelay();
     server.set({ locked: "" });
