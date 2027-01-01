@@ -138,6 +138,15 @@ describe.skipIf(process.platform === "win32")("an order that costs", () => {
     expect({ code: again.code, ordered: note().ordered }).toEqual({ code: 0, ordered: undefined });
   });
 
+  test("stays where somebody does not want to go on with it, names another server and then says no to that too", async () => {
+    const { write, note, order } = person();
+    const ordered = { host: "198.51.100.5", ports: [443] };
+    write({ ordered });
+    const { code, text } = await order(["n", "3", HOST, "n"]);
+    expect({ code, note: note() }).toEqual({ code: 1, note: { ordered } });
+    expect(text).toEndWith("until you delete it at the provider.\nGo on? [y/N] \nNothing was changed.\n");
+  });
+
   test("is not said to be forgotten where its relay came meanwhile, and that one is", async () => {
     // Once the other window noted it already, and once monadd only calls it.
     for (const isNoted of [true, false]) {
