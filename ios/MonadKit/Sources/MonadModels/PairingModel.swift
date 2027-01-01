@@ -16,7 +16,7 @@ public final class PairingModel {
     public private(set) var host = ""
     /// What the code calls the computer, where that answers at home and so nobody has checked it.
     public private(set) var uncheckedName: String?
-    /// False while `host` is a list of addresses.
+    /// False while `host` is a list of places.
     private var hasOneName = true
     /// A pairing that began before the app was started, or what became of it. Its screen opens by itself.
     public private(set) var goesOn = false

@@ -282,8 +282,8 @@ private struct After: Transport {
         await studio.hold("/pair")
         pairing.take(code, from: .camera)
         try await eventually("asked") { await studio.isHolding }
-        #expect(pairing.host == (hasTailscale ? name : "192.168.50.20 or 10.0.0.7") && pairing.uncheckedName == nil)
-        #expect(pairing.goOnTitle == (hasTailscale ? "Go on with \(name)" : "Go on with this computer"))
+        #expect(pairing.host == (hasTailscale ? "192.168.50.20, 10.0.0.7 or \(name)" : "192.168.50.20 or 10.0.0.7") && pairing.uncheckedName == nil)
+        #expect(pairing.goOnTitle == "Go on with this computer")
         await studio.letGo()
         let four = try await theFour(of: studio, for: pairing)
         func isNamedByItsPlace() -> Bool {
@@ -394,6 +394,41 @@ private struct After: Transport {
         try await eventually("online") { again.machines.first?.reach == .online }
         #expect(try again.savedComputer(studio.id)?.homes == SavedHomes(addresses: [Self.desk], networks: home.net.networks()))
         #expect(await studio.deviceList == ["Duo"] && !secrets.has("pairing"))
+        await again.end()
+    }
+
+    /// The answer to the finger was lost, the app was ended, and nobody answers any more. The next app knows only what the code says, and whoever made a false
+    /// one can have written the name of the person's own computer into it. So it names every place of the code, also where it sends the person to look.
+    @Test func afterAStartTheNameOfTheCodeDoesNotStandAlone() async throws {
+        let studio = FakeMachine(name: "Studio"), home = FakeHome([studio]), secrets = FakeSecrets(), clock = Hands()
+        await studio.set(homes: [Self.desk])
+        let app = try await phone(with: studio, secrets: secrets) {
+            $0.homeNet = home.net
+            $0.key = { SlowKey(key: try SoftwareKey(rawRepresentation: $0)) { await studio.hold("/pair/token") } }
+        }
+        app.pairing.take(await studio.openCode().onScreen, from: .camera)
+        app.pairing.enter(try await theFour(of: studio, for: app.pairing))
+        try await eventually("the approval") { await studio.isHolding }
+        #expect(app.pairing.state == .finishing(isLate: false) && app.pairing.host == "192.168.50.20")
+        await app.end()
+        home.set(isHome: false)
+        await studio.set(isReachable: false)
+        await studio.letGo()
+
+        let again = try await phone(with: studio, secrets: secrets) {
+            $0.homeNet = home.net
+            $0.now = { clock.time }
+        }
+        let pairing = again.pairing, places = "192.168.50.20 or studio.example.ts.net"
+        try await eventually("nobody") { pairing.problem != nil }
+        #expect(pairing.state == .finishing(isLate: false) && pairing.host == places && pairing.uncheckedName == nil)
+        #expect(pairing.goOnTitle == "Go on with this computer")
+        clock.turn(by: 301)
+        try await eventually("late") { pairing.lateWords != nil }
+        #expect(pairing.lateWords == PairingWords.late(places, isAsking: true))
+        home.set(isHome: true)
+        try await eventually("paired") { pairing.state == .done(name: "192.168.50.20") }
+        #expect(await studio.deviceList == ["Duo"])
         await again.end()
     }
 

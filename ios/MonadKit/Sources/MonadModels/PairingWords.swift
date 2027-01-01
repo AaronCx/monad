@@ -164,7 +164,7 @@ public enum PairingWords {
     public static let pairingWith = "You are pairing with"
     /// Below the address at home, small. Whoever makes a false code can write any name into it.
     public static func unchecked(_ name: String) -> String { "The code calls it \(name). That name was not checked." }
-    /// Beside the camera, while another code is looked for. `hasOneName`: `host` is no list of addresses.
+    /// Beside the camera, while another code is looked for. `hasOneName`: `host` is no list of places.
     public static func goOn(with host: String, hasOneName: Bool) -> String { "Go on with \(hasOneName ? host : "this computer")" }
     public static let typeThese = "Type these on the computer"
     public static let thenTheFour = "Then type the four digits that the computer shows"
