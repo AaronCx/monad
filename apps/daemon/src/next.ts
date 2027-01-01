@@ -14,7 +14,7 @@ export interface NextListOptions {
   store: SessionStore;
   projects: Pick<Projects, "writable">;
   /** Asked each time: monadd has its harnesses only after the manager, which needs this. */
-  harnesses: () => Pick<Harnesses, "look" | "lookBefore" | "seen" | "hasModel">;
+  harnesses: () => Pick<Harnesses, "list" | "look" | "lookBefore" | "seen" | "hasModel">;
   /** Who gets a chat on a model of monad's own loop, or in Claude Code on one (providerNow in harnesses.ts). */
   provider: (backend: string) => ModelProvider | undefined;
   /** The same for the models of opencode (OpencodeLooks.receivers). */
@@ -153,6 +153,15 @@ export class NextList implements NextAis {
       database: resolve(dbPath),
       ...(claudeDetail === undefined ? {} : { claudeDetail }),
     };
+  }
+
+  /**
+   * The list as a phone gets it, without what was written down beside the agreement, who else could be on it, and the files. At once, from
+   * what was seen last, and where that is old a new look begins for whoever asks next, as with the list of harnesses.
+   */
+  forPhone(): NextEntry[] {
+    const known = this.known(this.options.harnesses().list(this.options.computer()), []);
+    return known.list.map((agreed) => this.entry(agreed, this.obstacle(agreed, known)));
   }
 
   /** These of the list stay, in this order. False where one is not on it or is named twice, and then nothing changed. */

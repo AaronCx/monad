@@ -36,12 +36,14 @@ import {
   type WaysResponse,
 } from "@aaroncx/protocol";
 import { harnessList, type ListedHarness } from "../harnesses.ts";
+import type { NextList } from "../next.ts";
 import { computerName, localName } from "./computer-name.ts";
 import { DeviceConnections } from "./connections.ts";
 import { createDirectDoor, homeHosts, hostsForCode } from "./direct.ts";
 import { FailureLimiter } from "./limiter.ts";
 import { openLogStream } from "./log-stream.ts";
 import { MachineFeed } from "./machine-feed.ts";
+import { AppNext } from "./next.ts";
 import { NonceBook } from "./nonces.ts";
 import { PairingBook } from "./pairing.ts";
 import { OpenDoor } from "./proof.ts";
@@ -86,6 +88,8 @@ export interface AppDoorOptions {
   /** The waits for the servers that are asked for their models (Harnesses). Without them nobody waits. */
   catchUp?: () => Promise<void>;
   lookFor?: (backend: string) => Promise<void>;
+  /** The list of the AIs that go on at a limit. Without it nobody is on it. */
+  next?: Pick<NextList, "forPhone" | "keep">;
   /** Whether Claude Code can decide by itself as it is set up on this computer now, or why not (claudeCanDecide). Absent is no. */
   canDecide?: () => true | PermissionsRefusal | undefined;
   /** Of `changed_address`: what it is that names another one, for the person at the computer (otherAddress). */
@@ -146,6 +150,7 @@ export class AppDoor {
   readonly sessions: AppSessions;
   readonly writing: AppWriting;
   readonly questions: AppQuestions;
+  readonly next: AppNext;
   readonly projects: Projects;
   readonly feed: MachineFeed;
   private readonly keysPath: string;
@@ -178,6 +183,7 @@ export class AppDoor {
     this.nonces = new NonceBook({ dropped: () => this.devices.numbersDropped() });
     this.projects = options.projects ?? new Projects(options.store, { env: options.env });
     this.sessions = new AppSessions(options.manager, options.store, this.projects, this.devices);
+    const catchUp = async () => await options.catchUp?.();
     this.writing = new AppWriting({
       manager: options.manager,
       store: options.store,
@@ -186,7 +192,7 @@ export class AppDoor {
       sessions: this.sessions,
       harnesses: () => (options.harnesses ?? ((machine) => harnessList({ state: "unknown" }, { models: [] }, { machine, secret: "" })))(this.machineName()),
       unlisted: (ids) => options.unlisted?.(ids, this.machineName()) ?? [],
-      catchUp: async () => await options.catchUp?.(),
+      catchUp,
       lookFor: async (backend) => await options.lookFor?.(backend),
       env: options.env,
       canDecide: options.canDecide,
@@ -196,6 +202,11 @@ export class AppDoor {
       projects: this.projects,
       devices: this.devices,
       nonces: this.nonces,
+    });
+    this.next = new AppNext({
+      list: options.next ?? { forPhone: () => [], keep: () => false },
+      devices: this.devices,
+      catchUp,
     });
     this.stopObserving = options.manager.observe((change) => {
       if (change.kind === "event" && change.event.kind === "permissions_changed") {
@@ -588,6 +599,7 @@ export class AppDoor {
       writing: this.writing,
       attachments: this.options.manager.attachments,
       questions: this.questions,
+      next: this.next,
       recheckPermissions: () => this.recheckPermissions(),
       askAgain: (device, id) => this.askAgain(id, { kind: "device", deviceId: device.id, name: device.name }),
       openMachineStream: (reply, device, machineId) => {

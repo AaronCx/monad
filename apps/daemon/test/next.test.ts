@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { GatedLook, HarnessLook, OpencodeReceiver } from "@aaroncx/backends";
 import { keysOut, nativeSetup, type ServerLook } from "@aaroncx/backends/native";
 import { COMPANY_MARK, type NextAi, OLLAMA_MARK, Projects, type RunOptions, SessionStore } from "@aaroncx/engine";
-import { NextControlResponseSchema, type NextEntry, type SessionRecord } from "@aaroncx/protocol";
+import { NextControlResponseSchema, type NextEntry, NextListSchema, type SessionRecord } from "@aaroncx/protocol";
 import type { AppDoor } from "../src/app/door.ts";
 import { createAppControlRoute } from "../src/app/master.ts";
 import { Harnesses, providerNow, receiverOf } from "../src/harnesses.ts";
@@ -466,6 +466,34 @@ describe("the list for the computer", () => {
     now.receivers = [{ ...CHATGPT, ask: "OpenAI gets everything." }];
     const { entries: [first], offers: reworded } = await next.read({ look: false });
     expect([first?.ready, first?.ask, reworded.find(({ id }) => id === "opencode-acp:openai")?.listed]).toEqual([true, CHATGPT.ask, false]);
+  });
+});
+
+describe("the list for a phone", () => {
+  test("is the computer's own without what was written down beside the agreement", async () => {
+    agree({ ...QWEN, name: "qwen3:8b" }, { ...CODEX, name: "Codex", effort: "high" }, { backend: "opencode-acp", model: ROUTED.id, name: "opencode" }, { ...CLAUDE, name: "Claude" });
+    now.server = { is: "off" };
+    now.codex = { state: "not_signed_in" };
+    now.otherAddress = "ANTHROPIC_BASE_URL in settings.json";
+    const { entries } = await next.read({ look: true });
+    const phones = next.forPhone();
+    expect(phones).toEqual(entries.map(({ mark: _mark, agreedAt: _agreedAt, ...entry }) => entry));
+    expect(NextListSchema.parse({ entries: phones }).entries.map(({ id, paid, ready }) => [id, paid, ready])).toEqual([
+      ["native:ollama", false, false],
+      ["codex-acp", false, false],
+      ["opencode-acp:openrouter", true, true],
+      ["claude-acp", false, false],
+    ]);
+    expect(JSON.stringify(phones)).not.toContain("settings.json");
+  });
+
+  test("is there at once, as it was seen last, and where that is old the next one is newer", async () => {
+    agree({ ...CODEX, name: "Codex" });
+    const stands = () => next.forPhone().map(({ ready, hint }) => [ready, hint]);
+    expect(stands()[0]?.[0]).toBe(false); // Nobody has looked yet.
+    expect(looks).toContain("codex");
+    await harnesses.look(BOX);
+    expect(stands()).toEqual([[true, undefined]]);
   });
 });
 

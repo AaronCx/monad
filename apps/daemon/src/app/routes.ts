@@ -24,6 +24,7 @@ import {
   PermissionsQuerySchema,
   ProofPairTokenRequestSchema,
   PromptIdSchema,
+  PutNextRequestSchema,
   QuestionKeySchema,
   type QueueQuery,
   QueueQuerySchema,
@@ -40,6 +41,7 @@ import {
   type Way,
 } from "@aaroncx/protocol";
 import { errorBody } from "./http.ts";
+import type { AppNext } from "./next.ts";
 import type { KeptReply, NonceBook } from "./nonces.ts";
 import type { PairingBook } from "./pairing.ts";
 import type { AppQuestions } from "./questions.ts";
@@ -94,6 +96,8 @@ export interface AppServices {
   /** The pictures and files of messages (SessionManager.attachments). */
   attachments: Attachments;
   questions: AppQuestions;
+  /** The list of the AIs that go on at a limit. */
+  next: AppNext;
   /** Ends what is over in the sessions in which nothing asks (SessionManager.recheckPermissions). */
   recheckPermissions(): number;
   /** Has a session ask a person again, and takes back every open number first (AppDoor.askAgain). */
@@ -671,6 +675,31 @@ export const APP_ROUTES: readonly AppRoute[] = [
     async handle(ctx) {
       if (parseBody(ctx, EmptyBodySchema)) {
         answer(ctx, await ctx.services.writing.close(device(ctx), param(ctx, "id")));
+      }
+    },
+  },
+  // The next AI at a limit.
+  {
+    method: "GET",
+    path: "/app/v1/next",
+    auth: "device",
+    async handle(ctx) {
+      const list = await ctx.services.next.read();
+      if (ctx.services.devices.stillActive(device(ctx))) {
+        ctx.reply.json(200, list);
+      } else {
+        ctx.reply.refuse("device_revoked"); // By another monadd while this waited.
+      }
+    },
+  },
+  {
+    method: "PUT",
+    path: "/app/v1/next",
+    auth: "device",
+    handle(ctx) {
+      const body = parseBody(ctx, PutNextRequestSchema);
+      if (body) {
+        answer(ctx, ctx.services.next.change(device(ctx), body.entries));
       }
     },
   },
