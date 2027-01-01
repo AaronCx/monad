@@ -50,6 +50,8 @@ function usage(): string {
     "",
     "Usage: monad <command> [options]",
     "",
+    "  setup                            from here to a paired phone: asks before each step,",
+    "                                   and only for what is missing",
     "  run [-p \"prompt\"] [--thoughts]   open a session in the current directory",
     "      [--backend <id>]             served by claude-acp (the default), by codex-acp",
     "      [--model <model>]            (Codex), by opencode-acp (opencode, which needs a",
@@ -473,6 +475,10 @@ try {
       break;
     case "ls":
       await cmdLs();
+      break;
+    case "setup":
+      // Loaded here only: what it calls for one of its steps has the model SDK behind it.
+      process.exit(await (await import("./setup.ts")).cmdSetup(rest));
       break;
     case "harness":
       process.exit(await cmdHarness(rest));

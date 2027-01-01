@@ -874,14 +874,14 @@ export function resolveClaudeAgentBin(
     }
   }
   // The line comes last, so that it can be taken to the end.
-  const provision = `(or set ${BACKEND_CMD_ENV} to a full backend command line): ${setUpCommand([`${CLAUDE_AGENT_ACP_PACKAGE}@${CLAUDE_AGENT_ACP_VERSION}`], env)}`;
+  const provision = `and so does this line (or set ${BACKEND_CMD_ENV} to a full backend command line): ${setUpCommand([`${CLAUDE_AGENT_ACP_PACKAGE}@${CLAUDE_AGENT_ACP_VERSION}`], env)}`;
   if (others.length > 0) {
     throw new Error(
-      `monadd runs only claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}, the version its permission policy and vendor session options were verified against, and found only ${others.join(", ")}. Provision it with this line ${provision}`,
+      `monadd runs only claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}, the version its permission policy and vendor session options were verified against, and found only ${others.join(", ")}. monad setup fetches the right one, ${provision}`,
     );
   }
   throw new Error(
-    `claude-agent-acp is not installed anywhere monadd can see. Provision it once with this line ${provision}`,
+    `claude-agent-acp is not installed anywhere monadd can see. monad setup fetches it, ${provision}`,
   );
 }
 

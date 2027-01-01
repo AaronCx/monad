@@ -12,7 +12,7 @@ import {
   shown,
   type TailscaleState,
 } from "./tailscale.ts";
-import { isYes, type Terminal } from "./terminal.ts";
+import { type Asking, isYes } from "./terminal.ts";
 
 /**
  * `monad device expose` and `unexpose` (decision record 0014): publish the app listener, which is on
@@ -24,7 +24,7 @@ import { isYes, type Terminal } from "./terminal.ts";
 export interface DoorDeps {
   /** The tailscale command line; undefined when none was found. */
   tailscale: string[] | undefined;
-  terminal: Terminal;
+  terminal: Asking;
   /** $MONAD_HOME/app.json. */
   configPath: string;
   /** The app listener's port while a running monadd says it listens. */
@@ -181,7 +181,7 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
   if (use.kind === "monad" && use.target !== target) {
     const saved = readAppConfig(deps.configPath);
     say(
-      !published(saved)
+      !isPublished(saved)
         ? perhapsAnothers(saved, tailscale, SERVE_PORT, use.target)
         : `tailscale serve forwards port ${SERVE_PORT} to ${use.target}, not to ${target} where monad's door is. Run monad device unexpose first, or pass --app-port.`,
     );
@@ -237,7 +237,7 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
 const ending = (port: number): string[] => ["serve", `--https=${port}`, "off"];
 
 /** Whether app.json says that monad's door is published. The address alone may stay for the ways that need no Tailscale. */
-const published = (config: AppConfig | undefined): boolean => config?.address !== undefined && !config.withdrawn;
+export const isPublished = (config: AppConfig | undefined): boolean => config?.address !== undefined && !config.withdrawn;
 
 /** What is said when the last of all ways for phones was switched off, and nothing while there is another. */
 export function noWayLeft(config = readAppConfig()): string {
@@ -287,7 +287,7 @@ async function withdraw(deps: DoorDeps, saved: AppConfig | undefined): Promise<n
     }
     const use = portUse(config, port);
     const args = ending(port);
-    if (use.kind === "monad" && !published(saved)) {
+    if (use.kind === "monad" && !isPublished(saved)) {
       say(perhapsAnothers(saved, deps.tailscale, port, use.target));
       return 1;
     }

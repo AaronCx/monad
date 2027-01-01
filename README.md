@@ -41,9 +41,28 @@ from the same revision. Before you put a new build in the place of an old one, r
 Many tests start a real `monadd`, so `bun test` needs that Bun too. To keep another one for everything else, put
 1.3.14 in front for one command: `PATH="/path/to/bun-1.3.14:$PATH" bun test`.
 
-The default Claude backend requires Node.js 22 or later and a Claude Code login. For a compiled
-daemon, install `@agentclientprotocol/claude-agent-acp@0.119.2` in the daemon's `vendor`
-directory. In a POSIX shell, run
+### Set up this computer
+
+```sh
+monad setup
+```
+
+It leads from the two programs in a folder to a paired phone, in five steps: Claude Code with the adapter that monad needs for it, `monadd`,
+the first folder for your phone, the way on which the phone comes here, and the pairing. Each step says what it does and asks first, and can be
+left out. Run it again at any time: it asks only for what is missing. Where there is no terminal it changes nothing, and prints what it
+would ask.
+
+Claude Code comes from npm's registry into monad's own folder, `~/.monad/vendor`, in the versions that this repository is tested with. That is a download of
+about 175 MB (340 MB on Linux), and needs no Bun or npm here. A Claude Code that you have already is not touched. You need Node.js 22 or later for it, and
+a Claude login, for which `monad setup` prints the command: it never reads the login itself.
+
+#### The single steps
+
+Each is a command of its own too: `monad daemon start`, or on a Mac `monad daemon install`, which also has it start by itself, then
+`monad project add <folder>`, `monad device expose` or `monad device expose --home`, and `monad device pair`.
+
+To get the adapter for Claude Code by hand, which a compiled `monadd` needs, install
+`@agentclientprotocol/claude-agent-acp@0.119.2` in its `vendor` directory. In a POSIX shell, run
 
 ```sh
 vendor="${MONAD_HOME:-$HOME/.monad}/vendor"

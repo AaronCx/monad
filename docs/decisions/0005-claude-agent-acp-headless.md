@@ -68,7 +68,8 @@ builder and monad's own initialize params, and a pong turn ended `end_turn` (pro
   resolveClaudeAgentBin prints. (Since 2027-01-01 RULE vendor-folder.ts, setUpCommand, writes that
   line: for the shell of the system, with the path as one word, and with a package.json put into the
   folder first. MEASURED with Bun 1.3.14: without one, `bun add` installs beside the next
-  package.json above and leaves the folder empty.) Until then a compiled monadd refuses to start
+  package.json above and leaves the folder empty. `monad setup` fetches the same version with a
+  lockfile of monad's own, RULE claude-fetch.ts.) Until then a compiled monadd refuses to start
   Claude sessions; a monadd run from a checkout finds the checkout's install first. Decision 0007
   records 0.70.0 in this Mac's vendor tree in August; its current contents were not checked for
   this record.

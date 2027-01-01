@@ -41,6 +41,9 @@ export interface Terminal {
   onInterrupt(handler: () => void): () => void;
 }
 
+/** What a command needs of it that says something and asks one question after the other. */
+export type Asking = Pick<Terminal, "interactive" | "write" | "ask">;
+
 export function processTerminal(): Terminal {
   const interactive = process.stdin.isTTY === true && process.stdout.isTTY === true;
   /** Takes what readline would show of the line. */

@@ -1,7 +1,7 @@
 import { HOME_DOOR_PORT, type Way, type WaysResponse } from "@aaroncx/protocol";
 import type { PairingControl, Refusal } from "./app-control.ts";
 import { noWayLeft } from "./expose.ts";
-import { isYes, type Terminal } from "./terminal.ts";
+import { type Asking, isYes, type Terminal } from "./terminal.ts";
 
 /**
  * `monad device expose --home` and `unexpose --home` (decision record 0023): monadd's own door for phones in the network of a
@@ -34,7 +34,7 @@ export const homeLine = (ways: WaysResponse): string[] => (ways.home ? [standing
 const whyNot = ({ code, error }: Refusal): string =>
   code === "not_found" ? "The running monadd has no door for the home network: it is older than this monad. Run monad daemon stop, then try again." : `${error}.`;
 
-export async function exposeHome({ control, terminal, yes }: { control: PairingControl; terminal: Terminal; yes: boolean }): Promise<number> {
+export async function exposeHome({ control, terminal, yes }: { control: PairingControl; terminal: Asking; yes: boolean }): Promise<number> {
   const say = (text: string): void => terminal.write(`${text}\n`);
   const now = await control.ways();
   if (!now.ok) {
