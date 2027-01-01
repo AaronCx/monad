@@ -353,7 +353,28 @@ WantedBy=multi-user.target
       const server = newServer();
       make(server);
       const { code, err } = await server.run(SCRIPT, ["install", String(ownPort()), newKey().name]);
-      expect({ code, err, unit: existsSync(server.unit) }).toEqual({ code: 1, err: `monad: ${server.folder} can be written to by others than root, or is no folder.\n`, unit: false });
+      expect({ code, err, unit: existsSync(server.unit) }).toEqual({ code: 1, err: `monad: ${server.folder} can be written to by others than root, or is no folder of root's.\n`, unit: false });
+    }
+  });
+
+  // Whoever can write there can put another folder in the place of this one, and root would start what is in it.
+  test("nothing is put into an /opt that others can write to, or that gives rights to others by rules of its own", async () => {
+    const opens: ((opt: string) => void)[] = [(opt) => chmodSync(opt, 0o777), (opt) => chmodSync(opt, 0o1777), (opt) => chmodSync(opt, 0o775)];
+    if (process.platform === "darwin") {
+      // Linux has this too, and hands such rules on to each new folder. There CI tries it, on a machine that came so (relay-on-runner.ts).
+      opens.push((opt) => expect(Bun.spawnSync(["/bin/chmod", "+a", "everyone allow add_subdirectory", opt]).exitCode).toBe(0));
+    }
+    for (const open of opens) {
+      const server = newServer();
+      const opt = join(server.root, "opt");
+      open(opt);
+      const { code, err } = await server.run(SCRIPT, ["install", String(ownPort()), newKey().name]);
+      expect({ code, err, files: server.files(), calls: server.calls() }).toEqual({
+        code: 1,
+        err: `monad: others than root can write into ${opt}, or it has rules of its own (ACL) for who can. Root would start a program out of it, so nothing is put there.\n`,
+        files: [],
+        calls: [],
+      });
     }
   });
 

@@ -137,6 +137,14 @@ async function everything(daemon: TestDaemon, hasUfw: boolean): Promise<void> {
     check("where somebody closed the port in ufw, nothing is changed", [await ufwRules(), await traces()], [rules, before]);
   }
 
+  // GitHub's machine lets everybody write there, by rules that each new folder in it gets too. No usual server does, so it is made like one.
+  if (/^d.......w|^d.........\+/.test(await root("ls", "-ld", "/opt"))) {
+    await relay(1, "install", TARGET, "--yes");
+    check("where others can write into /opt, nothing is changed", [hasUfw ? await ufwRules() : [], await traces()], [rules, before]);
+    await root("setfacl", "--remove-all", "--remove-default", "/opt");
+    await root("chmod", "755", "/opt");
+  }
+
   const installed = await relay(0, "install", TARGET, "--yes");
   check("it says where the relay is", installed.includes(`The relay runs, and this computer reaches it at 127.0.0.1:${FIRST_PORT}.`), true);
   await answersAt(FIRST_PORT);

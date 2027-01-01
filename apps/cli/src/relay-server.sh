@@ -246,14 +246,27 @@ begin() {
   fi
 }
 
+# The folder $1 is root's, and nobody else can write into it. Rules of its own (ACL, a plus behind the rights) can say otherwise than the
+# rights do, and go on to everything that is made in it.
+is_roots_alone() {
+  case "$(ls -ld "$1")" in
+    d?????????+*) return 1 ;;
+    d????-??-*) [ -O "$1" ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# Who can write into /opt can put another folder in the place of the one that is made there. No usual server has it so.
+look_at_opt() {
+  if [ -e /opt ] && ! is_roots_alone /opt/.; then
+    fail "others than root can write into /opt, or it has rules of its own (ACL) for who can. Root would start a program out of it, so nothing is put there."
+  fi
+}
+
 # The folder is root's alone, so nobody can put a file into it or a link in its place. One run at a time.
 own_folder() {
   mkdir -p "$folder"
-  case "$(ls -ld "$folder")" in
-    d????-??-*) ;;
-    *) fail "$folder can be written to by others than root, or is no folder." ;;
-  esac
-  [ -O "$folder" ] || fail "$folder belongs to somebody else than root."
+  is_roots_alone "$folder" || fail "$folder can be written to by others than root, or is no folder of root's."
   exec 9>"$folder/$made"
   flock -n 9 || fail "another run of this is going on here. Wait until it is done."
   rm -rf /opt/monad-relay/new.* /opt/monad-relay/before
@@ -440,6 +453,7 @@ install() {
     fail "port $1 is in use by another program."
   fi
   look_at_rule "$1"
+  look_at_opt
   own_folder
   keep_before
   put_bun
