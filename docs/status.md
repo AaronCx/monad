@@ -108,7 +108,7 @@ that the session reads." Of monad's own loop and of opencode something else said
 Built 2027-01-01 on `feat/stays-awake`. A computer that fell asleep stopped its turns, and no phone reached it. Now monadd keeps it from falling asleep by itself while it is needed.
 Decision record 0029 has the rules, the means on each system, and why.
 
-- **By default only while it is needed:** while a turn runs, also one that was started at the computer, for up to 30 minutes while a question waits, and for 10 minutes after each request of
+- **By default only while it is needed:** while a turn or a review runs, also one that was started at the computer, for up to 30 minutes while a question waits, and for 10 minutes after each request of
   a paired phone. Who is not paired, or sends something unsigned or a second time, keeps nothing awake.
 - **`monad daemon awake`** says how it is now and why. `always` holds for as long as the computer is plugged in, `turns` is the default, `never` switches it off. It lasts, in `awake.json`, and can be
   set while monadd does not run.

@@ -787,7 +787,7 @@ monad runs on macOS, Linux and Windows. Where the OSes differ:
   (`C:\...`, `\\server\share\...`): an empty, `.` or other relative entry would be searched from
   the session's worktree or from wherever monadd was started. The node search drops relative
   entries on macOS and Linux too.
-- **Staying awake.** While a turn runs, a question waits or a phone has just asked, monadd keeps the computer from falling asleep by itself
+- **Staying awake.** While a turn or a review runs, a question waits or a phone has just asked, monadd keeps the computer from falling asleep by itself
   (`apps/daemon/src/awake.ts` has when, `awake-hold.ts` how; decision record 0029). On macOS that is `caffeinate`, which watches monadd's process, on Linux
   `systemd-inhibit`, which waits for the end of a pipe from monadd, and on Windows a call to Windows itself. All three end with monadd, however it ends.
 - **Console windows.** monadd runs detached with no console, so every process it starts (the

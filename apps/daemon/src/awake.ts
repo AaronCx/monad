@@ -19,6 +19,11 @@ const MINUTE_MS = 60_000;
 /** So much longer than the last need: between two turns, or two questions, it does not let go and hold again. */
 const MOMENT_MS = MINUTE_MS;
 /**
+ * So long a review that is not at its turn yet counts at most. Its checks have limits of their own, but a git that waits for the network, or for a
+ * password that nobody types, can wait for good, and nobody can stop a review.
+ */
+const REVIEW_MS = 60 * MINUTE_MS;
+/**
  * As often it looks again while anything depends on it: what still needs it, whether it is plugged in, how full the battery is, and whether
  * its holder lives. Nothing that happens makes it look more often while it is held: a turn has thousands of events.
  */
@@ -73,6 +78,8 @@ export class Awake {
   /** Something needs it, and it cannot be held: then too only the next minute looks again, and not each request. */
   private blocked = false;
   private phoneAt: number | undefined;
+  /** The reviews that are not at their turn yet, and when each began. */
+  private readonly reviews = new Set<{ at: number }>();
   /** Of each session with a question that waits: when it last did something. */
   private readonly lastOf = new Map<string, number>();
   private wasNeeded = false;
@@ -99,6 +106,17 @@ export class Awake {
   /** A mixed turn began. Its end is seen within a minute. */
   begins(): void {
     this.soon();
+  }
+
+  /**
+   * A review began. Before its turn it can take many minutes to fetch, to install and to run the checks, and no session works then. Whoever
+   * began it calls what this returns as its turn begins, and at its end, which can come before that. Its turn counts as any other.
+   */
+  reviewBegins(): () => void {
+    const review = { at: this.clock.now() };
+    this.reviews.add(review);
+    this.soon();
+    return () => void this.reviews.delete(review);
   }
 
   /** A paired phone asked for something, and proved that it is the one. Nothing of this is waited for, and mostly it only keeps the time. */
@@ -202,6 +220,10 @@ export class Awake {
     const turns = this.options.sessions.turns().filter((id) => !asking.has(id)).length + this.options.mixedTurns();
     if (turns > 0) {
       needs.push({ kind: "turns", count: turns });
+    }
+    const reviews = [...this.reviews].filter(({ at }) => at + REVIEW_MS > now).length;
+    if (reviews > 0) {
+      needs.push({ kind: "reviews", count: reviews });
     }
     const waits = [...this.lastOf.values()].map((at) => at + AWAKE_QUESTION_MINUTES * MINUTE_MS).filter((at) => at > now);
     if (waits.length > 0) {

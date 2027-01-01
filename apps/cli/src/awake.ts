@@ -19,7 +19,7 @@ const REQUEST_TIMEOUT_MS = 40_000;
 
 const RULES: Record<AwakeSetting, string> = {
   always: "always: monadd keeps this computer awake while it is plugged in. On battery it does so only while the computer is needed, as with turns.",
-  turns: `turns: monadd keeps this computer awake while it is needed: while a session works, for up to ${AWAKE_QUESTION_MINUTES} minutes while a question waits for an answer, and for ${AWAKE_PHONE_MINUTES} minutes after each request of a paired phone.`,
+  turns: `turns: monadd keeps this computer awake while it is needed: while a session works or a review runs, for up to ${AWAKE_QUESTION_MINUTES} minutes while a question waits for an answer, and for ${AWAKE_PHONE_MINUTES} minutes after each request of a paired phone.`,
   never: "never: monadd does not keep this computer awake. It falls asleep as its own settings say, also while a session works, and then no phone reaches it.",
 };
 const STILL_SLEEPS = "The screen may go dark all the same. Closing the lid of a laptop, your own Sleep and a low battery still send it to sleep.";
@@ -35,6 +35,8 @@ function inWords(need: AwakeNeed, now: number): string {
       return "it is plugged in";
     case "turns":
       return need.count === 1 ? "a session works" : `${need.count} sessions work`;
+    case "reviews":
+      return need.count === 1 ? "a review checks its pull request" : `${need.count} reviews check their pull requests`;
     case "questions":
       return `${need.count === 1 ? "a session waits" : `${need.count} sessions wait`} for an answer ${more}`;
     case "phone":

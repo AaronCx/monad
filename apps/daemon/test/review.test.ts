@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import { READS_ANY_FILE_REASON } from "@aaroncx/checks";
 import { deriveMountToken, PLAN_REJECTED_FOLLOW_UP_PROMPT } from "@aaroncx/engine";
-import type { EventRecord, ReviewReport, SessionRecord } from "@aaroncx/protocol";
+import type { AwakeResponse, EventRecord, ReviewReport, SessionRecord } from "@aaroncx/protocol";
 import {
   makeMaliciousRepo,
   type MaliciousRepo,
@@ -432,6 +432,45 @@ describe("monad attach -p", () => {
     expect(after.at(-1)?.text).toBe("one scripted prompt");
   }, 30_000);
 });
+
+test("a review keeps the computer awake before its turn too, while its checks run and no session works", async () => {
+  const seed = mkdtempSync(join(tmpdir(), "monad-review-slow-"));
+  const goesOn = join(seed, "goes-on");
+  git(seed, "init", "-q", "-b", "main");
+  writeFileSync(join(seed, "README.md"), "# fixture\n");
+  git(seed, "add", "-A");
+  git(seed, "commit", "-q", "-m", "chore: base");
+  git(seed, "checkout", "-q", "-b", "feature");
+  // A check that takes until the test lets it end.
+  writeFileSync(
+    join(seed, "slow.mts"),
+    `import { existsSync } from "node:fs";\nwhile (!existsSync(${JSON.stringify(goesOn)})) await Bun.sleep(25);\n`,
+  );
+  writeFileSync(join(seed, ".monad.yml"), `checks:\n  lint:\n    enabled: true\n    command: ${JSON.stringify(`${process.execPath} slow.mts`)}\n`);
+  git(seed, "add", "-A");
+  git(seed, "commit", "-q", "-m", "feat: a slow check");
+  const headSha = git(seed, "rev-parse", "HEAD");
+  git(seed, "checkout", "-q", "main");
+  const { repoRoot, tempDirs } = publishAsPr(seed, headSha, 7);
+  trustDirs.push(seed, ...tempDirs);
+  const needs = async (): Promise<AwakeResponse["needs"]> => {
+    const response = await fetch(`http://127.0.0.1:${daemon.port}/v1/awake`, { headers: { Authorization: `Bearer ${daemon.token}` } });
+    return ((await response.json()) as AwakeResponse).needs;
+  };
+  const review = postReviewRequest(daemon, {
+    repoRoot,
+    pr: { repo: "example/slow", number: 7, url: "https://github.com/example/slow/pull/7", title: "Slow", headSha, baseRef: "main" },
+    trust: "trusted",
+  });
+  try {
+    await waitFor(async () => (await needs()).some(({ kind }) => kind === "reviews"), "the review to count");
+    expect(await needs()).toEqual([{ kind: "reviews", count: 1 }]);
+  } finally {
+    writeFileSync(goesOn, "");
+  }
+  expect((await review).result?.structured).toBe(true);
+  expect((await needs()).map(({ kind }) => kind)).toEqual(["moment"]);
+}, 60_000);
 
 /**
  * The trust boundary end to end (decision record 0009). The PR under review

@@ -932,7 +932,7 @@ answered.
 ### While the computer is needed it stays awake
 
 No phone reaches a computer that sleeps, and a turn stops when it falls asleep. So `monadd` keeps it from falling asleep by itself while a
-session works, for up to 30 minutes while a question waits for your answer, and for 10 minutes after each request of a phone that is paired. Otherwise it falls asleep as
+session works or a review runs, for up to 30 minutes while a question waits for your answer, and for 10 minutes after each request of a phone that is paired. Otherwise it falls asleep as
 always, and no setting of your computer changes.
 
 ```

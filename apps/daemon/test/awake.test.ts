@@ -177,6 +177,32 @@ describe("by itself", () => {
     await clock.pass(3);
     expect(held()).toBe(0);
   });
+
+  test("counts a review until its turn begins, and that then as any other", async () => {
+    const { awake, clock, sessions, held } = setup();
+    const isInTurn = awake.reviewBegins();
+    const ends = awake.reviewBegins();
+    await clock.pass(40);
+    expect(await awake.now()).toMatchObject({ held: true, needs: [{ kind: "reviews", count: 2 }] });
+    ends();
+    ends(); // Whoever began it says it at its turn and at its end.
+    sessions.begins("a");
+    isInTurn();
+    expect((await awake.now()).needs).toEqual([{ kind: "turns", count: 1 }]);
+    sessions.ends("a");
+    expect((await awake.now()).needs).toEqual([{ kind: "moment", until: at(41) }]);
+    await clock.pass(1.1);
+    expect(held()).toBe(0);
+  });
+
+  test("counts a review that never gets to its turn for an hour: nobody can stop one from a phone", async () => {
+    const { awake, clock, held } = setup();
+    awake.reviewBegins();
+    await clock.pass(59);
+    expect(held()).toBe(1);
+    await clock.pass(3);
+    expect({ held: held(), timers: clock.timers.length }).toEqual({ held: 0, timers: 0 });
+  });
 });
 
 describe("a request of a phone", () => {

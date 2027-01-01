@@ -64,7 +64,7 @@ export interface ControlDeps {
   /** Has a session ask a person again (AppDoor.askAgain). False when it asked already. */
   askAgain?: (id: SessionId) => boolean;
   /** Whether monadd keeps the computer awake, and when it does (awake.ts). */
-  awake?: Pick<Awake, "now" | "set">;
+  awake?: Pick<Awake, "now" | "set" | "reviewBegins">;
   version: string;
   startedAt: Date;
   /** Starts the daemon's graceful shutdown (main.ts). Must not throw. */
@@ -147,6 +147,7 @@ async function handleReview(
   const writeLine = (line: ReviewStreamLine) => {
     res.write(`${JSON.stringify(line)}\n`);
   };
+  const isInTurn = deps.awake?.reviewBegins();
   try {
     const result = await runReviewPlaybook(deps.manager, {
       repoRoot: parsed.data.repoRoot,
@@ -158,6 +159,7 @@ async function handleReview(
       onEvent: (event) => {
         writeLine({ type: "event", event });
       },
+      onTurn: isInTurn,
     });
     writeLine({
       type: "result",
@@ -175,6 +177,7 @@ async function handleReview(
   } catch (error) {
     writeLine({ type: "error", message: errorMessage(error) });
   } finally {
+    isInTurn?.();
     res.end();
   }
 }

@@ -57,6 +57,8 @@ describe("what it says", () => {
     );
     expect(of({ kind: "questions", count: 1, until: until(1) })).toBe("It stays awake now: a session waits for an answer (for 1 more minute).");
     expect(of({ kind: "questions", count: 2, until: until(29.5) })).toBe("It stays awake now: 2 sessions wait for an answer (for 30 more minutes).");
+    expect(of({ kind: "reviews", count: 1 })).toBe("It stays awake now: a review checks its pull request.");
+    expect(of(turns, { kind: "reviews", count: 2 })).toBe("It stays awake now: a session works, and 2 reviews check their pull requests.");
     expect(of({ kind: "moment", until: until(-1) })).toBe("It stays awake now: what needed it ended just now (for 1 more minute).");
     expect(of({ kind: "always" })).toBe("It stays awake now: it is plugged in.");
   });

@@ -74,12 +74,14 @@ export const AWAKE_PHONE_MINUTES = 10;
 export const AWAKE_LOW_PERCENT = 20;
 
 /**
- * What needs the computer awake. `turns`: sessions that work, whoever began that. `questions`: sessions that wait for an answer. `phone`:
- * a paired phone asked for something. `moment`: the last of these has just ended. `until` is when it is over if nothing more happens.
+ * What needs the computer awake. `turns`: sessions that work, whoever began that. `reviews`: reviews that fetch, install and check before their
+ * turn. `questions`: sessions that wait for an answer. `phone`: a paired phone asked for something. `moment`: the last of these has just
+ * ended. `until` is when it is over if nothing more happens.
  */
 export const AwakeNeedSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("always") }),
   z.object({ kind: z.literal("turns"), count: z.int().positive() }),
+  z.object({ kind: z.literal("reviews"), count: z.int().positive() }),
   z.object({ kind: z.literal("questions"), count: z.int().positive(), until: z.iso.datetime() }),
   z.object({ kind: z.literal("phone"), until: z.iso.datetime() }),
   z.object({ kind: z.literal("moment"), until: z.iso.datetime() }),
