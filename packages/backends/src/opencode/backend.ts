@@ -4,6 +4,7 @@ import {
   type BackendFactory,
   type BackendHooks,
   BackendSetupError,
+  LimitReachedError,
   modelProvider,
   NEEDS_MODEL,
   type RunOptions,
@@ -14,6 +15,7 @@ import { NO_ENDS_ANSWER_META_KEY } from "@aaroncx/protocol";
 import type { AcpClientBackend } from "../acp-client.ts";
 import { WRITE_TO_GO_ON } from "../codex/backend.ts";
 import { GateError } from "../codex/gate.ts";
+import { QUOTA_EXCEEDED } from "../limit.ts";
 import { orAPicture } from "../vendor-pictures.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
@@ -42,8 +44,6 @@ const START_LIMIT_MS = 30_000;
 const INTERNAL = -32603;
 const NOT_SIGNED_IN = -32000;
 const NOT_THERE = -32602;
-/** opencode's code for a provider that wants money first. Its message is the provider's, for a person. */
-const LIMIT_REACHED = -32003;
 /** opencode's name for the error that nobody is there for the model of the chat. */
 const NO_ROUTE = "provider.no-route";
 /** Its name for the error that its own server is gone. The process that says so ends too, a moment later. */
@@ -481,13 +481,12 @@ class OpencodeBackend implements SessionBackend {
       this.end();
       return saying((code === NOT_SIGNED_IN ? notTaken : signedOut)(this.provider));
     }
-    if (code === LIMIT_REACHED) {
-      return saying(messageOf(error));
+    // With that code the message is the provider's, for a person, be it about money or about a limit.
+    const known = code === QUOTA_EXCEEDED ? messageOf(error) : messageOf(error).startsWith(NOT_READ) ? PICTURE_NOT_READ : undefined;
+    if (known === undefined) {
+      console.error(`monadd: opencode did not finish an answer: ${messageOf(error)} ${JSON.stringify((error as RequestError).data ?? {})}`);
     }
-    if (messageOf(error).startsWith(NOT_READ)) {
-      return saying(PICTURE_NOT_READ);
-    }
-    console.error(`monadd: opencode did not finish an answer: ${messageOf(error)} ${JSON.stringify((error as RequestError).data ?? {})}`);
-    return saying(FAILED + orAPicture(this.hooks, PICTURE_NOT_READ));
+    const sentence = known ?? FAILED + orAPicture(this.hooks, PICTURE_NOT_READ);
+    return error instanceof LimitReachedError ? new LimitReachedError(INTERNAL, sentence, undefined, error.until) : saying(sentence);
   }
 }
