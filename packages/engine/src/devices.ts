@@ -63,8 +63,10 @@ export const AUDIT_KINDS = [
   "auto_forbidden",
   "permissions_changed",
   "permissions_refused",
-  // The next AI at a limit: a phone sorted the list, shortened it or switched it off, with who is on it then.
+  // The next AI at a limit: a phone sorted the list, shortened it or switched it off, with who is on it then; and it gave a session back to
+  // the AI that the session began with.
   "next_changed",
+  "session_went_back",
 ] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
 

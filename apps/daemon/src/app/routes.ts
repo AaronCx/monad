@@ -678,7 +678,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
       }
     },
   },
-  // The next AI at a limit.
+  // The next AI at a limit: the list, and the way back.
   {
     method: "GET",
     path: "/app/v1/next",
@@ -700,6 +700,17 @@ export const APP_ROUTES: readonly AppRoute[] = [
       const body = parseBody(ctx, PutNextRequestSchema);
       if (body) {
         answer(ctx, ctx.services.next.change(device(ctx), body.entries));
+      }
+    },
+  },
+  {
+    method: "POST",
+    path: "/app/v1/sessions/:id/back",
+    params: { id: "session-id" },
+    auth: "device",
+    async handle(ctx) {
+      if (parseBody(ctx, EmptyBodySchema)) {
+        answer(ctx, await ctx.services.writing.goBack(device(ctx), param(ctx, "id")));
       }
     },
   },
