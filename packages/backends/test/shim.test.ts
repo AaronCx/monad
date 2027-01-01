@@ -204,16 +204,22 @@ describe.skipIf(process.platform === "win32")("a version manager's shim under th
     const own = env("asdf/shims");
     const store = new SessionStore({ dbPath: ":memory:" });
     const agent = { HOME: own.HOME, PATH: "/usr/bin:/bin" };
-    const first = new SessionManager({ store, createBackend: createClaudeBackend({ command: [process.execPath, FAKE_AGENT], env: agent }) });
-    const { id } = await first.create({ cwd: join(root, "home") });
-    await first.shutdown();
-    const manager = new SessionManager({ store, createBackend: createClaudeBackend({ nodeDir: empty, env: agent }) });
+    // The session began while there was a node.
+    let start = createClaudeBackend({ command: [process.execPath, FAKE_AGENT], env: agent });
+    const manager = new SessionManager({ store, createBackend: (...session) => start(...session) });
+    const { id } = await manager.create({ cwd: join(root, "home") });
+    start = createClaudeBackend({ nodeDir: empty, env: agent });
     const said = spyOn(console, "error").mockImplementation(() => {});
     try {
-      const error = await asMonadd(own, () => manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "hello" }] }).then(() => undefined, (error: Error) => error));
-      expect(error?.message).toContain(join(root, "asdf/shims/node"));
+      // A review gets other options, so Claude Code is opened again for it. That fails and ends the one before, so the message starts one too.
+      for (const again of [() => manager.setMode(id, "review"), () => manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "hello" }] })]) {
+        const error = await asMonadd(own, () => again().then(() => undefined, (error: Error) => error));
+        expect(error?.message).toContain(join(root, "asdf/shims/node"));
+      }
       const log = store.replayKinds(id, ["error"]);
-      expect(log).toMatchObject([{ payload: { message: expect.stringContaining("Claude Code is not set up for monad. On the computer run: monad harness") } }]);
+      const notSetUp = "Claude Code is not set up for monad. On the computer run: monad harness";
+      const switched = `switching to review failed, so the session's vendor process was stopped and it stays in interactive mode: ${notSetUp}`;
+      expect(log).toMatchObject([{ payload: { message: switched } }, { payload: { message: expect.stringContaining(notSetUp) } }]);
       expect(JSON.stringify(log)).not.toContain(root);
     } finally {
       said.mockRestore();

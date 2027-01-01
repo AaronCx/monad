@@ -1577,7 +1577,7 @@ export class SessionManager {
             // not depend on that write (restoreVendorMode does the same).
             try {
               this.appendAndPublish(id, "error", {
-                message: `switching to ${mode} failed, so the session's vendor process was stopped and it stays in ${before} mode: ${errorMessage(error)}`,
+                message: `switching to ${mode} failed, so the session's vendor process was stopped and it stays in ${before} mode: ${loggedMessage(id, error)}`,
               });
             } finally {
               running.stopped = backend;
