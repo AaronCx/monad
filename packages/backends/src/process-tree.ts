@@ -50,6 +50,16 @@ function inProc(pid: number): Running[] {
   }
 }
 
+/** Of macOS, where a program says it. */
+function inPs(pids?: number[]): Running[] {
+  const which = pids === undefined ? ["-x"] : ["-p", pids.join(",")];
+  const { stdout } = Bun.spawnSync(["/bin/ps", ...which, "-o", "pid=,ppid=,lstart="], { env: { LC_ALL: "C", TZ: "UTC" } });
+  return stdout.toString().split("\n").flatMap((row) => {
+    const [, pid, parent, began] = /^\s*(\d+)\s+(\d+)\s+(.*\S)\s*$/.exec(row) ?? [];
+    return began === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), began }];
+  });
+}
+
 /**
  * The processes of this account, or those with these numbers. None where the system does not say. On Windows monad does not ask: there is
  * no `ps`, and a PowerShell in its place would be started before each message and at each close. Whoever waits for these waits for none.
@@ -58,20 +68,11 @@ function processes(pids?: number[]): Running[] {
   if (process.platform === "win32") {
     return [];
   }
-  if (process.platform === "linux") {
-    return (pids ?? readdirSync("/proc").map(Number).filter(Number.isInteger)).flatMap(inProc);
-  }
-  const which = pids === undefined ? ["-x"] : ["-p", pids.join(",")];
-  let rows: string[];
   try {
-    rows = Bun.spawnSync(["/bin/ps", ...which, "-o", "pid=,ppid=,lstart="], { env: { LC_ALL: "C", TZ: "UTC" } }).stdout.toString().split("\n");
+    return process.platform === "linux" ? (pids ?? readdirSync("/proc").map(Number).filter(Number.isInteger)).flatMap(inProc) : inPs(pids);
   } catch {
-    return []; // A sandbox around monadd can forbid it.
+    return []; // A sandbox around monadd can forbid `ps`, and a Linux can have no /proc. A message goes out and a close goes on all the same.
   }
-  return rows.flatMap((row) => {
-    const [, pid, parent, began] = /^\s*(\d+)\s+(\d+)\s+(.*\S)\s*$/.exec(row) ?? [];
-    return began === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), began }];
-  });
 }
 
 /** What a process has started itself and still runs. Only while that one runs: afterwards they have another parent. */

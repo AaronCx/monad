@@ -136,6 +136,21 @@ posix("the program that the adapter started", () => {
   });
 });
 
+/** On a Mac this can be made to happen. From a Linux nobody can take its /proc away for a test. */
+describe.skipIf(process.platform !== "darwin")("a computer that does not say which programs run", () => {
+  test("stops no message and no close: a Linux without /proc", async () => {
+    const { dir, pids, monadd, logged } = setUp("--program=300");
+    const manager = monadd();
+    const { id } = await manager.create({ cwd: dir, trust: "trusted" });
+    await say(manager, id);
+    Object.defineProperty(process, "platform", { value: "linux" });
+    cleanups.push(() => Object.defineProperty(process, "platform", { value: "darwin" }));
+    expect((await say(manager, id)).stopReason).toBe("end_turn");
+    await manager.close(id);
+    expect([pids("start").filter(isRunning), logged()]).toEqual([[], ""]);
+  });
+});
+
 posix("processes", () => {
   /** A program that starts another one, and says which. */
   async function family(): Promise<[parent: number, child: number]> {
