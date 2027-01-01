@@ -57,8 +57,9 @@ the time at which the vendor says that it ends, if the vendor says one (`package
   signature, because the person agreed at the computer to everybody who is on it.
 - **Another order and a shorter list need no word,** because nobody gets anything by them, unless there is something new to read
   about one that stays: another address, or that it costs money now.
-- **Switching it off moves no chat.** After `monad next off` nobody takes over any more. But a chat that another AI has by then stays with
-  that one, with every further message, until `monad back`.
+- **Neither taking one off nor switching it off moves a chat.** A chat that another AI has by then stays with that one, with every further
+  message and what that costs, until `monad back`. The text before AGREE says so, and so do `monad next set` and `monad next off` as
+  they take one off.
 - **The agreement is for a receiver, by the mark of record 0017.** One whose mark is another one now is passed over, and the list
   says so, until the person agrees again. With opencode the mark has the provider and how one is signed in there, so a key in the
   place of a ChatGPT plan is noticed. For one's own servers it is the address. Behind both the list has whether it costs money, so
@@ -74,9 +75,10 @@ the time at which the vendor says that it ends, if the vendor says one (`package
 
 ### Which chats
 
-Those that a person talks with, in a registered folder, in a copy of one, or without a folder, also chats from before the list.
-Not in a folder that is not registered or that was only picked on a phone, because the person spoke of their own code as they
-agreed. Where only the registering is missing, the error names the command for it. Not in a review, a fix, a pull request or a
+Those that a person talks with, at the top of a registered folder, in a copy of one, or without a folder, also chats from before the
+list. Not in a folder that is not registered or that was only picked on a phone, because the person spoke of their own code as they
+agreed. Where only the registering is missing, the error names the command for it. That helps only at the top of a repository: in a
+folder below it monad refuses the command, and the chat has to be started at the top. Not in a review, a fix, a pull request or a
 mixed session: those have rules that are written for one harness. And not with a message that is a command, such as `/compact`: it
 means something only to the AI that it was for. `monad exec` has no list.
 
@@ -154,7 +156,8 @@ short chat and not a long one, one with 32,768 has room, and the line says "has 
 ### The way back
 
 `monad back <session>` gives the chat to the AI that it began with: in its own conversation, with the model and the effort that it
-had there. Nothing is sent. Its next message brings what was done meanwhile, or the whole chat where its conversation is gone. It
+had there. Nothing is sent. Its next message brings what the person wrote meanwhile, the answers, and what the tools read and wrote, or
+the whole chat where its conversation is gone. So its company gets that too, also what was written to a model of the person's own. It
 works before the limit is over too, and then the next message can be passed on again. "Nothing asks" ends with it, and so does a
 review or a fix that the first AI cannot do. What a phone signed for the other AI and is still on its way counts no more, as at the
 takeover. While an answer runs it is refused. Done twice, it does no harm.
@@ -182,7 +185,10 @@ The owner can still decide each of these otherwise:
 
 - **Nobody goes on while the account can still pay beside its plan:** with Claude while paid extra usage is on and not used up, and with
   Codex while there are credits beside the ChatGPT plan. No limit is reported then, and the person pays. Neither was seen: both follow
-  from what was read in the vendors' programs. `monad next` says it of Claude.
+  from what was read in the vendors' programs. `monad next` says it of both, and that with an API key nobody goes on for either.
+- **Not every used-up plan in opencode counts.** MEASURED: opencode has one error (`provider.quota`) for a key without money and for a used-up
+  plan, one form of ChatGPT's among them, and it came without a time. Only a wait of more than five minutes makes a limit of it, and
+  otherwise the chat stops. What the servers of GitHub Copilot and xAI send was not seen. `monad next` says this too.
 - It does not know that two programs use one plan. Codex and opencode with the same ChatGPT account reach their limit together,
   and the second one says so after its first try.
 - It does not take another model of Claude's where only the week of one model is used up. The next on the list goes on.
@@ -202,8 +208,9 @@ The owner can still decide each of these otherwise:
 - **The work can be worse.** The next AI knows what was done and not why, reads files again, and can be a much smaller model.
 - **The message that failed stays in the vendor's conversation.** MEASURED with all three. After a return the vendor sends it once
   more, before the next one. So the record says first whether it was answered.
-- **An older monadd on the same database** goes on with whoever has the chat, brings no record, and has no way back. So run
-  `monad back` before going to an older one, and send a message: only with that the first AI hears what was done meanwhile.
+- **An older monadd on the same database** goes on with whoever has the chat, brings no record, and has no way back. So before going
+  to an older one wait until the limit of the first AI is over, run `monad back` and send a message: only with that it hears what was done
+  meanwhile. While the limit holds still, that message is passed on again, or fails where there is no list.
 - The first message after a takeover takes longer: the look at the next AI, the end of the first and the start of the next, and
   the record as input.
 

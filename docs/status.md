@@ -80,16 +80,19 @@ goes on in the same chat with the message that failed. Until somebody makes a li
 was measured and what the owner can still decide otherwise. It is built on the computer's side, and the app has no screen for it yet.
 
 - **`monad next`** shows the list and who can be on it, `monad next set <id> ...` makes it, with a typed word in a terminal, and `monad next off` ends it.
-  Claude, Codex, a model of opencode's, a model of one's own and Claude Code on one of those can be there.
-- **What counts as a limit** is the plan of Claude, Codex or opencode that is used up, and no short rush, no overload and no account without money. monadd's
-  log has a line for each, without the vendor's words.
+  Claude, Codex, a model of opencode's, a model of one's own and Claude Code on one of those can be there. A chat that another AI has by then stays with
+  that one, also where only that one is taken off the list.
+- **What counts as a limit** is the plan of Claude or Codex that is used up, and no short rush, no overload and no account without money. With opencode it is
+  only what opencode names as the limit of a ChatGPT plan, or a wait of more than five minutes: any other used-up plan there stops the chat. monadd's log
+  has a line for each, without the vendor's words.
 - **The chat moves only as the next AI takes the message**, so a Stop, a close or the end of monadd before that leaves it where it was. The next one
   asks before it acts, and gets a record of the chat that no model wrote.
 - **Nobody can:** one error says of each why not, and the message stays in the chat.
-- **`monad back <session>`** gives the chat to its first AI again, which hears what was done meanwhile. monad never does that by itself.
+- **`monad back <session>`** gives the chat to its first AI again. With the next message that one gets what was written, answered, read and done meanwhile.
+  monad never does that by itself.
 - **A paired phone** can read the list, sort it, shorten it and switch it off (`GET` and `PUT /app/v1/next`), and bring the first AI back
   (`POST /app/v1/sessions/:id/back`). A session's summary says who stands in for whom (`standsIn`). Only the computer puts somebody on the list.
-- It is for chats in a registered folder, in a copy of one and without a folder. A review, a fix, a pull request and a mixed session stop at a limit as before.
+- It is for chats at the top of a registered folder, in a copy of one and without a folder. A review, a fix, a pull request and a mixed session stop at a limit as before.
 - **No real limit was seen yet.** It was tried with the real programs of the vendors against made-up servers on the same computer.
 - Not tried either: a takeover by or from the real opencode, of which only the limit was measured, what a real model makes of the record, paid extra usage
   of Claude in use and used up, credits beside a ChatGPT plan, Windows and Linux with the real programs, and an iPhone. An app of today should show the line in the chat as something that the computer says: read in its code, and not seen on a screen.
