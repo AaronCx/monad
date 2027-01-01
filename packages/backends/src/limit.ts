@@ -11,6 +11,11 @@ const CHATGPT_LIMIT = "provider.chatgpt-limit";
  * with a server of monad's own. Whether the real one always sends the header is not known, so monadd's log names this pool.
  */
 const CREDITS = "credits";
+/**
+ * The pool in which claude-agent-acp has what a person may pay in a month beside the plan. It is used up only after the plan is, so the
+ * account is at a limit. But its time is when the next month begins, and the plan can go on long before that. So that time is none.
+ */
+const EXTRA_USAGE = "extra_usage";
 /** What claude-agent-acp says of a limit of any kind, with ACP's code and without it. It tells no plan from a burst (namesAPlan). */
 const RATE_LIMIT = "rate_limit";
 
@@ -126,7 +131,8 @@ export function usedUpPlan(pools: PlanPools, model: string | undefined, ordinary
  *
  * monadd's log has a line for each error about a limit, also for one that does not count: no vendor sends a real one for a test,
  * and where one comes in another form than this expects, the line shows it. It is about the error alone. The vendor's words are not
- * in it, nothing that names an account, and no pool by its name but CREDITS: others can have the names of the account's server.
+ * in it, nothing that names an account, and no pool by its name but CREDITS and EXTRA_USAGE: others can have the names of the account's
+ * server.
  */
 export function orLimit(error: unknown, harness: string, plan?: UsedUpPlan): unknown {
   if (!(error instanceof RequestError)) {
@@ -147,7 +153,7 @@ export function orLimit(error: unknown, harness: string, plan?: UsedUpPlan): unk
     `code ${code}`,
     ...(typeof name === "string" && /^[\w.-]{1,64}$/.test(name) ? [name] : []),
     ...(typeof data.status === "number" ? [`HTTP ${data.status}`] : []),
-    pool === CREDITS ? `pool ${CREDITS}` : `${pool === undefined ? "without" : "with"} a pool`,
+    pool === CREDITS || pool === EXTRA_USAGE ? `pool ${pool}` : `${pool === undefined ? "without" : "with"} a pool`,
     `${wait === undefined ? "without" : "with"} a time`,
   ];
   const what = isLimit ? "reached a limit of its account" : "stopped at a limit that monad does not take for one of its account";
@@ -155,6 +161,6 @@ export function orLimit(error: unknown, harness: string, plan?: UsedUpPlan): unk
   const planned = plan && waitOf(plan, now);
   // Where the plan and the credits beside it are both used up, the account goes on with whichever comes back first (exceededData).
   const ends = pool === CREDITS && wait !== undefined && planned !== undefined ? Math.min(wait, planned) : (wait ?? planned);
-  const until = ends === undefined ? undefined : new Date(now + ends).toISOString();
+  const until = ends === undefined || pool === EXTRA_USAGE ? undefined : new Date(now + ends).toISOString();
   return isLimit ? new LimitReachedError(code, message, error.data, until) : error;
 }

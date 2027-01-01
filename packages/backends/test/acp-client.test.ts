@@ -468,6 +468,16 @@ describe("a vendor that says that its account is at a limit", () => {
     expect(week.own).toEqual([`${REACHED}: code -32003, rate_limit, with a pool, without a time`]);
   }, 30_000);
 
+  test("the month's limit of paid extra usage is one, and its end is not when the plan goes on, so nobody knows that", async () => {
+    const failure: Failure = {
+      code: -32003,
+      message: "You've hit your monthly spend limit",
+      data: { poolId: "extra_usage", meterId: "monthly_cap", resetsAt: inMs(20 * DAY), errorKind: "rate_limit" },
+    };
+    const got = await failing(failure);
+    expect([got.until, got.answer, got.own]).toEqual(["nobody knows", failure, [`${REACHED}: code -32003, rate_limit, pool extra_usage, with a time`]]);
+  }, 30_000);
+
   test("without a pool a limit has to last for more than five minutes", async () => {
     const [short, long] = [inMs(4 * MINUTE), inMs(6 * MINUTE)];
     const without = (resetsAt: string) => ({ ...claudes(), data: { errorKind: "rate_limit", resetsAt } });
