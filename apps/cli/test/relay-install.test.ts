@@ -309,6 +309,14 @@ describe.skipIf(process.platform === "win32")("what is refused, before anything 
     await refused(`What answers at ${TARGET} is no Debian and no Ubuntu, as far as monad can tell. Nothing was changed. ${byHand}`, (server) => server.set({ "says-only": "'sh' is not recognized\n" }));
   });
 
+  test("a server that still wants a new password: it is not called one that monad does not know", async () => {
+    const still = (again: string) =>
+      `ssh signed in at ${TARGET}, and the server did not do what it was asked. If it says above that the password has to be changed, that is still to do: ${again}. If it does not say that, it is no Debian and no Ubuntu, as far as monad can tell. Nothing was changed. ${byHand}\n`;
+    await refused(still("run the same again, and type the new password the same way twice. One that is short or a plain word is not taken"), (server) => server.set({ "new-password": "mistyped" }));
+    // Without a terminal nobody can type one.
+    await refused(still("run the same again in a terminal, where you can type a new one"), (server) => server.set({ "new-password": "" }), {}, false);
+  });
+
   test("a monadd that knows no relay", async () => {
     const { control } = scripted(undefined, { ways: { ok: false, status: 404, code: "not_found", error: "x" } });
     const { terminal, deps, sshCalls } = around(control);

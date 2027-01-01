@@ -11,8 +11,8 @@ import { onFakeServer } from "./fake-server.ts";
  * for CI only, where this computer is thrown away afterwards.
  *
  * In <dir>: `host` is what `ssh -G` says for HostName; `ssh-calls` gets a line for each call, without the command; a file `ssh-fails`
- * makes each sign-in fail; `says-only` is all that the server says to everybody; `new-password` stands for a server that wants a new password first, which the first sign-in with a terminal
- * gives it.
+ * makes each sign-in fail; `says-only` is all that the server says to everybody; `new-password` stands for a server that wants a new
+ * password first, which the first sign-in with a terminal gives it, unless the file says "mistyped".
  */
 
 const args = process.argv.slice(2);
@@ -51,6 +51,10 @@ if (has("says-only")) {
 if (has("new-password")) {
   if (!flags.includes("-t")) {
     console.error("Password change required but no TTY available.");
+    process.exit(1);
+  }
+  if (readFileSync(join(state, "new-password"), "utf8") === "mistyped") {
+    console.error("Sorry, passwords do not match.");
     process.exit(1);
   }
   console.log("passwd: password updated successfully");

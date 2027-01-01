@@ -161,6 +161,14 @@ async function lookAt(deps: RelayDeps, ssh: Ssh, target: string, ports: readonly
   const look = parseLook(out);
   if (code === 255) {
     say(`ssh did not get to ${target}. Above is what it said. Nothing was changed.`);
+  } else if (!look && out.trim() === "") {
+    // ssh hands over what the server complains of straight to the terminal, so it is not known here which of the two it was.
+    const again = deps.terminal.interactive
+      ? "run the same again, and type the new password the same way twice. One that is short or a plain word is not taken"
+      : "run the same again in a terminal, where you can type a new one";
+    say(
+      `ssh signed in at ${target}, and the server did not do what it was asked. If it says above that the password has to be changed, that is still to do: ${again}. If it does not say that, it is no Debian and no Ubuntu, as far as monad can tell. Nothing was changed. ${BY_HAND}`,
+    );
   } else if (!look) {
     say(`What answers at ${target} is no Debian and no Ubuntu, as far as monad can tell. Nothing was changed. ${BY_HAND}`);
   }
