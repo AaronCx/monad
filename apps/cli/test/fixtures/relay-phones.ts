@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appConfigPath, writeAppConfig } from "@aaroncx/engine";
+import { appConfigPath, appKeysPath, ensureAppKeys, writeAppConfig } from "@aaroncx/engine";
 import { type DaemonInfo, parseProofPairingLink, type ProofPairingLink, relayName, type WaysResponse } from "@aaroncx/protocol";
 import { TestPhone } from "../../../daemon/test/fixtures/proof-phone.ts";
 import { bootDaemon, ownPort, type TestDaemon, waitFor } from "../../../daemon/test/helpers.ts";
@@ -38,7 +38,7 @@ export async function computer(...phoneNames: string[]) {
   const info = JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo;
   const control = daemonPairingControl({ url: `http://127.0.0.1:${daemon.port}`, token: daemon.token, info });
   const phones: TestPhone[] = [];
-  for (const name of phoneNames) {
+  const pairs = async (name: string): Promise<void> => {
     const opened = await control.openPairing();
     if (!opened.ok) {
       throw new Error(opened.error);
@@ -49,8 +49,11 @@ export async function computer(...phoneNames: string[]) {
     expect((await control.confirm(opened.pairing.id, phone.digits())).ok).toBe(true);
     expect((await phone.collect()).json.status).toBe("paired");
     phones.push(phone);
+  };
+  for (const name of phoneNames) {
+    await pairs(name);
   }
-  const name = relayName(phones[0]?.link?.signKey as string);
+  const name = relayName(ensureAppKeys(appKeysPath({ MONAD_HOME: home })).signKey);
 
   const ways = async (): Promise<WaysResponse> => {
     const answer = await control.ways();
@@ -98,5 +101,5 @@ export async function computer(...phoneNames: string[]) {
     expect(await listDevices(control, terminal, home)).toBe(0);
     return terminal.output;
   };
-  return { home, daemon, control, phones, name, ways, places, stand, asks, serverAt, note, noted, list };
+  return { home, daemon, control, phones, pairs, name, ways, places, stand, asks, serverAt, note, noted, list };
 }

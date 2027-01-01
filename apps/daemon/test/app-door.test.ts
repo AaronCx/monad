@@ -410,6 +410,7 @@ describe("monadd's app door", () => {
       expect(await end(before.address)).toMatchObject({ status: 409, json: { code: "relay_changed" } });
       const back = await end(other.address, before.address);
       expect(back).toEqual({ status: 200, json: on });
+      expect(await master("PUT", "/v1/app/ways", { body: { relay: null, calls: [other.address] } })).toMatchObject({ status: 409, json: { code: "relay_changed" } });
       expect(await master("PUT", "/v1/app/ways", { body: { relay: null } })).toEqual({ status: 200, json: { home: false, ways: [] } });
       expect(await heardOf()).toBeUndefined();
       await stream.ended;

@@ -171,6 +171,22 @@ describe("a command that was still open while somebody changed the relays", () =
     expect(places(door)).toEqual([next.address, old.address]);
     expect((await door.setRelay(old.address, null, [next.address, old.address])).status).toBe(200);
     expect(places(door)).toEqual([old.address, undefined]);
+    // Nor does the end of the only one end another one that came meanwhile.
+    await door.setRelay(next.address);
+    expect(await door.setRelay(null, undefined, [old.address])).toEqual(changed);
+    expect(places(door)).toEqual([next.address, old.address]);
+    expect((await door.setRelay(null, undefined, [next.address, old.address])).status).toBe(200);
+    expect(places(door)).toEqual([undefined, undefined]);
+  });
+
+  test("and says by that alone nothing of the one from before: a phone that was paired meanwhile keeps it", async () => {
+    const home = tempHome();
+    const [old, next] = [await openRelay(home.name), await openRelay(home.name)];
+    home.save({ relay: old.address });
+    const { door } = openDoor(home.dir);
+    await pairedPhone(door);
+    expect((await door.setRelay(next.address, undefined, [old.address])).status).toBe(200);
+    expect(places(door)).toEqual([next.address, old.address]);
   });
 });
 

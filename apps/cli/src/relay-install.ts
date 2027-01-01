@@ -28,7 +28,7 @@ import {
   whatChanges,
 } from "./relay-reach.ts";
 import { BUN_VERSION, type Look, parseLook, RELAY_SHA256, remoteCommand, type Rights, serverScript } from "./relay-server.ts";
-import { callOnly, callsOf, isSilent, relayLines, whatStays, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
+import { callOnly, callsOf, isSilent, relayLines, setRelay, whatStays, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
 import { isSshTarget, Ssh } from "./ssh.ts";
 import { isUsualStateDir } from "./starter.ts";
 import { starterHere, starterInUse } from "./starters.ts";
@@ -560,9 +560,9 @@ export async function allowComputer(deps: RelayDeps, flags: RelayFlags): Promise
 
 const CALLS_NONE_THEN = "monadd then calls no relay, and your phones reach this computer only at home or through Tailscale, where that is set up.";
 
-/** Has monadd call no relay, and says so, or why not. */
-async function callNone({ terminal, control, home }: RelayDeps): Promise<boolean> {
-  const ended = await control.setRelay(null);
+/** Has monadd call no relay in place of the one that it called when the person was asked, and says so, or why not. */
+async function callNone({ terminal, control, home }: RelayDeps, calls: string[]): Promise<boolean> {
+  const ended = await setRelay(control, null, { calls });
   if (!ended.ok) {
     terminal.write(`${whyNot(ended)}\n`);
     return false;
@@ -580,7 +580,7 @@ async function endOf(deps: RelayDeps, ways: WaysResponse, isTheOne: (address: st
   }
   const stays = calls.find((address) => !isTheOne(address));
   if (stays === undefined) {
-    return { text: [CALLS_NONE_THEN], run: () => callNone(deps) };
+    return { text: [CALLS_NONE_THEN], run: () => callNone(deps, calls) };
   }
   const isOld = stays === ways.relay?.address;
   return {

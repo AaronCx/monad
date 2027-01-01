@@ -301,26 +301,70 @@ describe.skipIf(process.platform === "win32" || !hasIPv6)("between the question 
     expect(text.split(GO_ON_WITH_IT)[0]).toContain(`You ordered a server, ${TWO}, whose relay monadd does not call yet.\nmonadd calls the relay at ${a.address} now, and goes on calling it beside this one until you end that,`);
   });
 
-  test("a relay that somebody named where there was none stays, when the new one does not let this computer in", async () => {
-    const s = await atHome("Pocket");
-    const [a, b] = [s.serverAt(A), s.bought(TWO)];
-    await b.starts(newKey().name);
-    const other = placeText(ONE, a.port);
-    const control = {
-      ...s.control,
-      // At the last moment before monadd hears of the new one.
-      setRelay: async (relay: string | null, beside?: Parameters<typeof s.control.setRelay>[1]) => {
-        if (relay === b.address) {
-          expect((await a.install()).code).toBe(0);
-        }
-        return await s.control.setRelay(relay, beside);
+  /** Orders the server by its address, and at the last moment before it starts this happens. */
+  async function meanwhile(b: Bought, note: () => { ordered?: unknown } | undefined, happens: () => Promise<unknown>, name?: string) {
+    let later: Promise<void> | undefined;
+    const { code, text } = await b.order([
+      "3",
+      async () => {
+        later = (async () => {
+          await waitFor(() => note()?.ordered !== undefined, "the note of the order");
+          await happens();
+          await b.starts(name);
+        })();
+        return b.host;
       },
-    };
-    const terminal = new FakeTerminal({ answers: ["3", TWO] });
-    const deps = { ...b.deps(terminal), control, isPublic: () => true };
-    expect(await orderRelay(deps, { ports: [b.port], allow: [], yes: false }, async () => 7)).toBe(1);
-    expect(terminal.output).toContain(`\nmonadd calls only the relay at ${other} now, which somebody named meanwhile.\n`);
-    expect(await s.places()).toEqual([other, undefined]);
+      "y",
+    ]);
+    await later;
+    return { code, text };
+  }
+
+  test("a relay that somebody named meanwhile stays, also where none was called or no phone is paired: monadd is told nothing, and the address is kept", async () => {
+    for (const [names, before] of [[["Pocket"], undefined], [[], undefined], [[], "127.0.0.1:1"]] as const) {
+      const s = await atHome(...names);
+      const b = s.bought(TWO);
+      if (before !== undefined) {
+        expect((await s.control.setRelay(before)).ok).toBe(true);
+      }
+      const other = "127.0.0.1:2";
+      const { code, text } = await meanwhile(b, s.note, () => s.control.setRelay(other, { before: null, calls: before === undefined ? [] : [before] }));
+      expect({ code, places: await s.places(), note: s.note() }).toEqual({ code: 1, places: [other, undefined], note: { ordered: { host: TWO, ports: [b.port] } } });
+      expect(text).toEndWith("\nthe relays that monadd calls are others by now than when this command began, so it changed nothing at monadd. Run it again.\n");
+    }
+  });
+
+  test("a phone that was paired meanwhile knows the relay of before: that stays beside the new one, and alone where the new one does not let this computer in", async () => {
+    for (const letsIn of [true, false]) {
+      const s = await atHome();
+      const [a, b] = [s.serverAt(A), s.bought(TWO)];
+      expect((await a.install()).code).toBe(0);
+      const { code, text } = await meanwhile(b, s.note, () => s.pairs("Pocket"), letsIn ? undefined : newKey().name);
+      expect({ letsIn, code, places: await s.places() }).toEqual({ letsIn, code: letsIn ? 0 : 1, places: letsIn ? [b.address, a.address] : [a.address, undefined] });
+      expect(text.includes(`\nmonadd calls the relay at ${a.address} again, as before.\n`)).toBe(!letsIn);
+    }
+  });
+
+  test("the end of the one relay that was called does not end another one that came while its question was open", async () => {
+    for (const gone of [true, undefined] as const) {
+      const { a, b, places, note, noted } = await waiting();
+      const late = await a.run(
+        uninstallRelay,
+        [
+          async () => {
+            expect((await b.whole()).code).toBe(0);
+            return "y";
+          },
+        ],
+        { gone },
+      );
+      const both = { code: 1, places: [b.address, a.address], note: { ...byOrder(b), before: noted(a) } };
+      expect({ code: late.code, places: await places(), note: note() }).toEqual(both);
+      expect(late.text).toEndWith("\nthe relays that monadd calls are others by now than when this command began, so it changed nothing at monadd. Run it again.\n");
+      // And that does it, also where the relay was taken off its server already.
+      const again = await a.run(uninstallRelay, ["y"], { gone });
+      expect({ code: again.code, places: await places(), note: note() }).toEqual({ code: 0, places: [b.address, undefined], note: byOrder(b) });
+    }
   });
 });
 

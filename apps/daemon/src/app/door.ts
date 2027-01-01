@@ -399,7 +399,8 @@ export class AppDoor {
   /**
    * PUT /v1/app/ways: keeps a line to the relay there, or to none, which ends every connection through any. `before` is the one that is called
    * beside it, and null none. Without a word about that it is the present one, because a phone that is out may know only that: it ends by
-   * what a person does, and by nobody's clock. `calls` are those that were called when the person was asked: one that was ended in between stays so.
+   * what a person does, and by nobody's clock. `calls` are those that were called when the person was asked: one that was
+   * ended in between stays so, and one that was named in between stays too.
    */
   async setRelay(relay: string | null, before?: string | null, calls?: readonly string[]): Promise<ControlAnswer> {
     const named = this.namedRelays();

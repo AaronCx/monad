@@ -4,7 +4,7 @@ import { type DeviceSummary, relayName, relayPlace, type RelayStanding, type Way
 import type { PairingControl } from "./app-control.ts";
 import { addressesOf, type Asked, askRelay, isSameHost, NOT_LET_IN, placeText } from "./relay-ask.ts";
 import { hostOf, othersThan, readNote, type Saved, savedOnes, uninstalls, withFirst } from "./relay-note.ts";
-import { callsOf, isSilent, moveText, ONE_ONLY, phoneSteps, type RelayMove, relayLines, relayMove, whoHeard, whyNot } from "./relay-way.ts";
+import { callsOf, isSilent, moveText, ONE_ONLY, phoneSteps, type RelayMove, relayLines, relayMove, setRelay, whoHeard, whyNot } from "./relay-way.ts";
 import type { Ssh } from "./ssh.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
@@ -268,7 +268,12 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
   const [before, beforeThat] = [ways.relay?.address, ways.relayBefore?.address];
   const { host, port } = relayPlace(address) as { host: string; port: number };
   const say = (text: string): void => terminal.write(`${text}\n`);
-  let told = await control.setRelay(address, move.beside);
+  const first = await setRelay(control, address, move.beside);
+  if (!first.ok) {
+    say(whyNot(first));
+    return 1;
+  }
+  let told: Awaited<ReturnType<PairingControl["ways"]>> = first;
   // The first try can be a moment too early, and the next one comes by itself.
   for (const until = performance.now() + (deps.askForMs ?? 15_000); told.ok && performance.now() < until; told = await control.ways()) {
     if (!["trying", "unreachable"].includes(told.ways.relay?.state ?? "")) {
@@ -293,17 +298,12 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
     if (before === address) {
       say("monadd goes on trying.");
     } else {
-      // Where monadd called none at the question, somebody can have named one since. That one is not to end with this.
-      const since = before === undefined ? told.ways.relayBefore?.address : undefined;
-      // One that took a word about the relay beside it takes one about this too.
-      const back = await (since !== undefined
-        ? control.setRelay(since, { before: null, calls: [address, since] })
-        : before === undefined || move.beside === undefined
-          ? control.setRelay(before ?? null)
-          : control.setRelay(before, { before: beforeThat ?? null, calls: move.keeps === undefined ? [address] : [address, move.keeps] }));
+      // As it said then: where a phone was paired since the question, it kept the one from before too.
+      const calls = callsOf(first.ways);
+      const back = await (before === undefined ? setRelay(control, null, { calls }) : setRelay(control, before, { before: beforeThat ?? null, calls }));
       const again = beforeThat === undefined ? `the relay at ${before}` : `the relays at ${before} and ${beforeThat}`;
       const asBefore = before === undefined ? "monadd calls no relay, as before." : `monadd calls ${again} again, as before.`;
-      say(!back.ok ? whyNot(back) : since === undefined ? (words.back ?? asBefore) : `monadd calls only the relay at ${since} now, which somebody named meanwhile.`);
+      say(back.ok ? (words.back ?? asBefore) : whyNot(back));
     }
     say(words.again);
     return 1;

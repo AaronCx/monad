@@ -34,8 +34,8 @@ export type Answer<T> = ({ ok: true } & T) | Refusal;
 
 /** What becomes of the relays that monadd calls when it is told of another one, as the person read it before the yes. */
 export interface Beside {
-  /** The one that it calls beside it, and null none. */
-  before: string | null;
+  /** The one that it calls beside it, and null none. Without a word about that it is the one that it called until now, while a phone is paired then. */
+  before?: string | null;
   /** Those that it called then, the present one first. Where somebody changed that meanwhile, monadd does nothing and says so. */
   calls: string[];
 }
@@ -52,10 +52,7 @@ export interface PairingControl {
   /** Whether the door for the home network may be open, which relay monadd calls, and how both stand (decision record 0023). */
   ways(): Promise<Answer<{ ways: WaysResponse }>>;
   setHome(home: boolean): Promise<Answer<{ ways: WaysResponse }>>;
-  /**
-   * Which relay monadd calls, "<host>:<port>", or null for none. Without a word about the one that it calls beside it that is the one that it
-   * called until now.
-   */
+  /** Which relay monadd calls, "<host>:<port>", or null for none. */
   setRelay(relay: string | null, beside?: Beside): Promise<Answer<{ ways: WaysResponse }>>;
 }
 

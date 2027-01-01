@@ -12,7 +12,7 @@ import { createRelay } from "../src/relay.ts";
 import { installRelay, relayStatus, uninstallRelay } from "../src/relay-install.ts";
 import { exposeRelay, unexposeRelay } from "../src/relay-way.ts";
 import { type Answer as Typed, FakeTerminal } from "./fixtures/fake-terminal.ts";
-import { around, cleanUp, nothing } from "./fixtures/relay-around.ts";
+import { around, cleanUp, nothing, scripted } from "./fixtures/relay-around.ts";
 import { newKey } from "./fixtures/relay-ends.ts";
 import { computer, endDaemons, TARGETS } from "./fixtures/relay-phones.ts";
 
@@ -545,5 +545,32 @@ describe("a monadd that can call only one relay", () => {
       expect({ end: terminal.output.endsWith(`${sentence}Nothing was changed.\n`), files: server.files(), calls: server.calls() }).toEqual({ end: true, files: [], calls: [] });
     }
     expect(told).toEqual([]);
+  });
+
+  test.skipIf(process.platform === "win32")("takes no word about the relays that it called at the question, and is told without", async () => {
+    const { control, told } = scripted();
+    const asked: unknown[] = [];
+    const older: PairingControl = {
+      ...control,
+      setRelay: async (relay, beside) => {
+        asked.push([relay, beside]);
+        return beside === undefined ? await control.setRelay(relay) : { ok: false, status: 400, code: "invalid_request", error: "expected another body" };
+      },
+    };
+    const { deps } = around(older);
+    const port = ownPort();
+    const address = `127.0.0.1:${port}`;
+    const flags = { ...nothing, yes: true, server: B };
+    expect(await installRelay(deps(), { ...flags, address: "127.0.0.1", port })).toBe(0);
+    expect(await uninstallRelay(deps(), flags)).toBe(0);
+    expect({ told, asked }).toEqual({
+      told: [address, null],
+      asked: [
+        [address, { calls: [] }],
+        [address, undefined],
+        [null, { calls: [address] }],
+        [null, undefined],
+      ],
+    });
   });
 });

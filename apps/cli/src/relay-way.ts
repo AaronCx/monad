@@ -171,8 +171,8 @@ export interface RelayMove {
   /** The one that it goes on calling beside it, and the one that it called beside that until now. */
   keeps?: string;
   drops?: string;
-  /** What to tell it for that (PairingControl.setRelay). */
-  beside?: Beside;
+  /** What to tell it for that (setRelay). */
+  beside: Beside;
   /** The running monadd can call only one. */
   isOlder: boolean;
 }
@@ -181,9 +181,18 @@ export interface RelayMove {
 export function relayMove({ relay, relayBefore }: WaysResponse, devices: readonly DeviceSummary[], address: string, isSame: (other: string) => boolean = () => false): RelayMove {
   const others = callsOf({ relay, relayBefore }).filter((other) => other !== address && !isSame(other));
   const isOlder = relay !== undefined && devices.some(({ relays }) => relays === undefined);
-  // Without a phone nobody knows the one from before, and monadd does not keep it then.
+  // Without a phone nobody knows the one from before, and monadd does not keep it then. One can be paired until monadd hears of this, and then it does.
   const [keeps, drops] = devices.length === 0 ? [] : others;
-  return { keeps, drops, isOlder, ...(isOlder || devices.length === 0 || relay === undefined ? {} : { beside: { before: keeps ?? null, calls: callsOf({ relay, relayBefore }) } }) };
+  return { keeps, drops, isOlder, beside: { ...(devices.length === 0 ? {} : { before: keeps ?? null }), calls: callsOf({ relay, relayBefore }) } };
+}
+
+/**
+ * Tells monadd which relay to call, or none, and which ones it called when the person was asked. A monadd that can call only one calls that word
+ * invalid and is told without it: where a phone could lose something by that, the command ended before (`isOlder`).
+ */
+export async function setRelay(control: PairingControl, relay: string | null, beside: Beside): ReturnType<PairingControl["setRelay"]> {
+  const told = await control.setRelay(relay, beside);
+  return !told.ok && told.code === "invalid_request" ? await control.setRelay(relay) : told;
 }
 
 export const ONE_ONLY =
@@ -252,7 +261,7 @@ export async function exposeRelay(
       }
     }
   }
-  const named = await control.setRelay(address, move.beside);
+  const named = await setRelay(control, address, move.beside);
   if (!named.ok) {
     say(whyNot(named));
     return 1;

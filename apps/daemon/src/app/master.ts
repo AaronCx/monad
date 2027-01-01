@@ -149,9 +149,9 @@ async function route(door: AppDoor, next: Pick<NextList, "read" | "keep">, req: 
     return;
   }
   if (pathname === "/v1/app/ways" && method === "PUT") {
-    const asked = await readAs(req, res, SetWaysRequestSchema, "{\"home\": true}, {\"home\": false}, {\"relay\": \"<host>:<port>\"}, the same with \"before\": \"<host>:<port>\" or null and \"calls\": [\"<host>:<port>\", ...], or {\"relay\": null}");
+    const asked = await readAs(req, res, SetWaysRequestSchema, "{\"home\": true}, {\"home\": false}, {\"relay\": \"<host>:<port>\"} or {\"relay\": null}, either with \"calls\": [\"<host>:<port>\", ...] too, and a relay with \"before\": \"<host>:<port>\" or null beside that");
     if (asked) {
-      send(res, await ("home" in asked ? door.setHome(asked.home) : "before" in asked ? door.setRelay(asked.relay, asked.before, asked.calls) : door.setRelay(asked.relay)));
+      send(res, await ("home" in asked ? door.setHome(asked.home) : door.setRelay(asked.relay, "before" in asked ? asked.before : undefined, asked.calls)));
     }
     return;
   }
