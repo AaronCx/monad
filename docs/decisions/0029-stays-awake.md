@@ -13,7 +13,8 @@ When does monadd keep its computer from falling asleep, by what means, and when 
 
 **While it is needed, and not otherwise.** These keep it awake, and each has an end:
 
-- **A turn that runs**, on any backend, also one that was started at the computer, a review and a mixed turn. Until it is over.
+- **A turn that runs**, on any backend, also one that was started at the computer, a review and a mixed turn. Until it is over, or somebody stops it: a vendor
+  that never answers the stop would otherwise keep the computer awake for good, for a session that is idle everywhere.
 - **A question that waits for an answer**, for 30 minutes from the last thing that happened in its session. A turn that waits for a person counts as its
   question and not as a turn: nobody may come back to it before the morning.
 - **A request of a paired phone**, for 10 minutes. It counts where the phone has proved itself and every other check has let it through (record 0014): not

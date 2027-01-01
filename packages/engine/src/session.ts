@@ -3710,9 +3710,12 @@ export class SessionManager {
     return this.live.get(id)?.promptLock.inTurn === true;
   }
 
-  /** The sessions of which this process runs a turn. */
+  /**
+   * The sessions of which this process runs a turn that nobody stopped. A stopped one is idle for everybody, and lasts here until its vendor
+   * answers, which can be never.
+   */
   turns(): SessionId[] {
-    return [...this.live.values()].filter(({ promptLock }) => promptLock.inTurn).map(({ id }) => id);
+    return [...this.live.values()].filter(({ promptLock, cancelled }) => promptLock.inTurn && !cancelled).map(({ id }) => id);
   }
 
   /**

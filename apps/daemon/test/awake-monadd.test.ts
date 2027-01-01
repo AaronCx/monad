@@ -104,6 +104,15 @@ test("while a turn runs, and until `never`, which holds over the next start", as
   expect(await awake(second)).toEqual({ setting: "never", held: false, needs: [] });
 });
 
+test("not for a turn that somebody stopped, also where its vendor never answers that", async () => {
+  const daemon = await monadd(newHome());
+  const { client, sessionId } = await turn(daemon, "fake-agent:sleep=600000");
+  await waitFor(async () => (await awake(daemon)).needs[0]?.kind === "turns", "the turn to count");
+  await client.connection.agent.notify(methods.agent.session.cancel, { sessionId });
+  await waitFor(async () => (await awake(daemon)).needs[0]?.kind === "moment", "the stopped turn to count no more");
+  expect((await awake(daemon)).needs).toHaveLength(1);
+});
+
 test("while a question waits, and until monadd ends", async () => {
   const daemon = await monadd(newHome());
   const { client } = await turn(daemon, "perm please");
