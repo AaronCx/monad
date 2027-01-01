@@ -136,7 +136,48 @@ describe.skipIf(process.platform === "win32")("a new server that runs the start 
 
   /** The last line of a log, for whoever looks there when no relay came. */
   const lastWords = (path: string): string =>
-    `monad: this did not work, and the lines above say why. Delete this server at the provider, and order one with Ubuntu and the same script. Or sign in here, mend it, and run as root: sh ${path}\n`;
+    `monad: this did not work, and the lines above say why. If this server is new and nothing else is on it, delete it at the provider, and order one with Ubuntu and the same script. Or sign in here, mend it, and run as root: sh ${path}\n`;
+
+  test("a second run that fails does not say to delete a server whose relay works", async () => {
+    const server = newServer();
+    const [port, key] = [ownPort(), newKey()];
+    const script = pastedScript([port], [key.name]);
+    expect((await server.start(script)).code).toBe(0);
+    const goesOn = (path: string): string => `monad: this did not work, and the lines above say why. The relay that was here before goes on. To try again, run as root: sh ${path}\n`;
+
+    // In the middle of it, so the relay from before is put back.
+    rmSync(join(server.folder, "bun.sha256"));
+    server.set({ "curl-fails": "" });
+    const middle = await server.start(script);
+    expect({ code: middle.code, answers: await answers(port, key) }).toEqual({ code: 1, answers: true });
+    expect(middle.out).toEndWith(`This was not finished, so the relay that was there before is put back.\n${goesOn(middle.path)}`);
+
+    // And before anything was changed.
+    server.ufw(true);
+    server.set({ "ufw-rules": `deny ${port}/tcp\n` });
+    const before = await server.start(script);
+    expect({ code: before.code, out: before.out, answers: await answers(port, key) }).toEqual({ code: 1, out: BEGINS + goesOn(before.path), answers: true });
+
+    // One that does not run is none to keep a server for.
+    server.set({ "restart-fails": "", "ufw-rules": "" });
+    const broken = await server.start(script);
+    expect(broken.out).toEndWith(lastWords(broken.path));
+  });
+
+  test("while another run is at work, all that is said is to wait for it", async () => {
+    const server = newServer();
+    server.set({ locked: "" });
+    const { code, out, err } = await server.start(pastedScript([ownPort()], [newKey().name]));
+    expect({ code, out, err }).toEqual({ code: 1, out: BEGINS, err: "monad: another run of this is going on here. Wait until it is done.\n" });
+  });
+
+  test("where something of somebody else's is in the way, the server is not taken for a new one", async () => {
+    const server = newServer();
+    mkdirSync(server.folder);
+    writeFileSync(join(server.folder, "mine"), "");
+    const { code, out, err, path } = await server.start(pastedScript([ownPort()], [newKey().name]));
+    expect({ code, out, err, files: server.files() }).toEqual({ code: 1, out: BEGINS + lastWords(path), err: `monad: ${server.folder} is there, and monad did not make it. It stays as it is.\n`, files: ["opt/monad-relay", "mine"] });
+  });
 
   test("where that does not get better it ends, leaves nothing, and its last line says what to do", async () => {
     const server = newServer();

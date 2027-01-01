@@ -221,6 +221,8 @@ look() {
 
 # What to do with a run that does not come to its end: nothing, go back to what was there before, or take everything away.
 undo=nothing
+# Whether this one did nothing because another one is at work, which says by itself how it ends.
+other_run=no
 
 ending() {
   code=$?
@@ -251,10 +253,16 @@ ending() {
   exit "$code"
 }
 
-# A server that starts by itself has a log and nobody who sees it fail. So its last line says what to do, to whoever looks there later.
+# A server that starts by itself has a log and nobody who sees it fail. So its last line says what to do, to whoever looks there later. That
+# is not always to order another one: the relay from before can go on, and somebody can have run this again on a server that has more on it.
 last_words() {
-  if [ "$1" -ne 0 ] && [ "$tries_most" -gt 1 ]; then
-    say "monad: this did not work, and the lines above say why. Delete this server at the provider, and order one with Ubuntu and the same script. Or sign in here, mend it, and run as root: sh $0"
+  if [ "$1" -eq 0 ] || [ "$tries_most" -eq 1 ] || [ "$other_run" = yes ]; then
+    return 0
+  fi
+  if is_whole && systemctl --quiet is-active "$service"; then
+    say "monad: this did not work, and the lines above say why. The relay that was here before goes on. To try again, run as root: sh $0"
+  else
+    say "monad: this did not work, and the lines above say why. If this server is new and nothing else is on it, delete it at the provider, and order one with Ubuntu and the same script. Or sign in here, mend it, and run as root: sh $0"
   fi
 }
 
@@ -314,7 +322,10 @@ own_folder() {
   mkdir -p "$folder"
   is_roots_alone "$folder" || fail "$folder can be written to by others than root, or is no folder of root's."
   exec 9>"$folder/$made"
-  flock -n 9 || fail "another run of this is going on here. Wait until it is done."
+  flock -n 9 || {
+    other_run=yes
+    fail "another run of this is going on here. Wait until it is done."
+  }
   rm -rf /opt/monad-relay/new.* /opt/monad-relay/before
   trap ending EXIT
   trap 'exit 1' HUP INT TERM PIPE
