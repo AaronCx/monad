@@ -879,6 +879,9 @@ describe("the machine stream", () => {
       const standsIn = { for: "Claude", name: "Codex", ...("limitedUntil" in more ? { until } : {}) };
       expect(await now()).toMatchObject({ backend: "codex-acp", model: null });
       expect((await now())?.standsIn).toEqual(standsIn);
+      // Else both can be over before the stream tells of the first, and then it has nothing to tell: the session is as it was sent before.
+      await waitFor(() => (lastOf(machine, id) as { standsIn?: unknown }).standsIn !== undefined, "who stands in");
+      expect(SessionSummarySchema.parse(lastOf(machine, id)).standsIn).toEqual(standsIn);
       expect(await s.manager.goBack(id)).toBe(true);
       await waitFor(() => (lastOf(machine, id) as { lastSeq?: number }).lastSeq === s.store.newestSeq(id), "the way back");
       const last = SessionSummarySchema.parse(lastOf(machine, id));
