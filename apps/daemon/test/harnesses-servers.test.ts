@@ -110,6 +110,36 @@ test("what each has is in the list by itself, under a name for each, and the pho
   expect([lm, llama, old, vllm].flatMap(({ requests }) => requests).filter(({ method }) => method !== "GET")).toEqual([]);
 });
 
+test("who gets a message is said by the name of the program, where monad found it here and it has answered", async () => {
+  const gets = (who: string) => `${who} on Mac mini gets this message and all that the session reads.`;
+  const receivers = async () => Object.fromEntries((await harnesses.look(BOX)).slice(1).map(({ id, receiver }) => [id.replace("native:", ""), receiver]));
+  const tools = ["completion", "tools"];
+  const ollama = started(startFakeOllama({ models: { "here:8b": { context: 40_960, capabilities: tools }, "away:cloud": { context: 40_960, capabilities: tools, remote: "https://ollama.com" } } }));
+  const lm = started(startFakeLmStudio({ models: { "qwen3-0.6b": { max: 40_960, tools: true } } }));
+  const [llama, old, vllm] = [started(startFakeLlama()), started(startFakeLlama()), started(startFakeVllm({ models: { granite: 32_768 } }))];
+  Object.assign(env, { MONAD_OLLAMA_PORT: ollama.port, MONAD_LM_STUDIO_PORT: lm.port, MONAD_LLAMA_CPP_PORT: llama.port, MONAD_LLAMA_CPP_2_PORT: old.port, MONAD_VLLM_PORT: vllm.port });
+  // The file gives one of them a second name, and a server of the same kind can be anywhere behind such a name.
+  const own = started(startFakeLmStudio({ models: { "qwen3-0.6b": { max: 40_960, tools: true } } }));
+  write({ providers: { mine: { baseURL: `http://127.0.0.1:${own.port}/v1` } } });
+  used = { backends: ["native:ollama/away:cloud"], providers: ["ollama"] };
+  expect(await receivers()).toEqual({
+    "ollama/here:8b": { ask: gets("Ollama") },
+    "ollama/away:cloud": undefined,
+    "lm-studio/qwen3-0.6b": { ask: gets("LM Studio") },
+    "llama-cpp/Qwen3-0.6B-Q4_K_M.gguf": { ask: gets("llama.cpp") },
+    "llama-cpp-2/Qwen3-0.6B-Q4_K_M.gguf": { ask: gets("llama.cpp") },
+    "vllm/granite": undefined,
+    "mine/qwen3-0.6b": undefined,
+  });
+  // One that is off is no more than a name, and somebody else can be in its place.
+  lm.stop();
+  used = { backends: ["native:lm-studio/qwen3-0.6b"], providers: ["lm-studio"] };
+  now(15);
+  await harnesses.catchUp();
+  const left = await harnesses.look(BOX);
+  expect(left.find(({ id }) => id === "native:lm-studio/qwen3-0.6b")).toMatchObject({ state: "unreachable", receiver: undefined });
+});
+
 describe("a stranger on one of the ports", () => {
   const stranger = (answer: () => Response | Promise<Response>) => {
     const paths: string[] = [];
