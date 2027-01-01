@@ -64,6 +64,9 @@ examples are kept by the app too. A phone can neither read nor change the word: 
 - A phone that only reads, and asks for nothing for ten minutes, or that comes back an hour after a long turn has ended, can find the computer asleep. `always` is for that.
 - `monad exec` is a process of its own without monadd, and holds nothing.
 - A Mac that wakes for a moment in the dark to look after itself is not kept awake by this, as Apple's header says.
+- A Windows laptop with Modern Standby can fall asleep on battery all the same: as far as is known here, Windows ends such a request by itself there, about five minutes
+  after the computer would have gone to sleep. So a long turn can stop although `monad daemon awake` says that the computer stays awake, because monadd does not hear of it. Plugged
+  in it holds. Microsoft's page on this was not read again for this record, and nobody has tried it.
 
 ## Measured
 
