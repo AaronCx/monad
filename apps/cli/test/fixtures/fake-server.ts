@@ -13,7 +13,7 @@ import { waitFor } from "../../../daemon/test/helpers.ts";
 
 const MARK = "FAKE_SERVER_ROOT=1";
 
-/** Each has `$S` for the folder with the server's state. Each call is a line in $S/calls. */
+/** Each has `$S` for the folder with the server's state, and `$WANTED` for what starts with the server. Each call is a line in $S/calls. */
 const PROGRAMS: Record<string, string> = {
   sudo: `if [ "$1" = -n ]; then
   shift
@@ -65,8 +65,9 @@ case "$1" in --version | is-active) ;; *) echo "systemctl $*" >>"$S/calls";; esa
 case "$1" in
   --version) echo "systemd $(cat "$S/systemd") (made up)";;
   daemon-reload) rm -f "$S/loaded"; [ ! -e "$UNIT" ] || cp "$UNIT" "$S/loaded";;
-  enable) mkdir -p "$UNIT.wants"; : >"$UNIT.wants/$2";;
-  disable) [ -e "$UNIT" ] || exit 1; rm -rf "$UNIT.wants"; stop;;
+  enable) : >"$WANTED/$2";;
+  disable) [ -e "$UNIT" ] || exit 1; rm -f "$WANTED/$2";;
+  stop) [ -e "$S/stop-fails" ] || stop;;
   restart)
     stop
     [ ! -e "$S/restart-fails" ] || { echo "Job failed" >&2; exit 1; }
@@ -104,9 +105,10 @@ export class FakeServer {
   private readonly bin = join(this.root, "bin");
   readonly unit = join(this.root, "etc/systemd/system/monad-relay.service");
   readonly folder = join(this.root, "opt/monad-relay");
+  private readonly wanted = join(this.root, "etc/systemd/system/multi-user.target.wants");
 
   constructor(host = "127.0.0.1") {
-    for (const dir of ["state", "bin", "etc/systemd/system", "etc/ufw", "opt", "run/systemd/system", "package/package/bin"]) {
+    for (const dir of ["state", "bin", "etc/systemd/system/multi-user.target.wants", "etc/ufw", "opt", "run/systemd/system", "package/package/bin"]) {
       mkdirSync(join(this.root, dir), { recursive: true });
     }
     writeFileSync(join(this.root, "etc/os-release"), 'PRETTY_NAME="Ubuntu 24.04.5 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\nID_LIKE=debian\n');
@@ -114,7 +116,7 @@ export class FakeServer {
     this.set({ host, system: "Linux", processor: "x86_64", architecture: "amd64", systemd: "255", cpuinfo: "flags : sse4_2 avx avx2\n", tcp: "", iptables: "-P INPUT ACCEPT\n", "ufw-rules": "", journal: "", calls: "" });
     for (const [name, text] of Object.entries(PROGRAMS)) {
       const path = join(this.bin, name);
-      writeFileSync(path, `#!/bin/sh\nS='${this.state}'\nUNIT='${this.unit}'\n${text}\n`);
+      writeFileSync(path, `#!/bin/sh\nS='${this.state}'\nUNIT='${this.unit}'\nWANTED='${this.wanted}'\n${text}\n`);
       chmodSync(path, 0o755);
     }
     const bun = join(this.root, "package/package/bin/bun");
@@ -165,7 +167,7 @@ export class FakeServer {
 
   /** What is there of monad's: files below the folder and the service, each by its name. */
   files(): string[] {
-    const below = (dir: string): string[] => (statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? (readdirSync(dir, { recursive: true }) as string[]).sort() : []);
+    const below = (dir: string): string[] => (statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? (readdirSync(dir, { recursive: true }) as string[]).filter((name) => name !== "multi-user.target.wants").sort() : []);
     return [...(existsSync(this.folder) ? ["opt/monad-relay", ...below(this.folder)] : []), ...below(join(this.root, "etc/systemd/system"))];
   }
 

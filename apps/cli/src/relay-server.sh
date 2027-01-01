@@ -22,6 +22,8 @@ export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 folder=/opt/monad-relay
 unit=/etc/systemd/system/monad-relay.service
 service=monad-relay.service
+# The link by which systemd starts the service with the server.
+wanted=/etc/systemd/system/multi-user.target.wants/$service
 # The first line of the service's file. Without it the file is somebody else's, and stays as it is.
 mark="# Made by monad relay install, and made anew with each run of it."
 # The file that says so of the folder. It is also what one run holds while it works, so that no other one begins.
@@ -409,11 +411,13 @@ keep_only_port() {
 
 # The mark of the folder goes last: until then this can be run again.
 take_away() {
-  if [ -e "$unit" ]; then
-    systemctl --quiet disable --now "$service"
-    rm -f "$unit"
+  # By its name, also where somebody removed the service's file: the relay would go on, and systemd knows it until it ends.
+  systemctl stop "$service" 2>/dev/null || true
+  if systemctl --quiet is-active "$service"; then
+    fail "the relay does not stop. Run: systemctl stop $service"
   fi
-  rm -f "$unit.new"
+  systemctl --quiet disable "$service" 2>/dev/null || true
+  rm -f "$unit" "$unit.new" "$wanted"
   systemctl daemon-reload
   systemctl reset-failed "$service" 2>/dev/null || true
   keep_only_port none

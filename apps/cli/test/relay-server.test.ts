@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { askRelay } from "../src/relay-ask.ts";
 import { type Look, parseLook, RELAY_SHA256, remoteCommand, serverScript } from "../src/relay-server.ts";
 import { ownPort } from "../../daemon/test/helpers.ts";
 import { FakeServer } from "./fixtures/fake-server.ts";
@@ -16,7 +17,7 @@ setDefaultTimeout(60_000);
 
 const SCRIPT = serverScript();
 const SHELLS = ["/bin/sh", "/bin/dash"].filter((shell) => existsSync(shell));
-const INSTALLED = ["opt/monad-relay", "bun", "bun.sha256", "made-by-monad", "relay.js", "monad-relay.service", "monad-relay.service.wants", "monad-relay.service.wants/monad-relay.service"];
+const INSTALLED = ["opt/monad-relay", "bun", "bun.sha256", "made-by-monad", "relay.js", "monad-relay.service", "multi-user.target.wants/monad-relay.service"];
 
 const servers: FakeServer[] = [];
 afterEach(async () => {
@@ -43,6 +44,9 @@ async function answers(port: number, key = newKey()): Promise<boolean> {
     return false;
   }
 }
+
+/** Whether a relay is there at all. */
+const runs = async (port: number): Promise<boolean> => (await askRelay(["127.0.0.1"], port, { forMs: 0 }))[0]?.why === undefined;
 
 /** With a relay on it for one computer. */
 async function withRelay(port = ownPort()) {
@@ -169,7 +173,7 @@ WantedBy=multi-user.target
     const gone = await server.run(SCRIPT, ["uninstall", key.name], { shell });
     expect({ code: gone.code, err: gone.err }).toEqual({ code: 0, err: "" });
     expect({ files: server.files(), relay: (await look(server, [port]))?.relay, taken: (await look(server, [port]))?.taken }).toEqual({ files: [], relay: "none", taken: [] });
-    expect(server.calls()).toEqual(["systemctl disable --now monad-relay.service", "systemctl daemon-reload", "systemctl reset-failed monad-relay.service"]);
+    expect(server.calls()).toEqual(["systemctl stop monad-relay.service", "systemctl disable monad-relay.service", "systemctl daemon-reload", "systemctl reset-failed monad-relay.service"]);
     const again = await server.run(SCRIPT, ["uninstall", "all"], { shell });
     expect({ ...again, calls: server.calls() }).toEqual({ code: 0, err: "", out: "There is nothing of monad's relay here.\n", calls: [] });
   });
@@ -395,6 +399,19 @@ WantedBy=multi-user.target
     expect({ files: server.files(), answers: await answers(port, key) }).toEqual({ files: INSTALLED, answers: true });
   });
 
+  test("uninstall ends the relay also where somebody removed the service's file, and does not say that it is gone while it runs", async () => {
+    const { server, port } = await withRelay();
+    rmSync(server.unit);
+    server.set({ "stop-fails": "" });
+    const still = await server.run(SCRIPT, ["uninstall", "all"]);
+    expect({ code: still.code, err: still.err, out: still.out }).toEqual({ code: 1, err: "monad: the relay does not stop. Run: systemctl stop monad-relay.service\n", out: "" });
+    expect(await runs(port)).toBe(true);
+    server.set({ "stop-fails": undefined });
+    const gone = await server.run(SCRIPT, ["uninstall", "all"]);
+    expect({ code: gone.code, err: gone.err, out: gone.out }).toEqual({ code: 0, err: "", out: "The relay is gone, and so is everything that was changed for it.\n" });
+    expect({ files: server.files(), runs: await runs(port) }).toEqual({ files: [], runs: false });
+  });
+
   test("two at the same time: the second one waits for nothing and changes nothing", async () => {
     const { server, key } = await withRelay();
     server.set({ locked: "" });
@@ -436,6 +453,21 @@ WantedBy=multi-user.target
       }
       expect({ step, code: (await server.run(SCRIPT, ["uninstall", "all"])).code }).toEqual({ step, code: 0 });
       expect({ step, files: server.files(), rules: server.get("ufw-rules") }).toEqual({ step, files: [], rules: "" });
+    }
+  });
+});
+
+describe.skipIf(process.platform === "win32")("an uninstall", () => {
+  test("that is killed at any step is finished by the next one", async () => {
+    const body = /\ntake_away\(\) \{\n([\s\S]*?)\n\}\n/.exec(SCRIPT)?.[1] ?? "";
+    const steps = body.split("\n").filter((line) => /^ {2}(?:systemctl|rm|keep_only_port)\b/.test(line));
+    expect(steps).toHaveLength(8);
+    for (const step of steps) {
+      const { server, port } = await withRelay();
+      const killed = SCRIPT.replace(`${body}\n`, () => `${body}\n`.replace(`${step}\n`, () => `${step}\nkill -9 $$\n`));
+      expect({ step, code: (await server.run(killed, ["uninstall", "all"])).code !== 0 }).toEqual({ step, code: true });
+      expect({ step, code: (await server.run(SCRIPT, ["uninstall", "all"])).code }).toEqual({ step, code: 0 });
+      expect({ step, files: server.files(), runs: await runs(port) }).toEqual({ step, files: [], runs: false });
     }
   });
 });
