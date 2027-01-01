@@ -1099,7 +1099,7 @@ import Testing
         (false, .notAllowed, "\(notAllowed) Allow that in Settings: there is no other way to this computer."),
         (true, .elsewhere, "No answer came through the relay. Is it awake, does monadd run there, and is the relay on?"),
         (true, .silent, "No answer came in this network or through the relay. "
-            + "Is it awake, does monadd run there, and does its firewall let monadd take connections?"),
+            + "Is it awake, does monadd run there, and does its firewall let monadd take connections? If it took this phone off its list, pair again."),
         (true, .notAllowed, "No answer came through the relay. \(notAllowed) Allow that in Settings to reach it at home."),
     ] as [(Bool, Against, String)])
     func whatToLookAtWithoutTailscale(hasRelay: Bool, against: Against, text: String) async throws {
@@ -1125,7 +1125,7 @@ import Testing
         #expect(trouble.title == (isHouse ? "Studio can be reached only at home" : "Studio cannot be reached"))
         #expect(trouble.text == text && trouble.line == line && machine.stateLine == line && machine.absence == "Studio cannot be reached. \(text)")
         #expect(trouble.symbol == (isHouse ? "house" : "moon.zzz"))
-        #expect(trouble.canTryAgain && trouble.canPairAgain == (!hasRelay && against == .silent) && trouble.canOpenSettings == (against == .notAllowed))
+        #expect(trouble.canTryAgain && trouble.canPairAgain == (against == .silent) && trouble.canOpenSettings == (against == .notAllowed))
         #expect(!text.contains("switch Tailscale on") && here.tailnet.sent.isEmpty && here.home.tailnetLines.isEmpty)
         await here.app.end()
     }

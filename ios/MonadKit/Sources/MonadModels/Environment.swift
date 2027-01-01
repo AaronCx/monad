@@ -117,7 +117,8 @@ public enum Words {
             if way.isRefused {
                 "No answer came through the relay. \(notAllowed) Allow that in Settings to reach it at home."
             } else if way.isSilent {
-                "No answer came in this network or through the relay. Is it awake, does monadd run there, and does its firewall let monadd take connections?"
+                "No answer came in this network or through the relay. Is it awake, does monadd run there, and does its firewall let monadd take connections? "
+                    + "If it took this phone off its list, pair again."
             } else {
                 "No answer came through the relay. Is it awake, does monadd run there, and is the relay on?"
             }
