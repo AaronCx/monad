@@ -1914,19 +1914,22 @@ It writes each of them before the step that needs it: the item before `pair` goe
 cannot write, it does not take that step, and the app says so. Only the door may be an old one; that costs one
 `door_changed`.
 
-An app that was ended goes on from the item, also when the same code is scanned again. The same code is the same link, to
-the byte. Without `random` it asks `pair` again, with the same keys and the same `commit`, and gets the answer that was
-lost. The five minutes and the three entries of a code hold over a restart of the app, because the item has both.
-(Without them, somebody at the other end who never ended the pairing kept a phone at it for an hour, and a person who
-ended the app after every second entry made 56 on one code. Both in a model of the two sides.)
+An app that was ended goes on from the item, also when the same code is scanned again. The same code is the same
+pairing: the address, both ids, the secret and both keys are the same. The addresses at home are only in the code on the
+screen and do not count (record 0023, "Pairing at home"). Without `random` it asks `pair` again, with the same keys and
+the same `commit`, and gets the answer that was lost. The five minutes and the three entries of a code hold over a
+restart of the app, because the item has both. (Without them, somebody at the other end who never ended the pairing kept
+a phone at it for an hour, and a person who ended the app after every second entry made 56 on one code. Both in a model
+of the two sides.)
 
 **At `paired`** the app writes the device's id, the link's address, machine id and keys, its own two keys and the door as
 the record of that computer, and only then throws the item away. When it was ended between the two, it asks once more and
 gets `paired` again.
 
-**The links whose code ended on the phone** it remembers besides, each as its SHA-256 and the time when it was read,
-and it refuses such a link: at least the newest 100, and none of them goes because time has passed. A code whose item
-was thrown away could otherwise be read again, with three new entries and five new minutes.
+**The codes that ended on the phone** it remembers besides, each as the SHA-256 of its pairing's id and the time when it
+was read, and it refuses such a code in both of its texts: at least the newest 100, and none of them goes because time
+has passed. (An app from before kept the SHA-256 of the whole link, and those marks still count.) A code whose item was
+thrown away could otherwise be read again, with three new entries and five new minutes.
 
 **Another code** can be read at every step, and takes the place of the item with its keys. It never touches the record of
 a computer that is paired already. What is no link that the app takes changes nothing. When the link has the machine id
@@ -2163,7 +2166,9 @@ while it pairs, an unsigned 403 to `pair` and an unsigned 401 to `pair/token` me
 work, make a new one. An unsigned 429 means the same: it takes the place of these two when too many requests failed,
 from anybody, and a code that works never gets it. Every other unsigned answer goes by the table above. A filter refuses
 `pair` with an unsigned 403 as well, a phone without a Tailscale login for instance, and without a signature nobody can
-tell the two apart, so the app's sentence has room for both.
+tell the two apart, so the app's sentence has room for both. At home (record 0023) whoever answers has shown the key of
+the code, so an unsigned 401, 403 or 429 is the computer's own there: it does not know this code any more, and the app
+says that.
 
 A pairing without a device is kept for one more minute after its five, or after it failed or was cancelled, and the door
 with it, unless the next one is opened before that. In that minute the phone gets its signed `pairing_expired` or

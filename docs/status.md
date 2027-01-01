@@ -63,7 +63,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app's side is the next row |
 | Claude Code on a local model, in the app | `feat/phone-local-models` | its own pull request: such a chat keeps its model, and agrees once more when the computer wants that. Tried with a stand-in for the computer, not with a real `monadd` and not on an iPhone |
 | Pairing without Tailscale | `feat/pair-at-home` | built on the computer's side, its own pull request: see below. The app's side is the next row |
-| Pairing without Tailscale, in the app | `feat/phone-pair-at-home` | its own pull request: see below. Tried with a stand-in for the computer, not with a real `monadd` and not on an iPhone |
+| Pairing without Tailscale, in the app | `feat/phone-pair-at-home` | its own pull request: see below. Its screens were tried in a simulator with a stand-in for the computer, and what is behind them with a real `monadd` on one Mac. Not on an iPhone |
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app's side is the next row |
 | Photos in a message, in the app | `feat/phone-photos-app` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried in a simulator, also with a real `monadd` and a made-up model, not on an iPhone |
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one: see below. The next row uses it |
@@ -168,13 +168,14 @@ Built 2026-12-31 on `feat/phone-pair-at-home`, on top of the way home, the photo
 
 | Command | Result |
 |---|---|
-| `make test` | 2,542 pass, 0 fail: 1,063 of the engine (`MonadKit`), 1,479 of what the screens know and do (`MonadModels`) |
+| `make test` | 2,543 pass, 0 fail: 1,063 of the engine (`MonadKit`), 1,480 of what the screens know and do (`MonadModels`) |
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and of the code in the place of a camera is in the release |
 | the UI tests and the pictures of it | in a simulator of the iPhone Duo with iOS 27.1, folded: the three new screen tests passed, and three older ones of a pairing. The new pictures were looked at in light, not in dark. The other screen tests were only compiled, and so were all of them after the last changes to what the app says |
+| what is behind the screens, with a real `monadd` and a real `monad device` on one Mac | a program that drives the app's own models: ended before and after each step of a pairing, 26 times, and each time the computer had exactly one phone. Whoever showed another key got no byte of a request, and nothing connected to `monad.invalid` or asked for that name |
 | `make realtest`, an iPhone | not tried: the made-up computer of that test has Tailscale |
 
-- **Nobody hears of the pairing before he has shown the key of the code.** The phone greets all addresses at home at once, and Tailscale a second later where the code has a name there. The first one with the key is asked, and the connection that
-  takes the question compares the key once more. A pairing never goes through a relay.
+- **At home nobody hears of the pairing before he has shown the key of the code.** The phone greets all addresses there at once, and Tailscale a second later where the code has a name there. The first one who says yes is asked, and at home the
+  connection that takes the question compares the key once more. Through Tailscale the system checks the name and its certificate, as with a pasted link, and what goes there is sealed to the key of the code. A pairing never goes through a relay.
 - **The screen names whoever answered by what was proved.** At home that is an address. What a code calls its computer stands below it, as a name that was not checked. Only Tailscale's certificate shows that a name is true.
   Until somebody has answered, also after a new start of the app, it names every place that the code leads to.
 - **Such a code is for the camera only.** A pasted one is not taken, and nothing else can open one in the app. A code is known by the id of its pairing, because the screen and the link to copy have different texts for the same one. Where they
@@ -377,7 +378,7 @@ hand, and a conversation that is open goes on when the way changes. `ios/README.
 - `AwayTransport` stands in the place of Tailscale below `WaysTransport`, which knows nothing of it. It knocks at Tailscale and at the relay before anything goes out, because what goes out into silence is lost,
   and nobody can tell then whether it arrived. A message goes out again by itself only when no connection was made.
 - What the relay passes on is TLS 1.3 with the computer itself, with the same look at its key as at home. The relay hears the computer's name and nothing else.
-- With a computer that names no relay nobody knocks, and everything goes as before. Only Settings, while it is open, asks a computer that could name one every five seconds whether it does by now.
+- With a computer that names no relay nobody knocks, and everything goes as before. Only Settings, while it is open, asks a computer that it has reached every five seconds for all its ways, because at home nobody would notice that one of the others is new or gone.
 - Photos go that way too, up and down. Settings names the way that is used, and says what to look at where neither Tailscale nor the relay answers.
 - Tried by hand on a Mac, with monad's own relay and a real `monadd` of the same source on loopback and the app's own model without its screens: paired, Tailscale gone in the middle of an answer of 4000 pieces, each of which came once and in order,
   a message, a photo of 1.5 MB up and down, 30 requests at once, the relay gone and back, Tailscale back, the relay switched off at the computer, and the phone taken off there while it came through the relay. Tailscale was a stand-in in that.
