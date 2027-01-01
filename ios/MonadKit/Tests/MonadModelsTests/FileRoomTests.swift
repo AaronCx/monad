@@ -43,7 +43,7 @@ import Testing
 
     /// VoiceOver reads it out each time that it changes, and would never end while somebody writes.
     @Test func theSentenceIsTheSameWhileTheNumberChanges() async throws {
-        let stage = try await PhotoStage(), talk = stage.talk, size = Int64(Self.all) - 10
+        let stage = try await PhotoStage(set: { await $0.set(takesFiles: true) }), talk = stage.talk, size = Int64(Self.all) - 10
         talk.tray.show([Attachment(sha256: String(repeating: "a", count: 64), name: "build.log")], files: [String(repeating: "a", count: 64): KnownFile(size: size)])
         talk.draft = "ten bytes."
         #expect(talk.canSendThis && talk.photoNotice == nil && talk.fileLines == ["Room for 0 bytes more of words and files."])

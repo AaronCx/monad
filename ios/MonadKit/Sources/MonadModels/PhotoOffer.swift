@@ -1,7 +1,7 @@
 import CoreGraphics
 import MonadKit
 
-/// Whether photos can go with the next message.
+/// Whether photos can go with the next message, and whether text files can.
 public enum PhotoOffer: Equatable, Sendable {
     public enum Why: Equatable, Sendable {
         /// Nothing was heard of the computer yet. One that is away is not too old.
@@ -16,7 +16,7 @@ public enum PhotoOffer: Equatable, Sendable {
         case notOffered
     }
 
-    /// The computer is too old for photos.
+    /// The computer is too old for them.
     case none
     case open
     case off(Why)
@@ -25,7 +25,7 @@ public enum PhotoOffer: Equatable, Sendable {
     init(_ sees: Bool?) { self = sees.map { $0 ? .open : .off(.blind) } ?? .off(.notKnown) }
 }
 
-/// Which photo of a message is on its way. It is never on disk: after a new start of the app nothing is on its way.
+/// Which photo or file of a message is on its way. It is never on disk: after a new start of the app nothing is on its way.
 public struct PhotoOnItsWay: Equatable, Sendable {
     /// Nil for that of a new session, which has no name yet.
     public var message: String?
@@ -33,7 +33,8 @@ public struct PhotoOnItsWay: Equatable, Sendable {
     public var count: Int
 }
 
-/// Where a message with photos is written: in a conversation, and for a new one. So neither the tiles nor what is said beside them cares which it is.
+/// Where a message with photos and text files is written: in a conversation, and for a new one. So neither the tiles nor what is said beside them cares
+/// which it is.
 @MainActor public protocol TakesPhotos: AnyObject {
     var tray: PhotoTray { get }
     /// The words beside them.
@@ -41,9 +42,9 @@ public struct PhotoOnItsWay: Equatable, Sendable {
     /// The one that has them, or will have them.
     var computer: MachineModel? { get }
     var photoOffer: PhotoOffer { get }
-    /// Photos are chosen, and they cannot go.
+    /// Photos or files are chosen, and they cannot go.
     var whyNotThese: String? { get }
-    /// None can be added. Nil also where there is no button for it.
+    /// No photo can be added. Nil also where there is no button for it.
     var whyNoMore: String? { get }
     /// What this phone knows of a text file. Nil of a photo: a message has only hashes and names, and does not say which of the two one is.
     func file(_ sha256: String) -> KnownFile?
@@ -54,10 +55,23 @@ public struct PhotoOnItsWay: Equatable, Sendable {
 }
 
 extension TakesPhotos {
-    /// What is said of photos where one writes: the first that there is, and why the button does nothing, for whoever tapped it.
+    /// The same for text files. Every model reads them, so only the computer counts.
+    public var fileOffer: PhotoOffer {
+        guard let info = computer?.info else { return .off(.notSaid) }
+        return info.supportsFiles ? .open : .none
+    }
+    /// How many of these are photos, and how many files.
+    func things(_ all: [Attachment]) -> Things {
+        let files = all.count { file($0.sha256) != nil }
+        return Things(photos: all.count - files, files: files)
+    }
+    /// For photos and files together, where the computer takes both.
+    var whyFull: String? { tray.room == 0 ? PhotoWords.most(fileOffer == .open ? .either : 1) : nil }
+
+    /// What is said of photos and files where one writes: the first that there is, and why the button does nothing, for whoever tapped it.
     public var photoNotice: String? {
-        // Where the chosen ones cannot go either, it is the same reason.
-        let isSaid = whyNotThese != nil && photoOffer != .open
+        // Where the chosen photos cannot go either, it is the same reason. What keeps a file from going is another one.
+        let isSaid = tray.things.photos > 0 && photoOffer != .open
         let said = [whyNotThese ?? tray.notice, isSaid ? nil : whyTheButtonDoesNothing].compactMap(\.self)
         return said.isEmpty ? nil : said.joined(separator: " ")
     }

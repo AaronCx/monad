@@ -91,6 +91,17 @@ import Testing
         #expect(!tray.items[0].isGone && tray.notice == nil && tray.added?.words == "1 file added." && field.made.count == 4)
     }
 
+    /// A copy of the app before photos says of nothing that it is a file, so what is nowhere looks like a photo until somebody chooses it again.
+    @Test func whatIsHereAgainIsWhatItIs() async throws {
+        let field = FileField(), tray = field.tray, sha256 = try #require(TextFile(Data("a".utf8))).sha256
+        tray.show([Attachment(sha256: sha256, name: "Photo 1.jpg")])
+        tray.lost(sha256)
+        #expect(tray.things == 1 && tray.gone == 1)
+        await tray.add(files: [.text("a.log", "a")])
+        #expect(tray.things == .file && tray.gone.count == 0 && tray.attachments == [Attachment(sha256: sha256, name: "a.log")])
+        #expect(tray.file(sha256) == KnownFile(size: 1) && tray.file("1") == nil && field.made == [Data("a".utf8)])
+    }
+
     /// No card, and one sentence for each. The others stay.
     @Test func whatDidNotComeSaysWhy() async {
         let field = FileField(), tray = field.tray
@@ -336,7 +347,7 @@ import Testing
 
     /// Nothing is sent without it, and nothing comes over it.
     @Test func aQuestionInAConversation() async throws {
-        let stage = try await PhotoStage(), talk = stage.talk
+        let stage = try await PhotoStage(set: { await $0.set(takesFiles: true) }), talk = stage.talk
         await stage.send("first")
         try await stage.got("first")
         await stage.send("later")

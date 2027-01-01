@@ -126,12 +126,16 @@ extension MachineStore {
         return new
     }
 
+    /// The next start of the app on the same disk, where `phone` gives it the folder of the last one.
+    func startAgain(phone: (inout AppEnvironment) -> Void) async throws -> PhotoStage { try await PhotoStage(host, line, session, phone: phone) }
+
     // MARK: On the phone
 
     var states: [ConversationModel.Outgoing.State] { talk.outbox.map(\.state) }
 
     func choose(_ photos: Photo...) async { await choose(photos) }
     private func choose(_ photos: [Photo]) async { await talk.tray.add(photos.map { photo in { photo } }) }
+    func choose(files: FileLoad...) async { await talk.tray.add(files: files) }
 
     /// Until it is known what became of it.
     func send(_ text: String, _ photos: Photo...) async {
@@ -150,7 +154,7 @@ extension MachineStore {
         return sending
     }
 
-    /// What a row on screen says of its message, with all photos there as pictures.
+    /// What a row on screen says of its message, with all photos there as pictures, and all files as cards.
     func see(_ id: String, on screen: UUID = Self.here) throws {
         for photo in try #require(talk.outbox.first { $0.id == id }).prompt.photos { talk.shows(.seen, for: photo.sha256, of: id, on: screen) }
         talk.sees(id, true, on: screen, by: Self.row)
@@ -196,12 +200,13 @@ extension MachineStore {
 
     // MARK: At the computer
 
-    /// The messages that the agent got: the words, and then the numbers of its photos.
+    /// The messages that the agent got: the words, and then the numbers of its photos and the names of its text files, in their order.
     func messages() async -> [String] {
         await host.log(of: session).filter { $0.kind == .prompt }.map { event in
             let blocks = event.payload["prompt"]?.array ?? []
-            let photos = blocks.compactMap { $0["uri"]?.string }.map { uri in
-                (UInt8(1)...9).first { uri == "monad-attachment:\(Photo.tiny($0).sha256)" }.map(String.init) ?? "?"
+            let photos = blocks.filter { $0["uri"] != nil }.map { link in
+                if link["mimeType"] == "text/plain" { return link["name"]?.string ?? "?" }
+                return (UInt8(1)...9).first { link["uri"]?.string == "monad-attachment:\(Photo.tiny($0).sha256)" }.map(String.init) ?? "?"
             }
             return (blocks.compactMap { $0["text"]?.string } + photos).joined(separator: " ")
         }
