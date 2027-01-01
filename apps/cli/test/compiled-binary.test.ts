@@ -63,9 +63,10 @@ function build(app: string, name: string, as = name): string {
   const { scripts } = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
   // The check of the Bun that builds stands in front, and has its own test.
   const [bun, ...args] = (scripts.build as string).replace(/^.* && /, "").split(" ");
-  expect([bun, args.includes(`dist/${name}`)]).toEqual(["bun", true]);
   const outfile = join(root, as);
-  const argv = args.map((arg) => (arg === `dist/${name}` ? outfile : arg));
+  // What builds monadd is a program of its own, which takes the place as its word.
+  const argv = args.includes("src/build.ts") ? [...args, outfile] : args.map((arg) => (arg === `dist/${name}` ? outfile : arg));
+  expect([bun, argv.includes(outfile)]).toEqual(["bun", true]);
   const { exitCode, stderr } = Bun.spawnSync([process.execPath, ...argv], { cwd });
   expect([exitCode, exitCode === 0 ? "" : stderr.toString()]).toEqual([0, ""]);
   return process.platform === "win32" ? `${outfile}.exe` : outfile;
@@ -115,6 +116,16 @@ describe("started in a directory with a bunfig.toml and a .env", () => {
     expect(run([binary, "--version"])).toEqual({ stdout: "monadd 0.1.0", preloaded: false });
     expect(run([binary, ...args]).preloaded).toBe(false);
     expect([token(planted), token(own)]).toEqual([false, true]);
+
+    // What Windows starts by itself (decision record 0022): nothing without the file, and otherwise what it says, to its end.
+    const byItself = () => Bun.spawnSync([binary, "--by-itself"], { cwd: hostile, env: { ...process.env, MONAD_HOME: planted, HOME: root, USERPROFILE: root } }).exitCode;
+    expect(byItself()).toBe(0);
+    const program = join(root, "given.js");
+    writeFileSync(program, "console.log(process.argv.at(-1), process.env.MONAD_HOME); process.exit(7);");
+    writeFileSync(join(own, "by-itself.json"), JSON.stringify({ madeBy: "monad daemon install", program: [process.execPath, program], env: { MONAD_HOME: own } }));
+    expect(byItself()).toBe(7);
+    expect(readFileSync(join(own, "monadd.log"), "utf8")).toEndWith(`--foreground ${own}\n`);
+    expect(existsSync(canary)).toBe(false);
   }, 120_000);
 });
 
@@ -194,11 +205,9 @@ describe("a compiled monadd that a vendor's program starts is monad's gate: code
 // The first two tests compile with "build" alone; a program built for another
 // system has the same hole. It also carries the Bun that built it, and no
 // older one than monadd may run on (apps/daemon/test/bun-version.test.ts).
-test.each([
-  ["cli", "bun ../daemon/src/check-bun.ts && bun build --compile "],
-  ["daemon", "bun src/check-bun.ts && bun build --compile "],
-])("every script of %s that compiles a program checks its Bun and turns both off", (app, start) => {
-  const { scripts } = JSON.parse(readFileSync(join(APPS, app, "package.json"), "utf8")) as {
+test("every script of cli that compiles a program checks its Bun and turns both off", () => {
+  const start = "bun ../daemon/src/check-bun.ts && bun build --compile ";
+  const { scripts } = JSON.parse(readFileSync(join(APPS, "cli", "package.json"), "utf8")) as {
     scripts: Record<string, string>;
   };
   const compiling = Object.values(scripts).filter((line) => line.includes("--compile"));

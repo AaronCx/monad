@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   appConfigPath,
@@ -65,6 +65,7 @@ import { createControlHandler } from "./control.ts";
 import { type GatedKind, Harnesses, inOwnLoop, providerNow, receiverOf, unlisted } from "./harnesses.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
 import { inUse, NextList } from "./next.ts";
+import { isMonadd, otherMonadd } from "./other-monadd.ts";
 import { createProjectControlRoute } from "./project-control.ts";
 
 const VERSION = "0.1.0";
@@ -81,6 +82,7 @@ function usage(): string {
     "monadd: the monad daemon. Serves ACP on /acp and the control API on /v1/*.",
     "",
     "Usage: monadd [--port N] [--app-port N] [--db PATH] [--foreground]",
+    "       monadd --by-itself",
     "",
     "  --port N       TCP port on 127.0.0.1 (default 7331; 0 picks a free port)",
     "  --app-port N   TCP port on 127.0.0.1 of the app listener, which runs only while",
@@ -88,6 +90,8 @@ function usage(): string {
     "  --db PATH      SQLite database path (default $MONAD_HOME/monad.db)",
     "  --foreground   run in the foreground (monadd always does; the flag is",
     "                 accepted so supervisors can pass it explicitly)",
+    "  --by-itself    for Windows, which starts the finished monadd so at a sign-in:",
+    "                 as ~/.monad/by-itself.json says (monad daemon install)",
     "  --version      print the version and exit",
     "",
     "State lives under $MONAD_HOME (default ~/.monad): monad.db, token, app.json,",
@@ -499,33 +503,12 @@ const { port } = await server.listen(flags.port, "127.0.0.1").catch(async (error
   if (error.code !== "EADDRINUSE") {
     throw error;
   }
-  // Asked without the token, which is for nobody else: a monadd says who it is as it refuses.
-  const says = await fetch(`http://127.0.0.1:${flags.port}/v1/status`, { redirect: "manual", signal: AbortSignal.timeout(3_000) }).catch(() => undefined);
-  const isServed = otherMonadd() === "runs" && says?.headers.get("www-authenticate") === 'Bearer realm="monad"';
+  const isServed = (await isMonadd(flags.port)) && otherMonadd() === "runs"; // In this order: one that has just started writes its file a moment later.
   console.error(`monadd: port ${flags.port} is taken${isServed ? ", and a monadd runs already" : ""}`);
-  // launchd starts one again that ends with anything but 0. Beside another monadd none is needed.
+  // launchd and systemd start one again that ends with anything but 0. Beside another monadd none is needed.
   return process.exit(isServed ? 0 : 1);
 });
 bound.port = port;
-/**
- * Whether the monadd that last wrote monadd.json still runs: one that crashed left the file behind. A file that
- * cannot be read names nobody ("unknown").
- */
-function otherMonadd(): "none" | "runs" | "unknown" {
-  let info: DaemonInfo;
-  try {
-    info = JSON.parse(readFileSync(daemonInfoPath(), "utf8")) as DaemonInfo;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "unknown";
-  }
-  if (!Number.isSafeInteger(info?.pid) || info.pid <= 0) return "unknown";
-  try {
-    process.kill(info.pid, 0);
-    return "runs";
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ESRCH" ? "none" : "runs";
-  }
-}
 // Only after binding. A live discovery pid, or none that can be read, still prevents all native process reaping. A
 // live one need not be the old daemon, though: a particular session's lock can prove that its own runner stopped.
 // Without a pid to go by, each session's own runner decides.

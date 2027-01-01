@@ -4,6 +4,7 @@ export * from "./app-config.ts";
 export * from "./app-keys.ts";
 export * from "./attachments.ts";
 export * from "./auth.ts";
+export * from "./by-itself.ts";
 export { checksBinding } from "./checks-binding.ts";
 export { containmentOf, foldLoosely, isPathInside, pathWithin, resolvePhysicalPath, vendorOpensAsWritten } from "./containment.ts";
 export * from "./indexer.ts";
