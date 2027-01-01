@@ -55,6 +55,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app knows `noEndsAnswer` and `part`, and uses neither `modes`, `readsUnasked` nor `notice` yet |
 | 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has the page: tried with a stand-in for the computer, not with a real monadd |
 | 6b, monadd starts by itself on a Mac | `feat/daemon-install` | built, its own pull request: see below. Tried with the real launchd, not with a real restart |
+| monadd starts by itself on Windows and Linux | `feat/starts-by-itself` | built: see below. Tried with stand-ins for the programs of both systems only. The script that tries the real ones in CI has never run |
 | Workflows of Claude Code, and ultracode | `feat/ultracode` | built on the computer's side, its own pull request: see below. The app says at the choice what it does, and where it cannot be |
 | A door for the home network | `feat/home-door` | built on the computer's side (`ways-v1`), its own pull request: see below. The next row uses it |
 | The way home, in the app | `feat/phone-ways` | its own pull request: see below. Tried with this door over loopback and on simulators with demo data, not on an iPhone |
@@ -116,12 +117,12 @@ It has only the order and the questions. Each step is done by what the single co
 - **No Bun is needed for that.** A compiled `monad` carries one, and is started as such (`BUN_BE_BUN=1`). MEASURED on a Mac with no Bun on the PATH and the real registry: all but Claude Code's own program, which is
   most of the download. Node.js 22 or later still has to be there, and setup says so where it is not.
 - **Who is signed in** it learns from Claude Code's own `auth status`, as `monad harness` does, and prints the command for the sign-in. It never reads the sign-in.
-- **monadd starts by itself** where a Mac can have that. Elsewhere setup says that nothing starts it after a restart but the next monad command.
+- **monadd starts by itself** where the system can have that, see "monadd starts by itself" below. Elsewhere setup says why not, or that nothing starts it after a restart but the next monad command.
 - **Two ways for the phone,** Tailscale first and then the door at home. A relay is only named as an addition, because no phone pairs through one. An address that is saved counts as a way only while
   Tailscale still leads here: setup asks Tailscale each time, and says what is wrong.
 - **The lines that are printed for a hand** (Claude Code, Codex, opencode) were wrong in three ways: for a folder with a blank in its path, for PowerShell, and where a folder further up has a package.json, where Bun then put everything.
   One function writes them now, and a test runs each as it is printed, in `sh` or in PowerShell.
-- The tests are for all three systems of CI, except for those at a real terminal and the one for a folder that is dragged into it, which are not for Windows, and the one with a stand-in for launchd, which is for a Mac.
+- The tests are for all three systems of CI, except for those at a real terminal and the one for a folder that is dragged into it, which are not for Windows, and the one with a stand-in for launchd, which is for a Mac. The one with a stand-in for systemd is in `autostart-systemd.test.ts`.
 - Not tried: the whole real download by setup itself, a new computer, a real iPhone, and a real Tailscale.
 
 ## The next AI goes on at a limit
@@ -464,7 +465,19 @@ get, and what macOS asks because of it.
 - The brief's sentence for it: after monadd is ended by force the app is back without a hand. That holds with the job.
 - Attacked by a reader with the real launchd: a stop in the seconds after a crash, a monadd that hangs, monad moved to another folder and two installs at the
   same time went wrong, and each has a test now. The finished programs were tried on a second Mac over SSH.
-- Not tried: a real sign-in after a restart. Not there: Windows (milestone 8) and Linux.
+- Not tried: a real sign-in after a restart.
+
+**On Windows and Linux too, since 2027-01-01.** The same commands with the same words, and the same step of `monad setup`. Windows' Task Scheduler starts monadd at the sign-in and looks every five
+minutes whether it is there. On Linux it is a service of systemd's for the account. What both do otherwise than launchd is in record 0022, and the commands say it.
+
+- On Windows `monadd.exe` has no console any more, and starts through a small program in front of it, `monadd --by-itself`. A monadd that was built before this has to be built anew for `install`.
+- `monad daemon stop` holds on Windows until a command needs monadd. On a Mac and on Linux it holds until the next sign-in.
+- Tried on a Mac, with programs of the tests in the place of `systemctl`, `loginctl`, `schtasks`, `reg` and `whoami`. They start the real monadd, and know of Windows and systemd what their
+  documentation says.
+- **Never run:** `apps/cli/test/autostart-on-runner.ts`, in neither of its two halves. CI runs it at the end of one part each of Windows and Ubuntu. It is there to find out what the
+  stand-ins cannot know, so its first run can be red for a reason that is in the script.
+- Open, and for a person: whether a window appears for a moment on a real Windows, a real sign-in on both systems, an account without an administrator's rights, and WSL. The steps for the
+  Windows PC are in "Human steps" (3c). The programs of Codex and opencode that monad starts on Windows one day need `windowsHide` first: they are not offered there yet.
 
 ## What the sessions used
 
@@ -5674,6 +5687,21 @@ None.
   #   expect a transcript, then one JSON line starting {"status":"end_turn", and hello.txt holding hi
   Get-Content hello.txt
   Pop-Location
+  # 3c. monadd by itself (decision record 0022). That is only for the usual folder, so this is in a window of its own, without
+  #   administrator's rights, and with $env:MONAD_HOME not set. It uses port 7331: run & $monad daemon stop in the other window first.
+  $monad = "$env:USERPROFILE\src\monad\dist-accept\monad.exe"
+  & $monad daemon install          # expect "monadd starts by itself from now on", and no sentence with "did not take it as a task"
+  & $monad daemon status           # expect "starts by itself: yes"
+  #   Keep looking at the screen: no window may appear, now or in the next ten minutes.
+  Get-Process monadd | Select-Object Id, MainWindowHandle, StartTime   # expect two, and 0 for both windows
+  Stop-Process -Force -Id (Get-Content "$env:USERPROFILE\.monad\monadd.json" | ConvertFrom-Json).pid
+  #   Within five minutes: expect "starts by itself: yes" and a monadd with another pid
+  & $monad daemon status
+  & $monad daemon stop             # expect "monadd stopped, also for the next sign-in, ...". After five minutes it is still not there
+  & $monad daemon start
+  #   Restart the PC, sign in, wait a minute, and do not open a terminal before: then expect a monadd that started at the sign-in
+  & $monad daemon status
+  & $monad daemon uninstall        # expect "monadd stopped, and does not start by itself any more."
   # 4. The vendor processes the sessions left running, then the stop:
   Get-Process claude, node -ErrorAction SilentlyContinue   # note what runs
   & $monad daemon stop             # expect exactly "monadd stopped", not "monadd stopped (forced): ..."
@@ -5685,7 +5713,7 @@ None.
   ```
 
   Report back: each command's output where it differs from the expected value; whether any
-  console window opened for the agent, git or the checks while monadd ran; whether the
+  console window opened for the agent, git or the checks while monadd ran, or for monadd itself in 3c; whether the
   `claude` processes went away after the stop; whether the native shell call ran in Git Bash (the
   answer names the git version); and what `monad exec` printed last.
 - **Stop the running daemon with the CLI that is installed now, before installing binaries

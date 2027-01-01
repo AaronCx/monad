@@ -92,7 +92,7 @@ the pairing is done, also drafts and messages that were not sent. Nothing of it 
   be its own, nor through a relay that it has, you can also pair it again, because the router may have given it another
   address, or the phone may have been taken off the list there;
 - `monadd` does not answer there: the computer is on, and `monadd` is not running or listens for no phone now. After
-  a restart it starts by itself only on a Mac where `monad daemon install` was run, once somebody has signed in there.
+  a restart it starts by itself only where `monad daemon install` was run, once somebody has signed in there.
   Otherwise run `monad daemon start`: that changes nothing about the pairing. If it does not help, this phone may have been taken off the list there: pair it again;
 - something else answers at its address: whoever it was could not show that it is your computer, and nothing
   that it said is believed or shown. If monad was set up anew there, pair the phone again;

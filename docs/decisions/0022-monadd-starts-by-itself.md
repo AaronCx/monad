@@ -1,7 +1,7 @@
-# 0022: monadd starts by itself on a Mac
+# 0022: monadd starts by itself
 
-Date: 2026-12-26
-Status: accepted, for macOS. Windows comes with milestone 8 of the phone app's brief, and Linux has no plan yet.
+Date: 2026-12-26, and Windows and Linux since 2027-01-01
+Status: accepted, for macOS, Windows and Linux. On Windows and Linux nobody has used it yet: see "Tests".
 Context: a phone reaches a computer only while monadd runs there. Until now somebody had to start it by hand, at the computer or over SSH, after
 each restart and each crash. The brief asks for `monad daemon install`, and that the app is back "without a hand" after monadd was ended by force.
 
@@ -11,8 +11,11 @@ Who starts monadd, when, and with what, so that it is there after a restart and 
 
 ## Decision
 
-`monad daemon install` gives launchd, the part of macOS that starts programs, a job of the person's own: a LaunchAgent, in
-`~/Library/LaunchAgents/sh.monad.monadd.plist`. Nothing does that unasked.
+`monad daemon install` asks the part of the system that starts programs, as the person's own and with no administrator: launchd on a Mac, the Task
+Scheduler on Windows, systemd on Linux. `monad daemon uninstall` takes it back, and `start`, `stop` and `status` go through it. The words are the same everywhere.
+Nothing does that unasked, and `monad setup` asks. This section is about a Mac, and holds for all three but for what the next two say.
+
+There it is a LaunchAgent, in `~/Library/LaunchAgents/sh.monad.monadd.plist`.
 
 **When it starts.** At sign-in at the Mac's own screen, and again after every end that is not one with 0. monadd ends with 0 only when it was asked to. After
 a crash launchd starts it at once, or ten seconds after its last start where that is later.
@@ -45,19 +48,70 @@ be refused is tried before monadd stops, and where launchd does not take the job
 **Full speed.** launchd slows down the programs of an ordinary job, and a session builds and tests. So the job is an `Interactive` one, which has the
 limits of an app: none.
 
+## On Windows
+
+**The task.** It is called `monadd-` and the account's SID, because all accounts share one list, and its description says what made it. A task or a value of that
+name that monad did not make is left alone. Two things start it: the sign-in of this account, and every five minutes. Of a task that runs Windows starts no
+second one (`IgnoreNew`), so the five minutes bring back a monadd that crashed and do nothing else. What Windows calls "restart on failure" is for a task that could not
+start, and not for a program that ended with an error, so it is not used. The task has no more rights than any program of the person, no password, no end after three
+days, and runs on battery. Its priority is that of a program somebody starts: a task's is lower, and the builds of a session would have that too.
+
+**What starts is `monadd --by-itself`.** A task has no place for an environment or a log. So that first program reads `~/.monad/by-itself.json`, starts monadd with what
+stands there, and stays as long as it runs: Windows then sees a task at work, and the code that monadd ended with. It does not load the daemon and takes a third
+of its memory. Where a monadd runs already, or the file is gone, it ends with 0, so the task is not shown as failed.
+
+**No window.** Windows opens a console window for each program that is made for a console, where nobody has one. So `monadd.exe` is built without (`--windows-hide-console`, which
+only a Bun on Windows takes), and `install` reads in the program itself whether it is such a one. From source it refuses. A `monadd --help` in a terminal
+prints nothing there in return, unless its output goes into a file or a pipe.
+
+**A stop holds longer than on a Mac.** After five minutes the task would bring monadd back. So `monad daemon stop` switches it off, also for the next sign-in, and
+`monad daemon start` or another command that needs monadd switches it on. It stands in `by-itself.json` as well, and the first program goes by that: an account that made its
+task in an administrator's terminal may not be able to change it later.
+
+**Where Windows takes no task,** or `schtasks` does not answer for 15 seconds, monadd goes into the account's list of what starts at a sign-in (the value `monadd` in
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`). Nothing brings it back after a crash then but the next command, and `install` and `status` say so.
+
+**Not before the sign-in.** After a restart, also one for an update, the computer waits for its person. A task that runs without one needs the account's
+password in Windows' keeping, and would be among the services, away from the sign-ins that the harnesses use. Over SSH with nobody signed in at the screen, Windows says that it
+has started the task and does not. So monad looks for the monadd, and starts one itself after 15 seconds.
+
+**Paths.** The program's path stands in the task's XML, escaped, and not on a command line. Only what Windows would put something else in place of (`%NAME%` and `$(`) is refused.
+
+## On Linux
+
+**The unit** is `~/.config/systemd/user/monadd.service`, and its first line says what made it. Another service of that name is left alone. systemd starts it again after
+every end but one with 0, after 5 seconds and then less and less often up to a minute, and never gives up. `monad daemon stop` stops it until the
+next sign-in, as on a Mac. A build that takes all the memory ends alone, and not monadd with it.
+
+**The program's path** can have any letter but a control character. systemd reads `%`, `$`, quotes and backslashes in its own way, so each is escaped. Since it takes no program whose own path has a quote
+or a backslash, `/bin/sh` is the program and becomes monadd at once (`exec`). It also leads the output into `monadd.log`, as launchd does.
+
+**Signed out means stopped.** Linux ends what an account started when its last session ends, over SSH too, unless the account "lingers" (`loginctl enable-linger`).
+With that it runs from the start of the computer on, without a sign-in. That is a decision about the whole account, so `install` says what it means and asks at a terminal, and a no is the default.
+What monad switched on stands in the unit, and `uninstall` takes that back too. Where it was on before, it stays.
+
+**Without a systemd** it says so and changes nothing: in a container, in WSL where `/etc/wsl.conf` does not ask for one, and after `su` or over an SSH that opens no
+session, where it gives the command that helps. By hand monadd starts everywhere.
+
 ## What it changes for a session
 
-- **Protected folders.** macOS asks before a program reads in Documents, Desktop, Downloads, or on another disk, and remembers the answer for the program that
+
+- **Protected folders** of a Mac. macOS asks before a program reads in Documents, Desktop, Downloads, or on another disk, and remembers the answer for the program that
   is responsible. That was the terminal, and now it is monadd. The question appears at the Mac's screen, and what reads there waits. The command says so.
   monad's programs are not signed with a developer's certificate, so a new version can be asked about again.
-- **The keychain** is the signed-in person's. A monadd that was started over SSH cannot always read it.
-- **What monadd left behind.** When monadd ends, launchd tells what is left of its process group to end. That is what a crash left of the vendors' programs.
+- **The keychain** of a Mac is the signed-in person's. A monadd that was started over SSH cannot always read it.
+- **What monadd left behind.** When monadd ends, launchd tells what is left of its process group to end. That is what a crash left of the vendors' programs. systemd ends whatever
+  monadd ever started and is still there.
 
 ## Measured
 
 On macOS 27.2.1, with a job of its own, and with the finished programs on 27.3: a job that was killed starts again in the same second when it had run longer than its shortest time (10 seconds
 unless the file says another), and waits for the rest of it otherwise; `launchctl kickstart` waits for that too. One that ended with 0 stays `not running`. After
 `launchctl bootout` the job is there until its program has ended. A program that Bun runs may have 1,048,576 files open, although launchd gives a job 256.
+
+The first program on Windows takes 54 MB and the whole monadd 154 (on macOS, with the same Bun).
+
+Not measured: everything that the Task Scheduler and systemd do. It is from their documentation, and CI looks at it (below).
 
 ## Considered
 
@@ -66,9 +120,25 @@ unless the file says another), and waits for the rest of it otherwise; `launchct
 - **Trying again and again beside another monadd.** That would bring it back after a crash of the first one, but `monad daemon stop` would stop the first one
   and launchd would start the second in the next seconds.
 
+- **A service of Windows.** It needs an administrator and runs as another account, which has neither the person's files nor their sign-ins.
+- **A task with a program for a console, and something in front that hides the window** (a script for `wscript`, `conhost --headless`). One more program that can be missing or
+  forbidden, and the next one that it starts can open a window again.
+- **cron's `@reboot`** on a Linux without systemd. It starts nothing again after a crash, and many of these have no cron either.
+- **Lingering without a question.** It keeps every other program of the account running too.
+
 ## Tests
 
 `apps/cli/test/autostart.test.ts` runs the commands with the real launchd of the Mac, with a job of the test's own name and a state directory of its own: a
 monadd that is killed, stopped, started, replaced and removed, stopped right after a crash or while it hangs, monad moved, two installs or starts at the same time, a session at
 work, and nobody signed in. `MONAD_LAUNCHCTL_BIN` puts `test/fixtures/own-launchctl.ts` in between, which changes the name. Nothing tries a real
 sign-in, a job that somebody switched off in the settings of macOS, or its questions about folders.
+
+`autostart-systemd.test.ts` and `autostart-windows.test.ts` run the same commands with stand-ins for `systemctl` and `loginctl`, and for `schtasks`, `reg` and `whoami`
+(`MONAD_SYSTEMD_PROGRAMS` and `MONAD_WINDOWS_PROGRAMS`), on macOS and Linux. The stand-ins read the unit and the task by the rules of the documentation and start
+what stands there. So they show what monad asks and says, and not what the systems do.
+
+That is what `apps/cli/test/autostart-on-runner.ts` is for, which CI runs with the finished programs on GitHub's Windows and Ubuntu and which refuses to run elsewhere: the task or unit as the system has it
+afterwards, a monadd that is killed and comes back, a stop that holds, a second monadd beside the first, a path with every awkward letter, the list of what starts at a sign-in, and that
+nothing is left. On Windows it also asks for the window of each program, and tries the task from an account that is no administrator.
+
+Nothing tries a real sign-in there either, looks at a screen, or uses WSL. Neither was it tried what a virus scanner says of such a task.
