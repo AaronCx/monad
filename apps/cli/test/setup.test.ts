@@ -12,6 +12,7 @@ import { daemonPairingControl } from "../src/app-control.ts";
 import { type DaemonHandle, findRunningDaemon, pidAlive } from "../src/daemon.ts";
 import { daemonProjectControl } from "../src/project.ts";
 import { runSetup, type SetupOptions, typedFolder } from "../src/setup.ts";
+import { atTerminal as commandAtTerminal } from "./fixtures/at-terminal.ts";
 import { type Answer, FakeTerminal } from "./fixtures/fake-terminal.ts";
 
 /**
@@ -437,30 +438,7 @@ test("the command itself changes nothing without a terminal either, and takes no
   expect(monad("now")).toEqual({ code: 1, out: "", err: "monad: monad setup takes no arguments: it asks\n" });
 });
 
-/** The command at a terminal of its own. What is typed goes in once the screen has the text before it. */
-async function atTerminal(env: Record<string, string | undefined>, ...typed: Array<[seen: string, keys: string]>) {
-  let screen = "";
-  const decoder = new TextDecoder();
-  // At Ctrl-C a terminal throws away what was written and not read yet. Not this one.
-  const run = Bun.spawn(["sh", "-c", 'stty noflsh; exec "$@"', "sh", process.execPath, MAIN, "setup"], {
-    cwd: root,
-    env: { ...env, TERM: "xterm-256color" },
-    terminal: {
-      cols: 100,
-      rows: 40,
-      data(terminal, data) {
-        screen += decoder.decode(data, { stream: true });
-        if (typed[0] && screen.includes(typed[0][0])) {
-          const [, keys] = typed.shift() as [string, string];
-          setTimeout(() => terminal.write(keys), 200);
-        }
-      },
-    },
-  });
-  const code = await run.exited;
-  expect({ typed, screen }).toEqual({ typed: [], screen: expect.any(String) });
-  return { code, screen };
-}
+const atTerminal = async (env: Record<string, string | undefined>, ...typed: Array<[seen: string, keys: string]>) => await commandAtTerminal([process.execPath, MAIN, "setup"], { cwd: root, env }, ...typed);
 
 test.skipIf(isWindows)("at a real terminal, Enter starts monadd and Ctrl-C at the next question ends it", async () => {
   const { code, screen } = await atTerminal(process.env, [START, "\r"], [FOLDER, "\x03"]);

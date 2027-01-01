@@ -12,7 +12,8 @@ import {
   type SessionMode,
   type SessionRecord,
 } from "@aaroncx/protocol";
-import { goneFromJob, hasJob, startJob, unloadJob } from "./launchd.ts";
+import { goneFrom } from "./starter.ts";
+import { starterInUse } from "./starters.ts";
 
 /**
  * Daemon discovery and lifecycle for the CLI. The daemon writes
@@ -31,6 +32,8 @@ export interface DaemonHandle {
   url: string;
   token: string;
   info: DaemonInfo;
+  /** The system started it just now, which starts it again after a crash (decision record 0022). */
+  byItself?: true;
 }
 
 export function readDaemonInfo(): DaemonInfo | undefined {
@@ -187,13 +190,14 @@ async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Waits until a monadd that starts serves /v1/status. `ended` gives why the one that is meant no longer can, and `pid` which it is. */
-export async function waitForDaemon(ended: () => string | undefined = () => undefined, pid?: number): Promise<DaemonHandle> {
+/** Waits until a monadd that starts serves /v1/status. `ended` gives why the one that is meant no longer can, and `only` its pid, where it has to be that one. */
+export async function waitForDaemon(ended: () => string | undefined = () => undefined, only: () => number | undefined = () => undefined): Promise<DaemonHandle> {
   const log = join(monadStateDir(), "monadd.log");
   const deadline = Date.now() + START_TIMEOUT_MS;
   while (Date.now() < deadline) {
     const info = readDaemonInfo();
     const token = readToken();
+    const pid = only();
     if (info && token && (pid === undefined ? pidAlive(info.pid) : info.pid === pid)) {
       const url = daemonUrl(info.port);
       if (await fetchStatus(url, token)) {
@@ -210,8 +214,8 @@ export async function waitForDaemon(ended: () => string | undefined = () => unde
 }
 
 /**
- * Starts monadd and waits until it serves: by launchd where it has the job (`monad daemon install`), so that it comes back
- * after a crash, otherwise detached from this process.
+ * Starts monadd and waits until it serves: by the system where that starts it by itself (`monad daemon install`), so that it comes
+ * back after a crash, otherwise detached from this process.
  */
 export async function startDaemon(port = DEFAULT_PORT): Promise<DaemonHandle> {
   daemonUrl(port); // Starts no monadd that this process could not talk to.
@@ -223,12 +227,13 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<DaemonHandle> {
     rmSync(daemonInfoPath(), { force: true });
   }
 
-  if (port === DEFAULT_PORT && !process.env[DAEMON_BIN_ENV] && hasJob()) {
-    const gone = goneFromJob();
+  const starter = port === DEFAULT_PORT && !process.env[DAEMON_BIN_ENV] ? starterInUse() : undefined;
+  if (starter !== undefined) {
+    const gone = goneFrom(starter);
     if (gone !== undefined) {
       console.error(`monad: monadd does not start by itself any more, because ${gone} is gone. Run monad daemon install again.`);
-    } else if (await startJob()) {
-      return await waitForDaemon();
+    } else if (await starter.start()) {
+      return { ...(await waitForDaemon()), byItself: true };
     }
   }
   const command = resolveDaemonCommand();
@@ -257,7 +262,15 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<DaemonHandle> {
     exited = code ?? -1;
   });
   exited ??= proc.exitCode ?? (proc.signalCode === null ? null : -1); // Bun sends no "exit" for one that was over before spawn returned (exec-file.ts).
-  return await waitForDaemon(() => (exited === null ? undefined : `exited with code ${exited}`), proc.pid);
+  // It ends with 0 where another monadd has its port, as one that the system started in the same moment. That one is as good.
+  const hasFoundAnother = (): boolean => {
+    const info = exited === 0 ? readDaemonInfo() : undefined;
+    return info !== undefined && pidAlive(info.pid);
+  };
+  return await waitForDaemon(
+    () => (exited === null || hasFoundAnother() ? undefined : `exited with code ${exited}`),
+    () => (hasFoundAnother() ? undefined : proc.pid),
+  );
 }
 
 /** Returns a live daemon handle, starting monadd when necessary. */
@@ -366,10 +379,12 @@ async function forceStop(pid: number, reason: string, exitTimeoutMs: number): Pr
   return { outcome: "forced", pid, reason };
 }
 
-/** `monad daemon stop`: launchd would start again what only ended, so the job goes first. */
+/** `monad daemon stop`: the system would start again what only ended, so that is switched off first. */
 export async function stopForGood(): Promise<StopResult> {
-  const hadJob = hasJob() && (await unloadJob());
+  const starter = starterInUse();
+  const hadJob = await starter?.unload();
   const result = await stopDaemon();
+  await starter?.clear?.();
   return hadJob && result.outcome === "not_running" ? { outcome: "stopped" } : result;
 }
 
