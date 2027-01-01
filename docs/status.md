@@ -5552,7 +5552,9 @@ None.
   # A compiled monadd.exe has no checkout, so provision the pinned adapter once
   # (CLAUDE_AGENT_ACP_VERSION in packages/backends/src/claude.ts, 0.119.2 at this writing):
   New-Item -ItemType Directory -Force "$env:MONAD_HOME\vendor" | Out-Null
-  Push-Location "$env:MONAD_HOME\vendor"; bun add @agentclientprotocol/claude-agent-acp@0.119.2; Pop-Location
+  # Without a package.json there, Bun installs beside the next one above, such as one in your profile:
+  Set-Content "$env:MONAD_HOME\vendor\package.json" '{}'
+  bun add --cwd "$env:MONAD_HOME\vendor" --exact '@agentclientprotocol/claude-agent-acp@0.119.2'
   & $monad daemon start            # expect "monadd started (pid N, port 7331)"
   & $monad daemon status
   # 1. A plain session in your own repository:

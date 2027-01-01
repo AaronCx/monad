@@ -47,8 +47,11 @@ directory. In a POSIX shell, run
 
 ```sh
 vendor="${MONAD_HOME:-$HOME/.monad}/vendor"
-mkdir -p "$vendor" && (cd "$vendor" && bun add --exact @agentclientprotocol/claude-agent-acp@0.119.2)
+mkdir -p "$vendor" && touch "$vendor/package.json" && bun add --cwd "$vendor" --exact @agentclientprotocol/claude-agent-acp@0.119.2
 ```
+
+The `package.json` matters: without one there, Bun installs beside the next one further up, in your home for instance. `monad harness`
+prints this line for your computer, on Windows for PowerShell.
 
 PR reviews also need an authenticated GitHub CLI (`gh`) to read the PR. Native and mixed
 sessions work without the Claude adapter.

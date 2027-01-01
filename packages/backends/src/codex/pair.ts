@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { monadStateDir } from "@aaroncx/engine";
 import { claudeAgentSearchRoots, type PinnedPackage, pinnedPackageAt } from "../claude.ts";
+import { setUpCommand } from "../vendor-folder.ts";
 
 /**
  * The two programs of OpenAI's that monad starts, unmodified and in one version each (decision record 0019): the
@@ -90,10 +90,8 @@ export function resolveCodexPair(
     }
     instead.push(...found.instead);
   }
-  const vendor = join(monadStateDir(env), "vendor");
   const others = instead.length > 0 ? `, and found only ${instead.join(", ")}` : "";
   throw new Error(
-    `monad starts only Codex ${CODEX_VERSION} with codex-acp ${CODEX_ACP_VERSION}${others}. Set them up once with: ` +
-      `mkdir -p ${vendor} && cd ${vendor} && bun add --exact ${ADAPTER.name}@${CODEX_ACP_VERSION} ${CODEX.name}@${CODEX_VERSION}`,
+    `monad starts only Codex ${CODEX_VERSION} with codex-acp ${CODEX_ACP_VERSION}${others}. Set them up once with: ${setUpCommand([`${ADAPTER.name}@${CODEX_ACP_VERSION}`, `${CODEX.name}@${CODEX_VERSION}`], env, platform)}`,
   );
 }

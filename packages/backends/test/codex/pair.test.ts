@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CODEX_ACP_VERSION, CODEX_PASSED_ON, CODEX_VERSION, codexUnavailable, resolveCodexPair } from "../../src/index.ts";
+import { CODEX_ACP_VERSION, CODEX_PASSED_ON, CODEX_VERSION, codexUnavailable, resolveCodexPair, setUpCommand } from "../../src/index.ts";
 
 let root: string;
 beforeAll(() => {
@@ -36,7 +36,8 @@ test("the pinned pair is found, Codex as its own program and not as the starter 
 });
 
 test("no other version of either is started, and the sentence says how to set up the right one", () => {
-  const setUp = `Set them up once with: mkdir -p ${join(root, "state", "vendor")} && cd ${join(root, "state", "vendor")} && bun add --exact @agentclientprotocol/codex-acp@${CODEX_ACP_VERSION} @openai/codex@${CODEX_VERSION}`;
+  const pair = [`@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}`, `@openai/codex@${CODEX_VERSION}`];
+  const setUp = (platform = "linux") => `Set them up once with: ${setUpCommand(pair, { MONAD_HOME: join(root, "state") }, platform)}`;
   const start = `monad starts only Codex ${CODEX_VERSION} with codex-acp ${CODEX_ACP_VERSION}`;
   for (const [name, versions] of [
     ["adapter", { adapter: "2.16.1" }],
@@ -45,11 +46,11 @@ test("no other version of either is started, and the sentence says how to set up
   ] as const) {
     const at = packages(name, versions);
     expect(() => find([at])).toThrow(new RegExp(`^${start}, and found only ${Object.values(versions)[0]} at `));
-    expect(() => find([at])).toThrow(setUp);
+    expect(() => find([at])).toThrow(setUp());
   }
-  expect(() => find([join(root, "nothing")])).toThrow(`${start}. ${setUp}`);
+  expect(() => find([join(root, "nothing")])).toThrow(`${start}. ${setUp()}`);
   // The right packages, for another kind of computer.
-  expect(() => find([packages("other", {})], "win32")).toThrow(`${start}. ${setUp}`);
+  expect(() => find([packages("other", {})], "win32")).toThrow(`${start}. ${setUp("win32")}`);
 });
 
 test("the versions of the code are those that are installed for the tests, here and in CI", () => {

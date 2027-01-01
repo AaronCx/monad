@@ -4,10 +4,11 @@ import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks, SessionBackend } from "@aaroncx/engine";
-import { isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import { isPathInside, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
 import type { AcpHarness } from "./harness.ts";
+import { setUpCommand, vendorFolder } from "./vendor-folder.ts";
 
 /**
  * claude-agent-acp backend wiring: command-line resolution, fresh-session
@@ -845,7 +846,7 @@ export function claudeAgentSearchRoots(
   env: Record<string, string | undefined> = process.env,
   moduleDir: string = import.meta.dir,
 ): string[] {
-  const vendor = join(monadStateDir(env), "vendor");
+  const vendor = vendorFolder(env);
   return isCompiled(moduleDir) ? [vendor] : [dirname(moduleDir), vendor];
 }
 
@@ -872,15 +873,15 @@ export function resolveClaudeAgentBin(
       others.push(`${found.otherVersion} at ${found.dir}`);
     }
   }
-  const vendorRoot = join(monadStateDir(env), "vendor");
-  const provision = `mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add ${CLAUDE_AGENT_ACP_PACKAGE}@${CLAUDE_AGENT_ACP_VERSION} (or set ${BACKEND_CMD_ENV} to a full backend command line)`;
+  // The line comes last, so that it can be taken to the end.
+  const provision = `(or set ${BACKEND_CMD_ENV} to a full backend command line): ${setUpCommand([`${CLAUDE_AGENT_ACP_PACKAGE}@${CLAUDE_AGENT_ACP_VERSION}`], env)}`;
   if (others.length > 0) {
     throw new Error(
-      `monadd runs only claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}, the version its permission policy and vendor session options were verified against, and found only ${others.join(", ")}. Provision it with: ${provision}`,
+      `monadd runs only claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}, the version its permission policy and vendor session options were verified against, and found only ${others.join(", ")}. Provision it with this line ${provision}`,
     );
   }
   throw new Error(
-    `claude-agent-acp is not installed anywhere monadd can see. Provision it once with: ${provision}`,
+    `claude-agent-acp is not installed anywhere monadd can see. Provision it once with this line ${provision}`,
   );
 }
 

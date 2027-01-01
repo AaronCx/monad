@@ -1,7 +1,7 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { monadStateDir } from "@aaroncx/engine";
 import { claudeAgentSearchRoots } from "../claude.ts";
+import { setUpCommand } from "../vendor-folder.ts";
 
 /**
  * The opencode that monad starts, unmodified and in one version (decision record 0021). The settings, the gate and the
@@ -78,11 +78,9 @@ export function resolveOpencode(
     }
     instead.push(`${version} at ${folder}`);
   }
-  const vendor = join(monadStateDir(env), "vendor");
   const others = instead.length > 0 ? `, and found only ${instead.join(", ")}` : "";
   throw new Error(
-    `monad starts only opencode ${OPENCODE_VERSION}${others}. Set it up once with: ` +
-      `mkdir -p ${vendor} && cd ${vendor} && bun add --exact ${name}@${OPENCODE_VERSION}`,
+    `monad starts only opencode ${OPENCODE_VERSION}${others}. Set it up once with: ${setUpCommand([`${name}@${OPENCODE_VERSION}`], env, platform)}`,
   );
 }
 
