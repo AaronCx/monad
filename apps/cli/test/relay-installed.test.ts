@@ -150,8 +150,14 @@ Phones cannot reach monad here until monad device expose or monad device expose 
     expect(end).toContain(`\nWhat monad put on ${TARGET} is still there, and nothing calls it any more. Take it off: monad relay uninstall ${TARGET}\n`);
 
     // For as long as there is something to take off, the one without a word could be the wrong one.
-    const which = await say(uninstallRelay, []).then(() => undefined, (reason: Error) => reason);
-    expect(which?.message).toBe(`monad relay uninstall needs the server, because there are two: ${other}, where this computer's relay is now, and ${TARGET}, where it was before`);
+    expect(await say(uninstallRelay, [])).toEqual({
+      code: 1,
+      text: `monad relay uninstall needs the server, because there are two. Nothing was changed.
+To end the old one, at ${first.address}: monad relay uninstall ${TARGET}
+To end the present one, at 127.0.0.1:${next}: monad relay uninstall ${other}
+monad relay status says whether a phone still needs the old one.
+`,
+    });
     // As it says: monadd stays with the new one, and nothing has to be said of that.
     const off = await say(uninstallRelay, ["y"], { server: TARGET });
     expect({ code: off.code, monadd: off.text.includes("monadd"), files: server.files(), told: told.length, note: note() }).toEqual({ code: 0, monadd: false, files: [], told: 2, note: { server: other, address: `127.0.0.1:${next}`, named: true } });

@@ -82,7 +82,6 @@ async function atThird(one: ReturnType<Awaited<ReturnType<typeof computer>>["ser
 type Bought = ReturnType<Awaited<ReturnType<typeof atHome>>["bought"]>;
 /** What the note has of a server that was ordered. */
 const byOrder = ({ address }: Bought) => ({ address, named: true });
-const message = async (run: Promise<unknown>): Promise<string | undefined> => await run.then(() => undefined, (reason: Error) => reason.message);
 
 describe.skipIf(process.platform === "win32" || !hasIPv6)("the order of a server while a relay is called", () => {
   test("says before it costs anything that both will be called, and ends with two: the old one is on a server with ssh, and uninstall takes it off there", async () => {
@@ -121,9 +120,14 @@ For as long as that lasts, whoever runs the old relay goes on seeing`;
     expect(status.text).toContain(`\nmonad never signed in to your server at ${TWO}, because its relay came there by the start script in the order.`);
 
     // To say which one is a must, and how each is ended.
-    expect(await message(b.run(uninstallRelay, []))).toBe(
-      `monad relay uninstall needs the server, because there are two: ${TWO}, where this computer's relay is now, and ${A}, where it was before. monad never signed in to your server at ${TWO}, because its relay came there by the start script in the order. Delete it at the provider, and then run: monad relay uninstall ${TWO} --gone`,
-    );
+    expect(await b.run(uninstallRelay, [])).toEqual({
+      code: 1,
+      text: `monad relay uninstall needs the server, because there are two. Nothing was changed.
+To end the old one, at ${a.address}: monad relay uninstall ${A}
+To end the present one, at ${b.address}: delete its server at the provider, unless another computer of yours uses it, and then run: monad relay uninstall ${TWO} --gone
+monad relay status says whether a phone still needs the old one.
+`,
+    });
     const off = await a.run(uninstallRelay);
     expect({ code: off.code, places: await s.places(), note: s.note(), files: a.server.files() }).toEqual({ code: 0, places: [b.address, undefined], note: byOrder(b), files: [] });
     expect(off.text).toContain(`\nmonadd then calls only the relay at ${b.address}.\nPad has not heard of the relay at ${b.address} yet. ${STRANDED}\n`);
@@ -218,6 +222,8 @@ What monad put on ${A} is not taken off by that: a relay there goes on running a
     expect(end).toContain("\nPad has not heard of the new relay yet, as far as monadd knows.\n");
     const hears = "\nA phone that knows one of the two hears of it the next time that somebody opens monad on it, wherever it is. One that knows neither does so only at home or with Tailscale on, and monadd does not know whether Pad has heard of either. Once every phone has heard of the new one, delete the server of the old one";
     expect(end).toContain(hears);
+    // Of three servers by now each sentence says which one it is about.
+    expect(end).toContain(`\nmonad never signed in to your server at ${TWO}, so it can look at nothing there and change nothing. To end the relay there one day, delete that server at the provider, and then run monad relay uninstall ${TWO} --gone here.\n`);
     expect(await s.list()).toContain(hears);
     expect((await c.run(relayStatus, [])).text).toContain(hears);
     expect(await s.asks(s.phones[0] as TestPhone, b.port)).toEqual([c.port, b.port]);
@@ -476,7 +482,7 @@ describe.skipIf(process.platform === "win32" || !hasIPv6)("an order that is stil
     expect(status.code).toBe(0);
     expect(status.text).toContain(`\nThe line to the relay at ${b.address} stands.\nThe line to the old relay at ${old} stands too.\n`);
     expect(status.text).toEndWith(`\nThe relay of the server that you ordered, ${TWO}, answers, but it does not let this computer in: it is another one than yours, or its start script was made without the name of this computer. monad relay install goes on with it.\n`);
-    expect(await message(c.run(uninstallRelay, []))).toEndWith(`The server that you ordered, ${TWO}, is another one. To have this computer forget that one: monad relay uninstall ${TWO} --gone`);
+    expect((await c.run(uninstallRelay, [])).text).toEndWith(`\nThe server that you ordered, ${TWO}, is another one. To have this computer forget that one: monad relay uninstall ${TWO} --gone\n`);
     expect(await c.run(uninstallRelay, [], { gone: true })).toEqual({
       code: 1,
       text: `This computer has a note of three servers, so name the one that is gone. Nothing was changed.
@@ -557,6 +563,23 @@ describe.skipIf(process.platform === "win32")("what is not there any more, or no
       expect(terminal.output).not.toContain("Open an account");
     }
     expect({ told, note: existsSync(join(home, "relay.json")) }).toEqual({ told: [], note: false });
+  });
+
+  test("status says which server it is that has more to say, where monadd calls another relay than the one that install noted last", async () => {
+    const { control } = scripted({ address: "127.0.0.1:9", state: "connected" });
+    const { deps, home } = around(control);
+    ensureAppKeys(appKeysPath({ MONAD_HOME: home }));
+    const [there, here] = [{ server: A, address: "198.51.100.7:443" }, { server: TARGETS[1], address: "127.0.0.1:9" }];
+    for (const [note, says] of [
+      [there, `What the server of the relay at 198.51.100.7:443 says itself: monad relay status ${A}`],
+      [{ ...there, before: here }, `What the server itself says: monad relay status ${TARGETS[1]}`],
+      [{ ...here, before: there }, `What the server itself says: monad relay status ${TARGETS[1]}`],
+    ] as const) {
+      writeFileSync(join(home, "relay.json"), JSON.stringify(note));
+      const terminal = new FakeTerminal();
+      await relayStatus(deps(terminal), nothing);
+      expect(terminal.output.split("\n").filter((line) => line.startsWith("What the server"))).toEqual([says]);
+    }
   });
 
   test("status names the server from before also when monadd calls it no more, because it can still cost something", async () => {

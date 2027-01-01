@@ -195,7 +195,7 @@ class Order {
     this.say("So that your phones reach this computer from anywhere, the two need a place to meet: a small server in the internet, which monad makes a relay.");
     const [present, old] = callsOf(this.atFirst);
     if (present !== undefined) {
-      this.say(`They have one already, at ${present}${old === undefined ? "" : `, and the old one at ${old} until you end that`}. How that stands: monad relay status. To renew what runs there takes ssh, so 1. With 2 or 3 another server takes its place.`);
+      this.say(`They have one already, at ${present}${old === undefined ? "" : `, and the old one at ${old} until you end that`}. How that stands: monad relay status. To renew what runs there takes ssh, so 1. With 2 or 3 you can take another server, and monad says first what becomes of what you have now.`);
     }
     this.say("");
     this.say("  1  I have a server, and sign in to it with ssh");
@@ -431,7 +431,7 @@ ${scriptFacts(script)}${
           server === undefined
             ? [
                 `For another computer of yours whose name stood in the start script too, run there: ${again}`,
-                `monad never signed in to that server, so it can look at nothing there and change nothing. To end the relay, delete the server at the provider, and then run monad relay uninstall ${host} --gone here.`,
+                `monad never signed in to your server at ${host}, so it can look at nothing there and change nothing. To end the relay there one day, delete that server at the provider, and then run monad relay uninstall ${host} --gone here.`,
                 `If you can sign in there with ssh after all, all other commands work with that, such as monad relay status root@${host}.`,
               ]
             : [`For another computer of yours that uses this relay too, run there: ${again}`, `All other commands go to that server by ssh, such as monad relay status ${server}.`],

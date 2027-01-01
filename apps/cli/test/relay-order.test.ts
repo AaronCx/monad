@@ -108,7 +108,7 @@ describe.skipIf(process.platform === "win32")("the order of a server", () => {
       "Your phone is still to try.",
       "  3. Open monad again.",
       "For another computer of yours whose name stood in the start script too, run there: monad relay install --address 127.0.0.1\n",
-      "delete the server at the provider, and then run monad relay uninstall 127.0.0.1 --gone here.",
+      "monad never signed in to your server at 127.0.0.1, so it can look at nothing there and change nothing. To end the relay there one day, delete that server at the provider, and then run monad relay uninstall 127.0.0.1 --gone here.",
       "monad relay status root@127.0.0.1.\n",
     );
   });
@@ -337,7 +337,7 @@ To try again, run: monad relay install --address 127.0.0.1
       const { code, text } = await order(["3", "127.0.0.1", "y"]);
       // What is left behind stays in the note until somebody ends it, whoever put it there.
       expect({ code, note: note() }).toEqual({ code: 0, note: { address: `127.0.0.1:${ports[0]}`, named: true, before: saved } });
-      inOrder(text, "They have one already, at 198.51.100.7:443. How that stands: monad relay status. To renew what runs there takes ssh, so 1. With 2 or 3 another server takes its place.\n", "The address of the server", "It calls the relay at 198.51.100.7:443 now, and will not any more.", now, GO_ON, "Looking for the relay", after);
+      inOrder(text, "They have one already, at 198.51.100.7:443. How that stands: monad relay status. To renew what runs there takes ssh, so 1. With 2 or 3 you can take another server, and monad says first what becomes of what you have now.\n", "The address of the server", "It calls the relay at 198.51.100.7:443 now, and will not any more.", now, GO_ON, "Looking for the relay", after);
 
       // Who orders a new one reads it before that costs something, and is not asked a second time.
       const next = atHome(scripted({ address: "198.51.100.7:443", state: "connected" }));
@@ -361,7 +361,7 @@ To try again, run: monad relay install --address 127.0.0.1
       // For whoever said that he orders a new server, this takes back what he read of the one before.
       const [, behind = ""] = text.split(/The address[^\n]*: \n/);
       expect(behind).toStartWith("127.0.0.1 is the server whose relay monadd calls already.\nNothing is left behind by this, so keep that server.\nLooking for the relay");
-      expect(behind.replace(/^.*To end the relay, delete.*$/m, "")).not.toMatch(/is not ended|still runs|will not any more/);
+      expect(behind.replace(/^.*To end the relay there one day, delete.*$/m, "")).not.toMatch(/is not ended|still runs|will not any more/);
       expect({ answers, early: text.slice(0, text.indexOf("The address")).includes("will not any more") }).toEqual({ answers, early: answers[0] === "2" });
     }
   });
@@ -380,7 +380,7 @@ describe.skipIf(process.platform === "win32")("a name of one's own for the serve
     expect(plan).not.toMatch(GONE);
     expect(plan).toContain(`\n${OWN_NAME} leads to the server that your phones know as 127.0.0.1:${port}. A phone that knows it by that goes on finding this computer there, and hears of the new name then.\nNothing is left behind by this, so keep that server.\n`);
     // What is said there of the server's end is how to end all of it one day.
-    expect(end.replace(/^.*To end the relay, delete.*$/m, "")).not.toMatch(GONE);
+    expect(end.replace(/^.*To end the relay there one day, delete.*$/m, "")).not.toMatch(GONE);
   });
 
   test("by ssh too, also where ssh goes another way: at one port of one address there is one relay", async () => {

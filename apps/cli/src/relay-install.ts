@@ -6,7 +6,7 @@ import { daemonPairingControl } from "./app-control.ts";
 import { ensureDaemon } from "./daemon.ts";
 import { noWayLeft } from "./expose.ts";
 import { addressesOf, type Asked, askRelay, isPublic, placeText } from "./relay-ask.ts";
-import { addressOf, forget, hostOf, nameOf, noteRelay, openOrder, orderAt, readNote, type Saved, savedOf, savedOnes, UNLESS_SAME, uninstalls, writeNote } from "./relay-note.ts";
+import { addressOf, forget, hostOf, nameOf, noteRelay, openOrder, orderAt, readNote, type Saved, savedOf, savedOnes, UNLESS_SAME, UNLESS_USED, uninstalls, writeNote } from "./relay-note.ts";
 import { ANSWERED_BEFORE, howOrdered, orderRelay, portsText, withoutTerminal } from "./relay-order.ts";
 import { clipboardProgram, feed, pastedScript, sayOfScript, toTerminal } from "./relay-paste.ts";
 import {
@@ -640,19 +640,24 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
   }
   const note = flags.server === undefined ? readNote(home) : {};
   const order = note.saved ? await openOrder(note) : undefined;
-  const isAnother = order === undefined ? "" : `. The server that you ordered, ${order}, is another one. ${forgetOrder(order)}`;
+  const isAnother = order === undefined ? "" : `The server that you ordered, ${order}, is another one. ${forgetOrder(order)}`;
   if (note.saved && note.before) {
-    const how = [note.saved, note.before].filter(({ server }) => server === undefined).map((one) => `. ${neverThere(hostOf(one))} Delete it at the provider, and then run: ${uninstalls(one)}`);
-    throw new Error(
-      `monad relay uninstall needs the server, because there are two: ${nameOf(note.saved)}, where this computer's relay is now, and ${nameOf(note.before)}, where it was before${how.join("")}${isAnother}`,
-    );
+    const ends = (one: Saved, unless: string): string => `${one.server === undefined ? `delete its server at the provider, ${unless}, and then run: ` : ""}${uninstalls(one)}`;
+    say("monad relay uninstall needs the server, because there are two. Nothing was changed.");
+    say(`To end the old one, at ${note.before.address}: ${ends(note.before, UNLESS_SAME)}`);
+    say(`To end the present one, at ${note.saved.address}: ${ends(note.saved, UNLESS_USED)}`);
+    say("monad relay status says whether a phone still needs the old one.");
+    if (isAnother !== "") {
+      say(isAnother);
+    }
+    return 1;
   }
   const target = serverFor(
     deps,
     flags,
     "uninstall",
     (host) =>
-      `So it can take nothing off there. Delete that server at the provider, which ends the relay and what the server costs, and then run: monad relay uninstall ${host} --gone. If you can sign in there with ssh and want to keep the server: monad relay uninstall root@${host}${isAnother}`,
+      `So it can take nothing off there. Delete that server at the provider, which ends the relay and what the server costs, and then run: monad relay uninstall ${host} --gone. If you can sign in there with ssh and want to keep the server: monad relay uninstall root@${host}${isAnother && `. ${isAnother}`}`,
   );
   const ssh = deps.ssh(target);
   try {
@@ -751,7 +756,8 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
   // Made here where there is none: whoever wants to let this computer in asks for it with this.
   const name = await ownName(deps);
   say(`This computer's name at a relay: ${name}`);
-  const { saved, before, ordered } = readNote(home);
+  const note = readNote(home);
+  const { saved, before, ordered } = note;
   const address = now.ways.relay?.address ?? saved?.address;
   let answers = false;
   if (now.ways.relay === undefined) {
@@ -774,13 +780,16 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
     whoHeard(now.ways, await control.devices(), home).forEach(say);
   }
   if (flags.server === undefined) {
-    if (saved === undefined) {
+    // monadd can call the one from before in the first place, or one that nobody noted.
+    const one = savedOnes(note).find((each) => each.address === address) ?? saved;
+    const isPresent = one?.address === address;
+    if (one === undefined) {
       say("monad relay install makes a server of yours one.");
-    } else if (saved.server !== undefined) {
-      say(`What the server itself says: monad relay status ${saved.server}`);
+    } else if (one.server !== undefined) {
+      say(`What the server ${isPresent ? "itself says" : `of the relay at ${one.address} says itself`}: monad relay status ${one.server}`);
     } else {
-      const more = answers || address !== saved.address ? " " : `\n${ANSWERED_BEFORE}\n`;
-      say(`${neverThere(hostOf(saved))} So this is all that can be seen from here.${more}If you can sign in there with ssh, it says more: monad relay status root@${hostOf(saved)}`);
+      const more = answers || !isPresent ? " " : `\n${ANSWERED_BEFORE}\n`;
+      say(`${neverThere(hostOf(one))} So this is all that can be seen from here.${more}If you can sign in there with ssh, it says more: monad relay status root@${hostOf(one)}`);
     }
     // While monadd calls it too, it is said above how that ends.
     const isSame = before !== undefined && before.address === saved?.address;
