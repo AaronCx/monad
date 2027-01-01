@@ -77,6 +77,16 @@ import Testing
         #expect(FileName.part(.first, of: FileName.text(of: "First part of it.pdf")) == "First part of first part of it.pdf.txt")
     }
 
+    /// One in Hebrew is read from the right, and its ending stands at the end. Nothing of it can turn what is around it.
+    @Test func aNameIsLaidOutAsItIsRead() {
+        func isShown(_ name: String, _ shown: String) -> Bool { FileName.shown(name).unicodeScalars.elementsEqual(shown.unicodeScalars) }
+        #expect(isShown("build.log", "build.log") && isShown("", "File") && isShown("a\nb.log", #"a\u{A}b.log"#))
+        #expect(isShown("\u{5D0}\u{5D1} 2.txt", "\u{2066}\u{5D0}\u{5D1} 2.txt\u{2069}"))
+        #expect(isShown("\u{5D0}\u{202E}\u{2069}b.txt", "\u{2066}\u{5D0}\\u{202E}\\u{2069}b.txt\u{2069}"))
+        let long = String(repeating: "\u{5D0}", count: 50)
+        #expect(FileName.readable(long, atMost: 40).unicodeScalars.elementsEqual("\u{2066}\(long.prefix(40))...\u{2069}".unicodeScalars))
+    }
+
     @Test func twoWithTheSameNameCanBeTold() {
         let cases: [(String, [String], String)] = [
             ("notes.txt", [], "notes.txt"), ("notes.txt", ["other.txt"], "notes.txt"), ("notes.txt", ["notes.txt"], "notes 2.txt"),
