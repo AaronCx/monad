@@ -413,7 +413,7 @@ name the old one again, and open the app once at home or with Tailscale on. At h
 | another place, while no phone is paired | the new one alone: nobody knows the other |
 | the old place | the two change places, and neither line ends |
 | the same place | the same as before |
-| a third place | the new one and the present one. The oldest goes. Where only the oldest still answers, the commands keep that one, and the present one goes: a phone that is out can come through no other. Before the yes stands which phones that costs their way; where there is none, that stands there |
+| a third place | the new one and the present one. The oldest goes. Where only the oldest still answers and a phone has not heard of the present one, the commands keep the oldest, and the present one goes: such a phone can come through no other. Once every phone knows the present one it stays, also while it does not answer. Before the yes stands which phones that costs their way; where there is none, that stands there |
 | another port of the same server, by `install --port` | the new port, and the old one from before if there is one. The relay itself has moved, so at the port from before nobody is left to call. A phone that knows only that one is lost until it is at home, as before, and that is said |
 | the same server and port by another name | the new name alone: a phone that knows the other name still gets there. Where nobody answers at that one any more, as when the server got another address, no phone does, and that is said instead |
 

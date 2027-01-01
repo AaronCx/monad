@@ -189,8 +189,8 @@ export interface RelayMove {
 export function relayMove({ relay, relayBefore }: WaysResponse, devices: readonly DeviceSummary[], address: string, isSame: (other: string) => boolean = () => false): RelayMove {
   const others = callsOf({ relay, relayBefore }).filter((other) => other !== address && !isSame(other));
   const isOlder = relay !== undefined && devices.some(({ relays }) => relays === undefined);
-  // Of two the present one stays, unless only the other one answers: then a phone that is out comes through that one alone, and hears of it first.
-  const byNeed = others.length > 1 && isSilent(relay) && stands(relayBefore) ? others.toReversed() : others;
+  // Of two the present one stays, unless only the other one answers and a phone may know no later one: it would be lost then, and comes through that one now.
+  const byNeed = others.length > 1 && relay && isSilent(relay) && stands(relayBefore) && unaware(devices, relay.address).length > 0 ? others.toReversed() : others;
   // Without a phone nobody knows the one from before, and monadd does not keep it then. One can be paired until monadd hears of this, and then it does.
   const [keeps, drops] = devices.length === 0 ? [] : byNeed;
   return { keeps, drops, isOlder, beside: { ...(devices.length === 0 ? {} : { before: keeps ?? null }), calls: callsOf({ relay, relayBefore }) } };
