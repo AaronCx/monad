@@ -199,8 +199,8 @@ The list is: opencode (opencode-acp=openrouter/z/glm), Codex (codex-acp). To swi
       const monadd = standIn();
       expect([argv, await failure(argv, monadd), monadd.calls]).toEqual([argv, message, []]);
     }
-    // A file that nobody can read is no proof of another address, and the person has to hear which one it is.
-    const why = "Claude cannot be on the list: Claude Code may talk to another address than Anthropic's here, so nobody can say who would get your chats";
+    // A file that nobody can read is no proof of another address, and nor is a Claude Code that did not answer: the person has to hear which one it is.
+    const why = "Claude cannot be on the list: monad does not know for certain that Claude Code talks to Anthropic itself here, so nobody can say who would get your chats";
     expect(await failure(["set", "claude"], standIn([CODEX]))).toBe(why);
     const unread = standIn([CODEX], { claudeDetail: "monad cannot read /home/me/.claude/settings.json." });
     expect(await failure(["set", "claude"], unread)).toBe(`${why}. monad cannot read /home/me/.claude/settings.json.`);
@@ -307,7 +307,7 @@ test("against a real monadd: the word, what it has then, another order by a requ
   mkdirSync(home);
   // In another place than the one that this command would take by itself.
   const database = join(root, "elsewhere", "kept.db");
-  const daemon = await bootDaemon(home, { MONAD_APP_TEST: "1", MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT} --auth-status=authenticated` }, ["--app-port", "0", "--db", database]);
+  const daemon = await bootDaemon(home, { MONAD_APP_TEST: "1", MONAD_CLAUDE_TEST: "1", MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT} --auth-status=authenticated` }, ["--app-port", "0", "--db", database]);
   cleanups.push(() => endDaemon(daemon));
   const info = JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo;
   const control = daemonNextControl({ url: `http://127.0.0.1:${daemon.port}`, token: daemon.token, info });
@@ -336,6 +336,17 @@ test("against a real monadd: the word, what it has then, another order by a requ
   expect(store.next.list()).toEqual([]);
   expect(await monad("next", "set", "claude")).toEqual({ code: 1, out: "monad next set needs a terminal: a person reads what it means and types a word.\n" });
   expect(store.next.list()).toEqual([]);
+});
+
+test("a real monadd with another program in Claude Code's place offers no Claude, whatever that program says, and why not", async () => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-cli-next-")));
+  cleanups.push(() => removeDir(home));
+  const daemon = await bootDaemon(home, { MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT} --auth-status=authenticated` });
+  cleanups.push(() => endDaemon(daemon));
+  const info = JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo;
+  const control = daemonNextControl({ url: `http://127.0.0.1:${daemon.port}`, token: daemon.token, info });
+  expect((await control.list()).offers.some(({ id }) => id === "claude-acp")).toBe(false);
+  expect(await failure(["set", "claude"], control)).toEndWith("nobody can say who would get your chats. MONAD_BACKEND_CMD has another program in the place of Claude Code, and monad does not know whom that one talks to.");
 });
 
 test("an older monadd is named, and is asked before a person is", async () => {

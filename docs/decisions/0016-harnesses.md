@@ -56,7 +56,7 @@ version is its version.
 | `state` | Claude Code | monad's own loop | Can be chosen |
 |---|---|---|---|
 | `ready` | Signed in, or needs no login | The model is in `providers.json` or on a server that was asked. That server answers and has it. One that is not asked listens, where it is on this computer | yes |
-| `unknown` | Not asked yet, or no clear answer within 30 seconds | The server was not looked at yet, or an Ollama has not said yet what all of its models can do, or a llama.cpp still loads its model | yes; not an entry without `models` |
+| `unknown` | Not asked yet, or no clear answer. Claude Code has 5 seconds for it, and a look 30 in all | The server was not looked at yet, or an Ollama has not said yet what all of its models can do, or a llama.cpp still loads its model | yes; not an entry without `models` |
 | `not_signed_in` | It says so | never | no |
 | `not_installed` | The pinned version is not there, or no Node.js for it | The provider has no key or no address, or none that monad sends its models to; no model is named or found, or in a way that is none, or by what looks like a key; `providers.json` cannot be used; the server is too old, wants a key that nobody gave monad, or has the model not or not for monad | no |
 | `unreachable` | It does not start, or ends before it answers | Nobody answers at the server's address, or it takes the connection and says nothing, or another program answers under a name that says what is there (`ollama`, `lm-studio`, `llama-cpp`, `llama-cpp-2`, `vllm`) | no |
@@ -176,7 +176,7 @@ that loop that has `models`, and the sentence and the mark are what a person sig
 
 ### Who gets a message
 
-Since 2027-01-01 the entries of Claude Code and Codex have a `receiver` while they are `ready`: `ask`, a finished sentence that an app shows as it is right
+Since 2027-01-01 the entries of Claude Code and Codex have a `receiver` while they are `ready`, and that of Claude Code also in a case of `unknown` (below): `ask`, a finished sentence that an app shows as it is right
 above what sends the message, and `name`, the company's name alone where it is certain. `apps/daemon/src/harnesses.ts` makes it, with the names and
 the words that the list of the next AIs uses too (record 0026).
 
@@ -197,6 +197,9 @@ the words that the list of the next AIs uses too (record 0026).
   since. So once the look at Claude Code is older than its five minutes the company's name is not said. The answer that leaves it out begins a new look, and a
   second one a moment later has it, which is how the app reads the list as a session is set up (at once, and two seconds later). The sentence with "may"
   promises nothing and stays. Waiting for the look in the request would hold up each connection of a phone, whose first question is this one.
+- **A look without an answer** makes the entry `unknown`. Then no name is said, whatever the look before it heard. But where that one heard of a sign-in
+  elsewhere, or a setting leads there, the sentence with "may" is said all the same: a phone that read it and then nothing would take it that it is over. So
+  nobody reads one claim and then the other unless Claude Code or a setting said so in between. The list of the next AIs goes by the same answer (record 0026).
 - **No file of a project changes it,** in a registered folder, a copy or a picked folder (record 0007, "What a project brings").
 - **Not seen:** an address that the registry of Windows gives, and a proxy that opens the connection. A setting that changes between the list and the start
   is in the next list only.

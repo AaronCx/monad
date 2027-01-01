@@ -258,6 +258,9 @@ const testProvider = { package: "@opencode/ai/providers/openai-compatible", sett
 // These are not there for a session, as with a plan that does not have them. A look does not know that.
 const testOff = Object.fromEntries((process.env.MONAD_OPENCODE_TEST_OFF ?? "").split(" ").map((model) => [model, { disabled: true }]));
 const testProviders = opencodeTestServer === undefined ? undefined : Object.fromEntries(OPENCODE_PROVIDERS.map((name) => [name, { ...testProvider, ...(name === "github-copilot" ? { models: testOff } : {}) }]));
+// And for Claude Code: what MONAD_BACKEND_CMD starts is the pinned one with a server of the test's, or stands in for that, so what it says
+// of who is signed in counts as that of monad's own.
+const claudeRow = testMode && process.env.MONAD_CLAUDE_TEST === "1" ? { ...HARNESSES["claude-acp"], commandEnv: undefined } : HARNESSES["claude-acp"];
 /** A session that does not start says that something changed since the last look at its harness. */
 const noticed =
   (kind: GatedKind, start: BackendFactory): BackendFactory =>
@@ -364,7 +367,7 @@ const claudeDoorRoute = createClaudeDoorRoute({
 });
 const harnesses = new Harnesses({
   // In the state directory, which is no project: the vendor reads the settings of the folder it starts in.
-  lookAtClaude: (signal) => lookAtHarness(HARNESSES["claude-acp"], { cwd: stateDir, signal }),
+  lookAtClaude: (signal) => lookAtHarness(claudeRow, { cwd: stateDir, signal }),
   otherAddress: () => otherAddress(),
   gated: {
     "codex-acp": { look: codexLooks({ cwd: stateDir, ...codexTest }), isHere: codexUnavailable(process.platform, process.arch, codexTest.passedOn) === undefined },

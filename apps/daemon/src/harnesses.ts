@@ -84,10 +84,11 @@ const companyGets = (company: string): BackendReceiver => ({ name: company, ask:
 
 /**
  * Who gets a message to a session with Claude Code. Not known before it said who is signed in there, nor of a program that
- * somebody put in its place, which has no version here: that one can talk to anybody.
+ * somebody put in its place, which has no version here: that one can talk to anybody. The company's name needs an answer of the last
+ * look. That something may lead it elsewhere is said without one too (Harnesses.listed).
  */
 function receiverOfClaude({ state, version, elsewhere }: HarnessLook, machine: string): BackendReceiver | undefined {
-  if (state !== "ready" || version === undefined) {
+  if (version === undefined || (state !== "ready" && !(state === "unknown" && elsewhere))) {
     return undefined;
   }
   return elsewhere ? { ask: `Claude Code on ${machine} ${MAY_GO_ELSEWHERE}. Whoever answers there ${GETS}` } : companyGets(COMPANIES["claude-acp"]);
@@ -359,6 +360,7 @@ export interface HarnessesOptions {
 export class Harnesses {
   private readonly stopping = new AbortController();
   private readonly claude: Kept<HarnessLook>;
+  private claudeSaid: HarnessLook | undefined;
   private readonly gated: Record<GatedKind, Kept<GatedLook>>;
   /** The next look at these starts them. */
   private readonly again = new Set<GatedKind>();
@@ -368,7 +370,13 @@ export class Harnesses {
   private readonly asked = new Map<string, Kept<ServerLook>>();
 
   constructor(private readonly options: HarnessesOptions) {
-    this.claude = new Kept(() => options.lookAtClaude(this.stopping.signal), lookCounts);
+    this.claude = new Kept(async () => {
+      const look = await options.lookAtClaude(this.stopping.signal);
+      if (look.state === "ready" || look.state === "not_signed_in") {
+        this.claudeSaid = look;
+      }
+      return look;
+    }, lookCounts);
     const kept = (kind: GatedKind) => new Kept(() => options.gated[kind].look(this.stopping.signal, this.again.delete(kind)), lookCounts);
     this.gated = { "codex-acp": kept("codex-acp"), "opencode-acp": kept("opencode-acp") };
   }
@@ -377,6 +385,14 @@ export class Harnesses {
   private tryIt(kind: GatedKind): Promise<GatedLook> {
     this.again.add(kind);
     return this.gated[kind].anew();
+  }
+
+  /**
+   * The last look at Claude Code that had an answer to who is signed in there, however old it is: one that had none, as on a busy computer,
+   * takes nothing back of what was said before. Undefined where none ever had one.
+   */
+  whatClaudeSaid(): HarnessLook | undefined {
+    return this.claudeSaid;
   }
 
   /** A session with this one did not start. Where the next one would not either, the list says so in a moment. */
@@ -575,7 +591,8 @@ export class Harnesses {
     const here = GATED_KINDS.filter((kind) => this.options.gated[kind].isHere);
     const gated = Object.fromEntries(here.map((kind) => [kind, of(this.gated[kind]) ?? GATED[kind].unknown]));
     const claude = of(this.claude) ?? UNKNOWN;
-    const isLedElsewhere = this.options.otherAddress() !== undefined;
+    // A look without an answer does not turn "may talk to another address" into nothing either, which would read as if that were over.
+    const isLedElsewhere = this.options.otherAddress() !== undefined || (claude.state === "unknown" && this.claudeSaid?.elsewhere === true);
     const list = harnessList(isLedElsewhere ? { ...claude, elsewhere: true } : claude, native, computer, (server) => lookAt(server, seen), gated);
     // How it stands is advice and can be old. That its company gets a message is none: somebody can have signed in elsewhere since.
     return list.map((entry) => (entry.id === "claude-acp" && entry.receiver?.name !== undefined && this.claude.isDue ? { ...entry, receiver: undefined } : entry));

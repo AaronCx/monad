@@ -362,7 +362,8 @@ export const MachineBackendSchema = z.strictObject({
   version: z.string().optional(),
   /**
    * Who gets a message to a session with Claude Code or Codex. Absent is not known: while it is not `ready`, with a program that somebody
-   * put in Claude Code's place, once the last look at Claude Code is more than five minutes old, and from an older monadd. An answer that
+   * put in Claude Code's place, once the last look at Claude Code is more than five minutes old, and from an older monadd. An "unknown"
+   * Claude Code can have one without a name, where the look before heard of a sign-in elsewhere or a setting leads there. An answer that
    * lacks it for its age begins a new look, so the next one a moment later has it. Of the others something else says it: the `provider` of
    * monad's own loop and of Claude Code on a local model, and with opencode the `description` of the chosen model.
    */

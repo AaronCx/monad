@@ -129,8 +129,10 @@ describe("who gets what a person sends", () => {
     const of = (look: HarnessLook) => says(harnessList(look, QWEN_ALONE, BOX)[0]);
     expect(of({ state: "ready", version })).toEqual({ name: "Anthropic", ask: "Anthropic gets this message and all that the session reads." });
     expect(of({ state: "ready", version, elsewhere: true })).toEqual({ ask: ELSEWHERE });
+    // It did not answer this time, and what was said before, or a setting, leads it elsewhere (Harnesses.listed).
+    expect(of({ state: "unknown", version, elsewhere: true })).toEqual({ ask: ELSEWHERE });
     // A program that somebody put in its place talks to whomever it wants, and one that did not answer did not say who is signed in.
-    for (const look of [{ state: "ready" }, { state: "ready", elsewhere: true }, { state: "unknown" }, { state: "unknown", version }, { state: "not_signed_in", version }] as HarnessLook[]) {
+    for (const look of [{ state: "ready" }, { state: "ready", elsewhere: true }, { state: "unknown" }, { state: "unknown", elsewhere: true }, { state: "unknown", version }, { state: "not_signed_in", version }, { state: "not_signed_in", version, elsewhere: true }] as HarnessLook[]) {
       expect({ look, receiver: of(look) }).toEqual({ look, receiver: undefined });
     }
   });

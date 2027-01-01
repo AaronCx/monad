@@ -184,7 +184,7 @@ function choose(ids: string[], { entries, offers, claudeDetail }: NextControlRes
       return found;
     }
     if (named.backend === CLAUDE) {
-      const why = "Claude cannot be on the list: Claude Code may talk to another address than Anthropic's here, so nobody can say who would get your chats";
+      const why = "Claude cannot be on the list: monad does not know for certain that Claude Code talks to Anthropic itself here, so nobody can say who would get your chats";
       throw new Error(claudeDetail === undefined ? why : `${why}. ${displayText(claudeDetail)}`);
     }
     if (named.backend === OPENCODE || id === "opencode") {
