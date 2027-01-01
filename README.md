@@ -909,6 +909,7 @@ monad relay uninstall root@203.0.113.5     # the old one, once each of them has,
 - The app keeps one relay, and gives up the old one when it hears of the new one. So try that once, with Wi-Fi and Tailscale off. If the phone does not get through, run `monad relay install` with the old server, or with `--address <address>` for one that came without ssh, which makes that the present one again, and open monad once at home or in your tailnet.
 - `monad relay uninstall` with the new server takes that one off instead, and the old one is the place again. For a server that is gone already, add `--gone`. Without a server it says how each of the two ends, and changes nothing.
 - If the old server came without ssh, monad cannot take anything off there. Delete it at the provider once your phones know the new one, unless another computer of yours uses it, and then run `monad relay uninstall <address> --gone`.
+- If you led a name of your own from the old server to the new one, your phones find the new one by what they know already. monad then calls the old one by its number, such as `monad relay uninstall 203.0.113.5 --gone`, and says so where it names a command for it.
 - `monadd` calls two at most. With a third one the oldest goes, or the one of now where only the oldest still answers and a phone has not heard of the one of now. monad says first which phones lose their way by that.
 - Another `--port` on the same server is no second place, because the relay there has moved. A phone that is out finds your computer again once it was at home or in your tailnet.
 

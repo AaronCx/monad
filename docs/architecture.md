@@ -681,8 +681,8 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   command") put the same relay on a server with Debian or Ubuntu, over the person's own ssh (`ssh.ts`, `MONAD_SSH_BIN` for tests). What is done
   there is one script for sh, `relay-server.sh`, and `install --show` prints it. `relay-text.ts` makes the relay one text while monad is built, from
   `relay.ts` itself, so it may import nothing that a server has not: `@aaroncx/protocol/keys`, `@aaroncx/protocol/relay` and
-  `@aaroncx/engine/sockets` are for that, and have no package behind them. `~/.monad/relay.json` has the server, the relay's address and
-  whether somebody named that with `--address`. It is of the relay that monadd calls, so an install on a second server that fails leaves it. Behind one that
+  `@aaroncx/engine/sockets` are for that, and have no package behind them. `~/.monad/relay.json` has the server, the relay's address,
+  whether somebody named that with `--address`, and the numbers to which a name in it led, by which `isOnePlace` tells one server from another. It is of the relay that monadd calls, so an install on a second server that fails leaves it. Behind one that
   works the server from before is in it under `before`, until `uninstall` (`relay-note.ts`).
 - `monad relay install` without a server (`relay-order.ts`, decision record 0023, "A server without ssh") leads through the order of one, and
   `--paste` prints the start script for it (`relay-paste.ts`): `relay-server.sh` again, packed, with its word `start`. What both ways have in
