@@ -278,9 +278,11 @@ export const ReachedLimitSchema = z.object({
   /** Until when. Absent where its vendor did not say. */
   until: TimestampSchema.optional(),
   /**
-   * Why nobody went on. `off`: no other AI is on the person's list, or there is none. `nobody`: there is one, and none of them could.
-   * `not_here`: the list is not for this chat, for its folder or its mode or because it belongs to a pull request or a mixed session, or not
-   * for this message, a command such as /compact.
+   * Why nobody went on. `off`: nobody but the one at its limit is on the person's list, or there is none. `nobody`: somebody else is, and
+   * none of them could. That is so too where the only other one has the chat by then, because its vendor turned out never to have had the
+   * message, or because another monadd gave it the chat meanwhile: `message` says that nobody took over, and why. `not_here`: the list is not
+   * for this chat, for its folder or its mode or because it belongs to a pull request or a mixed session, or not for this message, a command
+   * such as /compact.
    */
   next: z.enum(["off", "nobody", "not_here"]),
 });

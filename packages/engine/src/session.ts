@@ -2787,7 +2787,9 @@ export class SessionManager {
     const takeover = session.takeover as Takeover;
     const { limit, ends } = takeover;
     const fails = (sentence: string, why: ReachedLimit["next"] = "nobody") => {
-      const hasOthers = this.store.next.list().some(({ ai }) => ai !== limit.ai); // Somebody can have switched the list off meanwhile.
+      // Somebody can have switched the list off meanwhile. One that has the chat by now is another one as well: the sentence says why it
+      // did not go on, and "off" would say beside that that nobody else is on the list.
+      const hasOthers = this.store.next.list().some(({ ai }) => ai !== limit.ai);
       return endsAt(limit.error, limit.name, hasOthers ? why : "off", sentence);
     };
     if (session.deciding) {

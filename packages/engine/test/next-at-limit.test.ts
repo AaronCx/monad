@@ -793,6 +793,8 @@ describe("what the event that ends a turn at a limit says beside its sentence", 
       [(s: Monad) => s.manager.gateQueue(() => "hold"), "a phone cannot write to this session any more"],
       [(s: Monad) => void spyOn(s.store.next, "passOn").mockImplementation(() => { throw new Error("database is locked"); }), "monad could not write to its database"],
       [(s: Monad, id: string) => s.store.next.passOn(id, { was: CLAUDE, to: OPENCODE }), "another monad gave this session to another AI meanwhile"],
+      // Codex has the chat by then and is the only one on the list, and still it is another one than the one at its limit.
+      [(s: Monad, id: string) => s.store.next.passOn(id, { was: CLAUDE, to: CODEX }), "another monad gave this session to another AI meanwhile"],
     ] as const) {
       const { id, turn, ...s } = await working();
       s.vendors["codex-acp"] = { sending: () => change(s as unknown as Monad, id) };

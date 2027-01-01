@@ -566,9 +566,10 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   The capability `next-v2` is said beside `next-v1` and means two things more, always both of them. `PUT /app/v1/next` takes `was`, the ids in the order that the phone had
   shown: where the list has others by now, or another order, nothing changes, and that is `invalid_request` with a sentence of its own. It is judged in the transaction that
   writes, because the command line writes the list beside monadd. A monadd with `next-v1` alone refuses a body that has `was`. And where nobody went on, the `error` that ends
-  the turn has `limit`: `name`, who is at the limit, `until`, where the vendor said so, and `next`, which is `off` where no other AI is on the list, `nobody` where there is one
-  and none could, and `not_here` where the list is not for this chat, or not for this message, such as a command. Its `message` is as it was before, and no other error has
-  `limit`. `next-examples.json` has all of that too;
+  the turn has `limit`: `name`, who is at the limit, `until`, where the vendor said so, and `next`, which is `off` where nobody but that one is on the list, `nobody` where
+  somebody else is and none of them could, and `not_here` where the list is not for this chat, or not for this message, such as a command. It is `nobody` too where the only
+  other one on the list has the chat by then: its vendor turned out never to have had the message, or another monadd gave it the chat meanwhile. The `message` is as it was
+  before, and no other error has `limit`. `next-examples.json` has all of that too;
 - small things that an app needs beside these (capability `details-v1`, decision record 0014): `shown` in a start, what the person
   saw as they signed it, which refuses the start when it is not so any more (`AppWriting.changedSince`); `becomes` beside
   every `notSent` in the log (`waits`, `goes_on` or `dropped`); `folder` and `picked` in a summary; `backend` in a session's
