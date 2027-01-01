@@ -277,6 +277,35 @@ describe("how a call ended", () => {
     });
   });
 
+  test("a command of Claude Code's that was aborted on its way is unknown, though its adapter calls it completed", () => {
+    const ABORTED = "[Command was aborted before completion]";
+    const printed = (...lines: string[]) => content(`\`\`\`console\n${lines.join("\n")}\n\`\`\``);
+    const end = (...lines: string[]) => ({ status: "completed", ...claudeMeta("Bash"), content: printed(...lines) });
+    const hook = (interrupted: boolean) => {
+      const toolResponse = { stdout: "", stderr: "", interrupted };
+      return update("tool_call_update", { toolCallId: "a", ...claudeMeta("Bash", { toolResponse }) });
+    };
+    const last = (...events: [string, unknown][]) => linesOf(log(...command("a", "npm run migrate"), ...events))[0];
+    // What it printed until then stays: the adapter has it from the command.
+    expect(ending(end("step 1 of 9", ABORTED), "npm run migrate")).toEqual({
+      who: "Claude",
+      did: "npm run migrate",
+      gave: `\`\`\`console\nstep 1 of 9\n${ABORTED}\n\`\`\``,
+      end: "unknown",
+    });
+    expect(ending(end(ABORTED))).toMatchObject({ end: "unknown" });
+    const where = "[Output truncated (9 bytes total): full output saved to /tmp/out]";
+    expect(ending(end("1", ABORTED, where))).toMatchObject({ end: "unknown" });
+    // The hook says it too, before the end or after it. Where it says the opposite, the command printed the words itself.
+    const ends = update("tool_call_update", { toolCallId: "a", ...end("step 1 of 9") });
+    expect(last(ends, hook(true))).toMatchObject({ end: "unknown", gave: "```console\nstep 1 of 9\n```" });
+    expect(last(hook(true), ends)).toMatchObject({ end: "unknown" });
+    expect(last(ends, hook(false))).toMatchObject({ end: "completed" });
+    const ownWords = update("tool_call_update", { toolCallId: "a", ...end("log:", ABORTED) });
+    expect(last(ownWords, hook(false))).toMatchObject({ end: "completed" });
+    expect(ending(end(ABORTED, "and more"))).toMatchObject({ end: "completed" });
+  });
+
   test("a command of Codex's without an exit code was ended, and one with a code failed", () => {
     const start = update("tool_call", {
       toolCallId: "c",

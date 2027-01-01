@@ -293,6 +293,8 @@ interface Call {
   /** Whether it is Claude Code's, and whether it has a terminal, whose end has an exit code. */
   isClaudes: boolean;
   hasTerminal: boolean;
+  /** Whether the hook of Claude Code says that this command was aborted. Undefined where it says nothing. */
+  wasAborted?: boolean;
   /** What was answered to the questions about it. */
   yes: boolean;
   no: boolean;
@@ -358,6 +360,23 @@ function textsOf(content: unknown): string[] {
   });
 }
 
+/**
+ * How Claude Code's adapter ends what a command printed that was aborted on its way, as it gives it to monad: in a fence, and perhaps
+ * with a word about where all of it is.
+ */
+const ABORTED = /(?:^|\n)\[Command was aborted before completion\](?:\n\[Output truncated[^\n]*\])?\n`{3,}\s*$/;
+/** No end of an output that has those words is longer, also with a long path in it. */
+const ABORTED_MAX = 5_000;
+
+/**
+ * Whether a call that is called completed was aborted on its way. Only a command of Claude Code's can be: its adapter has no other
+ * status for it there, and says it in the output. What the hook says of the command counts more, because any command can print words.
+ */
+function isAborted({ isClaudes, kind, wasAborted }: Call, end: Json): boolean {
+  const last = asRecord(recordsIn(end.content).at(-1)?.content)?.text;
+  return wasAborted ?? (isClaudes && kind === "execute" && typeof last === "string" && ABORTED.test(last.slice(-ABORTED_MAX)));
+}
+
 /** What Claude Code's adapter says of a call that it dropped before it ran. All others without a result it ends with other words. */
 const NEVER_RAN = "before it ran";
 /** What that one calls a run that it ended, and with the last of them also one that a person refused. */
@@ -398,7 +417,7 @@ function isDenied(end: Json | undefined): boolean {
 function endingOf(call: Call): "completed" | "failed" | "refused" | "unknown" {
   const { end } = call;
   if (end?.status === "completed") {
-    return "completed";
+    return isAborted(call, end) ? "unknown" : "completed";
   }
   if ((call.no && !call.yes) || isDenied(end)) {
     return "refused";
@@ -431,7 +450,10 @@ function learn(call: Call, said: Json): void {
   const paths = recordsIn(said.locations).flatMap(({ path }) => textIn(path) ?? []);
   call.paths = paths.length > 0 ? paths : call.paths;
   const meta = asRecord(said._meta);
-  call.isClaudes ||= asRecord(meta?.claudeCode)?.toolName !== undefined;
+  const claudes = asRecord(meta?.claudeCode);
+  call.isClaudes ||= claudes?.toolName !== undefined;
+  const interrupted = asRecord(claudes?.toolResponse)?.interrupted;
+  call.wasAborted = call.kind === "execute" && typeof interrupted === "boolean" ? interrupted : call.wasAborted;
   call.hasTerminal ||= meta?.terminal_info !== undefined || recordsIn(said.content).some(({ type }) => type === "terminal");
 }
 
@@ -609,14 +631,14 @@ function textsIn(options: StoryOptions): (entry: Entry) => Texts {
     return shown(parts, " ");
   };
   const gaveOf = (call: Call): string => {
-    const ending = endingOf(call);
     const { end } = call;
+    const hasNoResult = end?.status !== "completed" && endingOf(call) === "unknown";
     // What Claude Code's adapter writes into a call that it ended without a result tells nothing of the call.
-    const texts = ending === "unknown" && call.isClaudes ? [] : textsOf(end?.content);
+    const texts = hasNoResult && call.isClaudes ? [] : textsOf(end?.content);
     if (texts.length > 0) {
       return shown(texts);
     }
-    const raw = ending === "unknown" ? undefined : end?.rawOutput;
+    const raw = hasNoResult ? undefined : end?.rawOutput;
     const words = wordsOf(raw) ?? textIn(call.pieces.join(""));
     if (words !== undefined) {
       return shown([valueText(words)]);
