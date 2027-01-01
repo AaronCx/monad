@@ -59,6 +59,16 @@ import Testing
         await stage.end()
     }
 
+    /// Whoever takes a file out because of the first sentence takes the other one away with it, and has to have read both by then.
+    @Test func whatDidNotComeIsSaidAsWell() async throws {
+        let field = FileField(), why = try #require(FileWords.why(.noText, "report.docx"))
+        field.show(245_760)
+        await field.tray.add(files: [.text("notes.txt", String(repeating: "a", count: 40_960)), .miss("report.docx", .noText)])
+        #expect(field.photoNotice == "\(Self.tooMuch) \(why)" && field.otherNotice == why)
+        field.tray.remove(field.tray.items[0].id)
+        #expect(field.photoNotice == nil)
+    }
+
     // MARK: Keep a part
 
     @Test func halfOfItStays() {

@@ -73,11 +73,17 @@ extension TakesPhotos {
     /// Why the button can add nothing at all. Beside a model that cannot see it still adds files.
     public var whyNothingMore: String? { fileOffer == .open ? whyFull : whyNoMore }
 
-    /// What is said of photos and files where one writes: the first that there is, and why the button does nothing, for whoever tapped it.
-    public var photoNotice: String? {
+    /// What is said of photos and files where one writes: what keeps them from going, and then all the rest. Whoever takes one out because of the first
+    /// has to know by then what became of the others.
+    public var photoNotice: String? { inOnePiece(whyNotThese, otherNotice) }
+    /// The same where what keeps them from going stands by itself: what became of the last choice, and why the button does nothing, for whoever tapped it.
+    public var otherNotice: String? {
         // Where the chosen photos cannot go either, it is the same reason. What keeps a file from going is another one.
         let why = whyTheButtonDoesNothing, isSaid = tray.things.photos > 0 && photoOffer != .open && why != whyFull
-        let said = [whyNotThese ?? tray.notice, isSaid ? nil : why].compactMap(\.self)
+        return inOnePiece(tray.notice, isSaid ? nil : why)
+    }
+    private func inOnePiece(_ said: String?...) -> String? {
+        let said = said.compactMap(\.self)
         return said.isEmpty ? nil : said.joined(separator: " ")
     }
     var whyTheButtonDoesNothing: String? { tray.asksWhy ? whyNothingMore ?? whyNoMore : nil }
