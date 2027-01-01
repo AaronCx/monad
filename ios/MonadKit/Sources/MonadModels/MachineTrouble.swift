@@ -29,7 +29,7 @@ public struct MachineTrouble: Equatable, Sendable {
             (title, text, line) = ("\(name) cannot be reached", Words.isItAwake(way), "Cannot be reached")
             symbol = "moon.zzz"
             canOpenSettings = way.isRefused
-            // A new address of its router is what nobody else can tell this phone then.
+            // Nobody else can tell this phone then that the router gave it a new address, or that it took its last phone off and closed the door.
             canPairAgain = way.isHomeOnly && way.isSilent
             // Nothing is wrong with it.
             if way.isAwayFromHome { (title, line, symbol) = ("\(name) can be reached only at home", "Can be reached only at home", "house") }

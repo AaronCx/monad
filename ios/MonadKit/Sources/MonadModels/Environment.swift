@@ -130,7 +130,7 @@ public enum Words {
                 + "This phone has to be at home once more after that, to hear of it."
         } else {
             "It did not answer in this network, and this phone finds it only at home. Is this its network, is it awake, does monadd run there, "
-                + "and does its firewall let monadd take connections? If it has another address since, pair again."
+                + "and does its firewall let monadd take connections? If it has another address since, or took this phone off its list, pair again."
         }
     }
     static let notAllowed = "This phone does not let monad use the local network."

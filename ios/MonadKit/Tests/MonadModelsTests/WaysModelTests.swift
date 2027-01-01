@@ -1064,14 +1064,15 @@ import Testing
 
     enum Against: Sendable { case elsewhere, silent, notAllowed }
 
-    /// Nobody is told to switch on a Tailscale that the computer does not have. A new pairing helps only where the computer could have another address since.
+    /// Nobody is told to switch on a Tailscale that the computer does not have. A new pairing helps where the computer could have another address since, and
+    /// where this was its only phone and was taken off: then monadd closes its door, and the phone never hears why.
     @Test(arguments: [
         // A router with other addresses is another network to the phone.
         (false, .elsewhere, "This phone finds it only in the computer's own network. Are both there, and is the computer awake? "
             + "If so, it may have another address since: add it once more in Settings. To reach it from elsewhere, it needs Tailscale or a relay. "
             + "This phone has to be at home once more after that, to hear of it."),
         (false, .silent, "It did not answer in this network, and this phone finds it only at home. Is this its network, is it awake, does monadd run there, "
-            + "and does its firewall let monadd take connections? If it has another address since, pair again."),
+            + "and does its firewall let monadd take connections? If it has another address since, or took this phone off its list, pair again."),
         (false, .notAllowed, "\(notAllowed) Allow that in Settings: there is no other way to this computer."),
         (true, .elsewhere, "No answer came through the relay. Is it awake, does monadd run there, and is the relay on?"),
         (true, .silent, "No answer came in this network or through the relay. "
