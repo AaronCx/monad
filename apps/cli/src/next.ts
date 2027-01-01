@@ -29,18 +29,21 @@ export function nextUsage(): string {
 
 /** What holds for everybody on the list, beside who gets the chats and what it costs. */
 const MEANS = [
-  "This holds for each of them, until you take it off the list:",
-  "- It goes on in every chat of yours where another AI reaches its limit, older chats too: in a registered folder, in a copy of one, and in a chat without a folder. Left out are folders that are not registered or were only picked on a phone, reviews, fixes, pull requests and mixed sessions.",
-  "- It gets your messages, the answers and what was done, but not the private thinking of the first. From what was there before, monad removes the passwords and keys that it recognizes. The message at the limit and the text files in it stay as they are: a password or a key in there goes along.",
+  "This holds for each of them:",
+  "- Until you take it off the list it goes on in every chat of yours where another AI reaches its limit, older chats too: at the top of a registered folder, in a copy of one, and in a chat without a folder. Left out are folders below a registered one, folders that are not registered or were only picked on a phone, reviews, fixes, pull requests and mixed sessions.",
+  "- It gets your messages, the answers and what was done, but not the private thinking of the first. From what was there before, monad removes the passwords and keys that it recognizes, and any other goes along. The message at the limit and the text files in it stay as they are: a password or a key in there goes along.",
   "- It may read files again, very long chats are shortened, and a local model is weaker.",
   "- It asks before it acts, also where nothing asked before.",
-  "- It keeps the chat, which does not go back by itself once the limit is over.",
+  "- It keeps each chat that it goes on in, also once the limit is over and after you took it off the list. Each further message goes to it, and is paid for as it says above, until you run: monad back <session>",
 ].join("\n");
 /** Where nobody goes on though an AI is past what its plan has: no error says so, or one that monad does not take for a limit (orLimit). */
 const WITHOUT_LIMIT =
   "Claude reports no limit while paid extra usage is on in your Claude account and not used up. Nobody goes on then, and you pay. If you want another AI to go on instead, switch extra usage off in your Claude account. " +
   "Codex does the same with credits that you bought beside your ChatGPT plan: another AI goes on only once those are used up too. " +
-  "With an API key nobody goes on for either of them.";
+  "With an API key nobody goes on for either of them. " +
+  "For opencode another AI goes on only where opencode names the limit of a ChatGPT plan, or a wait of more than five minutes. So a used-up plan there, such as one of GitHub Copilot or xAI, can just stop the chat.";
+/** Neither a shorter list nor an empty one moves a chat. Whoever takes an AI off to end what it gets or costs has to hear that. */
+const CHATS_STAY = "A chat that another AI has by now stays with it, with each further message, until you run: monad back <session>";
 const OLDER = "the running monadd does not know this: it is older than this monad. Run monad daemon stop, then try again.";
 
 /** What `monad next` needs of monadd and of its database; tests can stand in for it. */
@@ -193,6 +196,9 @@ function choose(ids: string[], { entries, offers, claudeDetail }: NextControlRes
   return once(chosen);
 }
 
+/** Who was on the list and is none of these. */
+const goneFrom = ({ entries }: NextControlResponse, chosen: readonly NextEntry[]): NextEntry[] => entries.filter((entry) => !chosen.some((each) => isSame(each, entry)));
+
 async function set(ids: string[], control: NextControl, terminal: Terminal): Promise<number> {
   const before = await control.list();
   const agreed = agreedTo(ids, before);
@@ -220,19 +226,20 @@ async function set(ids: string[], control: NextControl, terminal: Terminal): Pro
     terminal.write("monadd does not have this list. See the one that it has with: monad next\n");
     return 1;
   }
-  terminal.write(`The list is: ${namesOf(entries)}. To switch it off: monad next off\n`);
+  const gone = goneFrom(before, entries);
+  terminal.write(`The list is: ${namesOf(entries)}. To switch it off: monad next off\n${gone.length === 0 ? "" : `Not on the list any more: ${namesOf(gone)}. ${CHATS_STAY}\n`}`);
   return 0;
 }
 
 /** Shows a person who gets the chats and what that means, and writes the list once they agree. Else the exit code. */
-async function agree(chosen: Chosen[], { entries, database }: NextControlResponse, control: NextControl, terminal: Terminal): Promise<number | undefined> {
+async function agree(chosen: Chosen[], before: NextControlResponse, control: NextControl, terminal: Terminal): Promise<number | undefined> {
   if (!terminal.interactive) {
     terminal.write("monad next set needs a terminal: a person reads what it means and types a word.\n");
     return 1;
   }
   terminal.write("Where an AI has reached its limit, the first of these that can is to go on with the chat:\n\n");
   writeNumbered(chosen, (offer) => [offer.ask, notNow(offer)], terminal);
-  const gone = entries.filter((entry) => !chosen.some((each) => isSame(each, entry)));
+  const gone = goneFrom(before, chosen);
   terminal.write(`\n${MEANS}\n\n${WITHOUT_LIMIT}\n\n${gone.length === 0 ? "" : `Not on the list any more: ${namesOf(gone)}.\n`}Type AGREE to go on.\n`);
   const word = await terminal.ask("> ");
   if (word !== "AGREE") {
@@ -241,7 +248,7 @@ async function agree(chosen: Chosen[], { entries, database }: NextControlRespons
   }
   const now = new Date().toISOString();
   control.write(
-    database,
+    before.database,
     chosen.map(({ backend, model, effort, name, ask, mark, ...more }) => ({ backend, model, effort, name, ask, mark, agreedAt: "agreedAt" in more ? more.agreedAt : now })),
   );
   return undefined;
@@ -263,7 +270,7 @@ export async function runNext(argv: string[], control: NextControl, terminal: Te
         throw new Error("monad next off takes nothing else. To take one off the list, set it without that one: monad next set <id> ...");
       }
       await control.keep([]);
-      terminal.write("Nobody goes on any more: a chat stops where its AI has reached its limit. Chats that another AI has by now stay with it.\n");
+      terminal.write(`Nobody goes on any more: a chat stops where its AI has reached its limit. ${CHATS_STAY}\n`);
       return 0;
     case "--help":
     case "-h":

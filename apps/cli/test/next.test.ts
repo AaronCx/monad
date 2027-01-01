@@ -37,6 +37,8 @@ const GLM = offer({ backend: "opencode-acp", model: "openrouter/z/glm" }, "openc
 const QWEN = offer({ backend: "native:ollama/qwen3:8b" }, "qwen3:8b", { here: true });
 const LLAMA = offer({ backend: "native:ollama/llama4" }, "llama4", { here: true });
 const ALL = [CLAUDE, CODEX, GPT, GLM, QWEN, LLAMA];
+/** What whoever takes one off the list has to know of the chats that it has. */
+const STAYS = "A chat that another AI has by now stays with it, with each further message, until you run: monad back <session>";
 
 /**
  * A monadd with these who can be on the list. `keeps` says whether what the command writes reaches it, and `claudeDetail` what may have
@@ -99,14 +101,14 @@ describe("set", () => {
      Codex gets this whole chat.
      Not now: Codex is not signed in.
 
-This holds for each of them, until you take it off the list:
-- It goes on in every chat of yours where another AI reaches its limit, older chats too: in a registered folder, in a copy of one, and in a chat without a folder. Left out are folders that are not registered or were only picked on a phone, reviews, fixes, pull requests and mixed sessions.
-- It gets your messages, the answers and what was done, but not the private thinking of the first. From what was there before, monad removes the passwords and keys that it recognizes. The message at the limit and the text files in it stay as they are: a password or a key in there goes along.
+This holds for each of them:
+- Until you take it off the list it goes on in every chat of yours where another AI reaches its limit, older chats too: at the top of a registered folder, in a copy of one, and in a chat without a folder. Left out are folders below a registered one, folders that are not registered or were only picked on a phone, reviews, fixes, pull requests and mixed sessions.
+- It gets your messages, the answers and what was done, but not the private thinking of the first. From what was there before, monad removes the passwords and keys that it recognizes, and any other goes along. The message at the limit and the text files in it stay as they are: a password or a key in there goes along.
 - It may read files again, very long chats are shortened, and a local model is weaker.
 - It asks before it acts, also where nothing asked before.
-- It keeps the chat, which does not go back by itself once the limit is over.
+- It keeps each chat that it goes on in, also once the limit is over and after you took it off the list. Each further message goes to it, and is paid for as it says above, until you run: monad back <session>
 
-Claude reports no limit while paid extra usage is on in your Claude account and not used up. Nobody goes on then, and you pay. If you want another AI to go on instead, switch extra usage off in your Claude account. Codex does the same with credits that you bought beside your ChatGPT plan: another AI goes on only once those are used up too. With an API key nobody goes on for either of them.
+Claude reports no limit while paid extra usage is on in your Claude account and not used up. Nobody goes on then, and you pay. If you want another AI to go on instead, switch extra usage off in your Claude account. Codex does the same with credits that you bought beside your ChatGPT plan: another AI goes on only once those are used up too. With an API key nobody goes on for either of them. For opencode another AI goes on only where opencode names the limit of a ChatGPT plan, or a wait of more than five minutes. So a used-up plan there, such as one of GitHub Copilot or xAI, can just stop the chat.
 
 Type AGREE to go on.
 > 
@@ -132,9 +134,10 @@ The list is: opencode (opencode-acp=openrouter/z/glm), Codex (codex-acp). To swi
   test("another order and a shorter list need no word, and whoever comes new or changed does", async () => {
     const monadd = standIn();
     await run(["set", "codex", "claude", QWEN.backend], monadd, { answers: ["AGREE"] });
+    expect((await run(["set", "claude", "codex", QWEN.backend], monadd)).out).toBe("The list is: Claude (claude-acp), Codex (codex-acp), qwen3:8b (native:ollama/qwen3:8b). To switch it off: monad next off\n");
     monadd.calls.splice(0);
     // Also where nobody is at a terminal.
-    expect((await run(["set", QWEN.backend, "codex"], monadd, { interactive: false })).out).toBe("The list is: qwen3:8b (native:ollama/qwen3:8b), Codex (codex-acp). To switch it off: monad next off\n");
+    expect((await run(["set", QWEN.backend, "codex"], monadd, { interactive: false })).out).toBe(`The list is: qwen3:8b (native:ollama/qwen3:8b), Codex (codex-acp). To switch it off: monad next off\nNot on the list any more: Claude (claude-acp). ${STAYS}\n`);
     expect(monadd.calls).toEqual(["keep native:ollama codex-acp"]);
     // One that is away is not lost by that, and nobody can be told of it what they would agree to.
     const away = standIn([CODEX, CLAUDE]);
@@ -150,7 +153,7 @@ The list is: opencode (opencode-acp=openrouter/z/glm), Codex (codex-acp). To swi
     await run(["set", "opencode=openai/gpt-x"], models, { answers: ["AGREE"] });
     const swapped = await run(["set", "opencode=openrouter/z/glm"], models, { answers: ["AGREE"] });
     expect(swapped.out).toContain("\nNot on the list any more: opencode (opencode-acp=openai/gpt-x).\n");
-    expect(swapped.out).toEndWith("The list is: opencode (opencode-acp=openrouter/z/glm). To switch it off: monad next off\n");
+    expect(swapped.out).toEndWith(`The list is: opencode (opencode-acp=openrouter/z/glm). To switch it off: monad next off\nNot on the list any more: opencode (opencode-acp=openai/gpt-x). ${STAYS}\n`);
     // It is on the list, and leads to another server by now.
     const moved = standIn([{ ...QWEN, mark: "another" }]);
     moved.list_.push({ ...QWEN, agreedAt: "" });
@@ -272,7 +275,7 @@ To have some go on, the first one first: monad next set <id> ...
      Not now: Codex is not signed in.
      Codex gets this whole chat.
 
-Claude reports no limit while paid extra usage is on in your Claude account and not used up. Nobody goes on then, and you pay. If you want another AI to go on instead, switch extra usage off in your Claude account. Codex does the same with credits that you bought beside your ChatGPT plan: another AI goes on only once those are used up too. With an API key nobody goes on for either of them.
+Claude reports no limit while paid extra usage is on in your Claude account and not used up. Nobody goes on then, and you pay. If you want another AI to go on instead, switch extra usage off in your Claude account. Codex does the same with credits that you bought beside your ChatGPT plan: another AI goes on only once those are used up too. With an API key nobody goes on for either of them. For opencode another AI goes on only where opencode names the limit of a ChatGPT plan, or a wait of more than five minutes. So a used-up plan there, such as one of GitHub Copilot or xAI, can just stop the chat.
 
 These can be on the list:
   claude-acp
@@ -286,7 +289,7 @@ To switch it off: monad next off
   test("off needs no word and no terminal", async () => {
     const monadd = standIn();
     monadd.list_.push({ ...CODEX, agreedAt: "" });
-    expect(await run(["off"], monadd, { interactive: false })).toEqual({ code: 0, out: "Nobody goes on any more: a chat stops where its AI has reached its limit. Chats that another AI has by now stay with it.\n", questions: [] });
+    expect(await run(["off"], monadd, { interactive: false })).toEqual({ code: 0, out: `Nobody goes on any more: a chat stops where its AI has reached its limit. ${STAYS}\n`, questions: [] });
     expect([monadd.calls, monadd.list_]).toEqual([["keep "], []]);
     expect(await failure(["off", "codex"], monadd)).toContain("monad next off takes nothing else");
   });
