@@ -44,7 +44,7 @@ import { type PhoneResponse, TestPhone } from "./fixtures/proof-phone.ts";
 import { waitFor } from "./helpers.ts";
 
 /**
- * The next AI at a limit, as a paired phone has it (next-v1): the list, which it can sort, shorten and switch off and nothing else, what
+ * The next AI at a limit, as a paired phone has it (next-v1 and next-v2): the list, which it can sort, shorten and switch off and nothing else, what
  * becomes at a takeover of what it signed before, the way back to the first AI, and what it reads of all that in a session's log. The
  * vendors and the looks at them are the test's, and everything between them and the phone is monadd's. The rules of the list are
  * next.test.ts's, those of the takeover and the return the engine's next-at-limit.test.ts.
@@ -83,8 +83,8 @@ afterEach(async () => {
 
 /** What a test makes of the AIs of one kind. */
 interface Vendor {
-  /** Whether its account is at its limit. */
-  isAtLimit?: boolean;
+  /** Whether its account is at its limit. "at once": before it did anything for the message. */
+  isAtLimit?: boolean | "at once";
   /** Before its program has ended. */
   closing?: () => Promise<void>;
 }
@@ -150,8 +150,10 @@ async function setup(server: ServerLook = { is: "ollama", models: [{ name: "qwen
           await new Promise<void>((resolve) => ends.push(resolve));
           return { stopReason: "end_turn" };
         }
-        says("I look.", "claude 1");
-        hooks.onUpdate(toolCall("vendor", "call 1") as never);
+        if (vendor().isAtLimit !== "at once") {
+          says("I look.", "claude 1");
+          hooks.onUpdate(toolCall("vendor", "call 1") as never);
+        }
         says(SAID, "claude 2");
         throw new LimitReachedError(-32003, SAID, { errorKind: "rate_limit", poolId: "plan" }, UNTIL);
       },
@@ -227,7 +229,7 @@ async function setup(server: ServerLook = { is: "ollama", models: [{ name: "qwen
     });
   };
   return {
-    ...{ cwd, dbPath, store, manager, projects, project, door, phone, vendors, waits, session, say, end, stoodIn },
+    ...{ cwd, dbPath, store, manager, projects, project, door, phone, vendors, waits, agree, session, say, end, stoodIn },
     asks,
     /** Whether the agent that has the session now is let change a file there without a question. Ends that question, if there is one. */
     changesUnasked: async (id: string): Promise<boolean> => {
@@ -345,11 +347,25 @@ describe("next-examples.json", () => {
     expect(alike(log)).toEqual(alike(examples.log));
     // A phone that reads pages gets the same events, since no message here came in more than one piece.
     expect(alike(there(page.events))).toEqual(alike(examples.log));
+
+    // The list is switched off by now. Each of these is a chat of its own, and in the last one the message is a command.
+    s.vendors["claude-acp"] = { isAtLimit: "at once" };
+    const turns: Record<string, unknown> = {};
+    for (const [next, list, text] of [["off", [], "Mend it."], ["nobody", [{ ...QWEN, name: "qwen3:8b" }], "Mend it."], ["not_here", [{ ...QWEN, name: "qwen3:8b" }], "/compact"]] as const) {
+      s.agree(...list);
+      const chat = await s.session(CLAUDE);
+      manager.submit(chat, { promptId: crypto.randomUUID(), text, deviceId: by.deviceId });
+      await waitFor(() => !manager.inTurn(chat), "the end of the turn");
+      const { events } = EventPageSchema.parse((await phone.send("GET", `/app/v1/sessions/${chat}/events?before=end`)).json);
+      turns[next] = there(events.slice(events.findIndex(({ kind }) => kind === "prompt")));
+    }
+    expect(alike(turns)).toEqual(alike(examples.turnsAtLimit));
   });
 
   test("the machine says that it has all of it", async () => {
     const { phone } = await setup();
-    expect(MachineResponseSchema.parse((await phone.machine()).json).capabilities).toContain(examples.capability);
+    const { capabilities } = MachineResponseSchema.parse((await phone.machine()).json);
+    expect(capabilities.filter((each) => each.startsWith("next-"))).toEqual(["next-v1", examples.capability]);
   });
 });
 
