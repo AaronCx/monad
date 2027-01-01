@@ -40,7 +40,7 @@ import {
   WORKTREE_META_KEY,
 } from "@aaroncx/protocol";
 import type { AcpHarness, VendorDecides } from "./harness.ts";
-import { orLimit } from "./limit.ts";
+import { orLimit, stillUsedUp, type UsedUpPlan, usedUpPlan } from "./limit.ts";
 import { signalTree } from "./process-tree.ts";
 
 /** _meta key that a permission request has between the vendor's stream and handlePermission: the request as it was sent. */
@@ -147,6 +147,8 @@ const MAY_LAST: unknown[] = ["Read", "Glob", "Grep", "ExitPlanMode"];
 
 /** In what claude-agent-acp tells on the messages of Claude Code that monad wants to have (TOLD_ON in claude.ts). */
 const TOLD_ON_METHOD = "_claude/sdkMessage";
+/** ACP's word on how much an account has left. The SDK has it only among its unstable methods. */
+const QUOTA_UPDATE_METHOD = "quota/status_update";
 /** How often it is looked at whether Claude Code is still there while a workflow of its runs. */
 const LOOK_AT_CLAUDE_MS = 1_000;
 /** An option that nothing has. Setting it changes nothing, and says whether Claude Code is there: only then is it the option that is wrong. */
@@ -220,8 +222,8 @@ function fileSinkToWritable(sink: FileSink): WritableStream<Uint8Array> {
 }
 
 export interface AcpClientBackendOptions {
-  /** What people call it, and what it calls its modes and options, from its row in the table of harnesses. */
-  harness: Pick<AcpHarness, "name" | "modes" | "options" | "ownEffort" | "decides">;
+  /** What people call it, and what it calls its modes, its options and its plan, from its row in the table of harnesses. */
+  harness: Pick<AcpHarness, "name" | "modes" | "options" | "ownEffort" | "decides" | "planPool">;
   /** The effort that each model has by itself, of a vendor that has no word for it (AcpHarness.ownEffort). */
   effortOf?: (model: string) => string | undefined;
   /** The vendor is to decide by itself, for an interactive session (decision record 0018): then it runs in that mode of its own. */
@@ -446,6 +448,8 @@ export class AcpClientBackend implements SessionBackend {
   private workflow?: ReturnType<typeof Promise.withResolvers<void>>;
   /** Whether there was one at some time since the last message went out. */
   private hadWorkflow = false;
+  /** The plan that the session runs on, where its vendor said last that it is used up (AcpHarness.planPool). It is in no log. */
+  private usedUp?: UsedUpPlan;
 
   private constructor(options: AcpClientBackendOptions, proc: VendorProcess) {
     this.options = options;
@@ -466,7 +470,7 @@ export class AcpClientBackend implements SessionBackend {
     const { writable, readable } = ndJsonStream(fileSinkToWritable(proc.stdin), proc.stdout);
     const noting = new TransformStream<AnyMessage, AnyMessage>({ transform: (message, out) => out.enqueue(withSent(message)) });
     const stream = { writable, readable: readable.pipeThrough(noting) };
-    backend.connection = client({ name: "monad-daemon" })
+    const app = client({ name: "monad-daemon" })
       .onNotification(methods.client.session.update, (ctx) => {
         backend.handleUpdate(ctx.params);
       })
@@ -475,8 +479,15 @@ export class AcpClientBackend implements SessionBackend {
       })
       .onRequest(methods.client.session.requestPermission, (ctx) =>
         backend.handlePermission(ctx.params, ctx.signal),
-      )
-      .connect(stream);
+      );
+    const { planPool } = options.harness;
+    if (planPool !== undefined) {
+      // An error that comes after an update is judged after it: the SDK hands on one message at a time, and this waits for nothing.
+      app.onNotification(QUOTA_UPDATE_METHOD, (params: unknown) => params, (ctx) => {
+        backend.usedUp = usedUpPlan(ctx.params, backend.model, planPool);
+      });
+    }
+    backend.connection = app.connect(stream);
     options.signal?.addEventListener("abort", () => backend.connection.close(), { once: true });
     try {
       const { clientInfo } = options;
@@ -735,11 +746,17 @@ export class AcpClientBackend implements SessionBackend {
     return efforts.includes(ULTRACODE_EFFORT) && valuesOf(ultracode).includes("on") ? [...efforts, ULTRACODE] : efforts;
   }
 
+  /** The model that runs now, as the vendor's option names it. */
+  private get model(): string | undefined {
+    const model = this.configOptions?.find(({ id }) => id === this.options.harness.options.model)?.currentValue;
+    return typeof model === "string" ? model : undefined;
+  }
+
   /** The effort that a session without one of its own gets, or undefined where the vendor has that already. */
   private ownEffort(): string | undefined {
     const { effortOf, harness } = this.options;
-    const model = this.configOptions?.find(({ id }) => id === harness.options.model)?.currentValue;
-    return effortOf && typeof model === "string" ? effortOf(model) : this.effortSet ? harness.ownEffort : undefined;
+    const { model } = this;
+    return effortOf && model !== undefined ? effortOf(model) : this.effortSet ? harness.ownEffort : undefined;
   }
 
   /** The model and effort of the next prompt, which sets them before it goes out (applyOptions). */
@@ -822,12 +839,13 @@ export class AcpClientBackend implements SessionBackend {
       this.options.hooks.onUpdate({ sessionId: this.options.monadSessionId, update: { sessionUpdate: "current_mode_update", currentModeId: this.modeId } });
     }
     this.hadWorkflow = this.workflow !== undefined;
+    this.usedUp = stillUsedUp(this.usedUp, this.model);
     const sent = this.connection.agent.request(methods.agent.session.prompt, {
       ...params,
       sessionId: this.requireVendorSessionId(),
     });
     const response = await sent.catch((error: unknown) => {
-      throw orLimit(error, this.options.harness.name);
+      throw orLimit(error, this.options.harness.name, this.usedUp);
     });
     // Without what the agents of a workflow use from here on, and what Claude says of it afterwards. The answer to the next message has it, if
     // the workflow still runs then or was stopped, and none if it had ended (measured on 0.119.2).

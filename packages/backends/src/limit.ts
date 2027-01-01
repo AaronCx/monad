@@ -41,7 +41,7 @@ function poolOf({ poolId }: Record<string, unknown>): string | undefined {
  *   A burst has the same code and the same RATE_LIMIT, after three minutes of trying again, and no pool. With a key instead of a
  *   plan both have another code.
  * - codex-acp names the plan's pool only where the account's server sent a header that says so (CREDITS). It names nothing for a key
- *   without money, for a plan that Codex is no part of, and where the account's server did not say how much of the plan is used.
+ *   without money, and for a plan that Codex is no part of. What it sent before the error can tell more (usedUpPlan).
  * - opencode has one name, `provider.quota`, for a plan, for a key without money, and for a burst where the provider calls that a
  *   quota too, and it has no pools. So it names none.
  *
@@ -54,17 +54,52 @@ function namesAPlan(data: Record<string, unknown>): boolean {
   return pool !== undefined && pool !== CREDITS;
 }
 
+/** A plan whose vendor says that it is used up, for the model that runs on it, and when it can go on, where the vendor has a time. */
+export type UsedUpPlan = { model?: string; resetsAt?: string };
+
+const recordsOf = (value: unknown): Array<Record<string, unknown>> =>
+  Array.isArray(value) ? value.filter((each) => typeof each === "object" && each !== null) : [];
+
+/**
+ * What ACP's `quota/status_update` says of the plan that `model` runs on, where that is used up: a window of it is "exceeded". Of
+ * several the last one to begin anew counts, and where one of them has no time nobody knows when that is. Nothing else of the update
+ * is kept, no percentage and no other pool.
+ *
+ * codex-acp goes by the pool that has the name of the model, where there is one, and by `ordinary` otherwise (exceededData in its
+ * AccountQuota), so this does too. Credits are another pool.
+ */
+export function usedUpPlan(update: unknown, model: string | undefined, ordinary: string): UsedUpPlan | undefined {
+  const pools = recordsOf((update as { pools?: unknown } | undefined)?.pools);
+  const pool = pools.find(({ poolId }) => poolId === (model ?? ordinary)) ?? pools.find(({ poolId }) => poolId === ordinary);
+  const full = recordsOf(pool?.meters).filter(({ status }) => status === "exceeded");
+  if (full.length === 0) {
+    return undefined;
+  }
+  const last = Math.max(...full.map(({ resetsAt }) => (typeof resetsAt === "string" ? Date.parse(resetsAt) : Number.NaN)));
+  return { model, ...(Number.isNaN(last) ? {} : { resetsAt: new Date(last).toISOString() }) };
+}
+
+/**
+ * What of `plan` still holds as the next message goes out to `model`. codex-acp does not say the same twice: where a second message
+ * meets the same limit, only the error comes (measured on 2.17.0). So what it said before a message holds for as long as its own time
+ * is ahead, and for the same model, and nothing else from before does.
+ */
+export function stillUsedUp(plan: UsedUpPlan | undefined, model: string | undefined): UsedUpPlan | undefined {
+  const wait = plan && waitOf(plan, Date.now());
+  return wait !== undefined && wait > 0 && plan?.model === model ? plan : undefined;
+}
+
 /**
  * What the engine gets for the error that an answer failed with: a LimitReachedError with its code, its words and its data where
  * the account of the vendor is at a limit, and the same error otherwise. An account without money is at none: nobody knows when
  * it goes on. Where the error can be about either it is none too, because a chat must not go to another company over a key that
- * nobody paid for. A burst is none, because it is over in minutes.
+ * nobody paid for. A burst is none, because it is over in minutes. `plan` is for an error that names no plan or no time itself.
  *
  * monadd's log has a line for each error about a limit, also for one that does not count: no vendor sends a real one for a test,
- * and where one comes in another form than this expects, the line shows it. The vendor's words are not in it,
- * nothing that names an account, and no pool by its name but CREDITS: others can have the names of the account's server.
+ * and where one comes in another form than this expects, the line shows it. It is about the error alone. The vendor's words are not
+ * in it, nothing that names an account, and no pool by its name but CREDITS: others can have the names of the account's server.
  */
-export function orLimit(error: unknown, harness: string): unknown {
+export function orLimit(error: unknown, harness: string, plan?: UsedUpPlan): unknown {
   if (!(error instanceof RequestError)) {
     return error;
   }
@@ -77,7 +112,7 @@ export function orLimit(error: unknown, harness: string): unknown {
   const now = Date.now();
   const wait = waitOf(data, now);
   const lasts = wait !== undefined && wait > A_LITTLE_MS;
-  const isLimit = name === CHATGPT_LIMIT || (code === QUOTA_EXCEEDED && (lasts || namesAPlan(data)));
+  const isLimit = name === CHATGPT_LIMIT || (code === QUOTA_EXCEEDED && (lasts || namesAPlan(data) || plan !== undefined));
   const pool = poolOf(data);
   const facts = [
     `code ${code}`,
@@ -88,6 +123,7 @@ export function orLimit(error: unknown, harness: string): unknown {
   ];
   const what = isLimit ? "reached a limit of its account" : "stopped at a limit that monad does not take for one of its account";
   console.error(`monadd: ${harness} ${what}: ${facts.join(", ")}`);
-  const until = wait === undefined ? undefined : new Date(now + wait).toISOString();
+  const ends = wait ?? (plan && waitOf(plan, now));
+  const until = ends === undefined ? undefined : new Date(now + ends).toISOString();
   return isLimit ? new LimitReachedError(code, message, error.data, until) : error;
 }

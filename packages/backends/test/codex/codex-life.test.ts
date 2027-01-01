@@ -632,6 +632,26 @@ describe("a limit of the account", () => {
 
   const NO_LIMIT = "monadd: Codex stopped at a limit that monad does not take for one of its account: code -32003";
 
+  test("where its error speaks of missing credits, what the adapter sent before it says that the plan is used up; also for the next message, for which it says nothing more", async () => {
+    const { bench, monad, logged } = setUp();
+    const id = await monad.open();
+    const soon = Math.floor(Date.now() / 1000) + 3 * 3_600;
+    const withoutType = (week: number) => {
+      const { headers, ...rest } = usedUp(soon, week);
+      const { "x-codex-rate-limit-reached-type": _, ...windows } = headers;
+      return { ...rest, headers: windows };
+    };
+    for (const [week, seconds] of [[40, soon], [40, soon], [100, soon + 86_400], [100, soon + 86_400]] as const) {
+      bench.model.refuse = withoutType(week);
+      const error = await prompt(monad, id);
+      expect([error instanceof LimitReachedError, (error as Error).message]).toEqual([true, expect.stringMatching(/^You.ve hit your usage limit\. .* try again at /)]);
+      expect((error as LimitReachedError).until).toBe(new Date(seconds * 1000).toISOString());
+    }
+    // The line is about the error alone: nothing of the update is in the log of monadd or of the chat.
+    expect(new Set(logged().split("\n"))).toEqual(new Set(["monadd: Codex reached a limit of its account: code -32003, pool credits, without a time"]));
+    expect(JSON.stringify(monad.store.replay(id))).not.toMatch(/resetsAt|usedPercent|exceeded/);
+  }, LIMIT);
+
   test("without a word of the windows the adapter says no more than of a key without money: it is no limit, and the log has one line of it", async () => {
     const { bench, monad, logged } = setUp();
     const id = await monad.open();
@@ -671,17 +691,6 @@ describe("a limit of the account", () => {
     bench.model.refuse = { status: 429, body: { error: { type: "rate_limit_exceeded", code: "rate_limit_exceeded", message: "Slow down" } } };
     const error = await prompt(monad, id);
     expect([error instanceof LimitReachedError, (error as Error).message]).toEqual([false, "Codex could not finish this answer. What it says about it is above."]);
-  }, LIMIT);
-
-  test("a plan of which the account's server does not say that it is reached looks like missing credits: it is no limit, and the log names them", async () => {
-    const { bench, monad, logged } = setUp();
-    const id = await monad.open();
-    const { headers, ...rest } = usedUp(Math.floor(Date.now() / 1000) + 3 * 3_600, 40);
-    const { "x-codex-rate-limit-reached-type": _, ...windows } = headers;
-    bench.model.refuse = { ...rest, headers: windows };
-    const error = await prompt(monad, id);
-    expect([error instanceof LimitReachedError, (error as Error).message]).toEqual([false, expect.stringMatching(/^You.ve hit your usage limit\. .* try again at /)]);
-    expect(logged()).toBe(`${NO_LIMIT}, pool credits, without a time`);
   }, LIMIT);
 
   /** The adapter's answer as the message is on its way. Codex can refuse one before it has begun a turn with it. */

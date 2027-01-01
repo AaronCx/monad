@@ -49,6 +49,12 @@ export interface AcpHarness extends Harness {
   decides?: VendorDecides;
   /** The ids of the vendor's session options for the model and the effort, and of the one that is "on" for ULTRACODE. */
   options: Record<"model" | "effort", string> & { ultracode?: string };
+  /**
+   * The pool of its plan in ACP's `quota/status_update`. Only a vendor with one here is listened to, because its error does not always
+   * say that the plan is used up, and monad keeps nothing of the update but that and until when (usedUpPlan). Claude Code's adapter sends
+   * the same updates. Its error names the plan by itself, and whether monad may read how much is left of that plan is not decided.
+   */
+  planPool?: string;
   /** The effort that gives the choice back to the vendor. Absent where it has none (AcpClientBackendOptions.effortOf). */
   ownEffort?: string;
   /**

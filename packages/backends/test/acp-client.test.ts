@@ -524,6 +524,101 @@ describe("a vendor that says that its account is at a limit", () => {
     expect(own).toEqual([`${REACHED}: code -32003, with a pool, without a time`]);
   });
 
+  describe("and sends ACP's quota/status_update before its error", () => {
+    /** A pool whose windows begin anew at these times, each one used up where it says so. */
+    const pool = (poolId: string, ...windows: Array<[status: "ok" | "exceeded", resetsAt?: string]>) => ({
+      poolId,
+      meters: windows.map(([status, resetsAt], index) => ({ meterId: `window-${index}`, usedPercent: 100, status, ...(resetsAt && { resetsAt }) })),
+    });
+    const CREDITS = pool("credits", ["exceeded"]);
+    const NOTHING_SAID = codexs();
+
+    /** Sends messages to one agent that has a plan in the pool "codex", and gives what monad knows of the limit after each. */
+    async function talk(messages: Array<{ pools?: unknown; failure?: Failure; model?: string }>, harness: Partial<typeof CLAUDE_HARNESS> = { planPool: "codex" }) {
+      const said: string[] = [];
+      const log = spyOn(console, "error").mockImplementation((...line) => void said.push(line.join(" ")));
+      const backend = await AcpClientBackend.start({
+        harness: { name: "Codex", options: CLAUDE_HARNESS.options, ...harness },
+        command: fakeCommand(),
+        cwd: process.cwd(),
+        monadSessionId: "monad-session",
+        hooks: {
+          onUpdate: ({ update }) => void (update.sessionUpdate !== "available_commands_update" && said.push(JSON.stringify(update))),
+          requestPermission: () => Promise.reject(new Error("not asked")),
+          setAgentSessionId() {},
+          onError: ({ message }) => void said.push(message),
+          onVendorModeChange() {},
+          replayLog: () => [],
+        },
+        env: process.env,
+        sessionMeta: {},
+      });
+      try {
+        await backend.newSession();
+        const known: string[] = [];
+        for (const { pools, failure = NOTHING_SAID, model } of messages) {
+          backend.useOptions({ backend: "codex-acp", model });
+          const text = `${pools === undefined ? "" : `fake-agent:quota=${JSON.stringify(pools)}\n`}fake-agent:fail=${JSON.stringify(failure)}`;
+          const error = await backend.prompt(textPrompt("monad-session", text), () => {}).catch((thrown: unknown) => thrown);
+          expect((error as RequestError).toErrorResponse()).toEqual({ data: undefined, ...failure });
+          known.push(error instanceof LimitReachedError ? (error.until ?? "nobody knows") : "no limit");
+        }
+        return { known, said };
+      } finally {
+        log.mockRestore();
+        await backend.close();
+      }
+    }
+    const [soon, later] = [inMs(3 * 60 * MINUTE), inMs(2 * DAY)];
+
+    test("the plan is used up until the last of its full windows begins anew, where the error says nothing of it, and nothing of that is told on", async () => {
+      for (const [pools, until] of [
+        [[pool("codex", ["exceeded", soon], ["ok", later])], soon],
+        [[pool("codex", ["exceeded", later], ["exceeded", soon]), CREDITS], later],
+        [[pool("codex", ["exceeded", soon], ["exceeded"])], "nobody knows"],
+        [[pool("codex", ["exceeded", inMs(400 * DAY)])], "nobody knows"],
+      ] as const) {
+        const { known, said } = await talk([{ pools }]);
+        expect({ pools, known }).toEqual({ pools, known: [until] });
+        expect(said).toEqual(["monadd: Codex reached a limit of its account: code -32003, without a pool, without a time"]);
+      }
+    }, 30_000);
+
+    test("what the error says itself goes first, and an error of another kind stays one", async () => {
+      const pools = [pool("codex", ["exceeded", later])];
+      const { known } = await talk([
+        { pools, failure: codexs({ poolId: "codex", resetsAt: soon }) },
+        { pools, failure: codexs({ poolId: "codex" }) },
+        { pools, failure: codexs({ poolId: "credits" }) },
+        { pools, failure: { code: -32603, message: "Internal error", data: { message: "Codex turn failed." } } },
+      ]);
+      expect(known).toEqual([soon, later, later, "no limit"]);
+    }, 30_000);
+
+    test("no window that is used up, missing credits and another pool are none; the pool of the model goes before the plan's ordinary one", async () => {
+      const full = ["exceeded", soon] as ["exceeded", string];
+      for (const pools of [[], "none", [null, 5], [{ poolId: "codex" }], [pool("codex", ["ok", soon]), CREDITS], [pool("credits", full)], [pool("another", full)], [pool("haiku", full)], [pool("sonnet", ["ok", soon]), pool("codex", full)]]) {
+        expect({ pools, known: (await talk([{ pools, model: "sonnet" }])).known }).toEqual({ pools, known: ["no limit"] });
+      }
+      expect((await talk([{ pools: [pool("codex", ["ok", soon]), pool("sonnet", full)], model: "sonnet" }])).known).toEqual([soon]);
+    }, 60_000);
+
+    test("the next message has the same limit without another word, until the time of it, a new word or another model", async () => {
+      const pools = [pool("codex", ["exceeded", soon])];
+      expect((await talk([{ pools }, {}, { pools: [pool("codex", ["ok", later])] }, {}])).known).toEqual([soon, soon, "no limit", "no limit"]);
+      expect((await talk([{ pools, model: "haiku" }, { model: "sonnet" }, { model: "haiku" }])).known).toEqual([soon, "no limit", "no limit"]);
+      const past = inMs(-MINUTE);
+      expect((await talk([{ pools: [pool("codex", ["exceeded", past])] }, {}])).known).toEqual([past, "no limit"]);
+      expect((await talk([{ pools: [pool("codex", ["exceeded"])] }, {}])).known).toEqual(["nobody knows", "no limit"]);
+    }, 60_000);
+
+    test("monad does not listen to Claude Code's", async () => {
+      expect(CLAUDE_HARNESS.planPool).toBeUndefined();
+      const { known } = await talk([{ pools: [pool("plan", ["exceeded", soon]), pool("codex", ["exceeded", soon])] }], { planPool: CLAUDE_HARNESS.planPool });
+      expect(known).toEqual(["no limit"]);
+    });
+  });
+
   test("a close that comes first is the end of the turn", async () => {
     const store = makeStore();
     const manager = makeManager(store);
