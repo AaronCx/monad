@@ -66,6 +66,15 @@ extension TakesPhotos {
         let fits = size + textLeft - Self.spare
         return (textLeft < 0 && fits >= Self.least ? fits : size / 2) & ~1023
     }
+    public func part(of id: UUID) -> Int? { tray.items.first { $0.id == id }.flatMap(part(of:)) }
+
+    /// The rest is taken out of the message. `text`: of the same file, as the screen shows it. So its bytes are here.
+    public func keep(_ end: FileName.End, of id: UUID, _ text: FileText) {
+        guard let item = tray.items.first(where: { $0.id == id }), let file = item.file, item.sha256 == text.file.sha256, let most = part(of: item),
+            let left = end == .first ? text.file.first(most) : text.file.last(most)
+        else { return }
+        tray.shorten(id, to: left, as: FileName.part(end, of: file.name))
+    }
 
     // MARK: A question
 

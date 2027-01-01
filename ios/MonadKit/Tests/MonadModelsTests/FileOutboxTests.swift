@@ -296,13 +296,47 @@ import Testing
         await stage.end()
     }
 
+    /// Beside a model that cannot see the button still adds files. With five it adds nothing, and that is why then, also where a photo of them cannot go.
+    @Test(arguments: [false, true]) func whyTheButtonForBothDoesNothing(hasPhoto: Bool) async throws {
+        let stage = try await open(on: Self.llama), talk = stage.talk, most = "A message has at most 5 photos and files."
+        for number in 1...4 { await stage.choose(files: .text("\(number).log", "\(number)")) }
+        #expect(talk.whyNothingMore == nil && talk.whyNoMore != nil)
+        if hasPhoto { await stage.choose(Self.one) } else { await stage.choose(files: .text("5.log", "5")) }
+        talk.tray.asksWhy = true
+        #expect(talk.whyNothingMore == most && talk.photoNotice == (hasPhoto ? "llama cannot see photos. Choose another model, or take the photos out. \(most)" : most))
+        await stage.end()
+    }
+
+    /// As with photos: the computer has the conversation only for as long as somebody holds it.
+    @Test func whoeverGoesBackWhileAFileIsReadLosesNone() async throws {
+        let host = FakeMachine(name: "Studio"), gate = Gate(), sha256 = try Self.hash(Self.logWords)
+        await host.set(takesPhotos: true)
+        await host.set(takesFiles: true)
+        let session = await host.tell("a"), app = try await app(with: host), machine = app.machines[0]
+        weak var gone: ConversationModel?
+        do {
+            let talk = machine.conversation(session)
+            gone = talk
+            await talk.open()
+            talk.addFiles([.text("build.log", Self.logWords, behind: gate)])
+            try await eventually("it is read") { await gate.isWaitedFor }
+            await talk.close()
+        }
+        await gate.open()
+        try await eventually("it is kept, and the conversation goes") {
+            let kept = try await machine.store.picture(sha256, in: session)
+            return gone == nil && kept != nil
+        }
+        await app.end()
+    }
+
     @Test func fiveOfBothAreAllThatFit() async throws {
         let stage = try await open(), talk = stage.talk
         await stage.choose(files: Self.log)
         await stage.choose(Self.one, Self.two, .tiny(3))
         #expect(talk.whyNoMore == nil)
         await stage.choose(.tiny(4))
-        #expect(talk.whyNoMore == "A message has at most 5 photos and files.")
+        #expect(talk.whyNoMore == "A message has at most 5 photos and files." && talk.whyNothingMore == talk.whyNoMore)
         for sha256 in [try Self.hash(Self.logWords), Self.one.sha256] { talk.tray.lost(sha256) }
         #expect(talk.whyNotThese == "A photo or file is not on Studio any more. Take it out, or choose it again.")
         await stage.end()

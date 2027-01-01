@@ -410,6 +410,23 @@ import Testing
         #expect(field.names == ["b.log"])
     }
 
+    /// On the screen that shows the text. So the bytes are here, and a text that came late can be that of the file as it was.
+    @Test func eitherEndOfItStays() async throws {
+        let field = FileField(), lines = (1000..<5000).map { "\($0)\n" }, words = lines.joined()
+        await field.tray.add(files: [.text("a.log", words), .text("small.log", "b")])
+        let id = field.tray.items[0].id, whole = FileText(try #require(TextFile(Data(words.utf8))))
+        #expect(field.part(of: id) == 9216 && field.part(of: field.tray.items[1].id) == nil && field.part(of: UUID()) == nil)
+        field.keep(.last, of: id, whole)
+        #expect(field.names[0] == "Last part of a.log" && field.made.last == Data(lines.suffix(1843).joined().utf8) && field.sizes[0] == 9215)
+        let made = field.made.count
+        field.keep(.first, of: id, whole)
+        field.keep(.first, of: field.tray.items[1].id, FileText(try #require(TextFile(Data("b".utf8)))))
+        #expect(field.names == ["Last part of a.log", "small.log"] && field.made.count == made)
+        await field.tray.add(files: [.text("b.log", words)])
+        field.keep(.first, of: field.tray.items[2].id, whole)
+        #expect(field.names == ["Last part of a.log", "small.log", "First part of b.log"] && field.made.last == Data(lines.prefix(1843).joined().utf8))
+    }
+
     /// The way of a real one, from where it lies.
     @Test func whatSomebodyPickedIsRead() async throws {
         let folder = URL.temporaryDirectory.appending(path: "files-\(UUID().uuidString)"), field = FileField()

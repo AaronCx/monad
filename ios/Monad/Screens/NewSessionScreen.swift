@@ -23,8 +23,8 @@ struct NewSessionScreen: View {
     /// On the first row of who says yes.
     @AccessibilityFocusState private var isAtWho: Bool
     @FocusState private var isWriting: Bool
-    /// The photos of the phone are open.
-    @State private var isPicking = false
+    /// The photos or the files of the phone are open.
+    @State private var picking: Picking?
     /// The photo or the file that is shown large.
     @State private var large: ShownPhoto?
     /// Some that were chosen are not there yet, after a second.
@@ -102,8 +102,10 @@ struct NewSessionScreen: View {
         .disabled(new.isBusy)
         .background { Look.page.ignoresSafeArea() }
         .bottomBar { foot }
-        .measuresVisibleArea(isCovered: isPicking || large != nil)
-        .showsPhotos(of: new, isPicking: $isPicking, large: $large, isSlow: $isLoadingLong, isWriting: $isWriting)
+        .measuresVisibleArea(isCovered: picking != nil || large != nil || new.question != nil)
+        .showsPhotos(
+            of: new, picking: $picking, large: $large, isSlow: $isLoadingLong, isWriting: $isWriting,
+            mayAsk: new.trail.isEmpty && new.page == nil && new.wordPage == nil)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onChange(of: new.placeNotice, initial: true) { announce(new.placeNotice) }
         // What is left of a refusal once another model is chosen was heard with it.
@@ -139,7 +141,7 @@ struct NewSessionScreen: View {
             layout {
                 TextField("What should it do?", text: $new.text, prompt: Text("What should it do?").foregroundStyle(Look.quiet), axis: .vertical).lineLimit(3...8)
                     .foregroundStyle(Look.ink).focused($isWriting)
-                AddPhotosButton(photos: new, isPicking: $isPicking).padding(isLarge ? 0 : -6)
+                AddPhotosButton(photos: new, picking: $picking).padding(isLarge ? 0 : -6)
             }
         }
         .padding(Look.Gap.large).card()
