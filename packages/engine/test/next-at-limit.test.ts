@@ -7,7 +7,7 @@ import { type ContentBlock, type PromptResponse, RequestError } from "@agentclie
 import { plannedCommands } from "@aaroncx/checks";
 import { CUT_OFF_META_KEY, type ErrorPayload, type EventRecord, type SessionRecord, sha256Hex, type TurnEndedPayload } from "@aaroncx/protocol";
 import { checksBinding } from "../src/checks-binding.ts";
-import { aiOf, type NextAi } from "../src/next-tables.ts";
+import { aiOf, type NextAi, writeNextAis } from "../src/next-tables.ts";
 import {
   type BackendHooks,
   BackendSetupError,
@@ -1104,6 +1104,33 @@ describe("as the next one takes the message", () => {
     turn.end(atLimit());
     await s.isOver(id);
     expect(s.log(id).at(-1)).toContain("Nobody could take over: Codex was taken off the list or changed there.");
+  });
+
+  test("a list that the command line changes in the very last moment counts as it is then", async () => {
+    const list = [CODEX, OPENCODE];
+    for (const [changed, ends] of [
+      [[OPENCODE], `line: ${CLAUDE_AT_LIMIT} Codex was taken off the list or changed there, so opencode goes on here with your message.`],
+      [[{ ...CODEX, mark: "elsewhere" }], `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex was taken off the list or changed there. ${NOT_FINISHED}`],
+    ] as const) {
+      const s = monad({ list });
+      const id = await s.session();
+      s.manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" });
+      const turn = await s.ask(id, "Mend it.", { signed: true, permissions: "skip" });
+      let isWritten = false;
+      // That the chat asks again is said once Codex was judged, and before the chat is written to be its own.
+      const onEvent = ({ kind }: EventRecord) => {
+        if (kind === "permissions_changed" && !isWritten) {
+          isWritten = true;
+          writeNextAis(join(s.home, "monad.db"), [...changed]);
+        }
+      };
+      s.manager.attach(id, { onEvent, requestPermission: () => new Promise(() => {}) });
+      turn.end(atLimit());
+      await until(() => s.turns.length === 2 || !s.manager.inTurn(id), "the next AI, or the end of the turn");
+      expect([isWritten, s.log(id).slice(1)]).toEqual([true, ["person: Mend it.", "asks: true, handover", ends]]);
+      expect([s.turns.slice(1).map(({ record }) => record.backend), s.has(id)]).toEqual(changed[0] === OPENCODE ? [["opencode-acp"], "opencode-acp"] : [[], "claude-acp"]);
+      await s.end();
+    }
   });
 
   test("a chat in which nothing asked asks again, and the message that was signed for that goes on", async () => {

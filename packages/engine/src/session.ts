@@ -707,6 +707,8 @@ const OTHER_MODE = "the mode of this session was switched";
 const NO_PHONE = "a phone cannot write to this session any more";
 /** The same where an AI was to go on with a message (Takeover) and is not any more. */
 const NOT_WANTED = "this AI is not to go on with the message any more";
+/** Why one does not go on that the person's list has no more, or with another model or place. */
+const NOT_LISTED = "was taken off the list or changed there";
 /** How long git may take to give the package.json of a session's base (freezeExecAllowlist). */
 const GIT_WAIT_MS = 10_000;
 /** What `promptsLetOut` goes by. */
@@ -2903,9 +2905,7 @@ export class SessionManager {
     const { entry } = takeover.next as NextToGoOn;
     takeover.isOff = this.whyNobody(session);
     if (takeover.isOff === undefined) {
-      const listed = this.store.next.list().find(({ ai }) => ai === entry.ai);
-      const isSame = listed !== undefined && isDeepStrictEqual(runOptions(listed), runOptions(entry)) && listed.mark === entry.mark;
-      const why = isSame ? whyPassedOver(entry, undefined, this.next?.receiverOf(entry), []) : "was taken off the list or changed there";
+      const why = this.isListed(entry) ? whyPassedOver(entry, undefined, this.next?.receiverOf(entry), []) : NOT_LISTED;
       if (why !== undefined) {
         takeover.failed.set(entry.ai, `${entry.name} ${why}`);
       }
@@ -2913,6 +2913,12 @@ export class SessionManager {
     if (takeover.isOff !== undefined || takeover.failed.has(entry.ai)) {
       throw new Error(NOT_WANTED);
     }
+  }
+
+  /** Whether the list has this one still as it was chosen: on the same model, and as what the person agreed to. */
+  private isListed(entry: NextAi): boolean {
+    const listed = this.store.next.list().find(({ ai }) => ai === entry.ai);
+    return listed !== undefined && isDeepStrictEqual(runOptions(listed), runOptions(entry)) && listed.mark === entry.mark;
   }
 
   /**
@@ -2932,7 +2938,14 @@ export class SessionManager {
       handover: changeTo(takeover, entry),
     };
     try {
-      this.appendAndPublish(id, "error", line, () => this.store.next.passOn(id, { was: from.from, to: entry, limitedUntil: from.until, isAtNoLimit, agreed }));
+      this.appendAndPublish(id, "error", line, () => {
+        this.store.next.passOn(id, { was: from.from, to: entry, limitedUntil: from.until, isAtNoLimit, agreed });
+        // The command line writes the list by itself (writeNextAis). From here on it cannot any more: this step has the database alone.
+        if (!this.isListed(entry)) {
+          takeover.failed.set(entry.ai, `${entry.name} ${NOT_LISTED}`);
+          throw new Error(NOT_WANTED);
+        }
+      });
     } catch (error) {
       if (error instanceof BackendChangedError) {
         takeover.isOff = "another monad gave this session to another AI meanwhile";
