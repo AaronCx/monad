@@ -195,12 +195,13 @@ describe.skipIf(process.platform === "win32")("a version manager's shim under th
   });
 
   test.each([
-    ["which is ended with it", "/bin/sleep 300 &"],
+    ["which is ended with it", "/bin/sleep 300 &\necho $! > started"],
     // One that leads a session of its own is no part of it any more. It is not waited for.
-    ["which got away from it", "/usr/bin/perl -MPOSIX -e 'POSIX::setsid(); sleep 300' &"],
+    ["which got away from it", `/usr/bin/perl -MPOSIX -e 'POSIX::setsid(); open(my $file, ">", "started"); print $file "$$\\n"; close($file); sleep 300' &`],
   ])("leaves a program running that holds its output open, %s", async (what, starts) => {
     const real = node("installs/22/bin/node");
-    const leaves = shim("asdf/shims/node", `${starts}\necho $! > '${join(root, "started")}'\n/bin/sleep 0.3\nexec '${real}' "$@"`);
+    // It goes on once that one runs, and has got away: the first perl of a computer takes its time.
+    const leaves = shim("asdf/shims/node", `cd '${root}'\n${starts}\nuntil [ -s started ]; do /bin/sleep 0.02; done\n/bin/sleep 0.3\nexec '${real}' "$@"`);
     const began = performance.now();
     try {
       expect(await nodeBehind(leaves, env())).toBe(real);
