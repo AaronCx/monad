@@ -533,7 +533,7 @@ describe("the routes", () => {
 
   test("nobody is put on the list by a request", async () => {
     agree(CODEX);
-    const refused = [{ entries: ["claude-acp"] }, { entries: ["codex-acp", "claude-acp"] }, { entries: ["codex-acp", "codex-acp"] }, { entries: [{ backend: "claude-acp" }] }, { entries: ["codex-acp"], offers: [] }, {}, []];
+    const refused = [{ entries: ["claude-acp"] }, { entries: ["codex-acp", "claude-acp"] }, { entries: ["codex-acp", "codex-acp"] }, { entries: [{ backend: "claude-acp" }] }, { entries: ["codex-acp"], offers: [] }, { entries: [], was: ["codex-acp"] }, {}, []];
     for (const body of refused) {
       const answer = await put(body);
       expect([body, answer.status, answer.body.code, ids()]).toEqual([body, 400, "invalid_request", ["codex-acp"]]);

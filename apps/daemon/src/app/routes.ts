@@ -24,7 +24,7 @@ import {
   PermissionsQuerySchema,
   ProofPairTokenRequestSchema,
   PromptIdSchema,
-  PutNextRequestSchema,
+  PutPhonesNextRequestSchema,
   QuestionKeySchema,
   type QueueQuery,
   QueueQuerySchema,
@@ -702,9 +702,9 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: "/app/v1/next",
     auth: "device",
     handle(ctx) {
-      const body = parseBody(ctx, PutNextRequestSchema);
+      const body = parseBody(ctx, PutPhonesNextRequestSchema);
       if (body) {
-        answer(ctx, ctx.services.next.change(device(ctx), body.entries));
+        answer(ctx, ctx.services.next.change(device(ctx), body));
       }
     },
   },

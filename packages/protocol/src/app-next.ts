@@ -37,12 +37,23 @@ export type NextEntry = z.infer<typeof NextEntrySchema>;
 export const NextListSchema = z.strictObject({ entries: z.array(NextEntrySchema) });
 export type NextList = z.infer<typeof NextListSchema>;
 
+const ids = z.array(z.string().min(1).max(400)).max(NEXT_MAX);
+
 /**
- * Body of PUT /app/v1/next and /v1/app/next: the ids that stay, in their new order. Who is not named goes, and with none the list is off.
- * One that is not on the list, or is named twice, is `invalid_request`, and the list stays as it is.
+ * Body of PUT /v1/app/next, for the computer's own token: the ids that stay, in their new order. Who is not named goes, and with none the
+ * list is off. One that is not on the list, or is named twice, is `invalid_request`, and the list stays as it is.
  */
-export const PutNextRequestSchema = z.strictObject({ entries: z.array(z.string().min(1).max(400)).max(NEXT_MAX) });
+export const PutNextRequestSchema = z.strictObject({ entries: ids });
 export type PutNextRequest = z.infer<typeof PutNextRequestSchema>;
+
+/**
+ * Body of PUT /app/v1/next: the same. `was` (next-v2) are the ids of the list that the phone had shown, in their order. Where the list has
+ * others by now, or another order, that is `invalid_request` too, with a sentence of its own, so nobody takes off or sorts what they have
+ * not seen. A list that is the wanted one already is the answer whatever `was` says, so a request can be sent again. Without `was` the list
+ * is changed whatever it was. A monadd before next-v2 refuses a body that has it.
+ */
+export const PutPhonesNextRequestSchema = PutNextRequestSchema.extend({ was: ids.optional() });
+export type PutPhonesNextRequest = z.infer<typeof PutPhonesNextRequestSchema>;
 
 /** One that can be put on the list at the computer, with what the person agrees to. */
 export const NextOfferSchema = NextEntrySchema.extend({

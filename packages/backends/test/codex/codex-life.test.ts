@@ -625,7 +625,8 @@ describe("a limit of the account", () => {
       expect({ week, says }).toEqual({ week, says: until });
       expect(message).toMatch(/^You.ve hit your usage limit\. /);
       expect((error as LimitReachedError).toErrorResponse()).toEqual({ code: -32603, message, data: undefined });
-      expect(monad.store.replay(id).at(-1)?.payload).toEqual({ message, turn: { backend: "codex-acp" } });
+      const limit = { name: "Codex", ...(until === undefined ? {} : { until }), next: "off" }; // This monad has no list of others.
+      expect(monad.store.replay(id).at(-1)?.payload).toEqual({ message, turn: { backend: "codex-acp" }, limit });
       expect(logged().split("\n").at(-1)).toBe(`monadd: Codex reached a limit of its account: code -32003, with a pool, ${until === undefined ? "without" : "with"} a time`);
     }
   }, LIMIT);

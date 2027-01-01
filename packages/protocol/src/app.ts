@@ -86,6 +86,9 @@ export const APP_CAPABILITIES = [
   // The list of the AIs that go on where another one is at its limit (app-next.ts): read, sorted and shortened. In a summary, who stands in
   // for the AI that the session began with (`standsIn`), and the way back to that one.
   "next-v1",
+  // Two things that an app needs beside that: in the event that ends a turn at a limit, who is at it and why nobody went on (`limit`), and in
+  // a change of the list the one that the phone had shown (`was`). A monadd with next-v1 alone refuses a body with `was`.
+  "next-v2",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */

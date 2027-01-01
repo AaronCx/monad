@@ -164,9 +164,12 @@ export class NextList implements NextAis {
     return known.list.map((agreed) => this.entry(agreed, this.obstacle(agreed, known)));
   }
 
-  /** These of the list stay, in this order. False where one is not on it or is named twice, and then nothing changed. */
-  keep(ids: string[]): boolean {
-    return this.options.store.next.keep(ids);
+  /**
+   * These of the list stay, in this order. False where one is not on it or is named twice, and then nothing changed. Throws
+   * NextListChangedError where the list is not `was` any more, if that is there.
+   */
+  keep(ids: string[], was?: string[]): boolean {
+    return this.options.store.next.keep(ids, was);
   }
 
   /** One of the list, or that could be, and how it stands. What is said of its price goes with the sentence, also while it is away. */

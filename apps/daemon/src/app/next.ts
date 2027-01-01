@@ -1,11 +1,14 @@
-import type { DeviceRecord, DeviceStore } from "@aaroncx/engine";
-import { NEXT_CHANGES_PER_MINUTE, type NextList as PhonesList } from "@aaroncx/protocol";
+import { isDeepStrictEqual } from "node:util";
+import { type DeviceRecord, type DeviceStore, NextListChangedError } from "@aaroncx/engine";
+import { NEXT_CHANGES_PER_MINUTE, type NextList as PhonesList, type PutPhonesNextRequest } from "@aaroncx/protocol";
 import type { NextList } from "../next.ts";
 import { DeviceLimiter } from "./limiter.ts";
 import { no, type Outcome, ok } from "./writing.ts";
 
 /** For an id that is not on the list: somebody can have changed it at the computer or on another phone since this one showed it. */
 const NOT_ON_IT = "The list on the computer is not the one that was shown. Look at it again. Only the computer puts an AI on it: monad next set";
+/** For a change of a list that is another one by now, where the phone said which one it had shown. */
+const MEANWHILE = "The list was changed since this phone showed it, so it was left as it is. Look at it again before you change it.";
 const TOO_OFTEN = "This device changed the list too often. Wait a minute and try again.";
 
 export interface AppNextOptions {
@@ -34,19 +37,27 @@ export class AppNext {
 
   /**
    * PUT /app/v1/next: these stay, in this order. Nothing is waited for before the change, so that it undoes none that came later.
-   * The same list again changes nothing and costs nothing.
+   * The same list again changes nothing and costs nothing, whatever `was` says: a phone asks once more where the answer was lost, and by
+   * then the list is the wanted one. Any other change with `was` is refused where the list is not that one any more.
    */
-  change(device: DeviceRecord, ids: string[]): Outcome<PhonesList> {
+  change(device: DeviceRecord, { entries: ids, was }: PutPhonesNextRequest): Outcome<PhonesList> {
     const { list, devices } = this.options;
     const before = this.now();
-    if (ids.length === before.entries.length && before.entries.every(({ id }, place) => id === ids[place])) {
+    if (isDeepStrictEqual(before.entries.map(({ id }) => id), ids)) {
       return ok(before);
     }
     if (!this.changes.has(device.id)) {
       return no("too_many_changes", new Error(TOO_OFTEN));
     }
-    if (!list.keep(ids)) {
-      return no("invalid_request", new Error(NOT_ON_IT));
+    try {
+      if (!list.keep(ids, was)) {
+        return no("invalid_request", new Error(NOT_ON_IT));
+      }
+    } catch (error) {
+      if (error instanceof NextListChangedError) {
+        return no("invalid_request", new Error(MEANWHILE));
+      }
+      throw error;
     }
     this.changes.take(device.id);
     devices.audit("next_changed", { deviceId: device.id, detail: { entries: ids.join(", ") } });

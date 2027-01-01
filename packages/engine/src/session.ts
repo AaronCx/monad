@@ -29,6 +29,7 @@ import type {
   PermissionsChangedPayload,
   PermissionsReason,
   PermissionsRefusal,
+  ReachedLimit,
   SessionId,
   SessionMode,
   SessionPr,
@@ -246,6 +247,8 @@ export class LimitReachedError extends RequestError {
    * monad ends it, for another one that goes on or because of a Stop.
    */
   leftBehind?: { stays: ErrorPayload; ends?: ErrorPayload };
+  /** Where it ends the turn, what the event says beside the words (ErrorPayload.limit). Only the engine knows why nobody goes on. */
+  ended?: ReachedLimit;
 
   constructor(
     code: number,
@@ -706,6 +709,8 @@ const SHUTTING_DOWN = "monad is shutting down, so no vendor process is started";
 const CLOSED_MEANWHILE = "the session was closed before its vendor process had started";
 /** Why no other AI goes on at a limit where somebody switched the mode meanwhile. */
 const OTHER_MODE = "the mode of this session was switched";
+/** The same where the folder is none any more for which the person agreed to that. */
+const OTHER_FOLDER = "another AI may not go on in this folder any more";
 /** The same where the message is a phone's and would not go out to anybody now (keepsBack). */
 const NO_PHONE = "a phone cannot write to this session any more";
 /** The same where an AI was to go on with a message (Takeover) and is not any more. */
@@ -843,8 +848,8 @@ interface LiveSession {
  * the session stays with the one before, and the log says nothing of a change.
  */
 interface Takeover {
-  /** Who is at it, what the sentences begin with, and what the vendor said, for whoever sent the message. */
-  limit: { ai: string; says: string; error: LimitReachedError };
+  /** Who is at it, also by name, what the sentences begin with, and what the vendor said, for whoever sent the message. */
+  limit: { ai: string; name: string; says: string; error: LimitReachedError };
   /** What the chat's event will say of it, but for who goes on. */
   from: Omit<Handover, "why" | "to">;
   /** That one is at no limit: it was to go on for another one, and its vendor never got the message. */
@@ -2636,7 +2641,7 @@ export class SessionManager {
           if (error instanceof LimitReachedError) {
             session.leftBehind = error.leftBehind;
           }
-          const goesOn = this.next && (await this.nextFor(session, error, runsOn, params.prompt, next, kept));
+          const goesOn = await this.nextFor(session, error, runsOn, params.prompt, next, kept);
           if (goesOn === "stopped") {
             this.tellLimit(session);
             given = undefined;
@@ -2705,7 +2710,8 @@ export class SessionManager {
       if (notSent && message && !session.hadIt && !session.cancelled && !this.takenOver(id)) {
         ended = this.putBack(session, message, notSent, runsOn) ? "ok" : "failed";
       } else {
-        this.appendAndPublish(id, "error", { message: loggedMessage(id, error), ...endOf(session) });
+        const limit = error instanceof LimitReachedError ? error.ended : undefined;
+        this.appendAndPublish(id, "error", { message: loggedMessage(id, error), ...endOf(session), ...(limit && { limit }) });
       }
       this.turnOver(id);
       throw error;
@@ -2720,8 +2726,9 @@ export class SessionManager {
   /**
    * What the next AI of the person's list runs on, for it to go on with the message of the running turn: where the AI that had that reached
    * its limit, where the one that was to go on could not (`tried`), and where the vendor of the one that has it now never got it. "stopped":
-   * somebody ended the turn meanwhile. Undefined where the error is the end of the turn as ever: it is about something else, or this chat is
-   * none in which another AI goes on. Throws the one sentence that says so where nobody of the list can, or is to any more.
+   * somebody ended the turn meanwhile. Undefined where the error is the end of the turn as ever, because it is about something else or
+   * somebody had stopped the turn before. Throws the one that ends it where nobody goes on at the limit: because this chat is none for that
+   * (endsHere), or with one sentence where nobody of the list can, or is to any more.
    *
    * The AI before is ended here, but the session stays with it until the next one takes the message (handOver). Every wait on the way ends
    * at once with a Stop, a close, the end of monadd and another mode, and each AI has only so long (nextStartMs).
@@ -2751,14 +2758,15 @@ export class SessionManager {
     } else if (!session.sent || isStopped()) {
       return undefined;
     } else if (error instanceof LimitReachedError) {
-      if (!this.mayGoOn(session, error, runsOn, prompt)) {
-        return undefined;
-      }
       const from = this.namesOf(this.mustGet(id)).nameOf(runsOn);
+      const ends = this.endsHere(session, error, runsOn, prompt, from.name);
+      if (ends) {
+        throw ends;
+      }
       const said = saidInChat(this.store.replay(id, session.promptSeq), error.message);
       session.hadIt = session.sentOn;
       session.takeover = {
-        limit: { ai: aiOf(runsOn.backend, runsOn.model), says: `${from.name} ${atItsLimit(error.until)}`, error },
+        limit: { ai: aiOf(runsOn.backend, runsOn.model), name: from.name, says: `${from.name} ${atItsLimit(error.until)}`, error },
         from: { from, ...(error.until === undefined ? {} : { until: error.until }), ...(said === undefined ? {} : { said }) },
         failed: new Map([...(before?.failed ?? [])].filter(([ai]) => !before?.unseen.has(ai))),
         unseen: new Set(),
@@ -2778,7 +2786,12 @@ export class SessionManager {
     session.checksAllowed = [];
     const takeover = session.takeover as Takeover;
     const { limit, ends } = takeover;
-    const fails = (sentence: string) => new LimitReachedError(limit.error.code, sentence, limit.error.data, limit.error.until);
+    const fails = (sentence: string, why: ReachedLimit["next"] = "nobody") => {
+      // Somebody can have switched the list off meanwhile. One that has the chat by now is another one as well: the sentence says why it
+      // did not go on, and "off" would say beside that that nobody else is on the list.
+      const hasOthers = this.store.next.list().some(({ ai }) => ai !== limit.ai);
+      return endsAt(limit.error, limit.name, hasOthers ? why : "off", sentence);
+    };
     if (session.deciding) {
       await this.endBefore(session, takeover); // As with the end of every answer of its (finishTurn), whoever goes on.
     }
@@ -2788,7 +2801,8 @@ export class SessionManager {
       }
       const isOff = takeover.isOff ?? this.whyNobody(session) ?? (ends.signal.aborted ? OTHER_MODE : undefined);
       if (isOff !== undefined) {
-        throw fails(nobodyMay(limit.says, isOff, isOff === NO_PHONE ? "once a phone may write here again" : undefined));
+        const sentence = nobodyMay(limit.says, isOff, isOff === NO_PHONE ? "once a phone may write here again" : undefined);
+        throw fails(sentence, isOff === OTHER_MODE || isOff === OTHER_FOLDER ? "not_here" : "nobody");
       }
       const entry = await this.chooseNext(session, takeover, prompt);
       if (ends.signal.aborted) {
@@ -2851,32 +2865,36 @@ export class SessionManager {
   }
 
   /**
-   * Whether another AI goes on in this chat at a limit: somebody else is on the list, and it is a session that a person talks with in a
-   * folder that they agreed to for that. Not with a command, which means what the one before makes of it. Throws the vendor's error with a
-   * sentence more where only the folder is in the way, and where nobody is left but the session's first AI, which a person brings back.
+   * The error that ends the turn at a limit in a chat where no other AI goes on, or undefined where one is to: somebody else is on the list,
+   * and it is a session that a person talks with in a folder that they agreed to for that. Not with a command, which means what the one
+   * before makes of it. It has the vendor's words, with a sentence more where only the folder is in the way, and where nobody is left but
+   * the session's first AI, which a person brings back. `name` is what the chat calls the one at its limit.
    */
-  private mayGoOn(session: LiveSession, error: LimitReachedError, { backend, model }: RunOptions, prompt: PromptRequest["prompt"]): boolean {
+  private endsHere(
+    session: LiveSession,
+    error: LimitReachedError,
+    { backend, model }: RunOptions,
+    prompt: PromptRequest["prompt"],
+    name: string,
+  ): LimitReachedError | undefined {
     const { id } = session;
     const list = this.store.next.list();
     if (!this.next || list.length === 0) {
-      return false;
+      return endsAt(error, name, "off");
     }
     if (!list.some(({ ai }) => ai !== aiOf(backend, model))) {
       const back = this.wayBack(id);
-      if (back === "") {
-        return false;
-      }
-      throw new LimitReachedError(error.code, `${asSentence(error.message)}${back}`, error.data, error.until);
+      return endsAt(error, name, "off", back === "" ? error.message : `${asSentence(error.message)}${back}`);
     }
     const record = this.mustGet(id);
     if (record.mode !== "interactive" || session.switching || record.pr || record.parentId || beginsWithCommand(backend, prompt)) {
-      return false;
+      return endsAt(error, name, "not_here");
     }
-    const allows = this.next.allows(record);
-    if (!allows && this.store.writing.origin(id) === undefined) {
-      throw new LimitReachedError(error.code, onlyRegistered(error.message, record.cwd, existsSync(join(record.cwd, ".git"))), error.data, error.until);
+    if (this.next.allows(record)) {
+      return undefined;
     }
-    return allows;
+    const isPicked = this.store.writing.origin(id) !== undefined;
+    return endsAt(error, name, "not_here", isPicked ? error.message : onlyRegistered(error.message, record.cwd, existsSync(join(record.cwd, ".git"))));
   }
 
   /** Why nobody goes on any more in a session in which somebody was to, whoever it is; undefined where that is as it was. */
@@ -2885,7 +2903,7 @@ export class SessionManager {
     if (session.switching || record.mode !== "interactive") {
       return OTHER_MODE;
     }
-    return this.next?.allows(record) ? undefined : "another AI may not go on in this folder any more";
+    return this.next?.allows(record) ? undefined : OTHER_FOLDER;
   }
 
   /**
@@ -4658,6 +4676,14 @@ function endOfPermissions({ permissions }: PermissionsRow, reason: PermissionsRe
     reason,
     message: asksAgain(permissions, reason, stopped),
   };
+}
+
+/** A limit as the end of a turn: the vendor's error, in other words where monad has some, and with what the event says beside them. */
+function endsAt(error: LimitReachedError, name: string, next: ReachedLimit["next"], words = error.message): LimitReachedError {
+  const { code, message, data, until } = error;
+  const ends = words === message ? error : new LimitReachedError(code, words, data, until);
+  ends.ended = { name, ...(until === undefined ? {} : { until }), next };
+  return ends;
 }
 
 /** What the chat's event says of the change, and the record for the next one before that is written. */

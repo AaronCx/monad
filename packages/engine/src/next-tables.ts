@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import { parseBackendId, type SessionId } from "@aaroncx/protocol";
 import { modelProvider } from "./gated-harness.ts";
 import { BackendChangedError, type RunOptions } from "./store.ts";
@@ -49,6 +50,9 @@ export interface NextAi extends RunOptions {
   mark: string;
   agreedAt: string;
 }
+
+/** Somebody changed the list since whoever changes it now has seen it (NextTables.keep). */
+export class NextListChangedError extends Error {}
 
 /** An AI that had a session, or has it. */
 export interface SessionAi extends RunOptions {
@@ -164,11 +168,17 @@ export class NextTables {
 
   /**
    * What a phone may do with the list: these of it, in this order, and every other one goes. False where one is not on it or is named
-   * twice, and the list stays as it is: a phone adds nobody, because only the computer shows whom the person agrees to.
+   * twice, and the list stays as it is: a phone adds nobody, because only the computer shows whom the person agrees to. `was` is the
+   * list that the phone had shown: where it has others by now or another order it stays too, and this throws NextListChangedError, unless
+   * it is the wanted one already. The command line writes it beside monadd (writeNextAis), so that is judged in the step that writes.
    */
-  keep(ais: string[]): boolean {
+  keep(ais: string[], was?: string[]): boolean {
     return this.atomically(() => {
       const list = new Map(this.list().map((entry) => [entry.ai, entry]));
+      const isNow = (ids: string[]) => isDeepStrictEqual([...list.keys()], ids);
+      if (was && !isNow(was) && !isNow(ais)) {
+        throw new NextListChangedError(`the list is ${[...list.keys()].join(", ")} by now`);
+      }
       const kept = ais.flatMap((ai) => list.get(ai) ?? []);
       if (kept.length !== ais.length || new Set(ais).size !== ais.length) {
         return false;

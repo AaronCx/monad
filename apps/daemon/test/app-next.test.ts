@@ -6,7 +6,20 @@ import { join } from "node:path";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
 import type { HarnessLook } from "@aaroncx/backends";
 import { nativeSetup, type ServerLook } from "@aaroncx/backends/native";
-import { type BackendHooks, DeviceStore, LimitReachedError, type OpenQuestion, Projects, type RunOptions, type SessionBackend, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import {
+  type BackendHooks,
+  DeviceStore,
+  LimitReachedError,
+  type NextAi,
+  type OpenQuestion,
+  Projects,
+  type RunOptions,
+  type SessionBackend,
+  SessionManager,
+  SessionStore,
+  writeAppConfig,
+  writeNextAis,
+} from "@aaroncx/engine";
 import {
   EventPageSchema,
   MachineResponseSchema,
@@ -31,7 +44,7 @@ import { type PhoneResponse, TestPhone } from "./fixtures/proof-phone.ts";
 import { waitFor } from "./helpers.ts";
 
 /**
- * The next AI at a limit, as a paired phone has it (next-v1): the list, which it can sort, shorten and switch off and nothing else, what
+ * The next AI at a limit, as a paired phone has it (next-v1 and next-v2): the list, which it can sort, shorten and switch off and nothing else, what
  * becomes at a takeover of what it signed before, the way back to the first AI, and what it reads of all that in a session's log. The
  * vendors and the looks at them are the test's, and everything between them and the phone is monadd's. The rules of the list are
  * next.test.ts's, those of the takeover and the return the engine's next-at-limit.test.ts.
@@ -70,8 +83,8 @@ afterEach(async () => {
 
 /** What a test makes of the AIs of one kind. */
 interface Vendor {
-  /** Whether its account is at its limit. */
-  isAtLimit?: boolean;
+  /** Whether its account is at its limit. "at once": before it did anything for the message. */
+  isAtLimit?: boolean | "at once";
   /** Before its program has ended. */
   closing?: () => Promise<void>;
 }
@@ -137,8 +150,10 @@ async function setup(server: ServerLook = { is: "ollama", models: [{ name: "qwen
           await new Promise<void>((resolve) => ends.push(resolve));
           return { stopReason: "end_turn" };
         }
-        says("I look.", "claude 1");
-        hooks.onUpdate(toolCall("vendor", "call 1") as never);
+        if (vendor().isAtLimit !== "at once") {
+          says("I look.", "claude 1");
+          hooks.onUpdate(toolCall("vendor", "call 1") as never);
+        }
         says(SAID, "claude 2");
         throw new LimitReachedError(-32003, SAID, { errorKind: "rate_limit", poolId: "plan" }, UNTIL);
       },
@@ -214,7 +229,7 @@ async function setup(server: ServerLook = { is: "ollama", models: [{ name: "qwen
     });
   };
   return {
-    ...{ cwd, dbPath, store, manager, projects, project, door, phone, vendors, waits, session, say, end, stoodIn },
+    ...{ cwd, dbPath, store, manager, projects, project, door, phone, vendors, waits, agree, session, say, end, stoodIn },
     asks,
     /** Whether the agent that has the session now is let change a file there without a question. Ends that question, if there is one. */
     changesUnasked: async (id: string): Promise<boolean> => {
@@ -229,6 +244,8 @@ async function setup(server: ServerLook = { is: "ollama", models: [{ name: "qwen
     },
     entries: () => store.next.list().map(({ ai }) => ai),
     put: (...entries: string[]) => phone.send("PUT", "/app/v1/next", { body: { entries } }),
+    /** The same with the list that the phone had shown. */
+    change: (was: string[], ...entries: string[]) => phone.send("PUT", "/app/v1/next", { body: { entries, was } }),
     /** A request that a phone signed for a session in which nothing asks, and that did not get through yet. */
     signs: async (id: string, what: "asking" | "prompt", body: object = {}, from = phone) =>
       from.prepare("POST", `/app/v1/sessions/${id}/${what}?permissions=skip`, { body, nonce: await from.challenge() }),
@@ -330,11 +347,25 @@ describe("next-examples.json", () => {
     expect(alike(log)).toEqual(alike(examples.log));
     // A phone that reads pages gets the same events, since no message here came in more than one piece.
     expect(alike(there(page.events))).toEqual(alike(examples.log));
+
+    // The list is switched off by now. Each of these is a chat of its own, and in the last one the message is a command.
+    s.vendors["claude-acp"] = { isAtLimit: "at once" };
+    const turns: Record<string, unknown> = {};
+    for (const [next, list, text] of [["off", [], "Mend it."], ["nobody", [{ ...QWEN, name: "qwen3:8b" }], "Mend it."], ["not_here", [{ ...QWEN, name: "qwen3:8b" }], "/compact"]] as const) {
+      s.agree(...list);
+      const chat = await s.session(CLAUDE);
+      manager.submit(chat, { promptId: crypto.randomUUID(), text, deviceId: by.deviceId });
+      await waitFor(() => !manager.inTurn(chat), "the end of the turn");
+      const { events } = EventPageSchema.parse((await phone.send("GET", `/app/v1/sessions/${chat}/events?before=end`)).json);
+      turns[next] = there(events.slice(events.findIndex(({ kind }) => kind === "prompt")));
+    }
+    expect(alike(turns)).toEqual(alike(examples.turnsAtLimit));
   });
 
   test("the machine says that it has all of it", async () => {
     const { phone } = await setup();
-    expect(MachineResponseSchema.parse((await phone.machine()).json).capabilities).toContain(examples.capability);
+    const { capabilities } = MachineResponseSchema.parse((await phone.machine()).json);
+    expect(capabilities.filter((each) => each.startsWith("next-"))).toEqual(["next-v1", examples.capability]);
   });
 });
 
@@ -365,10 +396,54 @@ describe("the list on a phone", () => {
     expect(audit()).toEqual([...Array.from({ length: NEXT_CHANGES_PER_MINUTE }, (_, n) => row(phone, orders[n % 2])), row(other)]);
   });
 
+  test("is not changed by a phone that had shown another one, which hears that in a sentence of its own", async () => {
+    const { store, dbPath, put, change, entries, audit, phone } = await setup();
+    const [CODEX, OPENCODE, OLLAMA] = ["codex-acp", "opencode-acp:openrouter", "native:ollama"] as const;
+    const MEANWHILE = "The list was changed since this phone showed it, so it was left as it is. Look at it again before you change it.";
+    const shown = entries();
+    const isRefused = async (answer: PhoneResponse, now: string[]) =>
+      expect([...refusal(answer), answer.json?.error?.message, entries()]).toEqual([400, "invalid_request", MEANWHILE, now]);
+    // Somebody took one off meanwhile. This phone would take off another one, sort those that are left, or have that one back.
+    await put(CODEX, OLLAMA);
+    for (const wanted of [[CODEX], [OLLAMA, CODEX], [OPENCODE, CODEX, OLLAMA], []]) {
+      await isRefused(await change(shown, ...wanted), [CODEX, OLLAMA]);
+    }
+    // The same ones in another order are another list as well.
+    await isRefused(await change([OLLAMA, CODEX], CODEX), [CODEX, OLLAMA]);
+    expect(idsOf(await change([CODEX, OLLAMA], OLLAMA, CODEX))).toEqual([OLLAMA, CODEX]);
+    expect(idsOf(await change([OLLAMA, CODEX], OLLAMA, CODEX))).toEqual([OLLAMA, CODEX]);
+    // The command line writes the list by itself, here after this request was looked at and before it is written.
+    const keep = store.next.keep.bind(store.next);
+    spyOn(store.next, "keep").mockImplementationOnce((...how) => {
+      writeNextAis(dbPath, store.next.list().filter(({ ai }: NextAi) => ai !== OLLAMA));
+      return keep(...how);
+    });
+    await isRefused(await change([OLLAMA, CODEX], CODEX, OLLAMA), [CODEX]);
+    // An id that is not on it is refused as before, and without `was` nothing is different.
+    const unknown = await change([CODEX], CODEX, OPENCODE);
+    expect([...refusal(unknown), unknown.json?.error?.message]).toEqual([400, "invalid_request", expect.stringContaining("Only the computer puts an AI on it")]);
+    expect(idsOf(await put())).toEqual([]);
+    expect(idsOf(await change([]))).toEqual([]);
+    const row = (...order: string[]) => ({ kind: "next_changed" as const, deviceId: phone.deviceId, detail: { entries: order.join(", ") } });
+    expect(audit()).toEqual([row(CODEX, OLLAMA), row(OLLAMA, CODEX), row()]);
+  });
+
+  test("answers a request that comes once more because its answer was lost, and nothing changes by it", async () => {
+    const { change, entries, audit, phone } = await setup();
+    const [CODEX, OPENCODE, OLLAMA] = ["codex-acp", "opencode-acp:openrouter", "native:ollama"] as const;
+    const shown = entries();
+    expect(shown).toEqual([CODEX, OPENCODE, OLLAMA]);
+    for (let times = 0; times < NEXT_CHANGES_PER_MINUTE + 2; times += 1) {
+      const answer = await change(shown, OLLAMA, CODEX);
+      expect([answer.status, idsOf(answer), entries()]).toEqual([200, [OLLAMA, CODEX], [OLLAMA, CODEX]]);
+    }
+    expect(audit()).toEqual([{ kind: "next_changed", deviceId: phone.deviceId, detail: { entries: `${OLLAMA}, ${CODEX}` } }]);
+  });
+
   test("is not changed by a body that is no list of ids", async () => {
     const { phone, entries, audit } = await setup();
     const before = entries();
-    for (const body of [{}, { entries: "codex-acp" }, { entries: [""] }, { entries: [{ id: "codex-acp" }] }, { entries: [], ask: "OpenAI gets it." }, { entries: Array(51).fill("codex-acp") }]) {
+    for (const body of [{}, { entries: "codex-acp" }, { entries: [""] }, { entries: [{ id: "codex-acp" }] }, { entries: [], ask: "OpenAI gets it." }, { entries: Array(51).fill("codex-acp") }, { was: before }, { entries: [], was: null }, { entries: [], was: [""] }, { entries: [], was: Array(51).fill("codex-acp") }]) {
       expect([body, ...refusal(await phone.send("PUT", "/app/v1/next", { body }))]).toEqual([body, 400, "invalid_request"]);
     }
     expect([entries(), audit()]).toEqual([before, []]);

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionRecord } from "@aaroncx/protocol";
-import { aiOf, type NextAi, writeNextAis } from "../src/next-tables.ts";
+import { aiOf, type NextAi, NextListChangedError, writeNextAis } from "../src/next-tables.ts";
 import { BackendChangedError, SessionStore } from "../src/store.ts";
 
 /**
@@ -127,6 +127,23 @@ describe("the list", () => {
     expect([next.keep(["native:ollama", "claude-acp", "codex-acp"]), next.list()]).toEqual([true, [listed.local, listed.claude, listed.codex]]);
     expect([next.keep(["codex-acp"]), next.list()]).toEqual([true, [listed.codex]]);
     expect([next.keep(["claude-acp"]), next.keep([]), next.list()]).toEqual([false, true, []]);
+  });
+
+  test("is left alone by a phone that had shown another one: with others, or with the same in another order", () => {
+    const { next } = openStore();
+    next.set([claude, codex, local]);
+    const ids = ["claude-acp", "codex-acp", "native:ollama"];
+    for (const was of [[], ["claude-acp", "codex-acp"], [...ids, "opencode-acp:openai"], [...ids].reverse(), ["claude-acp", "codex-acp", "codex-acp"]]) {
+      // Also where nobody would be lost by it.
+      for (const wanted of [["codex-acp"], [], [...ids].reverse(), ["opencode-acp:openai"]]) {
+        expect(() => next.keep(wanted, was)).toThrow(NextListChangedError);
+      }
+      // What is there already is no change, whatever the phone had shown: it may ask again because no answer reached it.
+      expect(next.keep(ids, was)).toBe(true);
+      expect(next.list()).toEqual([listed.claude, listed.codex, listed.local]);
+    }
+    expect([next.keep(["opencode-acp:openai"], ids), next.keep(["native:ollama", "codex-acp"], ids), next.list()]).toEqual([false, true, [listed.local, listed.codex]]);
+    expect([next.keep([], ["native:ollama", "codex-acp"]), next.keep([], []), next.list()]).toEqual([true, true, []]);
   });
 });
 

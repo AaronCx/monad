@@ -440,7 +440,7 @@ describe("a vendor that says that its account is at a limit", () => {
     }
   }
 
-  test("the sender and the session's log get what they got before, and monadd's log has one line without a word of the vendor's", async () => {
+  test("the sender and the session's log get the vendor's words as of any error, and monadd's log has one line without any of them", async () => {
     const until = inMs(3 * 60 * MINUTE);
     for (const [failure, says, line] of [
       [claudes(until), until, `${REACHED}: code -32003, rate_limit, with a pool, with a time`],
@@ -453,7 +453,9 @@ describe("a vendor that says that its account is at a limit", () => {
       expect(got.until).toBe(says);
       expect(got.answer).toEqual(failure);
       expect(got.event).toMatchObject({ kind: "error" });
-      expect(got.event?.payload).toEqual({ message: failure.message, turn: { backend: "claude-acp" } });
+      // Beside the words the session's log says who is at the limit, for an app. This manager has no list of others.
+      const limit = { name: "Claude", ...(says === until ? { until } : {}), next: "off" };
+      expect(got.event?.payload).toEqual({ message: failure.message, turn: { backend: "claude-acp" }, limit });
       expect(got.own).toEqual([line]);
     }
   }, 30_000);
@@ -470,6 +472,7 @@ describe("a vendor that says that its account is at a limit", () => {
       const failure = codexs(data);
       const got = await failing(failure);
       expect({ data, until: got.until, answer: got.answer }).toEqual({ data, until: "no limit", answer: { data: undefined, ...failure } });
+      expect(got.event?.payload).toEqual({ message: failure.message, turn: { backend: "claude-acp" } });
       expect(got.own).toEqual([`${NOT_TAKEN}: code -32003, ${pool}, without a time`]);
     }
     // What a workspace lets somebody spend in a month comes back by itself, and money that is gone does not.
@@ -485,6 +488,7 @@ describe("a vendor that says that its account is at a limit", () => {
     };
     const got = await failing(burst);
     expect([got.until, got.answer]).toEqual(["no limit", burst]);
+    expect(got.event?.payload).toEqual({ message: burst.message, turn: { backend: "claude-acp" } });
     expect(got.own).toEqual([`${NOT_TAKEN}: code -32003, rate_limit, without a pool, without a time`]);
     const until = inMs(3 * 60 * MINUTE);
     const session = await failing(claudes(until));
