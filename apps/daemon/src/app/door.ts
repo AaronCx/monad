@@ -139,6 +139,12 @@ interface Opening {
   book: OpenDoor;
 }
 
+/** What a line to a relay leads to. */
+interface RelayDoor {
+  port: number;
+  close(): Promise<void>;
+}
+
 /** The line to one relay of the person, with the door of its own that it leads to. */
 interface Relay {
   address: string;
@@ -186,6 +192,8 @@ export class AppDoor {
   private presentRelay: string | undefined;
   /** Of each whose door cannot open. */
   private readonly relayErrors = new Map<string, string>();
+  /** The one of the two that is on this computer, as far as monadd found it here and not at its address. */
+  private relayHere: string | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private queue: Promise<void> = Promise.resolve();
   /** Answers to phones that are paired no longer and that are not out yet. */
@@ -345,6 +353,7 @@ export class AppDoor {
     try {
       const noted = readRelayBefore(relay, relayBeforePath({ MONAD_HOME: dirname(this.options.configPath) }));
       this.lastBeforeError = undefined;
+      this.relayHere ??= noted?.here;
       return noted?.before;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -414,7 +423,7 @@ export class AppDoor {
       if (relay !== null && phones.length === 0) {
         ensureAppKeys(this.keysPath);
       }
-      saveAppRelays(relay, { before: stays === relay ? undefined : stays }, this.options.configPath);
+      saveAppRelays(relay, { before: stays === relay ? undefined : stays, here: this.relayHere }, this.options.configPath);
     } catch (error) {
       return refusal(500, "app_config", error instanceof Error ? error.message : String(error));
     }
@@ -834,11 +843,18 @@ export class AppDoor {
     if (this.relays.length > 0 && this.allSaid() && this.devices.activeCount() === 0) {
       await this.keepRelays([]);
     } else if (!unread) {
+      const doors: Array<{ address: string; opening: Opening; door: RelayDoor }> = [];
       // Asked anew for each, because the last phone can go while a door opens.
       for (const address of this.namedRelays()) {
         if (this.opening && !this.relays.some((relay) => relay.address === address) && this.devices.activeCount() > 0) {
-          await this.openRelay(this.opening, address);
+          const { opening } = this;
+          const door = await this.openRelayDoor(opening, address);
+          doors.push(...(door ? [{ address, opening, door }] : []));
         }
+      }
+      // Both lines begin at once: whose a relay on this computer is depends on what the other one finds.
+      for (const { address, opening, door } of doors) {
+        this.callRelay(opening, address, door);
       }
     }
   }
@@ -874,7 +890,7 @@ export class AppDoor {
   }
 
   /** A listener with TLS and an app server of its own behind it (direct.ts). Nobody pairs at the one that `relay` leads to. */
-  private async openDirect(opening: Opening, port: number, host: string, relay?: string): Promise<{ port: number; close(): Promise<void> }> {
+  private async openDirect(opening: Opening, port: number, host: string, relay?: string): Promise<RelayDoor> {
     const server = this.appServer(opening, { direct: true, pairsNobody: relay !== undefined }, relay);
     const knows = (id: string) => this.devices.byRequestId(id) !== undefined || (relay === undefined && this.pairings.knows(id));
     try {
@@ -896,6 +912,7 @@ export class AppDoor {
   private async keepRelays(addresses: readonly string[]): Promise<void> {
     const ended = this.relays.filter(({ address }) => !addresses.includes(address));
     this.presentRelay = addresses[0] ?? this.presentRelay;
+    this.relayHere = addresses.find((address) => address === this.relayHere);
     this.relays = addresses.flatMap((address) => this.relays.filter((relay) => relay.address === address));
     this.relayErrors.clear();
     for (const { address, close } of ended) {
@@ -908,26 +925,29 @@ export class AppDoor {
    * To everybody who comes through a relay belongs a door of its own, on 127.0.0.1: there they all have one address, and
    * with the door for the home network, or that of the other relay, they would share its places, for a flood on one side to take from the other.
    */
-  private async openRelay(opening: Opening, address: string): Promise<void> {
-    const { signPrivateKey, signKey } = opening.keys;
-    const [place, name] = [relayPlace(address) as RelayPlace, relayName(signKey)];
-    let door: Awaited<ReturnType<typeof this.openDirect>>;
+  private async openRelayDoor(opening: Opening, address: string): Promise<RelayDoor | undefined> {
     try {
-      door = await this.openDirect(opening, 0, "127.0.0.1", address);
+      return await this.openDirect(opening, 0, "127.0.0.1", address);
     } catch (error) {
       this.relayErrors.set(address, `its door on this computer cannot open (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`);
       this.tryAgainLater();
-      return;
+      return undefined;
     }
+  }
+
+  /** Keeps a line to the relay there, which leads to that door. */
+  private callRelay({ keys: { signPrivateKey, signKey } }: Opening, address: string, door: RelayDoor): void {
+    const [place, name] = [relayPlace(address) as RelayPlace, relayName(signKey)];
     const isOld = (): boolean => address !== this.presentRelay;
     let said = "";
     const line = openRelayLine({
       place,
       signPrivateKey,
       doorPort: door.port,
-      other: () => this.relays.find((relay) => relay.address !== address)?.line.stand,
-      yieldsHere: isOld,
+      other: () => this.relays.find((relay) => relay.address !== address)?.line,
+      ownsHere: () => (this.relayHere ?? this.presentRelay) === address,
       onChange: ({ state, error }) => {
+        this.relayHere = state === "here" ? address : this.relayHere;
         const line = `the line to the relay at ${address}`;
         // The old one is to go anyway, so why it does not answer is no news, and it has one sentence for all reasons.
         const old = `the old relay at ${address} does not answer. monadd goes on calling it, for phones that know only that one`;

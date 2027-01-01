@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { lookup } from "node:dns/promises";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -246,6 +247,92 @@ describe("a third one while the old one is kept", () => {
     await waitFor(() => relaysOf(other)[0]?.heard === true, "what the other phone heard");
     expect((await door.setRelay(third.address)).status).toBe(200);
     expect(places(door)).toEqual([third.address, next.address]);
+  });
+});
+
+/** Whether this computer has the address at which the relay elsewhere stands. */
+const hasIPv6 = (await lookup("localhost", { all: true }).catch(() => [])).some(({ family }) => family === 6);
+
+describe.skipIf(!hasIPv6)("one of them on this computer, and the other one at the same port elsewhere", () => {
+  /** What a relay on this computer is called whose router does not lead back in. Nobody listens there. */
+  const named = (port: number): string => `[0:0:0:0:0:0:0:1]:${port}`;
+
+  /** A computer with a relay of its own, and a phone that is out and knows that one. */
+  async function atHome() {
+    const home = tempHome();
+    // The port is free at the other address too: a server is to come there.
+    const { port, relay } = await openRelay(home.name, { host: "::1" });
+    relay.close();
+    await openRelay(home.name, { port });
+    home.save({ relay: named(port) });
+    const s = openDoor(home.dir);
+    const near = await pairedPhone(s.door);
+    await waitFor(() => states(s.door)[0] === "here", "the relay on this computer");
+    const out = near.overRelay(port, home.name);
+    const hosts = async (phone: TestPhone): Promise<string[]> => (await phone.machine()).json.ways.map(({ host }: { host: string }) => host);
+    return { ...home, ...s, port, near, out, hosts, server: `[::1]:${port}` };
+  }
+
+  test("a server where nobody answers is not taken for the relay here, which keeps its line and its phone, also behind a restart", async () => {
+    const { dir, door, port, out, near, hosts, server, relayLines } = await atHome();
+    await door.setRelay(server);
+    const old = named(port);
+    for (const now of [door, undefined]) {
+      let monadd = now;
+      if (!monadd) {
+        await door.close();
+        monadd = openDoor(dir).door;
+        await monadd.start();
+      }
+      await waitFor(() => states(monadd)[1] === "here", "the old line");
+      await waitFor(() => states(monadd)[0] === "unreachable", "what became of the new one");
+      await Bun.sleep(3_500);
+      expect({ places: places(monadd), states: states(monadd) }).toEqual({ places: [server, old], states: ["unreachable", "here"] });
+      expect(await hosts(out)).toEqual(["0:0:0:0:0:0:0:1", "::1"]);
+      await waitFor(() => monadd.relaysOf(near.deviceId as string)[1]?.heard === true, "what it heard");
+      expect(monadd.relaysOf(near.deviceId as string).map(({ heard, cameAt }) => [heard, cameAt !== undefined])).toEqual([[false, false], [true, true]]);
+    }
+    expect(relayLines().filter((line) => line.includes("stands"))).toHaveLength(1);
+  });
+
+  test("a server that was away for a moment has its line again, and its phones", async () => {
+    const { door, name, port, hosts, out, near, server } = await atHome();
+    const first = await openRelay(name, { port, host: "::1" });
+    await door.setRelay(server);
+    expect(states(door)).toEqual(["connected", "here"]);
+    first.relay.close();
+    await waitFor(() => states(door)[0] === "unreachable", "the end of the line to the server");
+    await Bun.sleep(1_500);
+    expect({ states: states(door), heard: await hosts(out) }).toEqual({ states: ["unreachable", "here"], heard: ["0:0:0:0:0:0:0:1", "::1"] });
+    await openRelay(name, { port, host: "::1" });
+    await waitFor(() => states(door)[0] === "connected", "the line again", 15_000);
+    expect(states(door)).toEqual(["connected", "here"]);
+    expect(await hosts(near)).toEqual(["::1", "0:0:0:0:0:0:0:1"]);
+  });
+
+  test("the other way round, from a server that is gone to this computer, the relay that starts here is the new one's", async () => {
+    const home = tempHome();
+    const server = await openRelay(home.name, { host: "::1" });
+    home.save({ relay: server.address });
+    const { door } = openDoor(home.dir);
+    await pairedPhone(door);
+    await waitFor(() => states(door)[0] === "connected", "the line to the server");
+    server.relay.close();
+    await door.setRelay(named(server.port));
+    expect(states(door)[0]).toBe("unreachable");
+    await openRelay(home.name, { port: server.port });
+    await waitFor(() => states(door)[0] === "here", "the relay on this computer", 15_000);
+    await Bun.sleep(2_500);
+    expect(states(door)).toEqual(["here", "unreachable"]);
+  });
+
+  test("where the old one was found here before anybody named the new one, nobody can tell whose it is: no phone loses it, and it is the new one's once a person ends the old one", async () => {
+    const { door, server, out, hosts } = await atHome();
+    await door.setRelay(server);
+    expect(states(door)).toEqual(["unreachable", "here"]);
+    expect(await hosts(out)).toEqual(["0:0:0:0:0:0:0:1", "::1"]);
+    await door.setRelay(server, null);
+    expect(states(door)).toEqual(["here", undefined]);
   });
 });
 

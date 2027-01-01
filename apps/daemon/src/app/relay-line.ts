@@ -12,6 +12,7 @@ import {
   RELAY_SIGN_MS,
   type RelayPlace,
   type RelayStanding,
+  relayName,
   relayProofText,
   signProof,
 } from "@aaroncx/protocol";
@@ -53,13 +54,14 @@ export interface RelayLineOptions {
   /** Hears each time that it stands otherwise. */
   onChange?: (now: LineState) => void;
   /**
-   * Where this computer's line to its other relay stands, while it has two. A relay keeps one line for a computer, the last that came, so
-   * two addresses of one and the same relay would have the two lines push each other out for ever.
+   * This computer's line to its other relay, while it has two. A relay keeps one line for a computer, the last that came, so two addresses
+   * of one and the same relay would have the two lines push each other out for ever.
    */
-  other?: () => Stand | undefined;
-  /** A relay on this computer that the other line has found is that one's, and not this one's too. */
-  yieldsHere?: () => boolean;
-  /** For tests: the times. */
+  other?: () => RelayLine | undefined;
+  /** Whether a relay on this computer with the port of both is this one's, where neither line stands and so nobody can be asked. Of the two only one says yes. */
+  ownsHere?: () => boolean;
+  /** For tests: the addresses that a name leads to, and the times. */
+  addressesOf?: (host: string) => Promise<string[]>;
   firstWaitMs?: number;
   longestWaitMs?: number;
   sayMs?: number;
@@ -73,14 +75,28 @@ export interface LineState {
   error?: string;
 }
 
-/** Where a line stands: the address that it leads to and the port, and when that is over. */
+/** Where a line stands: the address that it leads to, and when that is over. */
 export interface Stand {
   address: string;
-  port: number;
   over: Promise<void>;
 }
 
+/** Why a line ended, and for how long it stood if it did. */
+interface Ended {
+  end: LineState;
+  stoodMs?: number;
+}
+
+/** One connection that is to be a line. */
+interface Held {
+  /** Whether the relay let it in. */
+  stood: Promise<boolean>;
+  over: Promise<Ended>;
+  cut(): void;
+}
+
 export interface RelayLine {
+  readonly place: RelayPlace;
   /** How it stands: of a try that failed until the next one stands. */
   readonly state: LineState;
   /** While a line of its own stands. Without one it can be `connected` all the same, where the other line leads to the same relay. */
@@ -91,14 +107,20 @@ export interface RelayLine {
   close(): void;
 }
 
+/** None where the name cannot be looked up. */
+async function lookedUp(host: string): Promise<string[]> {
+  return isIP(host) ? [host] : await lookup(host, { all: true }).then((all) => all.map(({ address }) => address), () => []);
+}
+
 export function openRelayLine(options: RelayLineOptions): RelayLine {
-  const { place, signPrivateKey, doorPort, onChange = () => {}, other = () => undefined, yieldsHere = () => false } = options;
+  const { place, signPrivateKey, doorPort, onChange = () => {}, other = () => undefined, ownsHere = () => true, addressesOf = lookedUp } = options;
   const { firstWaitMs = FIRST_WAIT_MS, longestWaitMs = LONGEST_WAIT_MS, sayMs = RELAY_SAY_MS, signMs = RELAY_SIGN_MS, goneMs = RELAY_GONE_MS } = options;
   const signKey = publicKeyOf(signPrivateKey);
   /** The connections of phones, and those that ended a moment ago. */
   const joined = new Set<Socket>();
+  /** What is or was to be a line, or asked about one: more than one only while the relay's address is tried beside a line to this computer. */
+  const talks = new Set<Socket>();
   let state: LineState = { state: "trying" };
-  let line: Socket | undefined;
   let stand: Stand | undefined;
   let closed = false;
   /** Ends the wait for the next try, while there is one. */
@@ -125,18 +147,26 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
     joinSockets(out, door, RELAY_QUIET_MS, () => {});
   }
 
-  /** One line to `host`, for as long as it lasts. Resolves with why it ended, and for how long it stood if it did. */
-  function hold(host: string): Promise<{ end: LineState; stoodMs?: number }> {
-    return new Promise((resolve) => {
-      const socket = connect(place.port, host);
-      line = socket;
+  /** A connection to this relay's port at `host`, which ends with everything else here. */
+  function talkTo(host: string): Socket {
+    const socket = connect(place.port, host);
+    talks.add(socket);
+    return socket.once("close", () => talks.delete(socket));
+  }
+
+  /** One line to `host`, for as long as it lasts. */
+  function hold(host: string): Held {
+    const socket = talkTo(host);
+    const stood = Promise.withResolvers<boolean>();
+    const over = new Promise<Ended>((resolve) => {
       let end = unreachable("the connection ended");
       const cut = (why: LineState): void => {
         end = why;
         socket.destroy();
       };
       let since: number | undefined;
-      const over = Promise.withResolvers<void>();
+      let mine: Stand | undefined;
+      const ended = Promise.withResolvers<void>();
       let [rest, heard] = ["", 0];
       let timer = setTimeout(() => cut(unreachable("it does not answer")), sayMs);
       let signs: ReturnType<typeof setInterval> | undefined;
@@ -169,7 +199,9 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
             bring(text, socket.remoteAddress ?? host);
           }
         };
-        stand = { address: socket.remoteAddress ?? host, port: place.port, over: over.promise };
+        mine = { address: socket.remoteAddress ?? host, over: ended.promise };
+        stand = mine;
+        stood.resolve(true);
         stands({ state: host === place.host ? "connected" : "here" });
       };
       socket.on("error", (error: NodeJS.ErrnoException) => {
@@ -178,8 +210,10 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
       socket.on("close", () => {
         clearTimeout(timer);
         clearInterval(signs);
-        stand = undefined;
-        over.resolve();
+        // The next one can stand already, where the address answers behind a line to this computer.
+        stand = stand === mine ? undefined : stand;
+        ended.resolve();
+        stood.resolve(false);
         resolve({ end, ...(since === undefined ? {} : { stoodMs: performance.now() - since }) });
       });
       socket.on("data", (bytes: Buffer) => {
@@ -201,16 +235,105 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
       });
       socket.write("LINE\n");
     });
+    return { stood: stood.promise, over, cut: () => socket.destroy() };
   }
 
-  /** The other line, when it stands at the relay to which this one's address leads. */
-  async function shared(): Promise<Stand | undefined> {
+  /** The other line, when it stands at the relay to which this one's address leads, and how this one stands by that. */
+  async function shared(): Promise<{ state: "connected" | "here"; over: Promise<void> } | undefined> {
     const there = other();
-    if (there?.port !== place.port) {
+    const stand = there?.stand;
+    if (!stand || there.place.port !== place.port) {
       return undefined;
     }
-    const addresses = isIP(place.host) ? [place.host] : await lookup(place.host, { all: true }).then((all) => all.map(({ address }) => address), () => []);
-    return addresses.includes(there.address) ? there : undefined;
+    const mine = await addressesOf(place.host);
+    if (mine.includes(stand.address)) {
+      return { state: "connected", over: stand.over };
+    }
+    // One that was found on this computer stands at no address of its relay's. Two names of that one still lead to the same address.
+    const theirs = stand.address === HERE ? await addressesOf(there.place.host) : [];
+    return mine.some((address) => theirs.includes(address)) ? { state: "here", over: stand.over } : undefined;
+  }
+
+  /**
+   * Whether who asks for this computer at the relay here, as a phone does, hears that it is not there. Any other answer, or none, can come from the
+   * relay at which the other line stands.
+   */
+  function isMissedHere(): Promise<boolean> {
+    return new Promise((resolve) => {
+      const socket = talkTo(HERE);
+      const timer = setTimeout(() => socket.destroy(), sayMs);
+      let said = "";
+      socket.on("error", () => {});
+      socket.on("close", () => {
+        clearTimeout(timer);
+        resolve(said.startsWith(NOBODY));
+      });
+      socket.on("data", (bytes: Buffer) => {
+        said += bytes.toString("latin1");
+        if (said.length >= NOBODY.length) {
+          socket.destroy();
+        }
+      });
+      socket.write(`CONNECT ${relayName(signKey)}:1 HTTP/1.1\r\n\r\n`);
+    });
+  }
+
+  /**
+   * Whether a relay on this computer can be the one that was named. Where the other line has the same port it can just as well be that one's, as while the
+   * relay moves from here to a server. This line would push that one out then, and would pass for one to a server where nobody is.
+   */
+  async function mayBeHere(): Promise<boolean> {
+    if (place.host === HERE) {
+      return false;
+    }
+    if (other()?.place.port !== place.port) {
+      return true;
+    }
+    if (!other()?.stand) {
+      if (!ownsHere()) {
+        return false;
+      }
+      // Both begin at monadd's start, and the other one can find its relay in a moment.
+      if (other()?.state.state === "trying") {
+        await other()?.tryNow();
+      }
+    }
+    const stand = other()?.stand;
+    return stand === undefined || (stand.address !== HERE && !closed && (await isMissedHere()));
+  }
+
+  /**
+   * The line to a relay on this computer. That nobody was at the address can be the router's doing, and just as well a server's that was away for a moment.
+   * So the address is tried all the while, and who answers there has the line.
+   */
+  async function holdHere(): Promise<Ended> {
+    const here = hold(HERE);
+    let isOver = false;
+    void here.over.then(() => {
+      isOver = true;
+    });
+    if (!(await here.stood)) {
+      return await here.over;
+    }
+    while (!isOver) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await pause((next) => {
+        timer = setTimeout(next, longestWaitMs);
+        void here.over.then(next);
+      });
+      clearTimeout(timer);
+      if (isOver || closed) {
+        break;
+      }
+      const there = hold(place.host);
+      if (await there.stood) {
+        here.cut();
+        return await there.over;
+      }
+      // For whoever asked for this try: it stands as it did.
+      outcome.resolve();
+    }
+    return await here.over;
   }
 
   /** Waits for what `until` brings about, or for somebody who asks for the next try at once. */
@@ -228,17 +351,16 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
       const there = await shared();
       if (there && !closed) {
         // Who asks for this computer at the one address asks the same relay as at the other.
-        stands({ state: "connected" });
+        stands({ state: there.state });
         await pause((next) => void there.over.then(next));
         continue;
       }
       if (closed) {
         return;
       }
-      let last = await hold(place.host);
-      const mayBeHere = place.host !== HERE && !(yieldsHere() && other()?.address === HERE && other()?.port === place.port);
-      if (last.stoodMs === undefined && !closed && mayBeHere) {
-        const here = await hold(HERE);
+      let last = await hold(place.host).over;
+      if (last.stoodMs === undefined && !closed && (await mayBeHere()) && !closed) {
+        const here = await holdHere();
         // What a relay here says counts for more than that nobody was at the address. That nobody is here either is no news.
         last = here.stoodMs !== undefined || here.end.state === "refused" ? here : last;
       }
@@ -269,6 +391,7 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
   void keep();
 
   return {
+    place,
     get state() {
       return state;
     },
@@ -283,7 +406,9 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
     close() {
       closed = true;
       wake?.();
-      line?.destroy();
+      for (const talk of talks) {
+        talk.destroy();
+      }
       outcome.resolve();
       setTimeout(() => {
         for (const phone of joined) {
@@ -296,3 +421,5 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
 
 const unreachable = (error: string): LineState => ({ state: "unreachable", error });
 const NO_RELAY = unreachable("what answers there is no relay of monad's");
+/** What a relay answers to a phone whose computer has no line there. */
+const NOBODY = "HTTP/1.1 502 ";

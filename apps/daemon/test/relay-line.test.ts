@@ -68,6 +68,8 @@ async function scripted(answer: (line: string, socket: Socket) => string | undef
 }
 
 const NUMBER = "AAECAwQFBgcICQoLDA0ODw";
+/** A host without an address. No label is that long, so nobody is asked for it. */
+const NOWHERE = `${"a".repeat(64)}.invalid`;
 /** What every computer hears of a relay that lets it in. */
 const lets = (line: string): string | undefined => (line === "LINE" ? `${NUMBER}\n` : line.includes(" ") && !line.startsWith("DIAL ") ? "ok\n" : undefined);
 
@@ -102,8 +104,7 @@ describe("the line", () => {
     await free.close();
     const answers: Array<[LineState, () => Promise<{ port: number; host?: string }>]> = [
       [unreachable("it takes no connection (ECONNREFUSED)"), async () => free],
-      // No label is that long, so nobody is asked for it.
-      [unreachable("its name cannot be looked up"), async () => ({ host: `${"a".repeat(64)}.invalid`, port: free.port })],
+      [unreachable("its name cannot be looked up"), async () => ({ host: NOWHERE, port: free.port })],
       [unreachable("it does not answer"), () => serve()],
       [unreachable("the connection ended"), () => serve((socket) => socket.end())],
       [unreachable("what answers there is no relay of monad's"), () => serve((socket) => socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"))],
@@ -225,20 +226,19 @@ describe("the line", () => {
   });
 
   /** monad's own relay for one computer, whose last line there takes the place of the one before, and how many lines it has now. */
-  async function keepsOne() {
-    const key = newKey();
+  async function keepsOne({ key = newKey(), at = 0, hosts = ["127.0.0.1"] } = {}) {
     const came: Socket[] = [];
     const relay = createRelay({ allow: [key.name], addressOf: (socket) => void came.push(socket) });
-    const port = await relay.listen(0, ["127.0.0.1"]);
+    const port = await relay.listen(at, hosts);
     cleanups.push(() => relay.close());
-    return { key, port, came, lines: () => came.filter(({ destroyed }) => !destroyed).length };
+    return { relay, key, port, came, lines: () => came.filter(({ destroyed }) => !destroyed).length };
   }
 
   test.skipIf(!twoAddresses)("two lines to one relay by two addresses do not take it from each other for ever: one is enough, and the other one has it when that ends", async () => {
     const { key, port, came, lines } = await keepsOne();
     const made: Array<ReturnType<typeof open>> = [];
     for (const [index, host] of ["127.0.0.1", "localhost"].entries()) {
-      made.push(open({ host, port, other: () => made[1 - index]?.line.stand }, key));
+      made.push(open({ host, port, other: () => made[1 - index]?.line }, key));
     }
     const [one, two] = made as [ReturnType<typeof open>, ReturnType<typeof open>];
     await waitFor(() => lines() === 1 && made.every(({ line }) => line.state.state === "connected"), "one line for both");
@@ -253,15 +253,84 @@ describe("the line", () => {
     expect({ lines: lines(), states: rests.states }).toEqual({ lines: 1, states: [{ state: "connected" }] });
   });
 
-  test("a relay on this computer that the other line has found is not taken for one whose address leads nowhere", async () => {
+  const kinds = ({ states }: { states: LineState[] }) => [...new Set(states.map(({ state }) => state))];
+
+  test("a relay on this computer that the other line has found is that one's, and a server that is away is not said to be here", async () => {
     const { key, port, came } = await keepsOne();
-    const present = open({ host: "::1", port }, key);
-    await present.line.tryNow();
-    expect(present.line.state).toEqual({ state: "here" });
+    const old = open({ host: "::1", port }, key);
+    await old.line.tryNow();
+    expect(old.line.state).toEqual({ state: "here" });
     const { length } = came;
-    const old = open({ host: "::1", port, other: () => present.line.stand, yieldsHere: () => true }, key);
-    await waitFor(() => old.states.length > 3, "some tries of the old one");
-    expect({ old: new Set(old.states.map(({ state }) => state)), present: present.states.length, came: came.length - length }).toEqual({ old: new Set(["unreachable"]), present: 1, came: 0 });
+    const present = open({ host: NOWHERE, port, other: () => old.line }, key);
+    await waitFor(() => present.states.length > 3, "some tries of the present one");
+    expect({ present: kinds(present), old: kinds(old), came: came.length - length }).toEqual({ present: ["unreachable"], old: ["here"], came: 0 });
+  });
+
+  test.skipIf(!twoAddresses)("so it is where the other line found it at its own address, which only the relay can say, and not where that one is at another relay", async () => {
+    const both = await keepsOne({ hosts: ["127.0.0.1", "::1"] });
+    const away = await keepsOne({ hosts: ["::1"] });
+    await keepsOne({ key: away.key, at: away.port });
+    for (const [{ key, port }, now] of [[both, "unreachable"], [away, "here"]] as const) {
+      const old = open({ host: "::1", port }, key);
+      await old.line.tryNow();
+      const present = open({ host: NOWHERE, port, other: () => old.line }, key);
+      await waitFor(() => present.states.length > 3 || present.line.state.state === "here", "what the present one found");
+      await Bun.sleep(300);
+      expect({ present: kinds(present), old: old.states }).toEqual({ present: [now], old: [{ state: "connected" }] });
+    }
+  });
+
+  test("where neither of the two stands it is the one's whose it was, and a start of both at once gives it to no other", async () => {
+    const { key, port, relay } = await keepsOne();
+    const made: Array<ReturnType<typeof open>> = [];
+    for (const [index, host] of ["::1", NOWHERE].entries()) {
+      made.push(open({ host, port, other: () => made[1 - index]?.line, ownsHere: () => index === 0 }, key));
+    }
+    const [old, present] = made as [ReturnType<typeof open>, ReturnType<typeof open>];
+    await waitFor(() => old.line.state.state === "here" && present.states.length > 3, "the first lines");
+    relay.close();
+    await waitFor(() => old.line.state.state === "unreachable", "the end of the relay");
+    await keepsOne({ key, at: port });
+    await waitFor(() => old.line.state.state === "here", "the line again");
+    await Bun.sleep(300);
+    expect({ old: old.line.state, present: kinds(present) }).toEqual({ old: { state: "here" }, present: ["unreachable"] });
+  });
+
+  test("two names of one relay on this computer are one relay, whose line serves both", async () => {
+    const { key, port, came, lines } = await keepsOne();
+    const old = open({ host: "::1", port }, key);
+    await old.line.tryNow();
+    const { length } = came;
+    const present = open({ host: NOWHERE, port, other: () => old.line, addressesOf: async () => ["::1"] }, key);
+    await present.line.tryNow();
+    expect({ states: present.states, old: kinds(old), came: came.length - length, lines: lines() }).toEqual({ states: [{ state: "here" }], old: ["here"], came: 0, lines: 1 });
+  });
+
+  test.skipIf(!twoAddresses)("a line to a relay on this computer goes on trying the address, which can be that of a server that was away for a moment", async () => {
+    const here = await keepsOne();
+    const { key, port } = here;
+    const { line, states } = open({ host: "::1", port }, key);
+    await line.tryNow();
+    await Bun.sleep(300);
+    // Nothing is said while nobody is there, and nobody lets go of the one that it has.
+    await line.tryNow();
+    expect({ states, lines: here.lines() }).toEqual({ states: [{ state: "here" }], lines: 1 });
+    const server = await keepsOne({ key, at: port, hosts: ["::1"] });
+    await waitFor(() => line.state.state === "connected", "the line to the server");
+    await waitFor(() => here.lines() === 0, "the end of the line to this computer");
+    expect({ states, lines: server.lines(), stand: line.stand?.address }).toEqual({ states: [{ state: "here" }, { state: "connected" }], lines: 1, stand: "::1" });
+    server.relay.close();
+    await waitFor(() => line.state.state === "here", "the one on this computer again");
+  });
+
+  test.skipIf(!twoAddresses)("and it does so at once where somebody asks", async () => {
+    const { key, port } = await keepsOne();
+    const { line } = open({ host: "::1", port, longestWaitMs: 60_000 }, key);
+    await line.tryNow();
+    expect(line.state).toEqual({ state: "here" });
+    await keepsOne({ key, at: port, hosts: ["::1"] });
+    await line.tryNow();
+    expect(line.state).toEqual({ state: "connected" });
   });
 
   test("the times that hold where nobody names others", async () => {

@@ -35,8 +35,8 @@ export function tempHome(way: { home?: boolean; relay?: string } = {}) {
   return { dir, save, name: relayName(signKey) };
 }
 
-/** A relay on this computer for that name, and every byte that came to it from either side. */
-export async function openRelay(name: string, { port = 0, ...options }: Partial<RelayOptions> & { port?: number } = {}) {
+/** A relay on this computer for that name, and every byte that came to it from either side. At `::1` it stands for one elsewhere: monadd looks for a relay of this computer at 127.0.0.1 only. */
+export async function openRelay(name: string, { port = 0, host = "127.0.0.1", ...options }: Partial<RelayOptions> & { port?: number; host?: "127.0.0.1" | "::1" } = {}) {
   const seen: Buffer[] = [];
   const came: Socket[] = [];
   const relay = createRelay({
@@ -48,9 +48,9 @@ export async function openRelay(name: string, { port = 0, ...options }: Partial<
     },
     ...options,
   });
-  const at = await relay.listen(port, ["127.0.0.1"]);
+  const at = await relay.listen(port, [host]);
   cleanups.push(() => relay.close());
-  return { relay, port: at, address: `127.0.0.1:${at}`, came, seen: () => Buffer.concat(seen).toString("latin1") };
+  return { relay, port: at, address: host === "::1" ? `[::1]:${at}` : `127.0.0.1:${at}`, came, seen: () => Buffer.concat(seen).toString("latin1") };
 }
 
 export function openDoor(dir: string, options: Partial<AppDoorOptions> = {}) {
