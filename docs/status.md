@@ -107,7 +107,7 @@ It has only the order and the questions. Each step is done by what the single co
   Tailscale still leads here: setup asks Tailscale each time, and says what is wrong.
 - **The lines that are printed for a hand** (Claude Code, Codex, opencode) were wrong in three ways: for a folder with a blank in its path, for PowerShell, and where a folder further up has a package.json, where Bun then put everything.
   One function writes them now, and a test runs each as it is printed, in `sh` or in PowerShell.
-- The tests are for all three systems of CI, except for the one at a real terminal, which is not for Windows, and the one with a stand-in for launchd, which is for a Mac.
+- The tests are for all three systems of CI, except for those at a real terminal and the one for a folder that is dragged into it, which are not for Windows, and the one with a stand-in for launchd, which is for a Mac.
 - Not tried: the whole real download by setup itself, a new computer, a real iPhone, and a real Tailscale.
 
 ## The next AI goes on at a limit
