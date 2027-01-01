@@ -373,8 +373,9 @@ answer to a message does that was signed for it (`SessionManager.backendFor`), a
 monad extensions on top of ACP, all under the `monad.sh` prefix: the `_meta` keys
 `monad.sh/replayCount` (session/load response) and `monad.sh/status` (session/list entries),
 plus the `_monad.sh/error` notification carrying appended error events (for example a failed
-vendor context restore) to live clients, and `_monad.sh/permissions_changed` with each change of who
-says yes in the session (decision record 0018). Unknown notifications are dropped by SDK-based
+vendor context restore) to live clients, `_monad.sh/permissions_changed` with each change of who
+says yes in the session (decision record 0018), and `_monad.sh/options_changed` with each other model
+or effort that somebody chose for it. Unknown notifications are dropped by SDK-based
 clients, so non-monad editors are unaffected.
 
 Two more `_meta` keys on `session/new` (decision record 0011):

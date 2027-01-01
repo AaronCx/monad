@@ -45,6 +45,7 @@ function benchOf() {
   api.refuseBeside = refusal;
   const steps: NonNullable<Parameters<typeof ollamaThatDoes>[0]["steps"]> = [];
   const ollama = ollamaThatDoes({ steps });
+  ollama.state.models["llama3:8b"] = { context: 131_072 };
   const [agent, vendor, pids] = ["agent.sh", "vendor", "vendor.pids"].map((name) => join(codex.root, name)) as [string, string, string];
   writeFileSync(vendor, `#!/bin/sh\necho $$ >> '${pids}'\nexec '${VENDOR}' "$@"\n`, { mode: 0o755 });
   const proxy = codex.env.HTTPS_PROXY;

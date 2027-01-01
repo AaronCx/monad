@@ -6,6 +6,7 @@ import {
   HandoverSchema,
   type MonadErrorNotification,
   modelInId,
+  type OptionsNotification,
   type PermissionsNotification,
   REPLAY_COUNT_META_KEY,
   readableParts,
@@ -36,7 +37,8 @@ export interface RendererOptions {
 type BufferedItem =
   | { type: "update"; params: SessionNotification }
   | { type: "error"; params: MonadErrorNotification }
-  | { type: "permissions"; params: PermissionsNotification };
+  | { type: "permissions"; params: PermissionsNotification }
+  | { type: "options"; params: OptionsNotification };
 
 /** An event of the log's kind "error" with `notice` tells of something, and nothing failed (decision record 0014). */
 const errorLine = ({ message, notice }: MonadErrorNotification): string => (notice === true ? message : `error: ${message}`);
@@ -135,6 +137,8 @@ export class Renderer {
   private agentLabel: string;
   /** Another AI has the session since the last text of one. Its first text says whose it is, live too. */
   private isAnew = false;
+  /** What the session runs on from the next message on, where somebody chose that since the last one. */
+  private chosen?: string;
   private readonly useColor: boolean;
   private buffer: BufferedItem[] | undefined = [];
   private expectedReplay = 0;
@@ -172,6 +176,7 @@ export class Renderer {
   /** A message goes out. What went wrong before it says nothing about it. */
   newTurn(): void {
     this.told.clear();
+    this.takeChosen();
   }
 
   /** Whether the log told exactly this since then, with a full stop or without one. */
@@ -196,6 +201,29 @@ export class Renderer {
       return;
     }
     this.renderNotice(params.message);
+  }
+
+  /** Handles one incoming _monad.sh/options_changed extension notification. */
+  onOptions(params: OptionsNotification): void {
+    if (this.buffer) {
+      this.buffer.push({ type: "options", params });
+      return;
+    }
+    this.chosen = params.backend;
+  }
+
+  /** A message begins. One of monad's own models that stands in has its name before its texts, so another one that was chosen has its own. */
+  private takeChosen(): void {
+    if (this.chosen === undefined) {
+      return;
+    }
+    const [isNamed, model] = [this.agentLabel !== labelOf(this.backend), modelInId(this.chosen)];
+    this.backend = this.chosen;
+    this.chosen = undefined;
+    if (isNamed && model !== undefined && displayLine(model) !== this.agentLabel) {
+      this.agentLabel = displayLine(model);
+      this.isAnew = true;
+    }
   }
 
   /**
@@ -229,6 +257,8 @@ export class Renderer {
         this.renderUpdate(item.params);
       } else if (item.type === "error") {
         this.renderError(item.params);
+      } else if (item.type === "options") {
+        this.onOptions(item.params);
       } else {
         this.renderNotice(item.params.message);
       }
@@ -339,6 +369,7 @@ export class Renderer {
       }
       case "user_message_chunk": {
         this.ensureLine();
+        this.takeChosen();
         const text = contentText(update.content);
         if (replay) {
           print(`${prefix}${this.dim(`you: ${text}`)}\n`);
@@ -381,6 +412,7 @@ export class Renderer {
       this.renderNotice(`To go back: monad back ${params.sessionId}`);
     }
     this.backend = to.backend;
+    this.chosen = undefined; // That was for the one before.
     this.agentLabel = modelInId(to.backend) === undefined ? labelOf(to.backend) : displayLine(to.name);
     this.isAnew = true;
   }

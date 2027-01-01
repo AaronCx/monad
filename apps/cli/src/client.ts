@@ -18,6 +18,8 @@ import {
   ERROR_NOTIFICATION_METHOD,
   MonadErrorNotificationSchema,
   NOBODY_TO_ASK_META_KEY,
+  OPTIONS_NOTIFICATION_METHOD,
+  OptionsNotificationSchema,
   PERMISSIONS_NOTIFICATION_METHOD,
   PermissionsNotificationSchema,
   type QuestionCard,
@@ -65,6 +67,9 @@ export async function connectAcp(
     })
     .onNotification(PERMISSIONS_NOTIFICATION_METHOD, PermissionsNotificationSchema, (ctx) => {
       renderer.onPermissions(ctx.params);
+    })
+    .onNotification(OPTIONS_NOTIFICATION_METHOD, OptionsNotificationSchema, (ctx) => {
+      renderer.onOptions(ctx.params);
     })
     .onNotification(QUESTION_SETTLED_METHOD, QuestionSettledNotificationSchema, (ctx) => {
       permissions.settled?.(ctx.params);

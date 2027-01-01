@@ -39,6 +39,8 @@ Notes:
   editor with ACP's `$/cancel_request`. A `_monad.sh/question_settled` extension notification says who answered.
 - A phone can choose that nothing asks in a session (decision record 0018). A `_monad.sh/permissions_changed` extension
   notification says when that begins and ends. Meanwhile monad refuses the editor's messages there, with a sentence that says why.
+- Another model or effort that somebody chose for a session comes as a `_monad.sh/options_changed` extension notification,
+  with what its next message runs on.
 - monad's error events reach editors as `_monad.sh/error` extension notifications. SDK-based
   clients silently drop unknown notifications, so editors that do not know monad are safe.
 

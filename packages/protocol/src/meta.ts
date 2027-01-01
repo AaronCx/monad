@@ -72,6 +72,19 @@ export const PermissionsNotificationSchema = z.looseObject({
 export type PermissionsNotification = z.infer<typeof PermissionsNotificationSchema>;
 
 /**
+ * Extension notification the daemon sends to attached clients when somebody chose another model or effort for a session, live and in
+ * the replay: the payload of the event options_changed, and the session. It holds from the next message on. A client that names who
+ * speaks needs it where a model of monad's own stands in for an AI at its limit.
+ */
+export const OPTIONS_NOTIFICATION_METHOD = "_monad.sh/options_changed";
+
+export const OptionsNotificationSchema = z.looseObject({
+  sessionId: z.string(),
+  backend: z.string(),
+});
+export type OptionsNotification = z.infer<typeof OptionsNotificationSchema>;
+
+/**
  * _meta key of a permission request's params, in the log and on the request monadd sends its clients: the
  * question's key (QuestionKeySchema), unique across restarts (decision record 0014, milestone 4).
  */

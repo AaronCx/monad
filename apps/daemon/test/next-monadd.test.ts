@@ -236,6 +236,11 @@ error: ${said}`;
     const chats = ollama.chats().slice(before).map(({ body }) => body.messages);
     expect(chats.map((messages) => [times(messages, STORY_BEGINS), times(messages, "Write the two lines."), times(messages, "And now?")])).toEqual([[2, 1, 0], [2, 1, 0], [2, 1, 1]]);
 
+    // Another model is somebody else from the next message on, in the chat and in what Claude hears.
+    expect((await on.phone.send("PUT", `/app/v1/sessions/${id}/options`, { body: { backend: "native:ollama/llama3:8b" } })).status).toBe(200);
+    expect((await on.monad(["attach", id, "-p", "And more?"])).code).toBe(0);
+    expect([ollama.chats().at(-1)?.body.model, (await session(id))?.standsIn]).toEqual(["llama3:8b", expect.objectContaining({ for: "Claude", name: "llama3:8b" })]);
+
     atLimit(false);
     expect((await on.monad(["back", id])).code).toBe(0);
     const attached = await on.monad(["attach", id, "-p", "Thanks."]);
@@ -249,14 +254,17 @@ error: ${said}`;
         "[replay] qwen3:8b: It is written.",
         "[replay] you: And now?",
         "[replay] qwen3:8b: ok",
+        "[replay] you: And more?",
+        "[replay] llama3:8b: ok",
         "--- live ---",
-        "Claude goes on here from your next message. It hears what qwen3:8b did.",
+        "Claude goes on here from your next message. It hears what qwen3:8b and llama3:8b did.",
         "claude: ok",
       ],
     ]);
-    expect([(await session(id))?.backend, ollama.chats().length - before]).toEqual(["claude-acp", 3]);
+    expect([(await session(id))?.backend, ollama.chats().length - before]).toEqual(["claude-acp", 4]);
     const said = claudes().at(-1);
     expect([times(said, "Write the two lines."), times(said, "And now?"), times(said, "It is written."), times(said, "Thanks.")]).toEqual([1, 1, 1, 1]);
+    expect([times(said, '{"who":"qwen3:8b","said":"ok"}'), times(said, '{"who":"llama3:8b","said":"ok"}')]).toEqual([1, 1]);
   });
 
   /** How many requests each of the three had about a chat. */

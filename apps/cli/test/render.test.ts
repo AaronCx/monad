@@ -167,6 +167,53 @@ describe("Renderer replay divider", () => {
     expect([replayOf(undefined), replayOf({ _meta: null }), replayOf({ _meta: { "monad.sh/replayCount": -1, "monad.sh/backend": 7 } })]).toEqual([[0, undefined], [0, undefined], [0, undefined]]);
   });
 
+  test("names another model that somebody chooses for the one that stands in, from the next message on, in the replay and live", () => {
+    const chose = (backend: string) => ({ sessionId: "s", backend, by: "human" });
+    const llama = "native:ollama/llama3:8b";
+    const renderer = new Renderer({ divider: true });
+    renderer.onUpdate(userChunk("hi"));
+    renderer.onOptions(chose("claude-acp"));
+    renderer.onError(passedOn("limit", claude, qwen, "qwen3:8b goes on here."));
+    renderer.onUpdate(chunk("I go on"));
+    renderer.onOptions(chose(llama));
+    renderer.onUpdate(chunk("."));
+    renderer.onUpdate(userChunk("more"));
+    renderer.onUpdate(chunk("Done."));
+    renderer.beginLive(5, "claude-acp");
+    renderer.newTurn();
+    renderer.onUpdate(chunk("Well."));
+    renderer.ensureLine();
+    renderer.onOptions(chose(qwen.backend));
+    renderer.newTurn();
+    renderer.onUpdate(chunk("So."));
+    renderer.ensureLine();
+    expect(captured.split("\n")).toEqual([
+      "[replay] you: hi",
+      "[replay] qwen3:8b goes on here.",
+      "[replay] To go back: monad back s",
+      "[replay] qwen3:8b: I go on.",
+      "[replay] you: more",
+      "[replay] llama3:8b: Done.",
+      "--- live ---",
+      "Well.",
+      "qwen3:8b: So.",
+      "",
+    ]);
+    expect(renderer.backend).toBe(qwen.backend);
+  });
+
+  test("says nothing of another model where nobody stands in: there no text has the name of one", () => {
+    const renderer = new Renderer({ backend: qwen.backend });
+    renderer.onUpdate(chunk("One."));
+    renderer.beginLive(1);
+    renderer.ensureLine();
+    renderer.onOptions({ sessionId: "s", backend: "native:ollama/llama3:8b" });
+    renderer.newTurn();
+    renderer.onUpdate(chunk("Two."));
+    renderer.ensureLine();
+    expect([captured, renderer.backend]).toEqual(["[replay] agent: One.\nTwo.\n", "native:ollama/llama3:8b"]);
+  });
+
   test("prints the divider immediately for an empty replay", () => {
     const renderer = new Renderer({ divider: true });
     renderer.beginLive(0);
