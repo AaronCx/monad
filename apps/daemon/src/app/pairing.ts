@@ -18,7 +18,10 @@ import type { NonceBook } from "./nonces.ts";
 import { type SignedRequest, signedRequestRefusal } from "./signature.ts";
 
 export const PAIRING_LIFE_MS = 5 * 60_000;
-/** How much longer monadd knows a pairing that ended without a device, so that its phone hears of the end, signed. */
+/**
+ * How much longer monadd knows a pairing that ended without a device, so that its phone hears of the end, signed. And so long
+ * its door stays behind the last phone that the computer removed, for the same reason (AppDoor.stayForRemoved).
+ */
 export const PAIRING_KEPT_MS = 60_000;
 /** The fifth wrong secret burns the pairing. */
 export const WRONG_SECRETS_ALLOWED = 5;
