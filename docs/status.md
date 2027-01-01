@@ -70,7 +70,8 @@ R3. Decision record 0014 has the design of the door and the keys.
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one: see below. The next row uses it |
 | A server by one command | `feat/relay-install` | its own pull request: `monad relay install me@server`, `status`, `allow` and `uninstall`: see below. Not tried on a rented server |
 | The way through a relay, in the app | `feat/phone-relay` | its own pull request: see below. Tried in a simulator with monad's own relay and a real `monadd`, all on one Mac, not on an iPhone |
-| Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
+| Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app's side is the next row |
+| Text files in a message, in the app | `feat/phone-files` | its own pull request: text files and PDFs, chosen in the browser of iOS, read before they are sent, and made shorter where they are too long. See below. Not on an iPhone yet |
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
 | A trial with real models | `fix/real-models` | its own pull request: see below. On one computer with Ollama, not from a phone |
 | The next AI goes on at a limit | `feat/typed-limit`, `feat/story-for-the-next-ai`, `feat/who-answers`, `feat/the-takeover`, `feat/next-list`, `feat/own-loop-goes-on`, `feat/first-ai-back`, `feat/phone-next`, joined in `feat/next-ai` (PR #142, merged); `feat/next-says` | built on the computer's side, for a phone too (`next-v1`, and then `next-v2`): see below. The app has no screen for it yet |
@@ -335,6 +336,47 @@ Limits that remain:
 - Photos that went up before a "Take back" stay on the computer until their room is needed: there is no request that deletes them.
 - Whoever goes back to an app of before loses the photos of messages that were not sent, and "Again" sends their words alone.
 - There is no camera button, no pasting, and no bar that shows how much of a photo has gone. Mixed sessions and the words of a no have no photos.
+
+## Text files in a message, in the app
+
+Built 2027-01-01 on `feat/phone-files`, on top of the photos and of the way through a relay. A person chooses logs, code, tables and PDFs in the browser of iOS, in a conversation or for a new
+session, and every model reads them. The computer's half is `files-v1`, above. [The iPhone guide](../ios/README.md#text-files-in-a-message) says what a person sees.
+
+| Command | Result |
+|---|---|
+| `make test` | 2,574 pass, 0 fail: 1,019 of the engine (`MonadKit`), 1,555 of what the screens show (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the made-up files is in the release |
+| the UI tests of files and photos, the pictures of the gallery | on the simulator of the iPhone Duo 19 pass, and 5 skip: the picker and the browser of iOS, which run only when asked for, and the end of 3 that turn the phone, which that simulator did not do. The 92 pictures of files are drawn and looked at |
+| `make realtest` | its two tests with files and photos pass, against a real monadd with pretend models. A local model got the name and the text of a file, and after a new start of the app a photo and a file that went to Claude Code came back from the computer |
+| an iPhone | not tried |
+
+- **A file in UTF-8 goes out as it is, byte for byte.** A few broken places get a sign each, and the app counts them. UTF-16 is known by its mark, and of anything else the encoding is guessed, which the
+  app says for as long as the file is in the field. The rules of the computer are asked before anything goes up, so nothing comes back for its form.
+- **Of a PDF the text goes, page after page, until the room is full.** Where most pages have less than 40 letters the app asks whether the pages should go as photos. White letters on white are text too, and
+  an agent follows them where nobody has seen them, so the screen of the file says that all the text in the PDF is there.
+- **The app asks what a file is before anything of it is loaded.** One of more than 20 MB that is not on the phone needs a yes, and a large film or an archive is not fetched at all. While iOS
+  lends a file only its bytes are taken, because iOS ends an app that keeps one for long in the background. All else comes after it was given back.
+- **The 256 KB are of the words and the files together.** The app says how much room is left once that is less than half, and sends nothing that is too much. A file that is longer by itself goes as its
+  beginning or its end, cut at a line near there, and its name says so. A model can have room for less, so a file of 2 KB or more can be cut in half, also more than once.
+- **Where a message is signed the card of each file has to have been on screen.** It has the whole name, the size and the first lines that have something in them, and it is so low that half of it always fits. Of
+  the cards one has to be there at the finger: five can be higher than the screen, and then nobody could ever sign. A tap shows all of the file, and those are the bytes that are signed.
+- **What is known of a file stays with its message**, on the phone's disk too. A message has only hashes and names, and with the name alone a file that was taken back would return as a photo.
+- **A message for which the model has no room can come back into the field** with its words, photos and files. Until now another model was the only way on. The old one stays where it was.
+
+What only an iPhone can show:
+
+- The browser of iOS: whether folders are grey in it, whether it loads a file from iCloud before the app is asked, and what other places say of a file that is not here.
+- The browser while the phone is folded, and its keyboard when the lock of the app comes.
+- What PDFKit makes of papers with two columns and of tables, and the memory and time for a PDF of 100 MB.
+- A file from iCloud over a slow line, and one that a program is still writing.
+- A signed message with five files on the outer screen with the largest letters, and VoiceOver on the menu, the cards and a long text.
+
+Limits that remain:
+
+- A document of a word processor or a spreadsheet is no text for the app. It can be saved as a PDF first, and the app says so.
+- Files do not come by pasting, by dragging or from the share sheet of another app. Mixed sessions and the words of a no have none.
+- Files that went up before a "Take back" stay on the computer until their room is needed, as photos do.
+- Whoever goes back to an app of before loses the files of messages that were not sent.
 
 ## Claude Code on a local model
 
