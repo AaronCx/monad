@@ -169,13 +169,14 @@ export class NextTables {
   /**
    * What a phone may do with the list: these of it, in this order, and every other one goes. False where one is not on it or is named
    * twice, and the list stays as it is: a phone adds nobody, because only the computer shows whom the person agrees to. `was` is the
-   * list that the phone had shown: where it has others by now or another order it stays too, and this throws NextListChangedError. The
-   * command line writes it beside monadd (writeNextAis), so that is judged in the step that writes.
+   * list that the phone had shown: where it has others by now or another order it stays too, and this throws NextListChangedError, unless
+   * it is the wanted one already. The command line writes it beside monadd (writeNextAis), so that is judged in the step that writes.
    */
   keep(ais: string[], was?: string[]): boolean {
     return this.atomically(() => {
       const list = new Map(this.list().map((entry) => [entry.ai, entry]));
-      if (was && !isDeepStrictEqual([...list.keys()], was)) {
+      const isNow = (ids: string[]) => isDeepStrictEqual([...list.keys()], ids);
+      if (was && !isNow(was) && !isNow(ais)) {
         throw new NextListChangedError(`the list is ${[...list.keys()].join(", ")} by now`);
       }
       const kept = ais.flatMap((ai) => list.get(ai) ?? []);

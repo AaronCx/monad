@@ -37,14 +37,13 @@ export class AppNext {
 
   /**
    * PUT /app/v1/next: these stay, in this order. Nothing is waited for before the change, so that it undoes none that came later.
-   * The same list again changes nothing and costs nothing. With `was` nothing changes where the list is not that one any more, also where
-   * it is the wanted one already: what the phone shows is not so, and it has to look again.
+   * The same list again changes nothing and costs nothing, whatever `was` says: a phone asks once more where the answer was lost, and by
+   * then the list is the wanted one. Any other change with `was` is refused where the list is not that one any more.
    */
   change(device: DeviceRecord, { entries: ids, was }: PutPhonesNextRequest): Outcome<PhonesList> {
     const { list, devices } = this.options;
     const before = this.now();
-    const isNow = (those: string[]) => isDeepStrictEqual(before.entries.map(({ id }) => id), those);
-    if (isNow(ids) && (was === undefined || isNow(was))) {
+    if (isDeepStrictEqual(before.entries.map(({ id }) => id), ids)) {
       return ok(before);
     }
     if (!this.changes.has(device.id)) {

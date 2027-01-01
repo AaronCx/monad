@@ -134,10 +134,12 @@ describe("the list", () => {
     next.set([claude, codex, local]);
     const ids = ["claude-acp", "codex-acp", "native:ollama"];
     for (const was of [[], ["claude-acp", "codex-acp"], [...ids, "opencode-acp:openai"], [...ids].reverse(), ["claude-acp", "codex-acp", "codex-acp"]]) {
-      // Also where nobody would be lost by it, and where the change asks for what is there.
-      for (const wanted of [["codex-acp"], [], ids, ["opencode-acp:openai"]]) {
+      // Also where nobody would be lost by it.
+      for (const wanted of [["codex-acp"], [], [...ids].reverse(), ["opencode-acp:openai"]]) {
         expect(() => next.keep(wanted, was)).toThrow(NextListChangedError);
       }
+      // What is there already is no change, whatever the phone had shown: it may ask again because no answer reached it.
+      expect(next.keep(ids, was)).toBe(true);
       expect(next.list()).toEqual([listed.claude, listed.codex, listed.local]);
     }
     expect([next.keep(["opencode-acp:openai"], ids), next.keep(["native:ollama", "codex-acp"], ids), next.list()]).toEqual([false, true, [listed.local, listed.codex]]);

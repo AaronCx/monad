@@ -49,7 +49,8 @@ export type PutNextRequest = z.infer<typeof PutNextRequestSchema>;
 /**
  * Body of PUT /app/v1/next: the same. `was` (next-v2) are the ids of the list that the phone had shown, in their order. Where the list has
  * others by now, or another order, that is `invalid_request` too, with a sentence of its own, so nobody takes off or sorts what they have
- * not seen. Without it the list is changed whatever it was. A monadd before next-v2 refuses a body that has it.
+ * not seen. A list that is the wanted one already is the answer whatever `was` says, so a request can be sent again. Without `was` the list
+ * is changed whatever it was. A monadd before next-v2 refuses a body that has it.
  */
 export const PutPhonesNextRequestSchema = PutNextRequestSchema.extend({ was: ids.optional() });
 export type PutPhonesNextRequest = z.infer<typeof PutPhonesNextRequestSchema>;

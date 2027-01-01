@@ -564,7 +564,8 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   writes (`AppWriting.goBack`). In the log both changes are an `error` with `notice`, whose `message` an older app shows as it is. `next-examples.json` has the requests
   with their answers and the log of a takeover and a return, for the tests of both sides.
   The capability `next-v2` is said beside `next-v1` and means two things more, always both of them. `PUT /app/v1/next` takes `was`, the ids in the order that the phone had
-  shown: where the list has others by now, or another order, nothing changes, and that is `invalid_request` with a sentence of its own. It is judged in the transaction that
+  shown: where the list has others by now, or another order, nothing changes, and that is `invalid_request` with a sentence of its own. A list that is the wanted one already is the
+  answer whatever `was` says, so a phone can send a request again whose answer was lost. It is judged in the transaction that
   writes, because the command line writes the list beside monadd. A monadd with `next-v1` alone refuses a body that has `was`. And where nobody went on, the `error` that ends
   the turn has `limit`: `name`, who is at the limit, `until`, where the vendor said so, and `next`, which is `off` where nobody but that one is on the list, `nobody` where
   somebody else is and none of them could, and `not_here` where the list is not for this chat, or not for this message, such as a command. It is `nobody` too where the only

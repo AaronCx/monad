@@ -403,9 +403,9 @@ describe("the list on a phone", () => {
     const shown = entries();
     const isRefused = async (answer: PhoneResponse, now: string[]) =>
       expect([...refusal(answer), answer.json?.error?.message, entries()]).toEqual([400, "invalid_request", MEANWHILE, now]);
-    // Somebody took one off meanwhile. This phone would take off another one, sort those that are left, or wants just what is there.
+    // Somebody took one off meanwhile. This phone would take off another one, sort those that are left, or have that one back.
     await put(CODEX, OLLAMA);
-    for (const wanted of [[CODEX], [OLLAMA, CODEX], [CODEX, OLLAMA], [OPENCODE, CODEX, OLLAMA], []]) {
+    for (const wanted of [[CODEX], [OLLAMA, CODEX], [OPENCODE, CODEX, OLLAMA], []]) {
       await isRefused(await change(shown, ...wanted), [CODEX, OLLAMA]);
     }
     // The same ones in another order are another list as well.
@@ -426,6 +426,18 @@ describe("the list on a phone", () => {
     expect(idsOf(await change([]))).toEqual([]);
     const row = (...order: string[]) => ({ kind: "next_changed" as const, deviceId: phone.deviceId, detail: { entries: order.join(", ") } });
     expect(audit()).toEqual([row(CODEX, OLLAMA), row(OLLAMA, CODEX), row()]);
+  });
+
+  test("answers a request that comes once more because its answer was lost, and nothing changes by it", async () => {
+    const { change, entries, audit, phone } = await setup();
+    const [CODEX, OPENCODE, OLLAMA] = ["codex-acp", "opencode-acp:openrouter", "native:ollama"] as const;
+    const shown = entries();
+    expect(shown).toEqual([CODEX, OPENCODE, OLLAMA]);
+    for (let times = 0; times < NEXT_CHANGES_PER_MINUTE + 2; times += 1) {
+      const answer = await change(shown, OLLAMA, CODEX);
+      expect([answer.status, idsOf(answer), entries()]).toEqual([200, [OLLAMA, CODEX], [OLLAMA, CODEX]]);
+    }
+    expect(audit()).toEqual([{ kind: "next_changed", deviceId: phone.deviceId, detail: { entries: `${OLLAMA}, ${CODEX}` } }]);
   });
 
   test("is not changed by a body that is no list of ids", async () => {
