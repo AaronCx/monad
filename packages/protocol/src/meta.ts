@@ -117,6 +117,12 @@ export const PARTS_META_KEY = "monad.sh/parts";
 export const DECIDED_BY_META_KEY = "monad.sh/decidedBy";
 
 /**
+ * _meta key of a tool call's update in the log that monad wrote itself, as `failed`, because the agent that made the call was ended
+ * before it said how the call went: true. Nothing is known of such a call. It can have had its effect, whole or in part.
+ */
+export const CUT_OFF_META_KEY = "monad.sh/cutOff";
+
+/**
  * _meta key of a permission request's answer: true when the client cancelled because it has nobody to ask, as a
  * `monad run -p` in a script. The log, the other windows and a native session's model then hear that, and not that
  * a person cancelled.

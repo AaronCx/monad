@@ -1195,6 +1195,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
             isCatchingUp = false
             link = .live
             connections += 1
+            Task { await machine.isThere() }
             askForOlderAgain()
             if let stop = unstopped, stop.hasFailed || problem != nil {
                 // Nothing sends a Stop again that did not get through. What it was to end can be over, and only the computer knows that.

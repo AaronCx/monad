@@ -475,6 +475,24 @@ test("a chat can go back to a model that it ran on, also where the settings neve
   expect([offered, gone?.map(({ id }) => id)]).toEqual([models("llama", "qwen"), [PC2]]);
 });
 
+test("where the loop goes on for another AI its model is one to go back to as well, and none is once that AI has the chat again", async () => {
+  const s = await setup();
+  const phone = await pair(s.door);
+  const UNNAMED = "native:pc/unnamed";
+  const [claude, loop] = [{ backend: "claude-acp" }, { backend: UNNAMED }];
+  const id = await s.session(claude);
+  const own = async () => SessionOptionsSchema.parse((await phone.send("GET", options(id))).json).own?.map(({ id }) => id);
+  expect(await own()).toBeUndefined();
+  const { mark } = await whoGets(phone, PC);
+  const handover = { why: "limit", from: { ...claude, name: "Claude" }, to: { ...loop, name: "unnamed" } };
+  s.store.append(id, "error", { message: "unnamed goes on here.", notice: true, handover }, () => s.store.next.passOn(id, { was: claude, to: loop, agreed: [["pc", mark]] }));
+  expect(await own()).toEqual([UNNAMED]);
+  expect((await put(phone, id, { backend: PC })).json).toMatchObject({ model: "qwen" });
+  expect(await own()).toEqual([UNNAMED]);
+  s.store.append(id, "error", { message: "Claude goes on here.", notice: true, handover: { why: "back", from: handover.to, to: handover.from } }, () => s.store.next.goBack(id, { backend: PC }));
+  expect(await own()).toBeUndefined();
+});
+
 /** What the server pc has only since a moment ago. */
 const NEW = "native:pc/new";
 /** A door where each look takes until the test ends it with `then`, which says what is so by then. The list waits where `gate` says so. */

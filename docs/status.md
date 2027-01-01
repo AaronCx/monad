@@ -65,7 +65,8 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Pairing without Tailscale | `feat/pair-at-home` | built on the computer's side, its own pull request: see below. The app does not read the new code yet, and no iPhone has tried it |
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app's side is the next row |
 | Photos in a message, in the app | `feat/phone-photos-app` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried in a simulator, also with a real `monadd` and a made-up model, not on an iPhone |
-| A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
+| A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one: see below. The next row uses it |
+| The way through a relay, in the app | `feat/phone-relay` | its own pull request: see below. Tried in a simulator with monad's own relay and a real `monadd`, all on one Mac, not on an iPhone |
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
 | A trial with real models | `fix/real-models` | its own pull request: see below. On one computer with Ollama, not from a phone |
@@ -308,9 +309,32 @@ Built 2026-12-30 on `feat/relay`, on top of the door for the home network. `mona
 phone calls it, and it joins the two. It cannot read what passes, and it needs neither monadd nor a state directory there. Decision record 0023, "The relay", has what is said on the wire, the limits, and what whoever runs one can see.
 
 - `monad device expose --relay <host:port>` has monadd keep a line to one while a phone is paired, and prints the line that starts it. What comes through leads to a TLS door of its own on loopback, so nothing listens in the home network for it.
-- `ways` in the machine's answer has one more kind, `relay`. The app comes next: it asks the relay with CONNECT, which iOS can do by itself, and an app that does not know the kind leaves it out.
+- `ways` in the machine's answer has one more kind, `relay`. The app asks the relay with CONNECT, which iOS can do by itself (next section), and an app that does not know the kind leaves it out.
 - The relay's tests also ran on Linux, in a container, and so did the compiled program without rights and without a file that it could write. Not tried: a real server, a router, an iPhone, and a Mac's question about the local network.
 - Nobody pairs through it. A phone pairs over Tailscale, or since "Pairing without Tailscale" above at home.
+
+## The way through a relay, in the app
+
+Built 2026-12-31 on `feat/phone-relay`, on top of the way home and of the photos. On the go without Tailscale the phone reaches the computer through the relay that the computer named. Nobody chooses that by
+hand, and a conversation that is open goes on when the way changes. `ios/README.md`, "Through a relay of your own", has the rules.
+
+- `AwayTransport` stands in the place of Tailscale below `WaysTransport`, which knows nothing of it. It knocks at Tailscale and at the relay before anything goes out, because what goes out into silence is lost,
+  and nobody can tell then whether it arrived. A message goes out again by itself only when no connection was made.
+- What the relay passes on is TLS 1.3 with the computer itself, with the same look at its key as at home. The relay hears the computer's name and nothing else.
+- With a computer that names no relay nobody knocks, and everything goes as before. Only Settings, while it is open, asks a computer that could name one every five seconds whether it does by now.
+- Photos go that way too, up and down. Settings names the way that is used, and says what to look at where neither Tailscale nor the relay answers.
+- Tried by hand on a Mac, with monad's own relay and a real `monadd` of the same source on loopback and the app's own model without its screens: paired, Tailscale gone in the middle of an answer of 4000 pieces, each of which came once and in order,
+  a message, a photo of 1.5 MB up and down, 30 requests at once, the relay gone and back, Tailscale back, the relay switched off at the computer, and the phone taken off there while it came through the relay. Tailscale was a stand-in in that.
+- `make realtest`, `testThroughARelay`, passes: the whole app in a simulated iPhone Duo with iOS 27.1, with the same relay and `monadd` on the same Mac, and nobody at the place of Tailscale. Settings names the relay, a session starts, a
+  question is asked and allowed, a photo arrives, the app says that it is not connected while the relay is gone, and finds it again by itself. Each of the three messages is in the computer's log once. The model behind it is made up.
+
+Limits that remain:
+
+- No iPhone has used it. A simulator has the network of its Mac, so it is not known whether an iPhone says as reliably that no connection was made, how long Tailscale takes to wake up there, and how mobile data does. A real
+  server and a router were not tried either.
+- Pairing needs Tailscale still, and a phone hears of a relay only when it reaches the computer in another way first.
+- A phone that is signed in to Tailscale with another account than at the pairing is refused there and does not try the relay by itself.
+- After a longer stop of `monadd` the phone can stay on the relay until its next reason to look, also when Tailscale works.
 
 ## monadd starts by itself
 

@@ -245,6 +245,12 @@ Startup can distinguish a released runner from another process with the same ID 
 "Writing"). The locks require a private local filesystem. A missing or replaced file says nothing, and
 neither does a copy of the database on another computer: the pid then decides.
 
+Two more tables on that handle say which AI goes on where another one reached its limit (`packages/engine/src/next-tables.ts`):
+the person's list (`next_ais`), and the AIs that had a session, each with its conversation and with what it does not know of the
+log yet (`session_ais`). A session moves from one to the other in the transaction of the event that says so, an `error` with
+`handover`. What an AI missed goes before its next message as a record (`handovers.ts` and `story.ts`), which the log never has,
+and again with every one after that until it has answered one. Nothing moves a session yet, and one without rows is as before.
+
 A fourth is what the phone's list of sessions shows of each log (`packages/engine/src/summary.ts`,
 table `session_summary`): the last line, the context of the newest `usage_update`, how the newest
 turn ended, and which lists of commands and options are the newest. It is fed in the transaction of

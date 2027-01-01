@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ContentBlock, SessionNotification } from "@agentclientprotocol/sdk";
-import { commandRefusal, refusesCommand, withoutRefusedCommands } from "../src/vendor-commands.ts";
+import { beginsWithCommand, commandRefusal, refusesCommand, withoutRefusedCommands } from "../src/vendor-commands.ts";
 
 /** What each of these does when it is sent: packages/backends/test/vendor-commands.test.ts. */
 
@@ -56,6 +56,21 @@ test("for Codex those that monad's gate refuses, each with Codex's name in the s
   expect(refused(text("/review"))).toBe(false);
   expect(commandRefusal("codex-acp")).toBe("This command works only in Codex's own terminal.");
   expect([commandRefusal("claude-acp"), commandRefusal(undefined)]).toEqual(Array(2).fill("This command works only in Claude's own terminal."));
+});
+
+test("a message that begins with any command is known, in the first text or the last one, and a path is none", () => {
+  const begins = (backend: string, ...words: string[]) => beginsWithCommand(backend, words.map(text));
+  for (const words of ["/compact", "/model opus", " /mine it", "\n/status", "/mcp:server:prompt x", "/usage"]) {
+    expect([words, begins("claude-acp", words), begins("codex-acp", words), begins("opencode-acp", words)]).toEqual([words, true, true, true]);
+  }
+  for (const words of ["", "/", "go", "Use /compact", "go\n/compact", "/usr/bin/env is missing", "/config/app.json"]) {
+    expect([words, begins("claude-acp", words), begins("codex-acp", words)]).toEqual([words, false, false]);
+  }
+  // Codex also takes one that is not right behind its slash.
+  expect([begins("codex-acp", "/ status"), begins("claude-acp", "/ status")]).toEqual([true, false]);
+  // The words of a message stand behind its files, and only the files are in between.
+  expect([begins("claude-acp", "[a file]", "/compact"), begins("claude-acp", "/compact", "[a file]"), begins("claude-acp", "a", "/compact", "b")]).toEqual([true, true, false]);
+  expect(beginsWithCommand("claude-acp", [link("/compact")])).toBe(false);
 });
 
 test("a refused command is not in the list that clients offer, and nothing else of an update changes", () => {

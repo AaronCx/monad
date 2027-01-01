@@ -87,7 +87,17 @@ struct VoidKey: DeviceKey {
 public enum Words {
     /// What to look at where a computer cannot be reached. Without a home there it can only be Tailscale.
     static func isItAwake(_ way: WayNow) -> String {
-        if !way.hasHome {
+        if way.hasRelay {
+            // Both were asked by then. Nobody is told to switch on a Tailscale that he may not have.
+            if way.isRefused {
+                "No answer came through Tailscale or the relay. \(notAllowed) Allow that in Settings to reach it at home."
+            } else if way.isSilent {
+                "No answer came in this network, through Tailscale or through the relay. "
+                    + "Is it awake, does monadd run there, and does its firewall let monadd take connections?"
+            } else {
+                "No answer came through Tailscale or the relay. Is it awake, does monadd run there, and is the relay on?"
+            }
+        } else if !way.hasHome {
             "Is it awake, and is Tailscale on here and there?"
         } else if way.isRefused {
             "\(notAllowed) Allow that in Settings, or switch Tailscale on here and there."

@@ -25,7 +25,8 @@ import { PermissionsSchema, SessionIdSchema, TimestampSchema } from "./session.t
  * - checks: review playbook step 2, the full CheckRunResults
  * - review_report: the parsed ReviewReport, or { structured: false, raw }
  * - turn_ended: { stopReason, turn?, notSent?, becomes? }
- * - error: { message, turn?, notSent?, becomes?, ...context }; one with `turn` ended a turn in place of turn_ended
+ * - error: { message, turn?, notSent?, becomes?, ...context }; one with `turn` ended a turn in place of turn_ended, and from one with
+ *   `handover` on another AI has the session (HandoverSchema)
  * - options_changed: what runs from the next prompt on, and who chose it (OptionsChangedPayload)
  * - permissions_changed: who says yes from here on, who chose it, and why (PermissionsChangedPayload)
  * - mixed_cancelled: null, invalidates pending mixed previews across daemons
@@ -212,9 +213,10 @@ export type OptionsChangedPayload = z.infer<typeof OptionsChangedPayloadSchema>;
  * The others only ever go back to ask: `hour`, an hour without a message; `restart`, its monadd is gone; `computer`, the
  * computer does not allow it any more; `mode`, a switch to review or fix; `closed`, its session was closed. And of `auto`
  * alone (auto-v1): `model`, the model has no automatic mode; `address`, the harness may talk to another address than its
- * vendor's; `harness`, it did not decide by itself in the way that monad counts on.
+ * vendor's; `harness`, it did not decide by itself in the way that monad counts on. `handover` is of both again: another AI goes on
+ * in the session, and nobody chose that one for it.
  */
-export const PermissionsReasonSchema = z.enum(["person", "hour", "restart", "computer", "mode", "closed", "model", "address", "harness"]);
+export const PermissionsReasonSchema = z.enum(["person", "hour", "restart", "computer", "mode", "closed", "model", "address", "harness", "handover"]);
 export type PermissionsReason = z.infer<typeof PermissionsReasonSchema>;
 
 /** Payload of a permissions_changed event. */
@@ -229,6 +231,31 @@ export const PermissionsChangedPayloadSchema = z.object({
   message: z.string(),
 });
 export type PermissionsChangedPayload = z.infer<typeof PermissionsChangedPayloadSchema>;
+
+/** An AI that has a session: what it runs on, and its name for people. An absent model or effort is the vendor's own. */
+export const HandoverAiSchema = z.object({
+  backend: StoredBackendIdSchema,
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  name: z.string(),
+});
+export type HandoverAi = z.infer<typeof HandoverAiSchema>;
+
+/**
+ * In the error event that says so, always with `notice`: from here on another AI has the session. `limit`: the one before reached
+ * its limit, and the last message goes out to this one. `back`: the one that had the session first has it again, from the next
+ * message on. Nothing else says it: no options_changed is written beside it.
+ */
+export const HandoverSchema = z.object({
+  why: z.enum(["limit", "back"]),
+  from: HandoverAiSchema,
+  to: HandoverAiSchema,
+  /** Until when the one before is at its limit. Absent where its vendor did not say. */
+  until: TimestampSchema.optional(),
+  /** What its vendor wrote into the chat about the limit, as if the AI had said it. The record for the next one leaves it out. */
+  said: z.string().optional(),
+});
+export type Handover = z.infer<typeof HandoverSchema>;
 
 /**
  * Payload of an error event. `heldFor` with `promptId` (details-v1) are in the two that say of a message that it waits, though
@@ -249,6 +276,7 @@ export const ErrorPayloadSchema = z.looseObject({
    * is "not known". It is never on an event that ends a turn in place of turn_ended, nor on one with `notSent`.
    */
   notice: z.literal(true).optional(),
+  handover: HandoverSchema.optional(),
 });
 export type ErrorPayload = z.infer<typeof ErrorPayloadSchema>;
 
