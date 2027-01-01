@@ -372,6 +372,36 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// On the go Tailscale answers for a computer whose monadd has no door open, and so can another program. Nobody asked the addresses at home then, whether
+    /// one of them had answered before or not. So the sentence is about the name in Tailscale alone, and the page still names who the computer is.
+    @Test(arguments: [false, true], [FakeMachine.StandIn.tailscale, .somebodyElse])
+    func whatComesThroughTailscaleIsNotSaidOfHome(wasAtHome: Bool, standIn: FakeMachine.StandIn) async throws {
+        let studio = FakeMachine(name: "Studio"), home = FakeHome([studio]), name = "studio.example.ts.net"
+        await studio.set(homes: [Self.desk])
+        let app = try await phone(with: studio) { $0.homeNet = home.net }
+        let pairing = app.pairing, code = await studio.openCode().onScreen
+        if wasAtHome {
+            pairing.take(code, from: .camera)
+            let four = try await theFour(of: studio, for: pairing)
+            home.set(isHome: false)
+            await studio.set(standIn: standIn)
+            pairing.enter(four)
+        } else {
+            home.set(isHome: false)
+            await studio.set(standIn: standIn)
+            pairing.take(code, from: .camera)
+        }
+        let words = standIn == .tailscale ? "\(name) is on, but monadd does not answer there. " : "Something else answers at \(name). "
+        try await eventually("said") { pairing.problem != nil }
+        #expect(pairing.problem?.hasPrefix(words) == true && pairing.problem?.contains("192.168") == false, "\(pairing.problem ?? "")")
+        #expect(pairing.host == (wasAtHome ? "192.168.50.20" : "192.168.50.20 or \(name)"))
+        // Then monadd itself answers there, with its signature, and is who the page names.
+        await studio.set(standIn: nil)
+        try await eventually("gone") { pairing.problem == nil }
+        #expect(pairing.host == name && pairing.uncheckedName == nil)
+        await app.end()
+    }
+
     /// What covers the app, as its question for a finger or one of iOS, makes it inactive and not more, and it is active again after that. Whoever was in the
     /// background can be somewhere else by then, so the next question looks first. What is under way goes on in both.
     @Test(arguments: [false, true]) func aFingerDoesNotEndWhatIsUnderWay(wasAway: Bool) async throws {

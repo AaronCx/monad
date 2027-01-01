@@ -156,7 +156,8 @@ extension Task where Success == String, Failure == any Error {
     fileprivate var failure: (any Error)? { get async { await error { _ = try await end } } }
 }
 
-/// Who is asked in a pairing, and when. The first question of all here: no byte of it goes to anybody who has not shown the key of the code.
+/// Who is asked in a pairing, and when. The first question of all here: no byte of it goes to anybody at home who has not shown the key of the
+/// code.
 @Suite(.timeLimit(.minutes(1))) struct PairingTransportTests {
     /// The names of a line come back as its answer. A request here is known by its path.
     private func asking(_ transport: PairingTransport, _ path: String = "pair") -> Task<String, any Error> { Task { try await transport.ask(path) } }

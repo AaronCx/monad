@@ -100,6 +100,8 @@ public enum PairingNotice: Hashable, Sendable {
     case leadsAway
     /// This code was taken before, and ended on this phone. The one that ended last gives its reason again.
     case endedBefore
+    /// It has the id of the pairing that is under way, and is not its code. That one goes on: its approval went out, so the computer had shown that it is its own.
+    case otherText
     /// The Keychain did not answer, so the code was not taken.
     case keychain
     /// The phone cannot make a key: no passcode, or no Face ID or Touch ID.
@@ -235,6 +237,7 @@ public struct PairingFlow: Sendable {
     /// As the Keychain has it, but for a door or addresses at home that could not be written.
     private var item: PairingItem?
     private var place = Place.unknown
+    private var cameThroughTailnet = false
     private var isLate = false
     private var candidate: Candidate?
     /// The code that could not be taken last. The camera sees it many times in a second.
@@ -321,6 +324,8 @@ public struct PairingFlow: Sendable {
             }
         }
     }
+    /// Whom `trouble` is about. What comes through Tailscale without a signature says nothing of who the computer is, and no address at home was asked then.
+    public var troubleHost: String? { cameThroughTailnet ? item?.link.host : host }
     private var home: HomeAddress? { if case .home(let address) = place { address } else { nil } }
     /// What the code calls the computer, where that answers at home and so nobody has checked it.
     public var uncheckedName: String? { home == nil ? nil : item?.link.name }
@@ -382,6 +387,8 @@ public struct PairingFlow: Sendable {
             guard case .answer(let question) = came(number) else { return [] }
             // Without a signature it can be a word of Tailscale's, as a 502 is, and that says nothing of who the computer is.
             if let home { place = .home(home) } else if answer.isSigned { place = .tailnet }
+            let wasNobodyFound = if case .notAtHome = answer { true } else { false }
+            cameThroughTailnet = home == nil && !wasNobodyFound && item?.link.isInTailnet == true
             return learn(door) + take(answer, to: question, door, isAtHome: home != nil)
         case .pauseIsOver(let number): return came(number) == nil ? [] : ask()
         case .entered(let text): return enter(text)
@@ -525,7 +532,7 @@ public struct PairingFlow: Sendable {
         ended.add(mark)
         last = why.map { (mark, $0) }
         (isMarkMissing, isItemLeft) = (true, true)
-        (self.item, place, isLate, awaited, held, trouble) = (nil, .unknown, false, nil, nil, nil)
+        (self.item, place, cameThroughTailnet, isLate, awaited, held, trouble) = (nil, .unknown, false, false, nil, nil, nil)
     }
 
     /// The mark first, then the item goes: the same code would begin anew otherwise. What does not work now is done when the app is
@@ -564,7 +571,7 @@ public struct PairingFlow: Sendable {
             }
             // Either of the two can be the computer's own. Once the approval went out it is the one under way: the four digits had fitted.
             guard !item.approvalWentOut else {
-                notice = .ended(.changed)
+                notice = .otherText
                 return []
             }
             return end(.changed)
