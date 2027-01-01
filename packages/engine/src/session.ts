@@ -3186,6 +3186,9 @@ export class SessionManager {
         const line: ErrorPayload = { message: comesBack(first.name, stoodIn), notice: true, handover: { why: "back", from: now, to: first } };
         try {
           this.appendAndPublish(id, "error", line, () => this.store.next.goBack(id, was));
+          const waited = session.heldFor;
+          session.heldFor = undefined; // Another model was for the one before. This one has its own, and goes on from the next message.
+          this.waitsAnew(session, waited);
           return true;
         } catch (error) {
           if (!(error instanceof BackendChangedError)) {

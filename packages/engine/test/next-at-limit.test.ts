@@ -1438,6 +1438,27 @@ describe("the way back to the first AI", () => {
     fourth.end();
   });
 
+  test("what waits for another model of the other one's waits for a message then, since the first one has its own", async () => {
+    const { id, ...s } = await stoodIn();
+    s.vendors["codex-acp"] = {
+      sending: () => {
+        throw new SessionOptionError("model", "no such model");
+      },
+    };
+    s.send(id, "And then that.");
+    await s.isOver(id);
+    expect([s.manager.queue(id).heldFor, s.log(id).at(-1)]).toEqual(["choice", "error of nobody: no such model. The message waits: choose another model, and it is sent."]);
+    /** What a phone that shows the queue is told, as it is told. */
+    const shown: unknown[] = [];
+    s.manager.observe(({ kind }) => void (kind === "queue" && shown.push(s.manager.queue(id).heldFor)));
+    await s.manager.goBack(id);
+    await Bun.sleep(20);
+    expect([s.manager.queue(id).heldFor, shown, s.turns.length]).toEqual(["message", ["message"], 2]);
+    const third = await s.ask(id, "Go on.");
+    expect([third.record.backend, third.record.model, wordsOf(third)]).toEqual(["claude-acp", "opus", ["And then that."]]);
+    (await s.nextTurn(() => third.end())).end();
+  });
+
   test("what nothing asked about ends with it, before the line and by whoever wanted the return", async () => {
     for (const [by, log] of [[undefined, { by: "human" }], [{ kind: "device", deviceId: "phone", name: "Phone" }, { deviceId: "phone" }]] as const) {
       const { id, ...s } = await stoodIn();
