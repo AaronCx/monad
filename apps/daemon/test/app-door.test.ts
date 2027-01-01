@@ -384,7 +384,7 @@ describe("monadd's app door", () => {
   });
 
   test("the line to a relay is switched there too, by itself, and `ways` has its place and this computer's name there", async () => {
-    for (const body of [{ relay: "127.0.0.1" }, { relay: true }, { relay: null, home: false }]) {
+    for (const body of [{ relay: "127.0.0.1" }, { relay: true }, { relay: null, home: false }, { relay: null, before: "127.0.0.1:1" }, { before: null }]) {
       expect(await master("PUT", "/v1/app/ways", { body })).toMatchObject({ status: 400, json: { code: "invalid_request" } });
     }
     const name = relayName(first.link?.signKey as string);
@@ -397,8 +397,19 @@ describe("monadd's app door", () => {
       expect(await master("GET", "/v1/app/ways")).toEqual({ status: 200, json: on });
       const far = first.overRelay(port, name);
       expect((await far.machine()).json.ways).toEqual(ways);
+      const heardOf = async () => (await master("GET", "/v1/app/devices")).json.devices.find(({ id }: { id: string }) => id === first.deviceId)?.relays;
+      const before = { address: `127.0.0.1:${port}`, heard: true, cameAt: expect.any(String) };
+      await waitFor(async () => (await heardOf())[0].heard, "what the phone heard");
+      expect(await heardOf()).toEqual([before]);
       const stream = await far.openStream();
+      // Another one is called beside it, or in its place where the request says so.
+      const other = { address: "127.0.0.1:1", name, state: "unreachable", error: "it takes no connection (ECONNREFUSED)" };
+      expect(await master("PUT", "/v1/app/ways", { body: { relay: other.address } })).toMatchObject({ status: 200, json: { relay: other, relayBefore: on.relay } });
+      expect(await heardOf()).toEqual([{ address: other.address, heard: false }, before]);
+      const back = await master("PUT", "/v1/app/ways", { body: { relay: `127.0.0.1:${port}`, before: null } });
+      expect(back).toEqual({ status: 200, json: on });
       expect(await master("PUT", "/v1/app/ways", { body: { relay: null } })).toEqual({ status: 200, json: { home: false, ways: [] } });
+      expect(await heardOf()).toBeUndefined();
       await stream.ended;
       expect((await first.machine()).json.ways).toEqual([]);
     } finally {

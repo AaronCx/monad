@@ -10,6 +10,9 @@ import {
   Projects,
   readAppConfig,
   readAppKeys,
+  readRelayBefore,
+  relayBeforePath,
+  saveAppRelays,
   saveAppWay,
   type SessionManager,
   type SessionStore,
@@ -17,6 +20,7 @@ import {
 import {
   type AppConfig,
   type AppPermissions,
+  type DeviceSummary,
   HOME_DOOR_PORT,
   NO_TAILNET_ADDRESS,
   type NotAsking,
@@ -135,12 +139,20 @@ interface Opening {
   book: OpenDoor;
 }
 
+/** The line to one relay of the person, with the door of its own that it leads to. */
+interface Relay {
+  address: string;
+  way: Way;
+  line: RelayLine;
+  close(): Promise<void>;
+}
+
 /**
  * monadd's second door (decision record 0014): the app listener, which runs only while a pairing is live, or ended a
  * moment ago, or a device is paired, or the computer removed one a moment ago, and everything behind it. The master
  * listener reaches it through the /v1/app routes (apps/daemon/src/app/master.ts); the phone only through APP_ROUTES. While
  * the app listener runs, and the person switched it on, the same routes are behind the door for the home network too, and
- * behind another such door that only the line to the person's relay leads to (decision record 0023).
+ * behind another such door that only the line to the person's relay leads to (decision record 0023), or behind two while the relay moves.
  */
 export class AppDoor {
   readonly devices: DeviceStore;
@@ -168,9 +180,12 @@ export class AppDoor {
   /** The door for the home network, while it is open. */
   private home: { port: number; hosts(): string[]; close(): Promise<void> } | undefined;
   private homeError: string | undefined;
-  /** The line to the person's relay with the door of its own that it leads to, while a phone is paired, or the last one may still ask. */
-  private relay: { address: string; way: Way; line: RelayLine; close(): Promise<void> } | undefined;
-  private relayError: string | undefined;
+  /** The present relay and then the one from before, as far as their lines are there: while a phone is paired, or the last one may still ask. */
+  private relays: Relay[] = [];
+  /** The address of the present one, as app.json had it last. */
+  private presentRelay: string | undefined;
+  /** Of each whose door cannot open. */
+  private readonly relayErrors = new Map<string, string>();
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private queue: Promise<void> = Promise.resolve();
   /** Answers to phones that are paired no longer and that are not out yet. */
@@ -245,12 +260,12 @@ export class AppDoor {
   }
 
   /**
-   * The ways to this computer besides the address that a phone knows (decision record 0023). The relay is there also while the line to it
+   * The ways to this computer besides the address that a phone knows (decision record 0023). A relay is there also while the line to it
    * is down: a phone needs it when it is away, and hears nothing new then. The address in Tailscale is news to a phone that knows
    * another one: it was paired before the computer had this one.
    */
   ways(device?: DeviceRecord): Way[] {
-    const { home, relay } = this;
+    const { home } = this;
     const hosts = home?.hosts() ?? [];
     const tailnet = device?.address === undefined ? undefined : tailnetAddress(this.config());
     const ways: Way[] = home && hosts.length > 0 ? [{ kind: "home", hosts, port: home.port }] : [];
@@ -258,13 +273,52 @@ export class AppDoor {
       const { hostname, port } = new URL(tailnet);
       ways.push({ kind: "tailnet", host: hostname, port: Number(port) });
     }
-    return relay ? [...ways, relay.way] : ways;
+    return [...ways, ...this.relaysForPhones().map(({ way }) => way)];
+  }
+
+  /**
+   * The present relay before the old one, because an app that keeps one relay takes the first. But while only the old one stands, the present
+   * one would take that from a phone and give it nothing for it, as where the new relay is not started yet, or is closed to everybody.
+   */
+  private relaysForPhones(): Relay[] {
+    const [present, old] = this.relays;
+    const stands = ({ line }: Relay): boolean => line.state.state === "connected" || line.state.state === "here";
+    return present && old && !stands(present) && stands(old) ? [old, present] : this.relays;
+  }
+
+  /** `ways` for an answer to this phone. Once that is out, the phone has heard of the relay that is first in it, or that there is none. */
+  private waysFor(device: DeviceRecord, reply: Reply): Way[] {
+    const relay = this.relaysForPhones()[0]?.address;
+    reply.onSent((out) => {
+      if (out) {
+        this.note(() => this.devices.heardOf(device.id, relay));
+      }
+    });
+    return this.ways(device);
+  }
+
+  /** Writes down what only the person at the computer reads. That it cannot be written now stops no phone. */
+  private note(write: () => void): void {
+    try {
+      write();
+    } catch (error) {
+      this.log(`monadd: cannot note by which relay a phone comes: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** What this phone knows of the relays that monadd calls now, in their order. */
+  relaysOf(deviceId: string): NonNullable<DeviceSummary["relays"]> {
+    const heard = this.devices.get(deviceId)?.relay;
+    return this.namedRelays().map((address) => {
+      const cameAt = this.devices.cameThrough(deviceId, address);
+      return { address, heard: address === heard, ...(cameAt === undefined ? {} : { cameAt }) };
+    });
   }
 
   /** GET /v1/app/ways: what the person switched on, and how it stands. */
   waysNow(): WaysResponse {
-    const relay = this.relayNow();
-    const ways = { ways: this.ways(), ...(relay ? { relay } : {}) };
+    const [relay, relayBefore] = this.namedRelays().map((address) => this.relayNow(address));
+    const ways = { ways: this.ways(), ...(relay ? { relay } : {}), ...(relayBefore ? { relayBefore } : {}) };
     if (this.home || !this.config()?.home) {
       return { home: this.home !== undefined, ...ways };
     }
@@ -274,12 +328,17 @@ export class AppDoor {
     return { home: true, ...ways, closed };
   }
 
-  /** The relay that the person named, and how the line to it stands. */
-  private relayNow(): RelayStanding | undefined {
-    const address = this.relay?.address ?? this.config()?.relay;
-    if (address === undefined) {
-      return undefined;
+  /** The relays that the person named, the present one first. Those whose lines are there, where app.json cannot be read now. */
+  private namedRelays(): string[] {
+    const relay = this.config()?.relay;
+    if (this.lastConfigError !== undefined) {
+      return this.relays.map(({ address }) => address);
     }
+    return [relay, readRelayBefore(relay, relayBeforePath({ MONAD_HOME: dirname(this.options.configPath) }))].filter((address) => address !== undefined);
+  }
+
+  /** How the line to a relay stands that the person named. */
+  private relayNow(address: string): RelayStanding {
     let keys = this.opening?.keys;
     // Who is paired or pairs knows those that the door answers with. In the minute behind the last one the file can have others
     // by now, and the next phone will know these.
@@ -293,9 +352,9 @@ export class AppDoor {
     const name = keys && relayName(keys.signKey);
     const down: Pick<RelayStanding, "state" | "error"> =
       this.devices.activeCount() > 0
-        ? { state: "unreachable", error: this.relayError ?? this.listenError ?? "it is not running" }
+        ? { state: "unreachable", error: this.relayErrors.get(address) ?? this.listenError ?? "it is not running" }
         : { state: "nobody_paired" };
-    return { address, ...(name === undefined ? {} : { name }), ...(this.relay?.line.state ?? down) };
+    return { address, ...(name === undefined ? {} : { name }), ...(this.relays.find((relay) => relay.address === address)?.line.state ?? down) };
   }
 
   /** PUT /v1/app/ways: opens the door for the home network, or closes it with every connection through it. */
@@ -309,22 +368,43 @@ export class AppDoor {
     return { status: 200, body: this.waysNow() };
   }
 
-  /** PUT /v1/app/ways: keeps a line to the relay there, or to none, which ends every connection through it. */
-  async setRelay(relay: string | null): Promise<ControlAnswer> {
+  /**
+   * PUT /v1/app/ways: keeps a line to the relay there, or to none, which ends every connection through any. `before` is the one that is called
+   * beside it, and null none. Without a word about that it is the present one, because a phone that is out may know only that: it ends by
+   * what a person does, and by nobody's clock.
+   */
+  async setRelay(relay: string | null, before?: string | null): Promise<ControlAnswer> {
+    const [present, old] = this.namedRelays();
+    // To call none needs no word from the database.
+    const phones = relay === null ? [] : this.devices.active();
+    let stays = before ?? undefined;
+    if (relay !== null && before === undefined) {
+      // Without a phone there is nobody who knows one.
+      stays = relay === present ? old : phones.length > 0 ? present : undefined;
+      const unaware = phones.filter((phone) => phone.relay !== present).length;
+      if (relay !== present && relay !== old && old !== undefined && unaware > 0) {
+        return refusal(
+          409,
+          "relay_still_needed",
+          `monadd calls two relays already, and ${unaware === 1 ? "one phone has" : `${unaware} phones have`} heard of no later one than that at ${old}, which would be called no more`,
+        );
+      }
+    }
     try {
       // The relay has to be told the computer's name, which comes from its keys. Paired phones know those that were there.
-      if (relay !== null && this.devices.activeCount() === 0) {
+      if (relay !== null && phones.length === 0) {
         ensureAppKeys(this.keysPath);
       }
-      saveAppWay({ relay }, this.options.configPath);
+      saveAppRelays(relay, stays === relay ? undefined : stays, this.options.configPath);
     } catch (error) {
       return refusal(500, "app_config", error instanceof Error ? error.message : String(error));
     }
     await this.refresh();
-    if (this.relay) {
+    const line = this.relays.find(({ address }) => address === relay)?.line;
+    if (line) {
       const { promise: late, resolve } = Promise.withResolvers<void>();
       const timer = setTimeout(resolve, RELAY_FIRST_MS);
-      await Promise.race([this.relay.line.tryNow(), late]);
+      await Promise.race([line.tryNow(), late]);
       clearTimeout(timer);
     }
     return { status: 200, body: this.waysNow() };
@@ -605,8 +685,8 @@ export class AppDoor {
     this.removed = undefined;
   }
 
-  /** What a stream of a device needs: its signs of life, its device checked at each, and its place among its kind. */
-  private streamDeps(device: DeviceRecord, kind: StreamKind): EventStreamDeps {
+  /** What a stream of a device needs: its signs of life, its device checked at each, and its place among its kind. `relay` is where it came through. */
+  private streamDeps(device: DeviceRecord, kind: StreamKind, relay: string | undefined): EventStreamDeps {
     const streams = kind === "machine" ? this.streams : this.logStreams;
     return {
       keepaliveMs: this.options.keepaliveMs ?? KEEPALIVE_MS,
@@ -624,7 +704,10 @@ export class AppDoor {
         }
         return paired;
       },
-      seen: () => this.devices.touch(device.id),
+      seen: () => {
+        this.devices.touch(device.id);
+        this.cameThrough(device.id, relay);
+      },
       track: (end) => {
         // The older ones may be on a connection that is dead, which monadd cannot see. Only the phone's own key opens a new one.
         streams.makeRoom(device.id, STREAM_CAPS[kind]);
@@ -635,12 +718,19 @@ export class AppDoor {
     };
   }
 
-  private services(): AppServices {
+  private cameThrough(deviceId: string, relay: string | undefined): void {
+    if (relay !== undefined) {
+      this.note(() => this.devices.comesThrough(deviceId, relay));
+    }
+  }
+
+  /** What the routes work with, for phones that come through the relay there, or past every relay. */
+  private services(relay: string | undefined): AppServices {
     return {
       version: this.options.version,
       mixedEnabled: this.options.mixed !== undefined,
       machineName: () => this.machineName(),
-      ways: (device) => this.ways(device),
+      waysFor: (device, reply) => this.waysFor(device, reply),
       devices: this.devices,
       pairings: this.pairings,
       nonces: this.nonces,
@@ -652,13 +742,13 @@ export class AppDoor {
       recheckPermissions: () => this.recheckPermissions(),
       askAgain: (device, id) => this.askAgain(id, { kind: "device", deviceId: device.id, name: device.name }),
       openMachineStream: (reply, device, machineId) => {
-        openMachineStream(reply, { machineId, deviceId: device.id }, this.feed, this.streamDeps(device, "machine"));
+        openMachineStream(reply, { machineId, deviceId: device.id }, this.feed, this.streamDeps(device, "machine", relay));
       },
       openLogStream: (reply, device, sessionId, after) => {
         openLogStream(
           reply,
           { manager: this.options.manager, store: this.options.store, id: sessionId, after },
-          this.streamDeps(device, "log"),
+          this.streamDeps(device, "log", relay),
         );
       },
       removeSelf: (device, reply) => {
@@ -703,8 +793,8 @@ export class AppDoor {
     if (!unread && !config?.home) {
       await this.closeHome();
     }
-    if (!unread && this.relay?.address !== config?.relay) {
-      await this.closeRelay();
+    if (!unread) {
+      await this.keepRelays(this.namedRelays());
     }
     if (!this.server && this.needed()) {
       const keys = this.readKeys();
@@ -722,10 +812,15 @@ export class AppDoor {
       await this.openHome(this.opening);
     }
     // Only for phones that are paired, or may still hear that they are not: nobody pairs through it.
-    if (this.relay && this.allSaid() && this.devices.activeCount() === 0) {
-      await this.closeRelay();
-    } else if (this.opening && !this.relay && config?.relay !== undefined && this.devices.activeCount() > 0) {
-      await this.openRelay(this.opening, config.relay);
+    if (this.relays.length > 0 && this.allSaid() && this.devices.activeCount() === 0) {
+      await this.keepRelays([]);
+    } else if (!unread) {
+      // Asked anew for each, because the last phone can go while a door opens.
+      for (const address of this.namedRelays()) {
+        if (this.opening && !this.relays.some((relay) => relay.address === address) && this.devices.activeCount() > 0) {
+          await this.openRelay(this.opening, address);
+        }
+      }
     }
   }
 
@@ -742,7 +837,7 @@ export class AppDoor {
   private async openHome(opening: Opening): Promise<void> {
     const { homeHost, homePort = HOME_DOOR_PORT } = this.options;
     try {
-      const { port, close } = await this.openDirect(opening, homePort, homeHost ?? "0.0.0.0", true);
+      const { port, close } = await this.openDirect(opening, homePort, homeHost ?? "0.0.0.0");
       // Asked for once: on a Mac another program says it.
       const name = homeHost === undefined ? localName() : undefined;
       this.home = { port, hosts: () => (homeHost === undefined ? homeHosts(name) : [homeHost]), close };
@@ -759,10 +854,10 @@ export class AppDoor {
     }
   }
 
-  /** A listener with TLS and an app server of its own behind it (direct.ts). `pairs` says whether a phone may pair there. */
-  private async openDirect(opening: Opening, port: number, host: string, pairs: boolean): Promise<{ port: number; close(): Promise<void> }> {
-    const server = this.appServer(opening, { direct: true, pairsNobody: !pairs });
-    const knows = (id: string) => this.devices.byRequestId(id) !== undefined || (pairs && this.pairings.knows(id));
+  /** A listener with TLS and an app server of its own behind it (direct.ts). Nobody pairs at the one that `relay` leads to. */
+  private async openDirect(opening: Opening, port: number, host: string, relay?: string): Promise<{ port: number; close(): Promise<void> }> {
+    const server = this.appServer(opening, { direct: true, pairsNobody: relay !== undefined }, relay);
+    const knows = (id: string) => this.devices.byRequestId(id) !== undefined || (relay === undefined && this.pairings.knows(id));
     try {
       const direct = createDirectDoor({ signPrivateKey: opening.keys.signPrivateKey, appPort: await server.listen(0), knows });
       return {
@@ -778,52 +873,60 @@ export class AppDoor {
     }
   }
 
-  private async closeRelay(): Promise<void> {
-    const { relay } = this;
-    this.relayError = undefined;
-    if (relay) {
-      this.relay = undefined;
-      await relay.close();
-      this.log(`monadd: the line to the relay at ${relay.address} ended`);
+  /** Ends the lines to all relays but these, whose first is the present one from now on. */
+  private async keepRelays(addresses: readonly string[]): Promise<void> {
+    const ended = this.relays.filter(({ address }) => !addresses.includes(address));
+    this.presentRelay = addresses[0] ?? this.presentRelay;
+    this.relays = addresses.flatMap((address) => this.relays.filter((relay) => relay.address === address));
+    this.relayErrors.clear();
+    for (const { address, close } of ended) {
+      await close();
+      this.log(`monadd: the line to the relay at ${address} ended`);
     }
   }
 
   /**
-   * To everybody who comes through the relay belongs a door of its own, on 127.0.0.1: there they all have one address, and
-   * with the door for the home network they would share its places, for a flood on one side to take from the other.
+   * To everybody who comes through a relay belongs a door of its own, on 127.0.0.1: there they all have one address, and
+   * with the door for the home network, or that of the other relay, they would share its places, for a flood on one side to take from the other.
    */
   private async openRelay(opening: Opening, address: string): Promise<void> {
     const { signPrivateKey, signKey } = opening.keys;
     const [place, name] = [relayPlace(address) as RelayPlace, relayName(signKey)];
     let door: Awaited<ReturnType<typeof this.openDirect>>;
     try {
-      door = await this.openDirect(opening, 0, "127.0.0.1", false);
+      door = await this.openDirect(opening, 0, "127.0.0.1", address);
     } catch (error) {
-      this.relayError = `its door on this computer cannot open (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`;
+      this.relayErrors.set(address, `its door on this computer cannot open (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`);
       this.tryAgainLater();
       return;
     }
+    const isOld = (): boolean => address !== this.presentRelay;
     let said = "";
     const line = openRelayLine({
       place,
       signPrivateKey,
       doorPort: door.port,
+      other: () => this.relays.find((relay) => relay.address !== address)?.line.stand,
+      yieldsHere: isOld,
       onChange: ({ state, error }) => {
+        const line = `the line to the relay at ${address}`;
+        // The old one is to go anyway, so why it does not answer is no news, and it has one sentence for all reasons.
+        const old = `the old relay at ${address} does not answer. monadd goes on calling it, for phones that know only that one`;
         const now = {
-          connected: "stands",
-          here: "stands. It runs on this computer, and was not found at that address from here",
-          refused: `is refused: it has to run with --allow ${name}. monadd tries again`,
-          unreachable: `does not stand: ${error}. monadd tries again`,
+          connected: `${line} stands`,
+          here: `${line} stands. It runs on this computer, and was not found at that address from here`,
+          refused: isOld() ? old : `${line} is refused: it has to run with --allow ${name}. monadd tries again`,
+          unreachable: isOld() ? old : `${line} does not stand: ${error}. monadd tries again`,
           trying: "",
         }[state];
         // Only what is new: a relay that is away for a night is one line.
         if (now !== said) {
-          this.log(`monadd: the line to the relay at ${address} ${now}`);
+          this.log(`monadd: ${now}`);
         }
         said = now;
       },
     });
-    this.relay = {
+    this.relays.push({
       address,
       way: { kind: "relay", ...place, name },
       line,
@@ -831,8 +934,9 @@ export class AppDoor {
         line.close();
         return door.close();
       },
-    };
-    this.relayError = undefined;
+    });
+    this.relays.sort((a, b) => Number(a.address !== this.presentRelay) - Number(b.address !== this.presentRelay));
+    this.relayErrors.delete(address);
   }
 
   /** The machine's keys. Undefined, and one log line, when paired phones wait for a file that is gone or refused. */
@@ -869,10 +973,10 @@ export class AppDoor {
     }
   }
 
-  private appServer({ keys, book }: Opening, way: Pick<AppServerOptions, "direct" | "pairsNobody"> = {}): AppServer {
+  private appServer({ keys, book }: Opening, way: Pick<AppServerOptions, "direct" | "pairsNobody"> = {}, relay?: string): AppServer {
     return createAppServer({
       routes: this.options.routes ?? [...APP_ROUTES, ...(this.options.mixed?.routes ?? [])],
-      services: this.services(),
+      services: this.services(relay),
       config: () => this.config(),
       keys,
       door: book,
@@ -881,7 +985,10 @@ export class AppDoor {
       limiter: this.limiter,
       connections: this.connections,
       onLastAnswer: (reply) => this.waitForLastAnswer(reply),
-      onPhone: this.options.onPhone,
+      onPhone: (deviceId) => {
+        this.options.onPhone?.(deviceId);
+        this.cameThrough(deviceId, relay);
+      },
       requestTimeoutMs: this.options.requestTimeoutMs,
       provenTimeoutMs: this.options.provenTimeoutMs,
       log: this.log,
@@ -912,7 +1019,7 @@ export class AppDoor {
   }
 
   private async stop(): Promise<void> {
-    const { server, home, relay } = this;
+    const { server, home, relays } = this;
     this.stayNoLonger();
     if (!server) {
       return;
@@ -921,13 +1028,13 @@ export class AppDoor {
     this.opening = undefined;
     this.home = undefined;
     this.homeError = undefined;
-    this.relay = undefined;
-    this.relayError = undefined;
+    this.relays = [];
+    this.relayErrors.clear();
     this.listeningPort = undefined;
     this.streams.endAll("closed");
     this.logStreams.endAll("closed");
     this.connections.endAll("closed");
-    await Promise.all([server.close(), home?.close(), relay?.close()]);
+    await Promise.all([server.close(), home?.close(), ...relays.map((relay) => relay.close())]);
     this.options.onListening?.(undefined);
   }
 }

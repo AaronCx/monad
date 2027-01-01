@@ -497,9 +497,9 @@ describe("what the computer hears when it names one", () => {
     await pairedPhone(s.door);
     const ways = (port: number) => [{ kind: "relay" as const, host: "127.0.0.1", port, name }];
     expect(await s.door.setRelay(relay.address)).toEqual({ status: 200, body: { home: false, ways: ways(relay.port), relay: { address: relay.address, name, state: "connected" } } });
-    // Another one instead: the line to the first ends.
+    // Another one, and the first is kept beside it no longer (app-relay-moves.test.ts has what comes of it when it is): its line ends.
     const other = await openRelay(relayName(publicKeyOf(generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey)));
-    expect(await s.door.setRelay(other.address)).toEqual({ status: 200, body: { home: false, ways: ways(other.port), relay: { address: other.address, name, state: "refused" } } });
+    expect(await s.door.setRelay(other.address, null)).toEqual({ status: 200, body: { home: false, ways: ways(other.port), relay: { address: other.address, name, state: "refused" } } });
     await waitFor(() => relay.came.every(({ destroyed }) => destroyed), "the end of the first line");
     other.relay.close();
     // Asked for again it tries at once, whenever the next time would have been.

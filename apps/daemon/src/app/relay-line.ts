@@ -1,5 +1,6 @@
 import type { KeyObject } from "node:crypto";
-import { connect, type Socket } from "node:net";
+import { lookup } from "node:dns/promises";
+import { connect, isIP, type Socket } from "node:net";
 import { joinSockets } from "@aaroncx/engine";
 import {
   publicKeyOf,
@@ -51,6 +52,13 @@ export interface RelayLineOptions {
   doorPort: number;
   /** Hears each time that it stands otherwise. */
   onChange?: (now: LineState) => void;
+  /**
+   * Where this computer's line to its other relay stands, while it has two. A relay keeps one line for a computer, the last that came, so
+   * two addresses of one and the same relay would have the two lines push each other out for ever.
+   */
+  other?: () => Stand | undefined;
+  /** A relay on this computer that the other line has found is that one's, and not this one's too. */
+  yieldsHere?: () => boolean;
   /** For tests: the times. */
   firstWaitMs?: number;
   longestWaitMs?: number;
@@ -65,9 +73,18 @@ export interface LineState {
   error?: string;
 }
 
+/** Where a line stands: the address that it leads to and the port, and when that is over. */
+export interface Stand {
+  address: string;
+  port: number;
+  over: Promise<void>;
+}
+
 export interface RelayLine {
   /** How it stands: of a try that failed until the next one stands. */
   readonly state: LineState;
+  /** While a line of its own stands. Without one it can be `connected` all the same, where the other line leads to the same relay. */
+  readonly stand: Stand | undefined;
   /** Tries at once where it waits for the next time. Resolves when the line stands, or when that failed. */
   tryNow(): Promise<void>;
   /** No line any more, and no new connection. Those that are joined end with the door that they lead to, or shortly after it. */
@@ -75,13 +92,14 @@ export interface RelayLine {
 }
 
 export function openRelayLine(options: RelayLineOptions): RelayLine {
-  const { place, signPrivateKey, doorPort, onChange = () => {} } = options;
+  const { place, signPrivateKey, doorPort, onChange = () => {}, other = () => undefined, yieldsHere = () => false } = options;
   const { firstWaitMs = FIRST_WAIT_MS, longestWaitMs = LONGEST_WAIT_MS, sayMs = RELAY_SAY_MS, signMs = RELAY_SIGN_MS, goneMs = RELAY_GONE_MS } = options;
   const signKey = publicKeyOf(signPrivateKey);
   /** The connections of phones, and those that ended a moment ago. */
   const joined = new Set<Socket>();
   let state: LineState = { state: "trying" };
   let line: Socket | undefined;
+  let stand: Stand | undefined;
   let closed = false;
   /** Ends the wait for the next try, while there is one. */
   let wake: (() => void) | undefined;
@@ -118,6 +136,7 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
         socket.destroy();
       };
       let since: number | undefined;
+      const over = Promise.withResolvers<void>();
       let [rest, heard] = ["", 0];
       let timer = setTimeout(() => cut(unreachable("it does not answer")), sayMs);
       let signs: ReturnType<typeof setInterval> | undefined;
@@ -150,6 +169,7 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
             bring(text, socket.remoteAddress ?? host);
           }
         };
+        stand = { address: socket.remoteAddress ?? host, port: place.port, over: over.promise };
         stands({ state: host === place.host ? "connected" : "here" });
       };
       socket.on("error", (error: NodeJS.ErrnoException) => {
@@ -158,6 +178,8 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
       socket.on("close", () => {
         clearTimeout(timer);
         clearInterval(signs);
+        stand = undefined;
+        over.resolve();
         resolve({ end, ...(since === undefined ? {} : { stoodMs: performance.now() - since }) });
       });
       socket.on("data", (bytes: Buffer) => {
@@ -181,11 +203,41 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
     });
   }
 
+  /** The other line, when it stands at the relay to which this one's address leads. */
+  async function shared(): Promise<Stand | undefined> {
+    const there = other();
+    if (there?.port !== place.port) {
+      return undefined;
+    }
+    const addresses = isIP(place.host) ? [place.host] : await lookup(place.host, { all: true }).then((all) => all.map(({ address }) => address), () => []);
+    return addresses.includes(there.address) ? there : undefined;
+  }
+
+  /** Waits for what `until` brings about, or for somebody who asks for the next try at once. */
+  async function pause(until: (next: () => void) => void): Promise<void> {
+    await new Promise<void>((resolve) => {
+      wake = resolve;
+      until(resolve);
+    });
+    begins();
+  }
+
   async function keep(): Promise<void> {
     let wait = firstWaitMs;
     while (!closed) {
+      const there = await shared();
+      if (there && !closed) {
+        // Who asks for this computer at the one address asks the same relay as at the other.
+        stands({ state: "connected" });
+        await pause((next) => void there.over.then(next));
+        continue;
+      }
+      if (closed) {
+        return;
+      }
       let last = await hold(place.host);
-      if (last.stoodMs === undefined && !closed && place.host !== HERE) {
+      const mayBeHere = place.host !== HERE && !(yieldsHere() && other()?.address === HERE && other()?.port === place.port);
+      if (last.stoodMs === undefined && !closed && mayBeHere) {
         const here = await hold(HERE);
         // What a relay here says counts for more than that nobody was at the address. That nobody is here either is no news.
         last = here.stoodMs !== undefined || here.end.state === "refused" ? here : last;
@@ -197,14 +249,11 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
       if (last.stoodMs !== undefined && last.stoodMs >= longestWaitMs) {
         wait = firstWaitMs;
       }
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, wait);
-        wake = () => {
-          clearTimeout(timer);
-          resolve();
-        };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await pause((next) => {
+        timer = setTimeout(next, wait);
       });
-      begins();
+      clearTimeout(timer);
       wait = Math.min(wait * 2, longestWaitMs);
     }
   }
@@ -222,6 +271,9 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
   return {
     get state() {
       return state;
+    },
+    get stand() {
+      return stand;
     },
     tryNow() {
       wake?.();

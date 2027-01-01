@@ -25,7 +25,8 @@ import { APP_BODY_LIMIT_BYTES, APP_REQUEST_TIMEOUT_MS } from "./server.ts";
  * And what `monad permissions` calls: which phones may choose that a session does not ask, and that none may (decision record 0018).
  * That a phone may is no route, on purpose. Every program of the person can read the daemon token, and pair itself with it.
  *
- * And what `monad device expose --home` calls: whether the door for the home network may be open (decision record 0023).
+ * And what `monad device expose --home` and `--relay` call: whether the door for the home network may be open, and which relay monadd calls,
+ * with the one from before beside it (decision record 0023).
  *
  * And what `monad next` calls: which AI goes on where another one reached its limit. A request can sort that list, shorten and empty it.
  * That one is on it is no route, for the same reason as above: only the command line shows a person who gets the chats then.
@@ -125,7 +126,11 @@ async function route(door: AppDoor, next: Pick<NextList, "read" | "keep">, req: 
     }
   }
   if (pathname === "/v1/app/devices" && method === "GET") {
-    const body: ListDevicesResponse = { devices: door.devices.active().map(summary) };
+    const withRelays = (device: DeviceSummary): DeviceSummary => {
+      const relays = door.relaysOf(device.id);
+      return { ...device, ...(relays.length > 0 ? { relays } : {}) };
+    };
+    const body: ListDevicesResponse = { devices: door.devices.active().map(summary).map(withRelays) };
     send(res, { status: 200, body });
     return;
   }
@@ -144,9 +149,9 @@ async function route(door: AppDoor, next: Pick<NextList, "read" | "keep">, req: 
     return;
   }
   if (pathname === "/v1/app/ways" && method === "PUT") {
-    const asked = await readAs(req, res, SetWaysRequestSchema, "{\"home\": true}, {\"home\": false}, {\"relay\": \"<host>:<port>\"} or {\"relay\": null}");
+    const asked = await readAs(req, res, SetWaysRequestSchema, "{\"home\": true}, {\"home\": false}, {\"relay\": \"<host>:<port>\"}, the same with \"before\": \"<host>:<port>\" or null, or {\"relay\": null}");
     if (asked) {
-      send(res, await ("home" in asked ? door.setHome(asked.home) : door.setRelay(asked.relay)));
+      send(res, await ("home" in asked ? door.setHome(asked.home) : door.setRelay(asked.relay, "before" in asked ? asked.before : undefined)));
     }
     return;
   }

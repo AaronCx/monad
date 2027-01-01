@@ -195,26 +195,29 @@ export class Reply {
 
   /**
    * Runs once, when the phone loses nothing of the answer if its connection is closed now: because all of it is out, or
-   * because the connection is gone. A refusal can wait for the body before that, for as long as a body may take.
+   * because the connection is gone. `out` says which of the two it was, as far as monadd can see: what it handed on can still get lost on
+   * the way. A refusal can wait for the body before that, for as long as a body may take.
    */
-  onSent(then: () => void): void {
+  onSent(then: (out: boolean) => void): void {
     const { res } = this;
     const { socket } = this.req;
     if (socket?.destroyed) {
-      then();
+      then(false);
       return;
     }
-    const run = (): void => {
-      res.off("finish", run);
-      res.off("close", run);
-      socket?.off("close", run);
-      then();
+    const run = (out: boolean): void => {
+      res.off("finish", sent);
+      res.off("close", gone);
+      socket?.off("close", gone);
+      then(out);
     };
-    res.once("finish", run);
-    res.once("close", run);
+    const sent = (): void => run(true);
+    const gone = (): void => run(false);
+    res.once("finish", sent);
+    res.once("close", gone);
     // Bun reports a phone that left before its answer on the socket only. A kept one carries many requests, so the
     // listener goes with this one.
-    socket?.once("close", run);
+    socket?.once("close", gone);
   }
 
   /** Whether the answer went out, or nobody can get one any more. */
