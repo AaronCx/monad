@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ContentBlock, type PromptResponse, RequestError } from "@agentclientprotocol/sdk";
+import { plannedCommands } from "@aaroncx/checks";
 import { CUT_OFF_META_KEY, type ErrorPayload, type EventRecord, type SessionRecord, sha256Hex, type TurnEndedPayload } from "@aaroncx/protocol";
+import { checksBinding } from "../src/checks-binding.ts";
 import { aiOf, type NextAi } from "../src/next-tables.ts";
 import {
   type BackendHooks,
@@ -21,6 +23,7 @@ import {
 import { SessionStore } from "../src/store.ts";
 import { STORY_BEGINS } from "../src/story.ts";
 import { atItsLimit, momentOf } from "../src/takeover.ts";
+import { mcpToolRequest } from "./fixtures/claude-agent-acp-0.117.1.ts";
 import { jpeg } from "./fixtures/jpeg.ts";
 import { chunk, permissionRequested, toolCall, toolUpdate } from "./fixtures/log-events.ts";
 
@@ -854,6 +857,29 @@ describe("before the next one has the message, while", () => {
     held.go();
     await until(() => s.turns.length === 2, "the next AI");
     expect(s.log(id).at(-1)).toBe(CODEX_GOES_ON);
+    s.turns[1]?.end();
+  });
+
+  test("the next one is looked at, a yes to the first one's checks is its own, and starts nothing for the next one", async () => {
+    const cwd = newDir();
+    expect(Bun.spawnSync(["git", "init", "-q", cwd]).exitCode).toBe(0);
+    writeFileSync(join(cwd, ".monad.yml"), "checks:\n  build:\n    enabled: true\n");
+    writeFileSync(join(cwd, "package.json"), JSON.stringify({ name: "x", scripts: { build: "touch built" } }));
+    const { id, turn, ...s } = await working({}, { cwd });
+    const args = { profile: "full", only: ["build"] };
+    const [command = ""] = await plannedCommands(checksBinding(s.store.get(id) as SessionRecord), args);
+    const held = gate();
+    s.world.looking = held.wait;
+    const { toolCall, options } = mcpToolRequest();
+    const answer = turn.hooks.requestPermission({ sessionId: id, toolCall: { ...toolCall, rawInput: args }, options });
+    await until(() => s.manager.openQuestions(id) === 1, "the question");
+    turn.end(atLimit());
+    await held.reached;
+    s.manager.answerQuestion(s.manager.questions()[0]?.key as string, "allow-once", { kind: "computer" });
+    expect(await answer).toEqual({ outcome: { outcome: "selected", optionId: "allow-once" } });
+    held.go();
+    await until(() => s.turns.length === 2, "the next AI");
+    expect(await s.manager.checksRun(id)?.(command)).toBe("nobody allowed this command as it is now");
     s.turns[1]?.end();
   });
 

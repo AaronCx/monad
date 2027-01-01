@@ -2687,6 +2687,7 @@ export class SessionManager {
       this.setStatus(id, "running"); // What it asked is taken back, and the turn goes on.
     }
     await inTime({ ends }, dropped).catch(() => {});
+    session.checksAllowed = []; // Until its end somebody could still say yes to what it asked.
   }
 
   /**
