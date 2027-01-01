@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { createClaudeBackend } from "../src/index.ts";
-import { childrenOf, endPrograms, isRunning } from "../src/process-tree.ts";
+import { childrenOf, endPrograms } from "../src/process-tree.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
+// Not process.kill(pid, 0): on Linux that finds one that has ended, too, until somebody takes it away, and for monad that one is gone.
+import { alive } from "./native/helpers.ts";
 
 /**
  * The program that a vendor's adapter starts for the work, as claude-agent-acp starts Claude Code: a session is closed once that is
@@ -36,7 +38,7 @@ function setUp(...flags: string[]) {
   /** Every adapter that started, or every program of one, in order. */
   const pids = (method: "start" | "program"): number[] =>
     (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []).map((line) => JSON.parse(line)).flatMap((line) => (line.method === method ? [line.pid] : []));
-  cleanups.push(() => [...pids("start"), ...pids("program")].filter(isRunning).forEach((pid) => process.kill(pid, "SIGKILL"))); // Only a test that failed has left one.
+  cleanups.push(() => [...pids("start"), ...pids("program")].filter(alive).forEach((pid) => process.kill(pid, "SIGKILL"))); // Only a test that failed has left one.
   const store = new SessionStore({ dbPath: ":memory:" });
   cleanups.push(() => store.close());
   const monadd = (...more: string[]) => {
@@ -71,7 +73,7 @@ async function family(): Promise<[parent: number, child: number]> {
   cleanups.push(() => parent.kill("SIGKILL"));
   const { value } = await parent.stdout.getReader().read();
   const child = Number(new TextDecoder().decode(value));
-  cleanups.push(() => isRunning(child) && process.kill(child, "SIGKILL"));
+  cleanups.push(() => alive(child) && process.kill(child, "SIGKILL"));
   return [parent.pid, child];
 }
 
@@ -83,7 +85,7 @@ posix("the program that the adapter started", () => {
     const [program] = pids("program") as [number];
     const still = async (close: Promise<unknown>) => {
       await close;
-      return isRunning(program);
+      return alive(program);
     };
     expect(await Promise.all([still(manager.close(id)), still(manager.shutdown())])).toEqual([false, false]);
     expect(logged()).toBe("");
@@ -96,7 +98,7 @@ posix("the program that the adapter started", () => {
     const [program] = pids("program") as [number];
     const took = await timed(() => manager.shutdown());
     // Less than the ten seconds that the end of monadd gives a start (SessionManagerOptions.shutdownStartWaitMs).
-    expect([isRunning(program), took > 4_900, took < 9_500]).toEqual([false, true, true]);
+    expect([alive(program), took > 4_900, took < 9_500]).toEqual([false, true, true]);
     expect(logged()).toBe(`monadd: Claude Code (${program}) did not end, so monad ends it`);
   });
 
@@ -106,10 +108,10 @@ posix("the program that the adapter started", () => {
     const { id } = await manager.create({ cwd: dir, trust: "trusted" });
     await say(manager, id);
     process.kill(pids("start")[0] as number, "SIGKILL");
-    await until(() => !isRunning(pids("program")[0] as number));
+    await until(() => !alive(pids("program")[0] as number));
     // The next message gets another adapter, and that another program.
     await say(manager, id);
-    expect([pids("program").length, pids("program").filter(isRunning).length, logged()]).toEqual([2, 1, ""]);
+    expect([pids("program").length, pids("program").filter(alive).length, logged()]).toEqual([2, 1, ""]);
   });
 
   test("is gone before the next one starts in its folder, where the adapter ended by itself", async () => {
@@ -119,10 +121,10 @@ posix("the program that the adapter started", () => {
     await say(manager, id);
     const [adapter] = pids("start") as [number];
     process.kill(adapter, "SIGKILL");
-    await until(() => !isRunning(adapter));
+    await until(() => !alive(adapter));
     const next = say(manager, id);
     await until(() => pids("start").length === 2);
-    expect(isRunning(pids("program")[0] as number)).toBe(false);
+    expect(alive(pids("program")[0] as number)).toBe(false);
     await next;
   });
 
@@ -131,7 +133,7 @@ posix("the program that the adapter started", () => {
     const manager = monadd();
     const { id } = await manager.create({ cwd: dir, trust: "trusted" });
     const took = await timed(() => manager.close(id));
-    expect([isRunning(pids("program")[0] as number), took > 3_200, logged()]).toEqual([false, true, ""]);
+    expect([alive(pids("program")[0] as number), took > 3_200, logged()]).toEqual([false, true, ""]);
   });
 
   test("is gone as well where monadd ends while the adapter still starts", async () => {
@@ -143,7 +145,7 @@ posix("the program that the adapter started", () => {
     const turn = say(second, id).catch((error: Error) => error.message);
     await until(() => pids("program").length === 2);
     await second.shutdown();
-    expect([pids("program").filter(isRunning), await turn, store.get(id)?.status]).toEqual([[], "ACP connection closed", "idle"]);
+    expect([pids("program").filter(alive), await turn, store.get(id)?.status]).toEqual([[], "ACP connection closed", "idle"]);
   });
 });
 
@@ -169,7 +171,7 @@ describe.skipIf(process.platform !== "darwin")("a computer that does not say whi
     const back = insteadOfPs((options) => spawnSync(["/bin/sleep", "15"], options));
     const took = await timed(() => manager.close(id));
     back();
-    expect([pids("program").filter(isRunning), took < 5_000, logged()]).toEqual([[], true, ""]);
+    expect([pids("program").filter(alive), took < 5_000, logged()]).toEqual([[], true, ""]);
   });
 
   test("stops no message and no close: a Linux without /proc", async () => {
@@ -181,7 +183,7 @@ describe.skipIf(process.platform !== "darwin")("a computer that does not say whi
     cleanups.push(() => Object.defineProperty(process, "platform", { value: "darwin" }));
     expect((await say(manager, id)).stopReason).toBe("end_turn");
     await manager.close(id);
-    expect([pids("start").filter(isRunning), pids("program").filter(isRunning), logged()]).toEqual([[], [], ""]);
+    expect([pids("start").filter(alive), pids("program").filter(alive), logged()]).toEqual([[], [], ""]);
   });
 
   test("is no reason to go on before the program is gone", async () => {
@@ -199,9 +201,10 @@ describe.skipIf(process.platform !== "darwin")("a computer that does not say whi
     const [parent, child] = await family();
     const known = childrenOf(parent);
     const { logged } = setUp();
-    insteadOfPs(cannotStart);
+    const back = insteadOfPs(cannotStart);
     const took = await timed(() => endPrograms(known, false, "a program"));
-    expect([isRunning(child), took > 4_900, took < 7_000]).toEqual([true, true, true]);
+    back();
+    expect([alive(child), took > 4_900, took < 7_000]).toEqual([true, true, true]);
     expect(logged()).toBe(`monadd: a program (${child}) did not end, and monad does not end it: the system does not say whether that number is still its own`);
   });
 });
@@ -221,8 +224,8 @@ posix("processes", () => {
     const [known] = childrenOf(parent) as [ReturnType<typeof childrenOf>[number]];
     const { logged } = setUp();
     await endPrograms([{ ...known, began: `${known.began}1` }], false, "a program");
-    expect([isRunning(child), logged()]).toEqual([true, ""]);
+    expect([alive(child), logged()]).toEqual([true, ""]);
     await endPrograms([known], false, "a program");
-    expect([isRunning(child), isRunning(parent)]).toEqual([false, true]);
+    expect([alive(child), alive(parent)]).toEqual([false, true]);
   });
 });

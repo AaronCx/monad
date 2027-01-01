@@ -6,6 +6,8 @@ import { createClaudeBackend, resolveClaudeAgentBin } from "../src/index.ts";
 import { chat } from "./fixtures/chat.ts";
 import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./fixtures/real-vendor.ts";
 import { closeVendor, makePlace, type Place } from "./fixtures/vendor-turn.ts";
+// Not process.kill(pid, 0): on Linux that finds one that has ended, too, until somebody takes it away, and for monad that one is gone.
+import { alive } from "./native/helpers.ts";
 
 /**
  * A session that is closed while the pinned Claude Code starts for a message of it, or is opened again for one: the
@@ -35,14 +37,6 @@ async function until(ready: () => boolean, what: string): Promise<void> {
       throw new Error(`timed out waiting for ${what}`);
     }
     await Bun.sleep(5);
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
   }
 }
 
