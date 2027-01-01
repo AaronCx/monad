@@ -667,6 +667,11 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   or refused without a terminal.
 - `monad relay --allow <name> [--port N]` (`apps/cli/src/relay.ts`) is no command to monadd: it runs a relay on this machine until it is
   stopped (decision record 0023, "The relay"). `packages/protocol/src/relay.ts` has what is said on the wire, for it and for whoever calls it.
+- `monad relay install <me@server>`, `status`, `allow <name>` and `uninstall` (`relay-install.ts`, decision record 0023, "A server by one
+  command") put the same relay on a server with Debian or Ubuntu, over the person's own ssh (`ssh.ts`, `MONAD_SSH_BIN` for tests). What is done
+  there is one script for sh, `relay-server.sh`, and `install --show` prints it. `relay-text.ts` makes the relay one text while monad is built, from
+  `relay.ts` itself, so it may import nothing that a server has not: `@aaroncx/protocol/keys`, `@aaroncx/protocol/relay` and
+  `@aaroncx/engine/sockets` are for that, and have no package behind them. `~/.monad/relay.json` has the server and the relay's address.
 - `monad project add <folder> [--name <text>] [--area]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
   folders a paired phone may start sessions in and write to, and with `--area` those below which it may pick one, by
   their real path; a `..` is left for monadd to refuse. An older monadd refuses `--area`, and the command says why.

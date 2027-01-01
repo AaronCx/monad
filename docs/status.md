@@ -66,6 +66,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app's side is the next row |
 | Photos in a message, in the app | `feat/phone-photos-app` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried in a simulator, also with a real `monadd` and a made-up model, not on an iPhone |
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one: see below. The next row uses it |
+| A server by one command | `feat/relay-install` | its own pull request: `monad relay install me@server`, `status`, `allow` and `uninstall`: see below. Not tried on a rented server |
 | The way through a relay, in the app | `feat/phone-relay` | its own pull request: see below. Tried in a simulator with monad's own relay and a real `monadd`, all on one Mac, not on an iPhone |
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
@@ -375,6 +376,18 @@ phone calls it, and it joins the two. It cannot read what passes, and it needs n
 - `ways` in the machine's answer has one more kind, `relay`. The app asks the relay with CONNECT, which iOS can do by itself (next section), and an app that does not know the kind leaves it out.
 - The relay's tests also ran on Linux, in a container, and so did the compiled program without rights and without a file that it could write. Not tried: a real server, a router, an iPhone, and a Mac's question about the local network.
 - Nobody pairs through it. A phone pairs over Tailscale, or since "Pairing without Tailscale" above at home.
+
+## A server by one command
+
+Built 2027-01-01 on `feat/relay-install`. `monad relay install me@server` makes a rented server with Debian or Ubuntu the relay, with the person's own ssh, and then has monadd call it. Decision record 0023, "A server by one command", has what it puts there, what it says, and why.
+
+- It is the same relay: one text of 11 KB, made from `relay.ts` while monad is built, which the relay's own tests run against too. Bun 1.3.14 runs it there. The server fetches that from npm, and its SHA-256 is in monad.
+- One script for sh does everything on the server. `monad relay install --show` prints it. It takes back what it did when it fails or is ended, and `uninstall` takes back the rest.
+- It says before the yes what cannot be known yet, and at the end only what was seen. Where this computer does not reach the relay, monadd is not told of it.
+- `monad relay allow <name>` lets one more computer in, and `monad relay status` says each computer's name and how the relay stands.
+- A step of CI makes GitHub's Ubuntu machine the server, with the real systemd, ufw and Bun, and takes it off again. What the service may not do is looked at there.
+
+Not tried: a rented server and its provider's firewall, sudo that asks for a password, the ssh of Windows, and a phone through such a relay. A relay that moves to another address is not found by a phone that is out until that was at home once more.
 
 ## The way through a relay, in the app
 

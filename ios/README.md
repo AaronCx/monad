@@ -149,8 +149,9 @@ home** takes the phone out of it.
 
 With a relay the phone reaches the computer on the go without Tailscale, and nobody needs an account. The relay is one
 program, `monad relay`, on a machine of yours that can be reached from outside: a small server, or a computer at home
-behind a port that your router passes on. Run `monad device expose --relay <host>:<port>` on the computer. It asks, and
-then prints the line to run on the other machine. [Pairing a phone](../README.md#pairing-a-phone) has an example.
+behind a port that your router passes on. `monad relay install <me@server>` on the computer sets one up on a rented
+server. For any other machine run `monad device expose --relay <host>:<port>`, which asks, and then prints the line to run
+there. [Pairing a phone](../README.md#pairing-a-phone) has both.
 
 The phone hears of it the next time that it reaches the computer. Open **Settings** and leave it open until the line
 under the computer names the relay. The phone knows of the relay then, and not yet whether anybody answers there: on the
@@ -167,9 +168,9 @@ at home shows only while neither of the two answers.
 Whoever runs the relay sees the addresses of the phone and the computer, a name that is always the same, when they talk
 and how much. What they say he cannot read or change. A lost phone is shut out by `monad device revoke`, on every way.
 
-Some networks let only a few ports out. A relay on port 443 gets through more of them: name that port in
-`expose --relay`, and the line for the other machine has it too. On Linux a port below 1024 needs more rights than the
-example gives. Give the relay a name in DNS and not only an IPv4 address: some mobile networks have no IPv4.
+Some networks let only a few ports out. A relay on port 443 gets through more of them, and `monad relay install` takes that
+one where it is free. By hand, name it in `expose --relay`, and the line for the other machine has it too. On Linux a port
+below 1024 needs more rights than the example gives. Give the relay a name in DNS and not only an IPv4 address: some mobile networks have no IPv4.
 
 No real iPhone has used this way yet. In the Debug simulator, launch with `-demo YES -home YES -relay YES`: **Leave
 home** then takes the phone away from Tailscale too, and **Studio** is reached through a relay.

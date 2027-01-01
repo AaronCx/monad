@@ -267,9 +267,78 @@ That a computer and a phone talk, when, how much, and the network addresses of b
   connection and a quiet line; both IP versions on one port; and the command itself, in a home that stays empty, until Ctrl-C and SIGTERM.
 - `packages/engine/test/sockets.test.ts`: how two connections become one, and who goes when too many are there.
 - `apps/cli/test/compiled-binary.test.ts` runs the compiled program as a relay. `packages/protocol/test/relay.test.ts` has the name and what is signed.
-- Every test listens on loopback, on a port that the system gives, and calls nobody else. None on 7334.
+- Every test listens on loopback, on a port that the system gives, and calls nobody else. None on 7334. The one exception is in CI ("A server by one command", below).
 - Tried by hand: the compiled program in a Linux container, with no network but loopback, no rights, no environment and nothing that it could write to. Not tried: a server in the internet, a router, and a phone on
   mobile data. The app came in through monad's own relay to a real monadd in a simulator, all on one Mac (`make realtest`).
+
+## A server by one command
+
+Date: 2027-01-01
+Status: accepted. Built on the computer's side, and the app needs nothing new for it. Not tried on a rented server yet.
+
+### Question
+
+The relay above needs a server, and until now a person had to build a program of 100 MB, copy it there, write a service for it and find out which firewall is in the way. How does somebody who has never run
+a server get there, without an account with us and without giving monad a key to anything?
+
+### Decision
+
+**`monad relay install me@server` does all of it with the person's own ssh.** It looks, says what it would do, asks, does it, asks the relay from here, and only then has monadd call it. `status`, `allow <name>` and `uninstall` go with it.
+
+#### What runs there
+
+- **The same relay, as one text.** `relay-text.ts` bundles `relay.ts` while monad is built, so there is one source for what is said on the line and for every limit, and all tests of the relay run against the text too. It is 11 KB and not minified, because a person should be able to read what
+  he lets into his server. For that the relay may import nothing that has a package behind it: the few functions for keys stand in `packages/protocol/src/keys.ts`, without the library that checks everything else.
+- **Bun from npm's registry runs it,** 1.3.14, the version that monad itself is built with. The server fetches it, and the script has the SHA-256 of each of the three packages and looks at it before anything is unpacked. So neither npm nor whoever is on the way can put another program there. Above the compiled
+  monad it has that nothing of 100 MB goes through the person's own line, and that no build for Linux has to be there.
+- **One script for sh does everything** (`relay-server.sh`): `look`, `install`, `allow` and `uninstall`. `install --show` prints it whole. It goes along in ssh's command, packed, so it is never a file that somebody else on the server could change before root runs it, and the terminal stays
+  free for sudo's question.
+- **Nothing that anybody says becomes a part of it.** It gets two words at most, a port and a computer's name, and both sides look at them against a narrow pattern. What the server says about itself is text to the script, and here only known words with a narrow pattern are taken from its answer.
+- It makes one folder, `/opt/monad-relay`, which is root's alone, one unit, and one rule in `ufw` where that is on and has none for the port. It notes the rule before it makes it, and takes back only its own. A unit of that name that somebody else made is never touched.
+- **A run that fails goes back:** to the relay that was there before, or to nothing. Ctrl-C does the same, because the script has a terminal when the person has one. One that could not even go back, as when the server loses its power, is mended by the next, whatever step it was at. Running it again is also
+  the update.
+- **The service** is the one of the README with these limits: a user that exists only while it runs, no home of anybody, no right but the one for a port below 1024, no connections but the internet's and the system's own, 256 MB of memory (it needs about 50). Each of them is looked at in CI where Linux has it.
+  `AF_NETLINK` has to be allowed: the relay asks for the machine's addresses before it listens.
+
+#### Which server
+
+- Debian and Ubuntu with systemd 239 or later, on a processor of 64 bit that Bun has. Everything else is refused before anything is changed, with the way by hand.
+- **Port 443 where it is free, and otherwise 7334.** More networks let 443 out. That no web page can use it then is said before the yes. A relay that is there keeps its port.
+- **The address has to be one that means the same everywhere.** A private one, one of Tailscale's or a name that only ssh knows is refused, because all would look well from here and the phone would find nobody. `--address` names another.
+- Only `ufw` is changed. Another firewall, such as the iptables of Oracle's Ubuntu, stays as it is, and the line for it is said where the port turns out to be closed: to save such rules for good would save everything else in them too.
+
+#### What is said
+
+- **Before the yes:** what goes where, which port opens to whom, who can see what, how to take it back, and what cannot be known yet: whether the provider has a firewall in front, whether the server has another one where only root could see that, and whether the phone gets there.
+- **At the end no more than was seen.** This computer reaches the relay: it began like a computer and got a number, which nothing else answers. Where it does not, monadd is not told, so nothing changes for the phones. For the phone there are three steps: to open the app once where it still finds the computer, to
+  switch off Wi-Fi and Tailscale, and to open it again. Without the first it does not know of the relay, and without the second it would take another way.
+- **monad never sees a password.** ssh and sudo ask at the terminal. One sign-in serves for all steps: they share a connection in a folder of their own, which is ended with the command. A new password that the server wants first gets a terminal, and then a new sign-in.
+- `~/.monad/relay.json` has the server and the relay's address, for the commands that come later.
+
+### What gets worse
+
+- **There is a server to look after.** The system on it is the person's. monad updates neither it nor the relay by itself.
+- **Bun's version is in the script.** A new one needs new sums there, by hand.
+- **A phone that is out while the relay moves to another address** finds the computer only once it was at home or in Tailscale again, because it hears of the new one only there. It is said before the yes.
+- **Names of computers at the relay are seen by whoever can read its unit**, which is every user on that server. They open nothing.
+
+### Considered
+
+- **The compiled monad on the server:** 100 MB over the person's own line for a part of 11 KB, and a program with a whole agent in it on a machine that should have none.
+- **A script from a web page, by `curl | sh`:** the person could not know that it is the one that his monad belongs to.
+- **A container:** one more thing to install, and it opens ports past `ufw`.
+- **More limits in the unit,** such as a list of system calls: Bun changes what it calls, and a relay that ends without a word is worse than what such a list keeps away from a user without rights.
+
+### Tests
+
+- `apps/cli/test/relay-server.test.ts` runs the script itself, with every sh that is there, on a made-up server: a folder in the place of its disk, and made-up programs for what would change this computer. Look, install, update, another port, allow, uninstall; who is refused; each failure and its way back; killed
+  behind each step, then mended or taken away; words that are none.
+- `apps/cli/test/relay-install.test.ts`: the commands over a made-up ssh that leads to that server, with a real relay on loopback and once with a real monadd. What is read before the yes, word for word, and at the end.
+- `apps/cli/test/relay.test.ts` runs twice, with the command and with the text out of the script.
+- `apps/cli/test/relay-on-runner.ts` is a step of CI and not of `bun test`: the compiled monad makes GitHub's own machine a relay, with the real systemd, ufw and Bun. It asks the relay, looks at each limit, starts the service anew, kills it, joins a phone and a computer there, moves it to another port, takes it off and
+  finds nothing left. It is the one place where a relay of a test listens in a network, at ports 443 and 8443 of a machine that is thrown away.
+- Tried by hand in containers without a network: the script with Debian 12 and Ubuntu 24.04 as root, with a made-up systemd, and the whole command with OpenSSH's own ssh and sshd, with a password that had to be changed first and with Ctrl-C in the middle. Not tried: a rented server, its firewalls, sudo with a password, Windows' ssh,
+  and a phone.
 
 ## Pairing at home
 
