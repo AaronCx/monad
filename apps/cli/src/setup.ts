@@ -128,7 +128,14 @@ async function claudeCode({ terminal, say, wants, roots, fetchAdapter }: Setup):
   }
   say("Claude Code is here. Asking it now whether you are signed in.");
   mkdirSync(monadStateDir(), { recursive: true, mode: 0o700 });
-  const look = await lookAtHarness(CLAUDE_HARNESS, { cwd: monadStateDir(), signal: new AbortController().signal });
+  // The program is in a group of its own, and would hear nothing of a Ctrl-C.
+  const stop = new AbortController();
+  const stopListening = terminal.onInterrupt(() => stop.abort());
+  const look = await lookAtHarness(CLAUDE_HARNESS, { cwd: monadStateDir(), signal: stop.signal });
+  stopListening();
+  if (stop.signal.aborted) {
+    throw new Stopped();
+  }
   const { id, name } = CLAUDE_HARNESS;
   say(reasonOf({ id: "claude-acp", name, harness: { id, name }, ...look }) ?? "You are signed in.");
   return look.state === "not_signed_in" ? "left" : look.state === "ready" || look.state === "unknown" ? "there" : "failed";

@@ -60,10 +60,11 @@ afterEach(async () => {
       process.env[name] = value;
     }
   }
-  const pid = served()?.pid;
-  if (pid !== undefined && pidAlive(pid)) {
-    process.kill(pid, "SIGKILL");
-    await waitFor(() => !pidAlive(pid), "the end of monadd");
+  for (const pid of [served()?.pid, hanging()]) {
+    if (pid !== undefined && pidAlive(pid)) {
+      process.kill(pid, "SIGKILL");
+      await waitFor(() => !pidAlive(pid), "the end of what a test started");
+    }
   }
   await removeDir(root);
 });
@@ -115,6 +116,17 @@ const withoutAdapter = (fetch: () => unknown): SetupOptions => {
     },
   };
 };
+/** Puts a program in the place of Claude Code that says nothing and does not end by itself. */
+function hangs(): void {
+  const program = join(root, "hangs.ts");
+  writeFileSync(program, `require("node:fs").writeFileSync(${JSON.stringify(join(root, "hanging"))}, String(process.pid)); setInterval(() => {}, 1_000);`);
+  process.env.MONAD_BACKEND_CMD = `${process.execPath} ${program}`;
+}
+/** Its number, once it runs. */
+function hanging(): number | undefined {
+  const file = join(root, "hanging");
+  return existsSync(file) ? Number(readFileSync(file, "utf8")) || undefined : undefined;
+}
 /** Puts it where the real fetch would. Then a fake one takes its place, because no test asks the real one who is signed in. */
 function putAdapter(version: string = CLAUDE_AGENT_ACP.version): void {
   const at = join(state, "vendor", "node_modules", CLAUDE_AGENT_ACP.name);
@@ -262,6 +274,17 @@ describe("monad setup", () => {
     }
   });
 
+  test("Ctrl-C while Claude Code does not answer ends all of it, and that program too", async () => {
+    hangs();
+    const terminal = new FakeTerminal();
+    const setting = runSetup(terminal);
+    await waitFor(() => hanging() !== undefined, "the start of that program");
+    terminal.pressCtrlC();
+    expect(await setting).toBe(130);
+    expect(terminal.output).toEndWith("Asking it now whether you are signed in.\n\nStopped. What is set up stays, and monad setup goes on from there.\n");
+    expect(pidAlive(hanging() as number)).toBe(false);
+  });
+
   test("a monadd that does not start is a failed step too, with the place of its log", async () => {
     process.env.MONAD_DAEMON_BIN = `${process.execPath} --version`;
     const { code, output } = await setup([""]);
@@ -404,6 +427,13 @@ test.skipIf(isWindows)("at a real terminal, Enter starts monadd and Ctrl-C at th
   expect(screen).toContain("After a restart of this computer nothing starts it here but the first monad command that needs it");
   expect(screen).toContain("Stopped. What is set up stays, and monad setup goes on from there.");
   expect(pidAlive(served()?.pid as number)).toBe(true);
+});
+
+test.skipIf(isWindows)("at a real terminal, Ctrl-C says so too while Claude Code does not answer", async () => {
+  hangs();
+  const { code, screen } = await atTerminal(process.env, ["Asking it now whether you are signed in.", "\x03"]);
+  expect(code).toBe(130);
+  expect(screen).toContain("Stopped. What is set up stays, and monad setup goes on from there.");
 });
 
 test.if(process.platform === "darwin")("on a Mac it has monadd start by itself, where the person wants that", async () => {
