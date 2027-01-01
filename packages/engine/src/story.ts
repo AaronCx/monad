@@ -77,6 +77,8 @@ const PATH_MAX = 300;
 /** So many files of one call are named. */
 const FILES_MAX = 20;
 const CHANGED_MAX = 2_000;
+/** So many arguments of one call are looked for in its title. */
+const ARGUMENTS_MAX = 100;
 /** With less room than this, no line is begun, and no output in one. */
 const LINE_LEAST = 200;
 const OUTPUT_LEAST = 100;
@@ -191,8 +193,15 @@ function fitted(text: string, max: number): string {
 /** A letter, a digit or whatever else goes on with the name of a folder. */
 const goesOn = (char: string): boolean => /[\w-]/.test(char) || char > "\u007f";
 
-/** Whether a name that stands behind this letter is the end of a longer one. */
+/** Whether a folder that stands behind this letter is the end of a longer one. */
 const isWithin = (before: string): boolean => goesOn(before) || (before !== "" && "./\\~".includes(before));
+
+/**
+ * What can stand right before a name and right behind it, if anything does. All other signs can be a part of a longer name, as in
+ * `+page.svelte`, `a.ts~` and `app/(auth)`. So can a blank, but that is mostly the end of one: `didOf` looks at the longer names.
+ */
+const BEFORE_NAME = /^[\s"'`([{<>,;:=|]?$/;
+const BEHIND_NAME = /^[\s"'`)\]}<>,;:=|!?]?$/;
 
 /** No more places than this are looked at for a name. Where more longer ones come before it, it is only said twice. */
 const MOST_PLACES = 100;
@@ -203,8 +212,8 @@ function hasName(text: string, name: string): boolean {
   for (let places = 0; at !== -1 && places < MOST_PLACES; places += 1) {
     const end = at + name.length;
     const [after, next] = [text.charAt(end), text.charAt(end + 1)];
-    const goesFurther = goesOn(after) || (/[./\\]/.test(after) && goesOn(next)) || (/[/\\]/.test(after) && /[.*]/.test(next));
-    if (!goesFurther && !isWithin(text.charAt(at - 1))) {
+    const ends = BEHIND_NAME.test(after) || (/[./\\]/.test(after) && BEHIND_NAME.test(next));
+    if (ends && BEFORE_NAME.test(text.charAt(at - 1))) {
       return true;
     }
     at = text.indexOf(name, end);
@@ -689,7 +698,14 @@ function textsIn(options: StoryOptions): (entry: Entry) => Texts {
     const input = asRecord(call.input);
     const command = textIn(input?.command);
     const title = short(label);
-    const has = (text: string) => hasName(title, short(text));
+    // The names of this call that the title has. A shorter one that is a part of one of them is said too: it may not be meant there.
+    const inTitle = [...filesOf(call), ...Object.values(input ?? {}).slice(0, ARGUMENTS_MAX)]
+      .flatMap((name) => (typeof name === "string" ? short(name).replace(/^\.\//, "") : []))
+      .filter((name) => title.includes(name));
+    const has = (text: string) => {
+      const name = short(text);
+      return hasName(title, name) && !inTitle.some((other) => other.length > name.length && other.includes(name));
+    };
     const parts = [
       command !== undefined || call.kind === "execute" ? label : title,
       ...filesOf(call)
@@ -708,7 +724,7 @@ function textsIn(options: StoryOptions): (entry: Entry) => Texts {
       // One that the title has is not said again. A very short one can be in it by chance, and nobody reads the hundredth.
       const rest = Object.entries(input).filter(
         ([name, value], index) =>
-          index >= 100 ||
+          index >= ARGUMENTS_MAX ||
           typeof value !== "string" ||
           !(name === "cwd" ? short(value) === "." : value.length > 2 && has(value)),
       );

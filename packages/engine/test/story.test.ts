@@ -584,6 +584,28 @@ describe("what a line says", () => {
     );
     // A longer name before the whole one hides it from nobody.
     expect(edit("Edit a.tsx and a.ts", "a.ts")).toBe("Edit a.tsx and a.ts");
+    // Names can have blanks and other signs in them, so one of the same call that is longer takes its place in the title.
+    expect(edit("Change +page.svelte", "+page.svelte", "page.svelte")).toBe("Change +page.svelte ./+page.svelte page.svelte");
+    expect(edit('Change "My notes.md"', "My notes.md", "notes.md")).toBe('Change "My notes.md" notes.md');
+    expect(edit('Change "(old) notes.md"', "(old) notes.md", "notes.md")).toBe('Change "(old) notes.md" ./(old) notes.md notes.md');
+    expect(edit("Change a.ts~", "a.ts~", "a.ts")).toBe("Change a.ts~ a.ts");
+    expect(edit("Change app/(auth)/page.tsx", "app/(auth)/page.tsx", "app")).toBe("Change app/(auth)/page.tsx app");
+    const report = { source: "report.txt", destination: "Copy of report.txt" };
+    expect(did("files: move Copy of report.txt", { rawInput: report })).toBe(
+      'files: move Copy of report.txt source: "report.txt"',
+    );
+    const locations = [{ path: report.destination }];
+    expect(did("files: move Copy of report.txt", { kind: "move", rawInput: { source: "report.txt" }, locations })).toBe(
+      'files: move Copy of report.txt source: "report.txt"',
+    );
+    // The signs alone show it too where the longer name is not one of the call.
+    const names = ["+a.ts", "@a.ts", "$a.ts", "#a.ts", "a.ts~", "a.ts@2", "a.ts+b", "a.ts/(b)", "a.ts/[b]", "a.ts/@b", "a.ts.$b"];
+    for (const longer of names) {
+      expect(edit(`Change ${longer}`, "a.ts")).toBe(`Change ${longer} a.ts`);
+    }
+    for (const title of ["a.ts/", "Change (a.ts)", "Change a.ts:12", "a.ts, twice", "Change a.ts.", "Change 'a.ts'?", "--in=a.ts"]) {
+      expect(edit(title, "a.ts")).toBe(title);
+    }
     const copy = { from: "src/app.tsx", to: "src/app.ts" };
     expect(did("Copy src/app.tsx", { rawInput: copy })).toBe('Copy src/app.tsx to: "src/app.ts"');
     expect(did("mcp__files__move_or_delete", { rawInput: { action: "delete", path: "/tmp/a" } })).toBe(
