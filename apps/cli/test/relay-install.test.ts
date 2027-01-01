@@ -519,6 +519,22 @@ What the server itself says: monad relay status ${TARGET}
     expect(gone.text).toEndWith(`At ${TARGET} (Ubuntu 24.04.5 LTS) there is no relay that monad relay install made.\n`);
   });
 
+  test("status says the name of a computer that never had one, so that another one can let it in", async () => {
+    const { server, others, say } = await installed(2);
+    expect(others).toHaveLength(1);
+    const second = around(scripted().control);
+    const terminal = new FakeTerminal();
+    expect(await relayStatus(second.deps(terminal), nothing)).toBe(1);
+    const name = /^This computer's name at a relay: (m-[0-9a-f]{32})\n/.exec(terminal.output)?.[1] as string;
+    // It is the one that it keeps.
+    expect(name).toBe(relayName(readAppKeys(appKeysPath({ MONAD_HOME: second.home }))?.signKey ?? ""));
+    expect((await say(allowComputer, ["y"], { name })).code).toBe(0);
+    expect(readFileSync(server.unit, "utf8")).toContain(` --allow ${name}\n`);
+    // With phones and without keys it would be another computer to them.
+    const error = await relayStatus(around(scripted(undefined, { devices: 1 }).control).deps(), nothing).then(() => undefined, (reason: Error) => reason);
+    expect(error?.message).toEndWith("which holds this computer's keys, is missing: put it back, or pair every phone again");
+  });
+
   test("a note that somebody changed is not followed", async () => {
     const { home, say } = await installed();
     for (const text of ["{", "null", '{"server":"-oProxyCommand=x","address":"127.0.0.1:1"}', `{"server":"${TARGET}","address":"x"}`]) {

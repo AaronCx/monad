@@ -615,12 +615,9 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
     say(whyNot(now));
     return 1;
   }
-  const keys = keysOf(home);
-  say(
-    keys === undefined
-      ? "This computer has no name at a relay yet. It gets one with the first phone that is paired, or with monad relay install."
-      : `This computer's name at a relay: ${relayName(keys.signKey)}`,
-  );
+  // Made here where there is none: whoever wants to let this computer in asks for it with this.
+  const name = await ownName(deps);
+  say(`This computer's name at a relay: ${name}`);
   const saved = readSaved(home);
   const address = now.ways.relay?.address ?? saved?.address;
   let answers = false;
@@ -657,7 +654,7 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
     }
     say(`At ${flags.server} (${look.name}) the service monad-relay is ${look.state ?? "not known"}, on port ${look.port ?? "none"}, for:`);
     for (const each of look.computers) {
-      say(`  ${each}${keys !== undefined && each === relayName(keys.signKey) ? "  (this computer)" : ""}`);
+      say(`  ${each}${each === name ? "  (this computer)" : ""}`);
     }
     if (look.text !== RELAY_SHA256 || !look.hasBun) {
       say(`It is not the relay that this monad would put there. To renew it: monad relay install ${flags.server}`);
