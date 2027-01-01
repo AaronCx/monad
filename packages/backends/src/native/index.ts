@@ -45,6 +45,7 @@ export {
   addressMark,
   changeProviders,
   type Found,
+  goesThroughProxy,
   idBaseUrlRefusal,
   isCompany,
   isListening,

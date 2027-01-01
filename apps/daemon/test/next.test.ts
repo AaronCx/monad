@@ -280,6 +280,34 @@ describe("why one does not go on", () => {
     expect([await whyNot({ backend: "native:openai/gpt-x" }), looks]).toEqual([undefined, []]);
   });
 
+  test("of a server on another computer that no list asks or knocks at", async () => {
+    const mine: RunOptions = { backend: "native:openai-compatible/mine" };
+    const keyed: RunOptions = { backend: "native:pc/mine" };
+    providers({
+      providers: { "openai-compatible": { baseURL: "http://192.0.2.1:8083/v1" }, pc: { baseURL: "https://pc.example.test/v1", apiKey: "sk-0123456789-of-the-pc" } },
+      models: { "openai-compatible/mine": {}, "pc/mine": {} },
+    });
+    looks = [];
+    expect([await whyNot(mine), await whyNot(keyed), looks]).toEqual([undefined, undefined, ["knock", "knock"]]);
+    now.isListening = false;
+    expect([await whyNot(mine), await whyNot(keyed)]).toEqual(["does not answer", "does not answer"]);
+    // Where a proxy is between, a knock past it says nothing. In a process of its own, since Bun keeps a proxy that it once had.
+    const code = `
+      import { nativeSetup } from "@aaroncx/backends/native";
+      import { Harnesses } from ${JSON.stringify(import.meta.resolve("../src/harnesses.ts"))};
+      const harnesses = new Harnesses({
+        gated: {},
+        native: (found) => nativeSetup({ MONAD_HOME: ${JSON.stringify(root)}, MONAD_OLLAMA_PORT: "1" }, [], found),
+        isListening: async () => false,
+        lookAtServer: () => async () => ({ is: "off" }),
+        used: () => ({ backends: [], providers: [] }),
+      });
+      console.log(await harnesses.lookBefore("native:openai-compatible/mine"), await harnesses.lookBefore("native:pc/mine"));`;
+    const { PATH, SystemRoot } = process.env;
+    const child = Bun.spawn([process.execPath, "-e", code], { cwd: import.meta.dir, env: { PATH, SystemRoot, HOME: root, USERPROFILE: root, MONAD_HOME: root, HTTP_PROXY: "http://127.0.0.1:1" }, stdin: "ignore", stdout: "pipe" });
+    expect((await new Response(child.stdout).text()).trim()).toBe("true false");
+  });
+
   test("another mark than the one that was agreed to", async () => {
     const pc = (port: number) => providers({ providers: { pc: { baseURL: `http://127.0.0.1:${port}/v1` } }, models: { "pc/mine": {} } });
     const mine: RunOptions = { backend: "native:pc/mine" };

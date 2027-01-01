@@ -3,6 +3,7 @@ import {
   addressMark,
   type Found,
   GET_A_MODEL,
+  goesThroughProxy,
   isCloudName,
   LEAST_FOR_CLAUDE,
   nameOf,
@@ -442,7 +443,8 @@ export class Harnesses {
    * Waits for a look that begins now at what a session on this backend needs, whatever that is, and says whether it heard anything in
    * time. It is for one that is to go on with a chat: whoever is not there shall not be tried, and no list waits for this, so a server may
    * take longer. What a list keeps of a server that is slow this one time is no answer here. A company is not asked, since only a request
-   * with a key could do that.
+   * with a key could do that. Any other server that wants a key, or whose models are those of the file, is knocked at, which sends nothing:
+   * it can be a computer that sleeps. Where a proxy is between, only a request could tell.
    */
   async lookBefore(backend: string): Promise<boolean> {
     if (backend === "claude-acp") {
@@ -460,8 +462,14 @@ export class Harnesses {
       }
       return server.seen;
     });
-    const knockedAt = this.serversOf(native).get(native.providers?.find(({ id }) => id === name)?.baseURL ?? "");
-    const heard = Promise.all([...looks, knockedAt?.hears()]);
+    const place = native.providers?.find(({ id }) => id === name);
+    const knockedAt = this.serversOf(native).get(place?.baseURL ?? "");
+    if (knockedAt) {
+      looks.push(knockedAt.hears());
+    } else if (looks.length === 0 && place && place.company === undefined && !goesThroughProxy(place.baseURL)) {
+      looks.push(this.options.isListening(place.baseURL));
+    }
+    const heard = Promise.all(looks);
     return (await atMost(SERVER_LOOK_BEFORE_MS, heard)) && !(await heard).includes(false);
   }
 
@@ -594,7 +602,7 @@ const CATCH_UP_MS = 500;
 /** For a port where nobody was the last time. A server that was started there a moment ago answers in less. */
 const STRANGER_MS = 100;
 const LOOK_FOR_MS = 2000;
-/** More than a look at a server takes until it gives up (lookAtServer). */
+/** More than a look at a server takes until it gives up (lookAtServer), and than a knock at a computer that sleeps. */
 const SERVER_LOOK_BEFORE_MS = 6000;
 /** A start of a session takes some seconds too, and a look at Codex or opencode three at most, but where it hangs. */
 const GATED_LOOK_FOR_MS = 20_000;
