@@ -116,7 +116,7 @@ interface Vendor {
   /** Before it says that it did not, because monad kept it back. */
   keptBack?: () => unknown;
   /** In place of that: how monad's own loop ends a turn in which its model never got the message. */
-  instead?: (beforeSend: (outdated?: boolean, nobodyHasIt?: boolean) => void) => PromptResponse | undefined;
+  instead?: (beforeSend: (outdated?: boolean, nobodyHasIt?: boolean) => void) => PromptResponse | undefined | Promise<undefined>;
   /** Right after it did, in the same step. */
   sent?: () => void;
   closing?: () => unknown;
@@ -183,7 +183,7 @@ function monad({ home = newDir(), list, without = false, ...options }: { home?: 
         prompt: async ({ prompt }, beforeSend) => {
           await vendor().sending?.(hooks);
           try {
-            const unsent = vendor().instead?.(beforeSend);
+            const unsent = await vendor().instead?.(beforeSend);
             if (unsent) {
               return unsent;
             }
@@ -1335,6 +1335,62 @@ describe("monad's own loop, which reads the log and not the message", () => {
       `line: ${CLAUDE_AT_LIMIT} qwen3:8b in monad did not take the message (lm-studio does not answer), so Codex goes on here with your message.`,
       "end of codex-acp: end_turn",
     ]);
+  });
+
+  test("has the time that its server needs to count the chat, in which that is the first one's still", async () => {
+    const { id, turn, ...s } = await working({ list: [LOOP, CODEX], nextStartMs: 400, ...mark });
+    let meanwhile: unknown[] = [];
+    s.vendors.native = {
+      instead: async (beforeSend) => {
+        beforeSend(false, true);
+        await Bun.sleep(600);
+        meanwhile = [s.has(id), s.log(id)];
+        return undefined;
+      },
+    };
+    (await s.nextTurn(() => turn.end(atLimit()))).end();
+    await s.isOver(id);
+    expect(meanwhile).toEqual(["claude-acp", BEGUN]);
+    expect(s.log(id).slice(2)).toEqual([`line: ${CLAUDE_AT_LIMIT} qwen3:8b in monad goes on here with your message.`, `end of ${LOOP.backend}: end_turn`]);
+  });
+
+  test("has nothing counted once it may not go on, as the whole chat would go out for that", async () => {
+    for (const [change, line] of [
+      [(s: Monad) => s.store.next.set([CODEX]), `line: ${CLAUDE_AT_LIMIT} qwen3:8b in monad was taken off the list or changed there, so Codex goes on here with your message.`],
+      [(s: Monad) => void Object.assign(s.world, { allowed: false }), `error of claude-acp: ${CLAUDE_AT_LIMIT} No other AI took over: another AI may not go on in this folder any more. Your message is not finished. Send it again when you want.`],
+    ] as const) {
+      const { id, turn, ...s } = await working({ list: [LOOP, CODEX], ...mark });
+      let hasCounted = false;
+      s.vendors.native = {
+        instead: (beforeSend) => {
+          change(s);
+          beforeSend(false, true);
+          hasCounted = true;
+          return undefined;
+        },
+      };
+      s.vendors["codex-acp"] = { sent: () => s.turns.at(-1)?.end() };
+      turn.end(atLimit());
+      await s.isOver(id);
+      expect([hasCounted, s.log(id)[2]]).toEqual([false, line]);
+    }
+  });
+
+  test("leaves the chat with the first one at a Stop while its server counts", async () => {
+    const { id, turn, ...s } = await working({ list: [LOOP, CODEX], ...mark });
+    const counting = gate();
+    s.vendors.native = {
+      instead: async (beforeSend) => {
+        beforeSend(false, true);
+        await counting.wait();
+        return undefined;
+      },
+    };
+    turn.end(atLimit());
+    await counting.reached;
+    await s.manager.cancel(id);
+    await s.isOver(id);
+    expect([s.has(id), s.log(id).slice(2), s.turns.length]).toEqual(["claude-acp", [`notice: ${CLAUDE_AT_LIMIT}`, "end of claude-acp: cancelled"], 1]);
   });
 
   test("leaves the chat with the first one where nobody is behind it, whose next message is that one's", async () => {

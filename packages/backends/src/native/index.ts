@@ -217,7 +217,7 @@ export class NativeBackend implements SessionBackend {
     }
     const { idBaseUrl, env = process.env, model: scripted } = this.options;
     const { model, thinking, settings, look, oneCallEach, baseURL } = orSetupError(
-      () => buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request }),
+      () => buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request(), fetchCount: this.request(true) }),
       `monad cannot use ${spec.provider} as it is set up now. On the computer run: monad harness`,
       spec.baseURL === undefined ? "model" : undefined, // With an address of its own it keeps its model, so no choice helps.
     );
@@ -307,15 +307,18 @@ export class NativeBackend implements SessionBackend {
   /**
    * Every request to a model. Those of a turn's first step take the message out, so each of them asks here, behind all that
    * the loop and the SDK wait for before it: the first one, and every one that the SDK sends again, whatever failed before,
-   * which can be much later. It would go to the address and with the key that providers.json had as the turn began.
+   * which can be much later. It would go to the address and with the key that providers.json had as the turn began. One that only
+   * counts the text (`isCount`) takes it out too, but it may say that the chat does not fit, and then no model gets the message.
    */
-  private readonly request = (async (url: string, init?: RequestInit) => {
-    if (this.message && this.turn?.inFirstStep) {
-      this.message.ask(this.isOutdated());
-      this.message.out = true;
-    }
-    return await nativeProviderFetch(url, init);
-  }) as typeof fetch;
+  private request(isCount = false): typeof fetch {
+    return (async (url: string, init?: RequestInit) => {
+      if (this.message && this.turn?.inFirstStep) {
+        this.message.ask(this.isOutdated(), isCount);
+        this.message.out = true;
+      }
+      return await nativeProviderFetch(url, init);
+    }) as typeof fetch;
+  }
 
   /**
    * `model`, whose failed requests leave the message with nobody. An error can also be all that an answer with status 200

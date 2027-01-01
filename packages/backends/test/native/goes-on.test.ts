@@ -298,6 +298,29 @@ describe("a chat that another AI had until its limit", () => {
     expect(run.told()).toEqual([GOES_ON, "notice: Qwen has no room for this chat, so Codex goes on here with your message."]);
     expect([server.chats().length, run.has(), run.heard.at(-1)]).toEqual([1, "codex-acp", `codex-acp: ${DENSE}`]);
   });
+
+  for (const format of ["gguf", "mlx"]) {
+    test(`is passed on only behind the count of an LM Studio, for a model of ${format}`, async () => {
+      const lm = (max: number) => lmStudio({ "qwen3-0.6b": { max, tools: true, format } });
+      const qwen = entry(LM, "Qwen");
+      const without = lm(16_384);
+      const run = await withClaude({ "lm-studio": without.port }, [stops(saysIt("I mend it."))], [qwen, CODEX]);
+      expect(await run.prompt(DENSE)).toMatchObject({ stopReason: "end_turn" });
+      expect([run.told(), run.has(), run.heard.at(-1)]).toEqual([[NO_ROOM], "codex-acp", `codex-acp: ${DENSE}`]);
+
+      const alone = await withClaude({ "lm-studio": without.port }, [stops(saysIt("I mend it."))], [qwen]);
+      const sentence = `${LIMIT} Nobody could take over: Qwen has no room for this chat. Your message is not finished. Send it again when one of them works.`;
+      expect(await failed(alone.prompt(DENSE))).toBe(sentence);
+      expect([alone.told(), alone.has(), alone.store.next.ofSession(alone.id)]).toEqual([[sentence], "claude-acp", []]);
+      expect([without.chats(), without.counts().length > 0]).toEqual([[], true]);
+
+      const roomy = lm(32_768);
+      const fits = await withClaude({ "lm-studio": roomy.port }, [ends(...LONG), stops(saysIt("I mend it."))], [qwen, CODEX]);
+      await fits.prompt("Why does it fail?");
+      expect(await fits.prompt(`Mend it: ${ASKED}${ASKED}`)).toMatchObject({ stopReason: "end_turn" });
+      expect([fits.told(), fits.has(), roomy.counts().length, roomy.chats().length]).toEqual([[GOES_ON], LM, 2, 1]);
+    });
+  }
 });
 
 describe("a server that does not get the chat", () => {
