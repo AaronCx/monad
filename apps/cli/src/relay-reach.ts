@@ -333,7 +333,7 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
   say("");
   if (relayBefore) {
     say(
-      `Until you end that, monadd calls the old relay at ${relayBefore.address} too${isSilent(relayBefore) ? ", in case it comes back. Whoever answers there then sees" : ", and whoever runs that one goes on seeing"} when a phone and this computer talk, and both network addresses.${isSilent(relayBefore) ? "" : " Do not end it before a phone came through the new one."}`,
+      `Until you end that, monadd calls the old relay at ${relayBefore.address} too${isSilent(relayBefore) ? ", in case it comes back. Whoever answers there then sees" : ", and whoever runs that one goes on seeing"} when a phone and this computer talk, and both network addresses.`,
     );
     whoHeard(told.ways, paired, home).forEach(say);
   }

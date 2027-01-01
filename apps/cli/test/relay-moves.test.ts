@@ -83,7 +83,7 @@ The line to the old relay at ${a.address} stands too.
       `\nIf it does not: the app keeps one relay only, and has given up the old one by then. To go back, run monad relay install ${A}. Then open monad on the phone once at home, or with Tailscale on, so that it hears of that.\n`,
     );
     expect(end).toContain(`
-Until you end that, monadd calls the old relay at ${a.address} too, and whoever runs that one goes on seeing when a phone and this computer talk, and both network addresses. Do not end it before a phone came through the new one.
+Until you end that, monadd calls the old relay at ${a.address} too, and whoever runs that one goes on seeing when a phone and this computer talk, and both network addresses.
 Pocket has not heard of the new relay yet. It last came through the old one, on `);
     expect(end).toContain(`\nA phone hears of it the next time that somebody opens monad on it, wherever it is. Once each of them has, this ends the line to the old one: monad relay uninstall ${A}\n`);
     expect({ places: await places(), note: note() }).toEqual({ places: [b.address, a.address], note: { ...noted(b), before: noted(a) } });
@@ -128,6 +128,10 @@ The relay that Pocket has heard of last is another one than that at ${a.address}
 
   test("and back to the one from before: the two change places, and neither line ends", async () => {
     const { a, b, places, note, noted, list } = await moved(1, "Pocket");
+    // The phone has heard of it and did not come through it yet. When the old one can end is said once, and not with another condition beside that.
+    const ready = (await b.install()).text;
+    expect(ready).toContain(`\nPocket has heard of the new relay.\nEvery phone has heard of the new one, so this ends the line to the old one: monad relay uninstall ${A}\n`);
+    expect(ready).not.toContain("Do not end it before");
     const { code, text } = await a.install();
     expect({ code, places: await places(), note: note() }).toEqual({ code: 0, places: [a.address, b.address], note: { ...noted(a), before: noted(b) } });
     expect(text).toContain(`\nmonadd calls the relay at ${b.address} now, and goes on calling it beside this one until you end that,`);
