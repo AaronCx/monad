@@ -345,6 +345,8 @@ a server get there, without an account with us and without giving monad a key to
 - `apps/cli/test/relay.test.ts` runs twice, with the command and with the text out of the script.
 - `apps/cli/test/relay-on-runner.ts` is a step of CI and not of `bun test`: the compiled monad makes GitHub's own machine a relay, with the real systemd, ufw and Bun. It asks the relay, looks at each limit, starts the service anew, kills it, joins a phone and a computer there, moves it to another port, takes it off and
   finds nothing left, also where somebody removed the unit by hand. Before all that `ufw` gets rules of somebody else's, which have to be there afterwards, word for word. It is the one place where a relay of a test listens in a network, at ports 443 and 8443 of a machine that is thrown away.
+- The same step was run once by hand on GitHub's machines with Ubuntu 22.04 (systemd 249), 24.04 and 26.04, and with 24.04 on ARM. All of it held, but for one thing on 22.04: after the uninstall its systemd keeps an empty folder of its own, `/run/systemd/propagate/monad-relay.service`, until the next restart. That is
+  systemd's, so it stays. What the step does behind that place was not seen on 22.04.
 - Tried by hand in containers without a network: the script with Debian 12 and Ubuntu 24.04 as root, with a made-up systemd, and the whole command with OpenSSH's own ssh and sshd, with a password that had to be changed first and with Ctrl-C in the middle. Not tried: a rented server, its firewalls, sudo with a password, Windows' ssh,
   and a phone.
 
