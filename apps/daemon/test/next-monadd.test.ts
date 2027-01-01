@@ -195,7 +195,7 @@ error: ${said}`;
 
     atLimit(false);
     const back = await on.monad(["back", id]);
-    expect(back).toEqual({ code: 0, stderr: "", stdout: `Claude has session ${id} again. It gets your next message, and hears what was done meanwhile. To go on here: monad attach ${id}\n` });
+    expect(back).toEqual({ code: 0, stderr: "", stdout: `Claude has session ${id} again. It gets your next message, and with it what it missed: your messages, the answers, and what the tools read and wrote. To go on here: monad attach ${id}\n` });
     expect([(await session(id))?.backend, (await session(id))?.standsIn]).toEqual(["claude-acp", undefined]);
     const attached = await on.monad(["attach", id, "-p", "Thanks. Is it done?"]);
     expect([attached.code, shown(attached.stdout)]).toEqual([
