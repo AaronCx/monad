@@ -38,18 +38,22 @@ const QWEN = offer({ backend: "native:ollama/qwen3:8b" }, "qwen3:8b", { here: tr
 const LLAMA = offer({ backend: "native:ollama/llama4" }, "llama4", { here: true });
 const ALL = [CLAUDE, CODEX, GPT, GLM, QWEN, LLAMA];
 
-/** A monadd with these who can be on the list. `keeps` says whether what the command writes reaches it. */
-function standIn(offers: Offered[] = ALL, keeps = true): NextControl & { calls: string[]; list_: Array<Omit<NextAi, "ai">> } {
+/**
+ * A monadd with these who can be on the list. `keeps` says whether what the command writes reaches it, and `claudeDetail` what may have
+ * Claude Code talk to another address.
+ */
+function standIn(offers: Offered[] = ALL, { keeps = true, claudeDetail }: { keeps?: boolean; claudeDetail?: string } = {}): NextControl & { calls: string[]; list_: Array<Omit<NextAi, "ai">> } {
   const calls: string[] = [];
   const state: { list: Array<Omit<NextAi, "ai">> } = { list: [] };
   const isListed = (each: Offered) => state.list.some(({ backend, model, ask, mark }) => backend === each.backend && model === each.model && ask === each.ask && mark === each.mark);
   const answer = (): NextControlResponse => ({
     entries: state.list.map(({ agreedAt: _at, mark: _mark, ...agreed }): NextEntry => {
       const now = offers.find(({ backend, model }) => backend === agreed.backend && model === agreed.model);
-      return { ...agreed, id: aiOf(agreed.backend, agreed.model), paid: now?.paid ?? false, here: now?.here ?? false, ready: now?.ready ?? false, hint: now ? now.hint : `${agreed.name} is not there any more.` };
+      return { ...agreed, id: aiOf(agreed.backend, agreed.model), paid: now?.paid ?? false, here: now?.here ?? false, ready: now?.ready ?? false, hint: now ? now.hint : claudeDetail && agreed.backend === "claude-acp" ? "Claude may talk to another address than Anthropic's." : `${agreed.name} is not there any more.` };
     }),
     offers: offers.map((each) => ({ ...each, id: aiOf(each.backend, each.model), listed: isListed(each) })),
     database: "/monad.db",
+    claudeDetail,
   });
   return {
     calls,
@@ -170,11 +174,25 @@ The list is: opencode, Codex. To switch it off: monad next off
       const monadd = standIn();
       expect([argv, await failure(argv, monadd), monadd.calls]).toEqual([argv, message, []]);
     }
-    expect(await failure(["set", "claude"], standIn([CODEX]))).toBe("Claude cannot be on the list: Claude Code talks to another address than Anthropic's here, so nobody can say who would get your chats");
+    // A file that nobody can read is no proof of another address, and the person has to hear which one it is.
+    const why = "Claude cannot be on the list: Claude Code may talk to another address than Anthropic's here, so nobody can say who would get your chats";
+    expect(await failure(["set", "claude"], standIn([CODEX]))).toBe(why);
+    const unread = standIn([CODEX], { claudeDetail: "monad cannot read /home/me/.claude/settings.json." });
+    expect(await failure(["set", "claude"], unread)).toBe(`${why}. monad cannot read /home/me/.claude/settings.json.`);
+    const named = standIn([CODEX], { claudeDetail: "/home/me/.claude/settings.json sets ANTHROPIC_BASE_URL." });
+    named.list_.push({ ...CLAUDE, agreedAt: "" }, { ...CODEX, agreedAt: "" });
+    expect((await run([], named)).out).toContain(`  1. Claude (claude-acp)
+     Not now: Claude may talk to another address than Anthropic's.
+     /home/me/.claude/settings.json sets ANTHROPIC_BASE_URL.
+     Claude gets this whole chat.
+  2. Codex (codex-acp)
+     Not now: Codex is not signed in.
+     Codex gets this whole chat.
+`);
   });
 
   test("says so when monadd does not have the list afterwards", async () => {
-    const { code, out } = await run(["set", "codex"], standIn(ALL, false), { answers: ["AGREE"] });
+    const { code, out } = await run(["set", "codex"], standIn(ALL, { keeps: false }), { answers: ["AGREE"] });
     expect([code, out.split("\n").at(-2)]).toEqual([1, "monadd does not have this list. See the one that it has with: monad next"]);
   });
 });

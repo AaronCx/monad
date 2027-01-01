@@ -72,8 +72,9 @@ export function daemonNextControl(handle: DaemonHandle): NextControl {
   };
 }
 
+const CLAUDE = "claude-acp";
 const OPENCODE = "opencode-acp";
-const ALIASES = new Map([["claude", "claude-acp"], ["codex", "codex-acp"]]);
+const ALIASES = new Map([["claude", CLAUDE], ["codex", "codex-acp"]]);
 
 /** What somebody means with an id. opencode has one harness for all of its models, so the model is a part of it. */
 function runsOn(id: string): RunOptions {
@@ -116,7 +117,7 @@ function writeOffers(offers: readonly NextOffer[], terminal: Terminal): void {
   );
 }
 
-function writeList({ entries, offers }: NextControlResponse, terminal: Terminal): void {
+function writeList({ entries, offers, claudeDetail = "" }: NextControlResponse, terminal: Terminal): void {
   const others = offers.filter((offer) => !entries.some(({ id }) => id === offer.id));
   if (entries.length === 0) {
     terminal.write("Nobody goes on where an AI has reached its limit: the chat stops there.\n\n");
@@ -125,7 +126,7 @@ function writeList({ entries, offers }: NextControlResponse, terminal: Terminal)
     return;
   }
   terminal.write("Where an AI has reached its limit, the first of these that can goes on with the chat:\n\n");
-  writeNumbered(entries, (entry) => [notNow(entry) || "Ready.", entry.ask], terminal);
+  writeNumbered(entries, (entry) => [notNow(entry) || "Ready.", entry.backend === CLAUDE ? claudeDetail : "", entry.ask], terminal);
   terminal.write(`\n${WITHOUT_LIMIT}\n\n`);
   writeOffers(others, terminal);
   terminal.write("\nTo change the list: monad next set <id> ...\nTo switch it off: monad next off\n");
@@ -155,15 +156,16 @@ function agreedTo(ids: string[], { entries, offers }: NextControlResponse): Next
 }
 
 /** Those that somebody named, as they are now. Throws before anybody reads on where one cannot be on the list. */
-function choose(ids: string[], offers: readonly NextOffer[]): NextOffer[] {
+function choose(ids: string[], { offers, claudeDetail }: NextControlResponse): NextOffer[] {
   const chosen = ids.map((id) => {
     const named = runsOn(id);
     const offer = offers.find((each) => isSame(each, named));
     if (offer) {
       return offer;
     }
-    if (named.backend === "claude-acp") {
-      throw new Error("Claude cannot be on the list: Claude Code talks to another address than Anthropic's here, so nobody can say who would get your chats");
+    if (named.backend === CLAUDE) {
+      const why = "Claude cannot be on the list: Claude Code may talk to another address than Anthropic's here, so nobody can say who would get your chats";
+      throw new Error(claudeDetail === undefined ? why : `${why}. ${displayText(claudeDetail)}`);
     }
     if (named.backend === OPENCODE || id === "opencode") {
       const what = named.model === undefined ? "opencode needs a model" : `opencode has no model "${displayText(named.model)}" here`;
@@ -178,7 +180,7 @@ async function set(ids: string[], control: NextControl, terminal: Terminal): Pro
   const before = await control.list();
   let chosen: NextEntry[] | undefined = agreedTo(ids, before);
   if (chosen === undefined) {
-    const news = choose(ids, before.offers);
+    const news = choose(ids, before);
     const refused = await agree(news, before, control, terminal);
     if (refused !== undefined) {
       return refused;

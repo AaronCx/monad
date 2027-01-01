@@ -212,7 +212,7 @@ describe("why one does not go on", () => {
     expect(await whyNot(CODEX)).toBe("is not set up here");
     now.claude = { state: "ready" };
     now.otherAddress = "ANTHROPIC_BASE_URL in settings.json";
-    expect(await whyNot(CLAUDE)).toBe("talks to another address than Anthropic's");
+    expect(await whyNot(CLAUDE)).toBe("may talk to another address than Anthropic's");
   });
 
   test("of opencode also its provider and the model", async () => {
@@ -450,11 +450,12 @@ describe("the list for the computer", () => {
     agree({ ...GPT, name: "opencode" }, { backend: "native:ollama/old", name: "old" }, { ...CLAUDE, name: "Claude" });
     now.receivers = [{ ...CHATGPT, mark: "openai, OpenAI", ask: "You pay by use.", paid: true }];
     now.otherAddress = "ANTHROPIC_BASE_URL in settings.json";
-    const { entries, offers } = await next.read({ look: true });
+    const { entries, offers, claudeDetail } = NextControlResponseSchema.parse(await next.read({ look: true }));
+    expect(claudeDetail).toBe("ANTHROPIC_BASE_URL in settings.json");
     expect(entries.map(({ name, ask, paid, ready, hint }) => [name, ask, paid, ready, hint])).toEqual([
       ["opencode", CHATGPT.ask, false, false, "opencode is set up in another way than you agreed to."],
       ["old", expect.any(String), false, false, "old is not there any more."],
-      ["Claude", PLAN("Anthropic", "Claude"), false, false, "Claude talks to another address than Anthropic's."],
+      ["Claude", PLAN("Anthropic", "Claude"), false, false, "Claude may talk to another address than Anthropic's."],
     ]);
     // Whoever puts it on the list again reads the new sentence, and not that they agreed to another one. Claude at another address
     // cannot be on it.

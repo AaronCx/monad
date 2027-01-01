@@ -53,11 +53,13 @@ export type NextOffer = z.infer<typeof NextOfferSchema>;
 
 /**
  * Answer of GET and PUT /v1/app/next, for the computer's own token: the list, who can be on it, and the file that monadd has it from. The
- * command line writes there who is on it, because no request does. No phone gets `offers` or `database`.
+ * command line writes there who is on it, because no request does. `claudeDetail` is a file, and the setting in it, by which Claude Code may
+ * talk to another address than Anthropic's: absent where nothing does. No phone gets `offers`, `database` or that.
  */
 export const NextControlResponseSchema = z.object({
   entries: z.array(NextEntrySchema),
   offers: z.array(NextOfferSchema),
   database: z.string(),
+  claudeDetail: z.string().optional(),
 });
 export type NextControlResponse = z.infer<typeof NextControlResponseSchema>;

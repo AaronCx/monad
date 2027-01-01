@@ -31,7 +31,7 @@ export interface NextListOptions {
   provider: (backend: string) => ModelProvider | undefined;
   /** The same for the models of opencode (OpencodeLooks.receivers). */
   opencode: () => OpencodeReceiver[] | undefined;
-  /** Where the requests of Claude Code go, if not to Anthropic's own address (otherAddress of the backends). */
+  /** What may have Claude Code talk to another address than Anthropic's own (otherAddress of the backends). For this computer alone. */
   otherAddress: () => string | undefined;
   /** keysOut of the backends. */
   clean: (text: string) => string;
@@ -95,8 +95,8 @@ interface Known {
   list: NextAi[];
   /** The models of opencode by their names. Undefined before the first look at it has ended. */
   opencode: Map<string, OpencodeReceiver> | undefined;
-  /** Somebody else answers in Claude's place. Nobody knows who that is, so nobody can agree to it. */
-  isClaudeElsewhere: boolean;
+  /** What may have somebody else answer in Claude's place (otherAddress). Nobody knows who that is, so nobody can agree to it. */
+  claudeDetail: string | undefined;
 }
 
 /**
@@ -158,7 +158,13 @@ export class NextList implements NextAis {
     const own = store.next.list().flatMap(({ backend }) => (isVendor(backend) ? [] : [backend]));
     const [silent] = look ? await Promise.all([this.silent(own), harnesses.look(computer(), { isPatient: true })]) : [[]];
     const known = this.known(harnesses.seen(computer()), silent);
-    return { entries: known.list.map((agreed) => this.entry(agreed, this.obstacle(agreed, known))), offers: this.offers(known), database: resolve(dbPath) };
+    const { claudeDetail } = known;
+    return {
+      entries: known.list.map((agreed) => this.entry(agreed, this.obstacle(agreed, known))),
+      offers: this.offers(known),
+      database: resolve(dbPath),
+      ...(claudeDetail === undefined ? {} : { claudeDetail }),
+    };
   }
 
   /** These of the list stay, in this order. False where one is not on it or is named twice, and then nothing changed. */
@@ -220,7 +226,7 @@ export class NextList implements NextAis {
       hasModel: (backend) => this.options.harnesses().hasModel(backend),
       list: store.next.list(),
       opencode: models && new Map(models.map((model) => [model.id, model])),
-      isClaudeElsewhere: otherAddress() !== undefined,
+      claudeDetail: otherAddress(),
     };
   }
 
@@ -231,7 +237,7 @@ export class NextList implements NextAis {
       const agreed = agreedTo(ai, known);
       return found ? receiving(found) : agreed && { mark: agreed.mark, ask: agreed.ask };
     }
-    if (backend === "claude-acp" && known.isClaudeElsewhere) {
+    if (backend === "claude-acp" && known.claudeDetail !== undefined) {
       return undefined;
     }
     const provider = this.options.provider(backend);
@@ -248,8 +254,8 @@ export class NextList implements NextAis {
   /** What is in the way of this one, whatever somebody agreed to. */
   private inTheWay(ai: RunOptions, known: Known): Obstacle | undefined {
     const { backend } = ai;
-    if (backend === "claude-acp" && known.isClaudeElsewhere) {
-      return { why: "talks to another address than Anthropic's" };
+    if (backend === "claude-acp" && known.claudeDetail !== undefined) {
+      return { why: "may talk to another address than Anthropic's" };
     }
     if (known.silent.includes(backend)) {
       return { why: "does not answer" };
