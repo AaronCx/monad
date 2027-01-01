@@ -9,6 +9,7 @@ export { containmentOf, foldLoosely, isPathInside, pathWithin, resolvePhysicalPa
 export * from "./indexer.ts";
 export * from "./devices.ts";
 export * from "./gated-harness.ts";
+export * from "./handovers.ts";
 export * from "./http-guard.ts";
 export * from "./mixed.ts";
 export * from "./next-tables.ts";
