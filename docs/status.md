@@ -55,7 +55,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app knows `noEndsAnswer` and `part`, and uses neither `modes`, `readsUnasked` nor `notice` yet |
 | 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has the page: tried with a stand-in for the computer, not with a real monadd |
 | 6b, monadd starts by itself on a Mac | `feat/daemon-install` | built, its own pull request: see below. Tried with the real launchd, not with a real restart |
-| monadd starts by itself on Windows and Linux | `feat/starts-by-itself` | built: see below. Tried with stand-ins for the programs of both systems only. The script that tries the real ones in CI has never run |
+| monadd starts by itself on Windows and Linux | `feat/starts-by-itself` | built: see below. Tried with stand-ins for the programs of both systems only. The script that tries the real ones in CI has never run there |
 | Workflows of Claude Code, and ultracode | `feat/ultracode` | built on the computer's side, its own pull request: see below. The app says at the choice what it does, and where it cannot be |
 | A door for the home network | `feat/home-door` | built on the computer's side (`ways-v1`), its own pull request: see below. The next row uses it |
 | The way home, in the app | `feat/phone-ways` | its own pull request: see below. Tried with this door over loopback and on simulators with demo data, not on an iPhone |
@@ -471,13 +471,15 @@ get, and what macOS asks because of it.
 minutes whether it is there. On Linux it is a service of systemd's for the account. What both do otherwise than launchd is in record 0022, and the commands say it.
 
 - On Windows `monadd.exe` has no console any more, and starts through a small program in front of it, `monadd --by-itself`. A monadd that was built before this has to be built anew for `install`.
-- `monad daemon stop` holds on Windows until a command needs monadd. On a Mac and on Linux it holds until the next sign-in.
+- `monad daemon stop` holds on Windows until a command needs monadd, with and without a task. On a Mac and on Linux it holds until the next sign-in.
 - Tried on a Mac, with programs of the tests in the place of `systemctl`, `loginctl`, `schtasks`, `reg` and `whoami`. They start the real monadd, and know of Windows and systemd what their
   documentation says.
-- **Never run:** `apps/cli/test/autostart-on-runner.ts`, in neither of its two halves. CI runs it at the end of one part each of Windows and Ubuntu. It is there to find out what the
-  stand-ins cannot know, so its first run can be red for a reason that is in the script.
+- **Never run with a real one:** `apps/cli/test/autostart-on-runner.ts`. CI runs it at the end of one part each of Windows and Ubuntu. It is there to find out what the stand-ins cannot
+  know, so its first run can be red for a reason that is in the script. Its half for Ubuntu ran to its end in a container (Ubuntu 24.04, the compiled programs) with a stand-in for systemd. Its
+  half for Windows never ran at all.
+- Assumed, and not seen: that Windows lets a normal terminal not change a task that an administrator's made, and that `schtasks` can be too late with its answer. monad holds to a stop in both.
 - Open, and for a person: whether a window appears for a moment on a real Windows, a real sign-in on both systems, an account without an administrator's rights, and WSL. The steps for the
-  Windows PC are in "Human steps" (3c). The programs of Codex and opencode that monad starts on Windows one day need `windowsHide` first: they are not offered there yet.
+  Windows PC are in "Human steps" (step 5). The programs of Codex and opencode that monad starts on Windows one day need `windowsHide` first: they are not offered there yet.
 
 ## What the sessions used
 
@@ -5687,8 +5689,16 @@ None.
   #   expect a transcript, then one JSON line starting {"status":"end_turn", and hello.txt holding hi
   Get-Content hello.txt
   Pop-Location
-  # 3c. monadd by itself (decision record 0022). That is only for the usual folder, so this is in a window of its own, without
-  #   administrator's rights, and with $env:MONAD_HOME not set. It uses port 7331: run & $monad daemon stop in the other window first.
+  # 4. The vendor processes the sessions left running, then the stop:
+  Get-Process claude, node -ErrorAction SilentlyContinue   # note what runs
+  & $monad daemon stop             # expect exactly "monadd stopped", not "monadd stopped (forced): ..."
+  Get-Process claude -ErrorAction SilentlyContinue         # expect none left from this run
+  Test-Path "$env:MONAD_HOME\monadd.json"                  # expect False
+  Test-Path "$env:MONAD_HOME\monadd.pid"                   # expect False
+  Get-Content "$env:MONAD_HOME\monadd.log" -Tail 5         # expect "monadd: POST /v1/shutdown received, shutting down"
+  Remove-Item Env:MONAD_HOME
+  # 5. monadd by itself (decision record 0022). That is only for the usual folder, so this is in a new window, without
+  #   administrator's rights, and with $env:MONAD_HOME not set. It uses port 7331, which step 4 has left free.
   $monad = "$env:USERPROFILE\src\monad\dist-accept\monad.exe"
   & $monad daemon install          # expect "monadd starts by itself from now on", and no sentence with "did not take it as a task"
   & $monad daemon status           # expect "starts by itself: yes"
@@ -5699,21 +5709,19 @@ None.
   & $monad daemon status
   & $monad daemon stop             # expect "monadd stopped, also for the next sign-in, ...". After five minutes it is still not there
   & $monad daemon start
+  #   The same with a task that an administrator's terminal made, which this window may not be allowed to change. In such a
+  #   terminal: run the line with $monad = ... and then & $monad daemon install. Here:
+  & $monad daemon install          # expect the sentence with "within five minutes" again
+  & $monad daemon stop             # after five minutes it is still not there
+  & $monad daemon start            # expect "monadd started", and no line with "did not switch on its task"
   #   Restart the PC, sign in, wait a minute, and do not open a terminal before: then expect a monadd that started at the sign-in
+  $monad = "$env:USERPROFILE\src\monad\dist-accept\monad.exe"
   & $monad daemon status
-  & $monad daemon uninstall        # expect "monadd stopped, and does not start by itself any more."
-  # 4. The vendor processes the sessions left running, then the stop:
-  Get-Process claude, node -ErrorAction SilentlyContinue   # note what runs
-  & $monad daemon stop             # expect exactly "monadd stopped", not "monadd stopped (forced): ..."
-  Get-Process claude -ErrorAction SilentlyContinue         # expect none left from this run
-  Test-Path "$env:MONAD_HOME\monadd.json"                  # expect False
-  Test-Path "$env:MONAD_HOME\monadd.pid"                   # expect False
-  Get-Content "$env:MONAD_HOME\monadd.log" -Tail 5         # expect "monadd: POST /v1/shutdown received, shutting down"
-  Remove-Item Env:MONAD_HOME
+  & $monad daemon uninstall        # expect "monadd stopped, and does not start by itself any more.", or what an administrator has to run
   ```
 
   Report back: each command's output where it differs from the expected value; whether any
-  console window opened for the agent, git or the checks while monadd ran, or for monadd itself in 3c; whether the
+  console window opened for the agent, git or the checks while monadd ran, or for monadd itself in step 5; whether the
   `claude` processes went away after the stop; whether the native shell call ran in Git Bash (the
   answer names the git version); and what `monad exec` printed last.
 - **Stop the running daemon with the CLI that is installed now, before installing binaries
