@@ -47,12 +47,14 @@ export async function npmRegistry(root: string, packages: Record<string, Made>) 
   mkdirSync(home, { recursive: true });
   return {
     keptBack,
-    /** With the Bun of these tests as the first on PATH, whatever the computer has. */
+    /** With the Bun of these tests as the first on PATH, whatever the computer has, and no settings of Bun's but those in `home`. */
     env: {
       ...process.env,
       [PATH_KEY]: `${dirname(process.execPath)}${delimiter}${process.env[PATH_KEY] ?? ""}`,
       HOME: home,
       USERPROFILE: home,
+      // Bun looks there before it looks into the home, and GitHub's Linux machines have it.
+      XDG_CONFIG_HOME: undefined,
       BUN_CONFIG_REGISTRY: String(server.url),
       BUN_INSTALL_CACHE_DIR: join(root, "cache"),
     } as Record<string, string | undefined>,
