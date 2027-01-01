@@ -352,7 +352,7 @@ import Testing
         #expect(await new.start() != nil)
         let start = try #require(try await stage.starts.first)
         #expect(start.projectId == nil && start.folder == nil && !start.ownCopy && start.mode == .interactive)
-        #expect(stage.read.reasons == ["Start a chat on Studio"])
+        #expect(stage.read.reasons == ["Start a chat on Studio, with Anthropic"])
         await stage.app.end()
     }
 
@@ -531,18 +531,18 @@ import Testing
     }
 
     nonisolated private static let starts = [
-        Start(place: picked("github", "loglens"), line: "In github/loglens on Studio", reason: "Start a session in \u{201C}github/loglens\u{201D} on Studio", facts: 1),
+        Start(place: picked("github", "loglens"), line: "In github/loglens on Studio", reason: "Start a session in \u{201C}github/loglens\u{201D} on Studio, with Anthropic", facts: 1),
         Start(
             place: picked("notes", repository: false), line: "In notes of Developer on Studio. The agent can read all of it.",
-            reason: "Start a session in \u{201C}notes\u{201D} of \u{201C}Developer\u{201D} on Studio", facts: 2),
+            reason: "Start a session in \u{201C}notes\u{201D} of \u{201C}Developer\u{201D} on Studio, with Anthropic", facts: 2),
         // Neither counts there, so that nothing is asked for that the computer refuses.
-        Start(place: picked("github", "loglens"), isFix: true, line: "In github/loglens on Studio", reason: "Start a session in \u{201C}github/loglens\u{201D} on Studio", facts: 1),
-        Start(place: .project(FolderStage.harbor), line: "In harbor on Studio, in a copy", reason: "Start a session in \u{201C}harbor\u{201D} on Studio"),
-        Start(place: .project(FolderStage.harbor), inCopy: false, line: "In harbor on Studio", reason: "Start a session in \u{201C}harbor\u{201D} on Studio"),
+        Start(place: picked("github", "loglens"), isFix: true, line: "In github/loglens on Studio", reason: "Start a session in \u{201C}github/loglens\u{201D} on Studio, with Anthropic", facts: 1),
+        Start(place: .project(FolderStage.harbor), line: "In harbor on Studio, in a copy", reason: "Start a session in \u{201C}harbor\u{201D} on Studio, with Anthropic"),
+        Start(place: .project(FolderStage.harbor), inCopy: false, line: "In harbor on Studio", reason: "Start a session in \u{201C}harbor\u{201D} on Studio, with Anthropic"),
         Start(
             place: .project(FolderStage.harbor), isFix: true, inCopy: false, line: "In harbor on Studio, in a copy. It changes files by itself.",
-            reason: "Start a session in \u{201C}harbor\u{201D} on Studio. It changes files by itself, in a copy"),
-        Start(place: .chat, isFix: true, line: "A chat on Studio", reason: "Start a chat on Studio"),
+            reason: "Start a session in \u{201C}harbor\u{201D} on Studio, with Anthropic. It changes files by itself, in a copy"),
+        Start(place: .chat, isFix: true, line: "A chat on Studio", reason: "Start a chat on Studio, with Anthropic"),
     ]
 
     /// Also when the lists change while the person looks at the words.
@@ -581,9 +581,9 @@ import Testing
         let stage = try await Stage(projects: twins, areas: [(Stage.developer, work), (Stage.work, work)])
         let new = await stage.sheet()
         for (place, line, reason) in [
-            (Self.picked("work", "app", area: Stage.work), "In work/app of Private on Studio", "Start a session in \u{201C}work/app\u{201D} of \u{201C}Private\u{201D} on Studio"),
-            (.project(twins[0]), "In app \u{B7} 0000000a on Studio, in a copy", "Start a session in \u{201C}app \u{B7} 0000000a\u{201D} on Studio"),
-            (.project(twins[1]), "In app (work/app) of Developer on Studio, in a copy", "Start a session in \u{201C}app\u{201D} at \u{201C}work/app\u{201D} of \u{201C}Developer\u{201D} on Studio"),
+            (Self.picked("work", "app", area: Stage.work), "In work/app of Private on Studio", "Start a session in \u{201C}work/app\u{201D} of \u{201C}Private\u{201D} on Studio, with Anthropic"),
+            (.project(twins[0]), "In app \u{B7} 0000000a on Studio, in a copy", "Start a session in \u{201C}app \u{B7} 0000000a\u{201D} on Studio, with Anthropic"),
+            (.project(twins[1]), "In app (work/app) of Developer on Studio, in a copy", "Start a session in \u{201C}app\u{201D} at \u{201C}work/app\u{201D} of \u{201C}Developer\u{201D} on Studio, with Anthropic"),
         ] {
             new.choose(place)
             #expect(new.placeLine == line)
@@ -609,7 +609,7 @@ import Testing
             new.inItsOwnCopy = false
             #expect(new.placeLine == line)
             #expect(await new.start() != nil)
-            #expect(stage.read.reasons.last == "Start a session in \(reason) on Studio")
+            #expect(stage.read.reasons.last == "Start a session in \(reason) on Studio, with Anthropic")
         }
         // Beside each other, where the area is the only one, the ways tell them apart.
         #expect(new.rows.map(\.area) == [nil, nil])
@@ -625,7 +625,7 @@ import Testing
         new.choose(Self.picked("deep", long, "app "))
         #expect(new.placeLine == "In deep/\(long)/app\\u{20} on Studio".replacingOccurrences(of: "deep/\(long)", with: "\u{2026}"))
         #expect(await new.start() != nil)
-        #expect(stage.read.reasons == [#"Start a session in "monad\u{201D} on Tower\u{202E}" on Studio"#, #"Start a session in "…/app\u{20}" on Studio"#].map { $0.replacing(/^(.* in )"(.*)"( on Studio)$/) { "\($0.1)\u{201C}\($0.2)\u{201D}\($0.3)" } })
+        #expect(stage.read.reasons == [#"Start a session in "monad\u{201D} on Tower\u{202E}" on Studio, with Anthropic"#, #"Start a session in "…/app\u{20}" on Studio, with Anthropic"#].map { $0.replacing(/^(.* in )"(.*)"( on Studio, with Anthropic)$/) { "\($0.1)\u{201C}\($0.2)\u{201D}\($0.3)" } })
         await stage.app.end()
     }
 

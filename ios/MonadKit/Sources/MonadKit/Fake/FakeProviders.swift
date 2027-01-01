@@ -42,6 +42,14 @@ extension FakeMachine {
             if isFound { self.isHere = true }
         }
     }
+
+    /// Who gets a message to Claude Code or Codex: this company.
+    public static func receiver(of company: String) -> JSONValue { ["name": .string(company), "ask": .string("\(company) \(gets)")] }
+    /// The same where something on the computer may lead Claude Code to another address.
+    public static func receiver(elsewhereOn machine: String) -> JSONValue {
+        ["ask": .string("Claude Code on \(machine) may talk to another address than Anthropic's. Whoever answers there \(gets)")]
+    }
+    private static let gets = "gets this message and all that the session reads."
 }
 
 /// In the words of monadd: `providerOf`, `receiverOfFound`, `localEntry`, `harnessList`, `standing`, `unsaid`, `withoutModel`, `leftOut` and `lookAt` in

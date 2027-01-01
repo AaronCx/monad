@@ -88,7 +88,8 @@ private actor Known: Transport {
         #expect(await new.start() != nil && new.page == nil)
         let start = try #require(try await stage.starts.first)
         #expect(start.shown?.provider?.ask == ask && start.shown?.provider?.mark.isEmpty == false && start.backend == "native:studio/qwen")
-        #expect(stage.read.reasons == ["Start a session in \u{201C}monad\u{201D} on Studio"])
+        // On the computer itself the name of its server says less than that of the model.
+        #expect(stage.read.reasons == ["Start a session in \u{201C}monad\u{201D} on Studio, with qwen"])
         await stage.app.end()
     }
 

@@ -290,7 +290,7 @@ import Testing
         let starts = try await stage.starts
         try #require(starts.count == 2)
         #expect(starts[0].prompt.id != starts[1].prompt.id && starts.map(\.folder) == [one, two])
-        #expect(stage.read.reasons.map { Array($0.utf8) } == ["caf\u{E9}", #"cafe\u{301}"#].map { Array("Start a session in \u{201C}\($0)\u{201D} of \u{201C}Developer\u{201D} on Studio".utf8) })
+        #expect(stage.read.reasons.map { Array($0.utf8) } == ["caf\u{E9}", #"cafe\u{301}"#].map { Array("Start a session in \u{201C}\($0)\u{201D} of \u{201C}Developer\u{201D} on Studio, with Anthropic".utf8) })
         await stage.app.end()
     }
 
@@ -316,7 +316,7 @@ import Testing
         let stage = try await Stage()
         let new = try await sheetWithoutItsRepository(stage)
         let session = try #require(await new.start()).summary.id
-        #expect(stage.read.reasons == ["Start a session in \u{201C}github/loglens\u{201D} on Studio"])
+        #expect(stage.read.reasons == ["Start a session in \u{201C}github/loglens\u{201D} on Studio, with Anthropic"])
         let talk = stage.machine.conversation(session)
         let notice = "This folder is no repository. The agent can read everything in it without asking."
         try await eventually("said in the conversation") { talk.startNotice == notice && talk.isSigned && talk.whySigned != nil }

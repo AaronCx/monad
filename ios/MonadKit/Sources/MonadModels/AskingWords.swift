@@ -312,15 +312,20 @@ public enum AskingWords {
     // MARK: What the phone asks to confirm for it
 
     /// The question has room for so many letters.
-    private static let roomForAll = 99
+    static let roomForAll = 99
 
-    /// `folder`, `area` and `machine` as they are shown. `whom`: who gets the chat, where that stood on a page of its own.
-    static func reason(ofAStartIn folder: String, of area: String? = nil, on machine: String, _ word: SessionSummary.Permissions, with whom: String? = nil) -> String {
+    /// `folder`, `area` and `machine` as they are shown. `whom`: who gets it.
+    static func reason(ofAStartIn folder: String, of area: String? = nil, on machine: String, _ word: SessionSummary.Permissions, with whom: WhoGetsIt.Whom? = nil) -> String {
         let begin = "Start a session in which \(word == .auto ? "Claude decides" : "nothing asks"), in "
-        let end = " on \(machine)\(whom.map { ", with \(Exact.quoted(Exact.item($0)))" } ?? "")", room = roomForAll - begin.count - end.count
+        let end = " on \(machine)\(whom.map { ", \($0.how) \(Exact.quoted($0.shortName))" } ?? "")"
+        return "\(begin)\(place(folder, of: area, room: roomForAll - begin.count - end.count))\(end)"
+    }
+
+    /// A folder in that room.
+    static func place(_ folder: String, of area: String?, room: Int) -> String {
         // Of two names with a few letters each nobody could tell anything. The page had both.
-        if let area, room >= 24 { return "\(begin)\(quoted(folder, " of ", area, room: room))\(end)" }
-        return "\(begin)\(quoted(folder, room: room))\(end)"
+        if let area, room >= 24 { return quoted(folder, " of ", area, room: room) }
+        return quoted(folder, room: room)
     }
 
     /// Of names that are too long the end goes, first of the title. What is chosen and the computer stay whole.

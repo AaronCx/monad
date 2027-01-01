@@ -58,5 +58,45 @@ import Testing
             "Start a session in \u{201C}github/loglens\u{201D} on Studio", "Start a session in \u{201C}github/loglens\u{201D} on Studio",
             "Start a session in \u{201C}github/loglens\u{201D} of \u{201C}Private\u{201D} on Studio",
         ])
+        #expect(FolderWords.reason(Self.starts[0], with: .init(name: "OpenAI")) == "Start a chat on Studio, with OpenAI")
+        #expect(FolderWords.reason(Self.starts[3], with: .init(how: "usually with", name: "Anthropic"))
+            == "Start a session in \u{201C}monad\u{201D} on Studio, usually with Anthropic. It changes files by itself, in a copy")
+    }
+
+    /// The question of the phone has room for so many letters, and who gets it comes last of what has to fit. So the folder gives way: the line above the
+    /// button has all of it.
+    @Test func theQuestionHasRoom() {
+        let long = Exact.name(String(repeating: "w", count: 300), onMac: true, atMost: Exact.roomInAQuestion), far = String(repeating: "m", count: 32)
+        let claude: [WhoGetsIt.Whom] = ["with", "maybe not with", "usually with"].map { .init(how: $0, name: "Anthropic") }
+        // One that is too long ends with a sign for that, and so does one of letters that nobody sees.
+        let others: [WhoGetsIt.Whom] = ["OpenAI", "qwen3.8-27b", "Anthropic, paid by use", "GPT-6.2 Sol (ChatGPT)", String(repeating: "x", count: 200), String(repeating: "\u{200B}", count: 50)]
+            .map { .init(name: $0) }
+        var places = [Self.start(Self.project, long), Self.start(Self.project, long, path: long), Self.start(Self.project, long, path: long, area: long), Self.start(Self.picked(true), long, area: long)]
+        places += places.map { one in
+            var one = one
+            (one.isFix, one.isInCopy) = (true, true)
+            return one
+        }
+        for (machine, whom) in claude.map({ (far, $0) }) + (claude + others).map({ ("Mac mini", $0) }) {
+            for var start in places {
+                start.machine = machine
+                let words = FolderWords.reason(start, with: whom), end = words.range(of: ", \(whom.how) ").map { words[$0.lowerBound...] } ?? ""
+                let fix = ". It changes files by itself, in a copy"
+                #expect(words.hasPrefix("Start a session in \u{201C}ww") && words.contains("...\u{201D}") && words.contains(" on \(machine), "), "\(words)")
+                #expect(words.count - (start.isFix ? fix.count : 0) <= 99 && words.hasSuffix(fix) == start.isFix, "\(words.count) \(words)")
+                #expect(whom.name.count > 40 ? end.contains("...") : end.hasPrefix(", \(whom.how) \(whom.name)"), "\(words)")
+            }
+            // A short one is never cut.
+            var short = Self.start(Self.project)
+            short.machine = machine
+            #expect(FolderWords.reason(short, with: whom).hasPrefix("Start a session in \u{201C}monad\u{201D} on \(machine), \(whom.how) "))
+            var chat = Self.start(.chat)
+            chat.machine = machine
+            #expect(FolderWords.reason(chat, with: whom).count <= 99)
+        }
+        // Where there is room for all of it nothing of it goes.
+        #expect(FolderWords.reason(Self.start(Self.project, path: "github/monad", area: "Private"), with: claude[0])
+            == "Start a session in \u{201C}monad\u{201D} at \u{201C}github/monad\u{201D} of \u{201C}Private\u{201D} on Studio, with Anthropic")
+        #expect(FolderWords.reason(Self.start(Self.project, path: "github/monad", area: "Private"), with: claude[2]).count <= 99)
     }
 }

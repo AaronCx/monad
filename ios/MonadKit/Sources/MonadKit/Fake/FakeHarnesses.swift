@@ -80,6 +80,7 @@ struct FakeHarnesses: Sendable {
         backends = [
             [
                 "id": "claude-acp", "name": "Claude", "state": "ready", "harness": ["id": "claude-code", "name": "Claude Code"], "version": "2.1.341",
+                "receiver": FakeMachine.receiver(of: "Anthropic"),
                 "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]],
                 "modes": FakeMachine.Provider.modes(), "readsUnasked": true, "seesPictures": true,
             ],

@@ -21,13 +21,18 @@ enum Entry {
     }
 
     static func claude(_ state: String = "ready", _ models: [JSONValue]? = [model("opus", "Opus", ["low", "high"]), model("sonnet", "Sonnet")], hint: JSONValue? = nil) -> JSONValue {
-        entry("claude-acp", "Claude", state, ["id": "claude-code", "name": "Claude Code"], ["models": models.map(JSONValue.array), "hint": hint])
+        // Without a version it would be a program in the place of Claude Code.
+        let version: JSONValue? = state == "not_installed" ? nil : "2.1.341"
+        return entry(
+            "claude-acp", "Claude", state, ["id": "claude-code", "name": "Claude Code"],
+            ["models": models.map(JSONValue.array), "hint": hint, "version": version, "receiver": receiver("Anthropic", state)])
     }
 
     /// With a model that has the same name as one of Claude's.
     static func codex(_ state: String = "ready", _ models: [JSONValue]? = [model("opus", "Opus", ["low", "high"]), model("other", "Other")], hint: JSONValue? = nil) -> JSONValue {
-        entry("codex-acp", "Codex", state, ["id": "codex", "name": "Codex"], ["models": models.map(JSONValue.array), "hint": hint])
+        entry("codex-acp", "Codex", state, ["id": "codex", "name": "Codex"], ["models": models.map(JSONValue.array), "hint": hint, "receiver": receiver("OpenAI", state)])
     }
+    private static func receiver(_ company: String, _ state: String) -> JSONValue? { state == "ready" ? FakeMachine.receiver(of: company) : nil }
     static let codexIsOff = codex("not_signed_in", nil, hint: "Codex is not signed in. On the computer run: monad harness login codex")
 
     static let plan = "OpenAI gets this whole chat. It counts toward your ChatGPT plan."

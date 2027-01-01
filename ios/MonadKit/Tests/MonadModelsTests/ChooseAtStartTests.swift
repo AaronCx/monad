@@ -254,7 +254,7 @@ import Testing
         #expect(new.wordPage?.paragraphs.first?.hasSuffix("It works in \u{201C}github/monad\u{201D} of \u{201C}Developer\u{201D} on Studio itself, not in a copy.") == true)
         new.agreeToWord()
         #expect(await new.start() != nil)
-        #expect(stage.read.reasons == ["Start a session in which nothing asks, in \u{201C}github/monad\u{201D} of \u{201C}Developer\u{201D} on Studio"])
+        #expect(stage.read.reasons == ["Start a session in which nothing asks, in \u{201C}github/monad\u{201D} of \u{201C}Developer\u{201D} on Studio, with \u{201C}Anthropic\u{201D}"])
         await stage.app.end()
     }
 
@@ -265,7 +265,7 @@ import Testing
         try await choose(word, on: new)
         let item = try #require(await new.start())
         #expect(item.summary.permissions == word && item.summary.needsSignature)
-        #expect(stage.read.reasons == ["Start a session in which \(word == .auto ? "Claude decides" : "nothing asks"), in \u{201C}monad\u{201D} on Studio"])
+        #expect(stage.read.reasons == ["Start a session in which \(word == .auto ? "Claude decides" : "nothing asks"), in \u{201C}monad\u{201D} on Studio, with \u{201C}Anthropic\u{201D}"])
         #expect(await stage.line.wordsOfStarts == ["permissions=\(word.rawValue)"])
         let start = try #require(try await stage.starts.first)
         #expect(start.ownCopy == false && start.mode == .interactive && start.projectId == Stage.monad.id)

@@ -691,6 +691,7 @@ public final class NewSessionModel: OffersModels, TakesPhotos {
         let provider = page == nil ? entry?.provider : page?.entry?.provider
         // What the person read, on the page or on the sheet, where the model says who gets the chat.
         let read = page?.model ?? decider
+        let who = (page?.entry ?? entry).flatMap { entry in (read ?? chosen).map { WhoGetsIt(entry, $0, on: named.machine) } }
         (isBusy, isOpen, outcome) = (true, false, nil)
         // It was read there. At a model without efforts nothing said it, and the start can be in vain.
         if showsEfforts { isEffortLost = false }
@@ -735,10 +736,9 @@ public final class NewSessionModel: OffersModels, TakesPhotos {
         // Until the last photo or file is there somebody can have gone to something else, and a finger counts for what was in sight.
         let mayAsk: @MainActor @Sendable () -> Bool = { (photos.isEmpty || self.isInSight(on: machine)) && (!isToBeRead || isRead()) }
         let isOneTry = provider != nil || read != nil || named.word != .ask
-        let whom = read?.name ?? (page == nil ? nil : provider?.inWords(on: named.machine))
         // What a person read of who gets it counts for one question.
         let answer = await machine.start(
-            new, word: named.word, reason: FolderWords.reason(named, with: whom), isOneTry: isOneTry, mayAsk: isToBeRead || !photos.isEmpty ? mayAsk : nil,
+            new, word: named.word, reason: FolderWords.reason(named, with: who?.whom), isOneTry: isOneTry, mayAsk: isToBeRead || !photos.isEmpty ? mayAsk : nil,
             onSending: { self.isSent = $0 })
         switch answer {
         case .success(let summary): return began(summary, named, new.prompt.id, on: machine)

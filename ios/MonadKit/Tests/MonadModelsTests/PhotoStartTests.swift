@@ -513,7 +513,9 @@ import Testing
     @Test func theModelCountsBeforeWhatRunsIt() async throws {
         let stage = try await StartStage(), new = stage.new
         let models: JSONValue = [["id": "opus", "name": "Opus", "seesPictures": false], ["id": "sonnet", "name": "Sonnet"]]
-        await stage.host.set(backends: [["id": "claude-acp", "name": "Claude", "state": "ready", "seesPictures": true, "models": models]])
+        await stage.host.set(backends: [
+            ["id": "claude-acp", "name": "Claude", "state": "ready", "version": "2.1.341", "receiver": FakeMachine.receiver(of: "Anthropic"), "seesPictures": true, "models": models],
+        ])
         await stage.machine.refresh()
         new.model = new.models.first { $0.name == "Opus" }
         #expect(new.photoOffer == .off(.blind))
