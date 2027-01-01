@@ -259,7 +259,7 @@ test("the unit says when monadd starts again, and that it ends by itself", () =>
   const text = unitText(["/opt/monad/monadd"], { PATH: "/usr/bin", MONAD_HOME: "/home/me/.monad" }, false);
   expect(text).toStartWith("# Made by monad daemon install");
   expect(text).toContain(`\nExecStart=/bin/sh -c "exec \\"$$0\\" \\"$$@\\" >>\\"$$MONAD_HOME/monadd.log\\" 2>&1" "/opt/monad/monadd" "--foreground"\n`);
-  for (const line of ["StartLimitIntervalSec=0", "Restart=on-failure", "KillMode=mixed", "TimeoutStopSec=30", "WantedBy=default.target"]) {
+  for (const line of ["StartLimitIntervalSec=0", "Restart=on-failure", "RestartSec=10", "KillMode=mixed", "TimeoutStopSec=30", "WantedBy=default.target"]) {
     expect(text.split("\n")).toContain(line);
   }
 });

@@ -82,7 +82,8 @@ has started the task and does not. So monad looks for the monadd, and starts one
 ## On Linux
 
 **The unit** is `~/.config/systemd/user/monadd.service`, and its first line says what made it. Another service of that name is left alone. systemd starts it again after
-every end but one with 0, after 5 seconds and then less and less often up to a minute, and never gives up. `monad daemon stop` stops it until the
+every end but one with 0, and never gives up: after 10 seconds, and then less and less often up to a minute. A systemd before version 254 cannot do the second. With one, a monadd
+that can never start, as when another program has its port, is started every 10 seconds for good, which is what launchd does too. `monad daemon stop` stops it until the
 next sign-in, as on a Mac. A build that takes all the memory ends alone, and not monadd with it.
 
 **The program's path** can have any letter but a control character. systemd reads `%`, `$`, quotes and backslashes in its own way, so each is escaped. Since it takes no program whose own path has a quote

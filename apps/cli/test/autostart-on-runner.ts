@@ -259,7 +259,7 @@ async function onLinux(): Promise<void> {
   check("it is systemd's again", Number(await property("MainPID")), served());
 
   await daemon("stop");
-  await Bun.sleep(8_000); // Longer than systemd waits before it starts one again.
+  await Bun.sleep(13_000); // Longer than systemd waits before it starts one again.
   check("a stop is a stop", [await property("ActiveState"), served()], ["inactive", undefined]);
   await daemon("status");
   await daemon("start");
