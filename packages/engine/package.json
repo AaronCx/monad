@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./by-itself": "./src/by-itself.ts",
+    "./paths": "./src/paths.ts",
     "./sockets": "./src/sockets.ts",
     "./transport": "./src/transport/index.ts"
   },

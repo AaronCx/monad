@@ -132,6 +132,16 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.part == '1/4'
         timeout-minutes: 5
         run: bun apps/cli/test/relay-on-runner.ts "$PWD/apps/cli/dist/monad"
+      # What no stand-in knows: what the real Task Scheduler and the real systemd make of `monad daemon install`. The Mac's
+      # launchd is among the tests (autostart.test.ts), because a job there can have a name and a home of its own.
+      - name: Have monadd start by itself on this runner, and take it back
+        if: (runner.os == 'Linux' && matrix.part == '2/4') || (runner.os == 'Windows' && matrix.part == '3/3')
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          ext=""
+          if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          bun apps/cli/test/autostart-on-runner.ts "apps/cli/dist/monad$ext" "apps/daemon/dist/monadd$ext"
 
   # Branch protection requires a status named "ci". The matrix legs report as
   # "test (<os>)", so this job carries the one required name. It runs even when

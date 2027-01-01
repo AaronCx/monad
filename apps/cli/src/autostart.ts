@@ -2,8 +2,11 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { dirname, isAbsolute } from "node:path";
 import { PROVIDER_KEY_VARIABLES } from "@aaroncx/backends/native";
 import { monadStateDir } from "@aaroncx/engine";
-import { daemonUrl, fetchSessions, fetchStatus, findRunningDaemon, resolveDaemonCommand, startDaemon, stopDaemon, waitForDaemon } from "./daemon.ts";
-import { hasJob, isUsualStateDir, jobEnv, jobPath, jobText, loadedJob, loadJob, readJob, unloadJob } from "./launchd.ts";
+import { type DaemonHandle, daemonUrl, fetchSessions, fetchStatus, findRunningDaemon, resolveDaemonCommand, startDaemon, stopDaemon, waitForDaemon } from "./daemon.ts";
+import { isUsualStateDir, type Starter } from "./starter.ts";
+import { starterHere, starterInUse } from "./starters.ts";
+import { offerLinger, systemd } from "./systemd.ts";
+import type { Asking } from "./terminal.ts";
 
 /** `monad daemon install` and `uninstall`: whether monadd starts by itself (decision record 0022). Both give what to print. */
 
@@ -23,13 +26,17 @@ async function refuseAtWork(): Promise<void> {
 
 const KEYS = new Set<string>(Object.values(PROVIDER_KEY_VARIABLES));
 /** For the commands alone. */
-const NOT_MONADDS = new Set(["MONAD_HOME", "MONAD_DAEMON_BIN", "MONAD_LAUNCHCTL_BIN", "MONAD_GH_BIN", "MONAD_TAILSCALE_BIN"]);
+const NOT_MONADDS = new Set(["MONAD_HOME", "MONAD_DAEMON_BIN", "MONAD_LAUNCHCTL_BIN", "MONAD_SYSTEMD_PROGRAMS", "MONAD_WINDOWS_PROGRAMS", "MONAD_GH_BIN", "MONAD_TAILSCALE_BIN"]);
 
-/** What monadd would use of this terminal's environment, and does not get from launchd. By name: a value can hold a password. */
-export function leftOut(got = readJob()?.EnvironmentVariables ?? {}): string[] {
-  const names = Object.keys(process.env).filter(
-    (name) => process.env[name] && process.env[name] !== got[name] && (KEYS.has(name) || /^(https?|all|no)_proxy$/i.test(name) || (name.startsWith("MONAD_") && !NOT_MONADDS.has(name))),
-  );
+/** What monadd would use of this terminal's environment, and does not get from who starts it. By name: a value can hold a password. */
+export async function leftOut(starter: Starter): Promise<string[]> {
+  const missing = (got: Record<string, string>) => (name: string) => process.env[name] && process.env[name] !== got[name];
+  let names = Object.keys(process.env)
+    .filter((name) => KEYS.has(name) || /^(https?|all|no)_proxy$/i.test(name) || (name.startsWith("MONAD_") && !NOT_MONADDS.has(name)))
+    .filter(missing(starter.read()?.env ?? {}));
+  if (names.length > 0 && starter.given) {
+    names = names.filter(missing(await starter.given()));
+  }
   return [
     ...(names.length > 0 ? [`monadd does not get ${names.toSorted().join(", ")} from this terminal.`] : []),
     ...(names.some((name) => KEYS.has(name)) ? ["monad model add gives it a key."] : []),
@@ -38,64 +45,88 @@ export function leftOut(got = readJob()?.EnvironmentVariables ?? {}): string[] {
 }
 
 export async function install(): Promise<string[]> {
-  if (process.platform !== "darwin") {
-    throw new Error("monad daemon install is there for macOS only so far");
+  const starter = starterHere();
+  if (starter === undefined) {
+    throw new Error("monad daemon install is there for macOS, Windows and Linux only so far");
   }
   if (!isUsualStateDir()) {
     throw new Error(`only the monadd of ~/.monad can start by itself, and MONAD_HOME says ${monadStateDir()}`);
   }
   const command = resolveDaemonCommand();
   if (!isAbsolute(command[0] as string)) {
-    throw new Error(`launchd needs the whole path of monadd, not ${command[0]}`);
+    throw new Error(`${starter.name} needs the whole path of monadd, not ${command[0]}`);
   }
   daemonUrl(); // This process could not see it start.
+  const cannot = await starter.cannot(command);
+  if (cannot !== undefined) {
+    throw new Error(cannot);
+  }
+  await starter.check();
   await refuseAtWork();
   // Whatever cannot be written is found before monadd stops.
+  const path = starter.path();
   mkdirSync(monadStateDir(), { recursive: true, mode: 0o700 });
-  mkdirSync(dirname(jobPath()), { recursive: true });
-  const before = hasJob() ? readFileSync(jobPath()) : undefined;
-  const next = `${jobPath()}.${process.pid}`;
+  mkdirSync(dirname(path), { recursive: true });
+  const before = starter.has() ? readFileSync(path) : undefined;
+  const next = `${path}.${process.pid}`;
+  let wasOn = false;
   try {
-    writeFileSync(next, jobText(command));
+    writeFileSync(next, await starter.text(command));
     chmodSync(next, 0o644); // launchd takes none that others may write to.
-    await unloadJob();
+    wasOn = await starter.unload();
     await stopDaemon();
-    renameSync(next, jobPath());
+    await starter.clear?.();
+    renameSync(next, path);
+  } catch (error) {
+    if (wasOn) {
+      await starter.allow?.(); // Else what was set up before would stay off, and nobody had asked for that.
+    }
+    throw error;
   } finally {
     rmSync(next, { force: true });
   }
-  const { ok, says } = await loadJob();
-  // It has one already where somebody else ran this command in the same moment.
-  if (!ok && !(await loadedJob())) {
+  const { ok, says } = await starter.load();
+  if (!ok) {
     if (before) {
-      writeFileSync(jobPath(), before);
+      writeFileSync(path, before);
+      await starter.load();
     } else {
-      rmSync(jobPath());
+      await starter.remove().catch(() => {});
     }
     await startDaemon();
-    throw new Error(
-      `launchd did not take monadd (${says}). Is somebody signed in at the screen of this Mac? monadd runs now, and ${before ? "what was set up before stays" : "does not start by itself"}.`,
-    );
+    throw new Error(`${starter.name} did not take monadd (${says}). ${starter.refused}monadd runs now, and ${before ? "what was set up before stays" : "does not start by itself"}.`);
   }
-  const { info } = await waitForDaemon().catch((error: Error) => {
-    throw new Error(`${error.message}. launchd goes on trying until monad daemon stop.`);
+  const handle: DaemonHandle = await (starter.startsOnLoad ? waitForDaemon() : startDaemon()).catch((error: Error) => {
+    throw new Error(`${error.message}. ${starter.name} goes on trying until monad daemon stop.`);
   });
+  const { when, also, stopped } = await starter.words(starter.startsOnLoad || handle.byItself === true);
   return [
-    `monadd starts by itself from now on: when you sign in to this Mac, and again when it ends without being asked to (pid ${info.pid}, port ${info.port}).`,
-    "monad daemon stop stops it until you sign in again or a monad command needs it. monad daemon uninstall takes all of this back.",
+    `monadd starts by itself from now on: ${when} (pid ${handle.info.pid}, port ${handle.info.port}).`,
+    `monad daemon stop stops it ${stopped}. monad daemon uninstall takes all of this back.`,
     "It finds programs where this terminal does now. When your PATH changes, or monad moves, run monad daemon install again.",
-    ...leftOut(jobEnv()),
-    "When a session first reads in Documents, Desktop, Downloads or on another disk, macOS asks for monadd at the screen of this Mac, and the session waits.",
+    ...(await leftOut(starter)),
+    ...also,
   ];
 }
 
+/** What comes after install() where the person has something to decide. */
+export async function afterInstall(asking: Asking): Promise<string[]> {
+  return starterInUse() === systemd ? await offerLinger(asking) : [];
+}
+
 export async function uninstall(): Promise<string[]> {
-  if (!hasJob() && !(process.platform === "darwin" && isUsualStateDir() && (await loadedJob()))) {
+  const starter = isUsualStateDir() ? starterHere() : undefined;
+  if (starter === undefined || !(starter.has() || (await starter.isLeft()))) {
     return ["monadd does not start by itself"];
   }
   await refuseAtWork();
-  await unloadJob();
-  rmSync(jobPath(), { force: true });
-  await stopDaemon();
-  return ["monadd stopped, and does not start by itself any more. monad daemon start starts it."];
+  let says: string[] = [];
+  try {
+    await starter.unload();
+    await stopDaemon();
+    await starter.clear?.();
+  } finally {
+    says = await starter.remove();
+  }
+  return ["monadd stopped, and does not start by itself any more. monad daemon start starts it.", ...says];
 }

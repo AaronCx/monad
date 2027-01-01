@@ -13,6 +13,7 @@ import { bootDaemon, control, DAEMON_MAIN, type TestDaemon, waitFor } from "./he
 /** The Bun that monadd runs on: anybody who reaches a listener can hang 1.3.10 (decision record 0014). */
 
 const CHECK_BUN = fileURLToPath(new URL("../src/check-bun.ts", import.meta.url));
+const BUILD = fileURLToPath(new URL("../src/build.ts", import.meta.url));
 
 let home: string;
 let daemon: TestDaemon | undefined;
@@ -117,6 +118,9 @@ test("monad is not built with an older Bun", async () => {
     stderr: `monad is not built with Bun 1.3.10 (${process.execPath}): the HTTP server of a Bun older than ${OLDEST_BUN} is not safe to use, so install Bun ${OLDEST_BUN} or later, put it first on your PATH, and start the build with it.\n`,
   });
   expect(await runOn(OLDEST_BUN, CHECK_BUN)).toEqual({ exitCode: 0, stderr: "" });
+  // What builds monadd looks itself.
+  expect(await runOn("1.3.10", BUILD, join(home, "monadd"))).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("monad is not built with Bun 1.3.10 ") });
+  expect(readdirSync(home)).toEqual([]);
 }, 60_000);
 
 test("whoever reads which Bun to take is not sent to an older one", () => {

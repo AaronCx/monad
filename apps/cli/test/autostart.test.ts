@@ -7,7 +7,10 @@ import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.t
 import { pidAlive } from "../src/daemon.ts";
 import { DOMAIN, JOB, jobText } from "../src/launchd.ts";
 
-/** monadd that starts by itself (decision record 0022), with the launchd of the Mac that runs this and a job of the test's own. */
+/**
+ * monadd that starts by itself on a Mac (decision record 0022), with the launchd of the Mac that runs this and a job of the test's own.
+ * Linux and Windows are in autostart-systemd.test.ts and autostart-windows.test.ts.
+ */
 
 // launchd starts a job again ten seconds after its last start at the earliest.
 setDefaultTimeout(90_000);
@@ -266,10 +269,6 @@ describe.if(isMac)("monad daemon install", () => {
     expect({ err, code }).toEqual({ err: `monad: only the monadd of ~/.monad can start by itself, and MONAD_HOME says ${state}\n`, code: 1 });
     expect(existsSync(join(state, "calls.jsonl"))).toBe(false);
   });
-});
-
-test.if(!isMac)("monad daemon install says that it is for macOS", async () => {
-  expect(await monad(["daemon", "install"])).toMatchObject({ code: 1, err: "monad: monad daemon install is there for macOS only so far\n" });
 });
 
 test("the job says when monadd starts again, and that it is not slowed down", () => {

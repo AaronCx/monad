@@ -416,7 +416,7 @@ too long in silence, so the length of each request to it is known before it goes
 (`packages/backends/src/native/found.ts`, `apps/daemon/src/harnesses.ts`; decision record 0017, "Servers that are found"). On POSIX the file is refused when another
 user owns it or can write it, or can read it while it holds a key. A key also comes from
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`, which win over the
-file; monadd has the environment of the CLI that first started it, or next to none where launchd starts it (decision record 0022). A key goes only to the base
+file; monadd has the environment of the CLI that first started it, or little more than a PATH where the system starts it by itself (decision record 0022; on Windows also what the account has for every program). A key goes only to the base
 URL it is configured for, never over plain http off loopback, never through a proxy in the clear,
 and never after a redirect. Decision record 0011 has the rules.
 
@@ -432,7 +432,9 @@ value that names an existing file as that one path, so theirs can contain a spac
 `MONAD_BACKEND_CMD` and `MONAD_DAEMON_BIN` cannot name such a path, and no command line can
 hold a path that contains a space. `MONAD_TAILSCALE_BIN` swaps the `tailscale` that `monad device
 expose` and `unexpose` run, the same way as `MONAD_GH_BIN` (tests point it at a fake), and `MONAD_LAUNCHCTL_BIN` the `launchctl` that
-`monad daemon install`, `uninstall` and `start` run on a Mac (tests give their job a name of its own; decision record 0022). `MONAD_APP_TEST=1`
+`monad daemon install`, `uninstall` and `start` run on a Mac (tests give their job a name of its own; decision record 0022). On Linux it is `MONAD_SYSTEMD_PROGRAMS` for
+`systemctl` and `loginctl`, and on Windows `MONAD_WINDOWS_PROGRAMS` for `schtasks`, `reg` and `whoami`: the name of the program is the first word after it, and where one of the two is
+set, monad does as on that system. `MONAD_APP_TEST=1`
 is the app door's test mode (below), `MONAD_IDLE_END_MS` shortens the 30 minutes after which an idle vendor
 process ends, and `MONAD_CHECKOUT_LIMIT_MS` the ten minutes that git has for the files of a session's own copy. `MONAD_SANDBOX` is a gate, not an override: `monad exec
 --policy sandbox` needs it set to `1`, and monadd refuses to start when it is set at all. With
@@ -785,7 +787,8 @@ monad runs on macOS, Linux and Windows. Where the OSes differ:
   entries on macOS and Linux too.
 - **Console windows.** monadd runs detached with no console, so every process it starts (the
   vendor agent, git, check commands) is spawned with `windowsHide`, or each would open a
-  console window of its own.
+  console window of its own. `monadd.exe` itself is built as a program without one
+  (`apps/daemon/src/build.ts`), because Windows starts it by itself (decision record 0022).
 - **The login hint.** When the vendor asks for a login, the CLI prints the command that runs
   the adapter monadd runs. On macOS and Linux that is the adapter's entry as one shell word
   (its shebang finds node). A `.js` file does not run by itself on Windows, so there it is

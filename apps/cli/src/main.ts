@@ -32,7 +32,6 @@ import {
 import { cmdDevice } from "./device.ts";
 import { cmdGc } from "./gc.ts";
 import { cmdHarness } from "./harness.ts";
-import { hasJob, loadedJob, startsByItself } from "./launchd.ts";
 import { cmdMixed } from "./mixed.ts";
 import { cmdNext } from "./next.ts";
 import { cmdPermissions } from "./permissions.ts";
@@ -40,6 +39,8 @@ import { cmdProject } from "./project.ts";
 import { cmdRelay } from "./relay.ts";
 import { exitPrinted, Renderer, replayOf } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
+import { NOT_INSTALLED } from "./starter.ts";
+import { starterInUse } from "./starters.ts";
 import { processTerminal } from "./terminal.ts";
 
 const VERSION = "0.1.0";
@@ -80,7 +81,7 @@ function usage(): string {
     "  model remove <name>[/<model>]    take it out again",
     "  daemon start|stop|status         manage monadd",
     "  daemon install|uninstall         whether monadd starts by itself when you sign in",
-    "                                   to this Mac, and again after a crash",
+    "                                   to this computer, and again after a crash",
     "  device pair [--name <text>]      pair a phone: it scans a code, you type here",
     "                                   the six digits it shows",
     "  device list                      the paired phones",
@@ -349,22 +350,26 @@ async function cmdDaemon(argv: string[]): Promise<void> {
     case "start": {
       const running = await findRunningDaemon();
       if (running) {
+        await starterInUse()?.allow?.();
         console.log(`monadd already running (pid ${running.info.pid}, port ${running.info.port})`);
         return;
       }
       const handle = await startDaemon();
       console.log(`monadd started (pid ${handle.info.pid}, port ${handle.info.port})`);
-      if (hasJob() && (await loadedJob())?.pid === handle.info.pid) {
-        (await import("./autostart.ts")).leftOut().forEach((line) => console.log(line));
+      const starter = handle.byItself ? starterInUse() : undefined;
+      if (starter !== undefined) {
+        (await (await import("./autostart.ts")).leftOut(starter)).forEach((line) => console.log(line));
       }
       return;
     }
     case "stop": {
       const result = await stopForGood();
       switch (result.outcome) {
-        case "stopped":
-          console.log(hasJob() ? "monadd stopped, until you sign in to this Mac again or a monad command needs it" : "monadd stopped");
+        case "stopped": {
+          const until = (await starterInUse()?.words())?.stopped;
+          console.log(until === undefined ? "monadd stopped" : `monadd stopped, ${until}`);
           break;
+        }
         case "forced":
           console.log(
             `monadd stopped (forced): ${result.reason}, so pid ${result.pid} was signalled and its discovery files removed`,
@@ -378,9 +383,7 @@ async function cmdDaemon(argv: string[]): Promise<void> {
     }
     case "status": {
       const info = readDaemonInfo();
-      if (process.platform === "darwin") {
-        console.log(`starts by itself: ${await startsByItself(info && pidAlive(info.pid) ? info.pid : undefined)}`);
-      }
+      console.log(`starts by itself: ${(await starterInUse()?.state(info && pidAlive(info.pid) ? info.pid : undefined)) ?? NOT_INSTALLED}`);
       if (!info || !pidAlive(info.pid)) {
         console.log("monadd is not running");
         return;
@@ -408,8 +411,11 @@ async function cmdDaemon(argv: string[]): Promise<void> {
     }
     case "install":
     case "uninstall": {
-      const lines = await (await import("./autostart.ts"))[sub]();
-      console.log(lines.join("\n"));
+      const autostart = await import("./autostart.ts");
+      console.log((await autostart[sub]()).join("\n"));
+      if (sub === "install") {
+        (await autostart.afterInstall(processTerminal())).forEach((line) => console.log(line));
+      }
       return;
     }
     default:

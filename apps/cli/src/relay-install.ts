@@ -7,11 +7,12 @@ import { RELAY_NAME } from "@aaroncx/protocol/relay";
 import { daemonPairingControl, type PairingControl } from "./app-control.ts";
 import { ensureDaemon } from "./daemon.ts";
 import { noWayLeft } from "./expose.ts";
-import { hasJob } from "./launchd.ts";
 import { addressesOf, type Asked, askRelay, isPublic, placeText } from "./relay-ask.ts";
 import { BUN_VERSION, type Look, parseLook, RELAY_SHA256, remoteCommand, type Rights, serverScript } from "./relay-server.ts";
 import { relayLine, whyNot } from "./relay-way.ts";
 import { isSshTarget, Ssh } from "./ssh.ts";
+import { isUsualStateDir } from "./starter.ts";
+import { starterHere, starterInUse } from "./starters.ts";
 import { isYes, processTerminal, type Terminal } from "./terminal.ts";
 
 /**
@@ -37,8 +38,8 @@ export interface RelayDeps {
   isPublic(address: string): boolean;
   /** $MONAD_HOME. */
   home: string;
-  /** What starts monadd again when this computer starts again. */
-  comesBack: "at-sign-in" | "can-install" | "by-hand";
+  /** What starts monadd again when this computer starts again (comesBackHere). */
+  comesBack: { by: "at-sign-in" | "can-install" | "by-hand"; here: "this Mac" | "this computer" };
   /** So long a relay that does not answer is asked again. */
   askForMs?: number;
 }
@@ -391,10 +392,16 @@ function whyNoLine(relay: RelayStanding | undefined, { target, host, address }: 
 }
 
 const RESTART = {
-  "at-sign-in": "After a restart of this Mac monadd calls it again once you have signed in there.",
-  "can-install": "After a restart of this Mac nobody calls it until monadd runs again. monad daemon install has it start when you sign in.",
-  "by-hand": "After a restart of this computer nobody calls it until monadd runs again: monad daemon start.",
+  "at-sign-in": "monadd calls it again once you have signed in there.",
+  "can-install": "nobody calls it until monadd runs again. monad daemon install has it start when you sign in.",
+  "by-hand": "nobody calls it until monadd runs again: monad daemon start.",
 };
+
+/** As `monad daemon install` has it on this computer, or could have it. */
+function comesBackHere(): RelayDeps["comesBack"] {
+  const starter = isUsualStateDir() ? starterHere() : undefined;
+  return { by: starterInUse() ? "at-sign-in" : starter ? "can-install" : "by-hand", here: starter?.here ?? "this computer" };
+}
 
 /** Only the phone can show that the way is open from everywhere. Each step is there because without it the try would say nothing. */
 const PHONE_STEPS = [
@@ -565,7 +572,7 @@ async function tellMonadd(deps: RelayDeps, put: Put): Promise<number> {
   if (/^[\d.]+$/.test(host)) {
     say(`${host} is a number and no name. Some mobile networks have trouble with that. With a name of your own that leads to it, run this again with --address <name>.`);
   }
-  say(RESTART[deps.comesBack]);
+  say(`After a restart of ${deps.comesBack.here} ${RESTART[deps.comesBack.by]}`);
   say("");
   if (told.ways.relay?.state === "nobody_paired") {
     say("No phone is paired with this computer yet, and none pairs through a relay. Run monad device expose --home, then monad device pair, with the phone in the same network.");
@@ -881,7 +888,7 @@ export async function cmdRelayServer(argv: string[]): Promise<number> {
       },
       // A test's server is this computer.
       isPublic: process.env.MONAD_APP_TEST === "1" ? (address) => address === "127.0.0.1" || address === "::1" : isPublic,
-      comesBack: process.platform !== "darwin" ? "by-hand" : hasJob() ? "at-sign-in" : "can-install",
+      comesBack: comesBackHere(),
     },
     flags,
   );

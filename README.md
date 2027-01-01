@@ -34,7 +34,7 @@ bun run build
 ```
 
 Put `apps/cli/dist/monad` and `apps/daemon/dist/monadd` together in a directory on your
-`PATH` (use the `.exe` files on Windows). Both binaries report version `0.1.0`. Build them
+`PATH` (use the `.exe` files on Windows, where `monadd.exe` is a program without a console and prints nothing in a terminal). Both binaries report version `0.1.0`. Build them
 from the same revision. Before you put a new build in the place of an old one, run `monad daemon stop`: the old
 `monadd` would go on otherwise. The next command starts the new one. Use `monad --help` for commands and `monad mixed --help` for text turns.
 
@@ -58,7 +58,7 @@ a Claude login, for which `monad setup` prints the command: it never reads the l
 
 #### The single steps
 
-Each is a command of its own too: `monad daemon start`, or on a Mac `monad daemon install`, which also has it start by itself, then
+Each is a command of its own too: `monad daemon start`, or `monad daemon install`, which also has it start by itself, then
 `monad project add <folder>`, `monad device expose` or `monad device expose --home`, and `monad device pair`.
 
 To get the adapter for Claude Code by hand, which a compiled `monadd` needs, install
@@ -791,9 +791,17 @@ certificate puts this machine's name in the public certificate logs for good, as
 `tailscale serve --bg --https=7443 http://127.0.0.1:7332`. Only devices of your own tailnet can reach
 that address, and of those only paired phones get in. The computer keeps the public keys of a phone and
 nothing secret of it. The daemon's own token never leaves the computer.
-On a Mac `monad daemon install` has monadd start by itself when you sign in, and again after a crash, so that the phone finds
-it. Tailscale has to start by itself too. Without that, and on other computers, run `monad daemon start` there after a restart, also over SSH.
-The pairing stays. [Decision record 0022](docs/decisions/0022-monadd-starts-by-itself.md) has what changes with it.
+`monad daemon install` has monadd start by itself when you sign in, and again after a crash, so that the phone finds
+it: on a Mac, on Windows, and on Linux with systemd. Tailscale has to start by itself too. Without that, run `monad daemon start` there after a restart,
+also over SSH. The pairing stays. `monad daemon uninstall` takes it back.
+
+- **Windows** brings it back within five minutes after a crash. Before you sign in nothing of it runs, also after a restart for an update. `monad daemon stop` holds
+  until the next monad command that needs monadd.
+- **Linux** ends it when you sign out, also over SSH. The command says so, and offers to keep the programs of your account running at all times (`loginctl
+  enable-linger`). In a container, and in WSL without systemd, it says what to do instead.
+
+This is new on Windows and Linux, and nobody has used it there yet. [Decision record 0022](docs/decisions/0022-monadd-starts-by-itself.md) has what changes with it.
+
 To withdraw the app listener from the tailnet, run `monad device unexpose`. It ends that way alone, and says which of the two below are still on.
 [Decision record 0014](docs/decisions/0014-app-door.md) describes the boundaries.
 

@@ -17,15 +17,16 @@ import {
 } from "@aaroncx/backends";
 import { monadStateDir, readAppConfig } from "@aaroncx/engine";
 import { daemonPairingControl } from "./app-control.ts";
-import { install } from "./autostart.ts";
-import { type DaemonHandle, findRunningDaemon, startDaemon } from "./daemon.ts";
+import { afterInstall, install } from "./autostart.ts";
+import { type DaemonHandle, findRunningDaemon, resolveDaemonCommand, startDaemon } from "./daemon.ts";
 import { exposeDoor, isLedHere, isPublished, probeAddress, tailscaleForExpose } from "./expose.ts";
 import { lookAgain, reasonOf } from "./harness.ts";
 import { exposeHome, homeLine } from "./home-door.ts";
-import { isUsualStateDir, notByItself } from "./launchd.ts";
 import { PAIR_CANCELLED, PAIRED, pairDevice } from "./pair.ts";
 import { daemonProjectControl, type ListedFolder, runProject } from "./project.ts";
 import { displayText } from "./render.ts";
+import { isUsualStateDir } from "./starter.ts";
+import { starterHere } from "./starters.ts";
 import { type Asking, isYes, processTerminal, type Terminal } from "./terminal.ts";
 
 /**
@@ -157,36 +158,40 @@ const WHAT_MONADD_IS = "monadd is the program that keeps your sessions while no 
 const AFTER_A_RESTART =
   "After a restart of this computer nothing starts it here but the first monad command that needs it, such as monad daemon start. Until then no phone reaches this computer.";
 
-async function monadd({ say, wants }: Setup): Promise<Outcome> {
+async function monadd({ say, wants, asking }: Setup): Promise<Outcome> {
   const running = await findRunningDaemon();
-  const canStartByItself = process.platform === "darwin" && isUsualStateDir();
-  const not = canStartByItself ? notByItself() : "no";
-  if (running && not === undefined) {
-    say(`monadd runs, and starts by itself when you sign in to this Mac (pid ${running.info.pid}).`);
+  const known = isUsualStateDir() ? starterHere() : undefined;
+  const cannot = await known?.cannot(resolveDaemonCommand());
+  /** Who can start it by itself here. */
+  const starter = cannot === undefined ? known : undefined;
+  const not = starter === undefined ? "no" : await starter.not();
+  if (running && starter !== undefined && not === undefined) {
+    say(`monadd runs, and starts by itself when you sign in to ${starter.here} (pid ${running.info.pid}).`);
     return "there";
   }
-  if (canStartByItself && not !== undefined) {
-    say(`${WHAT_MONADD_IS} It can start by itself when you sign in to this Mac, and again after a crash. monad daemon uninstall takes that back.`);
+  if (starter !== undefined && not !== undefined) {
+    say(`${WHAT_MONADD_IS} It can start by itself when you sign in to ${starter.here}, and again after a crash. monad daemon uninstall takes that back.`);
     say(`Starts by itself now: ${not}`);
     if (running) {
       say("It runs, and stops for a moment for this.");
     }
     if (await wants("Have it start by itself? [Y/n] ")) {
       say((await install()).join("\n"));
+      (await afterInstall(asking)).forEach((line) => say(line));
       return "there";
     }
   }
   if (running) {
-    say(`monadd runs (pid ${running.info.pid}). ${AFTER_A_RESTART}`);
-    return canStartByItself ? "left" : "there";
+    say(`monadd runs (pid ${running.info.pid}). ${cannot ?? AFTER_A_RESTART}`);
+    return starter === undefined ? "there" : "left";
   }
-  say(not === undefined ? "monadd does not run now." : `${canStartByItself ? "" : `${WHAT_MONADD_IS} `}${AFTER_A_RESTART}`);
+  say(not === undefined ? "monadd does not run now." : `${starter === undefined ? `${WHAT_MONADD_IS} ` : ""}${cannot ?? AFTER_A_RESTART}`);
   if (!(await wants("Start it now? [Y/n] "))) {
     return "left";
   }
   const { info } = await startDaemon();
   say(`monadd started (pid ${info.pid}, port ${info.port}).`);
-  return canStartByItself && not !== undefined ? "left" : "there";
+  return starter !== undefined && not !== undefined ? "left" : "there";
 }
 
 /**
