@@ -77,11 +77,12 @@ const ufwRules = async (): Promise<string[]> => (await root("ufw", "show", "adde
 
 /**
  * Everything on this machine with the relay's name, and what listens at its ports. Not the empty folder that systemd makes for each such
- * service in memory: that of Ubuntu 22.04 leaves it there until the next restart.
+ * service in memory: that of Ubuntu 22.04 leaves it there until the next restart. What systemd keeps of a service is four folders deep at
+ * most (/etc/systemd/system/multi-user.target.wants), and all of GitHub's tools below that took the first look up to three minutes.
  */
 async function traces(): Promise<{ files: string; loaded: string; listens: string }> {
   return {
-    files: await root("sh", "-c", "find /opt /etc /run /var /usr /tmp /home -xdev -name '*monad-relay*' -not -path '/home/runner/work/*' -not -path '/run/systemd/propagate/*' | sort"),
+    files: await root("sh", "-c", "find /opt /etc /run /var /usr /tmp /home -maxdepth 5 -xdev -name '*monad-relay*' -not -path '/home/runner/work/*' -not -path '/run/systemd/propagate/*' | sort"),
     loaded: await root("systemctl", "list-units", "--all", "--no-legend", "--plain", "monad-relay*"),
     listens: await root("sh", "-c", `ss -Hltn '( sport = :${FIRST_PORT} or sport = :${SECOND_PORT} )'`),
   };
