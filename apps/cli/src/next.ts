@@ -3,7 +3,6 @@ import { type NextAi, type RunOptions, writeNextAis } from "@aaroncx/engine";
 import { type AgreedNextEntry, type NextControlResponse, NextControlResponseSchema, type NextEntry, type NextOffer } from "@aaroncx/protocol";
 import { call } from "./app-control.ts";
 import { type DaemonHandle, ensureDaemon } from "./daemon.ts";
-import { aligned } from "./device.ts";
 import { displayText } from "./render.ts";
 import { processTerminal, type Terminal } from "./terminal.ts";
 
@@ -88,32 +87,42 @@ const isSame = (one: RunOptions, other: RunOptions) => one.backend === other.bac
 /** With the id, since two of opencode's have one name, and so have a local model and Claude Code on it. */
 const nameOf = (ai: NextEntry): string => `${displayText(ai.name)} (${idOf(ai)})`;
 const namesOf = (ais: readonly NextEntry[]): string => ais.map(nameOf).join(", ");
+const paidOf = ({ paid }: NextEntry): string => (paid ? ", paid by use" : "");
 
 /** One after the other with a number, each with these lines below it. */
 function writeNumbered<T extends NextEntry>(ais: readonly T[], lines: (ai: T) => string[], terminal: Terminal): void {
   for (const [at, ai] of ais.entries()) {
     const below = lines(ai).filter((line) => line !== "");
-    terminal.write(`${String(at + 1).padStart(3)}. ${nameOf(ai)}${ai.paid ? ", paid by use" : ""}\n${below.map((line) => `     ${displayText(line)}\n`).join("")}`);
+    terminal.write(`${String(at + 1).padStart(3)}. ${nameOf(ai)}${paidOf(ai)}\n${below.map((line) => `     ${displayText(line)}\n`).join("")}`);
   }
 }
 /** Empty for one that is ready. */
 const notNow = ({ ready, hint }: NextEntry): string => (ready ? "" : `Not now: ${hint ?? "it is not ready."}`);
 
-/** Who can be put on the list, and how. opencode can have hundreds of models, which another command shows. */
+/**
+ * Who can be put on the list: the id of each, which has its name in it, and below it what is to be known. In no table, since a phone's
+ * terminal has about 45 columns. opencode can have hundreds of models, which another command shows.
+ */
 function writeOffers(offers: readonly NextOffer[], terminal: Terminal): void {
   const ofOpencode = offers.filter(({ backend }) => backend === OPENCODE);
-  const paid = ofOpencode.some((offer) => offer.paid) ? `${ofOpencode.every((offer) => offer.paid) ? "" : "some "}paid by use` : "";
-  const inAll = [`${OPENCODE}=<provider>/<model>`, "opencode", paid, `${ofOpencode.length} model${ofOpencode.length === 1 ? "" : "s"}: monad harness models opencode`];
-  const rows = offers.flatMap((offer) => {
+  const count = ofOpencode.length;
+  const paid = ofOpencode.some((offer) => offer.paid) ? `, ${ofOpencode.every((offer) => offer.paid) ? "" : "some "}paid by use` : "";
+  const inAll = [
+    `  ${OPENCODE}=<provider>/<model>`,
+    `     ${count} model${count === 1 ? "" : "s"}${paid}. To see ${count === 1 ? "it" : "them"}:`,
+    "     monad harness models opencode",
+  ];
+  const lines = offers.flatMap((offer) => {
     if (offer.backend === OPENCODE) {
-      return offer === ofOpencode[0] ? [inAll] : [];
+      return offer === ofOpencode[0] ? inAll : [];
     }
-    return [[idOf(offer), displayText(offer.name), offer.paid ? "paid by use" : "", displayText(notNow(offer))]];
+    const why = notNow(offer);
+    return [`  ${idOf(offer)}${paidOf(offer)}`, ...(why === "" ? [] : [`     ${displayText(why)}`])];
   });
   terminal.write(
-    rows.length === 0
+    lines.length === 0
       ? "Nobody else can be on the list now. What is missing shows: monad harness\n"
-      : `These can be on the list:\n${aligned(rows).map((row) => `  ${row.trimEnd()}\n`).join("")}If one is missing here, this says why: monad harness\n`,
+      : `These can be on the list:\n${lines.join("\n")}\nIf one is missing here, this says why: monad harness\n`,
   );
 }
 

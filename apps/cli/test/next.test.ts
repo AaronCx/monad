@@ -236,15 +236,23 @@ describe("the list", () => {
     expect((await run([], standIn())).out).toBe(`Nobody goes on where an AI has reached its limit: the chat stops there.
 
 These can be on the list:
-  claude-acp                       Claude
-  codex-acp                        Codex                       Not now: Codex is not signed in.
-  opencode-acp=<provider>/<model>  opencode  some paid by use  2 models: monad harness models opencode
-  native:ollama/qwen3:8b           qwen3:8b
-  native:ollama/llama4             llama4
+  claude-acp
+  codex-acp
+     Not now: Codex is not signed in.
+  opencode-acp=<provider>/<model>
+     2 models, some paid by use. To see them:
+     monad harness models opencode
+  native:ollama/qwen3:8b
+  native:ollama/llama4
 If one is missing here, this says why: monad harness
 
 To have some go on, the first one first: monad next set <id> ...
 `);
+    // Each on a line of its own, so that one long name pushes nothing out of a phone's terminal.
+    const long = "native:ollama/hf.co/unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Q4_K_M";
+    const { out } = await run([], standIn([CODEX, GLM, offer({ backend: long }, long.slice("native:ollama/".length)), offer({ backend: "native:openai/gpt-x" }, "gpt-x", { paid: true })]));
+    expect(out).toContain(`  opencode-acp=<provider>/<model>\n     1 model, paid by use. To see it:\n     monad harness models opencode\n  ${long}\n  native:openai/gpt-x, paid by use\n`);
+    expect(out.split("\n").filter((line) => line.startsWith("  ") && !line.includes(long) && line.length > 45)).toEqual([]);
     expect((await run([], standIn([]))).out).toContain("Nobody else can be on the list now. What is missing shows: monad harness\n");
   });
 
@@ -267,7 +275,7 @@ To have some go on, the first one first: monad next set <id> ...
 Claude reports no limit while paid extra usage is on in your Claude account and not used up. Nobody goes on then, and you pay. If you want another AI to go on instead, switch extra usage off in your Claude account. With an API key Claude reports no limit either.
 
 These can be on the list:
-  claude-acp  Claude
+  claude-acp
 If one is missing here, this says why: monad harness
 
 To change the list: monad next set <id> ...
