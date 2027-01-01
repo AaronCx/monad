@@ -39,18 +39,25 @@ export function goesOn(limit: string | undefined, passed: string[], name: string
   return limit === undefined ? who : `${limit}. ${who}`;
 }
 
-/** The error that ends the turn where nobody of the list could go on. `back` is how the chat's first AI gets it again, where that one should work. */
-export const nobodyCould = (limit: string, passed: string[], back = ""): string =>
+/** The error that ends the turn where nobody of the list could go on. `back` is what it takes beside that, or "" (shouldWorkAgain, bringsBack). */
+export const nobodyCould = (limit: string, passed: string[], back: string): string =>
   `${limit}. Nobody could take over: ${passed.join(", ")}. Your message is not finished. Send it again when one of them works.${back}`;
 
 /** The same where nobody was to go on any more. */
 export const nobodyMay = (limit: string, why: string): string => `${limit}. No other AI took over: ${why}. Your message is not finished. Send it again when you want.`;
 
+/** How the chat's first AI gets it again, where that one is past its limit by now. */
 export const shouldWorkAgain = (name: string, id: string): string => ` ${name} should work again: monad back ${id}`;
+
+/** The same for those who were at their limit in this chat before: without it nobody passes the chat on to them, also once they work. */
+export const bringsBack = (names: string[], id: string): string => ` For ${names.join(" or ")} run this first: monad back ${id}`;
+
+/** The vendor's own words, as a sentence that another one can follow. */
+export const asSentence = (said: string): string => `${said}${/[.!?]$/.test(said) ? "" : "."}`;
 
 /** The vendor's own words, and behind them what would have had another AI go on. */
 export const onlyRegistered = (said: string, folder: string): string =>
-  `${said}${/[.!?]$/.test(said) ? "" : "."} Another AI takes over only in a registered folder: monad project add ${folder}.`;
+  `${asSentence(said)} Another AI takes over only in a registered folder: monad project add ${folder}.`;
 
 /** What an AI runs on and what people call it: by the list, where that has this very model, and otherwise by its harness or its own name. */
 export function named({ backend, model, effort }: RunOptions, list: readonly NextAi[]): HandoverAi {

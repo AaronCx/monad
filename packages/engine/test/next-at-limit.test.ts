@@ -398,7 +398,7 @@ describe("at a limit", () => {
     await s.isOver(id);
     expect(s.log(id).slice(2)).toEqual([
       "line: Claude is at its limit and did not say until when. Codex goes on here with your message.",
-      `error of codex-acp: Codex ${atItsLimit(UNTIL)}. Nobody could take over: Claude reached its limit in this chat before. ${NOT_FINISHED}`,
+      `error of codex-acp: Codex ${atItsLimit(UNTIL)}. Nobody could take over: Claude reached its limit in this chat before. ${NOT_FINISHED} For Claude run this first: monad back ${id}`,
     ]);
   });
 
@@ -481,6 +481,40 @@ describe("at a limit", () => {
     );
     expect([s.has(id), s.store.get(id)?.status, s.manager.queue(id).held, s.turns.length]).toEqual(["codex-acp", "idle", true, 2]);
     expect(JSON.stringify(s.store.replay(id))).not.toContain("notSent");
+  });
+
+  test("nobody is left: those who were at their limit here before are for a person to bring back, also once they work", async () => {
+    const { id, turn, ...s } = await working({ list: [CLAUDE, CODEX, OPENCODE] });
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    const third = await s.nextTurn(() => second.end(atLimit(new Date(Date.now() - 60_000).toISOString())));
+    third.end(atLimit());
+    await s.isOver(id);
+    const ending = `Nobody could take over: ${CLAUDE_AT_LIMIT.slice(0, -1)}, Codex reached its limit in this chat before. ${NOT_FINISHED} For Claude or Codex run this first: monad back ${id}`;
+    expect(s.log(id).at(-1)).toBe(`error of opencode-acp: opencode ${atItsLimit(UNTIL)}. ${ending}`);
+
+    // That is what it takes, and then Codex goes on again.
+    s.goBack(id, OPENCODE);
+    const again = await s.ask(id, "Mend it now.");
+    const last = await s.nextTurn(() => again.end(atLimit()));
+    expect([again.record.backend, last.record.backend]).toEqual(["claude-acp", "codex-acp"]);
+    last.end();
+  });
+
+  test("a list with nobody but the one that stands in leaves the vendor's words, and says when the first one should work again", async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    for (const [until, list, more] of [
+      [past, [CODEX], (id: string) => `. Claude should work again: monad back ${id}`],
+      [UNTIL, [CODEX], () => ""],
+      [undefined, [CODEX], () => ""],
+      [past, [], () => ""],
+    ] as Array<[string | undefined, NextAi[], (id: string) => string]>) {
+      const { id, turn, ...s } = await working();
+      const second = await s.nextTurn(() => turn.end(until === undefined ? new LimitReachedError(-32603, "limit", undefined) : atLimit(until)));
+      s.store.next.set(list);
+      second.end(atLimit());
+      await s.isOver(id);
+      expect([s.log(id).at(-1), s.starts.length, s.has(id)]).toEqual([`error of codex-acp: ${SAID}${more(id)}`, 2, "codex-acp"]);
+    }
   });
 
   test("the first one stays as it is where nobody can go on, and has the next message", async () => {
@@ -1134,7 +1168,7 @@ describe("the next one that does not come to it", () => {
     second.end(atLimit());
     await s.isOver(id);
     expect(s.log(id).slice(3)).toEqual([
-      `error of ${LOCAL.backend}: qwen3:8b ${atItsLimit(UNTIL)}. Nobody could take over: Codex could not start, opencode could not start, ${CLAUDE_AT_LIMIT.slice(0, -1)}. ${NOT_FINISHED}`,
+      `error of ${LOCAL.backend}: qwen3:8b ${atItsLimit(UNTIL)}. Nobody could take over: Codex could not start, opencode could not start, ${CLAUDE_AT_LIMIT.slice(0, -1)}. ${NOT_FINISHED} For Claude run this first: monad back ${id}`,
     ]);
     expect(s.starts.map(({ record }) => record.backend)).toEqual(["claude-acp", "codex-acp", "opencode-acp", LOCAL.backend]);
   });

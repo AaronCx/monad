@@ -99,7 +99,21 @@ import {
   type SessionRun,
   type SessionStore,
 } from "./store.ts";
-import { atItsLimit, callsWithoutEnd, goesOn, hasPicture, named, nobodyCould, nobodyMay, onlyRegistered, saidInChat, shouldWorkAgain, whyPassedOver } from "./takeover.ts";
+import {
+  asSentence,
+  atItsLimit,
+  bringsBack,
+  callsWithoutEnd,
+  goesOn,
+  hasPicture,
+  named,
+  nobodyCould,
+  nobodyMay,
+  onlyRegistered,
+  saidInChat,
+  shouldWorkAgain,
+  whyPassedOver,
+} from "./takeover.ts";
 import { shortensUnsaid, turnOf } from "./usage.ts";
 import { beginsWithCommand, commandRefusal, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
@@ -2693,12 +2707,20 @@ export class SessionManager {
   /**
    * Whether another AI goes on in this chat at a limit: somebody else is on the list, and it is a session that a person talks with in a
    * folder that they agreed to for that. Not with a command, which means what the one before makes of it. Throws the vendor's error with a
-   * sentence more where only the folder is in the way.
+   * sentence more where only the folder is in the way, and where nobody is left but the session's first AI, which a person brings back.
    */
   private mayGoOn(session: LiveSession, error: LimitReachedError, { backend, model }: RunOptions, prompt: PromptRequest["prompt"]): boolean {
     const { id } = session;
-    if (!this.next || !this.store.next.list().some(({ ai }) => ai !== aiOf(backend, model))) {
+    const list = this.store.next.list();
+    if (!this.next || list.length === 0) {
       return false;
+    }
+    if (!list.some(({ ai }) => ai !== aiOf(backend, model))) {
+      const back = this.wayBack(id);
+      if (back === "") {
+        return false;
+      }
+      throw new LimitReachedError(error.code, `${asSentence(error.message)}${back}`, error.data, error.until);
     }
     const record = this.mustGet(id);
     if (record.mode !== "interactive" || session.switching || record.pr || record.parentId || beginsWithCommand(backend, prompt)) {
@@ -2754,11 +2776,18 @@ export class SessionManager {
     return chosen;
   }
 
-  /** How a person gets the AI back that the chat began with, where that should be past its limit by now. */
-  private wayBack(id: SessionId): string | undefined {
-    const first = this.store.next.ofSession(id).find(({ first }) => first);
-    const isOver = first?.limitedUntil !== undefined && Date.parse(first.limitedUntil) <= Date.now();
-    return first && isOver ? shouldWorkAgain(named(first, this.store.next.list()).name, id) : undefined;
+  /**
+   * How a person gets somebody back who reached their limit in this session before, or "": its first AI where that should be past its limit
+   * by now, and otherwise those of the list. None of them gets it by itself (SessionAi.leftAt).
+   */
+  private wayBack(id: SessionId): string {
+    const [list, had] = [this.store.next.list(), this.store.next.ofSession(id)];
+    const first = had.find(({ first }) => first);
+    if (first?.limitedUntil !== undefined && Date.parse(first.limitedUntil) <= Date.now()) {
+      return shouldWorkAgain(named(first, list).name, id);
+    }
+    const left = list.filter(({ ai }) => had.some((each) => each.ai === ai && each.leftAt !== undefined));
+    return left.length === 0 ? "" : bringsBack(left.map(({ name }) => name), id);
   }
 
   /**
