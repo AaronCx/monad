@@ -40,7 +40,7 @@ import {
   WORKTREE_META_KEY,
 } from "@aaroncx/protocol";
 import type { AcpHarness, VendorDecides } from "./harness.ts";
-import { orLimit, stillUsedUp, type UsedUpPlan, usedUpPlan } from "./limit.ts";
+import { orLimit, type PlanPools, planPools, stillUsedUp, usedUpPlan } from "./limit.ts";
 import { signalTree } from "./process-tree.ts";
 
 /** _meta key that a permission request has between the vendor's stream and handlePermission: the request as it was sent. */
@@ -448,8 +448,8 @@ export class AcpClientBackend implements SessionBackend {
   private workflow?: ReturnType<typeof Promise.withResolvers<void>>;
   /** Whether there was one at some time since the last message went out. */
   private hadWorkflow = false;
-  /** The plan that the session runs on, where its vendor said last that it is used up (AcpHarness.planPool). It is in no log. */
-  private usedUp?: UsedUpPlan;
+  /** Which pools of the account's plan are used up, as its vendor said last (AcpHarness.planPool). It is in no log. */
+  private pools: PlanPools = new Map();
 
   private constructor(options: AcpClientBackendOptions, proc: VendorProcess) {
     this.options = options;
@@ -484,7 +484,7 @@ export class AcpClientBackend implements SessionBackend {
     if (planPool !== undefined) {
       // An error that comes after an update is judged after it: the SDK hands on one message at a time, and this waits for nothing.
       app.onNotification(QUOTA_UPDATE_METHOD, (params: unknown) => params, (ctx) => {
-        backend.usedUp = usedUpPlan(ctx.params, backend.model, planPool);
+        backend.pools = planPools(ctx.params, backend.pools);
       });
     }
     backend.connection = app.connect(stream);
@@ -839,13 +839,14 @@ export class AcpClientBackend implements SessionBackend {
       this.options.hooks.onUpdate({ sessionId: this.options.monadSessionId, update: { sessionUpdate: "current_mode_update", currentModeId: this.modeId } });
     }
     this.hadWorkflow = this.workflow !== undefined;
-    this.usedUp = stillUsedUp(this.usedUp, this.model);
+    this.pools = stillUsedUp(this.pools);
     const sent = this.connection.agent.request(methods.agent.session.prompt, {
       ...params,
       sessionId: this.requireVendorSessionId(),
     });
     const response = await sent.catch((error: unknown) => {
-      throw orLimit(error, this.options.harness.name, this.usedUp);
+      const { name, planPool } = this.options.harness;
+      throw orLimit(error, name, usedUpPlan(this.pools, this.model, planPool));
     });
     // Without what the agents of a workflow use from here on, and what Claude says of it afterwards. The answer to the next message has it, if
     // the workflow still runs then or was stopped, and none if it had ended (measured on 0.119.2).

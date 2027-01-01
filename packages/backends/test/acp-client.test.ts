@@ -603,14 +603,30 @@ describe("a vendor that says that its account is at a limit", () => {
       expect((await talk([{ pools: [pool("codex", ["ok", soon]), pool("sonnet", full)], model: "sonnet" }])).known).toEqual([soon]);
     }, 60_000);
 
-    test("the next message has the same limit without another word, until the time of it, a new word or another model", async () => {
+    test("the next message has the same limit without another word, until the time of it or a new word", async () => {
       const pools = [pool("codex", ["exceeded", soon])];
       expect((await talk([{ pools }, {}, { pools: [pool("codex", ["ok", later])] }, {}])).known).toEqual([soon, soon, "no limit", "no limit"]);
-      expect((await talk([{ pools, model: "haiku" }, { model: "sonnet" }, { model: "haiku" }])).known).toEqual([soon, "no limit", "no limit"]);
       const past = inMs(-MINUTE);
       expect((await talk([{ pools: [pool("codex", ["exceeded", past])] }, {}])).known).toEqual([past, "no limit"]);
       expect((await talk([{ pools: [pool("codex", ["exceeded"])] }, {}])).known).toEqual(["nobody knows", "no limit"]);
     }, 60_000);
+
+    test("another model has the same limit without another word, where it has no pool of its own, and a model with one has that one's", async () => {
+      const full = ["exceeded", soon] as ["exceeded", string];
+      const knownOf = async (...pools: unknown[]) => (await talk([{ pools, model: "haiku" }, { model: "sonnet" }, { model: "haiku" }])).known;
+      expect(await knownOf(pool("codex", full))).toEqual([soon, soon, soon]);
+      expect(await knownOf(pool("codex", ["ok", later]), pool("haiku", full))).toEqual([soon, "no limit", soon]);
+      expect(await knownOf(pool("codex", full), pool("haiku", ["ok", later]))).toEqual(["no limit", soon, "no limit"]);
+      expect(await knownOf(pool("codex", full), pool("sonnet", ["ok", later]))).toEqual([soon, "no limit", soon]);
+    }, 60_000);
+
+    test("a pool without a window is no word of its windows, and a pool that is gone is one: then somebody else is signed in", async () => {
+      const pools = [pool("codex", ["exceeded", soon])];
+      const nothing = [pool("codex"), CREDITS];
+      expect((await talk([{ pools: nothing }, { pools }, { pools: nothing, model: "sonnet" }, {}, { pools: [] }, { pools: nothing }])).known).toEqual(["no limit", soon, soon, soon, "no limit", "no limit"]);
+      const past = inMs(-MINUTE);
+      expect((await talk([{ pools: [pool("codex", ["exceeded", past])] }, { pools: nothing }])).known).toEqual([past, "no limit"]);
+    }, 30_000);
 
     test("monad does not listen to Claude Code's", async () => {
       expect(CLAUDE_HARNESS.planPool).toBeUndefined();

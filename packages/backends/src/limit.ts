@@ -54,39 +54,66 @@ function namesAPlan(data: Record<string, unknown>): boolean {
   return pool !== undefined && pool !== CREDITS;
 }
 
-/** A plan whose vendor says that it is used up, for the model that runs on it, and when it can go on, where the vendor has a time. */
-export type UsedUpPlan = { model?: string; resetsAt?: string };
+/** A plan that is used up, and when it can go on, where its vendor has a time. */
+export type UsedUpPlan = { resetsAt?: string };
+/**
+ * The pools of an account's plans by their names, and of each that is used up until when it is. The other names are needed too: the
+ * next message can go to another model, and only they tell whether that one has a pool of its own.
+ */
+export type PlanPools = ReadonlyMap<string, UsedUpPlan | undefined>;
 
 const recordsOf = (value: unknown): Array<Record<string, unknown>> =>
   Array.isArray(value) ? value.filter((each) => typeof each === "object" && each !== null) : [];
 
 /**
- * What ACP's `quota/status_update` says of the plan that `model` runs on, where that is used up: a window of it is "exceeded". Of
- * several the last one to begin anew counts, and where one of them has no time nobody knows when that is. Nothing else of the update
- * is kept, no percentage and no other pool.
- *
- * codex-acp goes by the pool that has the name of the model, where there is one, and by `ordinary` otherwise (exceededData in its
- * AccountQuota), so this does too. Credits are another pool.
+ * Whether one of a pool's windows is used up: it is "exceeded". Of several the last one to begin anew counts, and where one of them has
+ * no time nobody knows when that is.
  */
-export function usedUpPlan(update: unknown, model: string | undefined, ordinary: string): UsedUpPlan | undefined {
-  const pools = recordsOf((update as { pools?: unknown } | undefined)?.pools);
-  const pool = pools.find(({ poolId }) => poolId === (model ?? ordinary)) ?? pools.find(({ poolId }) => poolId === ordinary);
-  const full = recordsOf(pool?.meters).filter(({ status }) => status === "exceeded");
+function usedUp(windows: Array<Record<string, unknown>>): UsedUpPlan | undefined {
+  const full = windows.filter(({ status }) => status === "exceeded");
   if (full.length === 0) {
     return undefined;
   }
   const last = Math.max(...full.map(({ resetsAt }) => (typeof resetsAt === "string" ? Date.parse(resetsAt) : Number.NaN)));
-  return { model, ...(Number.isNaN(last) ? {} : { resetsAt: new Date(last).toISOString() }) };
+  return Number.isNaN(last) ? {} : { resetsAt: new Date(last).toISOString() };
 }
 
 /**
- * What of `plan` still holds as the next message goes out to `model`. codex-acp does not say the same twice: where a second message
- * meets the same limit, only the error comes (measured on 2.17.0). So what it said before a message holds for as long as its own time
- * is ahead, and for the same model, and nothing else from before does.
+ * What monad keeps of ACP's `quota/status_update`. Nothing else of it is kept, no percentage and nothing of the credits.
+ *
+ * codex-acp sends each pool that it knows. One without a window says nothing of them, so what was known `before` stays: as a message
+ * goes to another model, Codex begins with such a word, and where it has to make the conversation shorter for that model first, its
+ * server's refusal of that brings no other (measured on 2.17.0). A pool that is gone is known no more: the adapter forgets them all when
+ * the sign-in changes (only read, in its AccountQuota).
  */
-export function stillUsedUp(plan: UsedUpPlan | undefined, model: string | undefined): UsedUpPlan | undefined {
-  const wait = plan && waitOf(plan, Date.now());
-  return wait !== undefined && wait > 0 && plan?.model === model ? plan : undefined;
+export function planPools(update: unknown, before: PlanPools): PlanPools {
+  const pools = recordsOf((update as { pools?: unknown } | undefined)?.pools);
+  return new Map(
+    pools.flatMap((pool) => {
+      const id = poolOf(pool);
+      const windows = recordsOf(pool.meters);
+      return id === undefined || id === CREDITS ? [] : [[id, windows.length === 0 ? before.get(id) : usedUp(windows)] as const];
+    }),
+  );
+}
+
+/**
+ * What of `pools` still holds as the next message goes out. codex-acp does not say the same twice: where a second message meets the
+ * same limit, only the error comes (measured on 2.17.0). So what it said before a message holds for as long as its own time is ahead,
+ * for whatever model the message goes to, and nothing else from before does.
+ */
+export function stillUsedUp(pools: PlanPools): PlanPools {
+  const isAhead = (plan: UsedUpPlan) => (waitOf(plan, Date.now()) ?? 0) > 0;
+  return new Map([...pools].map(([id, plan]) => [id, plan && isAhead(plan) ? plan : undefined]));
+}
+
+/**
+ * The plan that `model` runs on, where that is used up. codex-acp goes by the pool that has the name of the model, where there is one,
+ * and by `ordinary` otherwise (exceededData in its AccountQuota), so this does too.
+ */
+export function usedUpPlan(pools: PlanPools, model: string | undefined, ordinary: string | undefined): UsedUpPlan | undefined {
+  const id = [model, ordinary].find((name) => name !== undefined && pools.has(name));
+  return id === undefined ? undefined : pools.get(id);
 }
 
 /**

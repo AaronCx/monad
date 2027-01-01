@@ -632,17 +632,19 @@ describe("a limit of the account", () => {
 
   const NO_LIMIT = "monadd: Codex stopped at a limit that monad does not take for one of its account: code -32003";
 
+  /** The same without the header that says which limit was reached. */
+  const withoutType = (resetsAt: number, week: number) => {
+    const { headers, ...rest } = usedUp(resetsAt, week);
+    const { "x-codex-rate-limit-reached-type": _, ...windows } = headers;
+    return { ...rest, headers: windows };
+  };
+
   test("where its error speaks of missing credits, what the adapter sent before it says that the plan is used up; also for the next message, for which it says nothing more", async () => {
     const { bench, monad, logged } = setUp();
     const id = await monad.open();
     const soon = Math.floor(Date.now() / 1000) + 3 * 3_600;
-    const withoutType = (week: number) => {
-      const { headers, ...rest } = usedUp(soon, week);
-      const { "x-codex-rate-limit-reached-type": _, ...windows } = headers;
-      return { ...rest, headers: windows };
-    };
     for (const [week, seconds] of [[40, soon], [40, soon], [100, soon + 86_400], [100, soon + 86_400]] as const) {
-      bench.model.refuse = withoutType(week);
+      bench.model.refuse = withoutType(soon, week);
       const error = await prompt(monad, id);
       expect([error instanceof LimitReachedError, (error as Error).message]).toEqual([true, expect.stringMatching(/^You.ve hit your usage limit\. .* try again at /)]);
       expect((error as LimitReachedError).until).toBe(new Date(seconds * 1000).toISOString());
@@ -650,6 +652,24 @@ describe("a limit of the account", () => {
     // The line is about the error alone: nothing of the update is in the log of monadd or of the chat.
     expect(new Set(logged().split("\n"))).toEqual(new Set(["monadd: Codex reached a limit of its account: code -32003, pool credits, without a time"]));
     expect(JSON.stringify(monad.store.replay(id))).not.toMatch(/resetsAt|usedPercent|exceeded/);
+  }, LIMIT);
+
+  test("another model has the same limit, also where Codex has to make the conversation shorter for it first: then its adapter says nothing of the windows but that it knows none", async () => {
+    const { bench, monad } = setUp();
+    const id = await monad.open();
+    const soon = Math.floor(Date.now() / 1000) + 3 * 3_600;
+    bench.model.refuse = withoutType(soon, 40);
+    for (const [model, says] of [
+      ["gpt-6-sol", /^You.ve hit your usage limit\. /],
+      ["gpt-5.5", /^Error running remote compact task: You.ve hit your usage limit\. /],
+      ["gpt-5.5", /^Error running remote compact task: You.ve hit your usage limit\. /],
+      ["gpt-6-sol", /^You.ve hit your usage limit\. /],
+    ] as const) {
+      monad.manager.setOptions(id, { backend: "codex-acp", model });
+      const error = await prompt(monad, id);
+      const { message, until } = error as LimitReachedError;
+      expect([model, message, error instanceof LimitReachedError, until]).toEqual([model, expect.stringMatching(says), true, new Date(soon * 1000).toISOString()]);
+    }
   }, LIMIT);
 
   test("without a word of the windows the adapter says no more than of a key without money: it is no limit, and the log has one line of it", async () => {
