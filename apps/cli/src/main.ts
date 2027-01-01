@@ -97,9 +97,12 @@ function usage(): string {
     "                                   Tailscale (asks first)",
     "  device unexpose [--home | --relay]",
     "                                   undo one of them",
-    "  relay --allow <name> [--port N]  run a relay here, through which paired phones",
-    "                                   reach the computers that you name, from",
-    "                                   anywhere (port 7334); needs no monadd",
+    "  relay install <me@server>        make a rented server (Debian or Ubuntu) your relay,",
+    "                                   through which paired phones come from anywhere, with",
+    "                                   your own ssh (asks first); monad relay --help has",
+    "                                   its options, and status, allow and uninstall",
+    "  relay --allow <name> [--port N]  run a relay here, for the computers that you name",
+    "                                   (port 7334); needs no monadd",
     "  project add <folder> [--name <text>] [--area]",
     "                                   let paired phones start and write to",
     "                                   sessions in this git repository, or with",
@@ -450,7 +453,7 @@ if (command === "--version" || command === "-v") {
 }
 
 /** These have a help of their own. */
-const OWN_HELP = ["harness", "model", "permissions", "next", "back", "mixed"];
+const OWN_HELP = ["harness", "model", "permissions", "next", "back", "mixed", "relay"];
 if (command !== undefined && !OWN_HELP.includes(command) && ["--help", "-h"].includes(rest.find((arg) => arg.startsWith("-")) ?? "")) {
   console.log(usage());
   process.exit(0);
@@ -497,7 +500,12 @@ try {
       process.exit(await cmdProject(rest));
       break;
     case "relay":
-      process.exit(await cmdRelay(rest));
+      // The part with a server is loaded only for its own words: a relay by itself needs none of it.
+      process.exit(
+        /^(?:install|status|allow|uninstall|help)$/.test(rest[0] ?? "") || rest.includes("--help") || rest.includes("-h")
+          ? await (await import("./relay-install.ts")).cmdRelayServer(rest)
+          : await cmdRelay(rest),
+      );
       break;
     case "permissions":
       process.exit(await cmdPermissions(rest, resolveSession));

@@ -1,9 +1,12 @@
-import { createHash } from "node:crypto";
 import { BlockList, isIPv4, isIPv6 } from "node:net";
 import { z } from "zod";
 import { MachineBackendSchema } from "./app-writing.ts";
 import { displayNameSchema } from "./display-name.ts";
+import { fromBase64Url, isPublicKey } from "./keys.ts";
+import { RELAY_NAME } from "./relay.ts";
 import { PermissionsRefusalSchema, PermissionsSchema, SessionIdSchema } from "./session.ts";
+
+export { fromBase64Url, isP256PublicKey, sha256Hex, toBase64Url } from "./keys.ts";
 
 /**
  * The app API: what a paired phone speaks to monadd's second listener, and the routes on the master listener
@@ -178,51 +181,6 @@ export const AppErrorSchema = z.object({
 });
 export type AppError = z.infer<typeof AppErrorSchema>;
 
-// ---------------------------------------------------------------- bytes
-
-/** Bytes of a base64url string without padding, or undefined unless `text` is exactly how they encode. */
-export function fromBase64Url(text: string): Uint8Array | undefined {
-  if (!/^[A-Za-z0-9_-]*$/.test(text)) {
-    return undefined;
-  }
-  const bytes = Buffer.from(text, "base64url");
-  return bytes.toString("base64url") === text ? new Uint8Array(bytes) : undefined;
-}
-
-export function toBase64Url(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64url");
-}
-
-export function sha256Hex(data: Uint8Array | string): string {
-  return createHash("sha256").update(data).digest("hex");
-}
-
-// P-256 (secp256r1): y^2 = x^3 - 3x + b over the field of p.
-const P256_P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn;
-const P256_B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn;
-
-function bigIntOf(bytes: Uint8Array): bigint {
-  return BigInt(`0x${Buffer.from(bytes).toString("hex")}`);
-}
-
-/**
- * True for a P-256 public key in X9.63 uncompressed form (0x04, x, y; 65 bytes) whose point lies on the
- * curve. What CryptoKit calls x963Representation. Checked here, not left to a crypto library, because a key
- * that is not on the curve is the classic way to make a verifier misbehave.
- */
-export function isP256PublicKey(raw: Uint8Array): boolean {
-  if (raw.length !== 65 || raw[0] !== 0x04) {
-    return false;
-  }
-  const x = bigIntOf(raw.subarray(1, 33));
-  const y = bigIntOf(raw.subarray(33, 65));
-  if (x >= P256_P || y >= P256_P) {
-    return false;
-  }
-  const mod = (value: bigint) => ((value % P256_P) + P256_P) % P256_P;
-  return mod(y * y) === mod(x * x * x - 3n * x + P256_B);
-}
-
 // ---------------------------------------------------------------- ids, names, keys
 
 /**
@@ -243,16 +201,10 @@ export const NonceSchema = Base64Url32Schema;
 export const P256PublicKeySchema = z
   .string()
   .max(128)
-  .refine(
-    (text) => {
-      const raw = fromBase64Url(text);
-      return raw !== undefined && isP256PublicKey(raw);
-    },
-    { error: "expected a P-256 public key in X9.63 uncompressed form, base64url" },
-  );
+  .refine(isPublicKey, { error: "expected a P-256 public key in X9.63 uncompressed form, base64url" });
 
-/** A computer's name at a relay (relay.ts): "m-" and the first 32 hex digits of the SHA-256 of its sign key's 65 bytes. */
-export const RelayNameSchema = z.string().regex(/^m-[0-9a-f]{32}$/);
+/** A computer's name at a relay. */
+export const RelayNameSchema = z.string().regex(RELAY_NAME);
 
 /** Where the phone keeps its private key. "software" is accepted only by a monadd started in test mode. */
 export const KeyKindSchema = z.enum(["secure-enclave", "software"]);

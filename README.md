@@ -774,7 +774,7 @@ On the computer:
 monad device expose              # publish the app listener inside your tailnet after confirmation
 monad device pair                # show a code; type the phone's six digits here, then the four from here on the phone
 monad device expose --home       # or in place of the first: the network at home, without Tailscale
-monad device expose --relay relay.example.net:7334   # and from anywhere, through a relay of yours
+monad relay install root@203.0.113.5                 # and from anywhere: makes a rented server your relay
 monad device list
 ```
 
@@ -817,10 +817,34 @@ works in it as before. No iPhone has used any of this yet. Know this before you 
 a third place: `monad relay`, a small program that joins the two. It needs no account, and nobody runs one for you. It cannot read, change or answer anything that
 passes. Whoever runs it can see that a computer and a phone talk, when, how much, and both network addresses. The app takes this way by itself where
 it does not find the computer at home and Tailscale does not answer. It hears of the relay the next time that it reaches the computer, so open it once after
-`expose --relay`, before you switch Tailscale off. How it chooses, and what it says of that, is in [the app's README](ios/README.md#through-a-relay-of-your-own). No
+it is set up, before you switch Tailscale off. How it chooses, and what it says of that, is in [the app's README](ios/README.md#through-a-relay-of-your-own). No
 iPhone has used it yet.
 
-On a small server, after `bun run --cwd apps/cli build:linux-x64` here (or `build:linux-arm64`):
+You need a small server at any provider, with Ubuntu or Debian on it and a public address. The smallest one will do: the relay takes about 50 MB of memory. The provider
+gives you its address, and a password or a place for your SSH key. Then, on your computer:
+
+```sh
+monad relay install root@203.0.113.5
+```
+
+It signs in with your own `ssh`, looks at the server, and says what it would do before it asks. On the server it does three things: it fetches [Bun](https://bun.com), which runs the relay, and compares
+it with the one that monad knows, it starts the relay as a service that comes back after a restart, and it opens the port in the server's firewall where that is `ufw`. Then it asks the relay from
+your computer, has `monadd` call it, and says how to try the phone. `monad relay install --show` prints the one script that it runs there.
+
+- It takes port 443, which most networks let through, or 7334 where something else has 443. `--port` takes another one. No web page can use the same port on that server.
+- **Your provider can have a firewall of its own in front of the server**, and monad cannot see it from there. If the port is closed, it says so at the end, and what to look for.
+- Run it again to renew the relay, for instance with a newer monad. It keeps its port and its address, and nothing else on the server is touched.
+- What was there before stays as it is: a rule in `ufw` that is not monad's, and a folder or a service of the relay's name that monad did not make. Where that is in the way, monad says so and changes nothing.
+- With several computers, run the same on each. Or run `monad relay status` there, which says its name, and then `monad relay allow <name>` here.
+- `monad relay status root@203.0.113.5` says how it stands, seen from here and on the server.
+- `monad relay uninstall` takes all of it off the server again, or only this computer where others use it. The server itself stays, and you end it at the provider. For one that you gave back already, `monad relay uninstall --gone` has your computer forget it.
+- To move to another server, install there. The one before goes on and stays open to everybody until you run `monad relay uninstall` with its name. Do that once your phones have heard of the new one.
+- Where ssh goes to the server by another address than a phone would, as through a VPN, `--address` takes the public one.
+- It needs systemd 239 or later, which Debian 10 and Ubuntu 20.04 have, and a processor of Intel, AMD or ARM with 64 bit. Everything else is refused before anything is changed, and can have a relay by hand.
+
+CI installs it on a machine of GitHub's that stands for the server, and takes it off again. It has not been tried on a rented one yet.
+
+**A relay by hand.** On any Linux server, after `bun run --cwd apps/cli build:linux-x64` here (or `build:linux-arm64`):
 
 ```sh
 monad device expose --relay relay.example.net:7334              # on your computer: asks, then prints the line for the server

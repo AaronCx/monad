@@ -122,6 +122,12 @@ jobs:
           test "$code" = 2
           test ! -s refused.txt
           test ! -e home
+      # The one command that makes a server a relay, with this machine as the server: the real script as root, systemd, ufw
+      # and npm's Bun. It is taken off again. Last, because it turns the firewall on for as long as it runs.
+      - name: Install the relay on this runner, and take it off again
+        if: matrix.os == 'ubuntu-latest' && matrix.part == '1/3'
+        timeout-minutes: 5
+        run: bun apps/cli/test/relay-on-runner.ts "$PWD/apps/cli/dist/monad"
 
   # Branch protection requires a status named "ci". The matrix legs report as
   # "test (<os>)", so this job carries the one required name. It runs even when

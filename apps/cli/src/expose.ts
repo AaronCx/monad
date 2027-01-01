@@ -271,8 +271,8 @@ const ending = (port: number): string[] => ["serve", `--https=${port}`, "off"];
 /** Whether app.json says that monad's door is published. The address alone may stay for the ways that need no Tailscale. */
 export const isPublished = (config: AppConfig | undefined): boolean => config?.address !== undefined && !config.withdrawn;
 
-/** What is said when the last of all ways for phones was switched off, and nothing while there is another. */
-export function noWayLeft(config = readAppConfig()): string {
+/** What is said when the last of all ways for phones was switched off, and nothing while there is another. Null is a home without an app.json. */
+export function noWayLeft(config: AppConfig | null | undefined = readAppConfig()): string {
   return config?.address !== undefined || config?.home || config?.relay !== undefined
     ? ""
     : "Phones cannot reach monad here until monad device expose or monad device expose --home runs. They stay paired.\n";

@@ -652,7 +652,8 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   (`PUT /v1/app/ways`), which alone can tell whether port 7333 is free. The first says what that means and asks. While that door may be open,
   or a relay is on, `unexpose` keeps the address, because an older monadd checks every request with it.
 - `monad device expose --relay <host:port> [--yes]` and `unexpose --relay` (`relay-way.ts`) have monadd call a relay, or none, through the same
-  route. The first says what that means, asks, and prints the `monad relay` line to run on the relay's machine, which has this computer's name in it.
+  route. The first says what that means, asks, and prints the `monad relay` line to run on the relay's machine, which has this computer's name in it,
+  unless the line stands already.
 - `monad device pair [--name <text>]` (`pair.ts`) needs a terminal on stdin and stdout. It opens a
   pairing, draws the link as a QR code (`qr.ts`, byte mode, level L or M; `qr-terminal.ts`, half blocks,
   black on white from the fixed part of the 256-colour palette, 69 columns and 35 lines for a typical link, a
@@ -667,6 +668,12 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   or refused without a terminal.
 - `monad relay --allow <name> [--port N]` (`apps/cli/src/relay.ts`) is no command to monadd: it runs a relay on this machine until it is
   stopped (decision record 0023, "The relay"). `packages/protocol/src/relay.ts` has what is said on the wire, for it and for whoever calls it.
+- `monad relay install <me@server>`, `status`, `allow <name>` and `uninstall` (`relay-install.ts`, decision record 0023, "A server by one
+  command") put the same relay on a server with Debian or Ubuntu, over the person's own ssh (`ssh.ts`, `MONAD_SSH_BIN` for tests). What is done
+  there is one script for sh, `relay-server.sh`, and `install --show` prints it. `relay-text.ts` makes the relay one text while monad is built, from
+  `relay.ts` itself, so it may import nothing that a server has not: `@aaroncx/protocol/keys`, `@aaroncx/protocol/relay` and
+  `@aaroncx/engine/sockets` are for that, and have no package behind them. `~/.monad/relay.json` has the server, the relay's address and
+  whether somebody named that with `--address`. It is of the relay that monadd calls, so an install on a second server that fails leaves it.
 - `monad project add <folder> [--name <text>] [--area]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
   folders a paired phone may start sessions in and write to, and with `--area` those below which it may pick one, by
   their real path; a `..` is left for monadd to refuse. An older monadd refuses `--area`, and the command says why.
