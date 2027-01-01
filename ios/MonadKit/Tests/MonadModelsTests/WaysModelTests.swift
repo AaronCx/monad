@@ -875,9 +875,32 @@ import Testing
         try await page.has("\(Self.atHome). \(Self.away)")
         #expect(here.home.relayLines.isEmpty)
         try await here.hasRead(streams: 2)
+        // Any of them can change or go again, so it is asked as long as the page is open.
         let asked = here.tailnet.sent.count + here.home.lines.flatMap(\.sent).count
         await machine.lookForWay()
-        #expect(here.tailnet.sent.count + here.home.lines.flatMap(\.sent).count == asked)
+        #expect(here.tailnet.sent.count + here.home.lines.flatMap(\.sent).count == asked + 1)
+        await here.app.end()
+    }
+
+    /// The phone knows all three ways and is at home, where nothing tells it that the other two changed. Whoever leaves the house next goes where the computer
+    /// is by then, and not to the name that it had.
+    @Test func thePageHearsWhatChangesForTheGo() async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: false)
+        let here = try await phone(with: studio), machine = here.machine, page = HeardPage(machine)
+        await studio.set(relay: "relay.example.net")
+        await studio.set(tailnet: "studio.tail0000ab.example.ts.net")
+        await machine.lookForWay()
+        try await page.has("\(Self.atHome). \(Self.away)")
+        func kept() throws -> String? { try here.app.savedComputer(studio.id)?.homes?.tailnet?.host }
+        try await eventually("the first name") { try kept() == "studio.tail0000ab.example.ts.net" }
+        await studio.set(tailnet: "den.tail0000ab.example.ts.net")
+        await machine.lookForWay()
+        try await eventually("the new name") { try kept() == "den.tail0000ab.example.ts.net" }
+        #expect(machine.way.isHome && page.words == "\(Self.atHome). \(Self.away)")
+        await studio.set(tailnet: nil)
+        await machine.lookForWay()
+        try await page.has(Self.relayToo)
+        #expect(try kept() == nil)
         await here.app.end()
     }
 
