@@ -283,7 +283,7 @@ const receiver = (backend: string) => receiverOf(backend, process.env, computer(
 // The folders a phone may write to: registered over the master listener only (/v1/projects).
 const projects = new Projects(store);
 /** The AIs that go on where another one reached its limit. */
-const nextAis = new NextList({
+const nextAis: NextList = new NextList({
   store,
   projects,
   harnesses: () => harnesses,
@@ -401,6 +401,7 @@ const door = new AppDoor({
   unlisted: (ids, machine) => unlisted(ids, process.env, { machine, secret: token }),
   catchUp: () => harnesses.catchUp(),
   lookFor: (backend) => harnesses.lookFor(backend),
+  next: nextAis,
   canDecide: () => claudeCanDecide(),
   otherAddress: () => otherAddress(process.env.HOME),
   configPath: appConfigPath(),

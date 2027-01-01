@@ -1365,7 +1365,7 @@ describe("the way back to the first AI", () => {
     expect(String(await s.manager.goBack("gone").catch((error) => error))).toContain("gone");
   });
 
-  test("two at once are one: whoever comes second waits for the first and has its answer", async () => {
+  test("two at once are one: whoever comes second waits for the first, and changed nothing", async () => {
     const { id, ...s } = await stoodIn();
     const ends = gate();
     s.vendors["codex-acp"] = { closing: ends.wait };
@@ -1373,7 +1373,7 @@ describe("the way back to the first AI", () => {
     await ends.reached;
     const second = codeOf(s.manager.goBack(id, { kind: "device", deviceId: "phone", name: "Phone" }));
     ends.go();
-    expect([await first, await second, await codeOf(s.manager.goBack(id))]).toEqual([true, true, false]);
+    expect([await first, await second, await codeOf(s.manager.goBack(id))]).toEqual([true, false, false]);
     expect([s.log(id).filter((line) => line === CLAUDE_AGAIN).length, s.closed]).toEqual([1, ["claude-acp", "codex-acp"]]);
   });
 
@@ -1482,6 +1482,38 @@ describe("the way back to the first AI", () => {
     }
   });
 
+  test("asks once more, as it writes, whether whoever wants it may: a phone ends no review that somebody begins meanwhile", async () => {
+    for (const isJoined of [false, true]) {
+      const s = monad({ list: [CLAUDE] });
+      const id = await s.session(CODEX);
+      const turn = await s.ask(id, "Mend it.");
+      (await s.nextTurn(() => turn.end(atLimit()))).end();
+      await s.isOver(id);
+      s.manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" });
+      const ends = gate();
+      s.vendors["claude-acp"] = { closing: ends.wait };
+      const judge = () => {
+        if (s.store.get(id)?.mode === "review") {
+          throw new Error("a phone cannot write here");
+        }
+      };
+      const back = codeOf(s.manager.goBack(id, { kind: "device", deviceId: "phone", name: "Phone" }, judge));
+      await ends.reached;
+      await s.manager.setMode(id, "review");
+      const before = s.log(id);
+      // Somebody at the computer wants it as well, and there it can end a review.
+      const joined = isJoined ? codeOf(s.manager.goBack(id)) : undefined;
+      ends.go();
+      expect([await back, await joined]).toEqual(["Error: a phone cannot write here", isJoined ? true : undefined]);
+      if (isJoined) {
+        expect([s.has(id), s.store.get(id)?.mode]).toEqual(["codex-acp", "interactive"]);
+      } else {
+        expect([s.log(id), s.has(id), s.store.get(id)?.mode, s.manager.standsIn(s.store.get(id) as SessionRecord)?.now.name]).toEqual([before, "claude-acp", "review", "Claude"]);
+        expect(await codeOf(s.manager.goBack(id, undefined, judge))).toBe("Error: a phone cannot write here");
+      }
+    }
+  });
+
   test("keeps a mode that the first one has", async () => {
     const s = monad();
     const id = await s.session();
@@ -1492,6 +1524,28 @@ describe("the way back to the first AI", () => {
     await s.manager.setMode(id, "fix");
     expect([await s.manager.goBack(id), s.has(id), s.store.get(id)?.mode]).toEqual([true, "claude-acp", "fix"]);
     expect(s.log(id).at(-1)).toBe("line: Claude goes on here from your next message.");
+  });
+
+  test("does not give back the effort ultracode in a mode that cannot have it, and does where the chat is one to talk with again", async () => {
+    const by = { kind: "device", deviceId: "phone", name: "Phone" } as const;
+    for (const [modes, effort, more] of [[["fix"], "xhigh", ["options_changed"]], [["fix", "interactive"], "ultracode", []]] as const) {
+      const s = monad({ list: [LOOP] });
+      const id = await s.session({ ...CLAUDE, model: "opus", effort: "ultracode" });
+      const turn = await s.ask(id, "Mend it.");
+      (await s.nextTurn(() => turn.end(atLimit()))).end();
+      await s.isOver(id);
+      for (const mode of modes) {
+        await s.manager.setMode(id, mode);
+      }
+      expect([await s.manager.goBack(id, by), s.store.get(id)]).toMatchObject([true, { backend: "claude-acp", model: "opus", effort, mode: modes.at(-1) }]);
+      // The line first, and then what everybody reads of another effort, with who wanted the return.
+      const log = s.store.replay(id);
+      expect(log.slice(-1 - more.length).map(({ kind }) => kind)).toEqual(["error", ...more]);
+      if (more.length > 0) {
+        expect(log.at(-1)?.payload).toEqual({ backend: "claude-acp", model: "opus", effort, by: "Phone", deviceId: "phone" });
+      }
+      expect((await s.ask(id, "Thanks.", { signed: true })).record).toMatchObject({ backend: "claude-acp", effort });
+    }
   });
 
   test("a message that comes while the other one's program ends goes to the first one, behind the line", async () => {

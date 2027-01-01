@@ -8,6 +8,8 @@ import { z } from "zod";
 
 /** More than anybody has: the list holds each AI at most once. */
 export const NEXT_MAX = 50;
+/** Changes of the list by one device within a minute (PUT /app/v1/next); one more is refused. */
+export const NEXT_CHANGES_PER_MINUTE = 10;
 
 /** One of the list, and how it stands. */
 export const NextEntrySchema = z.strictObject({
@@ -24,7 +26,7 @@ export const NextEntrySchema = z.strictObject({
   paid: z.boolean(),
   /** Whether its model runs on the computer that monadd runs on. */
   here: z.boolean(),
-  /** Whether it would go on with a chat now. */
+  /** Whether it would go on with a chat now. For a phone by what was last seen of it, and it is looked at again before a chat goes there. */
   ready: z.boolean(),
   /** Why not, as plain text without a path, address or account. */
   hint: z.string().optional(),

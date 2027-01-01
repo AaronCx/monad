@@ -456,11 +456,12 @@ Replay reads the status and its events in one SQLite snapshot.
 A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
 `monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
 listener is never published. The app listener runs only while a pairing is open, a minute longer when one ended without
-a device, and while a device is paired, and has twenty-nine standard routes under `/app/v1` (the two requests of a pairing,
+a device, and while a device is paired, and has thirty-two standard routes under `/app/v1` (the two requests of a pairing,
 a nonce, the machine, the machine stream, remove itself, since milestone 3a the sessions, their marks, a session's log
 in pages or as a stream, and the search, since milestone 3b the registered folders and those of an area, a start, a
 message, the queue, the model and effort, another provider, who says yes, cancel and close, since milestone 4 the open questions and
-the answer to one, since milestone 5 the tokens that the sessions used, and a picture or a text file for a message and the same one again); nothing of the master listener exists on it, and everything else is 404 for a paired phone and 401 for everybody else. A request to switch protocols
+the answer to one, since milestone 5 the tokens that the sessions used, a picture or a text file for a message and the same one again, and the list of the
+AIs that go on at a limit with the way back from one of them); nothing of the master listener exists on it, and everything else is 404 for a paired phone and 401 for everybody else. A request to switch protocols
 (Upgrade) or for a tunnel (CONNECT) is cut on both listeners.
 
 Where the person switched it on (`home` in `app.json`, off by default), a phone in the same network gets to these routes without Tailscale (decision record 0023):
@@ -542,6 +543,15 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   machine's backends and a session's options say what this phone can choose, and what is different where nothing asks with that harness. `modes-examples.json` in `packages/protocol/src`
   has the requests with their answers for the tests of both sides. With `auto` in place of `skip` Claude decides by itself (capability
   `auto-v1`, `auto-examples.json`);
+- the next AI at a limit (capability `next-v1`): `GET /app/v1/next` has the computer's list of who goes on with a chat where another AI reached its limit, each with the
+  sentence that a person agreed to and whether it would go on now, as it was last seen. `PUT /app/v1/next` (`entries`, the ids that stay, in their order) sorts it, shortens it and
+  with none switches it off, ten times a minute for one device (`apps/daemon/src/app/next.ts`). Nobody is put on it from a phone, also not one that went from it: an id that is not
+  on it is `invalid_request`, and nothing changes. In a summary `standsIn` says who has the chat in place of the AI that it began with, and
+  `POST /app/v1/sessions/<id>/back` (`{}`) gives it back to that one. None of these is signed: who is on the list was agreed to at the computer, and the first AI had the
+  chat already and asks. A return takes back every open one-time number first, from the computer too, so that nothing signed for the other AI comes behind it
+  (`SessionManager.takeBackNumbers`). It can end a fix that the first AI does not have, after which a person is asked about every change, and never a review, where no phone
+  writes (`AppWriting.goBack`). In the log both changes are an `error` with `notice`, whose `message` an older app shows as it is. `next-examples.json` has the requests
+  with their answers and the log of a takeover and a return, for the tests of both sides;
 - small things that an app needs beside these (capability `details-v1`, decision record 0014): `shown` in a start, what the person
   saw as they signed it, which refuses the start when it is not so any more (`AppWriting.changedSince`); `becomes` beside
   every `notSent` in the log (`waits`, `goes_on` or `dropped`); `folder` and `picked` in a summary; `backend` in a session's

@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appKeysPath, DeviceStore, ensureAppKeys, readAppConfig, writeAppConfig } from "@aaroncx/engine";
+import { appKeysPath, COMPANY_MARK, DeviceStore, ensureAppKeys, readAppConfig, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import {
   type DaemonInfo,
   HOME_DOOR_PORT,
@@ -312,6 +312,26 @@ describe("monadd's app door", () => {
     }
     first.login = LOGIN;
     expect((await first.machine()).status).toBe(200);
+  });
+
+  test("the paired phone has the computer's list of the AIs that go on at a limit, as `monad next set` wrote it, and can switch it off", async () => {
+    const store = new SessionStore({ dbPath: join(home, "monad.db"), index: false });
+    try {
+      const agreed = { name: "Codex", ask: "OpenAI gets this whole chat.", mark: COMPANY_MARK, agreedAt: new Date().toISOString() };
+      store.next.set([{ backend: "codex-acp", ...agreed }]);
+      const list = await first.send("GET", "/app/v1/next");
+      expect({ status: list.status, entries: list.json.entries }).toEqual({
+        status: 200,
+        // Whether it is ready is what this monadd saw of the Codex here, if any.
+        entries: [expect.objectContaining({ id: "codex-acp", backend: "codex-acp", name: "Codex", ask: "OpenAI gets this whole chat.", paid: false, here: false })],
+      });
+      expect(said(await first.send("PUT", "/app/v1/next", { body: { entries: ["claude-acp"] } }))).toEqual(refused(400, "invalid_request"));
+      expect(store.next.list()).toHaveLength(1);
+      expect((await first.send("PUT", "/app/v1/next", { body: { entries: [] } })).json).toEqual({ entries: [] });
+      expect(store.next.list()).toEqual([]);
+    } finally {
+      store.close();
+    }
   });
 
   test("a stream says hello", async () => {

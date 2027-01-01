@@ -736,7 +736,7 @@ interface LiveSession {
   /** One was started for that, so vendors end and start here without a word from anybody. */
   hasDecided?: boolean;
   backendStarting?: Promise<SessionBackend>;
-  /** The return to its first AI that runs, with its answer for whoever wants one meanwhile (goBack). */
+  /** The return to its first AI that runs, for which whoever wants one meanwhile waits (goBack). */
   goesBack?: Promise<boolean>;
   /** For which AI that one was started (startedFor). The session can have gone to another one since, also by another monadd. */
   runs?: string;
@@ -1100,6 +1100,8 @@ export class SessionManager {
   private queueGate?: (record: SessionRecord, message: SubmittedPrompt) => QueueVerdict;
   /** The daemon's word on who may choose that not a person says yes, and where (judgePermissions). */
   private permissionsJudge?: PermissionsJudge;
+  /** How the daemon takes back every open one-time number (takeBackNumbers). */
+  private takesBackNumbers?: () => void;
   /**
    * The models, by the names that sessions have them by, that turned out to have no automatic mode. Only trying says it, and
    * only until monadd ends it is kept: what a name stands for can change.
@@ -2041,6 +2043,15 @@ export class SessionManager {
    */
   judgePermissions(judge: PermissionsJudge): void {
     this.permissionsJudge = judge;
+  }
+
+  /**
+   * How the daemon takes back every one-time number that is open, so that what a phone signed over one and that is still on its way does
+   * nothing any more. Called right before a session goes back to its first AI (goBack): that nothing asks was signed for the one that
+   * stood in, and must not come behind the return and hold for the first one. Where it throws, nothing goes back.
+   */
+  takeBackNumbers(takeBack: () => void): void {
+    this.takesBackNumbers = takeBack;
   }
 
   /** Why this phone cannot choose that a session stops asking; undefined where it can (whyItAsks). Changes nothing. */
@@ -3199,30 +3210,39 @@ export class SessionManager {
    * with the record of what was done since (recordBefore), and is passed on once more where the limit holds still.
    *
    * It holds the lock of a turn, as a switch of the mode does (switchMode): the program of the one that stood in ends first, and a message
-   * that comes meanwhile waits and goes to the first one. What nothing asked about ends as at a takeover: it was chosen for the other one.
+   * that comes meanwhile waits and goes to the first one. What nothing asked about ends as at a takeover: it was chosen for the other one,
+   * and so was what somebody signed for that and has not arrived yet (takeBackNumbers).
    * So does a review or a fix that somebody began with that one, where the first one cannot do it: every session in which another AI took
    * over was one to talk with (mayGoOn), and nothing else leads back to that at the computer.
    *
+   * `judge` throws where whoever wants it may not write here, as a phone in a review. It is asked once more in the step that writes, since
+   * that one's program can take seconds to end: somebody can begin a review meanwhile, and a phone must not end that.
+   *
    * Safe to repeat: false where nobody stands in, and then nothing was changed. Whoever wants it while it runs already waits for that and
-   * has the same answer. Throws SessionWriteError: `turn_running` while an answer or a switch of the mode runs, here or in another monadd,
-   * and `session_closed`.
+   * is judged by themselves then: false where that one did it, since this one did not, and where that was refused it is tried anew, as the
+   * other one's `judge` is not this one's. Throws SessionWriteError: `turn_running` while an answer or a switch of the mode runs, here or
+   * in another monadd, and `session_closed`.
    */
-  async goBack(id: SessionId, by: Answerer = { kind: "computer" }): Promise<boolean> {
+  async goBack(id: SessionId, by: Answerer = { kind: "computer" }, judge: () => void = () => {}): Promise<boolean> {
     this.endAbandoned(id);
-    if (this.mayGoBack(id) === undefined) {
+    if (this.mayGoBack(id, judge) === undefined) {
       return false;
     }
     if (this.shuttingDown) {
       throw new Error(SHUTTING_DOWN);
     }
     const session = this.ensureLive(id);
-    session.goesBack ??= this.giveBack(session, by).finally(() => {
+    if (session.goesBack) {
+      await session.goesBack.catch(() => undefined);
+      return await this.goBack(id, by, judge);
+    }
+    session.goesBack = this.giveBack(session, by, judge).finally(() => {
       session.goesBack = undefined;
     });
     return await session.goesBack;
   }
 
-  private async giveBack(session: LiveSession, by: Answerer): Promise<boolean> {
+  private async giveBack(session: LiveSession, by: Answerer, judge: () => void): Promise<boolean> {
     const { id } = session;
     if (!session.promptLock.tryAcquire("reopen")) {
       throw stillWorks(id);
@@ -3231,11 +3251,12 @@ export class SessionManager {
       await session.backendStarting?.catch(() => undefined); // Whoever waits for that start takes its backend into the session first.
       await this.dropBackend(session);
       this.mustBeOpen(session, "the session was closed meanwhile");
-      if (this.mayGoBack(id) !== undefined) {
+      if (this.mayGoBack(id, judge) !== undefined) {
+        this.takesBackNumbers?.(); // Only now: until that program has ended, phones get numbers for the one that stands in.
         this.endPermissions(id, "handover", by); // Before the line, as at a takeover.
       }
       for (;;) {
-        const change = this.mayGoBack(id);
+        const change = this.mayGoBack(id, judge);
         if (change === undefined) {
           return false; // Another monadd did it meanwhile.
         }
@@ -3255,6 +3276,9 @@ export class SessionManager {
           const waited = session.heldFor;
           session.heldFor = undefined; // Another model was for the one before. This one has its own, and goes on from the next message.
           this.waitsAnew(session, waited);
+          if (this.mustGet(id).mode !== "interactive") {
+            this.leaveUltracode(id, by); // As at the switch to that mode, when another one had the session.
+          }
           return true;
         } catch (error) {
           if (!(error instanceof BackendChangedError)) {
@@ -3273,9 +3297,9 @@ export class SessionManager {
 
   /**
    * What goBack changes as things are: who the session goes from and to, and the mode that `ends` because the first one does not have it.
-   * Undefined where nobody stands in. Throws where it cannot be.
+   * Undefined where nobody stands in. Throws where it cannot be, or where `judge` does.
    */
-  private mayGoBack(id: SessionId): { was: RunOptions; first: HandoverAi; now: HandoverAi; ends?: SessionMode } | undefined {
+  private mayGoBack(id: SessionId, judge: () => void): { was: RunOptions; first: HandoverAi; now: HandoverAi; ends?: SessionMode } | undefined {
     const record = this.mustGet(id);
     const standsIn = this.standsIn(record);
     if (standsIn === undefined) {
@@ -3284,6 +3308,7 @@ export class SessionManager {
     if (record.status === "closed" || this.closing.has(id)) {
       throw new SessionWriteError("session_closed", `session ${id} is closed`);
     }
+    judge();
     if (this.live.get(id)?.switching || this.takenOver(id)) {
       throw stillWorks(id);
     }

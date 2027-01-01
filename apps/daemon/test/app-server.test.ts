@@ -189,7 +189,7 @@ function raw(port: number, bytes: string | Uint8Array, waitMs = 20_000): Promise
 }
 
 describe("what exists on the app listener", () => {
-  test("exactly twenty-eight routes behind the pairing's first request, each with the authentication it declares", () => {
+  test("exactly thirty-one routes behind the pairing's first request, each with the authentication it declares", () => {
     expect(APP_ROUTES.map(({ method, path, auth }) => `${method} ${path} ${auth}`)).toEqual([
       "POST /app/v1/pair/token pairing",
       "POST /app/v1/challenge device",
@@ -217,6 +217,9 @@ describe("what exists on the app listener", () => {
       "POST /app/v1/sessions/:id/provider device+signature",
       "POST /app/v1/sessions/:id/cancel device",
       "POST /app/v1/sessions/:id/close device",
+      "GET /app/v1/next device",
+      "PUT /app/v1/next device",
+      "POST /app/v1/sessions/:id/back device",
       "GET /app/v1/permissions device",
       "POST /app/v1/sessions/:id/permissions/:key device+signature-on-question",
     ]);
