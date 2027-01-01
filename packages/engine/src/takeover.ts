@@ -1,5 +1,5 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import { type EventRecord, type HandoverAi, modelInId, parseBackendId, PICTURE_KIND, type SessionMode } from "@aaroncx/protocol";
+import { type EventRecord, type HandoverAi, modelInId, PICTURE_KIND, type SessionMode } from "@aaroncx/protocol";
 import { attachmentOf } from "./attachments.ts";
 import { harnessName } from "./gated-harness.ts";
 import { aiOf, type NextAi, type SessionAi } from "./next-tables.ts";
@@ -30,6 +30,9 @@ export function momentOf(iso: string, now = new Date()): string {
 /** What a sentence says of an AI at its limit. */
 export const atItsLimit = (until: string | undefined): string =>
   until === undefined ? "is at its limit and did not say until when" : `is at its limit until ${momentOf(until)}`;
+
+/** Why an AI does not go on, where its model is too small for what it would have to read. */
+export const hasNoRoom = (name: string): string => `${name} has no room for this chat`;
 
 /**
  * The chat's line for a person: who goes on with their message. `limit` is absent where the one before was at none, and `passed` says why
@@ -128,9 +131,6 @@ export function whyPassedOver(entry: NextAi, had: SessionAi | undefined, receive
   }
   if (receiver.mark !== entry.mark) {
     return "is set up in another way than you agreed to";
-  }
-  if (parseBackendId(entry.backend)?.kind === "native") {
-    return "cannot go on for another AI yet"; // monad's own loop reads the log, which does not say yet what it has to.
   }
   // `/ word` is one to Codex and to nobody else.
   return beginsWithCommand(entry.backend, prompt) || refusesCommand(entry.backend, prompt) ? "would take your message for a command" : undefined;

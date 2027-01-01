@@ -60,7 +60,7 @@ import {
   resolvePhysicalPath,
 } from "./containment.ts";
 import { isClaudeCode, onlyTalks, whyNoSession, whyNotThisModel } from "./gated-harness.ts";
-import { didMeanwhile, hasMessages, ownPart, promptsLetOut, recordFor, withHandover } from "./handovers.ts";
+import { didMeanwhile, hasMessages, logForLoop, ownPart, promptsLetOut, type Reader, recordFor, withHandover } from "./handovers.ts";
 import { aiOf, type NextAi } from "./next-tables.ts";
 import { monadStateDir } from "./paths.ts";
 import {
@@ -108,6 +108,7 @@ import {
   clauseOf,
   comesBack,
   goesOn,
+  hasNoRoom,
   hasPicture,
   named,
   nobodyCould,
@@ -221,6 +222,13 @@ export class BackendSetupError extends Error {
     this.name = "BackendSetupError";
   }
 }
+
+/**
+ * The chat is too long for the model of monad's own loop, and that has none of it: the loop saw so before it sent anything, or the server
+ * refused the first request. In a chat of the loop's own that is an error like every other. Where it goes on for another AI at a limit, the
+ * next one of the list may have more room.
+ */
+export class NoRoomError extends Error {}
 
 /**
  * The account of a vendor has reached a limit, as of a session or a week: thrown by a backend in place of the vendor's own error.
@@ -460,8 +468,13 @@ export interface SessionBackend {
    * and for each try, and when it throws it sends nothing and fails the turn. A check before this call is too old: setting
    * a model, for one, can take any time. `outdated` says that the settings are not the ones that useOptions read: the
    * message is then not sent, and the backend hears again what to run on and is asked for the turn once more.
+   *
+   * `nobodyHasIt` is for monad's own loop, which also asks where no model gets the message: before its server only counts the text, and where
+   * it saw that the server does not get the chat, for which it then fails the turn. The message counts as sent all the same, as one that a
+   * server did not answer. Only where the loop was to go on for another AI at a limit, that one has the chat still, and the next of the list
+   * is tried.
    */
-  prompt(params: PromptRequest, beforeSend: (outdated?: boolean) => void): Promise<PromptResponse>;
+  prompt(params: PromptRequest, beforeSend: (outdated?: boolean, nobodyHasIt?: boolean) => void): Promise<PromptResponse>;
   /**
    * What the vendor still works on for the answers that it has given: settles once it has nothing more to do or to say, and rejects when
    * it goes away before. Undefined where there is nothing. Asked as an answer is there, whose turn lasts as long (SessionManager.outlast).
@@ -567,12 +580,19 @@ export interface BackendHooks {
   onNoJudgement?(): void;
   /**
    * The session's prompt and update events in seq order, but no prompt that
-   * was never let out (`notSent` of the event that ended its turn). A backend that keeps
+   * was never let out (`notSent` of the event that ended its turn). Where the session came to the backend from another AI, the record
+   * of that time stands in place of its events (logForLoop). A backend that keeps
    * no state of its own (the native loop) rebuilds its conversation from this
    * at the start of every turn, which is what makes it survive a daemon restart
    * or a dropped backend.
    */
   replayLog(): EventRecord[];
+  /**
+   * Whether the session is still that of another AI, which is at its limit: this backend gets it with the message of the running turn, or
+   * leaves both to the next one of the list. For monad's own loop, which looks at the length of the chat before it sends anything. Optional,
+   * and "no" where it is absent.
+   */
+  isNext?(): boolean;
   /**
    * The same prompts with the turn_ended, error and options_changed events between them: what became of each message, and on which
    * model. Where others had the session too, only of the AI that this backend is started for: no other message is in its conversation.
@@ -835,8 +855,8 @@ interface Takeover {
   ends: AbortController;
   /** Why nobody goes on any more though nobody stopped the turn, as it turned out in the step that would have changed the session. */
   isOff?: string;
-  /** When the one that is looked at or starts has had long enough. */
-  lateAt: number;
+  /** When the one that is looked at or starts has had long enough. Undefined once its server works on the chat (`nobodyHasIt`). */
+  lateAt?: number;
   next?: NextToGoOn;
 }
 
@@ -2465,7 +2485,7 @@ export class SessionManager {
     let asks = false; // It may not any more, or cannot, so the message goes to one that asks.
     // The backend asks this as it sends the message (SessionBackend.prompt), so what is so then counts: a vendor that starts
     // or takes a model can need any time.
-    const beforeSend = (outdated = false) => {
+    const beforeSend = (outdated = false, nobodyHasIt = false) => {
       // Another monadd can have closed the session too.
       const over = session.cancelled || this.mustGet(id).status === "closed" || (this.shuttingDown && !message);
       kept = over ? { why: "over" } : message && this.keepsBack(session, message);
@@ -2479,7 +2499,8 @@ export class SessionManager {
         throw new Error("the session asks again since the vendor started");
       }
       const provider = providerName(runsOn.backend);
-      const isNext = session.takeover?.next !== undefined; // Until here the session was another one's.
+      const { takeover } = session;
+      const isNext = takeover?.next !== undefined; // Until here the session was another one's.
       const now = this.mustGet(id); // Another model of the same AI is for the next message.
       moved = outdated || (!isNext && aiOf(runsOn.backend, runsOn.model) !== aiOf(now.backend, now.model)) || this.receiverOf?.(runsOn.backend)?.mark !== mark;
       if (moved) {
@@ -2487,6 +2508,11 @@ export class SessionManager {
         throw new Error("the provider or its settings changed before the message was sent");
       }
       if (isNext) {
+        this.judgeNext(session); // Also before it only counts: the whole chat goes out for that.
+        if (nobodyHasIt) {
+          takeover.lateAt = undefined; // To count a chat can mean to read it, for which a slow model needs its time.
+          return; // So nothing is written, and the session stays with the one before.
+        }
         this.handOver(session, provider !== undefined && mark !== undefined ? [[provider, mark]] : []);
       } else if (provider !== undefined && mark !== undefined && this.store.agreed(id).get(provider) !== mark) {
         this.store.agree(id, [[provider, mark]]); // It has the chat from here on.
@@ -2521,16 +2547,20 @@ export class SessionManager {
           const answer = backend.prompt(
             this.forVendor(session, params, runsOn),
             next
-              ? (outdated) => {
+              ? (...how) => {
                   mustBeWanted(next);
-                  beforeSend(outdated);
+                  beforeSend(...how);
                 }
               : beforeSend,
           );
           if (takeover && next) {
             await inTime(takeover, Promise.race([answer, next.taken.promise]));
           }
-          response = await answer;
+          const answered = await answer;
+          if (next?.state === "starts" && answered.stopReason === "max_tokens") {
+            throw new NoRoomError(`the chat is too long for ${runsOn.backend}`);
+          }
+          response = answered;
         } catch (error) {
           if (moved && next?.state !== "givenUp") {
             runsOn = next?.state === "starts" ? runsOn : runOptions(this.mustGet(id));
@@ -2687,9 +2717,10 @@ export class SessionManager {
         ends: new AbortController(),
         lateAt: 0,
       };
-    } else if (before && error instanceof BackendSetupError) {
+    } else if (before && (error instanceof BackendSetupError || error instanceof NoRoomError)) {
       const from = named(runsOn, this.store.next.list());
-      before.failed.set(aiOf(runsOn.backend, runsOn.model), clauseOf(from.name, "did not get the message", loggedMessage(id, error)));
+      const why = error instanceof NoRoomError ? hasNoRoom(from.name) : clauseOf(from.name, "did not get the message", loggedMessage(id, error));
+      before.failed.set(aiOf(runsOn.backend, runsOn.model), why);
       session.takeover = { ...before, from: { from }, isAtNoLimit: true, ends: new AbortController() };
     } else {
       return undefined;
@@ -2864,15 +2895,12 @@ export class SessionManager {
   }
 
   /**
-   * The next AI takes the message, and with that the session: in one step the line that says so, who the session is with, and what it said
-   * as it started. What was so as it was chosen can have changed since, so it is looked at once more. Throws where this one may not go on or
+   * Whether the next AI may still have the chat: what was so as it was chosen can have changed since. Throws where this one may not go on or
    * nobody may, which is in the takeover then, whatever the backend makes of the error.
    */
-  private handOver(session: LiveSession, agreed: Array<[string, string]>): void {
-    const { id } = session;
+  private judgeNext(session: LiveSession): void {
     const takeover = session.takeover as Takeover;
-    const next = takeover.next as NextToGoOn;
-    const { entry } = next;
+    const { entry } = takeover.next as NextToGoOn;
     takeover.isOff = this.whyNobody(session);
     if (takeover.isOff === undefined) {
       const listed = this.store.next.list().find(({ ai }) => ai === entry.ai);
@@ -2885,6 +2913,17 @@ export class SessionManager {
     if (takeover.isOff !== undefined || takeover.failed.has(entry.ai)) {
       throw new Error(NOT_WANTED);
     }
+  }
+
+  /**
+   * The next AI takes the message, and with that the session: in one step the line that says so, who the session is with, and what it said
+   * as it started. Throws where that cannot be written. The caller has made sure that it may go on (judgeNext).
+   */
+  private handOver(session: LiveSession, agreed: Array<[string, string]>): void {
+    const { id } = session;
+    const takeover = session.takeover as Takeover;
+    const next = takeover.next as NextToGoOn;
+    const { entry } = next;
     this.endPermissions(id, "handover");
     const { from, limit, passed, isAtNoLimit } = takeover;
     const line: ErrorPayload = {
@@ -2961,16 +3000,14 @@ export class SessionManager {
     if (behind === undefined || parseBackendId(backend)?.kind === "native" || beginsWithCommand(backend, prompt)) {
       return undefined;
     }
-    const record = recordFor(this.soFar(session, this.store.replay(id)), {
-      backend,
-      prompt: session.promptSeq as number,
-      behind,
-      folder: this.mustGet(id).cwd,
-      home: homedir(),
-      clean: this.next?.clean ?? ((text) => text),
-    });
+    const record = recordFor(this.soFar(session, this.store.replay(id)), { ...this.readerOf(id, backend), prompt: session.promptSeq as number, behind });
     session.brings = record === undefined ? undefined : { ai, behind }; // Who was told nothing is as far behind after it.
     return record;
+  }
+
+  /** What every record of this session is made with, for the AI on this backend. */
+  private readerOf(id: SessionId, backend: string): Omit<Reader, "prompt" | "behind"> {
+    return { backend, folder: this.mustGet(id).cwd, home: homedir(), clean: this.next?.clean ?? ((text) => text) };
   }
 
   /** Events of a session, with the change that is about to be written where the next AI at a limit gets its first message. */
@@ -4407,18 +4444,15 @@ export class SessionManager {
         }),
         onVendorModeChange: (reportedModeId) => {
           if (next?.state === "starts") {
-            // Kept until it has the session, this would be answered only after the message is out. So it does not get that (handOver).
+            // Kept until it has the session, this would be answered only after the message is out. So it does not get that (judgeNext).
             console.error(`monadd: ${next.entry.ai} went to its "${reportedModeId}" mode in session ${id} before it had the message`);
             session.takeover?.failed.set(next.entry.ai, `${next.entry.name} left the mode in which it asks`);
             return;
           }
           leftMode(reportedModeId);
         },
-        replayLog: () => {
-          const events = this.store.replayKinds(id, ["prompt", "update", "turn_ended", "error"]);
-          const letOut = new Set(promptsLetOut(events).map(({ seq }) => seq));
-          return events.filter(({ kind, seq }) => kind === "update" || letOut.has(seq));
-        },
+        isNext: () => next?.state === "starts",
+        replayLog: () => logForLoop(this.soFar(session, this.store.replay(id)), this.readerOf(id, record.backend)),
         replayTurns: () => {
           const events = ownPart(this.soFar(session, this.store.replayKinds(id, [...PROMPTS_AND_ENDS, "options_changed"])), aiOf(record.backend, record.model));
           const letOut = new Set(promptsLetOut(events).map(({ seq }) => seq));
@@ -4536,11 +4570,16 @@ function changeTo({ from, isAtNoLimit }: Takeover, { backend, model, effort, nam
   return { ...from, why: "limit", ...(isAtNoLimit ? { neverGotIt: true } : {}), to: { backend, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), name } };
 }
 
-/** What `work` gives, but no later than the end of a takeover or the time that an AI has for it: then nobody waits for it any more. */
-async function inTime<T>({ ends: { signal }, lateAt }: { ends: AbortController; lateAt?: number }, work: Promise<T>): Promise<T> {
+/**
+ * What `work` gives, but no later than the end of a takeover or the time that an AI has for it: then nobody waits for it any more. The time
+ * can be taken off meanwhile (Takeover.lateAt).
+ */
+async function inTime<T>(takeover: Pick<Takeover, "ends" | "lateAt">, work: Promise<T>): Promise<T> {
+  const { ends: { signal }, lateAt } = takeover;
   const over = Promise.withResolvers<never>();
   const end = () => over.reject(new Error(NOT_WANTED));
-  const timer = lateAt === undefined ? undefined : setTimeout(() => over.reject(new TooLateError("it took too long")), Math.max(0, lateAt - Date.now()));
+  const late = () => takeover.lateAt !== undefined && over.reject(new TooLateError("it took too long"));
+  const timer = lateAt === undefined ? undefined : setTimeout(late, Math.max(0, lateAt - Date.now()));
   signal.addEventListener("abort", end, { once: true });
   if (signal.aborted) {
     end();
@@ -4562,9 +4601,10 @@ function mustBeWanted(next: NextToGoOn | undefined): void {
 
 /**
  * Why the next AI at a limit does not go on, as a clause of a sentence. What stands nowhere else is in monadd's own log. Once it has started,
- * the chat has what its vendor says of the message, as with any message that fails: one with a file in it can be none for opencode.
+ * the chat has what its vendor says of the message, as with any message that fails: one with a file in it can be none for opencode. And
+ * whatever fails in a turn of monad's own loop, its error has the words for a person.
  */
-function whyNotNext(id: SessionId, { ai, name }: NextAi, error: unknown, hasStarted: boolean): string {
+function whyNotNext(id: SessionId, { ai, backend, name }: NextAi, error: unknown, hasStarted: boolean): string {
   if (error instanceof TooLateError) {
     return `${name} did not start in time`;
   }
@@ -4574,7 +4614,11 @@ function whyNotNext(id: SessionId, { ai, name }: NextAi, error: unknown, hasStar
   if (error instanceof LimitReachedError) {
     return `${name} ${atItsLimit(error.until)}`;
   }
-  if (error instanceof BackendSetupError || (hasStarted && error instanceof RequestError)) {
+  if (error instanceof NoRoomError) {
+    return hasNoRoom(name);
+  }
+  const hasWords = error instanceof RequestError || parseBackendId(backend)?.kind === "native";
+  if (error instanceof BackendSetupError || (hasStarted && hasWords)) {
     return clauseOf(name, hasStarted ? "did not take the message" : "could not start", loggedMessage(id, error));
   }
   console.error(`monadd: ${ai} could not go on in session ${id}: ${errorMessage(error)}`);

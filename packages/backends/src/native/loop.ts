@@ -22,6 +22,8 @@ export const PART_SIZE = 16;
 const LEAST_SAID = 500;
 /** The least a token count is taken to be. A server that cuts a long prompt reports fewer than it got. */
 const TOKENS_PER_CHAR = 0.25;
+/** The same for a chat that another AI had, before this model counts it: what a character of code, JSON and the output of commands can be. */
+const TOKENS_PER_CHAR_OF_OTHERS = 0.4;
 
 export interface Limits {
   /** Model steps in one turn. */
@@ -172,7 +174,8 @@ export class Turn {
   private runningSince = 0;
   private timer: Timer | undefined;
 
-  constructor(private readonly agent: Agent) {
+  /** `isNext`: the chat is another AI's until the first request goes out (BackendHooks.isNext). */
+  constructor(private readonly agent: Agent, private readonly isNext = false) {
     this.timeLeft = agent.limits.wallClockMs;
   }
 
@@ -320,7 +323,7 @@ export class Turn {
       this.abort("max_steps", `the turn stopped after ${steps} model steps (the step limit)`);
     }
     const { oldFiles } = this.agent;
-    const tokens = this.stopped ? 0 : this.shrink(this.budget);
+    const tokens = this.stopped ? 0 : Math.max(this.shrink(this.budget), this.leastForOthers());
     if (tokens > this.budget) {
       let message = `the conversation no longer fits in the model's context window (${tokens} tokens)`;
       if (!this.hasAsked) {
@@ -335,6 +338,15 @@ export class Turn {
       onError({ message: this.stopped.message });
     }
     return this.stopped?.ending;
+  }
+
+  /**
+   * What a chat that is another AI's still counts for at the least, so that the next one of the person's list gets it where there is hardly
+   * room for it here. This model's own count comes only with the chat, which it then has. And the record of what was before never gets
+   * shorter, so every turn could end with its first request.
+   */
+  private leastForOthers(): number {
+    return this.isNext && !this.hasAsked ? Math.ceil(TOKENS_PER_CHAR_OF_OTHERS * this.charsIn(this.messages)) : 0;
   }
 
   /** Why a message that brings files is not sent. No other model is named where this one could have the room: monad would ask for no more of that one either. */
