@@ -13,12 +13,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
-import type {
-  RequestPermissionRequest,
-  RequestPermissionResponse,
-  SessionNotification,
+import {
+  RequestError,
+  type RequestPermissionRequest,
+  type RequestPermissionResponse,
+  type SessionNotification,
 } from "@agentclientprotocol/sdk";
-import { monadStateDir, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
+import { LimitReachedError, monadStateDir, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import { COMMANDS_META_KEY, type EventRecord, NO_ENDS_ANSWER_META_KEY, PARTS_META_KEY, UNREAD_META_KEY } from "@aaroncx/protocol";
 import {
   AcpClientBackend,
@@ -357,6 +358,126 @@ describe("AcpClientBackend against the fake agent", () => {
     const error = added.find((e) => e.kind === "error");
     expect(error?.payload).toEqual({ message: expect.stringContaining("does not support session/load"), agentSessionId: record.agentSessionId });
     expect(second.get(record.id)?.agentSessionId?.startsWith("fake-vendor-")).toBe(true);
+  });
+});
+
+describe("a vendor that says that its account is at a limit", () => {
+  const [MINUTE, DAY] = [60_000, 24 * 60 * 60_000];
+  const inMs = (ms: number) => new Date(Date.now() + ms).toISOString();
+  type Failure = { code: number; message: string; data?: Record<string, unknown> };
+  /** Claude Code's own: ACP's date, and beside it the seconds that it was made of. */
+  const claudes = (resetsAt?: string): Failure => ({
+    code: -32003,
+    message: "You've hit your session limit · resets 2pm (Europe/Berlin)",
+    data: {
+      poolId: "plan",
+      meterId: "five_hour",
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      errorKind: "rate_limit",
+      rateLimit: { status: "rejected", rateLimitType: "five_hour", ...(resetsAt === undefined ? {} : { resetsAt: Date.parse(resetsAt) / 1000 }) },
+    },
+  });
+  const opencodes = (errorName: string, more: { code?: number; status?: number; retryAfterMs?: number } = {}): Failure => {
+    const { code = -32003, ...rest } = more;
+    return { code, message: "The provider's own words", data: { service: "session", errorName, ...rest } };
+  };
+
+  /** What whoever sends a message gets where the agent fails with `failure`, and what the session's log and monadd's own say of it. */
+  async function failing(failure: Failure) {
+    const store = makeStore();
+    const manager = makeManager(store);
+    const { id } = await manager.create({ cwd: process.cwd() });
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const error = await manager.prompt(id, textPrompt(id, `fake-agent:fail=${JSON.stringify(failure)}`)).then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+      expect(error).toBeInstanceOf(RequestError);
+      return {
+        until: error instanceof LimitReachedError ? (error.until ?? "nobody knows") : "no limit",
+        answer: (error as RequestError).toErrorResponse(),
+        event: store.replay(id).at(-1),
+        own: log.mock.calls.map((line) => line.join(" ")),
+      };
+    } finally {
+      log.mockRestore();
+    }
+  }
+
+  test("the sender and the session's log get what they got before, and monadd's log has one line without a word of the vendor's", async () => {
+    const [until, without] = [inMs(3 * 60 * MINUTE), claudes()];
+    const bare = { code: -32003, message: "You've hit your usage limit." };
+    for (const [failure, says] of [[claudes(until), until], [without, "nobody knows"], [bare, "nobody knows"]] as const) {
+      const got = await failing(failure);
+      expect(got.until).toBe(says);
+      expect(got.answer).toEqual({ data: undefined, ...failure });
+      expect(got.event).toMatchObject({ kind: "error" });
+      expect(got.event?.payload).toEqual({ message: failure.message, turn: { backend: "claude-acp" } });
+      const kind = "data" in failure ? ", rate_limit" : "";
+      expect(got.own).toEqual([`monadd: Claude Code reached a limit of its account: code -32003${kind}, ${says === until ? "with" : "without"} a time`]);
+    }
+  }, 30_000);
+
+  test("its time is a date, or how long it lasts; one that cannot be is none", async () => {
+    const [aMoment, aMonth] = [inMs(-MINUTE), inMs(31 * DAY)];
+    expect((await failing(claudes(aMoment))).until).toBe(aMoment); // Two clocks are never the same.
+    expect((await failing(claudes(aMonth))).until).toBe(aMonth);
+    for (const wrong of [inMs(-2 * DAY), inMs(90 * DAY), "tomorrow", ""]) {
+      expect({ wrong, until: (await failing(claudes(wrong))).until }).toEqual({ wrong, until: "nobody knows" });
+    }
+    // A number of seconds since 1970, which no agent of monad's sends there.
+    const number = claudes();
+    expect((await failing({ ...number, data: { ...number.data, resetsAt: Math.round(Date.now() / 1000) + 3600 } })).until).toBe("nobody knows");
+    const { until } = await failing(opencodes("provider.quota", { status: 429, retryAfterMs: 2 * DAY }));
+    expect(Math.abs(Date.parse(until) - (Date.now() + 2 * DAY))).toBeLessThan(MINUTE);
+  }, 60_000);
+
+  test("of opencode's own names, that of a ChatGPT plan is one, and the one for any quota only where it lasts for more than minutes", async () => {
+    const plan = await failing(opencodes("provider.chatgpt-limit", { code: -32603, status: 429 }));
+    const line = "monadd: Claude Code reached a limit of its account: code -32603, provider.chatgpt-limit, HTTP 429, without a time";
+    expect([plan.until, plan.own]).toEqual(["nobody knows", [line]]);
+    for (const more of [{ status: 402 }, { status: 429 }, { status: 429, retryAfterMs: MINUTE }, { status: 429, retryAfterMs: 400 * DAY }]) {
+      const failure = opencodes("provider.quota", more);
+      const got = await failing(failure);
+      expect({ more, until: got.until, answer: got.answer }).toEqual({ more, until: "no limit", answer: failure });
+      expect(got.own).toHaveLength(1);
+      expect(got.own[0]).toStartWith("monadd: Claude Code stopped at a limit that monad does not take for one of its account: code -32003, provider.quota, HTTP 4");
+    }
+  }, 60_000);
+
+  test("a burst, an overload and any other failure stay what they are", async () => {
+    const data = { errorKind: "rate_limit", rateLimit: { status: "allowed" } };
+    const burst: Failure = { code: -32603, message: "Internal error: API Error: Request rejected (429)", data };
+    const { until, answer, own } = await failing(burst);
+    expect([until, answer]).toEqual(["no limit", burst]);
+    // Claude Code can say so of the account's limit too, and then only this line tells why nobody took it for that.
+    expect(own).toEqual(["monadd: Claude Code stopped at a limit that monad does not take for one of its account: code -32603, rate_limit, without a time"]);
+    for (const other of [
+      { code: -32603, message: "Internal error: Overloaded", data: { errorKind: "overloaded" } },
+      { code: -32603, message: "Internal error: no", data: "a text" },
+      { code: -32000, message: "Authentication required" },
+    ] as Failure[]) {
+      const got = await failing(other);
+      expect([got.until, got.answer, got.own]).toEqual(["no limit", { data: undefined, ...other }, []]);
+    }
+  }, 60_000);
+
+  test("a name that is none of a kind is not in monadd's log", async () => {
+    const { data, ...failure } = claudes();
+    const { own } = await failing({ ...failure, data: { ...data, errorKind: "You've hit\nyour limit" } });
+    expect(own).toEqual(["monadd: Claude Code reached a limit of its account: code -32003, without a time"]);
+  });
+
+  test("a close that comes first is the end of the turn", async () => {
+    const store = makeStore();
+    const manager = makeManager(store);
+    const { id } = await manager.create({ cwd: process.cwd() });
+    const turn = manager.prompt(id, textPrompt(id, `fake-agent:sleep=300 fake-agent:fail=${JSON.stringify(claudes())}`)).catch((error: unknown) => error);
+    await manager.close(id);
+    expect(await turn).not.toBeInstanceOf(LimitReachedError);
+    const ends = store.replayKinds(id, ["turn_ended", "error"]).map(({ kind, payload }) => ({ kind, ...(payload as object) }));
+    expect(ends).toMatchObject([{ kind: "turn_ended", stopReason: "cancelled" }]);
   });
 });
 

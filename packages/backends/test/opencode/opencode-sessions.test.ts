@@ -4,7 +4,7 @@ import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RequestError, type SessionConfigOption, type SessionNotification } from "@agentclientprotocol/sdk";
-import { SessionOptionError } from "@aaroncx/engine";
+import { LimitReachedError, SessionOptionError } from "@aaroncx/engine";
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_MAX } from "@aaroncx/protocol";
 import { jpeg } from "../../../engine/test/fixtures/jpeg.ts";
 import { AcpClientBackend } from "../../src/acp-client.ts";
@@ -681,6 +681,69 @@ describe.skipIf(NOT_HERE)("a provider that does not answer", () => {
     expect(monad.told(id).at(-1)).toMatch(/^error: The model did not answer, and opencode tries again: .*Slow down/);
     await monad.manager.cancel(id);
     expect((await answer).ended).toBe("cancelled");
+  }, LIMIT);
+});
+
+describe.skipIf(NOT_HERE)("a provider whose account has nothing left", () => {
+  const HOUR = 3_600;
+  const NOT_FINISHED = "opencode could not finish this answer. The reason is in monadd's log on the computer.";
+  /**
+   * opencode tries none of these again. Of a ChatGPT plan it knows that by the sign-in, which the bench does not have, so here the
+   * answer says it.
+   */
+  const refuse = (code: string, message: string, retryAfter?: number) => () => {
+    const headers = { "x-should-retry": "false", ...(retryAfter === undefined ? {} : { "retry-after": String(retryAfter) }) };
+    return Response.json({ error: { message, type: code, code } }, { status: 429, headers });
+  };
+  /** What whoever sends a message gets, as the answer that it is and as what monad knows of it. */
+  async function failing(chat: OpencodeChat): Promise<{ answer: object; until: string | undefined }> {
+    const { id, monad } = chat;
+    const error = await monad.manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] }).then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+    return { answer: (error as RequestError).toErrorResponse(), until: error instanceof LimitReachedError ? (error.until ?? "nobody knows") : undefined };
+  }
+  const inHours = (until: string | undefined) => Math.round((Date.parse(until ?? "") - Date.now()) / 1000 / HOUR);
+
+  test("because a ChatGPT plan is used up: the words are as of any answer that failed, and monad knows of it, and until when where somebody says so", async () => {
+    const { bench, logged } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    const own = () => logged().split("\n").filter((line) => line.includes("a limit"));
+    const answer = { code: -32603, message: NOT_FINISHED, data: undefined };
+    bench.model.instead = refuse("subscription_sharing_usage_limit_exceeded", "The plan is used up");
+    expect(await failing(chat)).toEqual({ answer, until: "nobody knows" });
+    expect(chat.monad.store.replay(chat.id).at(-1)?.payload).toMatchObject({ message: NOT_FINISHED, turn: { backend: "opencode-acp" } });
+    expect(own()).toEqual(["monadd: opencode reached a limit of its account: code -32603, provider.chatgpt-limit, HTTP 429, without a time"]);
+    bench.model.instead = refuse("subscription_sharing_usage_limit_exceeded", "The plan is used up", 3 * HOUR);
+    const timed = await failing(chat);
+    expect([timed.answer, inHours(timed.until)]).toEqual([answer, 3]);
+    expect(own()).toHaveLength(2);
+    bench.model.instead = undefined;
+    expect((await chat.turn(["hello"])).ended).toBe("end_turn");
+  }, LIMIT);
+
+  test("with the code that it has for that: the words are the provider's, and it is a limit only where it lasts for more than minutes", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    for (const [retryAfter, hours] of [[undefined, undefined], [60, undefined], [2 * HOUR, 2]] as const) {
+      bench.model.instead = refuse("insufficient_quota", "You have nothing left", retryAfter);
+      const { answer, until } = await failing(chat);
+      expect({ retryAfter, answer }).toEqual({ retryAfter, answer: { code: -32603, message: expect.stringContaining("You have nothing left"), data: undefined } });
+      expect({ retryAfter, hours: until && inHours(until) }).toEqual({ retryAfter, hours });
+    }
+  }, LIMIT);
+
+  test("but a stop came first: the answer was stopped", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    const spy = spyOn(AcpClientBackend.prototype, "prompt").mockImplementationOnce(async (_params, beforeSend) => {
+      beforeSend();
+      await chat.monad.manager.cancel(chat.id);
+      throw new LimitReachedError(-32003, "You have nothing left", { errorName: "provider.quota" }, "2100-01-01T00:00:00.000Z");
+    });
+    closers.push(() => spy.mockRestore());
+    expect(await chat.turn([])).toMatchObject({ ended: "cancelled", told: [] });
   }, LIMIT);
 });
 

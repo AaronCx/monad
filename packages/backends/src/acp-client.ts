@@ -40,6 +40,7 @@ import {
   WORKTREE_META_KEY,
 } from "@aaroncx/protocol";
 import type { AcpHarness, VendorDecides } from "./harness.ts";
+import { orLimit } from "./limit.ts";
 import { signalTree } from "./process-tree.ts";
 
 /** _meta key that a permission request has between the vendor's stream and handlePermission: the request as it was sent. */
@@ -219,8 +220,8 @@ function fileSinkToWritable(sink: FileSink): WritableStream<Uint8Array> {
 }
 
 export interface AcpClientBackendOptions {
-  /** What the vendor calls its modes and options, from its row in the table of harnesses. */
-  harness: Pick<AcpHarness, "modes" | "options" | "ownEffort" | "decides">;
+  /** What people call it, and what it calls its modes and options, from its row in the table of harnesses. */
+  harness: Pick<AcpHarness, "name" | "modes" | "options" | "ownEffort" | "decides">;
   /** The effort that each model has by itself, of a vendor that has no word for it (AcpHarness.ownEffort). */
   effortOf?: (model: string) => string | undefined;
   /** The vendor is to decide by itself, for an interactive session (decision record 0018): then it runs in that mode of its own. */
@@ -821,9 +822,12 @@ export class AcpClientBackend implements SessionBackend {
       this.options.hooks.onUpdate({ sessionId: this.options.monadSessionId, update: { sessionUpdate: "current_mode_update", currentModeId: this.modeId } });
     }
     this.hadWorkflow = this.workflow !== undefined;
-    const response = await this.connection.agent.request(methods.agent.session.prompt, {
+    const sent = this.connection.agent.request(methods.agent.session.prompt, {
       ...params,
       sessionId: this.requireVendorSessionId(),
+    });
+    const response = await sent.catch((error: unknown) => {
+      throw orLimit(error, this.options.harness.name);
     });
     // Without what the agents of a workflow use from here on, and what Claude says of it afterwards. The answer to the next message has it, if
     // the workflow still runs then or was stopped, and none if it had ended (measured on 0.119.2).

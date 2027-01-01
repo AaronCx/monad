@@ -24,7 +24,7 @@ export interface FakeResponses {
   /** What the server counts for each request, as it says it. */
   used: Record<string, unknown>;
   /** What the model's server answers instead of the next item. */
-  refuse?: { status: number; body: unknown };
+  refuse?: { status: number; body: unknown; headers?: Record<string, string> };
   /** How long the model takes for each answer. */
   delayMs: number;
   stop(): void;
@@ -137,7 +137,8 @@ export function startFakeResponses(): FakeResponses {
       efforts.push(body.reasoning?.effort);
       await Bun.sleep(fake.delayMs);
       if (fake.refuse) {
-        return Response.json(fake.refuse.body, { status: fake.refuse.status });
+        const { body, ...init } = fake.refuse;
+        return Response.json(body, init);
       }
       // Codex wants the conversation made shorter, which is no part of a turn.
       const isCompaction = body.input.at(-1)?.type === "compaction_trigger";

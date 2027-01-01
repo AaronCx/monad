@@ -198,6 +198,24 @@ export class BackendSetupError extends Error {
   }
 }
 
+/**
+ * The account of a vendor has reached a limit, as of a session or a week: thrown by a backend in place of the vendor's own error.
+ * Whoever sent the message gets its code, its words and its data and nothing else, so these are what the backend would say without
+ * this class. `until` is when the account can go on, in ISO 8601, and absent where the vendor did not say so or named a time that
+ * cannot be.
+ */
+export class LimitReachedError extends RequestError {
+  constructor(
+    code: number,
+    message: string,
+    data: unknown,
+    readonly until?: string,
+  ) {
+    super(code, message, data);
+    this.name = "LimitReachedError";
+  }
+}
+
 /** Why a message is kept back (SessionManager.keepsBack): what is so now, or once a switch to fix mode that runs has ended. */
 interface KeptBack {
   /**

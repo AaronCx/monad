@@ -2,7 +2,9 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { LimitReachedError } from "@aaroncx/engine";
 import { jpeg } from "../../../engine/test/fixtures/jpeg.ts";
+import { AcpClientBackend } from "../../src/acp-client.ts";
 import { resolveCodexPair } from "../../src/codex/pair.ts";
 import { type CodexBench, codexBench, lateCodex, within } from "../fixtures/codex.ts";
 import { type CodexMonad, codexMonad } from "../fixtures/codex-monad.ts";
@@ -585,6 +587,101 @@ test("an answer that the model's server refuses: the log has what Codex says and
   await monad.idle(id);
   expect(monad.told(id).at(-1)).toBe("turn_ended: end_turn");
 }, LIMIT);
+
+describe("a limit of the account", () => {
+  const prompt = (monad: CodexMonad, id: string): Promise<unknown> =>
+    monad.manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  const NO_CREDITS = { "x-codex-credits-has-credits": "false", "x-codex-credits-unlimited": "false", "x-codex-credits-balance": "0" };
+  /** As the account's server says it: how much of two windows is used, and when each begins anew, in seconds since 1970. */
+  const usedUp = (resetsAt: number, week: number) => ({
+    status: 429,
+    body: { error: { type: "usage_limit_reached", message: "over", plan_type: "pro", resets_at: resetsAt } },
+    headers: {
+      "x-codex-rate-limit-reached-type": "rate_limit_reached",
+      "x-codex-primary-used-percent": "100",
+      "x-codex-primary-window-minutes": "300",
+      "x-codex-primary-reset-at": String(resetsAt),
+      "x-codex-secondary-used-percent": String(week),
+      "x-codex-secondary-window-minutes": "10080",
+      "x-codex-secondary-reset-at": String(resetsAt + 86_400),
+      ...NO_CREDITS,
+    },
+  });
+
+  test("the words are Codex's, and everything else is as of any answer that failed; but monad knows of it, and until when it is", async () => {
+    const { bench, monad, logged } = setUp();
+    const id = await monad.open();
+    const soon = Math.floor(Date.now() / 1000) + 3 * 3_600;
+    const isoOf = (seconds: number) => new Date(seconds * 1000).toISOString();
+    for (const [resetsAt, week, until] of [[soon, 40, isoOf(soon)], [soon, 100, isoOf(soon + 86_400)], [4_102_444_800, 40, undefined]] as const) {
+      bench.model.refuse = usedUp(resetsAt, week);
+      const error = await prompt(monad, id);
+      expect(error).toBeInstanceOf(LimitReachedError);
+      const { until: says, message } = error as LimitReachedError;
+      expect({ week, says }).toEqual({ week, says: until });
+      expect(message).toMatch(/^You.ve hit your usage limit\. /);
+      expect((error as LimitReachedError).toErrorResponse()).toEqual({ code: -32603, message, data: undefined });
+      expect(monad.store.replay(id).at(-1)?.payload).toEqual({ message, turn: { backend: "codex-acp" } });
+      expect(logged().split("\n").at(-1)).toBe(`monadd: Codex reached a limit of its account: code -32003, ${until === undefined ? "without" : "with"} a time`);
+    }
+  }, LIMIT);
+
+  test("without a word of the windows: Codex says no time, and the log has one line of it", async () => {
+    const { bench, monad, logged } = setUp();
+    const id = await monad.open();
+    const { headers: _, ...bare } = usedUp(Math.floor(Date.now() / 1000) + 3_600, 0);
+    bench.model.refuse = bare;
+    const error = await prompt(monad, id);
+    expect([error instanceof LimitReachedError, (error as LimitReachedError).until]).toEqual([true, undefined]);
+    expect(logged()).toBe("monadd: Codex reached a limit of its account: code -32003, without a time");
+  }, LIMIT);
+
+  test("credits that somebody has to buy are none, and too many requests at once neither", async () => {
+    const { bench, monad } = setUp();
+    const id = await monad.open();
+    bench.model.refuse = {
+      status: 429,
+      body: { error: { type: "usage_limit_reached", message: "over", plan_type: "business" } },
+      headers: { "x-codex-rate-limit-reached-type": "workspace_member_credits_depleted", ...NO_CREDITS },
+    };
+    const broke = await prompt(monad, id);
+    expect([broke instanceof LimitReachedError, (broke as Error).message]).toEqual([false, "Your workspace is out of credits. Ask your workspace owner to refill in order to continue."]);
+    bench.model.refuse = { status: 429, body: { error: { type: "rate_limit_exceeded", code: "rate_limit_exceeded", message: "Slow down" } } };
+    const error = await prompt(monad, id);
+    expect([error instanceof LimitReachedError, (error as Error).message]).toEqual([false, "Codex could not finish this answer. What it says about it is above."]);
+  }, LIMIT);
+
+  /** The adapter's answer as the message is on its way. Codex can refuse one before it has begun a turn with it. */
+  const answers = (meanwhile: () => unknown) => {
+    const spy = spyOn(AcpClientBackend.prototype, "prompt").mockImplementationOnce(async (_params, beforeSend) => {
+      beforeSend();
+      await meanwhile();
+      throw new LimitReachedError(-32003, "You've hit your usage limit.", { poolId: "codex" }, "2100-01-01T00:00:00.000Z");
+    });
+    closers.push(() => spy.mockRestore());
+  };
+
+  test("that Codex says before it has the message: the words are the same, and the message does not wait", async () => {
+    const { monad } = setUp();
+    const id = await monad.open();
+    answers(() => {});
+    monad.send(id, "one");
+    await monad.idle(id);
+    expect([monad.told(id), monad.manager.queue(id).prompts]).toEqual([["prompt: one", "error: You've hit your usage limit."], []]);
+  }, LIMIT);
+
+  test("that comes after a stop: the answer was stopped", async () => {
+    const { monad } = setUp();
+    const id = await monad.open();
+    answers(() => monad.manager.cancel(id));
+    monad.send(id, "one");
+    await monad.idle(id);
+    expect(monad.told(id)).toEqual(["prompt: one", "turn_ended: cancelled"]);
+  }, LIMIT);
+});
 
 test("an answer that fails in a chat with a picture: every later message has it again, so the log says what to do until the model has answered", async () => {
   const { bench, monad } = setUp();
