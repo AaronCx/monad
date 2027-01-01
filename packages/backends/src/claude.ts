@@ -1337,6 +1337,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       hasUltracode: (mode) => changed === undefined && vendorHasUltracode({ ...traits, mode }),
       plans: hooks.lastVendorMode?.() === CLAUDE_HARNESS.decides?.planMode,
       command,
+      program: "Claude Code",
       cwd: record.cwd,
       env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, record.pr === undefined, signal)), ...changed?.env },
       monadSessionId: record.id,

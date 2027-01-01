@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
-import { isRunning } from "../codex/start.ts";
+import { isRunning } from "../process-tree.ts";
 
 /**
  * opencode's own server: a second process of the same program, which the one that monad starts starts, and which does the work.

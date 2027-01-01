@@ -3,13 +3,15 @@ import { existsSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { createClaudeBackend, resolveClaudeAgentBin } from "../src/index.ts";
+import { chat } from "./fixtures/chat.ts";
 import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./fixtures/real-vendor.ts";
 import { closeVendor, makePlace, type Place } from "./fixtures/vendor-turn.ts";
 
 /**
  * A session that is closed while the pinned Claude Code starts for a message of it, or is opened again for one: the
  * message reaches no model, nothing is written, and no process of the vendor's stays. packages/engine/test/
- * session-close.test.ts has every such moment, with a vendor that is not real.
+ * session-close.test.ts has every such moment, with a vendor that is not real. And one that is closed while a command
+ * of Claude's runs, which Claude Code ends, and nobody else can.
  *
  * Not on Windows (fixtures/real-vendor.ts).
  */
@@ -93,10 +95,10 @@ for (const [mode, why] of [["fix", RESTART], ["interactive", RESTART], ["interac
       });
       await until(() => started().length > before, "the start of Claude Code");
       await manager.close(id);
+      expect(running()).toEqual([]);
 
       const kinds = () => store.replay(id).map(({ kind }) => kind);
       await until(() => over || kinds().includes("permission_requested"), "what became of the message");
-      await until(() => running().length === 0, "the end of Claude Code");
       expect([api.sent.filter((sent) => sent.includes("LATE")).length, existsSync(join(place.cwd, "late.txt"))]).toEqual([0, false]);
       expect([store.get(id)?.status, manager.openQuestions(id), manager.activeBackends()]).toEqual(["closed", 0, []]);
       expect(kinds().filter((kind) => kind.startsWith("permission"))).toEqual([]);
@@ -110,4 +112,37 @@ for (const [mode, why] of [["fix", RESTART], ["interactive", RESTART], ["interac
       api.stop();
     }
   });
+}
+
+/** A command that goes on until somebody ends it, and says which process it is. */
+const goesOn = (more: string): ToolCall => ({
+  name: "Bash",
+  input: { command: `${more} echo $$ > '${place.marks}/command'; while :; do date > '${place.marks}/runs'; sleep 0.05; done`, description: "d", run_in_background: true },
+});
+const command = () => Number(readFileSync(join(place.marks, "command"), "utf8"));
+/** Whoever started a process. */
+const parentOf = (pid: number) => Number(Bun.spawnSync(["ps", "-o", "ppid=", "-p", String(pid)]).stdout.toString());
+
+for (const [how, more] of [["", ""], [", also one that does not listen", "trap '' TERM;"]] as const) {
+  for (const isKilled of [false, true]) {
+    test.skipIf(VENDOR === undefined)(`${isKilled ? "its adapter was killed" : "closed"} while a command runs in the background: Claude Code has ended it by the end of the close${how}`, async () => {
+      const session = await chat(place, [goesOn(more)]);
+      try {
+        await session.send("one");
+        await until(() => existsSync(join(place.marks, "runs")), "the command");
+        const [claude] = running() as [number];
+        if (isKilled) {
+          process.kill(parentOf(claude), "SIGKILL");
+        }
+        await session.manager().close(session.id);
+        expect([running(), alive(command())]).toEqual([[], false]);
+      } finally {
+        // Only a test that failed has left one.
+        for (const pid of [...running(), command()].filter(alive)) {
+          process.kill(pid, "SIGKILL");
+        }
+        await session.close();
+      }
+    });
+  }
 }

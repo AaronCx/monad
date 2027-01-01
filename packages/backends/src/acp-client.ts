@@ -40,7 +40,7 @@ import {
   WORKTREE_META_KEY,
 } from "@aaroncx/protocol";
 import type { AcpHarness, VendorDecides } from "./harness.ts";
-import { signalTree } from "./process-tree.ts";
+import { childrenOf, endPrograms, type Running, signalTree } from "./process-tree.ts";
 
 /** _meta key that a permission request has between the vendor's stream and handlePermission: the request as it was sent. */
 const SENT_META_KEY = "monad.sh/sent";
@@ -234,6 +234,11 @@ export interface AcpClientBackendOptions {
    * spawned once per monad session and owns exactly one vendor session.
    */
   command: string[];
+  /**
+   * What that child starts for the work, as monadd's log calls it: Claude Code behind its adapter. It works in the session's folder, so
+   * close() waits for its end too. Absent where the backend around this one sees to that (Codex).
+   */
+  program?: string;
   /** Working directory for the child process and for session/new. */
   cwd: string;
   /** Where the child process starts, for one that reads settings there and has the session's folder from session/new alone. */
@@ -406,10 +411,14 @@ export class AcpClientBackend implements SessionBackend {
    * notifications, so clearing the flag when load resolves is safe.
    */
   private restoring = false;
-  /** Set by the first close(); settles once the vendor process has exited. */
+  /** Set by the first close(); settles once the vendor process has exited, and its programs are gone. */
   private closing?: Promise<void>;
   /** Aborts once the vendor process has exited. */
   private readonly exited = new AbortController();
+  /** The program that the vendor process has started (AcpClientBackendOptions.program), and what else, as noteProgram saw them last. */
+  private programs: Running[] = [];
+  /** Settles once the vendor process has exited, and then those, also where nobody closes this. */
+  private readonly gone: Promise<void>;
   /**
    * Mode ids the vendor offered in its last session/new or session/load
    * response (`modes.availableModes`), undefined when it offered none.
@@ -450,11 +459,13 @@ export class AcpClientBackend implements SessionBackend {
     this.options = options;
     this.plans = options.plans ?? false;
     this.proc = proc;
-    const gone = () => {
+    const exited = () => {
       this.exited.abort();
       this.workflow?.reject(new Error(WORKFLOW_LOST));
+      // One that a signal ended, its own crash or monad's SIGKILL, has told its programs nothing. claude-agent-acp does as it ends by itself.
+      return endPrograms(this.programs, proc.signalCode === null, options.program ?? "");
     };
-    proc.exited.then(gone, gone);
+    this.gone = proc.exited.then(exited, exited);
   }
 
   /** Spawns the vendor agent, connects, and runs initialize. */
@@ -476,7 +487,7 @@ export class AcpClientBackend implements SessionBackend {
         backend.handlePermission(ctx.params, ctx.signal),
       )
       .connect(stream);
-    options.signal?.addEventListener("abort", () => backend.connection.close(), { once: true });
+    options.signal?.addEventListener("abort", () => backend.disconnect(), { once: true });
     try {
       const { clientInfo } = options;
       backend.init = await backend.connection.agent.request(methods.agent.initialize, { ...INITIALIZE, ...(clientInfo && { clientInfo }) });
@@ -813,6 +824,7 @@ export class AcpClientBackend implements SessionBackend {
       await this.setVendorMode(decides.planMode, "interactive");
       this.mustBeIn(decides.planMode);
     }
+    this.noteProgram(); // Should the vendor's process crash from here on. Before the first message its program ends with its input.
     beforeSend(); // A cancel that came meanwhile too: the vendor had no turn to cancel, and the message must not follow it.
     if (this.plans && this.modeId !== undefined && this.modeId !== this.options.harness.decides?.planMode) {
       // This message tells the model that it may act, so the plan is over. The vendor does not report a mode that monad set, and
@@ -850,8 +862,11 @@ export class AcpClientBackend implements SessionBackend {
   }
 
   /**
-   * Closes the connection and reaps the child (SIGKILL after a grace period).
-   * Every caller waits for the vendor process to exit, not only the first:
+   * Closes the connection and reaps the child (SIGKILL after a grace period),
+   * and then the program that it started (endPrograms): whoever goes on in
+   * the folder after this is alone in it. Together that is nine seconds at
+   * most. On Windows it waits for the child alone.
+   * Every caller waits for all of it, not only the first:
    * the daemon's shutdown can find a session close still in progress, and
    * monadd exits right after it, taking the pending SIGKILL along.
    */
@@ -861,8 +876,26 @@ export class AcpClientBackend implements SessionBackend {
   }
 
   private async stop(): Promise<void> {
-    this.connection?.close();
+    this.disconnect();
     await endVendor(this.proc);
+    await this.gone;
+  }
+
+  /** Closes the connection, at which the vendor's process ends. So its program is looked for before. */
+  private disconnect(): void {
+    this.noteProgram();
+    this.connection?.close();
+  }
+
+  /**
+   * Keeps which programs the vendor's process has started: it can start another one while it runs. Once it has ended nobody can tell any
+   * more, nor may anybody ask, since its number can be another's. Where it ends just now none are found, and those from before count.
+   */
+  private noteProgram(): void {
+    if (this.options.program !== undefined && this.proc.exitCode === null && this.proc.signalCode === null) {
+      const found = childrenOf(this.proc.pid);
+      this.programs = found.length > 0 ? found : this.programs;
+    }
   }
 
   private handleToldOn({ subtype, state, tasks }: Json): void {

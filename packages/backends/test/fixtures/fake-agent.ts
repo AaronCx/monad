@@ -149,6 +149,12 @@
  *                  0.117.1 does ("claude auth status", and what that starts),
  *                  logged as "child" with its pid once it ignores SIGTERM.
  *                  It runs on for two minutes, also when this process ends
+ *   --program=<ms> session/new and session/load start a program first, as
+ *                  claude-agent-acp starts Claude Code, logged as "program"
+ *                  with its pid. It ends <ms> milliseconds after a SIGTERM,
+ *                  with "never" only after two minutes, and not because this
+ *                  process is gone. As the adapter does, this process hands a
+ *                  SIGTERM on and ends with code 0; a SIGKILL it cannot
  *   --log=<file>   append one JSON line per process start, auth/status,
  *                  session/new, session/load, session/set_config_option,
  *                  session/prompt and session/cancel to <file>, with the
@@ -307,6 +313,24 @@ async function holdIfAsked(method: string): Promise<void> {
 
 if (process.argv.includes("--ignore-sigterm") && process.platform !== "win32") {
   process.on("SIGTERM", () => {});
+}
+
+const programEnds = flagValue("program");
+
+/** For --program. */
+async function startProgram(): Promise<void> {
+  if (programEnds === undefined) {
+    return;
+  }
+  const end = programEnds === "never" ? "" : `setTimeout(() => process.exit(), ${Number(programEnds)})`;
+  const code = `process.on("SIGTERM", () => { ${end} }); console.log("ready"); setTimeout(() => process.exit(), 120_000)`;
+  const program = Bun.spawn([process.execPath, "-e", code], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  await program.stdout.getReader().read(); // Before that a SIGTERM would end it.
+  process.on("exit", () => program.kill("SIGTERM"));
+  log({ method: "program", pid: program.pid });
+}
+if (programEnds !== undefined && !process.argv.includes("--ignore-sigterm")) {
+  process.on("SIGTERM", () => process.exit(0));
 }
 
 /** For --stale-mode-reports: the mode a session's next set_mode calls report, and how many more do. */
@@ -901,6 +925,7 @@ const app = agent({ name: "fake-agent" })
     return answer;
   })
   .onRequest(methods.agent.session.new, async (ctx) => {
+    await startProgram();
     const sessionId = `fake-vendor-${crypto.randomUUID()}`;
     sessions.add(sessionId);
     cwdBySession.set(sessionId, ctx.params.cwd);
@@ -920,6 +945,7 @@ const app = agent({ name: "fake-agent" })
     if (failLoad || noLoad) {
       throw RequestError.internalError(undefined, "fake-agent: session/load failed");
     }
+    await startProgram();
     const sessionId = ctx.params.sessionId;
     sessions.add(sessionId);
     cwdBySession.set(sessionId, ctx.params.cwd);
