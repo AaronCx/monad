@@ -6,7 +6,7 @@ import { daemonPairingControl } from "./app-control.ts";
 import { ensureDaemon } from "./daemon.ts";
 import { noWayLeft } from "./expose.ts";
 import { addressesOf, type Asked, askRelay, isPublic, isSameHost, placeText } from "./relay-ask.ts";
-import { endsLineTo, forgetSaved, hostOf, type Note, othersThan, readNote, type Saved, savedOf, savedOnes, uninstalls, writeNote } from "./relay-note.ts";
+import { forgetSaved, hostOf, type Note, othersThan, readNote, type Saved, savedOf, savedOnes, uninstalls, writeNote } from "./relay-note.ts";
 import { ANSWERED_BEFORE, howOrdered, orderRelay, portsText, withoutTerminal } from "./relay-order.ts";
 import { clipboardProgram, feed, pastedScript, sayOfScript, toTerminal } from "./relay-paste.ts";
 import {
@@ -25,7 +25,7 @@ import {
   USUAL_PORT,
 } from "./relay-reach.ts";
 import { BUN_VERSION, type Look, parseLook, RELAY_SHA256, remoteCommand, type Rights, serverScript } from "./relay-server.ts";
-import { callOnly, callsOf, moveText, ONE_ONLY, type RelayMove, relayLines, relayMove, whatStays, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
+import { callOnly, callsOf, isSilent, moveText, ONE_ONLY, type RelayMove, relayLines, relayMove, whatStays, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
 import { isSshTarget, Ssh } from "./ssh.ts";
 import { isUsualStateDir } from "./starter.ts";
 import { starterHere, starterInUse } from "./starters.ts";
@@ -252,6 +252,7 @@ function plan(
     mine: boolean;
     onlyIPv6: boolean;
   },
+  ways: WaysResponse,
   devices: readonly DeviceSummary[],
 ): string {
   const there = look.computers.length - (mine ? 1 : 0);
@@ -296,14 +297,14 @@ function plan(
       ? []
       : [
           ...(before === move.keeps
-            ? moveText(move, devices)
+            ? moveText(ways, move, devices)
             : isRenamed
               ? [`It calls the relay at ${before} now. That is this same one by another name, so a phone that knows it by that goes on finding this computer there.`]
               : devices.length === 0
                 ? [`It calls the relay at ${before} now, and will not any more. No phone is paired that could know that one.`]
                 : [
                     `It calls the relay at ${before} now, and will not any more. A phone that is out at this moment does not find this computer until it is at home or in Tailscale once, because it hears of the new one only there.`,
-                    ...(move.keeps === undefined ? [] : [`It goes on calling the old relay at ${move.keeps}, so a phone that has heard of no later one finds it there.`]),
+                    ...(move.keeps === undefined ? [] : [`It goes on calling the old relay at ${move.keeps}, so a phone that has heard of no later one finds it there${isSilent(ways.relayBefore) ? " once that one answers again" : ""}.`]),
                   ]),
           ...(left.length === 0 && !isKnown ? ["If that one is on another server, it goes on running there until you stop it."] : []),
         ]),
@@ -446,7 +447,7 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       keep: () => writeNote(home, { saved: noted, before: others[0] }),
     };
     const mine = own !== undefined && look.computers.includes(own);
-    say(`\n${plan({ ...put, mine, onlyIPv6: where.addresses.every(isIPv6) }, devices)}`);
+    say(`\n${plan({ ...put, mine, onlyIPv6: where.addresses.every(isIPv6) }, now.ways, devices)}`);
     if (!(await agreed(deps, flags.yes, "install"))) {
       return 1;
     }
@@ -810,7 +811,7 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
     }
   }
   if (now.ways.relayBefore) {
-    whoHeard(now.ways, await control.devices(), (old) => endsLineTo(home, old)).forEach(say);
+    whoHeard(now.ways, await control.devices(), home).forEach(say);
   }
   if (flags.server === undefined) {
     if (saved === undefined) {

@@ -126,3 +126,9 @@ export function endsLineTo(home: string, address: string): string {
   const one = savedAt(home, address);
   return one === undefined ? `monad device unexpose --relay ${address}` : uninstalls(one);
 }
+
+/** The command that makes the relay at `address` the present one again, while monadd still calls it beside another one. */
+export function goesBackTo(home: string, address: string): string {
+  const one = savedAt(home, address);
+  return one === undefined ? `monad device expose --relay ${address}` : `monad relay install ${one.server ?? `--address ${hostOf(one)}`}`;
+}

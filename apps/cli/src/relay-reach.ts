@@ -3,8 +3,8 @@ import { type AppKeys, appKeysPath, ensureAppKeys, readAppKeys } from "@aaroncx/
 import { relayName, relayPlace, type RelayStanding } from "@aaroncx/protocol";
 import type { PairingControl } from "./app-control.ts";
 import { addressesOf, type Asked, askRelay, NOT_LET_IN, placeText } from "./relay-ask.ts";
-import { endsLineTo, hostOf, type Saved, uninstalls } from "./relay-note.ts";
-import { type RelayMove, relayLines, whoHeard, whyNot } from "./relay-way.ts";
+import { hostOf, type Saved, uninstalls } from "./relay-note.ts";
+import { isSilent, phoneSteps, type RelayMove, relayLines, whoHeard, whyNot } from "./relay-way.ts";
 import type { Ssh } from "./ssh.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
@@ -129,22 +129,6 @@ const RESTART = {
   "by-hand": "nobody calls it until monadd runs again: monad daemon start.",
 };
 
-/**
- * Only the phone can show that the way is open from everywhere. Each step is there because without it the try would say nothing. While monadd
- * calls the old relay too, the phone's own words would be the same for both, so then this computer says which one it was.
- */
-const phoneSteps = (moves: boolean): string[] => [
-  "Your phone is still to try. monad cannot see from here whether it gets to the server.",
-  moves
-    ? "  1. Open monad on the phone, wherever it is, and leave it open until monad device list says here that it has heard of the new relay."
-    : "  1. At home, or with Tailscale on, open monad on the phone, open Settings, and leave it open until the line under this computer names the relay.",
-  "  2. Switch off Wi-Fi on the phone, and Tailscale too if it is there.",
-  moves
-    ? "  3. Open monad again. monad device list now says that it came through the new one."
-    : "  3. Open monad again. In Settings the line under this computer now says that it comes through the relay.",
-  "If it does, it works over mobile data. A hotel or an office can still have a network that lets nothing of this through.",
-];
-
 /** A relay that answers this computer, and what is said of it that depends on how it came to its server. */
 export interface Answering {
   /** Where phones are to find it, and where monadd calls it: host and port. */
@@ -254,13 +238,13 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
     say("No phone is paired with this computer yet, and none pairs through a relay. Run monad device expose --home, then monad device pair, with the phone in the same network.");
   }
   const { relayBefore } = told.ways;
-  say(phoneSteps(relayBefore !== undefined).join("\n"));
+  say(phoneSteps(told.ways, home).join("\n"));
   say("");
   if (relayBefore) {
     say(
-      `Until you end that, monadd calls the old relay at ${relayBefore.address} too, and whoever runs that one goes on seeing when a phone and this computer talk, and both network addresses. Do not end it before a phone came through the new one.`,
+      `Until you end that, monadd calls the old relay at ${relayBefore.address} too, and whoever runs that one goes on seeing when a phone and this computer talk, and both network addresses.${isSilent(relayBefore) ? "" : " Do not end it before a phone came through the new one."}`,
     );
-    whoHeard(told.ways, await control.devices(), (old) => endsLineTo(home, old)).forEach(say);
+    whoHeard(told.ways, await control.devices(), home).forEach(say);
   }
   [...words.left, ...words.next].forEach(say);
   return 0;

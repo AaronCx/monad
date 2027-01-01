@@ -5,7 +5,6 @@ import { ensureDaemon } from "./daemon.ts";
 import { exposeDoor, parseExposeFlags, tailscaleForExpose, unexposeDoor } from "./expose.ts";
 import { exposeHome, homeLine, unexposeHome } from "./home-door.ts";
 import { pairDevice } from "./pair.ts";
-import { endsLineTo } from "./relay-note.ts";
 import { exposeRelay, relayLines, unexposeRelay, whoHeard } from "./relay-way.ts";
 import { displayText, localTime, nameKey } from "./render.ts";
 import { processTerminal, type Terminal } from "./terminal.ts";
@@ -62,7 +61,7 @@ export async function listDevices(control: PairingControl, terminal: Terminal, h
   terminal.write(devices.length === 0 ? "No phone is paired. monad device pair pairs one.\n" : `${deviceTable(devices).join("\n")}\n`);
   // An older monadd knows no ways, and says so.
   const now = await control.ways();
-  for (const line of now.ok ? [...homeLine(now.ways), ...relayLines(now.ways), ...whoHeard(now.ways, devices, (old) => endsLineTo(home, old))] : []) {
+  for (const line of now.ok ? [...homeLine(now.ways), ...relayLines(now.ways), ...whoHeard(now.ways, devices, home)] : []) {
     terminal.write(`${line}\n`);
   }
   return 0;
