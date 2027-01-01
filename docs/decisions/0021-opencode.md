@@ -53,9 +53,8 @@ All of it is in `packages/backends/src/opencode`:
 | `calls.ts`, `patch.ts` | what a person reads of a question, and what monad refuses by itself |
 | `trial.ts` | monad's own model, and the trial |
 | `start.ts` | `prepareOpencodeStart`: all that a start needs, and `strange()`, which says why opencode may not go on |
-| `server.ts` | ends opencode's second process where it hangs |
 | `backend.ts` | the conversation: `createOpencodeBackend`, a `BackendFactory` like the others |
-| `run.ts` | one start after the other, and a start with its trial, for a session and for a look |
+| `run.ts` | one start after the other, and a start with its trial, for a session and for a look. `AcpClientBackend` ends opencode's second process with it, also where that hangs |
 | `look.ts`, `ask.ts` | how opencode stands, and what monad asks it without a session, with no way out of the computer |
 | `models.ts` | the list to choose from: who gets the chat, how it is paid, the bound, the efforts |
 | `sign-in.ts` | the ways to sign in, opencode's own sign-in and sign-out, and the mark that says that either was |

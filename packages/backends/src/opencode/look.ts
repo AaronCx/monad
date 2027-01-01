@@ -8,7 +8,6 @@ import { machinePlaces, machineSettings } from "./home.ts";
 import { leftOut, type OpencodeModel, offerOf, readyWith, whyNotOn } from "./models.ts";
 import { opencodeUnavailable, requireOpencodeAsPinned, resolveOpencode } from "./program.ts";
 import { startTried } from "./run.ts";
-import { endServer } from "./server.ts";
 import { signInMark } from "./sign-in.ts";
 import { toldModels } from "./told.ts";
 import type { Heard } from "./trial.ts";
@@ -45,9 +44,8 @@ async function lookInside(options: AskOptions): Promise<OpencodeModel[]> {
     const models = await modelsOf(start, env, signal);
     if (offerOf(models).models.length > 0) {
       const heard: Heard = { updates: [], questions: [] };
-      const { acp, server } = await startTried(start, { env, id: "look", hooks: listening(heard), heard, stderr: "ignore", signal });
+      const acp = await startTried(start, { env, id: "look", hooks: listening(heard), heard, stderr: "ignore", signal });
       await acp.close().catch(() => {});
-      await endServer(server, start.command);
     }
     return models;
   });

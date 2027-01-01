@@ -21,7 +21,6 @@ import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
 import { asksForModels, nameOf, OPENCODE_PROVIDERS, reason, signInAt } from "./home.ts";
 import { startTried } from "./run.ts";
-import { endServer } from "./server.ts";
 import { signInMark } from "./sign-in.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "./start.ts";
 import { noteTold } from "./told.ts";
@@ -159,8 +158,8 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
           }
         },
       };
-      const { acp, server } = await startTried(ready, { env: options.env, id: record.id, hooks: ours, heard, stderr, signal });
-      backend = new OpencodeBackend(acp, server, ready, hooks, provider, () => offered);
+      const acp = await startTried(ready, { env: options.env, id: record.id, hooks: ours, heard, stderr, signal });
+      backend = new OpencodeBackend(acp, ready, hooks, provider, () => offered);
       await converse(acp, record.agentSessionId, hooks);
       await wholeList(acp, signal);
       acp.noteOffer();
@@ -235,7 +234,6 @@ class OpencodeBackend implements SessionBackend {
 
   constructor(
     private readonly acp: AcpClientBackend,
-    private readonly server: number | undefined,
     private readonly start: OpencodeStart,
     private readonly hooks: BackendHooks,
     /** Who gets the chat, by opencode's name for them. */
@@ -448,10 +446,7 @@ class OpencodeBackend implements SessionBackend {
   }
 
   close(): Promise<void> {
-    this.closing ??= this.acp
-      .close()
-      .then(() => endServer(this.server, this.start.command))
-      .finally(() => this.start.dispose());
+    this.closing ??= this.acp.close().finally(() => this.start.dispose());
     return this.closing;
   }
 
