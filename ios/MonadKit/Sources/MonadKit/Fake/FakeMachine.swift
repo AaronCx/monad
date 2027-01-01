@@ -1917,7 +1917,7 @@ public actor FakeMachine: Transport {
     private func askAgain(_ session: String, _ why: AsksAgain, by device: String? = nil) {
         guard let summary = talks[session]?.summary, let word = summary.permissions, word != .ask else { return }
         // A message that has not left yet goes to an agent that asks.
-        let isStopped = word == .auto && ![.closed, .restart].contains(why) && turns[session] != nil && unsent[session] == nil
+        let isStopped = word == .auto && ![.closed, .restart, .handover].contains(why) && turns[session] != nil && unsent[session] == nil
         if isStopped { interrupt(session, by: device) }
         permissions.chosen[session] = nil
         talks[session]?.summary.permissions = .ask
