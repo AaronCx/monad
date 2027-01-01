@@ -399,6 +399,8 @@ private typealias Turns = Studio.Turns
             // What stands behind the path has no say in it.
             ("POST", "/app/v1/sessions?permissions=auto", 2 << 20), ("POST", "\(session)/prompt?permissions=skip", 2 << 20),
             ("POST", "\(session)/asking?permissions=skip", 64 << 10), ("POST", "\(session)/cancel?permissions=skip", 64 << 10),
+            // A photo goes there, and only its hash when it is asked for.
+            ("POST", "/app/v1/attachments", 1_500_000), ("POST", "/app/v1/attachments/read", 64 << 10),
         ]
         for (method, target, limit) in limits {
             #expect(Courier.largestBody(method, target) == limit, "\(method) \(target)")

@@ -3,6 +3,7 @@ import {
   DaemonInfoSchema,
   DaemonStatusSchema,
   ERROR_NOTIFICATION_METHOD,
+  ErrorPayloadSchema,
   EventKindSchema,
   EventRecordSchema,
   ListSessionsResponseSchema,
@@ -169,6 +170,53 @@ describe("daemon discovery and extension notification schemas", () => {
       agentSessionId: "vendor-123",
     });
     expect(parsed.agentSessionId).toBe("vendor-123");
+  });
+});
+
+describe("the error event that says that another AI has the session", () => {
+  const handover = {
+    why: "limit",
+    from: { backend: "claude-acp", model: "opus", effort: "high", name: "Claude" },
+    to: { backend: "codex-acp", name: "Codex" },
+    until: "2027-01-07T13:00:00.000Z",
+    said: "You've hit your session limit",
+    prompt: 7,
+  };
+  const parse = (change: Record<string, unknown>) =>
+    ErrorPayloadSchema.safeParse({ message: "Claude is at its limit.", notice: true, handover: { ...handover, ...change } });
+
+  test("keeps both with what each runs on, and the vendor's time and words where it gave them", () => {
+    expect(parse({}).data?.handover).toEqual(handover as never);
+    expect(parse({ why: "back", until: undefined, said: undefined, prompt: undefined }).success).toBe(true);
+    expect(parse({ until: undefined, said: undefined, neverGotIt: true }).data?.handover?.neverGotIt).toBe(true);
+    // What a newer monad wrote still reads, as the backend of `turn` does.
+    expect(parse({ to: { backend: "later:future/x", name: "x" } }).success).toBe(true);
+  });
+
+  test("and nothing that a reader could not go by", () => {
+    for (const change of [{ why: "bored" }, { from: undefined }, { to: { backend: "codex-acp" } }, { to: { backend: "", name: "Codex" } }, { until: "Thursday" }, { said: 1 }, { neverGotIt: false }, { prompt: 0 }]) {
+      expect([change, parse(change).success]).toEqual([change, false]);
+    }
+  });
+});
+
+describe("the end of a turn at a limit where nobody goes on", () => {
+  const limit = { name: "Claude", until: "2027-01-01T13:00:00.000Z", next: "nobody" };
+  const parse = (change: Record<string, unknown>) =>
+    ErrorPayloadSchema.safeParse({ message: "Claude is at its limit.", turn: { backend: "claude-acp" }, limit: { ...limit, ...change } });
+
+  test("says who is at it, until when where that is known, and by one of three words why nobody does", () => {
+    for (const next of ["off", "nobody", "not_here"]) {
+      expect(parse({ next }).data?.limit).toEqual({ ...limit, next } as never);
+    }
+    expect(parse({ until: undefined }).success).toBe(true);
+    expect(ErrorPayloadSchema.safeParse({ message: "It fell over." }).data).toEqual({ message: "It fell over." });
+  });
+
+  test("and nothing that a reader could not go by", () => {
+    for (const change of [{ next: "later" }, { next: undefined }, { name: undefined }, { name: 1 }, { until: "Thursday" }]) {
+      expect([change, parse(change).success]).toEqual([change, false]);
+    }
   });
 });
 

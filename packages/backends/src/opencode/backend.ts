@@ -4,6 +4,7 @@ import {
   type BackendFactory,
   type BackendHooks,
   BackendSetupError,
+  LimitReachedError,
   modelProvider,
   NEEDS_MODEL,
   type RunOptions,
@@ -12,14 +13,14 @@ import {
 } from "@aaroncx/engine";
 import { NO_ENDS_ANSWER_META_KEY } from "@aaroncx/protocol";
 import type { AcpClientBackend } from "../acp-client.ts";
-import { WRITE_TO_GO_ON } from "../codex/backend.ts";
+import { beginsAnew, WRITE_TO_GO_ON } from "../codex/backend.ts";
 import { GateError } from "../codex/gate.ts";
+import { QUOTA_EXCEEDED } from "../limit.ts";
 import { orAPicture } from "../vendor-pictures.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
 import { asksForModels, nameOf, OPENCODE_PROVIDERS, reason, signInAt } from "./home.ts";
 import { startTried } from "./run.ts";
-import { endServer } from "./server.ts";
 import { signInMark } from "./sign-in.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "./start.ts";
 import { noteTold } from "./told.ts";
@@ -42,8 +43,6 @@ const START_LIMIT_MS = 30_000;
 const INTERNAL = -32603;
 const NOT_SIGNED_IN = -32000;
 const NOT_THERE = -32602;
-/** opencode's code for a provider that wants money first. Its message is the provider's, for a person. */
-const LIMIT_REACHED = -32003;
 /** opencode's name for the error that nobody is there for the model of the chat. */
 const NO_ROUTE = "provider.no-route";
 /** Its name for the error that its own server is gone. The process that says so ends too, a moment later. */
@@ -66,7 +65,8 @@ const unseen = (title: string): string =>
   `opencode did something that you did not say yes to, or went past monad's gate: ${title.slice(0, 200)}\nThe opencode that monad was tested with does not do that, so monad ended it. Look at what it did before you go on.`;
 const notAtGate = (title: string): string =>
   `A command of opencode's was not at monad's gate when its time was up: ${title.slice(0, 200)}\nMostly the computer was too busy to start it in that time, and then it did not run. monad ended opencode to be sure. Look at what it did before you go on.`;
-const LEFT_RUNNING = "A command of opencode's took longer than its limit, and monad ended it and opencode. Your next message starts opencode again.";
+const TOOK_LONGER = "A command of opencode's took longer than its limit, and monad ended it and opencode.";
+const LEFT_RUNNING = `${TOOK_LONGER} Your next message starts opencode again.`;
 const ONLY_THESE = "monad gives opencode only text and pictures. A file or a link in a message would be read without a question. Name the file in the text, and opencode reads it itself.";
 const TOO_LARGE =
   "opencode said more at once than monad takes, which is 32 MB. The change of a large file does that: opencode shows it with the whole text of before and of after. What it did until then is done. Your next message starts it again.";
@@ -159,8 +159,8 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
           }
         },
       };
-      const { acp, server } = await startTried(ready, { env: options.env, id: record.id, hooks: ours, heard, stderr, signal });
-      backend = new OpencodeBackend(acp, server, ready, hooks, provider, () => offered);
+      const acp = await startTried(ready, { env: options.env, id: record.id, hooks: ours, heard, stderr, signal });
+      backend = new OpencodeBackend(acp, ready, hooks, provider, () => offered);
       await converse(acp, record.agentSessionId, hooks);
       await wholeList(acp, signal);
       acp.noteOffer();
@@ -203,7 +203,7 @@ async function converse(acp: AcpClientBackend, known: string | undefined, hooks:
   }
   await acp.newSession();
   if (known !== undefined) {
-    hooks.onError({ message: "opencode does not have this conversation any more, so it does not know what was said before. A new one begins here.", agentSessionId: known });
+    hooks.onError({ message: beginsAnew("opencode does not have this conversation any more", hooks), agentSessionId: known });
   }
 }
 
@@ -235,7 +235,6 @@ class OpencodeBackend implements SessionBackend {
 
   constructor(
     private readonly acp: AcpClientBackend,
-    private readonly server: number | undefined,
     private readonly start: OpencodeStart,
     private readonly hooks: BackendHooks,
     /** Who gets the chat, by opencode's name for them. */
@@ -390,6 +389,7 @@ class OpencodeBackend implements SessionBackend {
     this.mayRunOn(this.wanted);
     let isSent = false;
     let kept: unknown;
+    let why: unknown; // Why the answer failed, if it did.
     this.calls.begin();
     this.yes.clear();
     this.titles.clear();
@@ -419,14 +419,17 @@ class OpencodeBackend implements SessionBackend {
       if (isSent && this.stopped) {
         return { stopReason: "cancelled" };
       }
-      throw error === kept ? error : this.failed(error, isSent);
+      why = error === kept ? error : this.failed(error, isSent);
+      throw why;
     } finally {
       this.answering = false;
       clearTimeout(this.stopLimit);
       this.stopLimit = undefined;
       this.last ??= isSent && this.closing === undefined ? this.start.strange()?.message : undefined;
       if (this.last !== undefined) {
-        if (isSent) {
+        if (isSent && this.last === LEFT_RUNNING && why instanceof LimitReachedError) {
+          why.leftBehind = { stays: { message: LEFT_RUNNING }, ends: { message: TOOK_LONGER } }; // Another AI can get the next message.
+        } else if (isSent) {
           this.hooks.onError({ message: this.last });
         }
         // opencode first: it would tell the model of a command that ends.
@@ -448,10 +451,7 @@ class OpencodeBackend implements SessionBackend {
   }
 
   close(): Promise<void> {
-    this.closing ??= this.acp
-      .close()
-      .then(() => endServer(this.server, this.start.command))
-      .finally(() => this.start.dispose());
+    this.closing ??= this.acp.close().finally(() => this.start.dispose());
     return this.closing;
   }
 
@@ -481,13 +481,12 @@ class OpencodeBackend implements SessionBackend {
       this.end();
       return saying((code === NOT_SIGNED_IN ? notTaken : signedOut)(this.provider));
     }
-    if (code === LIMIT_REACHED) {
-      return saying(messageOf(error));
+    // With that code the message is the provider's, for a person, be it about money or about a limit.
+    const known = code === QUOTA_EXCEEDED ? messageOf(error) : messageOf(error).startsWith(NOT_READ) ? PICTURE_NOT_READ : undefined;
+    if (known === undefined) {
+      console.error(`monadd: opencode did not finish an answer: ${messageOf(error)} ${JSON.stringify((error as RequestError).data ?? {})}`);
     }
-    if (messageOf(error).startsWith(NOT_READ)) {
-      return saying(PICTURE_NOT_READ);
-    }
-    console.error(`monadd: opencode did not finish an answer: ${messageOf(error)} ${JSON.stringify((error as RequestError).data ?? {})}`);
-    return saying(FAILED + orAPicture(this.hooks, PICTURE_NOT_READ));
+    const sentence = known ?? FAILED + orAPicture(this.hooks, PICTURE_NOT_READ);
+    return error instanceof LimitReachedError ? new LimitReachedError(INTERNAL, sentence, undefined, error.until) : saying(sentence);
   }
 }

@@ -34,7 +34,7 @@ const asked = () =>
 /** Claude's row, started as `bun fake-agent.ts <flags>`. */
 const fake = (...flags: string[]): AcpHarness => ({
   ...CLAUDE,
-  command: () => [process.execPath, FIXTURE, `--log=${logFile()}`, ...flags],
+  command: () => ({ argv: [process.execPath, FIXTURE, `--log=${logFile()}`, ...flags] }),
 });
 const look = (harness: AcpHarness, options: { signal?: AbortSignal; limitMs?: number } = {}) =>
   lookAtHarness(harness, { cwd: dir, signal: new AbortController().signal, ...options });
@@ -84,6 +84,18 @@ test.each<[string, HarnessLook]>([
   expect(isGone(calls[0]?.pid as number)).toBe(true);
 });
 
+test.each([
+  ["account", false],
+  ["api_key", false],
+  ["external", true],
+  ["gateway", true],
+  ["a_kind_of_a_later_version", true],
+])("a sign-in of the kind %s: whether it may lead to another company", async (kind, elsewhere) => {
+  expect(await look(fake("--auth-status=authenticated", `--auth-kind=${kind}`))).toEqual({ state: "ready", version, ...(elsewhere ? { elsewhere } : {}) });
+  // Where nobody is signed in, nothing leads anywhere.
+  expect(await look(fake("--auth-status=unauthenticated", `--auth-kind=${kind}`))).toEqual({ state: "not_signed_in", hint: signIn, version });
+});
+
 test("a program that cannot say whether it is signed in is asked nothing more", async () => {
   expect(await look(fake())).toEqual({ state: "unknown", version });
   expect(asked().map(({ method }) => method)).toEqual(["start"]);
@@ -107,8 +119,8 @@ test("a program that is not installed: the reason, with its paths, is for this c
 test("a program that does not start, or ends before it answered", async () => {
   const nowhere = join(dir, "no-such-program");
   for (const [harness, command] of [
-    [{ ...CLAUDE, command: () => [nowhere] }, nowhere],
-    [{ ...CLAUDE, command: () => [process.execPath, "--version"] }, `${process.execPath} --version`],
+    [{ ...CLAUDE, command: () => ({ argv: [nowhere] }) }, nowhere],
+    [{ ...CLAUDE, command: () => ({ argv: [process.execPath, "--version"] }) }, `${process.execPath} --version`],
     [fake("--auth-status=exits"), `${process.execPath} ${FIXTURE} --log=${logFile()} --auth-status=exits`],
   ] as Array<[AcpHarness, string]>) {
     expect(await look(harness)).toEqual({

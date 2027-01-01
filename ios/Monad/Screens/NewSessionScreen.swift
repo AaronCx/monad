@@ -23,6 +23,12 @@ struct NewSessionScreen: View {
     /// On the first row of who says yes.
     @AccessibilityFocusState private var isAtWho: Bool
     @FocusState private var isWriting: Bool
+    /// The photos or the files of the phone are open.
+    @State private var picking: Picking?
+    /// The photo or the file that is shown large.
+    @State private var large: ShownPhoto?
+    /// Some that were chosen are not there yet, after a second.
+    @State private var isLoadingLong = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var type
 
@@ -32,8 +38,7 @@ struct NewSessionScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Look.Gap.wide) {
-                TextField("What should it do?", text: $new.text, prompt: Text("What should it do?").foregroundStyle(Look.quiet), axis: .vertical).lineLimit(3...8)
-                    .foregroundStyle(Look.ink).focused($isWriting).padding(Look.Gap.large).card()
+                what
                 if new.machines.count > 1 {
                     Titled("Computer") {
                         Flow {
@@ -97,7 +102,10 @@ struct NewSessionScreen: View {
         .disabled(new.isBusy)
         .background { Look.page.ignoresSafeArea() }
         .bottomBar { foot }
-        .measuresVisibleArea()
+        .measuresVisibleArea(isCovered: picking != nil || large != nil || new.question != nil)
+        .showsPhotos(
+            of: new, picking: $picking, large: $large, isSlow: $isLoadingLong, isWriting: $isWriting,
+            mayAsk: new.trail.isEmpty && new.page == nil && new.wordPage == nil)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onChange(of: new.placeNotice, initial: true) { announce(new.placeNotice) }
         // What is left of a refusal once another model is chosen was heard with it.
@@ -122,6 +130,21 @@ struct NewSessionScreen: View {
         .task { await new.load() }
         // Whoever comes back to the app can have repaired something at the computer meanwhile.
         .onChange(of: phase == .active) { if phase == .active { Task { await new.load() } } }
+    }
+
+    /// The first message. The button for photos stands beside the lines that the field always has, so the card is as high as it is without.
+    private var what: some View {
+        let isLarge = type.isAccessibilitySize
+        let layout = isLarge ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0)) : AnyLayout(HStackLayout(alignment: .bottom, spacing: Look.Gap.small))
+        return VStack(alignment: .leading, spacing: Look.Gap.medium) {
+            if !new.tray.isEmpty { ChosenPhotos(photos: new, isInOneRow: false) }
+            layout {
+                TextField("What should it do?", text: $new.text, prompt: Text("What should it do?").foregroundStyle(Look.quiet), axis: .vertical).lineLimit(3...8)
+                    .foregroundStyle(Look.ink).focused($isWriting)
+                AddPhotosButton(photos: new, picking: $picking).padding(isLarge ? 0 : -6)
+            }
+        }
+        .padding(Look.Gap.large).card()
     }
 
     /// Whoever looks for more than "Ask me" where there is no more reads why.
@@ -244,24 +267,40 @@ struct NewSessionScreen: View {
             .saysWhatIsSeen { [line = new.modelLine] in look($0, at: line) }
             // Another one is measured too where it has the same place.
             .id(new.modelLine)
-            Button {
-                // The keyboard would cover the page.
-                isWriting = false
-                // Whatever the computer says a moment later, "Next" starts nothing.
-                if new.needsPage { new.next() } else { start() }
-            } label: {
-                if new.isBusy {
-                    // The button is pale meanwhile.
-                    ProgressView().tint(Look.ink)
-                } else if new.needsPage {
-                    Text(ModelWords.next)
-                } else {
-                    Label(ModelWords.start, systemImage: "touchid")
+            // With photos it is a pair from the tap to the answer, so nothing moves between the last photo and the finger.
+            ButtonPair {
+                if new.isBusy, !new.tray.isEmpty {
+                    let isOff = new.sending == nil
+                    Button("Stop") { new.stopPhotos() }.buttonStyle(QuietButton(tint: isOff ? Look.quiet : Look.ink)).disabled(isOff)
                 }
+                goOn
             }
-            .buttonStyle(MainButton()).disabled(!new.canStart)
-            .accessibilityLabel(Text(verbatim: new.needsPage ? ModelWords.next : ModelWords.start)).accessibilityValue(new.isBusy ? "In progress" : "")
         }
+    }
+
+    private var goOn: some View {
+        Button {
+            // The keyboard would cover the page.
+            isWriting = false
+            // Whatever the computer says a moment later, "Next" starts nothing.
+            if new.needsPage { new.next() } else { start() }
+        } label: {
+            if new.isBusy {
+                // The button is pale meanwhile.
+                ZStack {
+                    if let widest = new.longestSending { Text(verbatim: widest).opacity(0) }
+                    if let words = new.sending { Text(verbatim: words).foregroundStyle(Look.ink) } else { ProgressView().tint(Look.ink) }
+                }
+                .monospacedDigit()
+            } else if new.needsPage {
+                Text(ModelWords.next)
+            } else {
+                Label(ModelWords.start, systemImage: "touchid")
+            }
+        }
+        .buttonStyle(MainButton()).disabled(!new.canStart)
+        .accessibilityLabel(Text(verbatim: new.needsPage ? ModelWords.next : ModelWords.start))
+        .accessibilityValue(Text(verbatim: new.isBusy ? new.sending ?? "In progress" : ""))
     }
 
     /// Whoever looks for something else than that finds it by this line: the rows are below the models.
@@ -302,7 +341,12 @@ struct NewSessionScreen: View {
 
     @ViewBuilder private var notices: some View {
         if let problem = new.problem { ProblemLine(text: problem) }
+        if let words = new.keepOpen { QuietLine(text: words) }
+        // This box opens at its end, so why "Start" is off comes behind what became of the last choice.
+        if let notice = new.otherNotice { QuietLine(text: notice) }
         whyNot
+        ForEach(Array(new.fileLines.enumerated()), id: \.offset) { QuietLine(text: $0.element) }
+        if isLoadingLong { QuietLine(text: PhotoWords.loading(new.tray.reading)) }
         if let notice = new.effortNotice { QuietLine(text: notice) }
         if let notice = new.fixNotice { QuietLine(text: notice) }
         if let notice = new.wordNotice { QuietLine(text: notice).accessibilityIdentifier("who.notice") }
@@ -327,6 +371,7 @@ struct NewSessionScreen: View {
     @ViewBuilder private var whyNot: some View {
         if let notice = new.modelNotice { ProblemLine(text: notice) }
         if let notice = new.keyNotice { ProblemLine(text: notice) }
+        if let why = new.whyNotThese { ProblemLine(text: why) }
         if let absence = new.machine?.absence { QuietLine(text: absence) }
     }
 
@@ -335,7 +380,8 @@ struct NewSessionScreen: View {
     /// Whatever goes wrong stands on the sheet once this is gone, or on the page where that stays.
     private var page: some View {
         AgreementScreen(
-            page: new.page, machine: new.machine?.name ?? "", yes: ModelWords.start, canSayYes: new.canStart, isEndFirst: true, saw: { new.saw($0, of: $1) },
+            page: new.page, machine: new.machine?.name ?? "", yes: ModelWords.start, canSayYes: new.canStart, isEndFirst: true,
+            progress: new.longestSending.map { (new.sending, $0, { new.stopPhotos() }) }, saw: { new.saw($0, of: $1) },
             notNow: { new.notNow() }, agree: start
         ) {
             whyNot

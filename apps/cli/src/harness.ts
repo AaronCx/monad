@@ -62,7 +62,7 @@ const OPENCODE_LOGIN = "monad harness login opencode";
 const LOGINS: Record<string, string | undefined> = { "claude-code": undefined, codex: CODEX_LOGIN, opencode: OPENCODE_LOGIN };
 
 /** What the person at this computer can do about an entry that is not ready, and of opencode also with whom they are signed in. */
-function reasonOf(entry: HarnessEntry): string | undefined {
+export function reasonOf(entry: HarnessEntry): string | undefined {
   if (entry.state === "ready") {
     return entry.detail && displayText(entry.detail);
   }
@@ -144,7 +144,10 @@ export async function lookAgain(): Promise<void> {
   await (running && harnessesOf(running, TELL_TIMEOUT_MS));
 }
 
-/** Has `work` end when somebody ends this program, or its terminal: Codex would go on alone, and sign them in later. */
+/**
+ * Has `work` end when somebody ends this program, or its terminal: Codex would go on alone, and sign them in later. A version manager's shim
+ * that is asked for its node would go on too, because it leads a session of its own and hears nothing of a Ctrl-C.
+ */
 async function untilStopped<T>(work: (stop: AbortController) => Promise<T>): Promise<T> {
   const stop = new AbortController();
   const listener = () => stop.abort();
@@ -163,11 +166,11 @@ async function loginCodex(terminal: Terminal, options: CodexLoginOptions): Promi
     terminal.write(`${why}\n`);
     return 1;
   }
-  requireCodex(options.env);
+  await requireCodex(options.env, options.signal);
   if (hasCodexSignIn(options.env)) {
     terminal.write("You are signed out of Codex for monad now, until this sign-in is finished.\n\n");
   }
-  if (!(await untilStopped(({ signal }) => signInCodex((text) => terminal.write(text), { ...options, signal })))) {
+  if (!(await signInCodex((text) => terminal.write(text), options))) {
     terminal.write(`\nThe sign-in did not finish, and nobody is signed in to Codex for monad now. Try again with: ${CODEX_LOGIN}\n`);
     return 1;
   }
@@ -182,6 +185,21 @@ async function logoutCodex(terminal: Terminal, options: CodexLoginOptions): Prom
       : "Codex is signed out for monad. A session that runs now can go on until its Codex ends. monad daemon stop ends it at once.\n",
   );
   return 0;
+}
+
+/** `login codex` and `logout codex`. */
+async function cmdCodex(run: typeof loginCodex, terminal: Terminal, options: CodexLoginOptions): Promise<number> {
+  return await untilStopped(async ({ signal }) => {
+    try {
+      return await run(terminal, { ...options, signal });
+    } catch (error) {
+      if (signal.aborted) {
+        terminal.write("\nStopped. Whether Codex is signed in for monad shows: monad harness\n");
+        return 1;
+      }
+      throw error;
+    }
+  });
 }
 
 /** For tests, what they put in the place of the computer and of the way to other ones. */
@@ -360,7 +378,7 @@ export async function cmdHarness(
     case "login codex":
     case "logout codex":
       try {
-        return await (words === "login codex" ? loginCodex : logoutCodex)(terminal, codex);
+        return await cmdCodex(words === "login codex" ? loginCodex : logoutCodex, terminal, codex);
       } finally {
         await codex.changed?.().catch(() => {}); // The person has done what they wanted all the same.
       }

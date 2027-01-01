@@ -42,7 +42,7 @@ import Testing
     }
 
     /// Asks with an address and a body as they are written here, also where the app has no function for it.
-    private struct Caller {
+    struct Caller {
         let client: MachineClient
         let id: String
         private let machine: FakeMachine
@@ -183,7 +183,7 @@ import Testing
         let question = try await room.question(), number = try await room.pocket.number()
         #expect(try await room.other.says("POST", "sessions/\(room.session)/ask-again", "{}").0 == 200)
         let refused = try await room.pocket.error("POST", "\(prompt)?permissions=auto", #"{"id":"p1","text":"Go"}"#, number: number)
-        #expect(refused == ["code": "nonce_refused", "message": "That took too long, was sent before, or was taken back because somebody had a session ask again. Look at it again, then sign once more."])
+        #expect(refused == ["code": "nonce_refused", "message": "That took too long, was sent before, or was taken back because somebody had a session ask again or a chat went to another AI. Look at it again, then sign once more."])
         await #expect(throws: MachineFailure.self) { try await room.answer(question, yes: true) }
         let again = try await room.question()
         #expect(again.nonce != question.nonce && again.key == question.key)

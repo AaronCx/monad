@@ -6,7 +6,7 @@ import Testing
 @testable import MonadModels
 
 /// A phone that somebody locks and unlocks. Its request key signs only while it is unlocked, and never again when it is gone.
-private final class PhoneLock: Sendable {
+final class PhoneLock: Sendable {
     private let state = Mutex<(miss: KeyMiss?, only: String?, tries: Int, meanwhile: (@Sendable () -> Void)?)>((nil, nil, 0, nil))
 
     /// `only`: the others sign, because the key works again by the time that they come.

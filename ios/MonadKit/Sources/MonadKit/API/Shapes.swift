@@ -35,6 +35,14 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         }
     }
 
+    /// Who gets what a person sends to a session with Claude Code or Codex.
+    public struct Receiver: Codable, Hashable, Sendable {
+        /// The company's. Nil where another server than its own can answer, which only `ask` says.
+        public var name: String?
+        /// A whole sentence in the computer's words, to be shown as it is, right above what sends the message. It is for `Exact.shown`.
+        public var ask: String
+    }
+
     public struct Backend: Codable, Hashable, Sendable, Identifiable {
         public struct State: OpenEnum {
             public let rawValue: String
@@ -59,6 +67,10 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var hint: String?
         /// Of the harness. Nil where the computer does not know which one it would start.
         public var version: String?
+        /// Nil where the computer does not know it: from an older one, while the entry is not ready, and for a moment after its last look at Claude Code
+        /// became too old. That answer begins a new look, so the next one has it. Of a model on monad's own loop and of a local one `provider` says
+        /// it, and with opencode the description of the chosen model.
+        public var receiver: Receiver?
         /// Nil where they are not known before it runs, and where none can run.
         public var models: [ModelChoice]?
         /// Nil from a computer without providers-v1, for Claude Code on its own models, and where the settings give its name no address.
@@ -108,6 +120,10 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public var backends: [Backend]?
     /// Those that are open now, and all of them. Nil from a computer without ways-v1.
     public var ways: [Way]? = nil
+    /// The relay that it calls (decision record 0023, "The relay"). Nil also where it is written in a form that this version does not know.
+    public var relay: RelayAddress? = nil
+    /// Where it is in Tailscale, when that is not the address that this phone signs (decision record 0023, "Pairing at home").
+    public var tailnet: TailnetAddress? = nil
 
     /// Its backends say to which harness they belong, and why one is not ready.
     public var supportsHarnesses: Bool { capabilities.contains("harness-v1") }
@@ -131,6 +147,13 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public var supportsLimits: Bool { capabilities.contains("limits-v1") }
     /// It says by which ways a phone reaches it without Tailscale.
     public var supportsWays: Bool { capabilities.contains("ways-v1") }
+    /// It takes photos in a message. An older one refuses a message that names some.
+    public var supportsPhotos: Bool { capabilities.contains("photos-v1") }
+    /// It takes text files the same way, and says of each what it is. No model has to be asked: every one reads text.
+    public var supportsFiles: Bool { supportsPhotos && capabilities.contains("files-v1") }
+    /// It has a list of who goes on where an AI has reached its limit, and a way back to the first one. It says at a limit why nobody went on, and takes
+    /// with a change of the list what the phone had shown.
+    public var supportsNext: Bool { capabilities.contains("next-v2") }
 
     /// What a model is called. A session has only its id, and the same id can be another model at another backend.
     public func model(_ id: String?, of backend: String) -> String? {
@@ -158,7 +181,25 @@ extension MachineInfo {
             platform: try fields.decode(String.self, forKey: .platform), version: try fields.decode(String.self, forKey: .version),
             capabilities: try fields.decode([String].self, forKey: .capabilities),
             backends: try fields.decodeIfPresent(Lenient<Backend>.self, forKey: .backends)?.items,
-            ways: (try? fields.decodeIfPresent(Lenient<Way>.self, forKey: .ways))?.items)
+            ways: (try? fields.decodeIfPresent(Lenient<Way>.self, forKey: .ways))?.items,
+            relay: (try? fields.decodeIfPresent(Lenient<RelayWay>.self, forKey: .ways))?.items.map(\.address).first(where: \.isGood),
+            tailnet: (try? fields.decodeIfPresent(Lenient<TailnetWay>.self, forKey: .ways))?.items.map(\.address).first(where: \.isGood))
+    }
+
+    /// One of `ways` of the kind `relay`.
+    private struct RelayWay: Decodable {
+        enum Kind: String, Decodable { case relay }
+        var kind: Kind
+        var host: String, port: UInt16, name: String
+        var address: RelayAddress { RelayAddress(host: host, port: port, name: name) }
+    }
+
+    /// One of the kind `tailnet`.
+    private struct TailnetWay: Decodable {
+        enum Kind: String, Decodable { case tailnet }
+        var kind: Kind
+        var host: String, port: UInt16
+        var address: TailnetAddress { TailnetAddress(host: host, port: port) }
     }
 
     /// Where it is in the network that it shares with this phone, in its own order. What cannot be there is left out, and so is what is more than any
@@ -179,14 +220,15 @@ extension MachineInfo {
 }
 
 extension MachineInfo.Backend {
-    /// What harness-v1, providers-v1, modes-v1 and photos-v1 brought says more of an entry that is good without it, so in a form that this version does not
-    /// know it is missing.
+    /// What harness-v1, providers-v1, modes-v1 and photos-v1 brought, and who gets a message, says more of an entry that is good without it, so in a form
+    /// that this version does not know it is missing.
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             id: try fields.decode(String.self, forKey: .id), name: try fields.decode(String.self, forKey: .name),
             state: try fields.decode(State.self, forKey: .state), harness: try? fields.decodeIfPresent(MachineInfo.Harness.self, forKey: .harness),
             hint: try? fields.decodeIfPresent(String.self, forKey: .hint), version: try? fields.decodeIfPresent(String.self, forKey: .version),
+            receiver: try? fields.decodeIfPresent(MachineInfo.Receiver.self, forKey: .receiver),
             models: try fields.decodeIfPresent([ModelChoice].self, forKey: .models),
             provider: try? fields.decodeIfPresent(MachineInfo.Provider.self, forKey: .provider),
             modes: try? fields.decodeIfPresent([String].self, forKey: .modes), readsUnasked: try? fields.decodeIfPresent(Bool.self, forKey: .readsUnasked),
@@ -308,6 +350,8 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
     public var backend: String
     public var model: String?
     public var effort: String?
+    /// Who has the chat in place of the AI that it began with. Nil where that one has it.
+    public var standsIn: StandsIn?
     public var mode: Mode
     /// Nil from a computer where every session asks.
     public var permissions: Permissions?
@@ -335,8 +379,8 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
 }
 
 extension SessionSummary {
-    /// Where its folder is, and who had it not ask until when, says more of a session that is good without it. So in a form that this version does
-    /// not know it is missing.
+    /// Where its folder is, who stands in for its first AI, and who had it not ask until when, says more of a session that is good without it. So in a
+    /// form that this version does not know it is missing.
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -344,7 +388,8 @@ extension SessionSummary {
             project: try fields.decodeIfPresent(ProjectName.self, forKey: .project), folder: try? fields.decodeIfPresent(FolderRef.self, forKey: .folder),
             picked: try? fields.decodeIfPresent(Bool.self, forKey: .picked), backend: try fields.decode(String.self, forKey: .backend),
             model: try fields.decodeIfPresent(String.self, forKey: .model), effort: try fields.decodeIfPresent(String.self, forKey: .effort),
-            mode: try fields.decode(Mode.self, forKey: .mode), permissions: try fields.decodeIfPresent(Permissions.self, forKey: .permissions),
+            standsIn: try? fields.decodeIfPresent(StandsIn.self, forKey: .standsIn), mode: try fields.decode(Mode.self, forKey: .mode),
+            permissions: try fields.decodeIfPresent(Permissions.self, forKey: .permissions),
             permissionsBy: try? fields.decodeIfPresent(Chooser.self, forKey: .permissionsBy),
             permissionsUntil: try? fields.decodeIfPresent(String.self, forKey: .permissionsUntil),
             state: try fields.decode(State.self, forKey: .state), openQuestions: try fields.decode(Int.self, forKey: .openQuestions),
@@ -354,6 +399,43 @@ extension SessionSummary {
             writable: try fields.decode(Bool.self, forKey: .writable), signsMessages: try fields.decodeIfPresent(Bool.self, forKey: .signsMessages),
             lastSeq: try fields.decode(Int64.self, forKey: .lastSeq))
     }
+}
+
+/// Two AIs by the names that a person has for them.
+public struct StandsIn: Codable, Hashable, Sendable {
+    /// The one that the chat began with, which reached its limit there.
+    public var first: String
+    /// The one that has the chat now.
+    public var name: String
+    /// When the limit of the first one is over, as its vendor said. Nil where it did not.
+    public var until: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case first = "for"
+        case name, until
+    }
+}
+
+/// One of those that go on at a limit, as the computer lists it. A list with one that cannot be read is none: whoever changes it says who stays, and
+/// would take that one off.
+public struct NextAI: Codable, Hashable, Sendable, Identifiable {
+    /// By its harness and by whose model it is: two models of one provider are at their limit together.
+    public var id: String
+    public var backend: String
+    public var model: String?
+    public var effort: String?
+    /// What a person calls it. Two of the list can have one name.
+    public var name: String
+    /// Who gets a chat and what that costs, as a person agreed to it at the computer. It is for `Exact.shown`.
+    public var ask: String
+    /// Paid by use, as far as the computer knows. A plan is not, also where a key behind it is, which `ask` says.
+    public var paid: Bool
+    /// Whether its model runs on that computer.
+    public var here: Bool
+    /// Whether it could go on with a chat now, by what was last seen of it.
+    public var ready: Bool
+    /// Why not, in the computer's words.
+    public var hint: String?
 }
 
 public struct SessionPage: Decodable, Hashable, Sendable {
@@ -461,14 +543,38 @@ public struct NewSession: Codable, Hashable, Sendable {
     }
 }
 
+/// A photo or a text file as a message names it. The computer has its bytes already, and knows by them which of the two it is.
+public struct Attachment: Codable, Hashable, Sendable {
+    public var sha256: String
+    /// Only for reading: a person does, and the agent.
+    public var name: String
+
+    public init(sha256: String, name: String) {
+        self.sha256 = sha256
+        self.name = name
+    }
+}
+
 public struct NewPrompt: Codable, Hashable, Sendable, Identifiable {
     /// The phone's own, kept in the log, so that sending it again after a lost connection does not say it twice.
     public var id: String
+    /// Empty only with photos or files.
     public var text: String
+    /// Nil without any. A computer of before refuses the field, and every one refuses an empty list.
+    public private(set) var attachments: [Attachment]?
 
-    public init(id: String = UUID().uuidString.lowercased(), text: String) {
+    public init(id: String = UUID().uuidString.lowercased(), text: String, attachments: [Attachment] = []) {
         self.id = id
         self.text = text
+        self.attachments = attachments.isEmpty ? nil : attachments
+    }
+
+    /// Its photos and text files.
+    public var photos: [Attachment] { attachments ?? [] }
+
+    /// The same words by their bytes, and the same photos and files in their order. Names do not count, and neither do they for the computer.
+    public func says(_ text: String, with photos: [String]) -> Bool {
+        self.text.utf8.elementsEqual(text.utf8) && self.photos.map(\.sha256) == photos
     }
 }
 

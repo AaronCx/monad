@@ -1103,6 +1103,22 @@ describe("an index that is broken", () => {
     expect(store.search("zebra")).toHaveLength(1);
   });
 
+  test("two events of one step that is rolled back leave no gap in the index, though it is tried twice", () => {
+    const store = openStore(join(tempDir("monad-index-"), "monad.db"));
+    const { id } = store.create(makeRecord());
+    store.append(id, "prompt", prompt(id, "Where is the heron?"));
+    store.append(id, "update", chunk(id, "It stands"));
+    const both = () =>
+      store.append(id, "error", { message: "It flew away." }, () => {
+        store.append(id, "prompt", prompt(id, "And the egret?"));
+        throw new Error("the disk is full");
+      });
+    expect(both).toThrow("the disk is full");
+    store.append(id, "update", chunk(id, " by the water."));
+    store.append(id, "turn_ended", { stopReason: "end_turn" });
+    expect(["stands", "water", "egret"].map((word) => store.search(word).length)).toEqual([1, 1, 0]);
+  });
+
   test("a newer monad's database: its index is left alone, and everything else works", () => {
     const { dbPath, id } = filled();
     const db = new Database(dbPath);

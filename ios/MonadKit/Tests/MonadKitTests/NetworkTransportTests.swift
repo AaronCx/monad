@@ -25,15 +25,15 @@ final class Server: @unchecked Sendable {
     private let bodyTaken: Int?
 
     var requests: [String] { lock.withLock { heads } }
+    /// Where it listens once it has started.
+    var port: UInt16? { listener.port?.rawValue }
 
     /// `tls`: what it is behind, as the door for the home network is.
     init(bodyTaken: Int? = nil, tls: NWProtocolTLS.Options? = nil, _ answer: @escaping @Sendable (String, NWConnection) -> Void) throws {
         self.answer = answer
         self.bodyTaken = bodyTaken
         (closings, closed) = AsyncStream.makeStream()
-        let parameters = NWParameters(tls: tls)
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        listener = try NWListener(using: parameters)
+        listener = try listening(NWParameters(tls: tls))
     }
 
     func start() async throws -> URL {
@@ -81,6 +81,15 @@ final class Server: @unchecked Sendable {
         listener.cancel()
         lock.withLock { connections }.forEach { $0.cancel() }
     }
+}
+
+/// A listener on this device, at any port that is free. What comes in has a context of its own. In the one that all share, macOS keeps the two ends of each
+/// connection that came in, and a connection to where that one came from goes out from the same port here. As soon as a listener of these tests gets the port
+/// of an earlier client, that fails with "Address already in use", and NWConnection waits for good.
+func listening(_ parameters: NWParameters) throws -> NWListener {
+    parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+    parameters.setPrivacyContext(NWParameters.PrivacyContext(description: "listening"))
+    return try NWListener(using: parameters)
 }
 
 func send(_ text: String, _ connection: NWConnection) {
@@ -157,6 +166,55 @@ let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         #expect(server.requests.count == 2)
         #expect(server.requests.allSatisfy { $0.hasPrefix("GET /first ") })
         transport.close()
+    }
+
+    /// That is the address of a computer without Tailscale, and nobody has this name. So no server for names is asked, and nobody hears of a broken line.
+    @Test(.timeLimit(.minutes(1))) func nobodyConnectsToNowhere() async throws {
+        let server = try Server { _, connection in send("HTTP/1.1 200 OK\r\n\(signed)Content-Length: 2\r\n\r\nhi", connection) }
+        defer { server.stop() }
+        let somewhere = URLRequest(url: try await server.start())
+        let transport = NetworkTransport(), told = Told()
+        transport.onBreak(told.hear)
+        for method in ["GET", "POST"] {
+            var request = URLRequest(url: try #require(URL(string: "https://monad.invalid:7443/app/v1/pair")))
+            request.httpMethod = method
+            await #expect(throws: URLError(.cannotConnectToHost)) { try await transport.send(request) }
+            await #expect(throws: URLError(.cannotConnectToHost)) { try await transport.open(request) }
+        }
+        #expect(told.breaks == [])
+        // A session counts its tasks, and there was none before this one.
+        #expect(try await transport.send(somewhere).0 == Data("hi".utf8))
+        #expect(transport.session.dataTask(with: somewhere).taskIdentifier == 2)
+        transport.close()
+        // At home the way has an address of its own, and the request is still signed for that name.
+        let port = try #require(server.port), home = NetworkTransport(loopbackPort: port)
+        #expect(try await home.send(URLRequest(url: #require(URL(string: "https://monad.invalid:7443/x")))).0 == Data("hi".utf8))
+        home.close()
+    }
+
+    /// The computer has another name in Tailscale than when it was paired, or had none then. The request is signed for the address of the pairing all the same.
+    @Test func aNamedTailnetAddressIsWhereItConnects() throws {
+        let line = NetworkTransport(tailnet: TailnetAddress(host: "studio.example.ts.net", port: 7444)), paired = NetworkTransport()
+        for address in ["https://monad.invalid:7443", "https://old.example.ts.net:7443"] {
+            for target in ["/app/v1/machine", "/app/v1/sessions/a%2Fb%3F%25~._-/events?after=7&cursor=2026-12-22T01%3A02%3A03Z%7Ca", "/"] {
+                var request = URLRequest(url: try #require(URL(string: address + target)))
+                (request.httpMethod, request.httpBody) = ("POST", Data([1, 2]))
+                request.setValue("v", forHTTPHeaderField: "Monad-Proof")
+                for isStream in [false, true] {
+                    let sent = line.prepared(request, isStream: isStream), before = paired.prepared(request, isStream: isStream)
+                    #expect(sent.url?.absoluteString == "https://studio.example.ts.net:7444" + target)
+                    // All else is as on the way to the address of the pairing.
+                    #expect(sent.allHTTPHeaderFields == request.allHTTPHeaderFields && sent.httpBody == request.httpBody && sent.httpMethod == "POST")
+                    #expect(sent.timeoutInterval == before.timeoutInterval && before.url == request.url)
+                }
+            }
+        }
+        // It has the certificate of its name, which the system checks. No key of ours is asked for there, and so nobody is taken for one.
+        func whoAnswers(_ line: NetworkTransport) throws -> String { "\(type(of: try #require(line.session.delegate)))" }
+        let home = NetworkTransport(home: HomeAddress(host: "127.0.0.1", port: 1), signKey: Data([4]))
+        #expect(try whoAnswers(line) == whoAnswers(paired) && whoAnswers(line) != whoAnswers(home))
+        #expect(line.session.configuration.allowsCellularAccess && line.session.configuration.proxyConfigurations.isEmpty)
+        for one in [line, paired, home] { one.close() }
     }
 
     @Test(.timeLimit(.minutes(1))) func afterItWasClosedEverythingFails() async throws {

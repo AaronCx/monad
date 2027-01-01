@@ -99,8 +99,8 @@ type Said = Pick<ServerModel, "fits" | "context" | "seesPictures">;
 
 /**
  * Makes the look at one server, which is asked again and again. It never throws. What a model can do is asked once, until its
- * digest is another one. A server that is slow this one time keeps what it had, and the questions about its models go on when the
- * look is over, so that the next one has what it says.
+ * digest is another one. A server that is slow this one time keeps what it had, which is then the very object of the look before, and
+ * the questions about its models go on when the look is over, so that the next one has what it says.
  *
  * `only` is for an address that nobody named, where any program can be: whoever answers there is asked for what this one
  * kind has, and for nothing else.

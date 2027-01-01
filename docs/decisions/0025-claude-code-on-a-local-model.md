@@ -101,7 +101,8 @@ never sends the person's sign-in. With the address alone it does.
 gives back what the person had set for `NO_PROXY`.
 
 **It does not start under an administrator's settings that lead elsewhere:** an address, a key, a helper for keys, a proxy, a cloud provider or telemetry in `managed-settings.json`, its folder or
-`remote-settings.json`. These stand above all that monad can set. NOT SEEN: settings that a device management keeps in the system.
+`remote-settings.json`. These stand above all that monad can set. Since 2027-01-01 so do the same in what a device management of a Mac keeps, and a program that
+says at each start what else is set (`policyHelper`), whatever it says (record 0018).
 
 ### What such a session is not
 
@@ -109,6 +110,8 @@ gives back what the person had set for `NO_PROXY`.
 - **It always asks.** "Nothing asks" and "Claude decides" are refused with a sentence (record 0018). A small model does odd things, and the judge of "Claude decides" is Claude.
 - **It keeps its model.** A chat with Claude does not go to a local model or back, because the first message of a chat has the person's address and what their settings say, and Claude Code signs the thoughts in it. It does not go to another local
   model either: Claude Code is told a size as it starts.
+  Since 2027-01-01 such a model can go on for an AI that is at its limit, where the person has put it on their list (record 0026). That is a new conversation with
+  monad's record of the chat in it: neither that first message of Claude Code's nor a signed thought goes along.
 - It is not there on Windows yet: nothing of it was measured there.
 - `/usage`, `/cost` and `/stats` are refused in it. They show a price that Claude Code makes up.
 

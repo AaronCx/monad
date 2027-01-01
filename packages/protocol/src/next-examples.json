@@ -1,0 +1,837 @@
+{
+  "note": "The next AI at a limit, as a phone has it (next-v1, and next-v2 for `was` and `limit`), for the tests of both sides. monadd's test sends the requests in this order to a monadd whose agents are the test's, and compares each answer; the app's are to read them. Nothing here is signed. `GET /app/v1/next` is the list of the computer: who goes on with a chat where another AI reached its limit, in this order. `ask` is what a person agreed to there, word for word, and is shown as it is; `hint` says why one could not go on now. `PUT` names by `id` those that stay, in their new order, and an empty list switches it off. A phone never puts anybody on it, also not one that it took off itself: that is `invalid_request`, and then the list is another one than the phone showed, so it loads it again. `was` are the ids of the list that the phone had shown, in their order. Where the list has others by now, or another order, nothing changes, and that is `invalid_request` with a sentence of its own. Only where the list is the wanted one already it is the answer, whatever `was` says: a request that came through and whose answer did not can be sent again. Without `was` the list is changed whatever it was, and a monadd with next-v1 alone refuses a body that has it. `standsIn` in a session's summary says that another AI has the chat in place of `for`, and only then there is a way back. `POST back` is safe to repeat. `log` is the log of that chat as `GET events?after=0` sends it, with the same events in a page: nothing asks in it, Claude reaches its limit in the middle of an answer, Codex goes on with the same message, the phone wants Claude back, and Claude has the next message. Each of the two changes is one `error` event with `notice`, so that an app from before next-v1 shows `message` as an ordinary notice; `handover` has the same in fields. `said` in it is the vendor's sentence, which stands in the chat already. `prompt` is the `seq` of the message with which the next one goes on. A call that was cut off ends as `failed`, with `monad.sh/cutOff`. `moment` is how `until` is said in the sentence, in the time of the computer. `turnsAtLimit` has one turn of each of three other chats, in the form of `log`, in which Claude reaches its limit and nobody goes on. The error that ends such a turn has `limit`: `name` and `until` say who is at the limit and until when, without `until` where the vendor did not say, and `next` is why nobody went on. `off`: nobody but the one at its limit is on the list. `nobody`: somebody else is, and none of them could, also where the only other one has the chat by then: its vendor turned out never to have had the message, or another monadd gave it the chat meanwhile, and `message` says so. `not_here`: the list is not for this chat, or not for this message, which is a command here. `message` is what a person reads, and is the same as before next-v2. No other error has `limit`.",
+  "capability": "next-v2",
+  "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+  "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+  "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+  "sessions": {
+    "chat": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+    "review": "01a2828f-ee81-7000-82f0-a9a7b6322602",
+    "closed": "01a2828f-ee81-7000-82f0-a9a7b6322603"
+  },
+  "folder": "/Users/somebody/work/app",
+  "moment": "Thursday 14:00",
+  "requests": [
+    {
+      "name": "the list",
+      "method": "GET",
+      "target": "/app/v1/next",
+      "signed": false,
+      "status": 200,
+      "answer": {
+        "entries": [
+          {
+            "id": "codex-acp",
+            "backend": "codex-acp",
+            "model": "gpt-x",
+            "effort": "high",
+            "name": "Codex",
+            "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. It counts toward your ChatGPT plan. With an API key, or with paid extra usage, you pay by use.",
+            "paid": false,
+            "here": false,
+            "ready": true
+          },
+          {
+            "id": "opencode-acp:openrouter",
+            "backend": "opencode-acp",
+            "model": "openrouter/z/glm",
+            "name": "opencode",
+            "ask": "OpenRouter gets this whole chat and passes it on to whoever runs the model. You pay by use, with the key on the computer.",
+            "paid": true,
+            "here": false,
+            "ready": true
+          },
+          {
+            "id": "native:ollama",
+            "backend": "native:ollama/qwen3:8b",
+            "name": "qwen3:8b",
+            "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+            "paid": false,
+            "here": true,
+            "ready": false,
+            "hint": "The server ollama on the computer does not answer. Start it there."
+          }
+        ]
+      }
+    },
+    {
+      "name": "another order",
+      "method": "PUT",
+      "target": "/app/v1/next",
+      "signed": false,
+      "body": {
+        "entries": [
+          "native:ollama",
+          "codex-acp",
+          "opencode-acp:openrouter"
+        ]
+      },
+      "status": 200,
+      "answer": {
+        "entries": [
+          {
+            "id": "native:ollama",
+            "backend": "native:ollama/qwen3:8b",
+            "name": "qwen3:8b",
+            "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+            "paid": false,
+            "here": true,
+            "ready": false,
+            "hint": "The server ollama on the computer does not answer. Start it there."
+          },
+          {
+            "id": "codex-acp",
+            "backend": "codex-acp",
+            "model": "gpt-x",
+            "effort": "high",
+            "name": "Codex",
+            "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. It counts toward your ChatGPT plan. With an API key, or with paid extra usage, you pay by use.",
+            "paid": false,
+            "here": false,
+            "ready": true
+          },
+          {
+            "id": "opencode-acp:openrouter",
+            "backend": "opencode-acp",
+            "model": "openrouter/z/glm",
+            "name": "opencode",
+            "ask": "OpenRouter gets this whole chat and passes it on to whoever runs the model. You pay by use, with the key on the computer.",
+            "paid": true,
+            "here": false,
+            "ready": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "one of them goes",
+      "method": "PUT",
+      "target": "/app/v1/next",
+      "signed": false,
+      "body": {
+        "entries": [
+          "codex-acp",
+          "native:ollama"
+        ],
+        "was": [
+          "native:ollama",
+          "codex-acp",
+          "opencode-acp:openrouter"
+        ]
+      },
+      "status": 200,
+      "answer": {
+        "entries": [
+          {
+            "id": "codex-acp",
+            "backend": "codex-acp",
+            "model": "gpt-x",
+            "effort": "high",
+            "name": "Codex",
+            "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. It counts toward your ChatGPT plan. With an API key, or with paid extra usage, you pay by use.",
+            "paid": false,
+            "here": false,
+            "ready": true
+          },
+          {
+            "id": "native:ollama",
+            "backend": "native:ollama/qwen3:8b",
+            "name": "qwen3:8b",
+            "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+            "paid": false,
+            "here": true,
+            "ready": false,
+            "hint": "The server ollama on the computer does not answer. Start it there."
+          }
+        ]
+      }
+    },
+    {
+      "name": "the one that went is not put on it again",
+      "method": "PUT",
+      "target": "/app/v1/next",
+      "signed": false,
+      "body": {
+        "entries": [
+          "codex-acp",
+          "native:ollama",
+          "opencode-acp:openrouter"
+        ]
+      },
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "invalid_request",
+          "message": "The list on the computer is not the one that was shown. Look at it again. Only the computer puts an AI on it: monad next set"
+        }
+      }
+    },
+    {
+      "name": "nobody is put on it to whom no person agreed",
+      "method": "PUT",
+      "target": "/app/v1/next",
+      "signed": false,
+      "body": {
+        "entries": [
+          "claude-acp",
+          "codex-acp",
+          "native:ollama"
+        ]
+      },
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "invalid_request",
+          "message": "The list on the computer is not the one that was shown. Look at it again. Only the computer puts an AI on it: monad next set"
+        }
+      }
+    },
+    {
+      "name": "one of them twice",
+      "method": "PUT",
+      "target": "/app/v1/next",
+      "signed": false,
+      "body": {
+        "entries": [
+          "codex-acp",
+          "codex-acp"
+        ]
+      },
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "invalid_request",
+          "message": "The list on the computer is not the one that was shown. Look at it again. Only the computer puts an AI on it: monad next set"
+        }
+      }
+    },
+    {
+      "name": "a change of the list that the phone had shown before that",
+      "method": "PUT",
+      "target": "/app/v1/next",
+      "signed": false,
+      "body": {
+        "entries": [
+          "native:ollama",
+          "opencode-acp:openrouter"
+        ],
+        "was": [
+          "native:ollama",
+          "codex-acp",
+          "opencode-acp:openrouter"
+        ]
+      },
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "invalid_request",
+          "message": "The list was changed since this phone showed it, so it was left as it is. Look at it again before you change it."
+        }
+      }
+    },
+    {
+      "name": "back, while the other one still answers",
+      "method": "POST",
+      "target": "/app/v1/sessions/01a2828f-ee81-7000-82f0-a9a7b6322601/back",
+      "signed": false,
+      "body": {},
+      "status": 409,
+      "answer": {
+        "error": {
+          "code": "turn_running",
+          "message": "The agent is still answering. Wait until it is done, or stop it first."
+        }
+      }
+    },
+    {
+      "name": "a chat that another AI has in place of its first one",
+      "method": "GET",
+      "target": "/app/v1/sessions/01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "signed": false,
+      "status": 200,
+      "answer": {
+        "id": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+        "title": "Mend it.",
+        "project": {
+          "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+          "name": "app"
+        },
+        "backend": "codex-acp",
+        "model": "gpt-x",
+        "effort": "high",
+        "standsIn": {
+          "for": "Claude",
+          "name": "Codex",
+          "until": "2027-01-07T13:00:00.000Z"
+        },
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "idle",
+        "openQuestions": 0,
+        "lastLine": "I go on.",
+        "context": null,
+        "createdAt": "2027-01-05T12:00:00.000Z",
+        "lastActiveAt": "2027-01-05T12:01:03.000Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 14
+      }
+    },
+    {
+      "name": "back to the first AI",
+      "method": "POST",
+      "target": "/app/v1/sessions/01a2828f-ee81-7000-82f0-a9a7b6322601/back",
+      "signed": false,
+      "body": {},
+      "status": 200,
+      "answer": {
+        "id": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+        "title": "Mend it.",
+        "project": {
+          "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+          "name": "app"
+        },
+        "backend": "claude-acp",
+        "model": "opus",
+        "effort": "high",
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "idle",
+        "openQuestions": 0,
+        "lastLine": "I go on.",
+        "context": null,
+        "createdAt": "2027-01-05T12:00:00.000Z",
+        "lastActiveAt": "2027-01-05T12:01:10.000Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 15
+      }
+    },
+    {
+      "name": "the same once more",
+      "method": "POST",
+      "target": "/app/v1/sessions/01a2828f-ee81-7000-82f0-a9a7b6322601/back",
+      "signed": false,
+      "body": {},
+      "status": 200,
+      "answer": {
+        "id": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+        "title": "Mend it.",
+        "project": {
+          "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+          "name": "app"
+        },
+        "backend": "claude-acp",
+        "model": "opus",
+        "effort": "high",
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "idle",
+        "openQuestions": 0,
+        "lastLine": "I go on.",
+        "context": null,
+        "createdAt": "2027-01-05T12:00:00.000Z",
+        "lastActiveAt": "2027-01-05T12:01:10.000Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 15
+      }
+    },
+    {
+      "name": "back in a review",
+      "method": "POST",
+      "target": "/app/v1/sessions/01a2828f-ee81-7000-82f0-a9a7b6322602/back",
+      "signed": false,
+      "body": {},
+      "status": 403,
+      "answer": {
+        "error": {
+          "code": "not_writable",
+          "message": "A phone can read this session but not write to it."
+        }
+      }
+    },
+    {
+      "name": "back in a closed chat",
+      "method": "POST",
+      "target": "/app/v1/sessions/01a2828f-ee81-7000-82f0-a9a7b6322603/back",
+      "signed": false,
+      "body": {},
+      "status": 409,
+      "answer": {
+        "error": {
+          "code": "session_closed",
+          "message": "This session is closed."
+        }
+      }
+    },
+    {
+      "name": "back in a chat that is not there",
+      "method": "POST",
+      "target": "/app/v1/sessions/01a2828f-ee81-7000-82f0-a9a7b6322604/back",
+      "signed": false,
+      "body": {},
+      "status": 404,
+      "answer": {
+        "error": {
+          "code": "not_found",
+          "message": "There is nothing here."
+        }
+      }
+    },
+    {
+      "name": "the list is switched off",
+      "method": "PUT",
+      "target": "/app/v1/next",
+      "signed": false,
+      "body": {
+        "entries": []
+      },
+      "status": 200,
+      "answer": {
+        "entries": []
+      }
+    }
+  ],
+  "log": [
+    {
+      "seq": 1,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:00:07.000Z",
+      "kind": "session_created",
+      "payload": {
+        "id": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+        "cwd": "/Users/somebody/work/app",
+        "backend": "claude-acp",
+        "mode": "interactive",
+        "status": "idle",
+        "trust": "trusted",
+        "model": "opus",
+        "effort": "high",
+        "createdAt": "2027-01-05T12:00:00.000Z",
+        "updatedAt": "2027-01-05T12:00:00.000Z"
+      }
+    },
+    {
+      "seq": 5,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:00:14.000Z",
+      "kind": "permissions_changed",
+      "payload": {
+        "from": "ask",
+        "to": "skip",
+        "by": "Pocket",
+        "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+        "reason": "person",
+        "message": "Nothing asks in this session from now on. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again."
+      }
+    },
+    {
+      "seq": 6,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:00:21.000Z",
+      "kind": "prompt",
+      "payload": {
+        "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Mend it."
+          }
+        ],
+        "_meta": {
+          "monad.sh/promptId": "01a2828f-ee81-7000-82f0-a9a7b6322701",
+          "monad.sh/device": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+        }
+      }
+    },
+    {
+      "seq": 7,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:00:28.000Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "vendor",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "I look."
+          },
+          "messageId": "claude 1"
+        }
+      }
+    },
+    {
+      "seq": 8,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:00:28.000Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "vendor",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call 1",
+          "title": "Read README.md",
+          "kind": "read",
+          "status": "pending"
+        }
+      }
+    },
+    {
+      "seq": 9,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:00:28.000Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "vendor",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "You've hit your session limit"
+          },
+          "messageId": "claude 2"
+        }
+      }
+    },
+    {
+      "seq": 10,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:00:35.000Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "vendor",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call 1",
+          "status": "failed",
+          "_meta": {
+            "monad.sh/cutOff": true
+          }
+        }
+      }
+    },
+    {
+      "seq": 11,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:00:42.000Z",
+      "kind": "permissions_changed",
+      "payload": {
+        "from": "skip",
+        "to": "ask",
+        "by": "monad",
+        "reason": "handover",
+        "message": "Another AI goes on here. This session asks again."
+      }
+    },
+    {
+      "seq": 12,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:00:49.000Z",
+      "kind": "error",
+      "payload": {
+        "message": "Claude is at its limit until Thursday 14:00. Codex goes on here with your message.",
+        "notice": true,
+        "handover": {
+          "from": {
+            "backend": "claude-acp",
+            "model": "opus",
+            "effort": "high",
+            "name": "Claude"
+          },
+          "until": "2027-01-07T13:00:00.000Z",
+          "said": "You've hit your session limit",
+          "why": "limit",
+          "to": {
+            "backend": "codex-acp",
+            "model": "gpt-x",
+            "effort": "high",
+            "name": "Codex"
+          },
+          "prompt": 6
+        }
+      }
+    },
+    {
+      "seq": 13,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:00:49.000Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "vendor",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "I go on."
+          },
+          "messageId": "codex-acp 0"
+        }
+      }
+    },
+    {
+      "seq": 14,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:00:56.000Z",
+      "kind": "turn_ended",
+      "payload": {
+        "stopReason": "end_turn",
+        "turn": {
+          "backend": "codex-acp",
+          "model": "gpt-x"
+        }
+      }
+    },
+    {
+      "seq": 15,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:01:10.000Z",
+      "kind": "error",
+      "payload": {
+        "message": "Claude goes on here from your next message. It hears what Codex did.",
+        "notice": true,
+        "handover": {
+          "why": "back",
+          "from": {
+            "backend": "codex-acp",
+            "model": "gpt-x",
+            "effort": "high",
+            "name": "Codex"
+          },
+          "to": {
+            "backend": "claude-acp",
+            "model": "opus",
+            "effort": "high",
+            "name": "Claude"
+          }
+        }
+      }
+    },
+    {
+      "seq": 16,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:01:17.000Z",
+      "kind": "prompt",
+      "payload": {
+        "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Thanks."
+          }
+        ],
+        "_meta": {
+          "monad.sh/promptId": "01a2828f-ee81-7000-82f0-a9a7b6322702",
+          "monad.sh/device": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+        }
+      }
+    },
+    {
+      "seq": 17,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:01:24.000Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "vendor",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "I go on."
+          },
+          "messageId": "claude-acp 1"
+        }
+      }
+    },
+    {
+      "seq": 18,
+      "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322601",
+      "ts": "2027-01-05T12:01:31.000Z",
+      "kind": "turn_ended",
+      "payload": {
+        "stopReason": "end_turn",
+        "turn": {
+          "backend": "claude-acp",
+          "model": "opus"
+        }
+      }
+    }
+  ],
+  "turnsAtLimit": {
+    "off": [
+      {
+        "seq": 20,
+        "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322605",
+        "ts": "2027-01-05T12:02:07.000Z",
+        "kind": "prompt",
+        "payload": {
+          "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322605",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "Mend it."
+            }
+          ],
+          "_meta": {
+            "monad.sh/promptId": "01a2828f-ee81-7000-82f0-a9a7b6322703",
+            "monad.sh/device": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+          }
+        }
+      },
+      {
+        "seq": 21,
+        "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322605",
+        "ts": "2027-01-05T12:02:14.000Z",
+        "kind": "update",
+        "payload": {
+          "sessionId": "vendor",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "You've hit your session limit"
+            },
+            "messageId": "claude 2"
+          }
+        }
+      },
+      {
+        "seq": 22,
+        "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322605",
+        "ts": "2027-01-05T12:02:21.000Z",
+        "kind": "error",
+        "payload": {
+          "message": "You've hit your session limit",
+          "turn": {
+            "backend": "claude-acp",
+            "model": "opus"
+          },
+          "limit": {
+            "name": "Claude",
+            "until": "2027-01-07T13:00:00.000Z",
+            "next": "off"
+          }
+        }
+      }
+    ],
+    "nobody": [
+      {
+        "seq": 24,
+        "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322606",
+        "ts": "2027-01-05T12:03:07.000Z",
+        "kind": "prompt",
+        "payload": {
+          "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322606",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "Mend it."
+            }
+          ],
+          "_meta": {
+            "monad.sh/promptId": "01a2828f-ee81-7000-82f0-a9a7b6322704",
+            "monad.sh/device": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+          }
+        }
+      },
+      {
+        "seq": 25,
+        "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322606",
+        "ts": "2027-01-05T12:03:14.000Z",
+        "kind": "update",
+        "payload": {
+          "sessionId": "vendor",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "You've hit your session limit"
+            },
+            "messageId": "claude 2"
+          }
+        }
+      },
+      {
+        "seq": 26,
+        "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322606",
+        "ts": "2027-01-05T12:03:21.000Z",
+        "kind": "error",
+        "payload": {
+          "message": "Claude is at its limit until Thursday 14:00. Nobody could take over: qwen3:8b does not answer. Your message is not finished. Send it again when one of them works.",
+          "turn": {
+            "backend": "claude-acp",
+            "model": "opus"
+          },
+          "limit": {
+            "name": "Claude",
+            "until": "2027-01-07T13:00:00.000Z",
+            "next": "nobody"
+          }
+        }
+      }
+    ],
+    "not_here": [
+      {
+        "seq": 28,
+        "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322607",
+        "ts": "2027-01-05T12:04:07.000Z",
+        "kind": "prompt",
+        "payload": {
+          "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322607",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "/compact"
+            }
+          ],
+          "_meta": {
+            "monad.sh/promptId": "01a2828f-ee81-7000-82f0-a9a7b6322705",
+            "monad.sh/device": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+          }
+        }
+      },
+      {
+        "seq": 29,
+        "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322607",
+        "ts": "2027-01-05T12:04:14.000Z",
+        "kind": "update",
+        "payload": {
+          "sessionId": "vendor",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "You've hit your session limit"
+            },
+            "messageId": "claude 2"
+          }
+        }
+      },
+      {
+        "seq": 30,
+        "sessionId": "01a2828f-ee81-7000-82f0-a9a7b6322607",
+        "ts": "2027-01-05T12:04:21.000Z",
+        "kind": "error",
+        "payload": {
+          "message": "You've hit your session limit",
+          "turn": {
+            "backend": "claude-acp",
+            "model": "opus"
+          },
+          "limit": {
+            "name": "Claude",
+            "until": "2027-01-07T13:00:00.000Z",
+            "next": "not_here"
+          }
+        }
+      }
+    ]
+  }
+}

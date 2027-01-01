@@ -862,6 +862,35 @@ describe("the machine stream", () => {
     machine.close();
   });
 
+  test("a session says who stands in for the AI that it began with, and until when that one is at its limit, and the way back is news", async () => {
+    const s = setup({ feedMs: 20 });
+    const phone = await pairedPhone(s);
+    const [claude, codex] = [{ backend: "claude-acp", model: "opus" }, { backend: "codex-acp" }];
+    const { id } = await s.manager.create({ cwd: s.home, ...claude });
+    const now = async () => SessionPageSchema.parse((await phone.send("GET", "/app/v1/sessions")).json).sessions.find((each) => each.id === id);
+    expect(await now()).not.toHaveProperty("standsIn");
+    const machine = await phone.openEvents("/app/v1/stream");
+    await waitFor(() => lastOf(machine, id) !== undefined, "the sessions");
+    const until = "2026-12-31T20:00:00.000Z";
+    for (const more of [{}, { limitedUntil: until }]) {
+      const handover = { why: "limit", from: { ...claude, name: "Claude" }, to: { ...codex, name: "Codex" } };
+      s.manager.appendEvent(id, "error", { message: "Codex goes on here.", notice: true, handover });
+      s.store.next.passOn(id, { was: claude, to: codex, ...more });
+      const standsIn = { for: "Claude", name: "Codex", ...("limitedUntil" in more ? { until } : {}) };
+      expect(await now()).toMatchObject({ backend: "codex-acp", model: null });
+      expect((await now())?.standsIn).toEqual(standsIn);
+      // Else both can be over before the stream tells of the first, and then it has nothing to tell: the session is as it was sent before.
+      await waitFor(() => (lastOf(machine, id) as { standsIn?: unknown }).standsIn !== undefined, "who stands in");
+      expect(SessionSummarySchema.parse(lastOf(machine, id)).standsIn).toEqual(standsIn);
+      expect(await s.manager.goBack(id)).toBe(true);
+      await waitFor(() => (lastOf(machine, id) as { lastSeq?: number }).lastSeq === s.store.newestSeq(id), "the way back");
+      const last = SessionSummarySchema.parse(lastOf(machine, id));
+      expect([last.backend, last.model, last.standsIn]).toEqual(["claude-acp", "opus", undefined]);
+      expect(await now()).not.toHaveProperty("standsIn");
+    }
+    machine.close();
+  });
+
   test("a stream that opens while a change waits hears the last state, also when it goes back to what was sent", async () => {
     // A second stream at once: two phones, or one that comes back while its old stream is still open.
     const s = setup({ feedMs: 1000 });

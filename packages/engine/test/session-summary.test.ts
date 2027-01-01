@@ -4,9 +4,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EventKind, SessionRecord } from "@aaroncx/protocol";
+import { isSuperseded } from "../src/pages.ts";
 import { SessionStore } from "../src/store.ts";
 import { LAST_LINE_MAX, LAST_LINE_WINDOW, lastLineOf, SummaryTracker } from "../src/summary.ts";
-import { chunk, commands, config, prompt, thought, toolCall, toolUpdate, usage } from "./fixtures/log-events.ts";
+import { chunk, commands, config, handover, prompt, thought, toolCall, toolUpdate, usage } from "./fixtures/log-events.ts";
 
 /**
  * What the phone's list shows of each session's log (decision record 0014, milestone 3a): kept as the log
@@ -188,6 +189,26 @@ describe("a summary tracker", () => {
     // An error the vendor reported in the middle of a turn that then ended well.
     expect(outcomes([asked, failure, ["update", chunk(id, "recovered")], ended])).toBe("ok");
     expect(outcomes([asked, ended, asked, failure])).toBe("failed");
+  });
+
+  test("another AI that goes on has nothing of what the one before said of itself, and the turn goes on", () => {
+    const id = Bun.randomUUIDv7();
+    const [claude, codex] = [{ backend: "claude-acp", name: "Claude" }, { backend: "codex-acp", name: "Codex" }];
+    const tracker = new SummaryTracker();
+    const feed = (...steps: Step[]) => steps.forEach(([kind, payload]) => tracker.feed({ seq: tracker.seq + 1, kind, payload }));
+    feed(["update", commands(id, "Claude's")], ["update", config(id, "opus")], ["update", usage(id, 30_000, 200_000)], ["prompt", prompt(id, "go")], ["update", chunk(id, "I begin")]);
+    expect(tracker.feed({ seq: 6, kind: "error", payload: handover("limit", claude, codex) })).toBe(true);
+    const at = { seq: 6, lastLine: "I begin", outcome: "running" as const, commandsSeq: 6, configSeq: 6 };
+    expect(tracker.summary()).toEqual(at);
+    // Every list of Claude's is out of date, and the first one of Codex's is the newest.
+    expect([1, 2].map((seq) => isSuperseded({ seq, kind: "update", payload: seq === 1 ? commands(id, "") : config(id, "") }, tracker.summary()))).toEqual([true, true]);
+    feed(["update", commands(id, "Codex's")], ["update", usage(id, 5, 100)], ["turn_ended", { stopReason: "end_turn" }]);
+    expect(tracker.summary()).toEqual({ ...at, seq: 9, outcome: "ok", commandsSeq: 7, context: { used: 5, size: 100 } });
+    // A return comes between two turns, and is no outcome of the last one. An error that only looks like one is what it was.
+    feed(["error", handover("back", codex, claude)]);
+    expect(tracker.summary()).toEqual({ ...at, seq: 10, outcome: "ok", commandsSeq: 10, configSeq: 10 });
+    feed(["update", usage(id, 9, 100)], ["prompt", prompt(id, "go")], ["error", { message: 'it said "handover":{}', handover: "no" }]);
+    expect(tracker.summary()).toMatchObject({ outcome: "failed", commandsSeq: 10, context: { used: 9, size: 100 } });
   });
 
   test("a new message id starts a new last line", () => {

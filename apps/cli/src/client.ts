@@ -10,7 +10,7 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
-import { claudeAgentSearchRoots, resolveClaudeAgentBin } from "@aaroncx/backends";
+import { claudeAgentSearchRoots, resolveClaudeAgentBin, shellWord } from "@aaroncx/backends";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import { gatedHarness, PROMPT_IN_FLIGHT_ERROR_CODE, questionCard } from "@aaroncx/engine";
 import {
@@ -18,6 +18,8 @@ import {
   ERROR_NOTIFICATION_METHOD,
   MonadErrorNotificationSchema,
   NOBODY_TO_ASK_META_KEY,
+  OPTIONS_NOTIFICATION_METHOD,
+  OptionsNotificationSchema,
   PERMISSIONS_NOTIFICATION_METHOD,
   PermissionsNotificationSchema,
   type QuestionCard,
@@ -66,6 +68,9 @@ export async function connectAcp(
     .onNotification(PERMISSIONS_NOTIFICATION_METHOD, PermissionsNotificationSchema, (ctx) => {
       renderer.onPermissions(ctx.params);
     })
+    .onNotification(OPTIONS_NOTIFICATION_METHOD, OptionsNotificationSchema, (ctx) => {
+      renderer.onOptions(ctx.params);
+    })
     .onNotification(QUESTION_SETTLED_METHOD, QuestionSettledNotificationSchema, (ctx) => {
       permissions.settled?.(ctx.params);
     })
@@ -110,20 +115,12 @@ export function claudeLoginCommand(): string {
 
 /**
  * The command that runs the script `entry` when pasted into the platform's
- * terminal, and passes it exactly that path.
- *
- * - macOS and Linux: the entry alone (its shebang finds node) as one POSIX
- *   shell word, unchanged when it holds nothing a shell reads specially.
- * - Windows: a .js file does not run by itself there, so `node` and the entry
- *   as a PowerShell literal string (PowerShell is the Windows terminal's
- *   default shell). Nothing expands inside single quotes; a quote is written
- *   twice, and PowerShell takes the typographic single quotes for quotes too.
+ * terminal, and passes it exactly that path (shellWord). On macOS and Linux
+ * the entry alone, because its shebang finds node. A .js file does not run by
+ * itself on Windows, so there it is `node` and the entry.
  */
 export function commandForEntry(entry: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform === "win32") {
-    return `node '${entry.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
-  }
-  return /^[\w@%+:,./-]+$/.test(entry) ? entry : `'${entry.replaceAll("'", `'\\''`)}'`;
+  return `${platform === "win32" ? "node " : ""}${shellWord(entry, platform)}`;
 }
 
 /** What monadd threw: the SDK calls it "Internal error" and has the words beside it. */
@@ -298,12 +295,7 @@ export class InteractiveSession implements PermissionPrompter {
   /** What was asked and cancelled here because nobody could answer. */
   private readonly unanswered: string[] = [];
 
-  constructor(
-    renderer: Renderer,
-    folder: string,
-    /** What the session runs on, for what a person is told to do. */
-    private readonly backend = "claude-acp",
-  ) {
+  constructor(renderer: Renderer, folder: string) {
     this.renderer = renderer;
     this.folder = folder;
   }
@@ -417,7 +409,7 @@ export class InteractiveSession implements PermissionPrompter {
     }
     // Codex and opencode have no fix mode (decision records 0020 and 0021).
     const what =
-      gatedHarness(this.backend) !== undefined
+      gatedHarness(this.renderer.backend) !== undefined
         ? `Answer in a terminal, or start it from the phone (monad attach ${this.sessionId}).`
         : `Answer in a terminal, or start it from the phone; fix mode asks less (monad attach ${this.sessionId} --mode fix).`;
     console.error(`monad: nobody could answer, so this did not run: ${this.unanswered.join("; ")}. ${what}`);

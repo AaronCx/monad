@@ -60,10 +60,23 @@ public final class NetworkTransport: Transport {
         self.init(largestAnswer: largestAnswer, patience: patience, silence: silence, otherAddress: nil)
     }
 
+    /// To a computer through a relay that it keeps a line to (decision record 0023, "The relay"). The relay sees where to and how much, and nothing of a
+    /// request. No server for names is asked for the name, and any port behind it will do.
+    convenience init(relay: RelayAddress, signKey: Data, patience: TimeInterval = 20, silence: Duration = longestSilence) {
+        self.init(
+            largestAnswer: ProofLimit.sealedAnswer, patience: patience, silence: silence, otherAddress: "https://\(relay.name):7333", signKey: signKey, relay: relay)
+    }
+
     /// To a computer in the network that both are in. Nothing of a request goes to anybody but the one with this key.
     convenience init(home: HomeAddress, signKey: Data, patience: TimeInterval = 20, silence: Duration = longestSilence) {
         self.init(
             largestAnswer: ProofLimit.sealedAnswer, patience: patience, silence: silence, otherAddress: "https://\(home.host):\(home.port)", signKey: signKey)
+    }
+
+    /// To a computer whose address in Tailscale is another one than that of its pairing. The system checks its name and its certificate there, as it does for
+    /// that one.
+    convenience init(tailnet: TailnetAddress, patience: TimeInterval = 20, silence: Duration = longestSilence) {
+        self.init(largestAnswer: ProofLimit.sealedAnswer, patience: patience, silence: silence, otherAddress: tailnet.address)
     }
 
     #if DEBUG
@@ -78,12 +91,12 @@ public final class NetworkTransport: Transport {
     }
     #endif
 
-    private init(largestAnswer: Int, patience: TimeInterval, silence: Duration, otherAddress: String?, signKey: Data? = nil) {
+    private init(largestAnswer: Int, patience: TimeInterval, silence: Duration, otherAddress: String?, signKey: Data? = nil, relay: RelayAddress? = nil) {
         self.largestAnswer = largestAnswer
         self.patience = patience
         self.silence = silence
         self.otherAddress = otherAddress
-        requests = signKey.map { HomeRequests(largestAnswer: largestAnswer, signKey: $0) } ?? Requests(largestAnswer: largestAnswer)
+        requests = signKey.map { KeyedRequests(largestAnswer: largestAnswer, signKey: $0, relay: relay) } ?? Requests(largestAnswer: largestAnswer)
     }
 
     deinit { close() }
@@ -142,7 +155,10 @@ public final class NetworkTransport: Transport {
     }
 
     private func begin(_ request: URLRequest, _ body: BodyBuffer) async throws -> (HTTPURLResponse, BodyReader) {
-        let (task, session) = try requests.make(prepared(request, isStream: body.isStream), body: body)
+        let request = prepared(request, isStream: body.isStream)
+        // Nobody has this name, and no server for names has to hear of it either.
+        guard request.url?.host() != ProofForm.nowhereHost else { throw URLError(.cannotConnectToHost) }
+        let (task, session) = try requests.make(request, body: body)
         let reader = BodyReader(transport: self, session: session, task: task, body: body)
         let head = try await listen(to: body, on: session, ifSilent: .notMade) {
             try await withCheckedThrowingContinuation { requests.start(task, body, head: $0) }
@@ -330,6 +346,8 @@ private class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         var hasBegun = false
         /// Whoever is at the other end is not the computer.
         var isStrange = false
+        /// No part of it went out: nobody was joined to it.
+        var isKept = false
     }
 
     private let lock = NSLock()
@@ -462,13 +480,19 @@ private class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     /// Not the computer, so nothing goes out for this task. URLSession says of its end only that it was cancelled.
     func refuse(_ task: URLSessionTask) { lock.withLock { openings[task]?.isStrange = true } }
+    /// Nothing went out for this task. URLSession has the same words for that as for a connection that broke later, or for an address that is none.
+    func keep(_ task: URLSessionTask) { lock.withLock { openings[task]?.isKept = true } }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         let (found, isCurrent) = lock.withLock { (openings.removeValue(forKey: task), session === current) }
         guard let opening = found else { return }
         var error = opening.isStrange ? URLError(.serverCertificateUntrusted) : error
-        // When the network goes away iOS can say that nobody is there, also of a request that is out already.
-        if opening.head == nil || task.countOfBytesSent > 0, let said = error as? URLError, said.saysNobodyIsThere { error = URLError(.networkConnectionLost) }
+        if opening.isKept, let code = (error as? URLError)?.code, ![.cancelled, .serverCertificateUntrusted].contains(code) {
+            error = URLError(.cannotConnectToHost)
+        } else if opening.head == nil || task.countOfBytesSent > 0, let said = error as? URLError, said.saysNobodyIsThere {
+            // When the network goes away iOS can say that nobody is there, also of a request that is out already.
+            error = URLError(.networkConnectionLost)
+        }
         // Before whoever asked hears of it, or he could still ask on the old connection. A break of one that was left before says nothing new.
         if isCurrent, let code = (error as? URLError)?.code, code != .cancelled {
             tell(opening.head == nil || code == .networkConnectionLost ? .broke : .notMade)
@@ -484,12 +508,14 @@ private class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 }
 
-/// Those to a computer in the network that both are in. No authority and no name counts there, and nothing goes out before the computer has shown its key.
-private final class HomeRequests: Requests, @unchecked Sendable {
+/// Those to a computer that shows its key: in the network that both are in, or behind a relay. No authority and no name counts there, and nothing goes out
+/// before the computer has shown its key.
+private final class KeyedRequests: Requests, @unchecked Sendable {
     private let signKey: Data
+    private let relay: RelayAddress?
 
-    init(largestAnswer: Int, signKey: Data) {
-        self.signKey = signKey
+    init(largestAnswer: Int, signKey: Data, relay: RelayAddress?) {
+        (self.signKey, self.relay) = (signKey, relay)
         super.init(largestAnswer: largestAnswer)
     }
 
@@ -497,11 +523,18 @@ private final class HomeRequests: Requests, @unchecked Sendable {
         let configuration = super.configuration()
         // monadd takes nothing older, and Bun does not hold it to that.
         configuration.tlsMinimumSupportedProtocolVersion = .TLSv13
-        // It speaks HTTP/1.1 there, where a stream has a connection for itself. monadd allows a phone six of them.
-        configuration.httpMaximumConnectionsPerHost = 16
-        // A proxy of this network leads out of it.
-        configuration.connectionProxyDictionary = [:]
-        configuration.allowsCellularAccess = false
+        if let relay {
+            // The six streams that monadd allows a phone, and two for the rest. A relay has 32 for all phones of a computer, and takes 16 in a second.
+            configuration.httpMaximumConnectionsPerHost = 8
+            // The dictionary below has to stay away from this one: also an empty one switches it off, without a word.
+            configuration.proxyConfigurations = [relay.proxy]
+        } else {
+            // It speaks HTTP/1.1 there, where a stream has a connection for itself. monadd allows a phone six of them.
+            configuration.httpMaximumConnectionsPerHost = 16
+            // A proxy of this network leads out of it.
+            configuration.connectionProxyDictionary = [:]
+            configuration.allowsCellularAccess = false
+        }
         return configuration
     }
 
@@ -514,5 +547,12 @@ private final class HomeRequests: Requests, @unchecked Sendable {
             return (.cancelAuthenticationChallenge, nil)
         }
         return (.useCredential, URLCredential(trust: trust))
+    }
+
+    /// Before the end of the task is told. Without a try nobody knows, and then it counts as gone out.
+    func urlSession(_: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        guard relay != nil else { return }
+        let tries = metrics.transactionMetrics
+        if !tries.isEmpty, tries.allSatisfy({ $0.requestStartDate == nil }) { keep(task) }
     }
 }

@@ -8,6 +8,7 @@ import { type Turn, TurnSchema, type UsageEntry } from "@aaroncx/protocol";
 import { type BackendHooks, type SessionBackend, SessionManager, SessionOptionError } from "../src/session.ts";
 import { type LoggedEvent, type RunOptions, SessionStore } from "../src/store.ts";
 import { dayOf, ENDS_A_TURN, shortensUnsaid, startOfDay, turnOf, usageOf } from "../src/usage.ts";
+import { handover } from "./fixtures/log-events.ts";
 
 /** What a turn used, in the event that ends it, and what the turns of some days used (decision record 0014, milestone 5). */
 
@@ -388,6 +389,22 @@ describe("a turn that a monadd left behind", () => {
     expect(summed(usage(store))).toMatchObject({ turns: 2, unknown: 1 });
   });
 
+  test("is the one's that went on with it at a limit, and every turn before stays with who had it", async () => {
+    const [small, codex] = [{ backend: "native:ollama/small" }, { backend: "codex-acp", model: "gpt-x" }];
+    const { dbPath, store, manager, turns, id } = await abandon((store, id) => {
+      store.append(id, "error", handover("limit", { ...small, name: "small" }, { ...codex, name: "Codex" }), () => store.next.passOn(id, { was: small, to: codex }));
+    });
+    expect(store.promptsRunOn(id).map(({ runsOn }) => runsOn)).toEqual([small, codex]);
+    expect(manager.recoverStates()).toBe(1);
+    expect(turns(id)).toEqual([expect.objectContaining(small), undefined, codex]);
+    // After a return it is the next message that runs on another one.
+    store.append(id, "error", handover("back", { ...codex, name: "Codex" }, { ...small, name: "small" }), () => store.next.goBack(id, codex));
+    store.append(id, "prompt", { sessionId: id, prompt: [] });
+    expect(store.promptsRunOn(id).map(({ runsOn }) => runsOn)).toEqual([small, codex, small]);
+    sql(dbPath, "UPDATE events SET payload = json_remove(payload, '$.turn') WHERE kind = 'turn_ended'");
+    expect(usage(store).map(({ backend, tokens }) => [backend, tokens.turns])).toEqual([["native:ollama/small", 1], ["codex-acp", 1]]);
+  });
+
   test("and when somebody stops it", async () => {
     const { store, manager, id } = await abandon();
     await manager.cancel(id);
@@ -527,6 +544,17 @@ describe("the work that Claude Code does by itself", () => {
     }
     expect(summed(usage(store))).toEqual({ input: 5 * (turns - unknown), cached: 0, output: turns - unknown, turns, unknown, partial: 0 });
     expect(new Set(usage(store).map(({ backend, model, sessionId }) => [backend, model, sessionId].join()))).toEqual(new Set([`claude-acp,claude-x,${id}`]));
+  });
+
+  test("is its own also in a turn that another AI ended, whose tokens say nothing of it", async () => {
+    const { store, manager } = monad();
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const line = handover("limit", { backend: "claude-acp", name: "Claude" }, { backend: "codex-acp", name: "Codex" });
+    const byCodex = ["turn_ended", { stopReason: "end_turn", turn: { backend: "codex-acp", tokens: [{ input: 7, cached: 0, cacheWrite: 0, output: 2 }] } }] as const;
+    for (const [kind, payload] of [prompt, answered(1), ended, prompt, itself(2), ["error", line], byCodex] as const) {
+      store.append(id, kind as "update", payload);
+    }
+    expect(usage(store).map(({ backend, tokens: { input, turns, unknownTurns } }) => [backend, input, turns, unknownTurns])).toEqual([["claude-acp", 5, 2, 1], ["codex-acp", 7, 1, 0]]);
   });
 
   test("is of the day on which it was done", async () => {

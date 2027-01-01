@@ -21,7 +21,7 @@ function standing({ address, name, state, error }: RelayStanding): string {
     case "here":
       return `The line to the relay stands, but from here it was found on this computer only, and not at ${address}. A router can be the reason. Whether a phone finds it there shows on a phone without Wi-Fi.`;
     case "refused":
-      return `The relay at ${address} does not let this computer in: it has to run with --allow ${name}. monadd tries again.`;
+      return `The relay at ${address} does not let this computer in. Where monad relay install made it, run monad relay allow ${name} on the computer where you ran that. One that you started by hand needs --allow ${name}. monadd tries again.`;
     case "unreachable":
       return `There is no line to the relay at ${address}: ${error}. monadd tries again.`;
   }
@@ -31,7 +31,7 @@ function standing({ address, name, state, error }: RelayStanding): string {
 export const relayLine = ({ relay }: WaysResponse): string[] => (relay ? [standing(relay)] : []);
 
 /** A monadd that knows the door for the home network and no relay calls the request invalid. */
-const whyNot = ({ code, error }: Refusal): string =>
+export const whyNot = ({ code, error }: Refusal): string =>
   code === "not_found" || code === "invalid_request" ? "The running monadd knows no relay: it is older than this monad. Run monad daemon stop, then try again." : `${error}.`;
 
 /** What to type on the machine that is to be the relay. */
@@ -76,11 +76,17 @@ export async function exposeRelay(
     say(standing(relay));
     return 1;
   }
-  say("On the machine that is to be the relay, run:");
-  say(`\n  ${command(relay)}\n`);
-  say(
-    `That is a small server, or a computer at home if your router leads its port ${relayPlace(address)?.port} there. Some providers give a home no public address of its own, and then it has to be a server.`,
-  );
+  // Where the line stands, somebody has done that already.
+  if (relay.state !== "connected") {
+    say(
+      `If monad relay install made the relay there, it runs already and only has to know this computer. Run monad relay allow ${relay.name} on the computer where you ran that, if you did not yet.`,
+    );
+    say("If there is no relay yet, run on the machine that is to be one:");
+    say(`\n  ${command(relay)}\n`);
+    say(
+      `That is a small server, or a computer at home if your router leads its port ${relayPlace(address)?.port} there. Some providers give a home no public address of its own, and then it has to be a server.`,
+    );
+  }
   say(standing(relay));
   say(
     relay.state === "nobody_paired"

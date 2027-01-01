@@ -37,7 +37,7 @@ const folder = realpathSync.native(tmpdir());
 
 /** A renderer that keeps each line it is given. */
 const keeping = (lines: string[]): Renderer =>
-  ({ line: (text: string) => lines.push(text), ensureLine: () => {}, dim: (text: string) => text, hold: () => {}, flush: () => {} }) as unknown as Renderer;
+  ({ backend: "claude-acp", line: (text: string) => lines.push(text), ensureLine: () => {}, dim: (text: string) => text, hold: () => {}, flush: () => {} }) as unknown as Renderer;
 
 /** An InteractiveSession on a terminal of 24 lines that is not there: what it prints, and keys pressed on it. */
 function onTerminal(renderer?: Renderer) {
@@ -369,6 +369,10 @@ test("the exit code and one line on stderr say what nobody could answer, and wha
         "monad: nobody could answer, so this did not run: ls\\u{1b}[1A rm x; run_checks (in /repo: bun run build build: tsc). Answer in a terminal, or start it from the phone; fix mode asks less (monad attach s-1 --mode fix).",
       ],
     ]);
+    // Codex took the session over meanwhile, and has no fix mode.
+    renderer.backend = "codex-acp";
+    expect(session.exitCode()).toBe(4);
+    expect(said.mock.lastCall?.[0]).toEndWith(" Answer in a terminal, or start it from the phone (monad attach s-1).");
   } finally {
     process.stdin.isTTY = terminal;
     said.mockRestore();

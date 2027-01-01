@@ -144,7 +144,7 @@ extension FakeMachine {
 
     /// Why a session asks again, in the words of the log.
     public enum AsksAgain: String, CaseIterable, Sendable {
-        case person, hour, restart, computer, mode, closed, model, address, harness
+        case person, hour, restart, computer, mode, closed, model, address, harness, handover
 
         fileprivate var words: String {
             switch self {
@@ -157,6 +157,7 @@ extension FakeMachine {
             case .model: "This model has no automatic mode in Claude Code. This session asks again."
             case .address: "Claude Code may talk to another address than Anthropic's own now. This session asks again."
             case .harness: "Claude Code did not decide by itself in the way that monad counts on. This session asks again."
+            case .handover: "Another AI goes on here. This session asks again."
             }
         }
     }

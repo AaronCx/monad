@@ -56,7 +56,7 @@ version is its version.
 | `state` | Claude Code | monad's own loop | Can be chosen |
 |---|---|---|---|
 | `ready` | Signed in, or needs no login | The model is in `providers.json` or on a server that was asked. That server answers and has it. One that is not asked listens, where it is on this computer | yes |
-| `unknown` | Not asked yet, or no clear answer within 30 seconds | The server was not looked at yet, or an Ollama has not said yet what all of its models can do, or a llama.cpp still loads its model | yes; not an entry without `models` |
+| `unknown` | Not asked yet, or no clear answer. Claude Code has 5 seconds for it, and a look 30 in all | The server was not looked at yet, or an Ollama has not said yet what all of its models can do, or a llama.cpp still loads its model | yes; not an entry without `models` |
 | `not_signed_in` | It says so | never | no |
 | `not_installed` | The pinned version is not there, or no Node.js for it | The provider has no key or no address, or none that monad sends its models to; no model is named or found, or in a way that is none, or by what looks like a key; `providers.json` cannot be used; the server is too old, wants a key that nobody gave monad, or has the model not or not for monad | no |
 | `unreachable` | It does not start, or ends before it answers | Nobody answers at the server's address, or it takes the connection and says nothing, or another program answers under a name that says what is there (`ollama`, `lm-studio`, `llama-cpp`, `llama-cpp-2`, `vllm`) | no |
@@ -113,8 +113,9 @@ moment: that is read for each request, so it is never old.
 
 ## How it is asked
 
-**Claude Code.** monadd starts the adapter in its own state folder, sends `initialize` and `auth/status`, takes the one word
-`state` of the answer, and ends it. Measured with adapter 0.117.1 on the development Mac, with a home folder of the test's
+**Claude Code.** monadd starts the adapter in its own state folder, sends `initialize` and `auth/status`, takes two things of the
+answer, and ends it: the one word `state`, and since 2027-01-01 whether the account that is active is one of Anthropic's own, a plan or a key ("Who
+gets a message" below). Measured with adapter 0.117.1 on the development Mac, with a home folder of the test's
 own: 0.4 to 1 second in all, and no request to the model's address, signed in or not.
 
 No session is made, so nothing of anybody's starts. Measured with a home folder and a folder to start in that both had
@@ -123,7 +124,7 @@ folder is monad's own all the same, because the answer goes by the settings of t
 `apiKeyHelper` that a project names there made it say that somebody is signed in.
 
 The answer also names the account, and the adapter sends the same in a notification. Neither leaves
-`packages/backends/src/acp-client.ts`: nothing of it is kept, logged or sent, and what the program prints meanwhile is
+`packages/backends/src/acp-client.ts`: but for that yes or no nothing of it is kept, logged or sent, and what the program prints meanwhile is
 thrown away, because it can name the account too. When it does not start, the detail says which command that was, not what
 the program said.
 
@@ -173,6 +174,40 @@ Since record 0017 an entry of monad's own loop has a `provider` too: who gets a 
 whether that is on this computer and paid by use, and a mark that stands for its address. With `providers-v1` a chat of monad's own loop can go to any entry of
 that loop that has `models`, and the sentence and the mark are what a person signs for that (record 0014, "Another provider in a session").
 
+### Who gets a message
+
+Since 2027-01-01 the entries of Claude Code and Codex have a `receiver` while they are `ready`, and that of Claude Code in one case of `unknown` too
+(below): `ask`, a finished sentence that an app shows as it is right above what sends the message, and `name`, the company's name alone where it is
+certain. `apps/daemon/src/harnesses.ts` makes it, with the names and the words that the list of the next AIs uses too (record 0026).
+
+| Session with | The sentence |
+|---|---|
+| Claude Code | `Anthropic gets this message and all that the session reads.` |
+| Claude Code, where something may lead it elsewhere | `Claude Code on Build box may talk to another address than Anthropic's. Whoever answers there gets this message and all that the session reads.`, without `name` |
+| Codex | `OpenAI gets this message and all that the session reads.` monad starts its own copy of Codex with OpenAI as the provider, and not where settings of somebody else's are in force (record 0019) |
+| opencode | No `receiver`. The chosen model decides it, and its `description` says it: `Anthropic gets this whole chat. ...` (record 0021) |
+| monad's own loop, Claude Code on a local model | No `receiver`. `provider` says it (records 0017 and 0025) |
+
+- **Elsewhere** is a setting of the person's or of an administrator's with another address, those of a Mac's device management among them, a program that
+  says at each start what an administrator sets, or a file of those that monad cannot read (`otherAddress`, record 0018), read for each list. And it is a
+  sign-in with another company that has Claude's models, or with a gateway, which the look at Claude Code hears beside the word for its state. It is "may" because a file that cannot be read says nothing for certain. The phone never learns which file or address it is.
+- **Absent is not known:** before the first look at Claude Code has ended, of a program that `MONAD_BACKEND_CMD` put in its place, and from an older monadd.
+  There is no capability for it, since an app has nothing to send.
+- **Nor is it known from an old look.** `state` is advice and can be of last week, this is not: somebody can have signed in with another company
+  since. So once the look at Claude Code is older than its five minutes the company's name is not said. The answer that leaves it out begins a new look, and
+  an answer has the name again once that look has ended, not simply the next one: MEASURED, 0.4 to 0.9 seconds later on the development Mac, and longer on a
+  busy computer. The app goes by that as a session is set up: while a `ready` Claude Code has no `receiver` it reads the list again every two seconds, for
+  up to ten. The sentence with "may" promises nothing and stays. Waiting for the look in the request would hold up each connection of a phone, whose first question is this one.
+- **A look without an answer** makes the entry `unknown`. Then no name is said, whatever the look before it heard. But where that one heard of a sign-in
+  elsewhere, or a setting leads there, the sentence with "may" is said all the same: a phone that read it and then nothing would take it that it is over. So
+  nobody reads one claim and then the other unless Claude Code or a setting said so in between. The list of the next AIs goes by the same answer (record 0026).
+- **No file of a project changes it,** in a registered folder, a copy or a picked folder (record 0007, "What a project brings").
+- **Not seen:** an address that the registry of Windows gives, and a proxy that opens the connection. In WSL also what an administrator of Windows sets, in
+  `C:\Program Files\ClaudeCode` or the registry, which Claude Code reads from there too where `wslInheritsWindowsSettings` is set (READ in the pinned program). A setting that changes between the list and the start
+  is in the next list only.
+- **On Windows** the home folder is that of `USERPROFILE`, as Claude Code gets no `HOME` there (record 0005), and an administrator's folder is read. The profile that
+  Anthropic's programs share counts in `%APPDATA%\Anthropic`, where their library looks for it there, and in `.config\anthropic`. All of it is READ, and nothing was tried there.
+
 All of these are optional for the reader, and an entry may lack any of them. Claude stays first: an app from before this record
 takes the first entry it can use. The phone sends nothing new. Whole answers are in
 `packages/protocol/src/machine-examples.json`, which monadd's tests build, with two answers of a session's options that have
@@ -208,20 +243,21 @@ tests are to read them too, with the app's own pull request for this list; until
 - opencode is the third since record 0021, and goes the same way by the same code. It has a hint also where it is ready: its list of models has a bound,
   and the hint says of whom there are more, and a Copilot plan can lack some of them.
 - The model and effort of a session that is there can change, and on monad's own loop the provider (record 0017). Its harness
-  cannot: record 0014, "Another model or effort in a session". Who can say yes in a session is record 0018, and how the models of a server are found is record 0017.
+  cannot: record 0014, "Another model or effort in a session". Since 2027-01-01 one thing moves a session to another harness: a limit of the
+  first, where the person has a list for that at the computer (record 0026). Who can say yes in a session is record 0018, and how the models of a server are found is record 0017.
 - The app in `ios/` does not show any of this yet.
 
 ## Tests
 
-`packages/backends/test/harness.test.ts` (every state from a fake adapter; no account, path or address in a hint; the
+`packages/backends/test/harness.test.ts` (every state from a fake adapter, and whose sign-in it is; no account, path or address in a hint; the
 environment and the folder it starts in; an end while it is asked), `vendor-harness.test.ts` (the pinned program),
 `vendor-asks.test.ts` (that program asks before it acts, also on another model, and starts nothing when it is asked for
 the sign-in state),
 `native/factory.test.ts` and `native/provider.test.ts` (an id without a row, the loop's models, each reason why one cannot
 run, and its server),
 `packages/protocol/test/app-writing.test.ts` (the examples), `apps/daemon/test/harnesses.test.ts` (the examples as monadd
-makes them, what is kept and for how long), `harnesses-monadd.test.ts` (a real monadd and a phone: what is said to whom, and
-the log), `apps/cli/test/harness.test.ts`.
+makes them, who gets a message, what is kept and for how long), `harnesses-monadd.test.ts` (a real monadd and a phone: what is said to whom, and
+the log; and who gets a message with the pinned Claude Code), `apps/cli/test/harness.test.ts`.
 
 ## Revisit when
 

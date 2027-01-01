@@ -47,6 +47,7 @@ import {
   createNativeBackend,
   httpChecksCaller,
   isListening,
+  keysOut,
   lookAtServer,
   nativeSetup,
   providersNotes,
@@ -57,12 +58,13 @@ import { createDaemonAgentFactory } from "./acp-agent.ts";
 import { AppDoor } from "./app/door.ts";
 import { createAppMixedRoutes } from "./app/mixed.ts";
 import { createAppControlRoute } from "./app/master.ts";
-import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
+import { APP_TEST_ENV, APP_TEST_HOME_PORT_ENV, appTestMode, isDefaultStateDir, testHomePort } from "./app/test-mode.ts";
 import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
 import { createClaudeDoorRoute, doorChats, isClaudeDoorPath } from "./claude-door.ts";
 import { createControlHandler } from "./control.ts";
-import { type GatedKind, Harnesses, inOwnLoop, receiverOf, unlisted } from "./harnesses.ts";
+import { type GatedKind, Harnesses, inOwnLoop, providerNow, receiverOf, unlisted } from "./harnesses.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
+import { inUse, NextList } from "./next.ts";
 import { createProjectControlRoute } from "./project-control.ts";
 
 const VERSION = "0.1.0";
@@ -183,6 +185,11 @@ if (testMode && isDefaultStateDir(stateDir)) {
   );
   process.exit(2);
 }
+const homePort = testMode ? testHomePort() : undefined;
+if (testMode && homePort === undefined) {
+  console.error(`monadd: refusing to start: ${APP_TEST_HOME_PORT_ENV} is not a port.`);
+  process.exit(2);
+}
 if (testMode) {
   console.error(
     `monadd: ${APP_TEST_ENV}=1: TEST MODE. The app listener accepts its loopback Host, requests without Tailscale's headers and software keys. Never run a monadd that serves a real phone like this.`,
@@ -256,6 +263,9 @@ const testProvider = { package: "@opencode/ai/providers/openai-compatible", sett
 // These are not there for a session, as with a plan that does not have them. A look does not know that.
 const testOff = Object.fromEntries((process.env.MONAD_OPENCODE_TEST_OFF ?? "").split(" ").map((model) => [model, { disabled: true }]));
 const testProviders = opencodeTestServer === undefined ? undefined : Object.fromEntries(OPENCODE_PROVIDERS.map((name) => [name, { ...testProvider, ...(name === "github-copilot" ? { models: testOff } : {}) }]));
+// And for Claude Code: what MONAD_BACKEND_CMD starts is the pinned one with a server of the test's, or stands in for that, so what it says
+// of who is signed in counts as that of monad's own.
+const claudeRow = testMode && process.env.MONAD_CLAUDE_TEST === "1" ? { ...HARNESSES["claude-acp"], commandEnv: undefined } : HARNESSES["claude-acp"];
 /** A session that does not start says that something changed since the last look at its harness. */
 const noticed =
   (kind: GatedKind, start: BackendFactory): BackendFactory =>
@@ -278,6 +288,20 @@ const claudeOptions = {
 const computer = () => ({ machine: door.machineName(), secret: token });
 /** Who gets a chat on this backend now. */
 const receiver = (backend: string) => receiverOf(backend, process.env, computer());
+// The folders a phone may write to: registered over the master listener only (/v1/projects).
+const projects = new Projects(store);
+/** The AIs that go on where another one reached its limit. */
+const nextAis: NextList = new NextList({
+  store,
+  projects,
+  harnesses: () => harnesses,
+  provider: (backend) => providerNow(backend, process.env, computer()),
+  opencode: () => lookAtOpencode.receivers(),
+  otherAddress: () => otherAddress(),
+  clean: keysOut(process.env),
+  computer,
+  dbPath,
+});
 // MONAD_IDLE_END_MS shortens the 30 minutes after which an idle vendor process ends, for tests (decision record 0014).
 const idleEndEnv = Number(process.env.MONAD_IDLE_END_MS ?? "");
 const manager: SessionManager = new SessionManager({
@@ -286,7 +310,12 @@ const manager: SessionManager = new SessionManager({
   createBackend: createBackendFactory({
     // MONAD_BACKEND_CMD (read per backend start) overrides the vendor command
     // for tests; CLAUDE_AGENT_LOGS makes the adapter log under $MONAD_HOME.
-    claude: createClaudeBackend({ ...claudeOptions, checksMcp, commandEnvFile: join(stateDir, "claude-command-env.sh") }),
+    claude: createClaudeBackend({
+      ...claudeOptions,
+      checksMcp,
+      commandEnvFile: join(stateDir, "claude-command-env.sh"),
+      endsAtLimit: () => store.next.list().length > 0,
+    }),
     claudeLocal: createClaudeLocalBackend({
       ...claudeOptions,
       stateDir,
@@ -311,6 +340,7 @@ const manager: SessionManager = new SessionManager({
     }),
   }),
   receiverOf: receiver,
+  next: nextAis,
 });
 
 const startedAt = new Date();
@@ -342,7 +372,8 @@ const claudeDoorRoute = createClaudeDoorRoute({
 });
 const harnesses = new Harnesses({
   // In the state directory, which is no project: the vendor reads the settings of the folder it starts in.
-  lookAtClaude: (signal) => lookAtHarness(HARNESSES["claude-acp"], { cwd: stateDir, signal }),
+  lookAtClaude: (signal) => lookAtHarness(claudeRow, { cwd: stateDir, signal }),
+  otherAddress: () => otherAddress(),
   gated: {
     "codex-acp": { look: codexLooks({ cwd: stateDir, ...codexTest }), isHere: codexUnavailable(process.platform, process.arch, codexTest.passedOn) === undefined },
     "opencode-acp": {
@@ -360,12 +391,10 @@ const harnesses = new Harnesses({
   native: (found) => nativeSetup(process.env, [], found),
   isListening,
   lookAtServer: (baseURL, only) => lookAtServer(baseURL, { only }),
-  used: () => store.providersInUse(),
+  used: () => inUse(store),
 });
 // The phone's door: a listener of its own with its own routes, on only while a pairing is open or a device
 // is paired (decision record 0014). Its port goes into monadd.json while it listens.
-// The folders a phone may write to: registered over the master listener only (/v1/projects).
-const projects = new Projects(store);
 const door = new AppDoor({
   dbPath,
   manager,
@@ -381,13 +410,14 @@ const door = new AppDoor({
   unlisted: (ids, machine) => unlisted(ids, process.env, { machine, secret: token }),
   catchUp: () => harnesses.catchUp(),
   lookFor: (backend) => harnesses.lookFor(backend),
+  next: nextAis,
   canDecide: () => claudeCanDecide(),
-  otherAddress: () => otherAddress(process.env.HOME),
+  otherAddress: () => otherAddress(),
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,
   // A test's door for the home network is in no network, and not where a real monadd has its own.
-  ...(testMode && { homeHost: "127.0.0.1", homePort: 0 }),
+  ...(testMode && { homeHost: "127.0.0.1", homePort }),
   version: VERSION,
   onListening: (appPort) => {
     writeDaemonInfo(appPort);
@@ -397,7 +427,7 @@ const door = new AppDoor({
     }
   },
 });
-const appControlRoute = createAppControlRoute(door);
+const appControlRoute = createAppControlRoute(door, nextAis);
 const projectRoute = createProjectControlRoute(projects, () => door.recheckPermissions());
 // Opening mixed sessions is explicit. Even the private directory is created only on a mixed request.
 let shuttingDown = false;

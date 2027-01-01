@@ -1,7 +1,8 @@
 # monad for iPhone
 
 This development build targets iPhone on iOS 27.1 or later. It connects to a paired computer's
-`monadd` app API over Tailscale, or straight to it [in the same network](#at-home-and-on-the-go).
+`monadd` app API over Tailscale, straight to it [in the same network](#at-home-and-on-the-go), or
+[through a relay of your own](#through-a-relay-of-your-own).
 See [the pairing design](../docs/decisions/0014-app-door.md).
 
 Phone and computer prove themselves to each other in every request and answer, and there is no token.
@@ -22,16 +23,32 @@ still need separate verification. For a local preview without a computer or acco
    a passcode and enrolled biometrics.
 2. In **Add a computer**, scan the code or tap **Paste the link instead**, paste it and choose
    **Continue**. The code on the computer's own screen is the safe way. A link that came through
-   a chat can have been changed.
+   a chat can have been changed. A computer that is not in Tailscale has a code and no link.
 3. The phone shows whom you are pairing with, and six digits. Type them on the computer. Then the
    computer shows four digits. Type those on the phone and tap **Continue**. Take them from that
    terminal and from nowhere else. You have three tries.
 4. Confirm with Face ID or Touch ID and choose **Show the sessions**. Add another computer from
    **Settings**.
 
-**Pairing needs Tailscale** on the phone, signed in, also on a phone that never had it and that is to be used only
-at home: the code leads to the computer's address there. The computer says where else it can be found once the
-phone is paired.
+**Pairing without Tailscale.** The phone and the computer have to be in the same network, such as your Wi-Fi at home.
+Run `monad device expose --home` on the computer first, then `monad device pair`, and scan the code with the camera.
+iOS asks once whether monad may use the local network. Allow it, because the computer is there. Such a code works only
+in front of the camera. A pasted one is not taken, because a link can have come from anybody.
+
+At home the phone names the computer by its address, and that address stands below the code on the computer too.
+Compare the two. When the code has a name in Tailscale as well, the phone shows it and says that nobody checked it.
+Only an answer through Tailscale shows that such a name is true. Until somebody has answered, also after the app was
+started again, the phone names every place that the code leads to.
+
+When the phone says that no answer came, look first whether it is in the same network. A guest network or the firewall of
+the computer can be in the way. Then look at the computer: the code has to be there still, and below it stand the
+addresses for which the code had no room. Once you have confirmed with Face ID or Touch ID, it can be gone because the
+computer has the phone already. Then make no new one: back in the network, the phone goes on by itself. A VPN into your
+network at home is not enough. Where iOS keeps monad out of the local network the phone says that, with a button to
+Settings, and goes on once it is allowed.
+
+**Pairing through Tailscale.** After `monad device expose` on the computer, and with Tailscale on and signed in at both,
+the phone can be anywhere, and there is a link to paste.
 
 A code works for five minutes. A pairing that began goes on when its screen is closed, and after
 the app was ended. A computer that is paired already stays as it is until the new pairing is done.
@@ -46,6 +63,9 @@ code again.
 | The answer did not come from your computer | The link may have been changed. Scan a new code from the computer's own screen |
 | Another device used the code first, or this phone in an earlier try | Look at the computer before you make a new code, because that ends what the other device began |
 | The code does not work | Make a new one. If that does not work either, check that Tailscale on the phone is signed in with your account |
+| The computer does not know the code any more | Make a new one, and leave `monad device pair` running until the phone is paired |
+| The code says that it is the one from before, and it is not the same | One of the two was changed on its way. Make a new code and scan it from the computer's own screen |
+| The computer removed this phone | Make a new code if you want to pair it |
 | The phone lost the pairing, or its key for it | Make a new code |
 
 **While it pairs,** the phone tries again by itself when nothing answers, when `monadd` is not running
@@ -58,7 +78,7 @@ it is there. If you scan another code then, take that entry off with `monad devi
 **When the phone knows the computer already,** it asks before anything else happens. A new pairing takes the place
 of the old one, and what the phone has saved stays. The computer's own list keeps the old entry until you take it off
 with `monad device revoke`. When the code has other keys than the computer had, the phone says that instead and names
-the address that the code leads to: if monad was not set up anew there, somebody changed the link on its way, so scan
+each address that the code leads to: if monad was not set up anew there, somebody changed the link on its way, so scan
 the code on the computer's own screen. If you pair anyway, what the phone has saved of that computer is deleted when
 the pairing is done, also drafts and messages that were not sent. Nothing of it goes to the other one.
 
@@ -66,7 +86,11 @@ the pairing is done, also drafts and messages that were not sent. Nothing of it 
 
 - it cannot be reached: it is off or asleep, Tailscale is off here or there, or its address was taken back with
   `monad device unexpose`. Of one that can be reached without Tailscale at home, the phone says what stood against
-  [that way](#at-home-and-on-the-go);
+  [that way](#at-home-and-on-the-go), and of one with [a relay](#through-a-relay-of-your-own) that this did not
+  answer either. Of a computer that can be found only at home it speaks of no Tailscale: on the go it says "can be
+  reached only at home", and that is no fault. Where a computer without Tailscale does not answer in a network that could
+  be its own, nor through a relay that it has, you can also pair it again, because the router may have given it another
+  address, or the phone may have been taken off the list there;
 - `monadd` does not answer there: the computer is on, and `monadd` is not running or listens for no phone now. After
   a restart it starts by itself only on a Mac where `monad daemon install` was run, once somebody has signed in there.
   Otherwise run `monad daemon start`: that changes nothing about the pairing. If it does not help, this phone may have been taken off the list there: pair it again;
@@ -80,8 +104,8 @@ the pairing is done, also drafts and messages that were not sent. Nothing of it 
 
 After a removal and with a lost key only a new pairing helps. In the other cases the phone keeps the pairing and
 tries again. Where it cannot know whether something that you sent arrived, it says that. When you revoke the only
-phone that is paired, `monadd` stops listening for phones. That phone hears that it was removed only when it asks
-something at that moment, as it can with the app open. Otherwise it says that the computer cannot be reached, or
+phone that is paired, `monadd` stops listening for phones a minute later. That phone hears that it was removed only when
+it asks something by then, as it does with the app open. Otherwise it says that the computer cannot be reached, or
 that `monadd` does not answer there.
 
 **Deleting the app does not end a pairing.** iOS keeps the Keychain of an app that is deleted. After a new install
@@ -94,17 +118,26 @@ and switch the question on again.
 
 In the same network as a computer the app can reach it without Tailscale. For that, run
 `monad device expose --home` on the computer: it opens a door there for the phones that are paired. No phone is
-paired anew. The phone has to hear of it once through Tailscale. Open **Settings** and leave it open until the line
+paired anew. The phone has to hear of it once, through Tailscale or at home. Open **Settings** and leave it open until the line
 under the computer says "In the same network, without Tailscale". From then on Tailscale can be off at home, and
-on the go everything goes through it as before. `monad device unexpose --home` closes the door again. A computer with
-an older `monadd` has no such door. Then nothing is looked for, and **Settings** has no such line.
+on the go everything goes through it as before, or through [a relay](#through-a-relay-of-your-own).
+`monad device unexpose --home` closes the door again. A computer with an older `monadd` has no such door. Then nothing
+is looked for, and **Settings** has no such line.
+
+**A phone that was paired without Tailscale** finds the computer only at home until it hears of another way. Run
+`monad device expose` or `monad device expose --relay <host>:<port>` on the computer, and open **Settings** on the phone
+while it is at home. It needs no new pairing. For the first of the two the phone needs Tailscale as well, in the same
+Tailscale network. If the router gives the computer another address while the phone is away, the phone looks for its
+name in `.local` in a network where it has found it before. When that does not help either, tap **Pair again**, or
+give the computer a fixed address in the router. A new router often has a new range of addresses, and that is another
+network to the phone: it says "can be reached only at home" there too. Then add the computer once more in **Settings**.
 
 In a house with two routers the line says "Through Tailscale" for as long as Tailscale works. Switch Tailscale off
 once to see whether the way at home works.
 
 iOS asks once whether monad may use the local network, the first time that the phone is in one network with such a
-computer. After a no everything goes through Tailscale. **Settings** says so at the computer, with a button to
-where it can be allowed.
+computer. After a no everything goes through Tailscale, and a computer that can be found only at home cannot be
+reached. **Settings** says so at the computer, with a button to where it can be allowed.
 
 **Settings** also says when the computer named an address in the network of the phone and did not answer there. At
 home its firewall may keep the phone out. While **Settings** is open the phone asks the computer for its addresses
@@ -116,7 +149,8 @@ before that. Without a yes they go through Tailscale after a quarter of a second
 phone was at home right before. Once Tailscale has reached nobody either, they wait up to three seconds for a yes.
 The phone looks again when the network changes, when the app comes to the front, when you tap **Try again**, when
 the computer names other addresses, and before the request that follows a broken connection. Nothing looks by the
-clock, except **Settings** while it is open.
+clock, except **Settings** while it is open. Where home is the only way, requests wait for the whole look, and
+nothing of what follows goes anywhere else.
 
 A computer that shows its key at home can still bring nothing there, or nothing that is large. What did not come twice
 in a row, as a page of a conversation whose time was over, or a stream of news that came no further than its
@@ -125,21 +159,53 @@ for that one thing, and all else stays at home, so nothing else fails while Tail
 goes through Tailscale until the phone has a reason to look again. That Tailscale loses the same thing twice in a row
 is one of those.
 
-The other addresses of the computer are asked only when nobody could be reached through Tailscale. Its name in
-`.local` is asked for only in a network where the phone has found it before, because everybody in a network hears
-such a question. A network with the same addresses as the one at home counts as that one.
+The other addresses of the computer are asked only when nobody could be reached through Tailscale, or when home is the
+only way. Its name in `.local` is asked for only in a network where the phone has found it before, because everybody in a
+network hears such a question. A network with the same addresses as the one at home counts as that one.
 
 **When the phone leaves the house** the open conversation goes on from the last event, and nothing is said of it. A
 message whose answer was still to come can stand there with "Not sure whether it arrived", as after any connection
 that broke. **Again** does not start it twice.
 
 **A lost phone** has to be taken off with `monad device revoke` on each computer. Taken out of the tailnet it
-still reaches those that opened their door at home, while it is unlocked and in that network.
+still reaches those that opened their door at home, while it is unlocked and in that network, and those with a relay
+from anywhere, while it is unlocked.
 
 No real iPhone has used this way yet. [Decision record 0023](../docs/decisions/0023-home-door.md) has the design of the door.
 
 In the Debug simulator, launch with `-demo YES -home YES`: **Studio** is in the network of the phone, and **Leave
 home** takes the phone out of it.
+
+### Through a relay of your own
+
+With a relay the phone reaches the computer on the go without Tailscale, and nobody needs an account. The relay is one
+program, `monad relay`, on a machine of yours that can be reached from outside: a small server, or a computer at home
+behind a port that your router passes on. `monad relay install <me@server>` on the computer sets one up on a rented
+server. For any other machine run `monad device expose --relay <host>:<port>`, which asks, and then prints the line to run
+there. [Pairing a phone](../README.md#pairing-a-phone) has both.
+
+The phone hears of it the next time that it reaches the computer. Open **Settings** and leave it open until the line
+under the computer names the relay. The phone knows of the relay then, and not yet whether anybody answers there: on the
+computer, `monad device list` says whether its line to the relay stands. To try the whole way, switch Wi-Fi and Tailscale off
+once and open the app. Nobody pairs through a relay: that goes at home or through Tailscale.
+`monad device unexpose --relay` switches the relay off.
+
+At home the phone goes straight to a computer that opened its door there, and asks no relay while that works.
+Everywhere else Tailscale is asked first. The relay is asked when Tailscale says no, or says nothing for two seconds,
+and both at once where the relay was used last. Of a computer that is not in Tailscale only the relay is asked. The
+phone looks again for the same reasons as [above](#at-home-and-on-the-go), and when Tailscale answers then, it takes
+over again. Where that part says that something goes through Tailscale, it goes through Tailscale or the relay here.
+So in a house with two routers the way at home shows only while neither of the two answers.
+
+Whoever runs the relay sees the addresses of the phone and the computer, a name that is always the same, when they talk
+and how much. What they say he cannot read or change. A lost phone is shut out by `monad device revoke`, on every way.
+
+Some networks let only a few ports out. A relay on port 443 gets through more of them, and `monad relay install` takes that
+one where it is free. By hand, name it in `expose --relay`, and the line for the other machine has it too. On Linux a port
+below 1024 needs more rights than the example gives. Give the relay a name in DNS and not only an IPv4 address: some mobile networks have no IPv4.
+
+No real iPhone has used this way yet. In the Debug simulator, launch with `-demo YES -home YES -relay YES`: **Leave
+home** then takes the phone away from Tailscale too, and **Studio** is reached through a relay.
 
 ## Ordinary coding sessions
 
@@ -154,11 +220,13 @@ sends it to each online paired computer. Changing the filter clears the query an
 If a computer removes the phone, its search results disappear. You can still read the ordinary
 messages saved on the phone. To go on, pair it again. A computer also refuses a phone that comes through
 Tailscale with another account than at the pairing. Sign in with that account again, and the app
-goes on by itself. In the same network nobody asks for that account. The app does not resend a failed message.
+goes on by itself. In the same network and through a relay nobody asks for that account, but the app does not change
+to a relay for that by itself: Tailscale answers, so it has to be off first. Of a phone that was paired at home no
+account is known, so none is compared. The app does not resend a failed message.
 
 Archiving takes a session off the list. Where the session asks a person it does nothing else: its agent goes on, an
-open question still waits for an answer, and what you typed and did not send stays on the phone. The search finds
-the session again. [Where not everything asks](#when-a-session-does-not-ask) the computer also has it ask again.
+open question still waits for an answer, and what you typed and did not send stays on the phone, with its photos and files. The
+search finds the session again. [Where not everything asks](#when-a-session-does-not-ask) the computer also has it ask again.
 
 Check the conversation before retrying an uncertain send.
 Older messages that did not load while the computer was away are asked for again when it is back.
@@ -249,7 +317,8 @@ While the computer does not offer the model, as when its server is off, the shee
 the message field when a message waits. A tap on the model looks again then. For another one you start a new session.
 
 A chat on an agent such as opencode stays with the one that gets it: another one would get all of it, so the
-computer refuses the models of any other. The sheet shows the marked model under who gets the chat, with its
+computer refuses the models of any other. Only at a limit can [another AI go on](../README.md#another-ai-goes-on-at-a-limit)
+in it, if you made a list for that at the computer. The sheet shows the marked model under who gets the chat, with its
 efforts. More than eight models are on a page there too, with the search. A tap on that page goes back to the
 sheet, where you see what came of it. The page cannot be pulled away, and it is there again, with what you typed,
 after you folded the phone. When the list lacks the model of the chat, nothing is said of its efforts.
@@ -337,9 +406,12 @@ A message that the agent did not get and that is not **Queued** here stays where
 example one that you took back, or one from another device. It is pale, with **The agent did not get this.**, and
 below it stands how its turn ended. As long as no other message came after it and nothing sends it any more, it has
 **Send again**. The phone then asks the computer first what became of it, and it runs once, however often and on
-however many phones you tap. When the chat is too long for its model, **Choose** stands there until another model is
-chosen, because the same one would not take it either. A row that says that a message had to wait has **Take back**
-while that waits, unless the message stands below the conversation, where it has its own.
+however many phones you tap. When the chat is too long for its model, **Restore** and **Choose** stand there until another
+model is chosen, because the same one would not take the message either. **Restore** puts it back into the field where
+that is empty, with its photos and files, so that you can send less of it. A message with a file of a kind that this app
+does not know, from a later app on another device, has none of these: this app would send it without the file, and it
+says so. A row that says that a message had to wait has **Take back** while that waits, unless the message stands below
+the conversation, where it has its own.
 
 Messages of one conversation go out one after the other. One that still waits on the phone has not
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
@@ -375,6 +447,78 @@ In the Debug simulator, launch with `-demo YES -waitingDemo YES` and open **Wait
 **Older queue** or **Paused queue** for synthetic examples. The first queue empties when the
 demo enters the background. With `-demo YES -refuses YES` the model of **Names for a sourdough starter** is not
 accepted any more, so a message there comes back and waits for another choice.
+
+## Photos in a message
+
+Tap the button with the picture where you write, and choose up to five photos. Where the computer takes
+[text files](#text-files-in-a-message) too, it is a paper clip, and **Photos** is in its menu. iOS shows your library and
+gives the app only the ones you choose, so the app asks for no permission. They stand above the field until you send.
+Tap one to see it large or to take it out. A message can also be photos alone, and a new session can start with
+photos too.
+
+Nothing leaves the phone before **Send** or **Start**. The app sends a smaller copy, at most 2,000 pixels on its
+longest edge, without the place, the time and the device that the camera wrote into the original. What the photo
+shows is not changed, so look at it before you send it.
+
+The photos go to the computer first, one after the other, and the message only when all of them are there. Keep the
+app open until then, because iOS stops an app that is not on screen. Where a message in a conversation needs your
+fingerprint, it is asked for after the last photo, and only once you could see what you sign: each photo was on
+screen in this conversation, at least half of it and as a picture, and at least half of the place of the photos is
+on screen at that moment. They need not all fit at once: scroll to each, then tap **Again**. The keyboard closes
+when you send such a message, to make room. While a photo is still loading, or did not load, the app says so and
+asks for no fingerprint. Tap a photo that did not load, and the app loads it again. When a photo cannot be shown on
+this phone at all, or is neither here nor on the computer any more, take the message back, take that photo out, and
+send the rest.
+
+A new session asks for your fingerprint after the last photo too, while its sheet, or its page about who gets
+the chat, is on screen. Until the message is out **Take back** gives you words and photos back, and in a new
+session **Stop** ends it before anything has started. When a photo does not get through, the message was not
+sent, and **Again** goes on with what is missing. A message behind it waits for you too, also after you took the
+one with the photos back.
+
+The agent gets the photos before the words. They are in a folder of monad's on the computer, and every phone
+paired with it can see them. Photos that were there before you took their message back stay there; the app
+cannot delete them. When 2 GB are full the oldest go, and the conversation says that a photo is not there any
+more. The phone keeps a photo on its own disk only until the computer has its message. What you did not send
+stays on the phone with its photos, also in a session that you archive. A phone without room for the photos has
+them only until the app ends or you archive the session. The photos in the conversation come from the computer,
+so while it is away their places stay empty until it is back. The words are there all the time.
+
+The computer needs `photos-v1`; without it there is no button. The button is pale where the model cannot see
+photos or the computer does not know whether it can, before a model is chosen, before the computer has said what
+it can do, while the server of a local model is off, and with five photos in the field. A tap says which it is. The paper
+clip is pale only with five photos and files in the field, and **Photos** in its menu says the rest.
+When you change the model, the photos stay and **Send** waits until you choose another model or take them out. A
+chat that keeps its model cannot get another one, so there the app tells you to start a new session for photos.
+When the model is changed while the photos are on their way, to one that cannot see them, to one of which that is
+not known, or to one that somebody else gets, the message stays on the phone and says so. It stays there too when
+no answer came to your change of the model, and **Again** sends it. Mixed sessions have no photos.
+
+## Text files in a message
+
+Where the computer has `files-v1`, the button where you write is a paper clip with two entries, **Photos** and **Files**.
+**Files** opens the browser of iOS, and the app sees only what you choose there. A log, code or a table goes as text in
+UTF-8, and a text in another encoding is turned into that. Of a PDF the app takes the text and sends it as a text file, so
+pictures and layout stay behind. It is all the text in the PDF, also what its pages do not show, such as white letters on
+white. A picture goes as a photo. Anything else cannot go, and neither can a PDF that needs a password, does not allow
+its text to be copied or has more than 100 MB. The app says which it is.
+
+The files stand above the field beside the photos. Tap one to read exactly what is sent, or to take it out. A message has
+room for five photos and files, and for 256 KB of words and text files together. Of a longer file the app offers the
+beginning or the end, and the name then says that it is a part. It offers only the beginning of a PDF, and of a file of
+more than 512 KB that is not in UTF-8 or whose end cannot be read, as after a computer lost its power. It takes nothing of a
+shorter file with such an end. On the screen of a file in the field **Keep a part** makes one of 2 KB or more shorter. The app also asks before it loads a file of more than
+20 MB that is not on this phone yet, and whether the pages of a PDF with little text or none should go as photos. What it
+could not read, or had to guess, stands below the field for as long as the file does.
+
+Every model reads files, also one that sees no photos. Mixed sessions have none. On the way a file is what a photo is: it
+goes to the computer before its message, the phone keeps it until the computer has that message, and what you take back
+has it again. What stays at the computer, and for how long, is the same too.
+
+Where a message in a conversation needs your fingerprint, the card of each file has to have been on screen there, with its
+name, its size and how it begins, and one of the cards, or the photos, at that moment. Not all of the text: what you
+sign is the file that a tap on its card shows. A new session is signed on its sheet. The same cards stand on it, but the
+app does not check that you scrolled to each.
 
 ## Who says yes
 
@@ -570,7 +714,8 @@ same computer has a different device identity, so pairing anew costs access to t
   - `Pairing`: from the code to the record of the computer, as a value that knows no network and no view.
   - `Transcript`: from log events to the rows of a conversation, the window a screen holds, the feed of
     one open session. `MixedTranscript` reads pages into memory and resumes from the latest event.
-  - `Store` keeps ordinary transcripts, drafts and the outbox in SQLite.
+  - `Store` keeps ordinary transcripts, drafts, the outbox and the photos and files of messages that were not sent in
+    SQLite.
   - `Render`: Markdown that grows, line diffs, colours for code, and text that shows what it hides.
   - `Fake` supplies signed in-memory computer fixtures for Debug builds.
 - `MonadKit/Sources/MonadModels` holds screen state and actions without SwiftUI.
@@ -593,7 +738,8 @@ make realtest  # the app against a real monadd on this Mac, with Claude Code, Co
 `make realtest` starts a computer of its own, with a home folder that goes at the end. The agents are the real, pinned programs. The
 models behind them are pretend servers on loopback that do what the test says, so nobody is signed in anywhere and nothing leaves the
 Mac. The app pairs by the link and the digits as a person would. The commands that the tests have the agents run are real ones, in a
-made-up project: each writes one small file.
+made-up project: each writes one small file. One test comes in through monad's own relay, which runs on the same Mac,
+and one pairs with a computer that is not in Tailscale, where the code comes from the environment.
 
 Launch the Debug simulator app with `-demo YES` to use in-memory computers. Start at step 2
 of the [mixed text walkthrough](#try-a-mixed-text-session) and choose **Studio**. Leave **Project**
@@ -602,23 +748,37 @@ at **No project**: the demo has none for mixed sessions. It offers
 The instruction `Wait for synthetic cancellation.` keeps a demo
 turn open until you stop it. **Studio** also names an area with made up folders, for **Other folder** in
 a new session, and it can run Claude Code, Codex and monad's own loop. With `-pairs YES` as well, **Add a computer**
-has the terminal of a computer that is not paired below it, to go through a pairing. `-gallery export` renders the
+has the terminal of a computer that is not paired below it, to go through a pairing. With `-pairsAtHome YES` too, that
+computer is not in Tailscale: its code is for the camera only, and **Leave home** takes the phone out of its network.
+`-allowsHome NO` is an iPhone on which monad may not use the local network. A Debug build without the demo takes
+`MONAD_APP_CODE` from its environment for what the camera sees, because a simulator has no camera.
+`-gallery export` renders the
 screen gallery, and with `-only 2` those pictures whose names begin with "2".
 `-gallery 90-opencode-picked` opens a new session on a computer whose opencode has 184 models, and
 `-gallery 112-asking-keyboard` a conversation in which Claude decides. `-gallery 138-who-from-the-list` opens a new session
 on a computer that allows the phone both choices of [who says yes](#who-says-yes).
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
+`-handsIn 3` has **Photos** in the menu of the paper clip add three [drawn ones](#photos-in-a-message), without the picker of
+iOS, and `-handsInFiles log,report` has **Files** there add a made-up build log and the text of a
+[PDF](#text-files-in-a-message). `Monad/Gallery/DemoFiles.swift` has the names of the others. With `-demo YES` the
+conversation **Read the whiteboard** has photos and a file already, and with `-signs YES` as well each message there is
+signed, and in the long one of `-long YES` too. With `-onlyPhotos YES` **Studio** takes no text files. With `-losesPhoto YES`
+the next photo for **Studio** does not get through, so its message waits with **Again**. The picker of iOS and its browser
+have a test each that runs only with `TEST_RUNNER_MONAD_PICKER=1` in front of `make uitest`.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
 the phone signs, seals and checks the same bytes as monadd, one of `packages/protocol/src/machine-examples.json`,
 whole answers about what a computer can run sessions on, one of `packages/protocol/src/folder-examples.json`, the
 same for the folders in which one can start, one each of `packages/protocol/src/modes-examples.json` and
 `packages/protocol/src/auto-examples.json`, the same for sessions in which nothing asks and for those in which Claude
-decides, one of `packages/protocol/src/ways-examples.json`, how a computer says where it is at home, and the
-certificate that it has there, one of `packages/protocol/src/codex-examples.json`, starts, refusals,
+decides, one of `packages/protocol/src/ways-examples.json`, how a computer says where it is at home and at which
+relay, and the certificate that it has there, one of `packages/protocol/src/pairing-examples.json`, codes, wrong
+ones, and a whole pairing at home, one of `packages/protocol/src/codex-examples.json`, starts, refusals,
 questions and the log of a command with Codex, one of `packages/protocol/src/opencode-examples.json`, the same with
-opencode, two conversations as claude-agent-acp 0.117.1 sent them, and the permission cards that monadd makes for
-each tool, with neutral names and paths.
+opencode, one each of `packages/protocol/src/photos-examples.json` and `packages/protocol/src/files-examples.json`,
+messages with photos and with text files and what the computer answers to them, two conversations as
+claude-agent-acp 0.117.1 sent them, and the permission cards that monadd makes for each tool, with neutral names
+and paths.
 
 ## Security and design rules
 
@@ -639,26 +799,44 @@ each tool, with neutral names and paths.
 - Every request is signed for one computer, one address and one moment, and is good once. What has a body
   is sealed in both directions. The method, the path and the length of a request are not hidden.
 - An answer or an event counts only when it shows, by the keys that were in the code, that the computer made it for
-  this very request. Of anything else nothing is believed or shown, not its error text either.
+  this very request. Of anything else nothing is believed or shown, not its error text either. One refusal counts
+  without that: while the phone pairs at home, an empty one from whoever showed the key ends the code.
 - What is in the Keychain stays on this device and can be read only while it is unlocked. Of a computer: its name,
   address and id, the phone's id there, the computer's two public keys, the id of its door, its addresses at home and
-  the networks in which it answered there, and what the Secure Enclave needs to find the phone's two keys again. Of a
-  pairing that is under way: the link with its secret, when it was read, the random number of each side, how often the
-  four digits were entered, the door, and the same for the two keys. That goes when the pairing is done or the code
-  ended. Of codes that ended, the last 100: a hash of the link and when it was read. And that the app asks who you are
-  when it opens, if it does.
-- Requests use HTTPS on a port Tailscale Funnel cannot use, to a host in `ts.net`, and follow no redirects. They also
-  go to the addresses [at home](#at-home-and-on-the-go) that the computer named in a signed answer: only private ones
-  and a name in `.local`, over TLS 1.3, and only to whoever shows the key that the computer has had since the pairing.
-  No name, date or issuer of the certificate counts there. What is signed is the same on both ways. No answer is
-  cached, and no cookie or password is kept. Only a Debug build takes another host, or connects to a `monadd` in test
-  mode on the same device.
+  the networks in which it answered there, its relay, its place in Tailscale where that is not the address of the pairing,
+  and what the Secure Enclave needs to find the phone's two keys again. Of a pairing that is under way: the code with its
+  secret, when it was read, the random number of each side, how often the four digits were entered, the door, and the
+  same for the two keys. That goes when the pairing is done or the code ended. Of codes that ended, the last 100: a hash
+  of the code's id and when it was read. And that the app asks who you are when it opens, if it does.
+- Requests use HTTPS on a port Tailscale Funnel cannot use, to a host in `ts.net`, and follow no redirects. That host is
+  the one of the code, or one that the computer named later in a signed answer. They also go to the addresses
+  [at home](#at-home-and-on-the-go) that the computer named in a signed answer: only private ones and a name in
+  `.local`, over TLS 1.3, and only to whoever shows the key that the computer has had since the pairing. No name, date
+  or issuer of the certificate counts there. While the phone pairs they go to the private addresses in the code, by the
+  same rule: nothing is sent there before the key of the code was seen. They also go through
+  [the relay](#through-a-relay-of-your-own) that the computer named in a signed answer, over TLS 1.3 to whoever shows
+  that same key. The relay itself is told nothing but the name of the computer there. What is signed is the same on
+  every way. No answer is cached, and no cookie or password is kept. Only a Debug build takes another host, or connects
+  to a `monadd` in test mode on the same device.
 - Mixed-session starts, previews, confirmations and stops need the approval key. A confirmation
   covers the digest of the preview the phone received. An unfamiliar preview field blocks sending.
 - Start requests, messages where they are signed, an agreement to a provider and permission answers need it
   too. The permission card UI offers one-time approval only after measuring the visible action and location.
   An incomplete or unfamiliar card cannot be approved. A changed card must be read again.
   A compact strip opens the question on its own screen when space is tight.
+- The app has no access to the photo library. iOS shows it, and gives the app copies of what the person chose. The app
+  removes each once its smaller copy is made.
+- The app reads a file where it lies, and gives the access back once it has its bytes. The text that it will send stays on
+  the phone until the computer has the message, or until you take the file out. Of a file in UTF-8 that is the file
+  itself, or the part of it that you kept.
+- A signed message counts for its photos and files too, by the hash of each. The app shows the very bytes that it signs, not
+  cut. For a message in a conversation it asks for the finger only once each of its photos was drawn and at least half
+  of it on screen, on that screen of the conversation, and while at least half of their place is on screen. A spinner or
+  a sign in the place of a photo does not count, and what one screen showed does not count for another. Of a text file
+  it is the card that counts, with the whole name, the size and the first lines, because a file can have thousands of them
+  and nobody would read those at a finger. A tap on the card shows all of it. Of the cards one has to be on screen at that
+  moment, since five of them can be higher than the screen. For a start the sheet in which they were chosen has to be open,
+  and photos and cards can be scrolled away there or behind the page that says who gets the chat.
 - What it does not know stays visible: unknown events, states and kinds are kept as they came. What it
   cannot read is shown as such, with its place in the conversation, and takes nothing else with it.
 - The same log gives the same rows, by whichever way it came: live, in pages, or with the app ended

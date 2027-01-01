@@ -1,4 +1,4 @@
-import { fromBase64Url, P256PublicKeySchema, sha256Hex } from "./app.ts";
+import { publicKeyBytes, sha256Hex } from "./keys.ts";
 
 /**
  * What a computer, a phone and `monad relay` say to each other (decision record 0023, "The relay"). The relay joins a
@@ -19,6 +19,8 @@ import { fromBase64Url, P256PublicKeySchema, sha256Hex } from "./app.ts";
 export const RELAY_PORT = 7334;
 /** First line of what a computer signs for a relay. No other text of monad's begins with it. */
 export const RELAY_PROOF_DOMAIN = "monad-relay-v1";
+/** A computer's name at a relay: "m-" and the first 32 hex digits of the SHA-256 of its sign key's 65 bytes. */
+export const RELAY_NAME = /^m-[0-9a-f]{32}$/;
 /** 16 random bytes in base64url: what the relay has a computer sign, and what stands for a phone that waits. */
 export const RELAY_NUMBER = /^[A-Za-z0-9_-]{22}$/;
 /** So many phones' connections a computer has through a relay at a time. */
@@ -33,7 +35,7 @@ export const RELAY_QUIET_MS = 330_000;
 
 /** The name of a computer at every relay. It says nothing of the computer, and nobody else can have it: it comes from the key that proves it. */
 export function relayName(signKey: string): string {
-  return `m-${sha256Hex(fromBase64Url(P256PublicKeySchema.parse(signKey)) as Uint8Array).slice(0, 32)}`;
+  return `m-${sha256Hex(publicKeyBytes(signKey)).slice(0, 32)}`;
 }
 
 /** What the computer signs with its sign key, as signProof does. The number is the relay's and good for one connection, so no signature serves twice. */

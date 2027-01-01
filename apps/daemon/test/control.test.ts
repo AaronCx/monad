@@ -9,10 +9,10 @@ import type { SessionRecord } from "@aaroncx/protocol";
 import { createControlHandler } from "../src/control.ts";
 
 /**
- * PATCH /v1/sessions/<id> (monad Link phase 1) against the control handler
+ * PATCH /v1/sessions/<id> (monad Link phase 1) and POST /v1/sessions/<id>/back against the control handler
  * in process: a real store and manager, no daemon, no backend. Bearer auth
  * sits in the transport in front of this handler and is covered by the
- * integration tests; this file is about the route itself.
+ * integration tests; this file is about the routes themselves.
  */
 
 let dir: string;
@@ -20,15 +20,16 @@ let store: SessionStore;
 let manager: SessionManager;
 let server: Server;
 let base: string;
+/** What a start of a vendor comes to. There is none in these tests. */
+let start: (signal: AbortSignal) => Promise<never>;
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "monad-control-"));
+  start = () => Promise.reject(new Error("no backend in this test"));
   store = new SessionStore({ dbPath: join(dir, "monad.db") });
   manager = new SessionManager({
     store,
-    createBackend: () => {
-      throw new Error("no backend in this test");
-    },
+    createBackend: (_record, _hooks, signal) => start(signal),
   });
   server = createServer(createControlHandler({ manager, version: "test", startedAt: new Date(), requestShutdown: () => {} }));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -116,5 +117,42 @@ describe("PATCH /v1/sessions/<id>", () => {
     const put = await fetch(`${base}/v1/sessions/${record.id}`, { method: "PUT", body: "{}" });
     expect(put.status).toBe(405);
     expect(store.get(record.id)?.title).toBe("Fix the scroll clamp");
+  });
+});
+
+describe("POST /v1/sessions/<id>/back", () => {
+  const back = async (id: string, body: unknown = {}) => {
+    const response = await fetch(`${base}/v1/sessions/${id}/back`, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
+    return [response.status, await response.json()];
+  };
+  /** A session that began with Claude and that Codex has since a limit. */
+  const stoodIn = (): string => {
+    const { id } = manager.createRecord({ cwd: dir, backend: "claude-acp" });
+    store.append(id, "error", { message: "Codex goes on here." }, () => store.next.passOn(id, { was: { backend: "claude-acp" }, to: { backend: "codex-acp" } }));
+    return id;
+  };
+
+  test("gives the session back to the AI that it began with, once", async () => {
+    const id = stoodIn();
+    expect(await back(id)).toEqual([200, { changed: true }]);
+    expect([store.get(id)?.backend, store.replay(id).at(-1)?.payload]).toMatchObject(["claude-acp", { message: "Claude goes on here from your next message.", handover: { why: "back" } }]);
+    const events = store.newestSeq(id);
+    expect([await back(id), await back(newSession().id), store.newestSeq(id)]).toEqual([[200, { changed: false }], [200, { changed: false }], events]);
+  });
+
+  test("says what is wrong with its code, and changes nothing then", async () => {
+    const id = stoodIn();
+    for (const body of ["{not json", "", "null", { to: "codex-acp" }]) {
+      expect(await back(id, body)).toEqual([400, { error: "expected {}", code: "invalid_request" }]);
+    }
+    expect(await back("not-a-session")).toEqual([404, { error: "no session not-a-session", code: "not_found" }]);
+    start = (signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+    const turn = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "Go on." }] }).catch(() => undefined);
+    expect(await back(id)).toEqual([409, { error: expect.stringContaining("still works on an answer"), code: "turn_running" }]);
+    await manager.close(id);
+    await turn;
+    expect(await back(id)).toEqual([409, { error: `session ${id} is closed`, code: "session_closed" }]);
+    expect(store.get(id)?.backend).toBe("codex-acp");
+    expect((await fetch(`${base}/v1/sessions/${id}/back`)).status).toBe(404);
   });
 });

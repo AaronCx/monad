@@ -30,7 +30,7 @@ describe("--help behind a command", () => {
     return { out, err, code };
   };
 
-  test.each(["run --help", "run -h", "attach --help", "review --help", "checks --help", "gc -h", "ls --help", "daemon --help", "daemon start --help", "device pair --help", "project add --help", "exec --help", "acp-stdio --help"])(
+  test.each(["run --help", "run -h", "attach --help", "review --help", "checks --help", "gc -h", "ls --help", "daemon --help", "daemon start --help", "device pair --help", "project add --help", "exec --help", "acp-stdio --help", "setup --help"])(
     "monad %s shows what there is and does nothing",
     async (line) => {
       const { out, err, code } = await monad(...line.split(" "));

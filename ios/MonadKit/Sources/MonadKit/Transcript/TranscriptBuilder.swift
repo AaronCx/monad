@@ -104,10 +104,17 @@ public struct TranscriptBuilder: Sendable {
             turnIsOpen = true
             earlier.merge(tools) { max($0, $1) }
             (tools, plan) = ([:], nil)
-            let blocks = event.payload["prompt"]?.array ?? []
-            let text = blocks.map { SessionUpdate.text(of: $0) }.joined(separator: "\n")
+            var pictures: [Picture] = [], words: [String] = [], hasOtherFile = false
+            for block in event.payload["prompt"]?.array ?? [] {
+                let other = Picture.nameOfOther(block)
+                if let picture = Picture(block) { pictures.append(picture) } else { words.append(other ?? SessionUpdate.text(of: block)) }
+                if other != nil { hasOtherFile = true }
+            }
+            let text = words.joined(separator: "\n")
             begin(.prompt(text: text, id: event.payload["_meta"]?["monad.sh/promptId"]?.string), event)
             prompt = newest
+            if let newest, !pictures.isEmpty || !Picture.first(in: text).pictures.isEmpty { live[newest]?.pictures = pictures }
+            if let newest, hasOtherFile { live[newest]?.hasOtherFile = true }
         case .update:
             apply(SessionUpdate(payload: event.payload), event, after: last, find)
         case .permissionRequested:
@@ -136,6 +143,8 @@ public struct TranscriptBuilder: Sendable {
                 if let newest {
                     live[newest]?.held = MessageHeld(payload: event.payload)
                     live[newest]?.isNotice = isNotice ? true : nil
+                    live[newest]?.handover = isNotice ? Handover(payload: event.payload) : nil
+                    live[newest]?.nobodyNext = isNotice ? nil : NobodyNext(payload: event.payload)
                 }
                 keepBack(event, promptAt)
             }
@@ -323,9 +332,10 @@ public struct TranscriptBuilder: Sendable {
     }
 
     /// Whether a call that is said to begin now can be the one of this row: begun in this turn, or known from a question that
-    /// came before it, as some vendors have it. Once that one has ended it is another one, and no yes to the first counts for it.
+    /// came before it, as some vendors have it. Once that one has ended it is another one, and no yes to the first counts for it. One that was cut off
+    /// at a limit has ended too: the AI that goes on in the same turn can count its calls from the start again.
     private func beginsWithin(_ position: Int64) -> Bool {
-        guard position >= prompt ?? 0, let call = live[position]?.call, ![.completed, .failed].contains(call.status) else { return false }
+        guard position >= prompt ?? 0, let call = live[position]?.call, ![.completed, .failed, ToolCall.stopped].contains(call.status) else { return false }
         return !call.isContinued || call.permissions.first?.seq == position
     }
 

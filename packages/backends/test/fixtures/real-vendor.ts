@@ -123,6 +123,13 @@ export interface FakeModelApi {
   used: Record<string, number>;
   /** Holds a request of the main loop back before it is answered. `first` is the first message of its conversation, `at` its place in `asked`. */
   hold?: (first: string, at: number) => Promise<unknown> | undefined;
+  /** Answers a request of the main loop in place of the model, where it has something to say. `at` is the place in `asked`. */
+  refuse?: (at: number) => Response | undefined;
+  /**
+   * The same for every other request. A server whose account is at its limit refuses the one for a title too. Answered as if nothing was,
+   * it makes Claude Code say that the account may go on, and the answer that fails beside it then counts as no limit.
+   */
+  refuseBeside?: () => Response | undefined;
   stop(): void;
 }
 
@@ -144,7 +151,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
   const answered = new Set<string>();
   /** The places in `calls` of those that were made. */
   const made = new Set<number>();
-  const judged: Pick<FakeModelApi, "judge" | "used" | "hold"> = { judge: "agrees", used: { input_tokens: 1, output_tokens: 1 } };
+  const judged: Pick<FakeModelApi, "judge" | "used" | "hold" | "refuse" | "refuseBeside"> = { judge: "agrees", used: { input_tokens: 1, output_tokens: 1 } };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -195,6 +202,14 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
       if (mainLoop) {
         const at = asked.push({ model: body.model, effort: body.output_config?.effort }) - 1;
         await judged.hold?.(JSON.stringify(body.messages?.[0] ?? ""), at);
+        const refusal = judged.refuse?.(at);
+        if (refusal) {
+          return refusal;
+        }
+      }
+      const beside = mainLoop ? undefined : judged.refuseBeside?.();
+      if (beside) {
+        return beside;
       }
       const next = calls.findIndex((_, place) => !made.has(place));
       const words = JSON.stringify(body.messages?.[0] ?? "");

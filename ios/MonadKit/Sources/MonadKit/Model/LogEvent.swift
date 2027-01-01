@@ -61,6 +61,15 @@ public struct LogEvent: Codable, Hashable, Sendable {
         return word.string.flatMap(Becomes.init(rawValue:))
     }
 
+    /// What the chat runs on from this event on, where it says that: somebody chose it, or another AI has it.
+    public var movedTo: OptionsChanged? {
+        switch kind {
+        case .optionsChanged: OptionsChanged(payload: payload)
+        case .error where payload["notice"] == true: Handover(payload: payload)?.change
+        default: nil
+        }
+    }
+
     /// An event of the stream. Nil only for one without a number, which has no place in the log.
     init?(_ event: ServerSentEvent) {
         if let read = try? JSONText.read(LogEvent.self, from: Data(event.data.utf8)) {
@@ -182,6 +191,65 @@ public struct MessageHeld: Codable, Hashable, Sendable {
     public init?(payload: JSONValue) {
         guard let heldFor = HeldFor(payload["heldFor"]), let promptId = payload["promptId"]?.string else { return nil }
         (self.heldFor, self.promptId, message) = (heldFor, promptId, payload["message"]?.string)
+    }
+}
+
+/// What an `error` event says where another AI has the chat from there on. It is always a notice, and no `options_changed` stands beside it. What the
+/// one before wrote about its limit and which message goes on is there too, and nothing here needs it.
+public struct Handover: Codable, Hashable, Sendable {
+    public struct AI: Codable, Hashable, Sendable {
+        public var backend: String
+        /// What a person calls it.
+        public var name: String
+        /// Nil for the vendor's own, like the effort.
+        public var model: String?
+        public var effort: String?
+    }
+
+    public enum Why: String, Codable, Hashable, Sendable {
+        /// The one before reached its limit, and the last message goes out to this one.
+        case limit
+        /// Somebody brought back the one that the chat began with. It gets the next message.
+        case back
+    }
+
+    public var why: Why
+    public var from: AI
+    public var to: AI
+    /// When the limit of the one before is over, as its vendor said. Nil where it did not.
+    public var until: String?
+
+    /// Nil where this version does not know the word, or the form is another one. Then the event is a notice like any other.
+    public init?(payload: JSONValue) {
+        let fields = payload["handover"]
+        guard let why = fields?["why"]?.string.flatMap(Why.init(rawValue:)), let from = AI(fields?["from"]), let to = AI(fields?["to"]) else { return nil }
+        (self.why, self.from, self.to, until) = (why, from, to, fields?["until"]?.string)
+    }
+
+    /// The same as somebody's choice would have said it.
+    var change: OptionsChanged { OptionsChanged(backend: to.backend, model: to.model, effort: to.effort) }
+}
+
+extension Handover.AI {
+    init?(_ json: JSONValue?) {
+        guard let backend = json?["backend"]?.string, let name = json?["name"]?.string else { return nil }
+        self.init(backend: backend, name: name, model: json?["model"]?.string, effort: json?["effort"]?.string)
+    }
+}
+
+/// Why nobody went on, in the `error` event that ends a turn at a limit. Who is at it until when is there too, and its sentence says that.
+public enum NobodyNext: String, Codable, Hashable, Sendable {
+    /// No other AI is on the list.
+    case off
+    /// There is one, and none could go on. The sentence of the error says why.
+    case nobody
+    /// The list is not for this chat or not for this message.
+    case notHere = "not_here"
+
+    /// Nil in every other error, and where this version does not know the word. Then it is an error like any other.
+    public init?(payload: JSONValue) {
+        guard let why = payload["limit"]?["next"]?.string.flatMap(Self.init(rawValue:)) else { return nil }
+        self = why
     }
 }
 
@@ -336,6 +404,8 @@ public struct ToolPatch: Hashable, Sendable {
         paths = json["locations"]?.array?.compactMap { $0["path"]?.string }
         let meta = json["_meta"]
         decidedBy = meta?["monad.sh/decidedBy"]?.string
+        // Its AI reached the limit in the middle of it. The log has that as a failure, and nobody knows whether it was done.
+        if meta?["monad.sh/cutOff"] == true { status = ToolCall.stopped }
         // Only a command has a terminal. Neither a piece nor the end says more than that, and a page can begin with one.
         if kind == nil, ["terminal_info", "terminal_output_delta", "terminal_exit"].contains(where: { meta?[$0] != nil }) { kind = .execute }
         if status == nil, json["content"]?.array == nil {

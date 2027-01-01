@@ -26,11 +26,12 @@
 	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<!-- ATS also permits .local and addresses of the network here. That is
-		     for a computer at home, whose certificate MonadKit checks against
-		     the key of the pairing, and for a Debug build that is told to
-		     connect to this device. The app itself (ProofForm in MonadKit)
-		     makes nothing but https. -->
+		<!-- ATS also permits .local, names of one word and addresses of the
+		     network here. That is for a computer at home, whose certificate
+		     MonadKit checks against the key of the pairing, for the name of
+		     one at a relay, which is one word and has the same certificate,
+		     and for a Debug build that is told to connect to this device. The
+		     app itself (ProofForm in MonadKit) makes nothing but https. -->
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>

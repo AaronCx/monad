@@ -65,8 +65,11 @@ builder and monad's own initialize params, and a pong turn ended `end_turn` (pro
   working directory. resolveClaudeAgentBin passes over a root holding another version and names
   it in the error, which prints the provisioning command.
 - Consequence: a vendor tree holding another version has to be reprovisioned, with the command
-  resolveClaudeAgentBin prints: `mkdir -p <MONAD_HOME>/vendor && cd <MONAD_HOME>/vendor && bun add
-  @agentclientprotocol/claude-agent-acp@0.119.2`. Until then a compiled monadd refuses to start
+  resolveClaudeAgentBin prints. (Since 2027-01-01 RULE vendor-folder.ts, setUpCommand, writes that
+  line: for the shell of the system, with the path as one word, and with a package.json put into the
+  folder first. MEASURED with Bun 1.3.14: without one, `bun add` installs beside the next
+  package.json above and leaves the folder empty. `monad setup` fetches the same version with a
+  lockfile of monad's own, RULE claude-fetch.ts.) Until then a compiled monadd refuses to start
   Claude sessions; a monadd run from a checkout finds the checkout's install first. Decision 0007
   records 0.70.0 in this Mac's vendor tree in August; its current contents were not checked for
   this record.
@@ -233,6 +236,8 @@ working directory, which for the vendor is the session's worktree and for monadd
 directory started it: either can hold a pull request's own `node`. MEASURED on macOS: `Bun.which`
 found node through a relative entry before the filter. The node search drops relative entries on
 macOS and Linux too; the vendor's POSIX PATH was already fixed.
+Since 2027-01-01 a Bun under the name `node` does not count, and in place of a version manager's shim runs the node that it
+starts in monad's own folder, whose folder is then the first one on the vendor's PATH: record 0007, "What a project brings".
 
 ### The compiled root
 
@@ -264,6 +269,23 @@ RULE packages/backends/src/acp-client.ts, AcpClientBackend.close: close the conn
 process, SIGKILL after the grace period, and every caller waits for the same exit (before, a
 second close returned at once). On Windows the first signal is already TerminateProcess. Not
 measured: whether the real `claude.exe` below the adapter exits when the adapter is killed.
+
+Since 2026-12-31 a close also waits for Claude Code itself, which the adapter starts (RULE
+endPrograms in packages/backends/src/process-tree.ts). MEASURED on macOS with 0.119.2 and a model on
+loopback: the adapter ends after about 0.01 s and hands the SIGTERM on, and Claude Code is gone
+after 0.05 s, after 1.5 s where a command of its own in the background does not listen to SIGTERM,
+and after 2.1 s where a command runs that it waits for. An adapter that got a SIGKILL hands nothing
+on: with a command running, Claude Code and the command both went on for as long as they were
+watched. Told with a SIGTERM of monad's, it ended the command, and then itself after 2 to 3.5 s. So
+monad looks who the adapter has started before each message and before it closes the connection,
+tells Claude Code where the adapter was ended by a signal, also when it crashed and nobody closes
+the session, and ends with SIGKILL what is still there after 5 s. It goes by the number and the
+moment the program began, so no other one that got the number is ended. Commands that left Claude
+Code (`&`, `nohup`) are not touched, and neither are those of a Claude Code that needed the SIGKILL.
+The look is a `ps` on macOS (5 to 10 ms) and `/proc` on Linux. On Windows there is none, and a close
+waits for the adapter alone, as before. Where a look fails once the adapter is gone, monad still waits
+for Claude Code, by its number alone, but sends it no signal, and after 5 s its log says so. A `ps` gets
+one second: monadd waits for it on the spot, so one that hangs would hold up every session and phone.
 
 MEASURED on `windows-latest`: a write to the vendor's stdin is pending at first, and rejects with
 EPIPE when the vendor goes away. The stdin adapter dropped those promises, so monadd died of an

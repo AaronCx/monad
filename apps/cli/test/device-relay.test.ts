@@ -128,8 +128,8 @@ describe("against monadd", () => {
     // Asked for again nobody is asked, and it tries at once.
     const again = new FakeTerminal();
     expect(await exposeRelay({ control, terminal: again, yes: false, address })).toBe(0);
-    expect(again.output).toStartWith("On the machine that is to be the relay, run:\n");
-    expect(again.output).toEndWith(
+    // The relay is there, so nothing is said of how to start one.
+    expect(again.output).toBe(
       `The line to the relay at ${address} stands.\nmonad device list says how it stands. A paired phone hears of it the next time that it reaches this computer. An app that knows no relays yet leaves it out.\nmonad device unexpose --relay switches it off.\n`,
     );
     expect((await phone.overRelay(port, name).machine()).json.ways).toEqual([{ kind: "relay", host: "127.0.0.1", port, name }]);
@@ -208,7 +208,10 @@ describe("what it says of a relay that", () => {
 
   test("does not know this computer, says nothing, or was found here: how it stands, and the line without a port that is the usual one", async () => {
     for (const [relay, line] of [
-      [{ name, state: "refused" }, `The relay at ${address} does not let this computer in: it has to run with --allow ${name}. monadd tries again.`],
+      [
+        { name, state: "refused" },
+        `The relay at ${address} does not let this computer in. Where monad relay install made it, run monad relay allow ${name} on the computer where you ran that. One that you started by hand needs --allow ${name}. monadd tries again.`,
+      ],
       [{ name, state: "trying" }, `monadd calls the relay at ${address}, and has no answer yet.`],
       [
         { name, state: "here" },
@@ -219,7 +222,12 @@ describe("what it says of a relay that", () => {
       const told = await run(relay);
       // The relay often starts only after this, so that it is not there yet is no failure.
       expect({ code: told.code, line: told.line, both: told.both }).toEqual({ code: 0, line, both: true });
-      expect(told.out).toContain(`\n  monad relay --allow ${name}\n`);
+      // Nor is it the only way: a relay that monad put on a server is there already, and has no monad beside it.
+      expect(told.out).toStartWith(`If monad relay install made the relay there, it runs already and only has to know this computer. Run monad relay allow ${name} on the computer where you ran that, if you did not yet.
+If there is no relay yet, run on the machine that is to be one:
+
+  monad relay --allow ${name}
+`);
     }
   });
 

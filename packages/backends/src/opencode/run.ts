@@ -5,7 +5,6 @@ import type { BackendHooks } from "@aaroncx/engine";
 import { AcpClientBackend } from "../acp-client.ts";
 import { OPENCODE_HARNESS } from "./harness.ts";
 import { opencodeHome } from "./home.ts";
-import { endServer, serverOf } from "./server.ts";
 import type { OpencodeStart } from "./start.ts";
 import { type Heard, tryOpencode } from "./trial.ts";
 
@@ -58,15 +57,17 @@ export interface TriedOptions {
 }
 
 /**
- * Starts the opencode that was made ready and has it pass monad's trial, all that a session does before its conversation. Gives it, and
- * the process of its server. One that does not pass is ended.
+ * Starts the opencode that was made ready and has it pass monad's trial, all that a session does before its conversation. One that does
+ * not pass is ended.
  */
-export async function startTried(start: OpencodeStart, { env, id, hooks, heard, stderr, signal }: TriedOptions): Promise<{ acp: AcpClientBackend; server: number | undefined }> {
+export async function startTried(start: OpencodeStart, { env, id, hooks, heard, stderr, signal }: TriedOptions): Promise<AcpClientBackend> {
   const { command, trial: model, commands, bait } = start;
   const acp = await inTurn(env, signal, () =>
     AcpClientBackend.start({
       harness: OPENCODE_HARNESS,
       command,
+      // A second process of the same program, which does the work. It ends by itself once the first one is gone, and one that hangs does not.
+      program: "opencode's server",
       cwd: start.folder,
       startIn: start.startIn,
       env: start.env,
@@ -78,14 +79,11 @@ export async function startTried(start: OpencodeStart, { env, id, hooks, heard, 
       signal,
     }),
   );
-  let server: number | undefined;
   try {
-    server = await serverOf(acp.pid, command);
     await tryOpencode({ acp, model, commands, bait, heard, signal });
-    return { acp, server };
+    return acp;
   } catch (error) {
     await acp.close().catch(() => {});
-    await endServer(server, command);
     throw error;
   }
 }

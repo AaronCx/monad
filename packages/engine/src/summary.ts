@@ -1,4 +1,5 @@
 import { redactSecretsInWindow } from "@aaroncx/checks";
+import { type Handover, HandoverSchema } from "@aaroncx/protocol";
 import { cutShownLine, oneLine, promptAttachments, promptTexts } from "./indexer.ts";
 
 /**
@@ -33,13 +34,13 @@ export interface LogSummary {
   seq: number;
   /** One line of the newest agent text or prompt, redacted, at most LAST_LINE_MAX characters. */
   lastLine?: string;
-  /** From the newest usage_update. */
+  /** From the newest usage_update of the AI that has the session. */
   context?: { used: number; size: number };
   /** How the newest turn ended, or "running" while it goes on; undefined before the first prompt. */
   outcome?: TurnOutcome;
-  /** The newest available_commands_update: every older one is superseded. */
+  /** The newest available_commands_update, or the newest change to another AI behind it: every older list is superseded. */
   commandsSeq?: number;
-  /** The newest config_option_update: every older one is superseded. */
+  /** The same of config_option_update. */
   configSeq?: number;
 }
 
@@ -70,6 +71,12 @@ export function sessionUpdateOf(event: LogEntry): Record<string, unknown> | unde
 export function updateKindOf(event: LogEntry): string | undefined {
   const kind = sessionUpdateOf(event)?.sessionUpdate;
   return typeof kind === "string" ? kind : undefined;
+}
+
+/** What an event says of another AI that has the session from there on (HandoverSchema), or undefined for any other event. */
+export function handoverOf(event: LogEntry): Handover | undefined {
+  const handover = event.kind === "error" ? asRecord(event.payload)?.handover : undefined;
+  return handover === undefined ? undefined : HandoverSchema.safeParse(handover).data;
 }
 
 /** A streamed piece of text of the agent: its kind, its message and its text; undefined for anything else. */
@@ -199,6 +206,14 @@ export class SummaryTracker {
         this.state.outcome = "ok";
         break;
       case "error":
+        if (handoverOf(event) !== undefined) {
+          // How full the conversation is, the commands and the options were of the AI before. The lists of that one are all superseded,
+          // also until this one has sent its own. And the turn goes on, if one runs.
+          this.state.context = undefined;
+          this.state.commandsSeq = event.seq;
+          this.state.configSeq = event.seq;
+          break;
+        }
         // Inside a turn it is the turn's outcome until a turn_ended says otherwise; outside one it is none.
         if (this.state.outcome === "running") {
           this.state.outcome = "failed";

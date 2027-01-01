@@ -1,29 +1,27 @@
 import {
   createCipheriv,
   createDecipheriv,
-  createPublicKey,
   diffieHellman,
   ECDH,
   generateKeyPairSync,
   hkdfSync,
   type KeyObject,
   sign,
-  verify,
 } from "node:crypto";
 import { z } from "zod";
 import {
   AppAddressSchema,
   Base64Url32Schema,
   DeviceNameSchema,
-  fromBase64Url,
   isHomeAddress,
   KeyKindSchema,
   NonceSchema,
   P256PublicKeySchema,
-  sha256Hex,
-  toBase64Url,
 } from "./app.ts";
 import { SEARCH_MAX, SEARCH_QUERY_MAX } from "./app-sessions.ts";
+import { fromBase64Url, publicKeyObject, publicKeyOf, sha256Hex, toBase64Url } from "./keys.ts";
+
+export { proofFits, publicKeyOf } from "./keys.ts";
 
 /**
  * How a paired phone and monadd prove themselves to each other, and how both seal what they send (decision record
@@ -244,33 +242,9 @@ export function answerSealText(fields: AnswerFields): string {
 
 // ---------------------------------------------------------------- signatures
 
-/** A P-256 SubjectPublicKeyInfo without its 65 key bytes: how node:crypto takes a raw X9.63 key. */
-const SPKI_P256_PREFIX = Buffer.from("3059301306072a8648ce3d020106082a8648ce3d030107034200", "hex");
-
-/** `publicKey` is X9.63 uncompressed as base64url. Throws for one that is not a point on the curve. */
-function publicKeyObject(publicKey: string): KeyObject {
-  const raw = fromBase64Url(P256PublicKeySchema.parse(publicKey)) as Uint8Array;
-  return createPublicKey({ key: Buffer.concat([SPKI_P256_PREFIX, raw]), format: "der", type: "spki" });
-}
-
-/** The public key that belongs to a private one, X9.63 uncompressed as base64url. */
-export function publicKeyOf(privateKey: KeyObject): string {
-  const spki = createPublicKey(privateKey).export({ format: "der", type: "spki" });
-  return toBase64Url(spki.subarray(SPKI_P256_PREFIX.length));
-}
-
 /** ECDSA P-256 with SHA-256 over the text's bytes: raw r||s, base64url. */
 export function signProof(privateKey: KeyObject, text: string): string {
   return toBase64Url(sign("sha256", Buffer.from(text, "utf8"), { key: privateKey, dsaEncoding: "ieee-p1363" }));
-}
-
-/** True when `proof` is a signature of `text` by the owner of `publicKey`; false for anything else, malformed or not. */
-export function proofFits(publicKey: string, text: string, proof: string): boolean {
-  if (!P256PublicKeySchema.safeParse(publicKey).success || !ProofSchema.safeParse(proof).success) {
-    return false;
-  }
-  const key = { key: publicKeyObject(publicKey), dsaEncoding: "ieee-p1363" } as const;
-  return verify("sha256", Buffer.from(text, "utf8"), key, fromBase64Url(proof) as Uint8Array);
 }
 
 // ---------------------------------------------------------------- when a proof that fits is refused all the same

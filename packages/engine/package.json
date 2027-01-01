@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./sockets": "./src/sockets.ts",
     "./transport": "./src/transport/index.ts"
   },
   "scripts": {

@@ -147,7 +147,8 @@ async function setup(harness: { canDecide?: CanDecide; otherAddress?: string; no
     await manager.shutdown();
     store.close();
   });
-  const app = createAppControlRoute(door);
+  const noList = { keep: () => false, read: async () => ({ entries: [], offers: [], database: "" }) };
+  const app = createAppControlRoute(door, noList);
   const projectRoute = createProjectControlRoute(door.projects, () => door.recheckPermissions());
   const rest = createControlHandler({ manager, askAgain: (id) => door.askAgain(id), version: "test", startedAt: new Date(), requestShutdown: () => {} });
   const server = createServer((req, res) => {
@@ -312,7 +313,7 @@ test("asking again takes back every number that a phone could still sign with, a
     expect([...refusal(late), late.json.error.message]).toEqual([
       401,
       "nonce_refused",
-      "That took too long, was sent before, or was taken back because somebody had a session ask again. Look at it again, then sign once more.",
+      "That took too long, was sent before, or was taken back because somebody had a session ask again or a chat went to another AI. Look at it again, then sign once more.",
     ]);
     const card = question as Question;
     const { choices } = JSON.parse(card.card) as QuestionCard;
@@ -1256,8 +1257,9 @@ test("and those of a session in which Claude decides by itself", async () => {
     { from: "ask", to: "auto", ...by("person"), reason: "person", message: STOPS_ASKING.auto },
     ...[true, false].flatMap((stopped) =>
       PermissionsReasonSchema.options.flatMap((reason) =>
-        // An hour passes only while no answer runs, a new monadd finds none, and a close ends it first.
-        stopped && ["hour", "restart", "closed"].includes(reason) ? [] : [{ from: "auto", to: "ask", ...by(reason), reason, message: asksAgain("auto", reason, stopped) }],
+        // An hour passes only while no answer runs, a new monadd finds none, and a close ends it first. An AI that is at its limit has
+        // ended its answer itself before another one goes on.
+        stopped && ["hour", "restart", "closed", "handover"].includes(reason) ? [] : [{ from: "auto", to: "ask", ...by(reason), reason, message: asksAgain("auto", reason, stopped) }],
       ),
     ),
   ]);

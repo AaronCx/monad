@@ -77,8 +77,9 @@ const NONE_GATED: Pick<HarnessesOptions, "gated"> = { gated: { "codex-acp": NOT_
 /** The list for the computer after a new look, without those entries. */
 const looked = async (harnesses: Harnesses) => (await harnesses.look(BOX)).filter(({ id }) => !(id in NONE_GATED.gated)) as ReturnType<Harnesses["list"]>;
 
-/** For a list in which no server is asked for its models. */
-const NO_SERVERS: Pick<HarnessesOptions, "lookAtServer" | "used"> = {
+/** For a list in which no server is asked for its models, and with nothing that leads Claude Code to another address. */
+const NO_SERVERS: Pick<HarnessesOptions, "lookAtServer" | "used" | "otherAddress"> = {
+  otherAddress: () => undefined,
   lookAtServer: () => () => Promise.reject(new Error("no server is asked here")),
   used: () => ({ backends: [], providers: [] }),
 };
@@ -93,9 +94,9 @@ function claude(answer: string | Error): Promise<HarnessLook> {
       if (answer instanceof Error) {
         throw answer;
       }
-      return ["claude"];
+      return { argv: ["claude"] };
     },
-    signInState: () => (answer === "ends" ? Promise.reject(new Error("closed")) : Promise.resolve(answer as string)),
+    signInState: () => (answer === "ends" ? Promise.reject(new Error("closed")) : Promise.resolve({ state: answer as string })),
   };
   return lookAtHarness(harness, { cwd: tmpdir(), signal: new AbortController().signal, env: {} });
 }
@@ -118,6 +119,53 @@ function looks() {
   };
 }
 const states = (harnesses: Harnesses) => harnesses.list(BOX).map(({ state }) => state);
+
+describe("who gets what a person sends", () => {
+  const version = "2.1.341";
+  const ELSEWHERE = "Claude Code on Build box may talk to another address than Anthropic's. Whoever answers there gets this message and all that the session reads.";
+  const says = (entry: ReturnType<typeof harnessList>[number] | undefined) => entry?.receiver;
+
+  test("of Claude Code the company's name only where it is ready, is the program that monad knows, and nothing leads it elsewhere", () => {
+    const of = (look: HarnessLook) => says(harnessList(look, QWEN_ALONE, BOX)[0]);
+    expect(of({ state: "ready", version })).toEqual({ name: "Anthropic", ask: "Anthropic gets this message and all that the session reads." });
+    expect(of({ state: "ready", version, elsewhere: true })).toEqual({ ask: ELSEWHERE });
+    // It did not answer this time, and what was said before, or a setting, leads it elsewhere (Harnesses.listed).
+    expect(of({ state: "unknown", version, elsewhere: true })).toEqual({ ask: ELSEWHERE });
+    // A program that somebody put in its place talks to whomever it wants, and one that did not answer did not say who is signed in.
+    for (const look of [{ state: "ready" }, { state: "ready", elsewhere: true }, { state: "unknown" }, { state: "unknown", elsewhere: true }, { state: "unknown", version }, { state: "not_signed_in", version }, { state: "not_signed_in", version, elsewhere: true }] as HarnessLook[]) {
+      expect({ look, receiver: of(look) }).toEqual({ look, receiver: undefined });
+    }
+  });
+
+  test("of Codex always its company, of opencode each model says it, and of monad's own models their provider", () => {
+    const [codex, opencode, ...own] = harnessList({ state: "ready", version }, LOCAL, BOX, () => ({ state: "ready" }), {
+      "codex-acp": { state: "ready", version: "0.179.0", models: NAMED },
+      "opencode-acp": { state: "ready", version: "2.6.7", models: OF_PROVIDERS },
+    }).slice(1);
+    expect(says(codex)).toEqual({ name: "OpenAI", ask: "OpenAI gets this message and all that the session reads." });
+    expect(says(opencode)).toBeUndefined();
+    expect(opencode?.models?.every(({ description }) => /^[A-Z]\w+ gets this whole chat\b/.test(description ?? ""))).toBe(true);
+    expect(own.map((entry) => [says(entry), entry.provider?.ask.includes("gets this whole chat")])).toEqual([[undefined, true]]);
+    const [, signedOut] = harnessList({ state: "ready" }, NONE, BOX, undefined, { "codex-acp": { state: "not_signed_in", version: "0.179.0" } });
+    expect(says(signedOut)).toBeUndefined();
+  });
+
+  test("a setting with another address counts from the next list on, and only the computer hears which one", async () => {
+    let other: string | undefined;
+    const harnesses = new Harnesses({ ...NONE_GATED, ...NO_SERVERS, otherAddress: () => other, lookAtClaude: () => claude("authenticated"), native: () => NONE, isListening: async () => true });
+    const entry = () => harnesses.list(BOX)[0];
+    // Nothing is known before the first look has ended.
+    expect(says(entry())).toBeUndefined();
+    await looked(harnesses);
+    expect(says(entry())?.name).toBe("Anthropic");
+    other = "/home/me/.claude/settings.json sets ANTHROPIC_BASE_URL.";
+    expect(says(entry())).toEqual({ ask: ELSEWHERE });
+    expect(JSON.stringify(entry())).not.toContain("settings.json");
+    expect(says((await looked(harnesses))[0])).toEqual({ ask: ELSEWHERE });
+    other = undefined;
+    expect(says(entry())?.name).toBe("Anthropic");
+  });
+});
 
 describe("what a phone gets", () => {
   let dir: string;
@@ -145,6 +193,7 @@ describe("what a phone gets", () => {
     const opencode = (look: GatedLook) => gated({ "opencode-acp": look });
     const made: Record<string, Parameters<typeof harnessList>> = {
       "Claude is ready, and monad's own loop has no model": [await claude("authenticated"), from("{}"), BOX],
+      "Claude is ready, and may talk to another address than Anthropic's": [{ ...(await claude("authenticated")), elsewhere: true }, QWEN_ALONE, BOX],
       "a model without its key and a name that is none, beside a model that works": [
         await claude("authenticated"),
         from(JSON.stringify({ providers: { "openai-compatible": { baseURL: localServer } }, models: { "openai-compatible/qwen": {}, "openai/gpt-x": {}, "gpt-y": {} } })),
@@ -275,9 +324,9 @@ describe("what a phone gets", () => {
         // Strict: a field that is for this computer alone does not pass.
         const { backends = [] } = MachineResponseSchema.parse({ ...answer, backends: JSON.parse(JSON.stringify(door.writing.backends())) });
         expect({ name, backends }).toEqual({ name, backends: answer.backends ?? [] });
-        for (const { hint = "", provider } of backends) {
+        for (const { hint = "", provider, receiver } of backends) {
           expect(hint.split(/\.\s/).length).toBeLessThanOrEqual(2);
-          expect([hint, provider?.ask ?? ""].join("\n")).not.toMatch(/[/\\@]|\d{2}/);
+          expect([hint, provider?.ask ?? "", receiver?.ask ?? ""].join("\n")).not.toMatch(/[/\\@]|\d{2}/);
         }
       }
       // While the person at the computer is told where and what.
@@ -470,6 +519,26 @@ describe("what was seen is kept", () => {
     expect([states(harnesses)[0], begun()]).toEqual(["unknown", 4]);
   });
 
+  test("who gets a message is said with the company's name only while the look counts: somebody can have signed in elsewhere since", async () => {
+    const { look, begun, end } = looks();
+    const harnesses = new Harnesses({ ...NONE_GATED, lookAtClaude: look, native: () => NONE, isListening: async () => true, ...NO_SERVERS });
+    const says = () => harnesses.list(BOX)[0];
+    says();
+    await end({ state: "ready", version: "1" });
+    now(299);
+    expect(says()?.receiver?.name).toBe("Anthropic");
+    // A phone that comes after a week. It hears no name, and the look that its list began has the answer for the next one.
+    now(7 * 86_400);
+    expect([says()?.state, says()?.receiver, begun()]).toEqual(["ready", undefined, 2]);
+    await end({ state: "ready", version: "1", elsewhere: true });
+    expect(says()?.receiver).toEqual({ ask: expect.stringContaining("may talk to another address") });
+    // That one promises nothing, so it stays until the new look has ended.
+    now(14 * 86_400);
+    expect([says()?.receiver?.ask, begun()]).toEqual([expect.stringContaining("may talk to another address"), 3]);
+    await end({ state: "ready", version: "1" });
+    expect(says()?.receiver?.name).toBe("Anthropic");
+  });
+
   test("the computer's own person gets a new look, which phones see too", async () => {
     const { look, begun, end } = looks();
     const harnesses = new Harnesses({ ...NONE_GATED, lookAtClaude: look, native: () => NONE, isListening: async () => true, ...NO_SERVERS });
@@ -550,6 +619,8 @@ describe("what was seen is kept", () => {
     { kind: "opencode-acp", name: "opencode", harness: "opencode", other: "codex-acp", readsUnasked: true, seesPictures: undefined },
   ] as const)("$name", ({ kind, name, harness, other, readsUnasked, seesPictures }) => {
     const entry = { id: kind, name, harness: { id: harness, name }, modes: ["interactive" as const], readsUnasked, seesPictures };
+    /** What it has only while it is ready: of opencode the chosen model says it. */
+    const ready = { ...entry, state: "ready" as const, version: "1", receiver: kind === "codex-acp" ? { name: "OpenAI", ask: expect.any(String) } : undefined };
     const detail = "something is in /a/folder";
     const models = [{ id: "gpt-9", name: "9", efforts: ["low"] }];
     const set = (look: GatedOptions["look"], isHere = true) =>
@@ -586,10 +657,10 @@ describe("what was seen is kept", () => {
       harnesses.list(BOX);
       expect(begun()).toBe(1);
       await end({ state: "ready", version: "1" });
-      expect(harnesses.list(BOX)[1]).toEqual({ ...entry, state: "ready", version: "1", models, hint });
+      expect(harnesses.list(BOX)[1]).toEqual({ ...ready, models, hint });
       const looking = lookedAt(harnesses);
       await end({ state: "ready", version: "1" });
-      expect(await looking).toEqual({ ...entry, state: "ready", version: "1" });
+      expect(await looking).toEqual(ready);
     });
 
     test("a start waits for a look that begins with it, and the start of anything else has it left alone", async () => {
@@ -725,6 +796,7 @@ describe("servers that are asked for their models", () => {
     new Harnesses({
       ...NONE_GATED,
       lookAtClaude: async () => ({ state: "ready" }),
+      otherAddress: () => undefined,
       native: (found) => nativeSetup(env, [], found),
       isListening: async (baseURL) => {
         looks.push(`knock ${new URL(baseURL).port}`);
@@ -979,6 +1051,7 @@ describe("servers that are asked for their models", () => {
     harnesses = new Harnesses({
       ...NONE_GATED,
       lookAtClaude: async () => ({ state: "ready" }),
+      otherAddress: () => undefined,
       native: (found) => nativeSetup({ MONAD_HOME: home, MONAD_OLLAMA_PORT: ollama.port }, [], found),
       isListening: async () => true,
       lookAtServer: (baseURL) => async () => {
@@ -1040,6 +1113,7 @@ describe("servers that are asked for their models", () => {
     harnesses = new Harnesses({
       ...NONE_GATED,
       lookAtClaude: async () => ({ state: "ready" }),
+      otherAddress: () => undefined,
       native: (found) => nativeSetup({ MONAD_HOME: home, MONAD_OLLAMA_PORT: ollama.port }, [], found),
       isListening: async () => true,
       lookAtServer: () => () => new Promise((resolve) => ends.push(resolve)),

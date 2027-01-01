@@ -195,9 +195,11 @@ message and each call.
   - **It refuses where the person has set up another one** (`otherAddress`), since what would run is not what they set up. Claude Code
     gets nothing of monadd's environment, so what counts is in files: the `env` in `~/.claude/settings.json`, `~/.claude.json` and
     `~/.claude/.config.json` (MEASURED), and in `~/.claude/remote-settings.json` and an administrator's `managed-settings.json` with its
-    folder (READ in the program). A no is `ANTHROPIC_BASE_URL` with another address, a switch to another provider or gateway, and what
+    folder (READ in the program). Since 2027-01-01 also in what a device management of a Mac keeps, for the computer or for this account
+    (`/Library/Managed Preferences`, READ). A no is `ANTHROPIC_BASE_URL` with another address, a switch to another provider or gateway, and what
     has Claude Code look for its settings or its sign-in in another place (`CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_USE_COWORK_PLUGINS`,
-    `ANTHROPIC_PROFILE`, `ANTHROPIC_CONFIG_DIR`, `XDG_CONFIG_HOME`, `HOME`). So is another `base_url` in the profile that
+    `ANTHROPIC_PROFILE`, `ANTHROPIC_CONFIG_DIR`, `XDG_CONFIG_HOME`, `HOME`). So is a program with which an administrator says at each start
+    what else is set (`policyHelper`, `policyHelpers`), because nobody knows before what that will be. So is another `base_url` in the profile that
     Anthropic's programs share, the active one or else the default (`~/.config/anthropic`, MEASURED), and a file that cannot be read.
     `HTTPS_PROXY` is not another address.
 
@@ -417,6 +419,7 @@ not any more, while the one that chose `auto` still may, the answer is stopped a
 | `computer` | the phone lost the right or its pairing, or the folder left its list, at once | The computer does not allow it any more. This session asks again. What it has already started goes on. |
 | `mode` | a switch to review or fix begins, also one that fails | The mode of this session is being switched. It asks again. What it has already started goes on. |
 | `closed` | the session is closed | This session was closed. When it is opened again, it asks. |
+| `handover` | another AI goes on in the session, since the one before reached its limit or the first one has it back. Nobody chose it for that other AI | Another AI goes on here. This session asks again. |
 
 And as it begins, with `person`: `Nothing asks in this session from now on. Only this session: what it changes stays, also for later
 sessions, and commands that it has started can go on after it asks again.` With Codex the sentence about its sandbox that the phone read
@@ -431,9 +434,9 @@ before the choice comes after that, because the log has to say that it was off.
 | `harness` | Claude Code left the mode, reports another one, says that its judge is not there, or is not one that can do it any more | Claude Code did not decide by itself in the way that monad counts on. This session asks again. |
 
 Its sentences of the first table end with `Commands that it has started can go on.` in place of
-`What it has already started goes on.` Where an answer was stopped, `What Claude was doing was stopped.` stands before that. Three
-reasons never come with it: `hour` and `restart`, since no answer runs then, and `closed`, since a close has ended the answer before the
-session says so. And as it begins:
+`What it has already started goes on.` Where an answer was stopped, `What Claude was doing was stopped.` stands before that. Four
+reasons never come with it: `hour` and `restart`, since no answer runs then, and `closed` and `handover`, since the answer has ended before
+the session says so. And as it begins:
 `Claude decides by itself in this session from now on, and most things run without a question. The judge is Anthropic's, not monad's: it can be wrong, and it is no sandbox. The judge does not see everything: Claude can change files in the folder and read any file of yours without it, and what your own Claude settings allow runs without it too. Some things are refused, and after several refusals in one answer you are asked. What Claude still runs in the background from before ends with the next message. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again.`
 
 A session that is loaded again asks, whatever Claude Code's own file says of its mode: monad gives it the list that makes it
@@ -445,6 +448,8 @@ ask, and sets the mode, each time.
   (`app_numbers` counts how often it was done, and a number from before the last time is void). A question that was open gets a new
   number as a phone reads it again. It is never counted and needs no right to write in the session: nothing may be in its way. So any
   paired phone can take the open numbers of the others whenever it wants, and they sign once more.
+- **Another AI takes every open number back too.** Where one goes on in the session at a limit, and where the first one has it again (record
+  0026), all of them are void before that one has the session, so that nothing signed for the one AI arrives late and holds for the other.
 - **Archiving ends it too.** No phone hears what an archived session does, so one in which nothing asks would go on out of sight. So
   `PATCH /app/v1/sessions/:id` with `"archived": true` has such a session ask again first, exactly as the request above does: the
   open numbers are void, the event is there with `person` and that phone, and what waited for that goes out, and a person is asked.
@@ -525,9 +530,8 @@ for each change in a session.
 - What Claude does in `auto` between "ask again" and the end of the answer. MEASURED: nothing more ran and nothing more was
   asked of the model once it was cancelled, or its process ended, in the middle of a command. That command itself may have done
   its work.
-- A sign-in that leads to a company's gateway, and settings that a device management keeps: the look at the address does not see
-  them. There the message that the judge is missing ends it, and until that comes, what changes only the folder runs unjudged. The address that
-  monad gives does not stand above what an administrator sets.
+- A sign-in that leads to a company's gateway: the look at the address does not see it. There the message that the judge is missing ends it, and
+  until that comes, what changes only the folder runs unjudged. The address that monad gives does not stand above what an administrator sets.
 - What Claude reads. No judge looks at it, wherever the file is, and what was read is in the next request to Anthropic, as in every session. That it
   goes somewhere else needs a command, which the judge sees, or an address, which a person is asked about.
 - Other sessions that read what it wrote. A later session in that folder follows a `CLAUDE.md` that this one changed.

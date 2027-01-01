@@ -1,5 +1,5 @@
 import type { BackendSpec, BackendState, HarnessState, ModelChoice, SessionMode } from "@aaroncx/protocol";
-import { CLAUDE_HARNESS, defaultChildEnv } from "./claude.ts";
+import { CLAUDE_HARNESS, defaultChildEnv, withNodeFolder } from "./claude.ts";
 import { CLAUDE_LOCAL_HARNESS } from "./claude-local.ts";
 import { CODEX_HARNESS } from "./codex/harness.ts";
 import { OPENCODE_HARNESS } from "./opencode/harness.ts";
@@ -16,6 +16,13 @@ export interface Harness {
 }
 
 type Env = Record<string, string | undefined>;
+
+/** What starts a vendor's program. */
+export interface CommandLine {
+  argv: string[];
+  /** For the front of its PATH (withNodeFolder). Only where a node runs it that was found behind a version manager's shim. */
+  nodeFolder?: string;
+}
 
 /** How a vendor's program says that it decides by itself, and how it says that it does not. */
 export interface VendorDecides {
@@ -38,8 +45,11 @@ export interface AcpHarness extends Harness {
   version: string;
   /** The variable with which somebody puts another program in its place, whose version nobody knows. */
   commandEnv?: string;
-  /** The command line of the program that is asked for the sign-in. Throws, and says how to set it up, where it is not installed. */
-  command: (env: Env) => string[];
+  /**
+   * The command line of the program that is asked for the sign-in. Throws, and says how to set it up, where it is not installed, and where
+   * `signal` ended what it had to ask for it.
+   */
+  command: (env: Env, signal?: AbortSignal) => CommandLine | Promise<CommandLine>;
   /**
    * The vendor's own mode under each of monad's. One that lets the vendor decide by itself may not be here. Absent where
    * monad sets none, because something else makes the vendor ask.
@@ -49,14 +59,26 @@ export interface AcpHarness extends Harness {
   decides?: VendorDecides;
   /** The ids of the vendor's session options for the model and the effort, and of the one that is "on" for ULTRACODE. */
   options: Record<"model" | "effort", string> & { ultracode?: string };
+  /**
+   * The pool of its plan in ACP's `quota/status_update`. Only a vendor with one here is listened to, because its error does not always
+   * say that the plan is used up, and monad keeps nothing of the update but that and until when (planPools). Claude Code's adapter sends
+   * the same updates. Its error names the plan by itself, once for each limit (stillNamed), and whether monad may read how much is left
+   * of that plan is not decided.
+   */
+  planPool?: string;
   /** The effort that gives the choice back to the vendor. Absent where it has none (AcpClientBackendOptions.effortOf). */
   ownEffort?: string;
   /**
-   * Starts it to ask whether it is signed in, and gives ACP's word for the answer, undefined where it has none. It may
-   * cost no model request and open no login, and what it learns of the account stays in it. `env` is the program's, and
-   * `own` is monad's, which says where monad keeps things.
+   * Starts it to ask whether it is signed in. It may cost no model request and open no login, and what it learns of the
+   * account stays in it. `env` is the program's, and `own` is monad's, which says where monad keeps things.
    */
-  signInState: (start: { command: string[]; cwd: string; env: Env; own: Env; signal: AbortSignal }) => Promise<string | undefined>;
+  signInState: (start: { command: string[]; cwd: string; env: Env; own: Env; signal: AbortSignal }) => Promise<SignInState>;
+}
+
+/** What a program says of its sign-in: ACP's word for it, absent where it has none, and whether it is one with somebody else than its company. */
+export interface SignInState {
+  state?: string;
+  elsewhere?: boolean;
 }
 
 /**
@@ -80,6 +102,11 @@ export interface HarnessLook {
   /** For the person at this computer: why, with the paths and commands. No phone gets it. */
   detail?: string;
   version?: string;
+  /**
+   * Of one that is ready: whoever is signed in there talks to another company that has its models, or to a gateway. It decides what
+   * the list says of who gets a message (`receiver`), and is in no answer itself.
+   */
+  elsewhere?: true;
 }
 
 /**
@@ -87,7 +114,7 @@ export interface HarnessLook {
  * does not start it here, whatever they set up in monad. With a `hint` it is about this one computer, and without one nobody can
  * change it.
  */
-export type GatedLook = Omit<HarnessLook, "state"> & {
+export type GatedLook = Omit<HarnessLook, "state" | "elsewhere"> & {
   state: HarnessState;
   /** What a session can run on, when it is ready. */
   models?: ModelChoice[];
@@ -119,37 +146,40 @@ export async function lookAtHarness(
   options: { cwd: string; signal: AbortSignal; env?: Env; limitMs?: number },
 ): Promise<HarnessLook> {
   const { cwd, signal, env = process.env, limitMs = LOOK_LIMIT_MS } = options;
-  let command: string[];
+  // Nobody knows the version of a program that someone put in its place.
+  const version = harness.commandEnv && env[harness.commandEnv]?.trim() ? {} : { version: harness.version };
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(limitMs)]);
+  let start: CommandLine;
   try {
-    command = harness.command(env);
+    start = await harness.command(env, stop);
   } catch (error) {
+    if (stop.aborted) {
+      return { state: "unknown", ...version };
+    }
     const hint = `${harness.name} is not set up for monad. On the computer run: monad harness`;
     return { state: "not_installed", hint, detail: error instanceof Error ? error.message : String(error) };
   }
-  // Nobody knows the version of a program that someone put in its place.
-  const version = harness.commandEnv && env[harness.commandEnv]?.trim() ? {} : { version: harness.version };
-  const limit = AbortSignal.timeout(limitMs);
   try {
-    const word = await harness.signInState({
-      command,
+    const signIn = await harness.signInState({
+      command: start.argv,
       cwd,
-      env: defaultChildEnv({}, process.platform, env),
+      env: withNodeFolder(defaultChildEnv({}, process.platform, env), start.nodeFolder),
       own: env,
-      signal: AbortSignal.any([signal, limit]),
+      signal: stop,
     });
-    const state = stateOf(word);
+    const state = stateOf(signIn.state);
     return state === "not_signed_in"
       ? { state, hint: `${harness.name} is not signed in. On the computer run: monad harness`, ...version }
-      : { state, ...version };
+      : { state, ...version, ...(state === "ready" && signIn.elsewhere ? { elsewhere: true } : {}) };
   } catch {
-    if (signal.aborted || limit.aborted) {
+    if (stop.aborted) {
       return { state: "unknown", ...version };
     }
     // What the program said is not here: it can name the account.
     return {
       state: "unreachable",
       hint: `${harness.name} does not start. On the computer run: monad harness`,
-      detail: `${command.join(" ")} did not start, or ended before it answered.`,
+      detail: `${start.argv.join(" ")} did not start, or ended before it answered.`,
       ...version,
     };
   }

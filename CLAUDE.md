@@ -23,7 +23,9 @@ Rules:
   `MONAD_TAILSCALE_BIN`, and `MONAD_APP_TEST=1` with a `MONAD_HOME` of their own. `monad relay` is no
   part of monadd: a pipe for bytes on port 7334, for whoever runs one (decision record 0023). It knows
   no phone and no key but the computers' public ones, writes nothing, and calls nobody. No test listens
-  on 7333 or 7334 or on an address of a network, or calls a relay that is not on 127.0.0.1 or ::1.
+  on 7333 or 7334 or on an address of a network, or calls a relay that is not on 127.0.0.1 or ::1. The one
+  exception is the step of CI that installs the relay on GitHub's own Linux machine
+  (`apps/cli/test/relay-on-runner.ts`), which refuses to run anywhere else.
 - Only the person who sees the six digits on the phone confirms a pairing on a real monadd, never an
   agent: the digits are the lock against a phone that took the code first.
 - Never store or log vendor auth tokens. Vendor agents authenticate inside their own binaries.

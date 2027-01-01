@@ -71,6 +71,11 @@ export const SessionSummarySchema = z.strictObject({
   model: z.string().nullable(),
   effort: z.string().nullable(),
   /**
+   * next-v1: the AI that the session began with is `for`, by name. It reached its limit, until `until` where its vendor said so, and
+   * `name` has the session in its place. Absent where the first one has it, and from an older monadd.
+   */
+  standsIn: z.strictObject({ for: z.string(), name: z.string(), until: z.string().optional() }).optional(),
+  /**
    * "interactive", "review" or "fix". Where not a person says yes it is the word of `permissions` instead, because an app
    * that does not know that field takes "interactive" for a session that asks.
    */

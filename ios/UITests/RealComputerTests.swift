@@ -74,7 +74,10 @@ final class RealComputerTests: XCTestCase {
 
     /// The app, paired with the computer of this run and with no other.
     private func begin() async throws {
-        let here = try JSONDecoder().decode(Computer.self, from: await computer("about"))
+        let here = try await aboutComputer()
+        // As it was before a test that ended halfway.
+        try await computer("home", ["state": "off"])
+        try await computer("tailnet", ["state": "up"])
         app.launchEnvironment["MONAD_APP_PORT"] = String(here.appPort)
         app.launch()
         if Self.paired != here.host {
@@ -84,12 +87,14 @@ final class RealComputerTests: XCTestCase {
         XCTAssert(app.buttons["New session"].firstMatch.waitForExistence(timeout: 30), "no list")
     }
 
+    private func aboutComputer() async throws -> Computer { try JSONDecoder().decode(Computer.self, from: await computer("about")) }
+    private struct Link: Decodable { let link: String }
+
     private func pair(_ here: Computer) async throws {
         let add = app.buttons["Add a computer"].firstMatch
         XCTAssert(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 60), "the app did not start")
         if !add.exists { removeEveryComputer() }
         press("Add a computer")
-        struct Link: Decodable { let link: String }
         let link = try JSONDecoder().decode(Link.self, from: await computer("link")).link
         press("Paste the link instead")
         let field = app.alerts.firstMatch.secureTextFields.firstMatch
@@ -97,10 +102,14 @@ final class RealComputerTests: XCTestCase {
         field.tap()
         field.typeText(link)
         app.tapInTheAlert("Continue")
+        try await compareTheDigits(with: here.host)
+    }
 
+    /// From the six digits on. `name`: what the phone calls the computer until then.
+    private func compareTheDigits(with name: String) async throws {
         let shown = element("pair.six")
         if !shown.waitForExistence(timeout: 60) { picture("no digits") }
-        XCTAssert(shown.exists && text(here.host).exists, "no digits, or not of this computer")
+        XCTAssert(shown.exists && text(name).exists, "no digits, or not of this computer")
         picture("the six digits")
         struct Four: Decodable { let done: String }
         let answer = try await computer("digits", ["digits": shown.label.filter(\.isNumber)])
@@ -300,6 +309,186 @@ final class RealComputerTests: XCTestCase {
         try await Task.sleep(for: .seconds(2))
         picture("after a drag in the step")
         XCTAssertEqual(answer.frame.minY, place, accuracy: 2, "the conversation moved with the step")
+    }
+
+    /// Two photos go there before their message. The app that is started anew has them from the computer: what it had itself went once they were there.
+    func testPhotosInAMessage() async throws {
+        app.launchArguments = ["-handsIn", "2"]
+        try await begin()
+        try await start("Claude Code", "Say hello.")
+        try await rest()
+        let send = app.buttons["Send"].firstMatch
+        XCTAssert(app.buttons["Add photos or files"].firstMatch.waitForExistence(timeout: 20), "the computer takes no photos, or no files")
+        app.pick("Photos")
+        XCTAssert(element("Photo 2 of 2").waitForExistence(timeout: 20))
+        say("What is on these photos?")
+        try await wait("the message") {
+            try JSONDecoder().decode([String: [String]].self, from: await self.computer("messages"))["messages"]?.last?.contains("What is on these photos?") == true
+        }
+        try await rest()
+        XCTAssert(element("Photo 1 of 2").waitForNonExistence(timeout: 10) && send.exists, "they are still in the field")
+        app.terminate()
+        app.launch()
+        press(app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Say hello.'")).firstMatch, "the session")
+        for number in 1...2 {
+            let photo = element("You: photo \(number) of 2")
+            XCTAssert(photo.waitForExistence(timeout: 30), "photo \(number) is not in the conversation")
+            // It says that it loads, or why it does not come.
+            try await wait("photo \(number)") { (photo.value as? String ?? "").isEmpty }
+        }
+        picture("two photos from the computer")
+    }
+
+    /// The model of this computer says back what it was asked, and so which file it got and how that begins. The app that is started anew has the text from the
+    /// computer. Beside a photo it is another model that gets one.
+    func testFilesInAMessage() async throws {
+        app.launchArguments = ["-handsIn", "1", "-handsInFiles", "report"]
+        try await begin()
+        let (report, first) = ("Report.pdf.txt", "Uploads over slow connections")
+        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "File \(report)")).firstMatch
+        let mine = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "You: file \(report)")).firstMatch
+        try await start("monad", model: "qwen3:8b", "Say hello.")
+        XCTAssert(text("echo: Say hello.").waitForExistence(timeout: 60), "no answer")
+        try await rest()
+        app.pick("Files")
+        XCTAssert(card.waitForExistence(timeout: 20), "the file is not in the field")
+        say("What is in this file?")
+        XCTAssert(text(#"attached the file "\#(report)""#).waitForExistence(timeout: 60), "the model did not get its name")
+        XCTAssert(text(first).exists, "the model did not get its text")
+        picture("what the model got")
+        try await rest()
+
+        app.goBack()
+        try await start("Claude Code", "Look at what comes next.")
+        try await rest()
+        app.pick("Photos")
+        app.pick("Files")
+        XCTAssert(card.waitForExistence(timeout: 20) && element("Photo 1 of 1").exists, "they are not in the field")
+        say("And what is on these?")
+        try await arrives("And what is on these?")
+        try await rest()
+        app.terminate()
+        app.launch()
+        press(app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Look at what comes next.'")).firstMatch, "the session")
+        let photo = element("You: photo 1 of 1")
+        XCTAssert(mine.waitForExistence(timeout: 30) && photo.exists, "they are not in the conversation")
+        try await wait("the photo") { (photo.value as? String ?? "").isEmpty }
+        mine.tap()
+        XCTAssert(app.navigationBars[report].waitForExistence(timeout: 10) && text(first).waitForExistence(timeout: 30), "its text does not come from the computer")
+        picture("the text from the computer")
+    }
+
+    // MARK: At home
+
+    /// A computer that is not in Tailscale. Its code is for a camera, which a simulator does not have, so the app gets it at its start. What follows goes
+    /// to the door at home, also after the computer was away. Later the computer is in Tailscale, and the phone goes there without a new pairing.
+    func testPairedAtHome() async throws {
+        let here = try await aboutComputer()
+        Self.paired = nil // The next test pairs anew.
+        app.launchEnvironment["MONAD_APP_PORT"] = String(here.appPort)
+        app.launch()
+        XCTAssert(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 60), "the app did not start")
+        if !app.buttons["Add a computer"].firstMatch.exists { removeEveryComputer() }
+        app.terminate()
+
+        try await computer("tailnet", ["state": "off"])
+        try await computer("home", ["state": "up"])
+        app.launchEnvironment["MONAD_APP_CODE"] = try JSONDecoder().decode(Link.self, from: await computer("link")).link
+        app.launchEnvironment["MONAD_APP_PORT"] = "1" // Nobody is in the place of Tailscale.
+        app.launch()
+        press("Add a computer")
+        try await compareTheDigits(with: "127.0.0.1")
+        seeTheWay("Only in the same network.")
+
+        try await computer("next", ["agent": "claude-acp", "command": "echo from home > home.txt"])
+        try await start("Claude Code", "Write it at home.")
+        try await readTheQuestion(about: "home.txt").tap()
+        try await wait("the file") { try await self.file("home.txt") == "from home\n" }
+        try await rest()
+        try await computer("down")
+        XCTAssert(text("Not connected").waitForExistence(timeout: 90), "nothing says that the computer is gone")
+        try await computer("up")
+        XCTAssert(text("Not connected").waitForNonExistence(timeout: 120), "the app does not find it again")
+        say("And once more at home.")
+        try await arrives("And once more at home.")
+        try await rest()
+
+        // It is in Tailscale now, and says so at home.
+        app.terminate()
+        app.launchEnvironment["MONAD_APP_CODE"] = nil
+        app.launchEnvironment["MONAD_APP_PORT"] = String(here.appPort)
+        try await computer("tailnet", ["state": "up"])
+        app.launch()
+        XCTAssert(app.buttons["New session"].firstMatch.waitForExistence(timeout: 30), "no list")
+        seeTheWay("Through Tailscale")
+        try await computer("home", ["state": "off"])
+        press(app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Write it at home.'")).firstMatch, "the session")
+        say("And from afar.")
+        try await arrives("And from afar.")
+        try await rest()
+        let all = try await messages()
+        for words in ["Write it at home.", "And once more at home.", "And from afar."] {
+            XCTAssertEqual(all.filter { $0.contains(words) }.count, 1, "\(all)")
+        }
+        picture("paired at home, and reached from afar")
+    }
+
+    // MARK: On the go
+
+    /// Where nobody answers at the place of Tailscale the app comes in through the relay that the computer named before: a question is asked and allowed,
+    /// a photo arrives, and what is written after the relay was gone for a while arrives once.
+    func testThroughARelay() async throws {
+        try await begin()
+        try await computer("relay", ["state": "up"])
+        seeTheWay("Through Tailscale, and through the relay when that does not answer")
+
+        app.terminate()
+        app.launchArguments = ["-handsIn", "1"]
+        app.launchEnvironment["MONAD_APP_PORT"] = "1" // Nobody listens there.
+        app.launch()
+        XCTAssert(app.buttons["New session"].firstMatch.waitForExistence(timeout: 30), "no list")
+        seeTheWay("Through the relay.")
+        try await computer("next", ["agent": "claude-acp", "command": "echo from afar > relay.txt"])
+        try await start("Claude Code", "Write it from afar.")
+        try await readTheQuestion(about: "relay.txt").tap()
+        try await wait("the file") { try await self.file("relay.txt") == "from afar\n" }
+        try await rest()
+
+        XCTAssert(app.buttons["Add photos or files"].firstMatch.waitForExistence(timeout: 20), "the computer takes no photos")
+        app.pick("Photos")
+        XCTAssert(element("Photo 1 of 1").waitForExistence(timeout: 20))
+        say("What is on this photo?")
+        try await arrives("What is on this photo?")
+        try await rest()
+
+        try await computer("relay", ["state": "down"])
+        XCTAssert(text("Not connected").waitForExistence(timeout: 90), "nothing says that the computer is gone")
+        picture("without the relay")
+        try await computer("relay", ["state": "up"])
+        XCTAssert(text("Not connected").waitForNonExistence(timeout: 120), "the app does not find it again")
+        say("And once more.")
+        try await arrives("And once more.")
+        try await rest()
+        let all = try await messages()
+        // Words that no other test of this run says.
+        for words in ["Write it from afar.", "What is on this photo?", "And once more."] {
+            XCTAssertEqual(all.filter { $0.contains(words) }.count, 1, "\(all)")
+        }
+        picture("a conversation through the relay")
+    }
+
+    private func messages() async throws -> [String] { try JSONDecoder().decode([String: [String]].self, from: await computer("messages"))["messages"] ?? [] }
+    private func arrives(_ words: String) async throws { try await wait("the message") { try await self.messages().last?.contains(words) == true } }
+
+    /// What the list of the computers says of how this one is reached.
+    private func seeTheWay(_ words: String) {
+        press("Settings")
+        let line = text(words)
+        let isThere = line.waitForExistence(timeout: 30)
+        picture(words)
+        XCTAssert(isThere, "the list of the computers does not say: \(words)")
+        press("Close")
+        XCTAssert(line.waitForNonExistence(timeout: 10), "the sheet is still there")
     }
 
     // MARK: What gets lost

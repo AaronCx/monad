@@ -13,13 +13,15 @@ struct ConversationRow: View {
     var lost: String?
     /// What the app says of it, where it is no message and no step.
     var note: RowNote?
+    /// Where the photos and files of a message come from.
+    var photos: any TakesPhotos
     @Binding var isOpen: Bool
     /// All that a command printed, and not only its end.
     @Binding var showsAll: Bool
 
     var body: some View {
         switch item.row.content {
-        case .prompt(let text, _): PromptBubble(text: text, lost: lost)
+        case .prompt(let text, _): SaidWithPhotos(text: text, attachments: item.row.attachments, photos: photos, lost: lost)
         case .quoted: note("quote.opening", Look.quiet)
         case .agent: MarkdownView(blocks: item.blocks).foregroundStyle(Look.ink).textSelection(.enabled)
         case .thought: thought

@@ -1,7 +1,7 @@
 import Foundation
-import MonadKit
 import Testing
 
+@testable import MonadKit
 @testable import MonadModels
 
 /// A Keychain that knows what was deleted and written, and that can refuse to change anything.
@@ -192,6 +192,18 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
 
     private static let homes = SavedHomes(addresses: [HomeAddress(host: "192.168.50.20", port: 7333), HomeAddress(host: "studio.local", port: 7333)])
 
+    /// An address and a network, and beside them a relay.
+    private nonisolated static func kept(relay: String) -> String {
+        #"{"addresses":[{"host":"10.0.0.4","port":7333}],"networks":[{"address":167772160,"mask":4278190080}],"relay":\#(relay)}"#
+    }
+    private nonisolated static func known(_ relay: RelayAddress? = nil, tailnet: TailnetAddress? = nil) -> SavedHomes {
+        SavedHomes(
+            addresses: [HomeAddress(host: "10.0.0.4", port: 7333)], networks: [PhoneNetwork(address: 0x0A00_0000, mask: 0xFF00_0000)], relay: relay,
+            tailnet: tailnet)
+    }
+    /// The same with an address in Tailscale that the computer named later.
+    private nonisolated static func kept(tailnet: String) -> String { kept(relay: #"null,"tailnet":\#(tailnet)"#) }
+
     /// At home without Tailscale there would be no answer to learn them from. An answer says them each time, and the Keychain is not written for that.
     @Test func whereItIsAtHomeIsKeptOverAStart() async throws {
         let studio = FakeMachine(name: "Studio")
@@ -215,6 +227,30 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         await again.end()
     }
 
+    /// Without Tailscale there is no other way to learn on the go where the relay is. One that the computer took back is forgotten.
+    @Test func itsRelayIsKeptOverAStart() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let store = CountingSecrets()
+        var services = environment([studio])
+        services.secrets = store
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: "Studio", key: key)
+        let phone = try #require(try app.savedComputer(studio.id)).credentials
+        let before = store.written.count
+        var homes = Self.homes
+        homes.relay = RelayAddress(host: "relay.example.net", port: 7334, name: "m-53b713696e6d8b0db77292f50a8a90e4")
+        for homes in [Self.homes, homes, homes] { app.remember(homes: homes, of: phone) }
+        #expect(store.written.count == before + 2)
+        await app.end()
+        let again = AppModel(services)
+        await again.load()
+        #expect(try again.savedComputer(studio.id)?.homes == homes)
+        again.remember(homes: Self.homes, of: phone)
+        #expect(try again.savedComputer(studio.id)?.homes == Self.homes)
+        await again.end()
+    }
+
     /// Whoever pairs with it again hears from it where it is, and the one that was paired before has no say in it.
     @Test func aNewPairingBeginsWithoutAHome() async throws {
         let studio = FakeMachine(name: "Studio")
@@ -231,12 +267,44 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         await app.end()
     }
 
+    /// A pairing at home has found it there, and the computer can be nowhere else. So that is kept with it before it has said a word, and the next start of the
+    /// app goes there, with Tailscale off.
+    @Test(arguments: [false, true]) func aComputerPairedAtHomeIsFoundThereAtOnce(hasTailscale: Bool) async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: hasTailscale), home = FakeHome([studio]), secrets = FakeSecrets(), key = SoftwareKey()
+        let address = HomeAddress(host: "192.168.50.20", port: 7333), found = SavedHomes(addresses: [address], networks: home.net.networks())
+        await studio.set(homes: [address])
+        await studio.set(isReachable: false)
+        await studio.tell("Old work")
+        let app = AppModel(environment([studio], secrets: secrets))
+        try await app.add(studio.device(named: "Duo", key: key), name: "192.168.50.20", key: key, homes: found)
+        #expect(try app.savedComputer(studio.id)?.homes == found)
+        #expect(await studio.requests.isEmpty)
+        await app.end()
+
+        let tailnet = FakeLine(behind: FakeNetwork([studio]))
+        var services = environment([studio], secrets: secrets)
+        (services.homeNet, services.transport) = (home.net, { tailnet })
+        let again = AppModel(services)
+        await again.becomeActive()
+        try await eventually("its sessions") { again.sessions.map(\.summary.title) == ["Old work"] }
+        try await eventually("its name") { again.machines.map(\.name) == ["Studio"] }
+        #expect(again.machines[0].way.isHome && home.lines.count == 1 && tailnet.sent.isEmpty)
+        #expect(try again.savedComputer(studio.id)?.homes == found)
+        await again.end()
+    }
+
     /// The list of an app from before has none, and one of an app of later can have others. Neither costs a pairing.
     @Test(arguments: [
         (nil, nil), ("7", nil), ("null", nil), (#"{"addresses":"x","networks":[7]}"#, SavedHomes()), ("{}", SavedHomes()),
         (#"{"addresses":[{"host":"10.0.0.4","port":7333}]}"#, SavedHomes(addresses: [HomeAddress(host: "10.0.0.4", port: 7333)])),
         (#"{"addresses":[{"host":"10.0.0.4","port":7333}],"networks":"x"}"#, SavedHomes(addresses: [HomeAddress(host: "10.0.0.4", port: 7333)])),
         (#"{"addresses":[{"host":"10.0.0.4","port":99999}],"networks":[]}"#, SavedHomes()),
+        (kept(relay: #"{"host":"relay.example.net","port":7334,"name":"m-0"}"#), known(RelayAddress(host: "relay.example.net", port: 7334, name: "m-0"))),
+        (kept(relay: "7"), known()), (kept(relay: "null"), known()), (kept(relay: #"{"host":"relay.example.net","port":7334}"#), known()),
+        (kept(relay: #"{"host":"relay.example.net","port":99999,"name":"m-0"}"#), known()),
+        (kept(tailnet: #"{"host":"studio.example.ts.net","port":7443}"#), known(tailnet: TailnetAddress(host: "studio.example.ts.net", port: 7443))),
+        (kept(tailnet: "7"), known()), (kept(tailnet: "null"), known()), (kept(tailnet: #"{"host":"studio.example.ts.net"}"#), known()),
+        (kept(tailnet: #"{"host":"studio.example.ts.net","port":99999}"#), known()), (kept(tailnet: #"{"host":7,"port":7443}"#), known()),
     ] as [(String?, SavedHomes?)])
     func homesInAnotherFormCostNoPairing(kept: String?, read: SavedHomes?) async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))

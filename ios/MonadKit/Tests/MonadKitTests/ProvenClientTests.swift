@@ -120,6 +120,8 @@ private final class CountedKey: DeviceKey {
             ("GET /permissions", { _ = try await $0.questions() }),
             ("GET /sessions\(at)/options", { _ = try await $0.options(of: id) }),
             ("POST /search", { _ = try await $0.search("words that nobody else reads") }),
+            ("POST /attachments", { try await $0.upload(Photo(jpeg: Data("x".utf8))) }),
+            ("POST /attachments/read", { _ = try await $0.attachment(id) }),
             ("GET /usage?from=2026-12-01&to=2026-12-02", { _ = try await $0.usage(from: "2026-12-01", to: "2026-12-02") }),
             ("GET /limits", { _ = try await $0.limits() }),
             ("GET /sessions\(at)/changes", { _ = try await $0.changes(of: id) }),
@@ -349,12 +351,14 @@ private final class CountedKey: DeviceKey {
 
     /// These change nothing there, so nobody has to look at a session because of them.
     @Test func whatOnlyReadsIsNeverInDoubt() async throws {
-        let phone = try await Phone()
+        let phone = try await Phone(), photo = Photo(jpeg: Data([0xFF, 0xD8, 0xFF, 0xFF, 0xD9]))
+        await phone.machine.set(takesPhotos: true)
         let mixed = try await phone.client.startMixedSession()
         let turn = MixedTurn(destination: "synthetic-local", role: "drafter", text: "Draft")
         let reads: [(String, (MachineClient) async throws -> Void)] = [
             ("POST /search", { _ = try await $0.search("a") }), ("POST /mixed/*/preview", { _ = try await $0.previewMixedTurn(turn, in: mixed) }),
             ("POST /challenge", { _ = try await $0.startMixedSession() }), ("GET /projects", { _ = try await $0.projects() }),
+            ("POST /attachments", { try await $0.upload(photo) }), ("POST /attachments/read", { _ = try await $0.attachment(photo.sha256) }),
         ]
         for (route, read) in reads {
             for _ in 0..<2 { await phone.machine.sayTwice(route) }
@@ -502,6 +506,38 @@ private final class CountedKey: DeviceKey {
                 }
             }
         }
+    }
+
+    // MARK: Photos and text files
+
+    /// The hash is all that says which one it is, so an answer with another one is of another. An upload that took too long is refused before anybody
+    /// could sign that.
+    @Test func aPhotoIsTheOneThatItsHashNames() async throws {
+        let phone = try await Phone(), (photo, other) = (Photo(jpeg: Data("one".utf8)), Photo(jpeg: Data("two".utf8)))
+        #expect(photo.sha256 == "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed")
+        let kept = Data(#"{"sha256":"\#(photo.sha256)","kind":"image/jpeg","size":3}"#.utf8)
+        phone.between.set { await $0.answer($1, 200, kept) }
+        try await phone.client.upload(photo)
+        #expect(phone.between.targets == ["POST /app/v1/attachments"] && phone.key.asked == 0)
+        #expect(await phone.machine.bodies.last?.body == photo.jpeg)
+        await #expect(throws: MachineFailure.unreadable("the hash of another file")) { try await phone.client.upload(other) }
+        phone.between.set { await $0.answer($1, 200, photo.jpeg) }
+        #expect(try await phone.client.attachment(photo.sha256) == photo.jpeg)
+        #expect(await phone.machine.bodies.last?.body == Data(#"{"sha256":"\#(photo.sha256)"}"#.utf8))
+        await #expect(throws: MachineFailure.unreadable("another file")) { try await phone.client.attachment(other.sha256) }
+        // monadd takes none that is larger, and nobody keeps it in memory here.
+        for size in [Photo.most, Photo.most + 1] {
+            let large = Photo(jpeg: Data(count: size))
+            phone.between.set { await $0.answer($1, 200, large.jpeg) }
+            if size == Photo.most {
+                #expect(try await phone.client.attachment(large.sha256) == large.jpeg)
+            } else {
+                await #expect(throws: MachineFailure.unreadable("a file that is too large")) { try await phone.client.attachment(large.sha256) }
+            }
+        }
+        phone.between.set { Between.stranger($1, 408, Data(#"{"error":{"code":"timed_out","message":"Too slow."}}"#.utf8)) }
+        await #expect(throws: MachineFailure.notThrough) { try await phone.client.upload(photo) }
+        #expect(phone.between.targets.count == 1)
     }
 
     // MARK: Its door and its key

@@ -31,7 +31,8 @@ afterAll(() => on?.close());
 test("the list at the computer has Codex right after Claude Code, and asks no model for it", async () => {
   const here = ListHarnessesResponseSchema.parse(await control(on.daemon, "/v1/harness")).backends;
   expect(here.map(({ id }) => id).slice(0, 2)).toEqual(["claude-acp", "codex-acp"]);
-  expect(here[1]).toEqual({ id: "codex-acp", name: "Codex", state: "ready", harness: { id: "codex", name: "Codex" }, version: "0.179.0", modes: ["interactive"], readsUnasked: false, seesPictures: true });
+  const receiver = { name: "OpenAI", ask: "OpenAI gets this message and all that the session reads." };
+  expect(here[1]).toEqual({ id: "codex-acp", name: "Codex", state: "ready", harness: { id: "codex", name: "Codex" }, version: "0.179.0", receiver, modes: ["interactive"], readsUnasked: false, seesPictures: true });
   expect(bench.model.requests).toEqual([]);
 });
 

@@ -5,10 +5,9 @@ import type { GatedLook } from "../harness.ts";
 import { type AskOptions, askOpencode, modelsOf } from "./ask.ts";
 import { OPENCODE_HARNESS } from "./harness.ts";
 import { machinePlaces, machineSettings } from "./home.ts";
-import { leftOut, type OpencodeModel, offerOf, readyWith, whyNotOn } from "./models.ts";
+import { leftOut, type OpencodeModel, type OpencodeReceiver, offerOf, readyWith, receiversOf, whyNotOn } from "./models.ts";
 import { opencodeUnavailable, requireOpencodeAsPinned, resolveOpencode } from "./program.ts";
 import { startTried } from "./run.ts";
-import { endServer } from "./server.ts";
 import { signInMark } from "./sign-in.ts";
 import { toldModels } from "./told.ts";
 import type { Heard } from "./trial.ts";
@@ -45,9 +44,8 @@ async function lookInside(options: AskOptions): Promise<OpencodeModel[]> {
     const models = await modelsOf(start, env, signal);
     if (offerOf(models).models.length > 0) {
       const heard: Heard = { updates: [], questions: [] };
-      const { acp, server } = await startTried(start, { env, id: "look", hooks: listening(heard), heard, stderr: "ignore", signal });
+      const acp = await startTried(start, { env, id: "look", hooks: listening(heard), heard, stderr: "ignore", signal });
       await acp.close().catch(() => {});
-      await endServer(server, start.command);
     }
     return models;
   });
@@ -71,6 +69,8 @@ export interface OpencodeLooks {
   (signal: AbortSignal, again?: boolean): Promise<GatedLook>;
   /** Why no session can run on this model, by all that the last look that was ready saw and not only what a list has (whyNotOn). */
   whyNotOn(model: string): string | undefined;
+  /** Who gets a chat on each model that the last look found (receiversOf). Undefined before the first one has ended. */
+  receivers(): OpencodeReceiver[] | undefined;
 }
 
 /**
@@ -84,6 +84,8 @@ export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => numb
   const { version } = OPENCODE_HARNESS;
   /** What opencode had as it last started, and until when that counts. */
   let started: { mark: string; until: number; models: OpencodeModel[] } | undefined;
+  /** The same of the last look that ended, which counts while another one runs. */
+  let last: OpencodeModel[] | undefined;
 
   const look = async (signal: AbortSignal): Promise<GatedLook> => {
     const isKind = opencodeUnavailable(process.platform, process.arch, options.passedOn);
@@ -130,9 +132,13 @@ export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => numb
       // What a look says that was ended says nothing of opencode. One that took too long says that a session would too.
       seen = signal.aborted ? OPENCODE_UNKNOWN : limit.aborted ? isNot(`it did not answer within ${limitMs / 1000} seconds.`) : seen;
     }
+    last = seen.state === "ready" ? started?.models : [];
     return seen;
   };
-  return Object.assign(lookNow, { whyNotOn: (model: string) => started && whyNotOn(model, started.models) });
+  return Object.assign(lookNow, {
+    whyNotOn: (model: string) => started && whyNotOn(model, started.models),
+    receivers: () => last && receiversOf(last, toldModels(env)),
+  });
 }
 
 /** What is known before the first look has ended. */

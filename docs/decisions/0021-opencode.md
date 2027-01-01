@@ -53,9 +53,8 @@ All of it is in `packages/backends/src/opencode`:
 | `calls.ts`, `patch.ts` | what a person reads of a question, and what monad refuses by itself |
 | `trial.ts` | monad's own model, and the trial |
 | `start.ts` | `prepareOpencodeStart`: all that a start needs, and `strange()`, which says why opencode may not go on |
-| `server.ts` | ends opencode's second process where it hangs |
 | `backend.ts` | the conversation: `createOpencodeBackend`, a `BackendFactory` like the others |
-| `run.ts` | one start after the other, and a start with its trial, for a session and for a look |
+| `run.ts` | one start after the other, and a start with its trial, for a session and for a look. `AcpClientBackend` ends opencode's second process with it, also where that hangs |
 | `look.ts`, `ask.ts` | how opencode stands, and what monad asks it without a session, with no way out of the computer |
 | `models.ts` | the list to choose from: who gets the chat, how it is paid, the bound, the efforts |
 | `sign-in.ts` | the ways to sign in, opencode's own sign-in and sign-out, and the mark that says that either was |
@@ -283,6 +282,10 @@ for each provider. It would take three things: a `model` in that request and in 
 capability of its own, because an app from before would ask nobody. Then the engine's code could judge it as it does today.
 
 The rule is held twice. The engine refuses the change (`whyNotThisModel`), and a session's opencode has only the one provider, so whatever asked for another would find none.
+
+Since 2027-01-01 the person's list of who goes on at a limit can have a model of opencode's for each provider, with the sentence and the mark for that
+provider (record 0026). So at a limit a chat can go from one provider of opencode's to another one of the list, in a new session of opencode's that has only that
+provider. A person still cannot choose it in the chat: the requests are as they were.
 
 ### The models
 

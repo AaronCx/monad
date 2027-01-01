@@ -129,6 +129,8 @@ export async function vendorTurn(
     /** "never" leaves a question open until the vendor takes it back. */
     answer?: "yes" | "no" | "never";
     lateMs?: number;
+    /** What the adapter runs under in place of the Bun that runs the tests: monadd takes a node (resolveBackendCommand). */
+    under?: string;
     env?: Record<string, string | undefined>;
     /** Loads this session of an earlier turn in place of a new one. */
     load?: string;
@@ -147,7 +149,7 @@ export async function vendorTurn(
   let sessionId = turn.load;
   const backend = await AcpClientBackend.start({
     harness: HARNESSES["claude-acp"],
-    command: [process.execPath, resolveClaudeAgentBin()],
+    command: [turn.under ?? process.execPath, resolveClaudeAgentBin()],
     cwd: place.cwd,
     monadSessionId: "vendor-turn",
     sessionMeta: meta,
