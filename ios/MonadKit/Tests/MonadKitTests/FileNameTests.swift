@@ -24,6 +24,8 @@ import Testing
         ("e\u{301}te\u{301}.txt", "\u{E9}t\u{E9}.txt"), ("\u{1112}\u{1161}\u{11AB}.txt", "\u{D55C}.txt"), ("\u{1F469}\u{200D}\u{1F4BB}\u{FE0F}.txt", "\u{1F469}\u{1F4BB}.txt"),
         (" \u{301}a.txt", "\u{301}a.txt"), ("a  \u{301}b.txt", "a \u{301}b.txt"), ("\u{3164}\u{E0041}x", "x"),
         ("", "File.txt"), (" \u{200B}\n", "File.txt"), (".env", ".env"), ("-rf", "-rf"), ("\u{5D0}\u{5D1}.txt", "\u{5D0}\u{5D1}.txt"),
+        // So that no whole file looks like a part.
+        ("Part of speech.txt", "part of speech.txt"), (" First part of \n it", "first part of it"), ("Last part of a.log", "last part of a.log"), ("Part of", "Part of"),
     ]) func aNameIsAsTheComputerTakesIt(name: String, clean: String) {
         #expect(isSame(FileName.clean(name), clean) && Self.isTaken(clean))
         #expect(isSame(FileName.clean(clean), clean))
@@ -65,6 +67,14 @@ import Testing
         let pdf = FileName.part(.first, of: FileName.text(of: Self.long(56, ".pdf")))
         #expect(pdf.unicodeScalars.count == 60 && pdf.hasPrefix("First part of …") && pdf.hasSuffix(".pdf.txt"))
         #expect(FileName.part(.last, of: pdf) == "Part of " + pdf.dropFirst("First part of ".count))
+    }
+
+    /// Somebody else can have called a whole file so, and its parts have to say that they are parts.
+    @Test func aPartOfOneThatIsCalledAPart() {
+        let whole = FileName.clean("Part of speech.txt"), part = FileName.part(.last, of: whole)
+        #expect(!FileName.isPart(whole) && part == "Last part of part of speech.txt" && FileName.isPart(part))
+        #expect(FileName.part(.last, of: part) == part && FileName.part(.first, of: part) == "Part of part of speech.txt")
+        #expect(FileName.part(.first, of: FileName.text(of: "First part of it.pdf")) == "First part of first part of it.pdf.txt")
     }
 
     @Test func twoWithTheSameNameCanBeTold() {
