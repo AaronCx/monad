@@ -840,6 +840,8 @@ export async function cmdRelayServer(argv: string[]): Promise<number> {
     return 1;
   }
   const open = new Set<Ssh>();
+  // The command names it, or the person does at a question.
+  let { server } = flags;
   // However this is ended, the shared connection is not to outlive it: any program of this user could go on with it at the server.
   const end = (code: number): void => {
     void Promise.all([...open].map((ssh) => ssh.close())).finally(() => process.exit(code));
@@ -849,7 +851,7 @@ export async function cmdRelayServer(argv: string[]): Promise<number> {
   process.once("SIGHUP", () => end(129));
   // While a question is open, Ctrl-C is an answer to that.
   terminal.onInterrupt(() => {
-    const undo = flags.server === undefined ? "" : ` To have nothing left of it on the server, run monad relay uninstall ${flags.server}.`;
+    const undo = server === undefined ? "" : ` To have nothing left of it on the server, run monad relay uninstall ${server}.`;
     terminal.write(`\nStopped.${command === "install" ? ` To go on, run the same again.${undo}` : ""}\n`);
     end(130);
   });
@@ -861,6 +863,7 @@ export async function cmdRelayServer(argv: string[]): Promise<number> {
       control,
       home,
       ssh(target) {
+        server = target;
         const ssh = new Ssh(target, terminal.interactive);
         open.add(ssh);
         return ssh;

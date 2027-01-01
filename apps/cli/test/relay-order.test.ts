@@ -436,6 +436,16 @@ describe.skipIf(process.platform === "win32")("against monadd, as somebody types
     expect(then.screen).toContain(`run there: monad relay install --address 127.0.0.1 --port ${port}\n`);
     expect(JSON.parse(readFileSync(join(home, "relay.json"), "utf8"))).toEqual({ address: `127.0.0.1:${port}`, named: true });
   });
+
+  test("Ctrl-C on the way by ssh says how to take back what is on the server, which the command itself did not name", async () => {
+    const { server } = around(scripted().control);
+    // The relay runs there, and from here nobody finds it, which is asked for a while.
+    server.set({ host: "127.0.0.1", closed: "" });
+    const at = { cwd: home, env: { ...env(), MONAD_SSH_BIN: server.ssh.join(" ") } };
+    const { code, screen } = await atTerminal(command("--port", String(ownPort())), at, [MENU, "1\r"], ["such as root@203.0.113.5: ", "root@127.0.0.1\r"], [GO_ON, "y\r"], ["Asking the relay from this computer.", "\x03"]);
+    expect(screen).toEndWith("\nStopped. To go on, run the same again. To have nothing left of it on the server, run monad relay uninstall root@127.0.0.1.\n");
+    expect(code).toBe(130);
+  });
 });
 
 describe.skipIf(process.platform === "win32")("a server that monad never signed in to", () => {
