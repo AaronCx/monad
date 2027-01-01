@@ -51,7 +51,7 @@ limits of an app: none.
 ## On Windows
 
 **The task.** It is called `monadd-` and the account's SID, because all accounts share one list, and its description says what made it. A task or a value of that
-name that monad did not make is left alone. Two things start it: the sign-in of this account, and every five minutes. Of a task that runs Windows starts no
+name that monad did not make is left alone, also by a start and a stop. Two things start it: the sign-in of this account, and every five minutes. Of a task that runs Windows starts no
 second one (`IgnoreNew`), so the five minutes bring back a monadd that crashed and do nothing else. What Windows calls "restart on failure" is for a task that could not
 start, and not for a program that ended with an error, so it is not used. The task has no more rights than any program of the person, no password, no end after three
 days, and runs on battery. Its priority is that of a program somebody starts: a task's is lower, and the builds of a session would have that too.

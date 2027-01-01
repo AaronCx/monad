@@ -314,6 +314,20 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with Window
     expect([listed(), task(), existsSync(file())]).toEqual([{ monadd: "theirs.exe" }, undefined, false]);
   });
 
+  test("leaves a task alone that somebody put in the place of monad's", async () => {
+    await monad(["daemon", "install"]);
+    const theirs = "<Task><Settings><Enabled>true</Enabled></Settings><Actions><Exec><Command>theirs</Command></Exec></Actions></Task>";
+    account.set(join("tasks", `${TASK}.xml`), theirs);
+    account.set("calls");
+    expect((await monad(["daemon", "stop"])).out).toBe(STOPPED);
+    expect((await monad(["daemon", "start"])).code).toBe(0);
+    expect((await monad(["daemon", "start"])).out).toStartWith("monadd already running");
+    expect((await monad(["daemon", "status"])).out).toStartWith("starts by itself: no, Windows shows no task of monad's (monad daemon install)\n");
+    await monad(["daemon", "uninstall"]);
+    const asked = account.get("calls")?.split("\n").filter((line) => line.startsWith("schtasks") && !line.startsWith("schtasks /query"));
+    expect([task(), asked, existsSync(file())]).toEqual([theirs, [], false]);
+  });
+
   test("a file that cannot be used is said, and the task is shown as failed", async () => {
     await monad(["daemon", "install"]);
     await monad(["daemon", "stop"]);
