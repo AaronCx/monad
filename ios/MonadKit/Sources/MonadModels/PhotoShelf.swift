@@ -36,10 +36,12 @@ public enum PhotoLook: Equatable, Sendable {
 
     private let client: () -> MachineClient?
     private let isHopeful: () -> Bool
-    /// iOS empties both when it needs the room.
+    /// Of text files too. iOS empties these three when it needs the room.
     private let jpegs = NSCache<NSString, NSData>()
     private let tiles = NSCache<NSString, CGImage>()
+    private let texts = NSCache<NSString, FileText>()
     private let drawer = PhotoDrawer()
+    private let reader = TextReader()
     /// As far as this start of the app knows.
     private var there: Set<String> = []
     private var ways: [String: Task<MachineFailure?, Never>] = [:]
@@ -54,7 +56,7 @@ public enum PhotoLook: Equatable, Sendable {
 
     init(client: @escaping () -> MachineClient?, isHopeful: @escaping () -> Bool) {
         (self.client, self.isHopeful) = (client, isHopeful)
-        (jpegs.totalCostLimit, tiles.totalCostLimit) = (16 << 20, 48 << 20)
+        (jpegs.totalCostLimit, tiles.totalCostLimit, texts.totalCostLimit) = (16 << 20, 48 << 20, 4 << 20)
     }
 
     /// Whether the computer has it, as far as this start of the app knows.
@@ -112,12 +114,28 @@ public enum PhotoLook: Equatable, Sendable {
         // A large one does for the small place too, and nobody draws it twice.
         let isTile = [Self.tile, Self.smallTile].contains(longest)
         if isTile, let tile = drawn(sha256, Self.tile) ?? drawn(sha256, longest) { return tile }
-        var known = jpeg(sha256)
-        if known == nil { known = await own() }
-        let jpeg = if let known { known } else { try await fetched(sha256, isFirst: isFirst) }
+        let jpeg = try await bytes(sha256, isFirst: isFirst, own: own)
         guard let image = await drawer.image(jpeg, longest: longest) else { throw .unreadable }
         if isTile { tiles.setObject(image, forKey: "\(sha256) \(longest)" as NSString, cost: image.bytesPerRow * image.height) }
         return image
+    }
+
+    /// A text that was made ready for a screen, at once.
+    func readyText(_ sha256: String) -> FileText? { texts.object(forKey: sha256 as NSString) }
+
+    /// The same as `image`, of a text file. What is none by its bytes cannot be shown.
+    func text(_ sha256: String, isFirst: Bool, own: @MainActor () async -> Data?) async throws(PhotoMiss) -> FileText {
+        if let text = readyText(sha256) { return text }
+        let bytes = try await bytes(sha256, isFirst: isFirst, own: own)
+        guard let text = await reader.text(bytes) else { throw .unreadable }
+        texts.setObject(text, forKey: sha256 as NSString, cost: bytes.count)
+        return text
+    }
+
+    private func bytes(_ sha256: String, isFirst: Bool, own: @MainActor () async -> Data?) async throws(PhotoMiss) -> Data {
+        if let known = jpeg(sha256) { return known }
+        if let own = await own() { return own }
+        return try await fetched(sha256, isFirst: isFirst)
     }
 
     /// Whether the computer says that it does not have it. No answer says nothing.
@@ -177,4 +195,9 @@ public enum PhotoLook: Equatable, Sendable {
 /// Away from the main thread, and one at a time.
 private actor PhotoDrawer {
     func image(_ jpeg: Data, longest: Int) -> CGImage? { Photo.image(jpeg, longest: longest) }
+}
+
+/// The same for text files. One of them does not wait for a photo.
+private actor TextReader {
+    func text(_ bytes: Data) -> FileText? { TextFile(bytes).map(FileText.init) }
 }

@@ -117,7 +117,7 @@ enum PhotoPicture: String, CaseIterable {
             talk.addPhotos([DemoPhotos.whiteboard, .failure, .note].map { photo in { try photo.photo() } })
             try await reach { talk.tray.items.count == 3 && talk.tray.making == 0 }
             return Gallery.Stage(view: AnyView(NavigationStack { PhotoScreen(photos: talk, shown: .chosen(talk.tray.items[0].id)) }))
-        case .largeLoading, .largeMissed, .largeGone: return Gallery.Stage(view: AnyView(NavigationStack { PhotoScreen(photos: talk, shown: .sent(first, number: 1, count: 1)) }))
+        case .largeLoading, .largeMissed, .largeGone: return Gallery.Stage(view: AnyView(NavigationStack { PhotoScreen(photos: talk, shown: .sent(Attachment(sha256: first, name: "Photo 1.jpg"), number: 1, count: 1)) }))
         case .waiting:
             await talk.open()
             try await act(talk, studio)

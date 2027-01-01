@@ -9,7 +9,7 @@ public struct Things: Equatable, Sendable, ExpressibleByIntegerLiteral {
 
     static func += (one: inout Things, other: Things) { (one.photos, one.files) = (one.photos + other.photos, one.files + other.files) }
 
-    static let file = Things(files: 1)
+    public static let file = Things(files: 1)
     /// Where a computer takes files, both can always be meant.
     static let either = Things(photos: 1, files: 1)
 

@@ -543,6 +543,50 @@ import Testing
         await stage.end()
     }
 
+    // MARK: Of another phone
+
+    /// The queue says which are files. They are on the computer, so none goes there a second time.
+    @Test func whatAnotherPhoneSentComesBackWithItsFiles() async throws {
+        let stage = try await open(), sha256 = try Self.hash(Self.logWords)
+        await stage.send("first")
+        try await stage.got("first")
+        await stage.choose(Self.one)
+        await stage.choose(files: Self.log)
+        await stage.send("look")
+        try await eventually("it waits") { stage.states == [.queued] }
+        let id = try stage.talk.firstBelow().id, other = try await stage.startAgain(phone: { _ in }), talk = other.talk
+        #expect(talk.file(sha256) == nil)
+        await talk.takeBack(waiting: id)
+        try await eventually("it is in the field there") { talk.draft == "look" && talk.outbox.isEmpty }
+        #expect(talk.tray.items.map { $0.file?.name } == [nil, "build.log"] && talk.tray.items.last?.file?.known == Self.knownLog && talk.whyNotThese == nil)
+        await talk.send()
+        try await eventually("it waits again") { other.states == [.queued] }
+        let anew = try #require(await other.machine.client.message(ofWaiting: talk.firstBelow().id, in: other.session))
+        #expect(anew.prompt.photos == [Attachment(sha256: Self.one.sha256, name: "Photo 1.jpg"), Attachment(sha256: sha256, name: "build.log")])
+        #expect(anew.files == [sha256: Self.knownLog] && anew.prompt.id != id)
+        #expect(await stage.uploads() == 2)
+        await other.end()
+        await stage.end()
+    }
+
+    // MARK: What a card shows
+
+    /// It asks for the text as a square asks for its picture: this phone where that has it, and else the computer, which can have it no more.
+    @Test func whereTheTextOfACardComesFrom() async throws {
+        let stage = try await open(), talk = stage.talk, sha256 = try Self.hash(Self.notesWords), gone = try Self.hash("gone")
+        await stage.choose(files: Self.notes)
+        #expect(talk.readyText(sha256) == nil)
+        #expect(try await talk.text(sha256, isFirst: false).blocks == ["one\ntwo"])
+        #expect(talk.readyText(sha256)?.lines == 2)
+        #expect(await stage.host.requests.contains("POST /attachments/read") == false)
+        talk.tray.show([Attachment(sha256: gone, name: "gone.log")], files: [gone: KnownFile(size: 4)])
+        #expect(talk.whyNotThese == nil)
+        await #expect(throws: PhotoMiss.gone) { _ = try await talk.text(gone, isFirst: false) }
+        #expect(talk.tray.items[0].isGone && talk.whyNotThese == "A file is not on Studio any more. Take it out, or choose it again.")
+        #expect(talk.words(for: .gone, .file) == "This file is not on Studio any more." && talk.words(for: .gone) == "This photo is not on Studio any more.")
+        await stage.end()
+    }
+
     /// The app before photos kept the address of each as a line before the words, and nothing of what it is. So a file looks like a photo until its bytes
     /// are here.
     private func asTheAppBeforePhotos(_ row: TranscriptRow) -> TranscriptRow {

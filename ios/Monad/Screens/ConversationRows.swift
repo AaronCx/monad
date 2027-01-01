@@ -13,7 +13,7 @@ struct ConversationRow: View {
     var lost: String?
     /// What the app says of it, where it is no message and no step.
     var note: RowNote?
-    /// Where the photos of a message come from.
+    /// Where the photos and files of a message come from.
     var photos: any TakesPhotos
     @Binding var isOpen: Bool
     /// All that a command printed, and not only its end.

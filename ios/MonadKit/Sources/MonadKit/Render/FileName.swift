@@ -27,6 +27,8 @@ public enum FileName {
 
     /// Of the text that was read out of a PDF.
     public static func text(of pdf: String) -> String { made("", clean(pdf), ".txt") }
+    /// Whether it is such a name. Anybody can give a text one.
+    public static func isTextOfPDF(_ name: String) -> Bool { name.lowercased().hasSuffix(".pdf.txt") }
 
     public enum End: Sendable { case first, last }
 
@@ -38,6 +40,8 @@ public enum FileName {
         if name.hasPrefix(this) || name.hasPrefix(middle) { return name }
         return name.hasPrefix(other) ? made(middle, String(name.dropFirst(other.count)), "") : made(this, name, "")
     }
+
+    public static func isPart(_ name: String) -> Bool { [first, last, middle].contains { name.hasPrefix($0) } }
 
     /// With a number where one of the others has it already. The computer takes two with the same name, and nobody could say which of them they mean.
     public static func unlike(_ others: some Collection<String>, _ name: String) -> String {
@@ -62,7 +66,7 @@ public enum FileName {
 
     /// Before the ending. That of the text of a PDF has two parts.
     private static func cut(_ name: String) -> (stem: String, ending: String) {
-        if name.lowercased().hasSuffix(".pdf.txt"), name.count > 8 { return (String(name.dropLast(8)), String(name.suffix(8))) }
+        if isTextOfPDF(name), name.count > 8 { return (String(name.dropLast(8)), String(name.suffix(8))) }
         guard let dot = name.lastIndex(of: "."), dot > name.startIndex else { return (name, "") }
         let ending = name[name.index(after: dot)...]
         return (1...10).contains(ending.count) && ending.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } ? (String(name[..<dot]), "." + ending) : (name, "")

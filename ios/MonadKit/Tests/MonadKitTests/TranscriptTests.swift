@@ -533,10 +533,10 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         #expect(row.content == .prompt(text: "Look", id: "p") && row.pictures?.map(\.sha256) == Self.hashes)
         #expect(row.pictures?.map(\.isFile) == [nil, true, nil] && row.pictures?.map(\.file) == [nil, KnownFile(size: 79), nil])
         #expect(row.prompt?.photos.map(\.name) == ["Photo 1.jpg", "build.log", "Photo 1.jpg"] && row.attachments == row.prompt?.photos)
-        // This version cannot send one yet, and so not this message once more.
-        #expect(row.hasOtherFile == true)
+        // This app can send all of it once more.
+        #expect(row.hasOtherFile == nil)
         let alone = try self.row([file(Self.hashes[1], "build.log", 79)])
-        #expect(alone.content == .prompt(text: "", id: "p") && alone.pictures?.count == 1 && alone.hasOtherFile == true)
+        #expect(alone.content == .prompt(text: "", id: "p") && alone.pictures?.count == 1 && alone.hasOtherFile == nil)
     }
 
     /// The sizes of what is in a message are put together, and a sum that is too large for a number ends the app. So what no text file can have is

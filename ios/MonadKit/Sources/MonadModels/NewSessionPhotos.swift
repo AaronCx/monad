@@ -32,6 +32,13 @@ extension NewSessionModel {
         return try await machine.photos.image(sha256, longest: longest, isFirst: isFirst) { chosenPhotos[sha256]?.bytes }
     }
 
+    public func readyText(_ sha256: String) -> FileText? { machine?.photos.readyText(sha256) }
+
+    public func text(_ sha256: String, isFirst: Bool) async throws(PhotoMiss) -> FileText {
+        guard let machine else { throw .missed }
+        return try await machine.photos.text(sha256, isFirst: isFirst) { chosenPhotos[sha256]?.bytes }
+    }
+
     func photosChanged() {
         forget(.command)
         chosenPhotos = chosenPhotos.filter { one in tray.items.contains { $0.sha256 == one.key } }

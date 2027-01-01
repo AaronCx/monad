@@ -172,13 +172,16 @@ public enum Exact {
         return quoted(String(prose))
     }
 
-    public static func shown(_ text: String) -> String {
+    public static func shown(_ text: String) -> String { shown(text, fromTheLeft: true) }
+
+    /// Where nobody allows anything, `fromTheLeft` can be off: then a script from the right is laid out as it is read, and a letter in Hebrew is one.
+    public static func shown(_ text: String, fromTheLeft: Bool) -> String {
         var out = ""
         var line = ""
         var isMixed = false
         var marks = 0
         func endLine() {
-            out += isMixed ? "\u{202D}\(line)\u{202C}" : line
+            out += isMixed && fromTheLeft ? "\u{202D}\(line)\u{202C}" : line
             (line, isMixed) = ("", false)
         }
         for scalar in text.unicodeScalars {

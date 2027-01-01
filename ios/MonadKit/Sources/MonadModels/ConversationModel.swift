@@ -1281,7 +1281,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     }
 
     /// What this phone knows of the text files of this conversation, by their hash. It comes where they come in: when one is chosen, from the disk, with
-    /// their rows, or with their bytes. None goes while the conversation is in memory: a message has only hashes, and can come back by many ways.
+    /// their rows, from the queue, or with their bytes. None goes while the conversation is in memory: a message has only hashes, and can come back by many ways.
     private var files: [String: KnownFile] = [:]
     public func file(_ sha256: String) -> KnownFile? { files[sha256] }
 
@@ -1793,11 +1793,13 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
             if one.why != nil { set(.queued, of: id) }
         } else {
             // One that starts right after the answer has a higher number in the log than this.
-            let after = known, prompt: NewPrompt?
-            do { prompt = try await machine.client.message(ofWaiting: id, in: session) } catch { return problem = machine.words(for: error) }
-            guard let prompt else { return problem = waitsNoMore }
+            let after = known, one: (prompt: NewPrompt, files: [String: KnownFile])?
+            do { one = try await machine.client.message(ofWaiting: id, in: session) } catch { return problem = machine.words(for: error) }
+            guard let one else { return problem = waitsNoMore }
+            // No row of it was here yet. What is known already can say more than a size.
+            files.merge(one.files) { mine, _ in mine }
             if !outbox.contains(where: { $0.id == id }) {
-                outbox.insert(Outgoing(prompt: prompt, state: .queued, after: after), at: 0)
+                outbox.insert(Outgoing(prompt: one.prompt, state: .queued, after: after), at: 0)
             }
         }
         await takeBack(id)
@@ -2248,6 +2250,17 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         } catch {
             if error == .gone { tray.lost(sha256) }
             if error == .unreadable { await isNoPhoto(sha256) }
+            throw error
+        }
+    }
+
+    public func readyText(_ sha256: String) -> FileText? { machine.photos.readyText(sha256) }
+
+    public func text(_ sha256: String, isFirst: Bool) async throws(PhotoMiss) -> FileText {
+        do throws(PhotoMiss) {
+            return try await machine.photos.text(sha256, isFirst: isFirst) { (try? await kept(sha256))?.bytes }
+        } catch {
+            if error == .gone { tray.lost(sha256) }
             throw error
         }
     }
