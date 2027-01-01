@@ -26,6 +26,9 @@ public enum PairingWords {
             "This code leads out of your own network and out of Tailscale, so this phone did not take it. Scan the code on your computer's own "
                 + "screen."
         case .endedBefore: "This phone used this code before. \(anew)"
+        case .otherText:
+            "This code says that it is the one of this pairing, and it is not the same. It was changed on its way, so this phone did not take it. "
+                + "The pairing that is under way stays as it is."
         case .keychain: "This phone could not save the code. Unlock the phone and scan it again."
         case .noKey: "This phone could not make a key. Set up a passcode and Face ID or Touch ID first."
         case .ended(let why): of(why)

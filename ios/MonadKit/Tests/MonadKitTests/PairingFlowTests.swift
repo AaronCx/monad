@@ -1074,6 +1074,9 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
             for answer in [PairingAnswer.nothing, .noMonadd, .notThrough, .stranger(status: 500), .notAtHome(.silent), .notAtHome(.notAllowed)] {
                 phone.answer(answer)
                 expect(host, unchecked: unchecked, "\(answer)")
+                // It came through Tailscale, and no address at home was asked. Where nobody was found, it is about all of them.
+                let isOfTailscale = if case .notAtHome = answer { false } else { true }
+                #expect(phone.flow.troubleHost == (isOfTailscale ? name : host), "\(answer)")
                 phone.pause()
             }
         }
@@ -1085,6 +1088,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         // Whoever is there has shown the key again, whatever he says, or if he says nothing.
         phone.answer(.nothing, at: there)
         expect("192.168.50.20", unchecked: name, "at the other address")
+        #expect(phone.flow.troubleHost == "192.168.50.20")
         phone.pause()
         phone.answer(.refused(code: "request_repeated"))
         expect(name, unchecked: nil, "signed, and through Tailscale")
@@ -1103,6 +1107,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         // Another code is another computer.
         phone.send(.read(try link(&phone.dice, address: elsewhere, homes: ["192.168.50.20"]), from: .camera))
         #expect(phone.flow.state == .asking && phone.flow.host == "192.168.50.20 or tower.example.ts.net" && !phone.flow.hasOneName)
+        #expect(phone.flow.troubleHost == phone.flow.host)
         // The link to copy leads to one place, and the system checks its name at each connection.
         phone.send(.read(try link(&phone.dice)))
         #expect(phone.flow.state == .asking)
@@ -1580,7 +1585,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
                 phone.send(.read(other, from: source))
                 if item.approvalWentOut {
                     // The four digits had fitted by then, so the code under way is the computer's.
-                    #expect(phone.flow.notice == .ended(.changed) && phone.flow.state == state(place, phone) && phone.news() == [], "\(field)")
+                    #expect(phone.flow.notice == .otherText && phone.flow.state == state(place, phone) && phone.news() == [], "\(field)")
                     #expect(phone.item == item && phone.open == open)
                     phone.send(.read(item.text, from: .camera))
                     #expect(phone.flow.notice == nil && phone.item == item && phone.news() == [])
@@ -1601,7 +1606,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         var phone = try Phone.at(place, homes: ["192.168.50.20"])
         let text = try #require(phone.item?.text), isOut = phone.item?.approvalWentOut == true
         phone.send(.read(text.replacing(address, with: nowhere), from: .camera))
-        #expect(phone.flow.notice == .ended(.changed) && (phone.item == nil) == !isOut)
+        #expect(phone.flow.notice == (isOut ? .otherText : .ended(.changed)) && (phone.item == nil) == !isOut)
     }
 
     /// The item with the addresses would be the one of before the step.

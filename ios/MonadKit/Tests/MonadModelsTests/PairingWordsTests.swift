@@ -16,7 +16,7 @@ import Testing
     ] + misses(hasTailnet: true) + misses(hasTailnet: false)
     private static func misses(hasTailnet: Bool) -> [PairingTrouble] { HomeMiss.allCases.map { .notAtHome($0, hasTailnet: hasTailnet) } }
     private static let notices: [PairingNotice] =
-        [.noLink, .olderMonad, .newerMonad, .cameraOnly, .notInTailnet, .leadsAway, .endedBefore, .keychain, .noKey] + PairingEnd.allCases.map(PairingNotice.ended)
+        [.noLink, .olderMonad, .newerMonad, .cameraOnly, .notInTailnet, .leadsAway, .endedBefore, .otherText, .keychain, .noKey] + PairingEnd.allCases.map(PairingNotice.ended)
 
     private static var all: [String] {
         let steps = [
@@ -68,6 +68,11 @@ import Testing
     @Test func aCodeThatIsNotTheSameNeedsANewOne() {
         let words = PairingWords.of(.changed)
         for part in ["changed on its way", "Make a new code", "the computer's own screen"] { #expect(words.contains(part), "\(part)") }
+        // Once the approval went out the one under way is the computer's, and that can have this phone already.
+        #expect(
+            PairingWords.of(.otherText)
+                == "This code says that it is the one of this pairing, and it is not the same. It was changed on its way, so this phone did not take it. "
+                + "The pairing that is under way stays as it is.")
     }
 
     /// A code that this phone does not take can be a good one, so each says what to do with it.
