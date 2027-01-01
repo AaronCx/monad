@@ -70,12 +70,12 @@ export const onlyRegistered = (said: string, folder: string): string =>
   `${asSentence(said)} Another AI takes over only in a registered folder: monad project add ${asOneWord(folder)}`;
 
 /**
- * Why an AI does not go on, as a clause of such a sentence, from what its backend tells a person of it (BackendSetupError.shown). That is a
- * sentence too, mostly one that begins with the AI's name, and what to do is a second one: so the first is the clause by itself then, and
- * behind `what` in every other case.
+ * Why an AI does not go on, as a clause of such a sentence, from what its backend tells a person of it (BackendSetupError.shown, or the words
+ * of a RequestError). That is a sentence too, mostly one that begins with the AI's name, and what to do is a second one: so the first is the
+ * clause by itself then, and behind `what` in every other case.
  */
 export function clauseOf(name: string, what: string, shown: string): string {
-  const [first = shown] = shown.split(/\.(?:\s|$)/, 1);
+  const [first = shown] = shown.split(/\.(?:\s|$)|\n/, 1);
   return first.startsWith(`${name} `) ? first : `${name} ${what} (${first})`;
 }
 

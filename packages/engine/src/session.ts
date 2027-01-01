@@ -2644,6 +2644,7 @@ export class SessionManager {
     const isStopped = () => session.cancelled === true || this.shuttingDown || this.mustGet(id).status === "closed";
     const { takeover: before } = session;
     if (before && tried && tried.state !== "hasIt") {
+      const hasStarted = session.backend !== undefined;
       this.giveUpNext(session);
       if (kept?.why === "over") {
         return "stopped"; // Its phone was revoked.
@@ -2651,7 +2652,7 @@ export class SessionManager {
       if (kept) {
         before.isOff = this.whyNobody(session) ?? NO_PHONE;
       } else if (before.isOff === undefined && !before.ends.signal.aborted && !before.failed.has(tried.entry.ai)) {
-        before.failed.set(tried.entry.ai, whyNotStarted(id, tried.entry, error));
+        before.failed.set(tried.entry.ai, whyNotNext(id, tried.entry, error, hasStarted));
       }
     } else if (!session.sent || isStopped()) {
       return undefined;
@@ -4425,8 +4426,11 @@ function mustBeWanted(next: NextToGoOn | undefined): void {
   }
 }
 
-/** Why the next AI at a limit does not go on, as a clause of a sentence. What stands nowhere else is in monadd's own log. */
-function whyNotStarted(id: SessionId, { ai, name }: NextAi, error: unknown): string {
+/**
+ * Why the next AI at a limit does not go on, as a clause of a sentence. What stands nowhere else is in monadd's own log. Once it has started,
+ * the chat has what its vendor says of the message, as with any message that fails: one with a file in it can be none for opencode.
+ */
+function whyNotNext(id: SessionId, { ai, name }: NextAi, error: unknown, hasStarted: boolean): string {
   if (error instanceof TooLateError) {
     return `${name} did not start in time`;
   }
@@ -4436,11 +4440,11 @@ function whyNotStarted(id: SessionId, { ai, name }: NextAi, error: unknown): str
   if (error instanceof LimitReachedError) {
     return `${name} ${atItsLimit(error.until)}`;
   }
-  if (error instanceof BackendSetupError) {
-    return clauseOf(name, "could not start", loggedMessage(id, error));
+  if (error instanceof BackendSetupError || (hasStarted && error instanceof RequestError)) {
+    return clauseOf(name, hasStarted ? "did not take the message" : "could not start", loggedMessage(id, error));
   }
   console.error(`monadd: ${ai} could not go on in session ${id}: ${errorMessage(error)}`);
-  return `${name} could not start`;
+  return `${name} ${hasStarted ? "could not go on" : "could not start"}`;
 }
 
 /** Whether this opening of a session was closed: what goes on for it then leaves the log and everything else alone. */

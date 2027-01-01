@@ -1082,7 +1082,7 @@ describe("as the next one takes the message", () => {
     expect(s.log(id).slice(1)).toEqual([
       "person: Mend it.",
       "asks: true, handover",
-      `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex could not start. ${NOT_FINISHED}`,
+      `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex could not go on. ${NOT_FINISHED}`,
     ]);
     expect([s.has(id), s.turns.length, s.store.next.ofSession(id), s.store.get(id)?.permissions]).toEqual(["claude-acp", 1, [], undefined]);
   });
@@ -1358,6 +1358,20 @@ describe("the next one that does not come to it", () => {
     const s = await fails({ sending: throws(new SessionOptionError("model", "no such model")) }, "does not have the model that the list has for it");
     await until(() => s.closed.length === 2, "the end of both");
     expect(s.closed).toEqual(["claude-acp", "codex-acp"]);
+  });
+
+  test("is one that started and does not take this very message: what it says of that to a person is in the sentence", async () => {
+    const only = "monad gives Codex only text and pictures. Name the file in the text, and Codex reads it itself.";
+    await fails({ sending: throws(new RequestError(-32603, only)) }, "did not take the message (monad gives Codex only text and pictures)");
+    await fails({ sending: throws(new BackendSetupError("no route", "Nobody has the model")) }, "did not take the message (Nobody has the model)");
+    // Anything else stays in monadd's own log, and so does what a vendor says of a start.
+    await fails({ sending: throws(new Error("a pipe broke at /Users/somebody")) }, "could not go on");
+    await fails({ starting: throws(new RequestError(-32603, "Internal error\nat /Users/somebody")) }, "could not start");
+    for (const words of ["a pipe broke at", "Internal error"]) {
+      expect([words, logged.some((line) => line.includes(words))]).toEqual([words, true]);
+    }
+    // The sentence is one line, whatever a vendor says.
+    await fails({ sending: throws(new RequestError(-32603, "Too long\nat line 3")) }, "did not take the message (Too long)");
   });
 
   test("is one that leaves the mode in which it asks before it has the message, and it never gets that", async () => {
