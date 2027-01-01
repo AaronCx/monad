@@ -1583,9 +1583,10 @@ export class SessionManager {
     } finally {
       if (lock) {
         lock.release();
-        // A phone's message may have queued behind the reopen, which is no turn: it goes on now, unless held.
+        // A phone's message may have queued behind the reopen, which is no turn: it goes on now, unless held. Where another
+        // live monadd began to work in the session meanwhile, that one goes on with the queue as its turn ends.
         // Otherwise the idle end counts from here: the new vendor process skipped it while the reopen held the lock.
-        if (!this.startNext(id, session)) {
+        if (this.takenOver(id) || !this.startNext(id, session)) {
           this.scheduleIdleEnd(id, session);
         }
       }
