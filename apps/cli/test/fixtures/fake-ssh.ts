@@ -10,9 +10,10 @@ import { onFakeServer } from "./fake-server.ts";
  * (fake-server.ts), the script of `monad relay install` runs in its folder and with its programs. Anywhere else it runs as it is, which is
  * for CI only, where this computer is thrown away afterwards.
  *
- * In <dir>: `host` is what `ssh -G` says for HostName; `ssh-calls` gets a line for each call, without the command; a file `ssh-fails`
- * makes each sign-in fail; `says-only` is all that the server says to everybody; `new-password` stands for a server that wants a new
- * password first, which the first sign-in with a terminal gives it, unless the file says "mistyped".
+ * In <dir>: `host` is what `ssh -G` says for HostName, but for the one target that the file `elsewhere` names, which leads to another
+ * server; `ssh-calls` gets a line for each call, without the command; a file `ssh-fails` makes each sign-in fail; `says-only` is all that
+ * the server says to everybody; `new-password` stands for a server that wants a new password first, which the first sign-in with a terminal
+ * gives it, unless the file says "mistyped".
  */
 
 const args = process.argv.slice(2);
@@ -34,7 +35,8 @@ const shown = flags.filter((flag) => !flag.startsWith("-o ") || flag.includes("B
 const last = /(?:look|install|allow|uninstall)(?: [\w-]+)*$/.exec(command.join(" "))?.[0] ?? command.join(" ");
 appendFileSync(join(state, "ssh-calls"), `${[...shown, last].join(" ").trim()}\n`);
 if (flags.includes("-G")) {
-  console.log(`user me\nhostname ${readFileSync(join(state, "host"), "utf8").trim()}\nport 22`);
+  const elsewhere = has("elsewhere") && readFileSync(join(state, "elsewhere"), "utf8") === target;
+  console.log(`user me\nhostname ${elsewhere ? "198.51.100.7" : readFileSync(join(state, "host"), "utf8").trim()}\nport 22`);
   process.exit(0);
 }
 if (flags.some((flag) => flag.startsWith("-O "))) {

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -193,8 +193,8 @@ Go on? [y/N]
 Nothing was changed.
 `);
     expect({ files: server.files(), calls: server.calls(), told, home: readdirSync(home) }).toEqual({ files: [], calls: [], told: [], home: [] });
-    // One sign-in for all, and it is ended, also after a no.
-    expect(sshCalls()).toEqual([`${TARGET} look 443 7334`, `-O exit ${TARGET}`]);
+    // One sign-in for all, and it is ended, also after a no. Where ssh goes is asked before, which calls nobody.
+    expect(sshCalls()).toEqual([`-G -T ${TARGET}`, `${TARGET} look 443 7334`, `-O exit ${TARGET}`]);
   });
 
   /** What it says about a server that is like this, before a no. */
@@ -335,7 +335,7 @@ describe.skipIf(process.platform === "win32")("install, behind the yes", () => {
     const port = ownPort();
     expect(await installRelay(deps(), { ...nothing, server: TARGET, address: "127.0.0.1", port })).toBe(0);
     const look = `${TARGET} look 443 7334 ${port}`;
-    expect(sshCalls()).toEqual([look, `-t ${TARGET} true`, `-O exit ${TARGET}`, look, expect.stringMatching(new RegExp(`^-t ${TARGET} install ${port} m-[0-9a-f]{32}$`)), `-O exit ${TARGET}`]);
+    expect(sshCalls()).toEqual([`-G -T ${TARGET}`, look, `-t ${TARGET} true`, `-O exit ${TARGET}`, look, expect.stringMatching(new RegExp(`^-t ${TARGET} install ${port} m-[0-9a-f]{32}$`)), `-O exit ${TARGET}`]);
     expect(told).toEqual([`127.0.0.1:${port}`]);
   });
 
@@ -481,6 +481,54 @@ Phones cannot reach monad here until monad device expose or monad device expose 
     } finally {
       before === undefined ? delete process.env.MONAD_HOME : (process.env.MONAD_HOME = before);
     }
+  });
+
+  test("an update keeps the address that somebody named, where ssh goes another way", async () => {
+    const { control, told } = scripted();
+    const { server, deps, home } = around(control);
+    // As through a VPN. No phone would find it there, and without the name this is refused.
+    server.set({ host: "10.0.0.5" });
+    const port = ownPort();
+    const flags = { ...nothing, yes: true, server: TARGET };
+    expect(await installRelay(deps(), { ...flags, address: "127.0.0.1", port })).toBe(0);
+    const note = { server: TARGET, address: `127.0.0.1:${port}`, named: true };
+    expect(JSON.parse(readFileSync(join(home, "relay.json"), "utf8"))).toEqual(note);
+    // As status says to do it, and by another name that ssh has for the same server.
+    for (const server of [TARGET, "srv"]) {
+      expect(await installRelay(deps(), { ...flags, server })).toBe(0);
+      expect(JSON.parse(readFileSync(join(home, "relay.json"), "utf8"))).toEqual({ ...note, server });
+    }
+    expect(told).toEqual([note.address, note.address, note.address]);
+  });
+
+  test("uninstall knows the server also by another name that ssh has for it", async () => {
+    const { told, say, home, server, port } = await installed();
+    const { code, text } = await say(uninstallRelay, ["y"], { server: "srv" });
+    expect({ code, told, files: server.files(), note: existsSync(join(home, "relay.json")) }).toEqual({ code: 0, told: [`127.0.0.1:${port}`, null], files: [], note: false });
+    expect(text).toContain("monadd calls no relay any more.\n");
+  });
+
+  test("where it cannot tell whether monadd calls the relay that it took off, it says so", async () => {
+    const { control, told, say, home } = await installed();
+    rmSync(join(home, "relay.json"));
+    await control.setRelay("relay.example.net:443");
+    const { code, text } = await say(uninstallRelay, ["y"], { server: TARGET });
+    expect({ code, told: told.at(-1) }).toEqual({ code: 0, told: "relay.example.net:443" });
+    expect(text).toEndWith("monadd still calls the relay at relay.example.net:443. If that is the one that was taken off here, monad device unexpose --relay ends that.\n");
+  });
+
+  test("uninstall for a server that has no relay leaves the one alone that monadd calls on another", async () => {
+    const { home, control, told, server: first, port } = await installed();
+    const second = around(control, { home });
+    second.server.set({ elsewhere: TARGET });
+    const terminal = new FakeTerminal({ answers: [] });
+    expect(await uninstallRelay(second.deps(terminal), { ...nothing, server: "me@other.example.net" })).toBe(0);
+    expect(terminal.output).toBe("There is no relay at me@other.example.net.\n");
+    expect({ told, there: first.files().length > 0, note: JSON.parse(readFileSync(join(home, "relay.json"), "utf8")) }).toEqual({
+      told: [`127.0.0.1:${port}`],
+      there: true,
+      note: { server: TARGET, address: `127.0.0.1:${port}`, named: true },
+    });
   });
 
   test("uninstall leaves monadd alone where that calls another relay by now", async () => {

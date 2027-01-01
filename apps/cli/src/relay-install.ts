@@ -24,6 +24,8 @@ import { isYes, processTerminal, type Terminal } from "./terminal.ts";
 interface Saved {
   server: string;
   address: string;
+  /** Somebody named the host in `address` with --address, because ssh goes another way. It stays until he names another one. */
+  named?: true;
 }
 
 /** What the commands need. Tests stand in for all of it. */
@@ -77,7 +79,13 @@ function readSaved(home: string): Saved | undefined {
   if (typeof saved?.server !== "string" || !isSshTarget(saved.server) || !RelayAddressSchema.safeParse(saved.address).success) {
     throw new Error(`${path} is not what monad relay install wrote. Remove that file, and name the server in the command`);
   }
-  return { server: saved.server, address: saved.address as string };
+  return { server: saved.server, address: saved.address as string, ...(saved.named === true ? { named: true as const } : {}) };
+}
+
+/** What install noted of the server that ssh goes to for `target`. */
+async function savedOf(home: string, ssh: Ssh): Promise<Saved | undefined> {
+  const saved = readSaved(home);
+  return saved && (await ssh.isAlso(saved.server)) ? saved : undefined;
 }
 
 // ---------------------------------------------------------------- what the person types
@@ -356,18 +364,21 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
   }
   const ssh = deps.ssh(target);
   try {
-    const host = (flags.address ?? (await ssh.host()))?.toLowerCase();
-    if (host === undefined) {
+    const sshHost = await ssh.host();
+    if (sshHost === undefined) {
       say(`ssh does not take ${target}.`);
       return 1;
     }
+    const saved = await savedOf(home, ssh);
+    const named = flags.address ?? (saved?.named ? relayPlace(saved.address)?.host : undefined);
+    const host = named ?? sshHost;
     const where = await publicPlace(target, host, deps.isPublic);
     if ("why" in where) {
       say(where.why);
       return 1;
     }
     say(`monad signs in at ${target} with your own ssh. What you type there goes to ssh, and monad does not see it.`);
-    if (terminal.interactive && readSaved(home)?.server !== target) {
+    if (terminal.interactive && saved === undefined) {
       say(
         "The first time, ssh says that it does not know this server and asks whether to go on: answer yes, the whole word. A password does not show while you type it. If the server wants a new password first, choose one, and sign in with it once more.",
       );
@@ -400,7 +411,7 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
     }
     const name = await ownName(deps);
     // Before the server is touched: uninstall finds its way there then, also when this breaks off.
-    replaceOwnFile(savedPath(home), `${JSON.stringify({ server: target, address } satisfies Saved, null, 2)}\n`);
+    replaceOwnFile(savedPath(home), `${JSON.stringify({ server: target, address, ...(named === undefined ? {} : { named: true }) } satisfies Saved, null, 2)}\n`);
     if (!(await change(deps, ssh, look, ["install", String(port), name]))) {
       say("That did not work. Above is what the server said. The same command can be run again, and monad relay uninstall makes sure that nothing is left there.");
       return 1;
@@ -484,11 +495,10 @@ function serverFor(deps: RelayDeps, flags: RelayFlags, command: string): string 
   return server;
 }
 
-/** What monadd is to call for the relay on `target`: what install saved, or what ssh and the look say. */
-async function addressThere(deps: RelayDeps, ssh: Ssh, target: string, look: Look): Promise<string | undefined> {
-  const saved = readSaved(deps.home);
-  const host = saved?.server === target ? relayPlace(saved.address)?.host : await ssh.host();
-  return host === undefined || look.port === undefined ? undefined : placeText(host, look.port);
+/** What monadd is to call for the relay there: what install noted, or what ssh and the look say. Undefined where nothing of that is known. */
+async function addressThere(saved: Saved | undefined, ssh: Ssh, look: Look): Promise<string | undefined> {
+  const host = saved === undefined ? await ssh.host() : relayPlace(saved.address)?.host;
+  return host === undefined || look.port === undefined ? saved?.address : placeText(host, look.port);
 }
 
 export async function allowComputer(deps: RelayDeps, flags: RelayFlags): Promise<number> {
@@ -508,7 +518,7 @@ export async function allowComputer(deps: RelayDeps, flags: RelayFlags): Promise
       say(`There is no relay at ${target} that monad relay install made. Nothing was changed.`);
       return 1;
     }
-    const address = await addressThere(deps, ssh, target, look);
+    const address = await addressThere(await savedOf(deps.home, ssh), ssh, look);
     const next = `On that computer, run: monad device expose --relay ${address ?? "<host>:<port>"}`;
     if (look.computers.includes(name)) {
       say(`That computer may use the relay at ${target} already.\n${next}`);
@@ -561,7 +571,8 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
     }
     const now = await control.ways();
     const calls = now.ok ? now.ways.relay?.address : undefined;
-    const isTheOne = calls !== undefined && calls === ((await addressThere(deps, ssh, target, look)) ?? readSaved(home)?.address);
+    const saved = await savedOf(home, ssh);
+    const isTheOne = calls !== undefined && calls === (await addressThere(saved, ssh, look));
     const isThere = look.relay === "ours";
     const all = rest.length === 0 || flags.all;
     const no = isThere ? whyNoRights(look, target, terminal.interactive) : undefined;
@@ -596,8 +607,11 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
       }
       say("monadd calls no relay any more.");
       terminal.write(noWayLeft(readAppConfig(appConfigPath({ MONAD_HOME: home })) ?? null));
+    } else if (isThere && calls !== undefined && saved === undefined) {
+      // Without a note the two can only be compared by what ssh says, and that is not always what phones are told.
+      say(`monadd still calls the relay at ${calls}. If that is the one that was taken off here, monad device unexpose --relay ends that.`);
     }
-    if (readSaved(home)?.server === target) {
+    if (saved !== undefined) {
       rmSync(savedPath(home), { force: true });
     }
     return 0;
