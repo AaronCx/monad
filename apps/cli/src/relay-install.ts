@@ -283,7 +283,11 @@ function plan(
     `Nothing else there is changed. It is one script of ${script} KB: monad relay install --show prints it.`,
     `To take all of it back: monad relay uninstall ${target}`,
     "",
-    `Port ${port} ${port === USUAL_PORT ? "is the one of web pages, which most hotels and offices let through. No web page can use it on that server then." : "is one that some hotels and offices do not let through. 443 gets through more of them."} --port takes another one.`,
+    `Port ${port} ${
+      port === USUAL_PORT
+        ? "is the one of web pages, which most hotels and offices let through. No web page can use it on that server then."
+        : `is one that some hotels and offices do not let through. ${USUAL_PORT} gets through more of them${look.taken.includes(USUAL_PORT) && look.port !== USUAL_PORT ? ", but another program on that server uses it" : ""}.`
+    } --port takes another one.`,
     "",
     "On this computer monadd will call the server and wait there for your phones. No port is opened here.",
     ...(before === undefined

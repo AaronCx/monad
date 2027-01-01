@@ -213,7 +213,9 @@ Nothing was changed.
 
   test("the port is 443 where that is free, and otherwise the relay's usual one", async () => {
     const { text } = await read((server) => server.set({ tcp: listens(443) }));
-    expect(text).toContain("Port 7334 is one that some hotels and offices do not let through. 443 gets through more of them. --port takes another one.");
+    expect(text).toContain("\nPort 7334 is one that some hotels and offices do not let through. 443 gets through more of them, but another program on that server uses it. --port takes another one.\n");
+    // Where somebody named the port, nothing is in the way of 443.
+    expect((await read(() => {}, { port: 7334 })).text).toContain("\nPort 7334 is one that some hotels and offices do not let through. 443 gets through more of them. --port takes another one.\n");
     const both = around(scripted().control);
     both.server.set({ tcp: listens(443) + listens(7334) });
     expect(await installRelay(both.deps(), { ...nothing, server: TARGET, address: "127.0.0.1" })).toBe(1);
