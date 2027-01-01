@@ -2,7 +2,7 @@ import { monadStateDir } from "@aaroncx/engine";
 import { type DeviceSummary, RELAY_PORT, type RelayPlace, type RelayStanding, relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import type { Beside, PairingControl, Refusal } from "./app-control.ts";
 import { noWayLeft } from "./expose.ts";
-import { endsLineTo, goesBackTo } from "./relay-note.ts";
+import { endsOldLine, goesBackTo } from "./relay-note.ts";
 import { displayText, localTime } from "./render.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
@@ -111,7 +111,8 @@ export function whoHeard({ relay, relayBefore }: WaysResponse, devices: readonly
 
 /** `isTried`: a phone came through the new one. */
 function howItEnds({ relay, relayBefore }: { relay: RelayStanding; relayBefore: RelayStanding }, devices: readonly DeviceSummary[], home: string, isTried: boolean): string[] {
-  const ends = `this ends the line to the old one: ${endsLineTo(home, relayBefore.address)}`;
+  const ends = endsOldLine(home, relayBefore.address);
+  const endsGone = `If the old one is gone for good, ${endsOldLine(home, relayBefore.address, true)}`;
   const isLate = unaware(devices, relay.address).length > 0;
   if (devices.length === 0) {
     return [`No phone is paired that could need the old one, so ${ends}`];
@@ -120,7 +121,7 @@ function howItEnds({ relay, relayBefore }: { relay: RelayStanding; relayBefore: 
     // Until then monadd names the old one first, and an app that keeps one relay keeps that.
     const later = isLate ? "A phone hears of the new one once that answers too." : "It can end once the new one answers again.";
     if (!stands(relayBefore)) {
-      return [`Neither of the two answers now, so no phone comes through one. If the old one is gone for good, ${ends}`];
+      return [`Neither of the two answers now, so no phone comes through one. ${endsGone}`];
     }
     return relayBefore.state === "here" && relayPlace(relay.address)?.port === relayPlace(relayBefore.address)?.port
       ? [`Only the old relay answers now. monadd found it on this computer, at the port that both have. If that is the new one, ${ends}`, `If it is not, leave the line to it as it is. ${later}`]
@@ -129,7 +130,7 @@ function howItEnds({ relay, relayBefore }: { relay: RelayStanding; relayBefore: 
   const isProven = relay.state === "connected" || isTried;
   const tries = "with Wi-Fi and Tailscale off";
   if (isLate && isSilent(relayBefore)) {
-    return [`The old one does not answer, so a phone hears of the new one only at home or with Tailscale on, the next time that somebody opens monad on it. If the old one is gone for good, ${ends}`];
+    return [`The old one does not answer, so a phone hears of the new one only at home or with Tailscale on, the next time that somebody opens monad on it. ${endsGone}`];
   }
   return [
     isLate

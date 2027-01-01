@@ -82,11 +82,21 @@ export function writeNote(home: string, { ordered, ...note }: Note): void {
 /** The relays in the note, the present one first. */
 export const savedOnes = ({ saved, before }: Note): Saved[] => [saved, before].filter((one) => one !== undefined);
 
-/** Whether the two are of one server, of which monad knows by either what it knows by the other. */
-const isSameNote = (one: Saved | undefined, other: Saved): boolean => one?.server === other.server && one?.address === other.address;
+/** Those in the note that are none of these. */
+export const othersThan = (note: Note, ...these: (Saved | undefined)[]): Saved[] => savedOnes(note).filter((one) => !these.some((each) => each?.server === one.server && each?.address === one.address));
 
-/** Those in the note that are not this one. */
-export const othersThan = (note: Note, one: Saved | undefined): Saved[] => savedOnes(note).filter((other) => one === undefined || !isSameNote(one, other));
+/** The same, and the one at `address` is the first where it is among them. */
+export const withFirst = (relays: Saved[], address: string | undefined): Saved[] => [...relays.filter((one) => one.address === address), ...relays.filter((one) => one.address !== address)];
+
+/**
+ * Notes where the relay is now. `known` is what the note had of that server until now. Of the others the one that monadd `keeps` beside it is the one
+ * from before then, or else the last one. An order of another server that is still open stays.
+ */
+export async function noteRelay(home: string, saved: Saved, { known, keeps }: { known?: Saved; keeps?: string }): Promise<void> {
+  const note = readNote(home);
+  const isDone = note.ordered !== undefined && (await isSameHost(hostOf(saved), note.ordered.host));
+  writeNote(home, { saved, before: withFirst(othersThan(note, known, saved), keeps)[0], ordered: isDone ? undefined : note.ordered });
+}
 
 /** Takes one of the two out of the note. An order that is still open stays. */
 export function forgetSaved(home: string, one: Saved): void {
@@ -111,20 +121,27 @@ export const hostOf = ({ address }: Saved): string => relayPlace(address)?.host 
 /** What install noted of the relay at `address`, or undefined where it did not put it there. */
 function savedAt(home: string, address: string): Saved | undefined {
   try {
-    return savedOnes(readNote(home)).find((one) => one.address === address);
+    const note = readNote(home);
+    // monadd can call the relay of an order already, where somebody ended the command before that was noted.
+    return savedOnes(note).find((one) => one.address === address) ?? (note.ordered?.host === hostOf({ address }) ? { address } : undefined);
   } catch {
     // Said by the commands that need the note.
     return undefined;
   }
 }
 
-/** The command that ends a relay which install noted. Without ssh it only has this computer forget the server, which is ended at its provider. */
+/** The command that ends a relay that install noted. Without ssh it only has this computer forget the server, which is ended at its provider. */
 export const uninstalls = (one: Saved): string => `monad relay uninstall ${one.server ?? `${hostOf(one)} --gone`}`;
 
-/** The command that ends the line to the relay at `address`, and that also takes the relay off its server where install put it there by ssh. */
-export function endsLineTo(home: string, address: string): string {
+/**
+ * What ends the line to the old relay at `address`, in words that end a sentence. Where install put it on its server by ssh, the command also takes it
+ * off there. A server without ssh is ended at its provider first, unless it is gone already.
+ */
+export function endsOldLine(home: string, address: string, isGone = false): string {
   const one = savedAt(home, address);
-  return one === undefined ? `monad device unexpose --relay ${address}` : uninstalls(one);
+  return one && one.server === undefined && !isGone
+    ? `delete the server of the old one at the provider, unless another computer of yours uses it, and then this ends the line to it: ${uninstalls(one)}`
+    : `this ends the line to the old one: ${one === undefined ? `monad device unexpose --relay ${address}` : uninstalls(one)}`;
 }
 
 /** The command that makes the relay at `address` the present one again, while monadd still calls it beside another one. */

@@ -222,7 +222,7 @@ It leaves port ${old}. Each other computer that uses it has to be told: monad de
     expect(text).not.toContain("fetch Bun");
     // With a phone that could know that one it is another matter: relay-moves.test.ts.
     expect(text).toContain("It calls the relay at old.example.net:7334 now, and will not any more. No phone is paired that could know that one.\n");
-    expect(text).toContain("\nIf that one is on another server, it goes on running there until you stop it.\n");
+    expect(text).toContain("\nIf the relay at old.example.net:7334 is on another server, it goes on running there until you stop it.\n");
   });
 });
 

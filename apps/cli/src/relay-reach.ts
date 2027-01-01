@@ -1,10 +1,10 @@
 import { isIPv6 } from "node:net";
 import { type AppKeys, appKeysPath, ensureAppKeys, readAppKeys } from "@aaroncx/engine";
-import { relayName, relayPlace, type RelayStanding } from "@aaroncx/protocol";
+import { type DeviceSummary, relayName, relayPlace, type RelayStanding, type WaysResponse } from "@aaroncx/protocol";
 import type { PairingControl } from "./app-control.ts";
-import { addressesOf, type Asked, askRelay, NOT_LET_IN, placeText } from "./relay-ask.ts";
-import { hostOf, type Saved, uninstalls } from "./relay-note.ts";
-import { isSilent, phoneSteps, type RelayMove, relayLines, whoHeard, whyNot } from "./relay-way.ts";
+import { addressesOf, type Asked, askRelay, isSameHost, NOT_LET_IN, placeText } from "./relay-ask.ts";
+import { hostOf, othersThan, readNote, type Saved, savedOnes, uninstalls, withFirst } from "./relay-note.ts";
+import { callsOf, isSilent, moveText, ONE_ONLY, phoneSteps, type RelayMove, relayLines, relayMove, whoHeard, whyNot } from "./relay-way.ts";
 import type { Ssh } from "./ssh.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
@@ -85,12 +85,6 @@ export async function ownName({ control, home }: Pick<RelayDeps, "control" | "ho
 
 export const MONADD_CALLS = "On this computer monadd will call the server and wait there for your phones. No port is opened here.";
 
-/** What becomes of the relay that monadd calls now, when it is to call another one. `isLeft` is what the person is told of its server. */
-export const callsAnother = (before: string, isLeft: string[]): string[] => [
-  `It calls the relay at ${before} now, and will not any more. A phone that is out at this moment does not find this computer until it is at home or in Tailscale once, because it hears of the new one only there.`,
-  ...isLeft,
-];
-
 /** Who gets through the open port, and who sees what. `port` is "port 443", or more than one. */
 export const openToAll = (port: string): string[] => [
   `Everybody in the internet can knock at ${port} of the server. Only the computers that you name get a line there, and only phones that you paired get through to them.`,
@@ -100,25 +94,117 @@ export const openToAll = (port: string): string[] => [
 export const openAtProvider = (port: string): string =>
   `look on the server's page there for "Firewall", "Networking" or "Security", and let TCP ${port} in, from everywhere (0.0.0.0/0, and ::/0 for IPv6).`;
 
+// ---------------------------------------------------------------- what becomes of the relays of now
+
+/** What monadd calls now, and what becomes of that once it is told of this relay. */
+export interface Moving {
+  /** What it called when the person read this, and the phones that were paired with it then. */
+  ways: WaysResponse;
+  devices: DeviceSummary[];
+  move: RelayMove;
+  /** This one is the present one, at the same port and only by another name: a phone that knows the other name still gets there. */
+  isRenamed: boolean;
+  /** Each other relay that monadd calls and that no install noted here. */
+  byHand: string[];
+  /** The other servers that install noted, first the one that phones may still need. What runs there goes on until somebody ends it. */
+  left: Saved[];
+}
+
 /**
- * How a server that was left behind is ended: what runs there goes on by itself. `isNeeded` is false for one from before the one before, of
- * which nobody needs anything any more.
+ * Finds that out. `address` is where monadd is to call this relay, or nothing where the server is still to be ordered. `isSame` says of another
+ * address that it is this relay too, as far as the way to the server shows it, and `isRenamed` that the present one is, at this port. `saved` is what
+ * the note has of this server.
  */
-export function endingOf(one: Saved, isNeeded = true): { now: string; after: string } {
-  const host = hostOf(one);
-  return one.server === undefined
-    ? {
-        now: `Your server at ${host} is not ended by that: it goes on, and costs what it costs. ${isNeeded ? `Once your phones know the new one, delete it at the provider. Then this computer forgets it with: ${uninstalls(one)}` : "Nothing calls its relay any more then, so delete it at the provider."}`,
+export async function movingTo(
+  { control, home }: Pick<RelayDeps, "control" | "home">,
+  ways: WaysResponse,
+  address: string | undefined,
+  { isSame, isRenamed = false, saved }: { isSame: (other: string) => boolean; isRenamed?: boolean; saved?: Saved },
+): Promise<Moving> {
+  const [note, here, calls] = [readNote(home), relayPlace(address ?? ""), callsOf(ways)];
+  // At one port of one place there is one relay, whatever it is called.
+  const byName: string[] = [];
+  for (const each of calls) {
+    const there = relayPlace(each);
+    if (here && there && each !== address && there.port === here.port && (await isSameHost(there.host, here.host))) {
+      byName.push(each);
+    }
+  }
+  const isIt = (other: string): boolean => other === address || byName.includes(other) || isSame(other);
+  const devices = ways.relay === undefined ? [] : await control.devices();
+  const move = relayMove(ways, devices, address ?? "", isIt);
+  const others = withFirst(othersThan(note, saved), move.keeps);
+  return {
+    ways,
+    devices,
+    move,
+    isRenamed: isRenamed || byName.includes(ways.relay?.address ?? ""),
+    byHand: calls.filter((each) => !isIt(each) && !savedOnes(note).some((one) => one.address === each)),
+    // For a server that is the present one already nothing of this is new.
+    left: note.saved && others.includes(note.saved) ? others : [],
+  };
+}
+
+/** Says it where the running monadd would call a relay no more that a phone may still need. */
+export function isTooOld({ terminal }: Pick<RelayDeps, "terminal">, { move }: Moving): boolean {
+  const isIt = move.isOlder && move.keeps !== undefined;
+  if (isIt) {
+    terminal.write(`${ONE_ONLY}\nNothing was changed.\n`);
+  }
+  return isIt;
+}
+
+/** What the person reads of it before the yes, or before he orders a server. */
+export function whatChanges(moving: Moving, address?: string): string[] {
+  const { ways, devices, move, isRenamed, byHand } = moving;
+  const before = ways.relay?.address;
+  const changes = (): string[] => {
+    if (before === undefined || before === address) {
+      return [];
+    }
+    if (before === move.keeps) {
+      return moveText(ways, move, devices);
+    }
+    if (isRenamed) {
+      return [`${relayPlace(address ?? "")?.host} leads to the server that your phones know as ${before}. A phone that knows it by that goes on finding this computer there, and hears of the new name then.`];
+    }
+    if (devices.length === 0) {
+      return [`It calls the relay at ${before} now, and will not any more. No phone is paired that could know that one.`];
+    }
+    return [
+      `It calls the relay at ${before} now, and will not any more. A phone that is out at this moment does not find this computer until it is at home or in Tailscale once, because it hears of the new one only there.`,
+      ...(move.keeps === undefined ? [] : [`It goes on calling the old relay at ${move.keeps}, so a phone that has heard of no later one finds it there${isSilent(ways.relayBefore) ? " once that one answers again" : ""}.`]),
+    ];
+  };
+  return [...changes(), ...byHand.map((each) => `If the relay at ${each} is on another server, it goes on running there until you stop it.`), ...endings(moving).map(({ now }) => now)];
+}
+
+/** How each server that is left behind is ended, in words for before and for after: what runs there goes on by itself. */
+function endings({ devices, move, left }: Moving): { address: string; now: string; after: string }[] {
+  return left.map((one, index) => {
+    const { address } = one;
+    const [host, ends, too] = [hostOf(one), uninstalls(one), index === 0 ? "" : " too"];
+    // The note has one place for a relay from before, so a phone can need only the first, and that not where monadd calls it no more.
+    const isNeeded = index === 0 && devices.length > 0 && address !== move.drops;
+    if (one.server !== undefined) {
+      return {
+        address,
+        now: `What monad put on ${one.server} is not taken off by that: a relay there goes on running and stays open to everybody, also when nobody uses it. ${isNeeded ? "Once your phones know the new one" : "Nothing calls it any more then, so take it off"}: ${ends}`,
         after: isNeeded
-          ? `Your server at ${host} still runs. Once your phones have heard of this one, delete it at the provider. Then this computer forgets it with: ${uninstalls(one)}`
-          : `Your server at ${host} still runs too, and nothing calls its relay any more. Delete it at the provider.`,
-      }
-    : {
-        now: `What monad put on ${one.server} is not taken off by that: a relay there goes on running and stays open to everybody, also when nobody uses it. ${isNeeded ? "Once your phones know the new one" : "Nothing calls it any more then, so take it off"}: ${uninstalls(one)}`,
-        after: isNeeded
-          ? `What monad put on ${one.server} is still there, and a relay there is open to everybody. Once your phones have heard of this one, take it off: ${uninstalls(one)}`
-          : `What monad put on ${one.server} is still there too, and nothing calls it any more. Take it off: ${uninstalls(one)}`,
+          ? `What monad put on ${one.server} is still there, and a relay there is open to everybody. Once your phones have heard of this one, take it off: ${ends}`
+          : `What monad put on ${one.server} is still there${too}, and nothing calls it any more. Take it off: ${ends}`,
       };
+    }
+    // A server that is deleted does not come back, and the start script can have let in another computer of the person's too.
+    const unless = `at the provider, unless another computer of yours uses it.${index === 0 ? ` Then this computer forgets it with: ${ends}` : ""}`;
+    return {
+      address,
+      now: `Your server at ${host} is not ended by that: it goes on, and costs what it costs. ${isNeeded ? "Once your phones know the new one," : "This computer calls its relay no more then, so"} delete it ${unless}`,
+      after: isNeeded
+        ? `Your server at ${host} still runs. Once your phones have heard of this one, delete it ${unless}`
+        : `Your server at ${host} still runs${too}, and this computer calls its relay no more. Delete it ${unless}`,
+    };
+  });
 }
 
 // ---------------------------------------------------------------- having monadd call it
@@ -135,13 +221,10 @@ export interface Answering {
   address: string;
   /** How it went at each address that the host leads to. One of them at least answers. */
   answers: Asked[];
-  /** What monadd calls now: the present relay, and the one from before that. */
-  before?: string;
-  beforeThat?: string;
-  /** What becomes of these. */
-  move?: RelayMove;
+  /** What monadd called when the person was asked, and what becomes of that. */
+  moving: Moving;
   /** Notes where the relay is, for the commands that come later. */
-  keep(): void;
+  keep(): Promise<void>;
   words: {
     /** That the relay runs. */
     runs: string[];
@@ -153,8 +236,6 @@ export interface Answering {
     again: string;
     /** The command for the same relay by another name of its server, which has `<name>` in it. */
     byName: string;
-    /** Of the servers that are left behind by this, if there are any. */
-    left: string[];
     /** What to do for another computer, and what else there is to know. */
     next: string[];
   };
@@ -181,10 +262,12 @@ function whyNoLine(relay: RelayStanding | undefined, { address, words }: Answeri
 /** Has monadd call it, sees that it has its line there, and says what there is to say. 0 where all that can be seen from here is right. */
 export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<number> {
   const { terminal, control, home } = deps;
-  const { address, answers, before, beforeThat, move, words } = relay;
+  const { address, answers, words } = relay;
+  const { ways, move } = relay.moving;
+  const [before, beforeThat] = [ways.relay?.address, ways.relayBefore?.address];
   const { host, port } = relayPlace(address) as { host: string; port: number };
   const say = (text: string): void => terminal.write(`${text}\n`);
-  let told = await control.setRelay(address, move?.beside);
+  let told = await control.setRelay(address, move.beside);
   // The first try can be a moment too early, and the next one comes by itself.
   for (const until = performance.now() + (deps.askForMs ?? 15_000); told.ok && performance.now() < until; told = await control.ways()) {
     if (!["trying", "unreachable"].includes(told.ways.relay?.state ?? "")) {
@@ -209,12 +292,17 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
     if (before === address) {
       say("monadd goes on trying.");
     } else {
+      // Where monadd called none at the question, somebody can have named one since. That one is not to end with this.
+      const since = before === undefined ? told.ways.relayBefore?.address : undefined;
       // One that took a word about the relay beside it takes one about this too.
-      const back = await (before === undefined || move?.beside === undefined
-        ? control.setRelay(before ?? null)
-        : control.setRelay(before, { before: beforeThat ?? null, calls: move.keeps === undefined ? [address] : [address, move.keeps] }));
+      const back = await (since !== undefined
+        ? control.setRelay(since, { before: null, calls: [address, since] })
+        : before === undefined || move.beside === undefined
+          ? control.setRelay(before ?? null)
+          : control.setRelay(before, { before: beforeThat ?? null, calls: move.keeps === undefined ? [address] : [address, move.keeps] }));
       const again = beforeThat === undefined ? `the relay at ${before}` : `the relays at ${before} and ${beforeThat}`;
-      say(!back.ok ? whyNot(back) : (words.back ?? (before === undefined ? "monadd calls no relay, as before." : `monadd calls ${again} again, as before.`)));
+      const asBefore = before === undefined ? "monadd calls no relay, as before." : `monadd calls ${again} again, as before.`;
+      say(!back.ok ? whyNot(back) : since === undefined ? (words.back ?? asBefore) : `monadd calls only the relay at ${since} now, which somebody named meanwhile.`);
     }
     say(words.again);
     return 1;
@@ -227,7 +315,7 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
       `But not at ${at}, which the name leads to as well: ${why}. If this computer has no ${isIPv6(at) ? "IPv6" : "IPv4"}, that says nothing of the server. If it has, a phone can find that address closed too.`,
     );
   }
-  relay.keep();
+  await relay.keep();
   relayLines(told.ways).forEach(say);
   if (/^[\d.]+$/.test(host)) {
     say(`${host} is a number and no name. Some mobile networks have trouble with that. With a name of your own that leads to it, run: ${words.byName}`);
@@ -246,6 +334,8 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
     );
     whoHeard(told.ways, await control.devices(), home).forEach(say);
   }
-  [...words.left, ...words.next].forEach(say);
+  // How the one that monadd goes on calling is ended, and when, was just said.
+  const others = endings(relay.moving).filter((one) => one.address !== relayBefore?.address);
+  [...others.map(({ after }) => after), ...words.next].forEach(say);
   return 0;
 }

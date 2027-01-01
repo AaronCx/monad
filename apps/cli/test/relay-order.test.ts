@@ -303,10 +303,11 @@ To try again, run: monad relay install --address 127.0.0.1
     expect({ told, note: note() }).toEqual({ told: [], note: undefined });
   });
 
+  // With a phone that could know that one it is another matter: relay-order-moves.test.ts.
   test("a relay from before: once the address says that it is another server, the person reads what becomes of it, and is asked", async () => {
     for (const [saved, now, after] of [
-      [{ address: "198.51.100.7:443", named: true }, "Your server at 198.51.100.7 is not ended by that: it goes on, and costs what it costs.", "Your server at 198.51.100.7 still runs. Once your phones have heard of this one, delete it at the provider."],
-      [{ server: TARGET, address: "198.51.100.7:443" }, `Once your phones know the new one: monad relay uninstall ${TARGET}`, `take it off: monad relay uninstall ${TARGET}`],
+      [{ address: "198.51.100.7:443", named: true }, "Your server at 198.51.100.7 is not ended by that: it goes on, and costs what it costs. This computer calls its relay no more then, so delete it at the provider, unless another computer of yours uses it. Then this computer forgets it with: monad relay uninstall 198.51.100.7 --gone\n", "Your server at 198.51.100.7 still runs, and this computer calls its relay no more. Delete it at the provider, unless another computer of yours uses it. Then this computer forgets it with: monad relay uninstall 198.51.100.7 --gone\n"],
+      [{ server: TARGET, address: "198.51.100.7:443" }, `Nothing calls it any more then, so take it off: monad relay uninstall ${TARGET}\n`, `What monad put on ${TARGET} is still there, and nothing calls it any more. Take it off: monad relay uninstall ${TARGET}\n`],
     ] as const) {
       const { order, starts, ports, name, home, note, told } = atHome(scripted({ address: "198.51.100.7:443", state: "connected" }));
       await starts(pastedScript(ports, [name]));
@@ -314,7 +315,8 @@ To try again, run: monad relay install --address 127.0.0.1
       const no = await order(["3", "127.0.0.1", ""]);
       expect({ code: no.code, end: no.text.endsWith(`${GO_ON}\nNothing was changed.\n`), told, note: note() }).toEqual({ code: 1, end: true, told: [], note: saved });
       const { code, text } = await order(["3", "127.0.0.1", "y"]);
-      expect({ code, note: note() }).toEqual({ code: 0, note: { address: `127.0.0.1:${ports[0]}`, named: true } });
+      // What is left behind stays in the note until somebody ends it, whoever put it there.
+      expect({ code, note: note() }).toEqual({ code: 0, note: { address: `127.0.0.1:${ports[0]}`, named: true, before: saved } });
       inOrder(text, "They have one already, at 198.51.100.7:443. How that stands: monad relay status. To renew what runs there takes ssh, so 1. With 2 or 3 another server takes its place.\n", "The address of the server", "It calls the relay at 198.51.100.7:443 now, and will not any more.", now, GO_ON, "Looking for the relay", after);
 
       // Who orders a new one reads it before that costs something, and is not asked a second time.
@@ -356,7 +358,7 @@ describe.skipIf(process.platform === "win32")("a name of one's own for the serve
     expect({ code, told, note: note() }).toEqual({ code: 0, told: [`127.0.0.1:${port}`, `${OWN_NAME}:${port}`], note: { address: `${OWN_NAME}:${port}`, named: true } });
     const [plan = "", end = ""] = text.split(GO_ON);
     expect(plan).not.toMatch(GONE);
-    expect(plan).toContain(`\n${OWN_NAME} leads to the server that your phones know as 127.0.0.1:${port}, and they hear of the new name the next time that they reach this computer.\nNothing is left behind by this, so keep that server.\n`);
+    expect(plan).toContain(`\n${OWN_NAME} leads to the server that your phones know as 127.0.0.1:${port}. A phone that knows it by that goes on finding this computer there, and hears of the new name then.\nNothing is left behind by this, so keep that server.\n`);
     // What is said there of the server's end is how to end all of it one day.
     expect(end.replace(/^.*To end the relay, delete.*$/m, "")).not.toMatch(GONE);
   });
@@ -469,7 +471,7 @@ describe.skipIf(process.platform === "win32")("a server that monad never signed 
     const { say, told, note, server, name, port } = await ordered();
     const other = newKey().name;
     expect(await said(say(allowComputer, [], { name: other }))).toBe(
-      `${NEVER} So it can let nobody in there. If you can sign in there with ssh: monad relay allow ${other} root@127.0.0.1. Without ssh the name has to be in the start script: monad relay install --allow ${other} leads through the order of another server that knows both computers, and then you delete this one at the provider`,
+      `${NEVER} So it can let nobody in there. If you can sign in there with ssh: monad relay allow ${other} root@127.0.0.1. Without ssh the name has to be in the start script: monad relay install --allow ${other} leads through the order of another server that knows both computers, and once your phones know that one, you delete this one at the provider`,
     );
     expect(await said(say(uninstallRelay, []))).toBe(
       `${NEVER} So it can take nothing off there. Delete that server at the provider, which ends the relay and what the server costs, and then run: monad relay uninstall 127.0.0.1 --gone. If you can sign in there with ssh and want to keep the server: monad relay uninstall root@127.0.0.1`,

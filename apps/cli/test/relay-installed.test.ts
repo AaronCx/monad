@@ -144,9 +144,10 @@ Phones cannot reach monad here until monad device expose or monad device expose 
     second.server.set({ "curl-fails": undefined });
     const { code, text } = await install();
     expect({ code, note: note(), told }).toEqual({ code: 0, note: { server: other, address: `127.0.0.1:${next}`, named: true, before: first }, told: [first.address, `127.0.0.1:${next}`] });
+    // No phone is paired that could need the old one. With one it is another matter: relay-moves.test.ts.
     const [plan = "", end = ""] = text.split("Go on? [y/N] ");
-    expect(plan).toContain(`\nWhat monad put on ${TARGET} is not taken off by that: a relay there goes on running and stays open to everybody, also when nobody uses it. Once your phones know the new one: monad relay uninstall ${TARGET}\n`);
-    expect(end).toContain(`\nWhat monad put on ${TARGET} is still there, and a relay there is open to everybody. Once your phones have heard of this one, take it off: monad relay uninstall ${TARGET}\n`);
+    expect(plan).toContain(`\nWhat monad put on ${TARGET} is not taken off by that: a relay there goes on running and stays open to everybody, also when nobody uses it. Nothing calls it any more then, so take it off: monad relay uninstall ${TARGET}\n`);
+    expect(end).toContain(`\nWhat monad put on ${TARGET} is still there, and nothing calls it any more. Take it off: monad relay uninstall ${TARGET}\n`);
 
     // For as long as there is something to take off, the one without a word could be the wrong one.
     const which = await say(uninstallRelay, []).then(() => undefined, (reason: Error) => reason);

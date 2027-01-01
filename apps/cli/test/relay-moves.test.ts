@@ -158,7 +158,7 @@ The relay that Pocket has heard of last is another one than that at ${a.address}
     b.server.set({ host: "::1" });
     const terminal = new FakeTerminal({ answers: ["n"] });
     expect(await installRelay({ ...b.deps(terminal), isPublic: () => true }, { ...nothing, server: B, address: "::1" })).toBe(1);
-    expect(terminal.output).toContain(`\nIt calls the relay at 127.0.0.1:${next} now. That is this same one by another name, so a phone that knows it by that goes on finding this computer there.\n`);
+    expect(terminal.output).toContain(`\n::1 leads to the server that your phones know as 127.0.0.1:${next}. A phone that knows it by that goes on finding this computer there, and hears of the new name then.\n`);
   });
 
   test("that is gone, or answers nobody: uninstall says so, and with --gone this computer forgets it and calls the other one alone", async () => {
