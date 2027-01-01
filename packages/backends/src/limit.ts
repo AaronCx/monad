@@ -5,11 +5,6 @@ import { LimitReachedError } from "@aaroncx/engine";
 export const QUOTA_EXCEEDED = -32003;
 /** opencode's name for the limit of a ChatGPT plan, which it sends with an ordinary code. */
 const CHATGPT_LIMIT = "provider.chatgpt-limit";
-/**
- * Its name for everything that it sends with ACP's code: a plan that is used up, a key without money, and a burst where the
- * provider calls that a quota too.
- */
-const ANY_QUOTA = "provider.quota";
 /** What codex-acp says is used up where an account lives on credits that somebody has to buy. */
 const CREDITS = "credits";
 /**
@@ -34,9 +29,22 @@ function waitOf({ resetsAt, retryAfterMs }: Record<string, unknown>, now: number
 }
 
 /**
+ * Whether an error with ACP's code names a plan that is used up. The code alone is the same for an account without money:
+ * - claude-agent-acp sends it only where Claude Code said that the plan is used up, and always with its name for a limit.
+ * - codex-acp names what is used up. It names nothing for a key without money, for a plan that Codex is no part of, and where the
+ *   account's server did not say how much of the plan is used. Nobody can tell these three apart by what it sends.
+ * - opencode has one name, `provider.quota`, for a plan, for a key without money, and for a burst where the provider calls that a
+ *   quota too. So it names none.
+ */
+function namesAPlan({ errorKind, poolId }: Record<string, unknown>): boolean {
+  return errorKind === RATE_LIMIT || (typeof poolId === "string" && poolId !== CREDITS);
+}
+
+/**
  * What the engine gets for the error that an answer failed with: a LimitReachedError with its code, its words and its data where
  * the account of the vendor is at a limit, and the same error otherwise. An account without money is at none: nobody knows when
- * it goes on.
+ * it goes on. Where the error can be about either it is none too, because a chat must not go to another company over a key that
+ * nobody paid for.
  *
  * monadd's log has a line for each error about a limit, also for one that does not count: no vendor sends a real one for a test,
  * and where one comes in another form than this expects, the line shows it. The vendor's words are not in it, and nothing that
@@ -54,9 +62,8 @@ export function orLimit(error: unknown, harness: string): unknown {
   }
   const now = Date.now();
   const wait = waitOf(data, now);
-  const mayBeMoney = name === ANY_QUOTA || data.poolId === CREDITS;
   const lasts = wait !== undefined && wait > A_LITTLE_MS;
-  const isLimit = name === CHATGPT_LIMIT || (code === QUOTA_EXCEEDED && (lasts || !mayBeMoney));
+  const isLimit = name === CHATGPT_LIMIT || (code === QUOTA_EXCEEDED && (lasts || namesAPlan(data)));
   const facts = [
     `code ${code}`,
     ...(typeof name === "string" && /^[\w.-]{1,64}$/.test(name) ? [name] : []),

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { RequestError } from "@agentclientprotocol/sdk";
 import { LimitReachedError } from "@aaroncx/engine";
 import { jpeg } from "../../../engine/test/fixtures/jpeg.ts";
 import { AcpClientBackend } from "../../src/acp-client.ts";
@@ -629,14 +630,31 @@ describe("a limit of the account", () => {
     }
   }, LIMIT);
 
-  test("without a word of the windows: Codex says no time, and the log has one line of it", async () => {
+  const NO_LIMIT = "monadd: Codex stopped at a limit that monad does not take for one of its account: code -32003";
+
+  test("without a word of the windows the adapter says no more than of a key without money: it is no limit, and the log has one line of it", async () => {
     const { bench, monad, logged } = setUp();
     const id = await monad.open();
     const { headers: _, ...bare } = usedUp(Math.floor(Date.now() / 1000) + 3_600, 0);
     bench.model.refuse = bare;
     const error = await prompt(monad, id);
-    expect([error instanceof LimitReachedError, (error as LimitReachedError).until]).toEqual([true, undefined]);
-    expect(logged()).toBe("monadd: Codex reached a limit of its account: code -32003, without a time");
+    expect([error instanceof LimitReachedError, (error as Error).message]).toEqual([false, expect.stringMatching(/^You.ve hit your usage limit\. /)]);
+    expect(logged()).toBe(`${NO_LIMIT}, without a time`);
+  }, LIMIT);
+
+  test("a key without money and a plan without Codex are none: the words are Codex's, and the log has one line of each", async () => {
+    const { bench, monad, logged } = setUp();
+    const id = await monad.open();
+    for (const [type, says] of [
+      ["insufficient_quota", /^Quota exceeded\. Check your plan and billing details\.$/],
+      ["usage_not_included", /^To use Codex with your ChatGPT plan, upgrade to Plus/],
+    ] as const) {
+      bench.model.refuse = { status: 429, body: { error: { type, code: type, message: "over" } } };
+      const error = await prompt(monad, id);
+      expect({ type, isLimit: error instanceof LimitReachedError }).toEqual({ type, isLimit: false });
+      expect((error as RequestError).toErrorResponse()).toEqual({ code: -32603, message: expect.stringMatching(says), data: undefined });
+      expect(logged().split("\n").at(-1)).toBe(`${NO_LIMIT}, without a time`);
+    }
   }, LIMIT);
 
   test("credits that somebody has to buy are none, and too many requests at once neither", async () => {
