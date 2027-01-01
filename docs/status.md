@@ -55,7 +55,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | What the app asked for after Codex and opencode | `app/phone-extras` | built on the computer's side, its own pull request: see below. The app knows `noEndsAnswer` and `part`, and uses neither `modes`, `readsUnasked` nor `notice` yet |
 | 5, what the sessions used | `feat/usage-kept` | built on the computer's side (`usage-v1`), its own pull request: see below. The app has the page: tried with a stand-in for the computer, not with a real monadd |
 | 6b, monadd starts by itself on a Mac | `feat/daemon-install` | built, its own pull request: see below. Tried with the real launchd, not with a real restart |
-| monadd starts by itself on Windows and Linux | `feat/starts-by-itself` | built: see below. Tried with stand-ins for the programs of both systems only. The script that tries the real ones in CI has never run there |
+| monadd starts by itself on Windows and Linux | `feat/starts-by-itself` | built: see below. Tried with the real systems on GitHub's Windows and Ubuntu, and with no real sign-in |
 | Workflows of Claude Code, and ultracode | `feat/ultracode` | built on the computer's side, its own pull request: see below. The app says at the choice what it does, and where it cannot be |
 | A door for the home network | `feat/home-door` | built on the computer's side (`ways-v1`), its own pull request: see below. The next row uses it |
 | The way home, in the app | `feat/phone-ways` | its own pull request: see below. Tried with this door over loopback and on simulators with demo data, not on an iPhone |
@@ -474,11 +474,12 @@ minutes whether it is there. On Linux it is a service of systemd's for the accou
 - `monad daemon stop` holds on Windows until a command needs monadd, with and without a task. On a Mac and on Linux it holds until the next sign-in.
 - Tried on a Mac, with programs of the tests in the place of `systemctl`, `loginctl`, `schtasks`, `reg` and `whoami`. They start the real monadd, and know of Windows and systemd what their
   documentation says.
-- **Never run with a real one:** `apps/cli/test/autostart-on-runner.ts`. CI runs it at the end of one part each of Windows and Ubuntu. It is there to find out what the stand-ins cannot
-  know, so its first run can be red for a reason that is in the script. Its half for Ubuntu ran to its end in a container (Ubuntu 24.04, the compiled programs) with a stand-in for systemd. Its
-  half for Windows never ran at all.
+- **Tried with the real ones in CI:** `apps/cli/test/autostart-on-runner.ts` has the finished programs at the end of one part each of Windows and Ubuntu. On both, monadd came up by the system, came back
+  after it was killed, stayed away after a stop, left a monadd that somebody started by hand alone, and nothing was left of it after `uninstall`. On Windows neither of its two programs had
+  a window or a console, and an account that is no administrator could make the task, switch it off and take it away. Seen on Windows Server 2025, and on Ubuntu 26.04 with systemd 259. There
+  the account had a systemd of its own already, so what monad says without one was seen with the stand-in only.
 - Assumed, and not seen: that Windows lets a normal terminal not change a task that an administrator's made, and that `schtasks` can be too late with its answer. monad holds to a stop in both.
-- Open, and for a person: whether a window appears for a moment on a real Windows, a real sign-in on both systems, an account without an administrator's rights, and WSL. The steps for the
+- Open, and for a person: whether a window appears for a moment on a real Windows, a real sign-in on both systems, a virus scanner, and WSL. The steps for the
   Windows PC are in "Human steps" (step 5). The programs of Codex and opencode that monad starts on Windows one day need `windowsHide` first: they are not offered there yet.
 
 ## What the sessions used
