@@ -176,14 +176,15 @@ public struct HomeNet: Sendable {
     }()
 
     #if DEBUG
-    /// For a monadd in test mode, which listens on this device: its port stands in the place of Tailscale, a relay is asked as on a phone, and nobody
-    /// looks around at home.
+    /// For a monadd in test mode, which listens on this device: its port stands in the place of Tailscale, and this device is the network at home. A relay
+    /// and a door at home are asked as on a phone.
     public static func test(loopbackPort: UInt16) -> HomeNet {
-        var test = none
+        var test = HomeNet(networks: { [PhoneNetwork(address: 127 << 24, mask: 255 << 24)] }, knock: phone.knock)
         test.knockAtTailnet = { address in
-            guard let url = URL(string: address) else { return false }
+            guard inTailnet(address) != nil, let url = URL(string: address) else { return false }
             return (try? await NetworkTransport(loopbackPort: loopbackPort).send(URLRequest(url: url))) != nil
         }
+        test.tailnetLine = { _ in NetworkTransport(loopbackPort: loopbackPort) }
         test.knockAtRelay = phone.knockAtRelay
         return test
     }
