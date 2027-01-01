@@ -479,9 +479,15 @@ function scriptRefusal(name: string, tool: string, path: string[], worktree: str
 }
 
 /**
+ * Whether the node at this real path is bun, as `bun run` puts it on PATH where node
+ * is missing: a link to bun in a bun-node directory, on Windows a copy there.
+ */
+export const isBunForNode = (node: string): boolean =>
+  BUN_NAME.test(basename(node)) || basename(dirname(node)).toLowerCase().startsWith("bun-node");
+
+/**
  * Why `tool`, which node runs, is not run: when node is not on `path` (outside
- * the worktree), or is bun, as `bun run` puts it on PATH where node is
- * missing (a link to bun in a bun-node directory; on Windows a copy there).
+ * the worktree), or is bun.
  */
 function nodeRefusal(name: string, tool: string, path: string[], worktree: string): string | undefined {
   const found = Bun.which(WIN32 ? "node.exe" : "node", { PATH: path.join(delimiter) });
@@ -489,7 +495,7 @@ function nodeRefusal(name: string, tool: string, path: string[], worktree: strin
   if (found === null || node === undefined || leadsThrough(worktree, found)) {
     return `untrusted PR: ${name} (${tool}) is a script node runs, and no node is on monad's PATH outside the worktree`;
   }
-  if (BUN_NAME.test(basename(node)) || basename(dirname(node)).toLowerCase().startsWith("bun-node")) {
+  if (isBunForNode(node)) {
     return `untrusted PR: ${name} (${tool}) is a script node runs, and the node on monad's PATH, ${found}, is bun, which runs the preload of the worktree's bunfig.toml`;
   }
   if (versionManagerShim(found, node)) {

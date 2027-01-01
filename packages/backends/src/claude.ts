@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
+import { isBunForNode, realPath } from "@aaroncx/checks";
 import type { BackendFactory, BackendHooks, SessionBackend } from "@aaroncx/engine";
 import { isPathInside, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
@@ -911,15 +912,22 @@ export function resolveBackendCommand(
   return [node, resolveClaudeAgentBin(env)];
 }
 
-/** The node that a vendor's adapter runs under, and where it was looked for, in words. */
+/**
+ * The node that a vendor's adapter runs under, and where it was looked for, in words. A Bun under that name does not count:
+ * in the folder of a session it would read the project's `.env`, with another address for the chat in it, and run what the
+ * project's `bunfig.toml` names before anybody is asked. Node reads neither (decision record 0007, "What a project brings").
+ */
 export function findNode(
   env: Record<string, string | undefined>,
   nodeDir?: string,
   platform: NodeJS.Platform = process.platform,
 ): { node: string | null; searched: string } {
   const dir = nodeDir ?? defaultNodeDir(platform);
-  const node = Bun.which("node", { PATH: nodeSearchPath(env, dir, platform) });
-  return { node, searched: dir === undefined ? "on PATH" : `in ${dir} or on PATH` };
+  const folders = nodeSearchPath(env, dir, platform).split(platform === "win32" ? win32.delimiter : posix.delimiter);
+  const found = folders.map((PATH) => Bun.which("node", { PATH })).filter((file) => file !== null);
+  const node = found.find((file) => !isBunForNode(realPath(file) ?? file)) ?? null;
+  const searched = dir === undefined ? "on PATH" : `in ${dir} or on PATH`;
+  return { node, searched: found.length > 0 ? `${searched}, but for Bun under that name` : searched };
 }
 
 /**

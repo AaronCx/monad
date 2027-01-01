@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,6 +39,7 @@ import {
   VENDOR_ASKS,
   WINDOWS_CHILD_ENV_NAMES,
 } from "../src/index.ts";
+import { requireNode } from "../src/codex/harness.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
@@ -962,6 +964,40 @@ describe("resolveBackendCommand", () => {
       chmodSync(shim, 0o755);
       const command = resolveBackendCommand({ PATH: binDir }, emptyDir);
       expect(realpathSync.native(command[0] as string)).toBe(realpathSync.native(shim));
+    } finally {
+      rmSync(scratchDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a Bun under the name node does not count, and a node behind it is found", () => {
+    // Bun puts one on PATH for a package's script where node is missing. It reads the .env and the bunfig.toml of the
+    // folder that it runs in, so there a project could lead the session's chat to another server (decision record 0007).
+    const scratchDir = mkdtempSync(join(tmpdir(), "monad-node-bun-"));
+    try {
+      const windows = process.platform === "win32";
+      const put = (folder: string, name = windows ? "node.cmd" : "node") => {
+        mkdirSync(join(scratchDir, folder));
+        writeFileSync(join(scratchDir, folder, name), windows ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
+        chmodSync(join(scratchDir, folder, name), 0o755);
+        return join(scratchDir, folder);
+      };
+      const [empty, real] = [put("empty", "other"), put("real")];
+      // A copy in a folder with this name is what Bun makes on Windows, and a link to itself elsewhere.
+      const buns = [put("bun-node-0d9b296af")];
+      if (!windows) {
+        mkdirSync(join(scratchDir, "linked"));
+        symlinkSync(process.execPath, join(scratchDir, "linked", "node"));
+        buns.push(join(scratchDir, "linked"));
+      }
+      for (const folder of buns) {
+        for (const find of [resolveBackendCommand, requireNode]) {
+          expect(() => find({ PATH: folder }, empty)).toThrow(`needs node >= 22 and none was found in ${empty} or on PATH, but for Bun under that name; `);
+          // The folder that is looked in before PATH is no exception.
+          expect(() => find({ PATH: "/nonexistent" }, folder)).toThrow(/needs node >= 22 and none was found/);
+        }
+      }
+      const [node = ""] = resolveBackendCommand({ PATH: [...buns, real].join(windows ? ";" : ":") }, empty);
+      expect(dirname(realpathSync.native(node))).toBe(realpathSync.native(real));
     } finally {
       rmSync(scratchDir, { recursive: true, force: true });
     }

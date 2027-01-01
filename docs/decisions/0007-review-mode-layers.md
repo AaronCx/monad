@@ -493,6 +493,16 @@ The adapter itself also reads that file, in every session and whatever `settingS
 session (record 0014), and `model`, `effortLevel`, `modelOverrides` and `env` there changed neither the model
 nor the effort that was asked for.
 
+No file of a project that was tried leads the conversation to another server. MEASURED on 2027-01-01 with the pinned program, in a
+registered folder, a picked one and a copy, with made-up servers on this computer: another ANTHROPIC_BASE_URL or a switch to Bedrock, Vertex or
+Foundry in `.claude/settings.json` or `.claude/settings.local.json` changed nothing, and led it there as `claude` itself starts. Nor did
+other names of settings files, in the project or in the folder above it. A
+`.env` and a `bunfig.toml` changed nothing either, as long as the adapter runs under node. Under Bun both did, in all three
+places: Bun reads the first as it starts, and runs the `preload` of the second before anybody is asked. And Bun puts
+itself on PATH under the name `node` for the script of a package where node is missing. RULE findNode: a Bun under that name
+does not count, and where no other node is there the start is refused with the sentence for that (record 0005). It goes by the
+name of the file that a link leads to, and of its folder: somebody's own copy of Bun that is named node is not noticed.
+
 What it costs:
 
 - The project's skills, agents, commands and MCP servers, and whatever else its settings files say, are
