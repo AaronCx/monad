@@ -41,19 +41,21 @@ const isChatGpt = ({ providerID, settings }: OpencodeModel): boolean =>
 /** With whom somebody is signed in for this model, in a word or two. */
 export const signedInWith = (model: OpencodeModel): string => (isChatGpt(model) ? "ChatGPT" : nameOf(model.providerID));
 
+/** Whether its provider takes nothing for it now. A price that nobody knows is no reason to say so. */
+const isFree = ({ cost }: OpencodeModel): boolean => cost.length > 0 && cost.every(({ input, output }) => input === 0 && output === 0);
+
 /** Who gets a chat on this model and how it is paid: what a person reads before the first message. */
 function aboutOf(model: OpencodeModel): string {
-  const { providerID, cost } = model;
+  const { providerID } = model;
   const who = providerID === COPILOT ? "GitHub" : nameOf(providerID);
   const passesOn = providerID === "openrouter" || providerID === COPILOT ? " and passes it on to whoever runs the model" : "";
-  const isFree = cost.length > 0 && cost.every(({ input, output }) => input === 0 && output === 0);
   const pays = isChatGpt(model)
     ? "It counts toward your ChatGPT plan."
     : providerID === COPILOT
       ? "It counts toward your Copilot plan."
       : providerID === "xai"
         ? "You pay by use with a key, or it counts toward your plan at xAI." // opencode does not say which sign-in it is.
-        : isFree
+        : isFree(model)
           ? "It has no price there now."
           : "You pay by use, with the key on the computer.";
   return `${who} gets this whole chat${passesOn}. ${pays}`;
@@ -154,6 +156,33 @@ export function offerOf(all: OpencodeModel[], ofEach: number = LISTED_OF_EACH, t
     }
   }
   return offer;
+}
+
+/** Who gets a chat on a model of opencode's, for somebody who agrees to that before there is a chat. */
+export interface OpencodeReceiver extends Pick<ModelChoice, "id" | "seesPictures"> {
+  /** The same sentence as in the list of models. */
+  ask: string;
+  /** Another one with another sign-in at the same provider, since a key is paid in another way than a plan, and where a model that had no price has one. */
+  mark: string;
+  /** Whether it is paid by use, or can be where opencode does not say it. */
+  paid: boolean;
+}
+
+/** Of every model that a session can run on, and not only of those that a list for a phone has. */
+export function receiversOf(all: OpencodeModel[], told: Told = {}): OpencodeReceiver[] {
+  const byName = new Map(all.map((model) => [fullName(model), model]));
+  return offerOf(all, Number.POSITIVE_INFINITY, told).models.map(({ id, seesPictures }) => {
+    const model = byName.get(id) as OpencodeModel;
+    const isPlan = isChatGpt(model) || model.providerID === COPILOT;
+    const hasNoPrice = !isPlan && model.providerID !== "xai" && isFree(model);
+    return {
+      id,
+      ask: aboutOf(model),
+      mark: [model.providerID, signedInWith(model), ...(hasNoPrice ? ["without a price"] : [])].join(", "),
+      paid: !isPlan && !hasNoPrice,
+      ...(seesPictures === undefined ? {} : { seesPictures }),
+    };
+  });
 }
 
 /** Names in a sentence: "OpenAI, Google and xAI". */

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { LISTED_OF_EACH, leftOut, ModelsSchema, offerOf, type OpencodeModel, readyWith, whyNotOn } from "../../src/opencode/models.ts";
+import { LISTED_OF_EACH, leftOut, ModelsSchema, offerOf, type OpencodeModel, readyWith, receiversOf, whyNotOn } from "../../src/opencode/models.ts";
 
 /** The list of opencode's models for a phone (decision record 0021): who gets the chat, what it costs, and which of hundreds. */
 
@@ -48,6 +48,29 @@ test("each says who gets the chat and how it is paid", () => {
   expect(said([model("anthropic/claude", 0, { cost: [] })])["anthropic/claude"]).toContain("You pay by use");
   expect(offerOf(all).signedIn).toEqual(["Anthropic", "OpenAI", "Google", "xAI", "OpenRouter", "GitHub Copilot"]);
   expect(offerOf([model("openai/gpt", 0, chatgpt)]).signedIn).toEqual(["ChatGPT"]);
+});
+
+test("for somebody who agrees to one before there is a chat, each has a mark, which is another one with another sign-in or price", () => {
+  const chatgpt = { settings: { baseURL: "https://chatgpt.com/backend-api/codex" }, cost: [{ input: 0, output: 0 }] };
+  const free = { cost: [{ input: 0, output: 0 }] };
+  const of = (...models: OpencodeModel[]) => receiversOf(models).map(({ id, mark, paid }) => [id, mark, paid]);
+  expect(of(model("openai/gpt"), model("anthropic/claude"), model("openrouter/z-ai/glm"), model("openrouter/z-ai/glm-air", 0, free), model("xai/grok", 0, free), model("github-copilot/gpt", 0, free))).toEqual([
+    ["anthropic/claude", "anthropic, Anthropic", true],
+    ["openai/gpt", "openai, OpenAI", true],
+    // Nobody knows whether that is a plan, so a person is not told that it costs nothing.
+    ["xai/grok", "xai, xAI", true],
+    ["openrouter/z-ai/glm", "openrouter, OpenRouter", true],
+    ["openrouter/z-ai/glm-air", "openrouter, OpenRouter, without a price", false],
+    ["github-copilot/gpt", "github-copilot, GitHub Copilot", false],
+  ]);
+  expect(of(model("openai/gpt", 0, chatgpt))).toEqual([["openai/gpt", "openai, ChatGPT", false]]);
+  // The sentence and the eyes are those of the list, which has not every model.
+  const many = Array.from({ length: LISTED_OF_EACH + 5 }, (_, day) => model(`openrouter/maker/m${day}`, day, { capabilities: { tools: true, input: ["image"], output: ["text"] } }));
+  const all = receiversOf(many);
+  const [listed] = offerOf(many).models;
+  expect([all.length, all[0]]).toEqual([LISTED_OF_EACH + 5, { id: listed?.id as string, ask: listed?.description as string, seesPictures: true, mark: "openrouter, OpenRouter", paid: true }]);
+  // Of a plan that said what it has it is that.
+  expect(receiversOf([model("github-copilot/gpt"), model("github-copilot/claude")], { "github-copilot": ["github-copilot/gpt"] }).map(({ id }) => id)).toEqual(["github-copilot/gpt"]);
 });
 
 test("a phone hears whether a model sees pictures, as far as opencode says it", () => {
