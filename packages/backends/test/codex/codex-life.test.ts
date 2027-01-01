@@ -658,7 +658,7 @@ describe("a limit of the account", () => {
   }, LIMIT);
 
   test("credits that somebody has to buy are none, and too many requests at once neither", async () => {
-    const { bench, monad } = setUp();
+    const { bench, monad, logged } = setUp();
     const id = await monad.open();
     bench.model.refuse = {
       status: 429,
@@ -667,9 +667,21 @@ describe("a limit of the account", () => {
     };
     const broke = await prompt(monad, id);
     expect([broke instanceof LimitReachedError, (broke as Error).message]).toEqual([false, "Your workspace is out of credits. Ask your workspace owner to refill in order to continue."]);
+    expect(logged()).toBe(`${NO_LIMIT}, pool credits, without a time`);
     bench.model.refuse = { status: 429, body: { error: { type: "rate_limit_exceeded", code: "rate_limit_exceeded", message: "Slow down" } } };
     const error = await prompt(monad, id);
     expect([error instanceof LimitReachedError, (error as Error).message]).toEqual([false, "Codex could not finish this answer. What it says about it is above."]);
+  }, LIMIT);
+
+  test("a plan of which the account's server does not say that it is reached looks like missing credits: it is no limit, and the log names them", async () => {
+    const { bench, monad, logged } = setUp();
+    const id = await monad.open();
+    const { headers, ...rest } = usedUp(Math.floor(Date.now() / 1000) + 3 * 3_600, 40);
+    const { "x-codex-rate-limit-reached-type": _, ...windows } = headers;
+    bench.model.refuse = { ...rest, headers: windows };
+    const error = await prompt(monad, id);
+    expect([error instanceof LimitReachedError, (error as Error).message]).toEqual([false, expect.stringMatching(/^You.ve hit your usage limit\. .* try again at /)]);
+    expect(logged()).toBe(`${NO_LIMIT}, pool credits, without a time`);
   }, LIMIT);
 
   /** The adapter's answer as the message is on its way. Codex can refuse one before it has begun a turn with it. */

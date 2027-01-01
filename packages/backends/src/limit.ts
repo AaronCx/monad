@@ -5,7 +5,12 @@ import { LimitReachedError } from "@aaroncx/engine";
 export const QUOTA_EXCEEDED = -32003;
 /** opencode's name for the limit of a ChatGPT plan, which it sends with an ordinary code. */
 const CHATGPT_LIMIT = "provider.chatgpt-limit";
-/** What codex-acp says is used up where an account lives on credits that somebody has to buy. */
+/**
+ * What codex-acp says is used up where an account lives on credits that somebody has to buy. It says so of a used-up plan too where
+ * the account has no credits beside it and its server did not send the header `x-codex-rate-limit-reached-type`. Whether the real
+ * server always sends that is not known. So monadd's log names this pool: after a real limit it shows whether this was the reason
+ * that it did not count.
+ */
 const CREDITS = "credits";
 /**
  * What claude-agent-acp says of a limit of any kind. Without ACP's code it is a burst, or a limit of which Claude Code did not
@@ -67,6 +72,7 @@ export function orLimit(error: unknown, harness: string): unknown {
   const facts = [
     `code ${code}`,
     ...(typeof name === "string" && /^[\w.-]{1,64}$/.test(name) ? [name] : []),
+    ...(data.poolId === CREDITS ? [`pool ${CREDITS}`] : []),
     ...(typeof data.status === "number" ? [`HTTP ${data.status}`] : []),
     `${wait === undefined ? "without" : "with"} a time`,
   ];

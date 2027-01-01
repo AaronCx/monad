@@ -415,6 +415,7 @@ describe("a vendor that says that its account is at a limit", () => {
       [claudes(until), until, `${REACHED}: code -32003, rate_limit, with a time`],
       [claudes(), "nobody knows", `${REACHED}: code -32003, rate_limit, without a time`],
       [codexs({ poolId: "codex", meterId: "primary", resetsAt: until }), until, `${REACHED}: code -32003, with a time`],
+      // The name of a plan's pool is the account's server's own, so it is not in the line.
       [codexs({ poolId: "codex" }), "nobody knows", `${REACHED}: code -32003, without a time`],
     ] as const) {
       const got = await failing(failure);
@@ -428,11 +429,11 @@ describe("a vendor that says that its account is at a limit", () => {
 
   test("ACP's code alone is none, because it is the same for a key without money", async () => {
     const until = inMs(3 * 60 * MINUTE);
-    for (const data of [undefined, {}, { poolId: null }, { poolId: "credits", meterId: "balance" }]) {
+    for (const [data, pool] of [[undefined, ""], [{}, ""], [{ poolId: null }, ""], [{ poolId: "credits", meterId: "balance" }, ", pool credits"]] as const) {
       const failure = codexs(data);
       const got = await failing(failure);
       expect({ data, until: got.until, answer: got.answer }).toEqual({ data, until: "no limit", answer: { data: undefined, ...failure } });
-      expect(got.own).toEqual([`${NOT_TAKEN}: code -32003, without a time`]);
+      expect(got.own).toEqual([`${NOT_TAKEN}: code -32003${pool}, without a time`]);
     }
     // What a workspace lets somebody spend in a month comes back by itself, and money that is gone does not.
     expect((await failing(codexs({ poolId: "credits", meterId: "spend_cap", resetsAt: until }))).until).toBe(until);
