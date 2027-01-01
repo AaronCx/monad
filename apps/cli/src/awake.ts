@@ -22,9 +22,12 @@ const RULES: Record<AwakeSetting, string> = {
   turns: `turns: monadd keeps this computer awake while it is needed: while a session works or a review runs, for up to ${AWAKE_QUESTION_MINUTES} minutes while a question waits for an answer, and for ${AWAKE_PHONE_MINUTES} minutes after each request of a paired phone.`,
   never: "never: monadd does not keep this computer awake. It falls asleep as its own settings say, also while a session works, and then no phone reaches it.",
 };
-const STILL_SLEEPS = "The screen may go dark all the same. Closing the lid of a laptop, your own Sleep and a low battery still send it to sleep.";
-/** systemd cannot tell who asks for sleep, a person or the desktop's own timer. */
-const ON_LINUX = "On Linux your own Sleep can be refused while monadd keeps it awake. monad daemon awake never ends that.";
+const STILL_SLEEPS = ["The screen may go dark all the same. Closing the lid of a laptop, your own Sleep and a low battery still send it to sleep."];
+/** While it is held on Linux. systemd cannot tell who asks for sleep, a person or the desktop's own timer. */
+const HELD_ON_LINUX = [
+  "The screen may go dark all the same. Closing the lid of a laptop and a low battery still send it to sleep.",
+  "On Linux your own Sleep can be refused while monadd keeps it awake. To end that, run: monad daemon awake never",
+];
 const CHANGE = "To change it: monad daemon awake always, turns or never.";
 
 function inWords(need: AwakeNeed, now: number): string {
@@ -67,7 +70,7 @@ export function awakeLines(answer: AwakeResponse, now = Date.now(), platform: No
   if (answer.setting === "never") {
     return [RULES.never];
   }
-  return [RULES[answer.setting], standing(answer, now), STILL_SLEEPS, ...(platform === "linux" && answer.held ? [ON_LINUX] : [])];
+  return [RULES[answer.setting], standing(answer, now), ...(platform === "linux" && answer.held ? HELD_ON_LINUX : STILL_SLEEPS)];
 }
 
 export async function cmdAwake(words: string[]): Promise<number> {

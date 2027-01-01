@@ -81,7 +81,12 @@ describe("what it says", () => {
   test("what still sends it to sleep, and on Linux what does not", () => {
     expect(says({})).toHaveLength(3);
     expect(says({})[2]).toContain("Closing the lid of a laptop, your own Sleep and a low battery still send it to sleep.");
-    expect(says({ held: true, needs: [turns] }, "linux")[3]).toContain("On Linux your own Sleep can be refused");
+    // While it is held there, the two lines must not say the opposite of each other.
+    expect(says({ held: true, needs: [turns] }, "linux").slice(2)).toEqual([
+      "The screen may go dark all the same. Closing the lid of a laptop and a low battery still send it to sleep.",
+      "On Linux your own Sleep can be refused while monadd keeps it awake. To end that, run: monad daemon awake never",
+    ]);
+    expect(says({ needs: [turns], error: "x" }, "linux")[2]).toContain("your own Sleep and a low battery still send it to sleep.");
     expect(says({ needs: [turns], error: "x" }, "linux")).toHaveLength(3);
     expect(says({ setting: "never" })).toEqual([expect.stringMatching(/^never: monadd does not keep this computer awake\./)]);
   });

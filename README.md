@@ -942,10 +942,10 @@ monad daemon awake turns     # only while it is needed: the default
 monad daemon awake never     # not at all
 ```
 
-- The screen may go dark. Closing the lid of a laptop still sends it to sleep, and so does your own Sleep.
+- The screen may go dark. Closing the lid of a laptop still sends it to sleep, and so does your own Sleep, though on Linux not always.
 - On battery `always` counts for nothing. With less than 20 percent left `monadd` lets go altogether, also in the middle of a turn: a laptop that runs empty in a bag is worse than a turn that stops.
 - A phone that comes back long after the last turn has ended can find the computer asleep. `monad` cannot wake it: leave it on `always` if you want to come back at any time.
-- On Linux this needs systemd, and your own Suspend can be refused while `monadd` holds it off. `monad daemon awake` says so when it cannot do it.
+- On Linux this needs systemd, and `monad daemon awake` says so when it cannot do it. Your own Suspend can be refused there while `monadd` keeps the computer awake. To end that, run `monad daemon awake never`.
 - It was tried on a Mac only. [Decision record 0029](docs/decisions/0029-stays-awake.md) has how it works on each system, and what was never tried.
 
 ### A session in which nothing asks

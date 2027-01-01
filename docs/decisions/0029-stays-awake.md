@@ -50,7 +50,7 @@ plugged in monadd looks at itself, with `pmset -g batt`, `GetSystemPowerStatus` 
 
 **Linux.** systemd's own sleep of an idle computer is held off by `idle`. A desktop has a timer of its own and then asks systemd for sleep, which only `sleep` holds
 off. systemd cannot tell that from a person who picks "Suspend", so that can be refused, or ask for a password, while monadd holds. The command says so,
-and `never` ends it. Who is not signed in at the computer itself may not be allowed to hold off `sleep`: then it is `idle` alone. Where there is no systemd-inhibit, or it
+and that `never` is the way out. Who is not signed in at the computer itself may not be allowed to hold off `sleep`: then it is `idle` alone. Where there is no systemd-inhibit, or it
 refuses both, `monad daemon awake` says so in a sentence, and monadd tries again each minute while something needs it. In WSL this holds the Linux there, and not Windows.
 
 **What it costs.** What is needed is counted from memory, once a minute while it is held. Nothing is written to the database, and a phone's request only leaves the time. Where nothing holds yet, the
