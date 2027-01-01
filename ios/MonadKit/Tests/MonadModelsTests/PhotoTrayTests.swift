@@ -155,4 +155,18 @@ import Testing
         tray.clear()
         #expect(tray.isEmpty)
     }
+
+    /// Only that all of them are on the computer is not true any more then. What did not come back stands there on.
+    @Test func whatIsSaidOnceOneIsNowhere() {
+        let tray = PhotoTray(), all = [Attachment(sha256: "1", name: "a"), Attachment(sha256: "2", name: "b")]
+        tray.show(all, stay: "Both are there.")
+        #expect(tray.notice == "Both are there.")
+        tray.lost("3")
+        #expect(tray.notice == "Both are there.")
+        tray.lost("2")
+        #expect(tray.notice == nil)
+        tray.show(all, saying: "One did not come back.")
+        tray.lost("2")
+        #expect(tray.notice == "One did not come back.")
+    }
 }

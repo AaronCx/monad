@@ -2132,7 +2132,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     /// Into the field, with its photos and files.
     private func putBack(_ prompt: NewPrompt) {
         draft = prompt.text
-        tray.show(prompt.photos, files: files, saying: stayThere(prompt))
+        tray.show(prompt.photos, files: files, stay: stayThere(prompt))
     }
 
     // MARK: Photos and text files

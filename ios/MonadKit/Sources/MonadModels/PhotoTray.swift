@@ -54,6 +54,8 @@ public final class PhotoTray {
     public private(set) var items: [Item] = []
     /// What became of a photo or a file. It stands until the next choice, one that is taken out, or an empty field.
     public private(set) var notice: String?
+    /// The notice of a message that came back, where it says that all of it is on the computer.
+    @ObservationIgnored private var stay: String?
     /// How many came by the last choice. It is another one each time, also where as many came.
     public struct Added: Equatable, Sendable {
         public var what: Things
@@ -292,11 +294,11 @@ public final class PhotoTray {
         changed()
     }
 
-    /// Those of a message that is in the field again. `files`: what is known of its text files. All others are photos.
-    func show(_ all: [Attachment], files: [String: KnownFile] = [:], saying words: String? = nil) {
+    /// Those of a message that is in the field again. `files`: what is known of its text files. All others are photos. `stay`: what is said of where they are.
+    func show(_ all: [Attachment], files: [String: KnownFile] = [:], saying words: String? = nil, stay: String? = nil) {
         items = all.map { one in Item(id: UUID(), sha256: one.sha256, file: files[one.sha256].map { ChosenFile(name: one.name, known: $0) }) }
         asked = [:]
-        (notice, asksWhy) = (words, false)
+        (notice, self.stay, asksWhy) = (words ?? stay, stay, false)
     }
 
     /// Its bytes came, and it is no photo. It keeps the name by which it would have gone out.
@@ -305,8 +307,12 @@ public final class PhotoTray {
         items[index].file = ChosenFile(name: name, known: known)
     }
 
-    /// It is nowhere to be found.
-    func lost(_ sha256: String) { if let index = items.firstIndex(where: { $0.sha256 == sha256 }) { items[index].isGone = true } }
+    /// It is nowhere to be found. So what was said of where all of them are is not true any more.
+    func lost(_ sha256: String) {
+        guard let index = items.firstIndex(where: { $0.sha256 == sha256 }) else { return }
+        items[index].isGone = true
+        if notice == stay { notice = nil }
+    }
 
     /// They went out.
     func clear() { show([]) }
