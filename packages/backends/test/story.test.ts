@@ -3,7 +3,9 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { RequestPermissionRequest, SessionNotification } from "@agentclientprotocol/sdk";
 import { type StoryOptions, storyOf } from "@aaroncx/engine";
+import { CodexCalls } from "../src/codex/calls.ts";
 import { AcpOutlet } from "../src/native/acp.ts";
 import { httpChecksCaller } from "../src/native/tools/checks.ts";
 import { NATIVE_TOOLS, type NativeTool } from "../src/native/tools/index.ts";
@@ -65,6 +67,33 @@ test("Claude Code: a command that was aborted on its way is unknown, and one tha
   expect(of(all)).toEqual([aborted]);
   expect(of(all.slice(0, -1))).toEqual([aborted]);
   expect(of(await updates(false))).toMatchObject([{ ...line, end: "completed" }]);
+});
+
+test("Codex: what its adapter closes as Codex dies is unknown, also a change, for which monad writes a sentence", () => {
+  const calls = new CodexCalls("/Users/somebody/app");
+  const say = (update: Update) => calls.update({ sessionId: "s", update } as unknown as SessionNotification)?.update as Update;
+  const start = { sessionUpdate: "tool_call", status: "in_progress" };
+  // failUnfinishedToolCalls of codex-acp 2.17.0 sends no more than this.
+  const end = (toolCallId: string) => say({ sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+  const path = "/Users/somebody/app/a.ts";
+  const change = { toolCallId: "p", title: "Editing files", kind: "edit", locations: [{ path }] };
+  const question = {
+    sessionId: "s",
+    toolCall: change,
+    options: [{ optionId: "y", name: "Yes", kind: "allow_once" }],
+  } as unknown as RequestPermissionRequest;
+  const updates = [
+    say({ ...start, toolCallId: "m", title: "github: create_issue", kind: "execute", rawInput: { server: "github" } }),
+    say({ ...start, ...change, content: [{ type: "diff", path, oldText: "a", newText: "b" }] }),
+    end("m"),
+  ];
+  calls.answered(question, calls.question(question), { outcome: { outcome: "selected", optionId: "y" } });
+  updates.push(end("p"));
+  expect(JSON.stringify(updates.at(-1))).toContain("Codex did not finish this change.");
+  expect(callsOf(updates, { name: "Codex", backend: "codex-acp" })).toEqual([
+    { who: "Codex", did: "github: create_issue", end: "unknown" },
+    { who: "Codex", did: "Change a.ts", gave: "a.ts\n-a\n+b", end: "unknown" },
+  ]);
 });
 
 test("monad's own loop: what the end of the turn stopped is unknown, and a command that took too long failed", async () => {

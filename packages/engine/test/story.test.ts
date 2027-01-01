@@ -358,6 +358,40 @@ describe("how a call ended", () => {
     }
   });
 
+  test("one of Codex's that failed without a word about why is unknown, unless it only reads", () => {
+    const start = (fields: object) => update("tool_call", { toolCallId: "c", status: "in_progress", ...fields });
+    // Its adapter closes with no more than this what was open as Codex died. Changes that failed by themselves have no more either.
+    const end = (fields: object = {}) => update("tool_call_update", { toolCallId: "c", status: "failed", ...fields });
+    const tool = start({ title: "github: create_issue", kind: "execute", rawInput: { arguments: { title: "x" } } });
+    expect(linesOf(log(tool, end()))).toEqual([
+      { who: "Claude", did: 'github: create_issue arguments: {title: "x"}', end: "unknown" },
+    ]);
+    const error = { result: null, error: { message: "no such repository" } };
+    expect(linesOf(log(tool, end({ rawOutput: error })))).toMatchObject([
+      { gave: '{result: null, error: {message: "no such repository"}}', end: "failed" },
+    ]);
+    expect(linesOf(log(tool, end({ content: content("no") })))).toMatchObject([{ gave: "no", end: "failed" }]);
+
+    const change = start({ title: "Editing files", kind: "edit", content: [diff(`${FOLDER}/a.ts`, "a", "b")] });
+    const line = { who: "Claude", did: "Editing files a.ts", gave: "a.ts\n-a\n+b", end: "unknown" };
+    expect(linesOf(log(change, end()))).toEqual([line]);
+    // What monad writes there for a person says no more, and the change is of more use.
+    const sentence = end({ content: content("Codex did not finish this change.") });
+    expect(linesOf(log(change, sentence))).toEqual([line]);
+    // A patch can have changed some of its files before it failed.
+    const back: StorySituation = { kind: "return", answered: true, unfinished: false };
+    expect(linesOf(log(change, sentence), { situation: back }).at(-1)).toEqual({ changed: ["a.ts"] });
+
+    // A search that finds nothing ends like this every time, and no part of it can have done anything.
+    for (const kind of ["read", "search"]) {
+      expect(linesOf(log(start({ title: "Search for 'x'", kind }), end()))).toEqual([
+        { who: "Claude", did: "Search for 'x'", end: "failed" },
+      ]);
+    }
+    // Claude Code says by the name of the tool that it is a result.
+    expect(linesOf(log(start({ title: "x", ...claudeMeta("X") }), end(claudeMeta("X"))))).toMatchObject([{ end: "failed" }]);
+  });
+
   test("one of opencode's that it ended in the middle", () => {
     const words = "Tool execution interrupted: shell";
     expect(
@@ -391,7 +425,7 @@ describe("how a call ended", () => {
       { outcome, requestSeq, toolCallId: "a" },
     ];
     const start = update("tool_call", { toolCallId: "a", title: "make" });
-    const fails = update("tool_call_update", { toolCallId: "a", status: "failed" });
+    const fails = update("tool_call_update", { toolCallId: "a", status: "failed", content: content("2 failed") });
     const selected = (optionId: string) => ({ outcome: "selected", optionId });
     const end = (...events: [string, unknown][]) => linesOf(log(...events))[0]?.end;
     expect(end(start, ask("a"), answer(2, selected("n")), fails)).toBe("refused");
@@ -719,6 +753,7 @@ describe("the sentences around it", () => {
         kind: "edit",
         content: [diff(`${FOLDER}/${path}`, "a", "b")],
         ...(end === undefined ? {} : { status: end }),
+        ...(end === "failed" ? { rawOutput: { error: "no such text" } } : {}),
       });
     const more = log(
       wrote("one"),

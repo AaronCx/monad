@@ -345,7 +345,10 @@ function wordsOf(raw: unknown): string | undefined {
   );
 }
 
-/** The texts of a call's content. A diff and a terminal are none. */
+/** What monad writes for a person where Codex ended a change as failed and said no more of it (codex/calls.ts in the backends). */
+const NOT_FINISHED = "Codex did not finish this change.";
+
+/** The texts of a call's content. A diff and a terminal are none, and neither are words of monad's in the place of a result. */
 function textsOf(content: unknown): string[] {
   return recordsIn(content).flatMap((part) => {
     const block = asRecord(part.type === "content" ? part.content : undefined);
@@ -356,7 +359,7 @@ function textsOf(content: unknown): string[] {
         : block?.type === "audio"
           ? "[a sound]"
           : (textIn(block?.text) ?? textIn(resource?.text) ?? textIn(resource?.uri) ?? textIn(block?.uri));
-    return text === undefined ? [] : [valueText(text)];
+    return text === undefined || text === NOT_FINISHED ? [] : [valueText(text)];
   });
 }
 
@@ -393,11 +396,14 @@ const INTERRUPTED = "Tool execution interrupted";
 const STOPPED = /(?:^|\n)(?:\[|\w+ was )stopped because the turn ended(?:; the process group was killed\])?$/;
 const STOPPED_MAX = 200;
 
+/** The kinds of calls that only look: no part of one can have had an effect. */
+const ONLY_LOOKS = ["read", "search"];
+
 /**
  * Whether nobody knows how a call went that has ended as failed: monad or the agent wrote that because the answer was over, at a
  * limit for one, or because something ended the command.
  */
-function isCutOff({ isClaudes, hasTerminal }: Call, end: Json): boolean {
+function isCutOff({ isClaudes, hasTerminal, kind = "" }: Call, end: Json): boolean {
   const meta = asRecord(end._meta);
   const claudes = asRecord(meta?.claudeCode);
   return (
@@ -410,6 +416,13 @@ function isCutOff({ isClaudes, hasTerminal }: Call, end: Json): boolean {
       !textsOf(end.content).some((text) => text.includes(NEVER_RAN))) ||
     NOT_ENDED_ALONE.includes(String(claudes?.nonExecutionKind)) ||
     (!isClaudes && STOPPED.test(lastWords(end).slice(-STOPPED_MAX))) ||
+    // So Codex's adapter closes whatever is open as Codex dies. A change that failed by itself comes like this too, and can have
+    // been made in part. So does every search that found nothing, which Codex calls failed: that one stays as it is called.
+    (!isClaudes &&
+      !hasTerminal &&
+      !ONLY_LOOKS.includes(kind) &&
+      (end.rawOutput ?? undefined) === undefined &&
+      textsOf(end.content).length === 0) ||
     String(asRecord(end.rawOutput)?.error).startsWith(INTERRUPTED)
   );
 }
