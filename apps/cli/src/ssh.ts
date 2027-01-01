@@ -39,7 +39,7 @@ export class Ssh {
   private readonly options: string[];
 
   constructor(
-    private readonly target: string,
+    readonly target: string,
     /** Without a person at a terminal ssh asks nothing, and ends where it would have to. */
     private readonly interactive: boolean,
     private readonly bin: readonly string[] = sshBin(),
@@ -70,18 +70,15 @@ export class Ssh {
 
   /** The address that ssh goes to for this target, by the person's settings. Calls nobody. */
   async host(): Promise<string | undefined> {
-    return /^hostname (\S+)$/m.exec(await this.settings(this.target))?.[1]?.toLowerCase();
+    return (await this.way())?.host;
   }
 
-  /** Whether `other` is the same server by another name, such as one out of the person's settings. Calls nobody. */
-  async isAlso(other: string): Promise<boolean> {
-    const way = async (target: string) => (await this.settings(target)).match(/^(?:hostname|port|proxyjump|proxycommand) .*$/gm)?.join("\n").toLowerCase();
-    return other === this.target || ((await this.host()) !== undefined && (await way(other)) === (await way(this.target)));
-  }
-
-  private async settings(target: string): Promise<string> {
+  /** Where ssh goes for a target, such as one out of the person's settings, and `over` which port and which other machines. Calls nobody. */
+  async way(target = this.target): Promise<{ host: string; over: string } | undefined> {
     // -T, or it says here that it has no terminal.
-    return (await this.run(["-G", "-T", target], "pipe")).out;
+    const settings = (await this.run(["-G", "-T", target], "pipe")).out.toLowerCase();
+    const host = /^hostname (\S+)$/m.exec(settings)?.[1];
+    return host === undefined ? undefined : { host, over: settings.match(/^(?:port|proxyjump|proxycommand) .*$/gm)?.join("\n") ?? "" };
   }
 
   /** At the terminal, so that ssh can ask whether this is the right server, and the server for a new password. */

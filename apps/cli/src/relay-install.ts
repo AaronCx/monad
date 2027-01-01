@@ -3,7 +3,31 @@ import { appConfigPath, readAppConfig } from "@aaroncx/engine";
 import { RELAY_PORT, relayName, relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import { noWayLeft } from "./expose.ts";
 import { addressesOf, type Asked, askRelay, placeText } from "./relay-ask.ts";
-import { addressOf, forget, hostOf, nameOf, noteRelay, openOrder, orderAt, readNote, type Saved, savedOf, savedOnes, UNLESS_SAME, UNLESS_USED, uninstalls, writeNote } from "./relay-note.ts";
+import {
+  addressOf,
+  allIn,
+  forget,
+  hostIn,
+  hostOf,
+  isOnePlace,
+  isPlaced,
+  nameOf,
+  namesake,
+  noteRelay,
+  openOrder,
+  type Ordered,
+  perhapsMoved,
+  placeOf,
+  readNote,
+  type Saved,
+  savedOf,
+  savedOnes,
+  seenAt,
+  UNLESS_SAME,
+  UNLESS_USED,
+  uninstalls,
+  writeNote,
+} from "./relay-note.ts";
 import { ANSWERED_BEFORE, howOrdered, orderRelay } from "./relay-order.ts";
 import {
   type Answering,
@@ -166,6 +190,8 @@ interface Put {
   addresses: string[];
   /** Where ssh goes, when nothing says that this is the same server. */
   elsewhere?: string;
+  /** What the note has of this server, where nothing but the name says that it is this one. */
+  byName?: Saved;
   /** What monadd calls now, and what becomes of that. */
   moving: Moving;
   /** The present relay was this same one, at the port that it had until now. */
@@ -173,12 +199,12 @@ interface Put {
   /** The command, to run it once more. */
   again: string;
   /** Notes where the relay is, for the commands that come later. */
-  keep(): Promise<void>;
+  keep(): void;
 }
 
 /** What the person reads before the yes. */
 function plan(
-  { look, host, port, allow, target, mine, moving, elsewhere, onlyIPv6 }: Omit<Put, "address" | "addresses" | "movedFrom" | "again" | "keep"> & { mine: boolean; onlyIPv6: boolean },
+  { look, host, port, allow, target, mine, moving, elsewhere, byName, onlyIPv6 }: Omit<Put, "address" | "addresses" | "movedFrom" | "again" | "keep"> & { mine: boolean; onlyIPv6: boolean },
 ): string {
   const there = look.computers.length - (mine ? 1 : 0);
   const more = allow.filter((each) => !look.computers.includes(each));
@@ -193,6 +219,7 @@ function plan(
     ...(look.firewall === "unknown" ? ["Whether the server has another firewall of its own. monad can see that only as root."] : []),
     ...(look.firewall === "other" ? [`Whether the server's own firewall (iptables or nftables, not ufw) lets port ${port} in. monad does not change that one, and says what to do if it does not.`] : []),
     ...(elsewhere === undefined ? [] : [`Whether ${host} leads to this server. ssh goes to ${elsewhere}, and monad cannot compare the two.`]),
+    ...(byName === undefined ? [] : perhapsMoved(byName)),
     `Whether your provider has a firewall in front of the server. monad cannot see one from there. If port ${port} is closed, it says so at the end.`,
     "Whether your phone reaches the server. That you try yourself at the end, in three steps.",
   ];
@@ -281,9 +308,9 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       say(`ssh does not take ${target}.`);
       return 1;
     }
-    const [note, saved] = [readNote(home), await savedOf(home, ssh)];
-    const known = addressOf(note, saved);
-    const named = flags.address ?? (saved?.named ? relayPlace(known ?? "")?.host : undefined);
+    const [noted, note] = [await savedOf(home, ssh), readNote(home)];
+    const known = addressOf(note, noted);
+    const named = flags.address ?? (noted?.named ? relayPlace(known ?? "")?.host : undefined);
     const host = named ?? sshHost;
     const other = `monad relay install ${target} --address <address>`;
     const where = isHost(host)
@@ -294,7 +321,7 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       return 1;
     }
     say(`monad signs in at ${target} with your own ssh. What you type there goes to ssh, and monad does not see it.`);
-    if (terminal.interactive && saved === undefined) {
+    if (terminal.interactive && noted === undefined) {
       say(
         "The first time, ssh says that it does not know this server and asks whether to go on: answer yes, the whole word. A password does not show while you type it. If the server wants a new password first, choose one, and sign in with it once more.",
       );
@@ -325,7 +352,12 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
     const { relay } = now.ways;
     const isHere = relay !== undefined && relay.address === at;
     const elsewhere = sshAddresses.some((each) => where.addresses.includes(each)) ? undefined : sshHost;
-    const moving = await movingTo(deps, now.ways, address, {
+    // Where the note has a relay here only by its name and none is here, it can be on the server to which the name led before. One without ssh stays
+    // in the note then. Of any other the note has nothing but that name, and it leads here now.
+    const isPerhapsIt = noted !== undefined && !isPlaced(noted) && look.relay !== "ours";
+    const saved = isPerhapsIt && noted.server === undefined ? undefined : noted;
+    const next: Saved = { server: target, address, ...(named === undefined ? {} : { named: true }), ...(elsewhere === undefined ? seenAt(host, where.addresses) : {}) };
+    const moving = await movingTo(deps, now.ways, next, {
       isSame: (other) => other === known || other === at,
       // Where the server got another address, the one from before leads nowhere. Its relay does not answer then, and no phone finds it there.
       isRenamed: isHere && look.port === port && elsewhere === undefined && !isSilent(relay),
@@ -334,7 +366,6 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
     if (isTooOld(deps, moving)) {
       return 1;
     }
-    const noted: Saved = { server: target, address, ...(named === undefined ? {} : { named: true }) };
     const put: Put = {
       look,
       target,
@@ -344,10 +375,11 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       address,
       addresses: where.addresses,
       elsewhere,
+      byName: isPerhapsIt ? saved : undefined,
       moving,
       movedFrom: isHere && look.port !== port ? look.port : undefined,
       again: `monad relay install ${target}${flags.address === undefined ? "" : ` --address ${host}`}${allow.map((each) => ` --allow ${each}`).join("")}`,
-      keep: () => noteRelay(home, noted, { known: saved, keeps: moving.move.keeps }),
+      keep: () => noteRelay(home, next, { at: where.addresses, known: saved, keeps: moving.move.keeps }),
     };
     const mine = own !== undefined && look.computers.includes(own);
     say(`\n${plan({ ...put, mine, onlyIPv6: where.addresses.every(isIPv6) })}`);
@@ -359,7 +391,7 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
     // monadd calls this relay: until then the note is of the one that it does call. What another command noted since the question is such a one.
     const late = readNote(home);
     if (late.saved === undefined) {
-      writeNote(home, { ...late, saved: noted });
+      writeNote(home, { ...late, saved: next });
     }
     if (!(await change(deps, ssh, look, ["install", String(port), computer, ...allow]))) {
       say(`That did not work. Above is what the server said. The same command can be run again, and monad relay uninstall ${target} makes sure that nothing is left there.`);
@@ -411,12 +443,13 @@ const forgetOrder = (host: string): string => `To have this computer forget that
 
 /** The server that a command is about: the one that it names, or the one that install used. `without` is what a person does who has no ssh to it. */
 function serverFor(deps: RelayDeps, flags: RelayFlags, command: string, without: (host: string) => string): string {
-  const { saved, ordered } = flags.server === undefined ? readNote(deps.home) : {};
-  const server = flags.server ?? saved?.server;
+  const note = flags.server === undefined ? readNote(deps.home) : {};
+  const server = flags.server ?? note.saved?.server;
   if (server !== undefined) {
     return server;
   }
-  const host = saved ? hostOf(saved) : ordered?.host;
+  const one = note.saved ?? note.ordered;
+  const host = one && nameOf(one, allIn(note));
   throw new Error(host === undefined ? `monad relay ${command} needs the server, such as root@203.0.113.5: this computer has installed none` : `${neverThere(host)} ${without(host)}`);
 }
 
@@ -510,45 +543,65 @@ async function endOf(deps: RelayDeps, ways: WaysResponse, isTheOne: (address: st
 
 /** For a server that is there no more: only this computer has something to take back. */
 async function forgetServer(deps: RelayDeps, flags: RelayFlags): Promise<number> {
+  const { control, home } = deps;
   const say = (text: string): void => deps.terminal.write(`${text}\n`);
-  const note = readNote(deps.home);
-  const [order, [present, before]] = [await openOrder(note), savedOnes(note)];
-  if (flags.server === undefined && present && (before || order !== undefined)) {
-    say(`This computer has a note of ${before && order !== undefined ? "three" : "two"} servers, so name the one that is gone. Nothing was changed.`);
-    say(`For the one with the relay at ${present.address}: monad relay uninstall ${nameOf(present)} --gone`);
-    if (before) {
-      say(`For the one from before, with the relay at ${before.address}: monad relay uninstall ${nameOf(before)} --gone`);
-    }
-    if (order !== undefined) {
-      say(`For the one that you ordered, whose relay monadd does not call yet: monad relay uninstall ${order} --gone`);
+  const note = readNote(home);
+  const all = [...savedOnes(note), openOrder(note)].filter((one) => one !== undefined);
+  const named = (one: Saved | Ordered): string => nameOf(one, allIn(note));
+  const sayWhich = (why: string): number => {
+    say(`This computer has a note of ${why}. Nothing was changed.`);
+    for (const one of all) {
+      const which = one === note.saved ? `one with the relay at ${one.address}` : one === note.before ? `one from before, with the relay at ${one.address}` : "one that you ordered, whose relay monadd does not call yet";
+      say(`For the ${which}: monad relay uninstall ${named(one)} --gone`);
     }
     return 1;
+  };
+  if (flags.server === undefined && all.length > 1) {
+    return sayWhich(`${all.length > 2 ? "three" : "two"} servers, so name the one that is gone`);
   }
-  const target = flags.server ?? (present ? nameOf(present) : note.ordered?.host);
+  const target = flags.server ?? (all[0] && named(all[0]));
   if (target === undefined) {
     throw new Error("monad relay uninstall needs the server, such as root@203.0.113.5: this computer has installed none");
   }
-  const host = target.split("@").at(-1) as string;
-  const relays = savedOnes(note);
-  // ssh is asked only where it has to say what its name for a server means. Who has a server without ssh may have none.
-  const saved = relays.find((one) => one.server === target) ?? relays.find((one) => hostOf(one) === host) ?? (host === order ? undefined : await savedAs(deps, target));
-  if (saved === undefined && note.ordered?.host !== host) {
+  const host = hostIn(target);
+  // First what monad itself calls it. ssh is asked only where it has to say what its name for a server means: who has a server without ssh may have none.
+  const found = [
+    (one: Saved | Ordered) => named(one) === target,
+    (one: Saved | Ordered) => hostOf(one) === host,
+    (one: Saved | Ordered) => isOnePlace(placeOf(one), { host }),
+  ]
+    .map((isIt) => all.filter(isIt))
+    .find((some) => some.length > 0);
+  if (found && found.length > 1) {
+    return sayWhich(`more than one server at ${host}, so name the one that is gone`);
+  }
+  const one = found?.[0] ?? (await savedAs(deps, target));
+  if (one === undefined) {
     say(`This computer has no note of ${target}, so there is nothing to forget. What monadd calls ends with monad device unexpose --relay.`);
     return 1;
   }
-  const now = await deps.control.ways();
+  const now = await control.ways();
   if (!now.ok) {
     say(whyNot(now));
     return 1;
   }
   // monadd can call the relay of an order already, where somebody ended the command before that was noted.
-  const end = await endOf(deps, now.ways, (address) => (saved ? address === addressOf(note, saved) : relayPlace(address)?.host === host));
-  say(`This computer forgets ${target}, and nothing is done there. If the server still runs, the relay on it does too, open to everybody.`);
+  const isTheOne = (address: string): boolean =>
+    "host" in one ? hostOf({ address }) === one.host && !savedOnes(note).some((each) => each.address === address) : address === addressOf(note, one);
+  const end = await endOf(deps, now.ways, isTheOne);
+  say(`This computer forgets ${named(one)}, and nothing is done there. If the server still runs, the relay on it does too, open to everybody.`);
   end?.text.forEach(say);
-  if (!(await agreed(deps, flags.yes, "uninstall")) || (end && !(await end.run()))) {
+  // One of the same name, where nobody can say whether it is the same server.
+  if (note.ordered && !("host" in one) && !isPlaced(one) && openOrder(note) === undefined) {
+    say(`The server that you ordered, ${note.ordered.host}, stays noted. ${forgetOrder(note.ordered.host)}`);
+  }
+  if (!(await agreed(deps, flags.yes, "uninstall"))) {
     return 1;
   }
-  forget(deps.home, { one: saved, order: await orderAt(deps.home, saved ? hostOf(saved) : host) });
+  if (end && !(await end.run())) {
+    return 1;
+  }
+  forget(home, one, true);
   return 0;
 }
 
@@ -569,10 +622,11 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
     return await forgetServer(deps, flags);
   }
   const note = flags.server === undefined ? readNote(home) : {};
-  const order = note.saved ? await openOrder(note) : undefined;
+  const open = note.saved && openOrder(note);
+  const order = open && nameOf(open, allIn(note));
   const isAnother = order === undefined ? "" : `The server that you ordered, ${order}, is another one. ${forgetOrder(order)}`;
   if (note.saved && note.before) {
-    const ends = (one: Saved, unless: string): string => `${one.server === undefined ? `delete its server at the provider, ${unless}, and then run: ` : ""}${uninstalls(one)}`;
+    const ends = (one: Saved, unless: string): string => `${one.server === undefined ? `delete its server at the provider, ${unless}, and then run: ` : ""}${uninstalls(one, allIn(note))}`;
     say("monad relay uninstall needs the server, because there are two. Nothing was changed.");
     say(`To end the old one, at ${note.before.address}: ${ends(note.before, UNLESS_SAME)}`);
     say(`To end the present one, at ${note.saved.address}: ${ends(note.saved, UNLESS_USED)}`);
@@ -594,7 +648,7 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
     const look = await lookAt(deps, ssh, target);
     if (!look) {
       say(
-        (await savedOf(home, ssh))
+        savedOnes(readNote(home)).some(({ server }) => server === target) || (await savedOf(home, ssh))
           ? `If that server is gone for good: monad relay uninstall ${target} --gone has this computer forget it.`
           : "If that server is gone for good, monad device unexpose --relay is all that is left to do.",
       );
@@ -639,6 +693,10 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
       say("If the provider runs the start script at each start of the server, and not only at the first, take it out of the server's settings there first. Or the relay is back after the next restart.");
     }
     end?.text.forEach(say);
+    const other = saved === undefined ? namesake(readNote(home), target) : undefined;
+    if (other !== undefined) {
+      say(`This computer's note is of another server by that name, which was at ${other.number}, and it stays. To end that one: monad relay uninstall ${other.ends}`);
+    }
     if (order !== undefined) {
       say(`This is not about the server that you ordered, ${order}. ${forgetOrder(order)}`);
     }
@@ -666,7 +724,7 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
       }
     }
     if (saved !== undefined) {
-      forget(home, { one: saved });
+      forget(home, saved);
     }
     return 0;
   } finally {
@@ -725,7 +783,7 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
     const isSame = before !== undefined && before.address === saved?.address;
     if (before !== undefined && (isSame || !callsOf(now.ways).includes(before.address))) {
       say(
-        `There is a note here of the relay from before too, ${isSame ? `on ${nameOf(before)}, which had the same address` : `at ${before.address}, and monadd does not call that one`}. ${before.server === undefined ? `If the server still runs, delete it at the provider, ${UNLESS_SAME}. Then this computer forgets it with` : "This takes it off its server"}: ${uninstalls(before)}`,
+        `There is a note here of the relay from before too, ${isSame ? `on ${nameOf(before, allIn(note))}, which had the same address` : `at ${before.address}, and monadd does not call that one`}. ${before.server === undefined ? `If the server still runs, delete it at the provider, ${UNLESS_SAME}. Then this computer forgets it with` : "This takes it off its server"}: ${uninstalls(before, allIn(note))}`,
       );
     }
     if (ordered !== undefined) {

@@ -1,6 +1,6 @@
 import { relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import { addressesOf, type Asked, askRelay, isSameHost, NOT_LET_IN, placeText } from "./relay-ask.ts";
-import { noteRelay, openOrder, type Ordered, readNote, type Saved, savedOnes, writeNote } from "./relay-note.ts";
+import { allIn, hostIn, hostOf, isOnePlace, isPlaced, nameOf, noteRelay, openOrder, type Ordered, perhapsMoved, placeOf, readNote, type Saved, savedOnes, seenAt, writeNote } from "./relay-note.ts";
 import { FIRST_LINE, LAST_LINE, pastedScript, scriptFacts } from "./relay-paste.ts";
 import {
   agreed,
@@ -49,8 +49,8 @@ interface Plan extends Moving {
   isCalled: boolean;
   /** What install noted of it. */
   saved?: Saved;
-  /** The order of another server is open and stays so, because this one is in the note as a relay. Any other one takes its place there. */
-  isBesideOrder: boolean;
+  /** The open order of another server, whose place in the note this one takes. */
+  replaces?: Ordered;
   /** Where its relay is looked for, in this order. */
   ports: readonly number[];
   /** What the person is to read of it, and whether he has to say yes to it. */
@@ -80,9 +80,9 @@ For one that you still have to order, without ssh:
 export const ANSWERED_BEFORE =
   'It answered before. The server\'s page at the provider shows whether the server runs, and whether a firewall is in front of it. Its "Console" leads into the server, where systemctl status monad-relay says how the relay is. If that cannot be mended, monad relay install leads through the order of another one.';
 
-/** Those of these addresses that are at this host. */
+/** Those of these addresses that lead to this host now. */
 async function areAt(addresses: readonly string[], host: string): Promise<string[]> {
-  const isThere = await Promise.all(addresses.map((address) => isSameHost(hostIn(address), host)));
+  const isThere = await Promise.all(addresses.map((address) => isSameHost(hostOf({ address }), host)));
   return addresses.filter((_, index) => isThere[index]);
 }
 
@@ -309,45 +309,62 @@ ${scriptFacts(script)}${
       return this.say(whyNot(now));
     }
     const calls = callsOf(now.ways);
+    const there = host === undefined ? undefined : { host, at: await addressesOf(host) };
+    const byHost = host === undefined ? [] : await areAt(calls, host);
     const note = readNote(home);
-    const [{ ordered }, noted] = [note, savedOnes(note)];
-    const here = host === undefined ? [] : await areAt(calls, host);
-    const [at] = host === undefined ? [] : await areAt(noted.map(({ address }) => address), host);
-    const saved = noted.find(({ address }) => address === at);
+    const saved = there && savedOnes(note).find((one) => isOnePlace(placeOf(one), there));
+    // Of a relay that install noted the note says which server has it, and its name can lead to this one only since a moment ago.
+    const here = calls.filter((address) => {
+      const one = savedOnes(note).find((each) => each.address === address);
+      return one === undefined ? byHost.includes(address) : one === saved;
+    });
     // Where nobody named a port: those in the script of the order, or first the one at which the relay was found before.
     let { ports } = this.flags;
-    if (this.flags.port === undefined && ordered !== undefined && ordered.host === host) {
-      ports = ordered.ports;
+    if (this.flags.port === undefined && note.ordered !== undefined && note.ordered.host === host) {
+      ports = note.ordered.ports;
     } else if (this.flags.port === undefined) {
-      const before = relayPlace(at ?? here[0] ?? "")?.port;
+      const before = relayPlace(saved?.address ?? here[0] ?? "")?.port;
       ports = before === undefined ? ports : [...new Set([before, ...ports])];
     }
-    const address = host === undefined ? undefined : placeText(host, ports[0] as number);
-    const moving = await movingTo(this.deps, now.ways, address, { isSame: (other) => here.includes(other), saved });
+    const next = there && this.noted(there.host, ports[0] as number, there.at, saved);
+    const moving = await movingTo(this.deps, now.ways, next, { isSame: (other) => here.includes(other), saved });
     if (isTooOld(this.deps, moving)) {
       return undefined;
     }
     const present = now.ways.relay?.address;
     const isPresent = present !== undefined && here.includes(present);
-    const open = await openOrder(note);
-    const other = open === undefined || (host !== undefined && (await isSameHost(host, open))) ? undefined : open;
-    const replaces = saved === undefined ? other : undefined;
+    const open = openOrder(note);
+    const replaces = saved || (open && there && isOnePlace(placeOf(open), there)) ? undefined : open;
+    const isLeft = moving.left.length > 0 || replaces !== undefined;
     return {
       ...moving,
       saved,
-      isBesideOrder: other !== undefined && replaces === undefined,
+      replaces,
       ports,
       isCalled: here.length > 0,
-      asks: present !== undefined && present !== address && !moving.isRenamed,
+      asks: present !== undefined && present !== next?.address && !moving.isRenamed,
       changes: [
-        ...(isPresent && hostIn(present) === host ? [`${host} is the server whose relay monadd calls already.`] : []),
-        ...whatChanges(moving, address),
+        ...(isPresent && hostOf({ address: present }) === host ? [`${host} is the server whose relay monadd calls already.`] : []),
+        ...whatChanges(moving, next?.address),
         ...(replaces === undefined
           ? []
-          : [`The server that you ordered before, ${replaces}, is noted no more then, because monad notes one order at a time. If a server runs there, it goes on, and costs what it costs, until you delete it at the provider.`]),
-        ...(isPresent && moving.left.length === 0 && replaces === undefined ? ["Nothing is left behind by this, so keep that server."] : []),
+          : [
+              `The server that you ordered before, ${nameOf(replaces, [...allIn(note), next])}, is noted no more then, because monad notes one order at a time. If a server runs there, it goes on, and costs what it costs, until you delete it at the provider.`,
+            ]),
+        ...(saved ? perhapsMoved(saved) : []),
+        ...(isPresent && !isLeft && (saved === undefined || isPlaced(saved)) ? ["Nothing is left behind by this, so keep that server."] : []),
       ],
     };
+  }
+
+  /**
+   * What is to be noted of a relay at this place. ssh is not asked here where it goes, so for a server of ssh the numbers are kept only where the note
+   * has them already or they are in its name.
+   */
+  private noted(host: string, port: number, at: readonly string[], saved: Saved | undefined): Saved {
+    const server = saved?.server;
+    const isThere = server === undefined || saved?.at !== undefined || at.includes(hostIn(server));
+    return { ...(server === undefined ? {} : { server }), address: placeText(host, port), named: true, ...(isThere ? seenAt(host, at) : {}) };
   }
 
   // -------------------------------------------------------------- the server is there
@@ -371,7 +388,7 @@ ${scriptFacts(script)}${
     if (!plan) {
       return 1;
     }
-    const { ports, changes, asks, saved, isBesideOrder } = plan;
+    const { ports, changes, asks, saved } = plan;
     if (this.flags.address !== undefined && !(isOrdered && terminal.interactive)) {
       this.say(`This has your phones and this computer meet at the server ${host}${saved?.server === undefined ? ", on which monad's start script made a relay" : ""}.`);
       this.say(`${this.whatItMeans(ports, changes).join("\n")}\n`);
@@ -386,8 +403,14 @@ ${scriptFacts(script)}${
       }
     }
     const name = await ownName(this.deps);
+    const ordered: Ordered = { host, ports: [...ports], ...seenAt(host, place.addresses) };
+    const note = readNote(home);
+    const open = openOrder(note);
+    const other = open && !isOnePlace(placeOf(open), placeOf(ordered)) ? open : undefined;
+    // A server that is in the note as a relay needs no place as an order, so that of another one stays.
+    const isBesideOrder = saved !== undefined && other !== undefined;
     if (!isBesideOrder) {
-      writeNote(home, { ...readNote(home), ordered: { host, ports: [...ports] } });
+      writeNote(home, { ...note, ordered });
     }
 
     const { forMs, pauseMs, wordMs } = this.deps.order ?? ORDER_MS;
@@ -412,16 +435,16 @@ ${scriptFacts(script)}${
   }
 
   private async call(host: string, { port, answers }: { port: number; answers: Asked[] }, plan: Plan, name: string): Promise<number> {
-    const address = placeText(host, port);
-    const again = this.byAddress(host, [port]);
     const { saved } = plan;
-    const server = saved?.server;
+    const relay = this.noted(host, port, answers.map((each) => each.address), saved);
+    const { address, server } = relay;
+    const again = this.byAddress(host, [port]);
     this.say(`A relay answers at port ${port}. Now monadd calls it.`);
     return await haveItCalled(this.deps, {
       address,
       answers,
       moving: plan,
-      keep: () => noteRelay(this.deps.home, { ...(server === undefined ? {} : { server }), address, named: true }, { known: saved, keeps: plan.move.keeps }),
+      keep: () => noteRelay(this.deps.home, relay, { at: answers.map((each) => each.address), known: saved, keeps: plan.move.keeps }),
       words: {
         runs: [`The relay runs, and this computer reaches it at ${address}.`],
         refused: `A relay of monad's answers at ${address}, but it does not let this computer in. Either that is another one than yours, or the start script of that server was made without the name of this computer: ${name}.`,
@@ -461,8 +484,6 @@ Where that file has nothing of monad's, look into the system's log: journalctl -
 ${end}`;
   }
 }
-
-const hostIn = (address: string): string => relayPlace(address)?.host ?? "";
 
 const minutesText = (ms: number): string => {
   const minutes = Math.round(ms / 60_000);

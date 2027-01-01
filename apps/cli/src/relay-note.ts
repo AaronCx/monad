@@ -1,8 +1,9 @@
 import { readFileSync, rmSync } from "node:fs";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { replaceOwnFile } from "@aaroncx/engine";
 import { RelayAddressSchema, relayPlace } from "@aaroncx/protocol";
-import { isSameHost, placeText } from "./relay-ask.ts";
+import { addressesOf, placeText } from "./relay-ask.ts";
 import { isSshTarget, type Ssh } from "./ssh.ts";
 
 /** $MONAD_HOME/relay.json: what `monad relay install` noted, for the commands that come later (decision record 0023, "A server by one command"). Nothing in it is a secret. */
@@ -15,6 +16,8 @@ export interface Saved {
   address: string;
   /** Somebody named the host in `address`, for instance because ssh goes another way. It stays until he names another one. */
   named?: true;
+  /** Where a name in `address` led when the relay was seen there, as numbers, and ssh too where there is a `server`. An older note does not have it. */
+  at?: string[];
 }
 
 /** A server that somebody ordered with monad's start script in it, and whose relay did not answer yet. */
@@ -22,6 +25,8 @@ export interface Ordered {
   host: string;
   /** Those that stand in its script, in that order. */
   ports: number[];
+  /** Where a name in `host` led when this was noted. */
+  at?: string[];
 }
 
 export interface Note {
@@ -34,15 +39,19 @@ export interface Note {
 
 const notePath = (home: string): string => join(home, "relay.json");
 
+const areNumbers = (at: unknown): boolean => at === undefined || (Array.isArray(at) && at.length > 0 && at.every((each) => typeof each === "string" && isIP(each) !== 0));
+
 /** One of the two relays as the file has it, or undefined where it is not that. The file may have been edited, and `server` goes to ssh. */
-function savedIn({ server, address, named }: Partial<Saved>): Saved | undefined {
-  return (server === undefined || (typeof server === "string" && isSshTarget(server))) && RelayAddressSchema.safeParse(address).success
-    ? { ...(server === undefined ? {} : { server }), address: address as string, ...(named === true ? { named } : {}) }
+function savedIn({ server, address, named, at }: Partial<Saved>): Saved | undefined {
+  return (server === undefined || (typeof server === "string" && isSshTarget(server))) && RelayAddressSchema.safeParse(address).success && areNumbers(at)
+    ? { ...(server === undefined ? {} : { server }), address: address as string, ...(named === true ? { named } : {}), ...(at && { at }) }
     : undefined;
 }
 
-function orderedIn({ host, ports }: Partial<Ordered>): Ordered | undefined {
-  return typeof host === "string" && Array.isArray(ports) && ports.length > 0 && ports.every((port) => relayPlace(placeText(host, port)) !== undefined) ? { host, ports } : undefined;
+function orderedIn({ host, ports, at }: Partial<Ordered>): Ordered | undefined {
+  return typeof host === "string" && Array.isArray(ports) && ports.length > 0 && ports.every((port) => relayPlace(placeText(host, port)) !== undefined) && areNumbers(at)
+    ? { host, ports, ...(at && { at }) }
+    : undefined;
 }
 
 export function readNote(home: string): Note {
@@ -82,46 +91,98 @@ export function writeNote(home: string, { ordered, ...note }: Note): void {
 /** The relays in the note, the present one first. */
 export const savedOnes = ({ saved, before }: Note): Saved[] => [saved, before].filter((one) => one !== undefined);
 
+/** All that is in the note, and the present relay has the first place also where there is none. */
+export const allIn = ({ saved, before, ordered }: Note): (Saved | Ordered | undefined)[] => [saved, before, ordered];
+
+/** Whether two notes are of the same thing. What is read anew is never the same object. */
+const isEntry = (one: Saved | Ordered | undefined, other: Saved | Ordered | undefined): boolean =>
+  one !== undefined && other !== undefined && serverOf(one) === serverOf(other) && addressIn(one) === addressIn(other) && one.at?.join() === other.at?.join();
+const serverOf = (one: Saved | Ordered): string | undefined => ("host" in one ? undefined : one.server);
+const addressIn = (one: Saved | Ordered): string => ("host" in one ? one.host : one.address);
+
 /** Those in the note that are none of these. */
-export const othersThan = (note: Note, ...these: (Saved | undefined)[]): Saved[] => savedOnes(note).filter((one) => !these.some((each) => each?.server === one.server && each?.address === one.address));
+export const othersThan = (note: Note, ...these: (Saved | Ordered | undefined)[]): Saved[] => savedOnes(note).filter((one) => !these.some((each) => isEntry(each, one)));
 
 /** The same, and the one at `address` is the first where it is among them. */
 export const withFirst = (relays: Saved[], address: string | undefined): Saved[] => [...relays.filter((one) => one.address === address), ...relays.filter((one) => one.address !== address)];
 
-/** A server that was ordered and whose relay never answered. One of those that are in the note with a relay, by another name, is none. */
-export async function openOrder(note: Note): Promise<string | undefined> {
-  const host = note.ordered?.host;
-  return host === undefined || (await Promise.all(savedOnes(note).map((one) => isSameHost(hostOf(one), host)))).includes(true) ? undefined : host;
+// ---------------------------------------------------------------- which server it is
+
+/** A host as it is written, and the numbers to which that led when somebody looked. */
+export interface Place {
+  host: string;
+  at?: readonly string[];
 }
 
-/** The open order, where that is of the server at `host`, by whatever name. To look names up can take a while, so who writes the note reads it behind this. */
-export async function orderAt(home: string, host: string): Promise<string | undefined> {
-  const { ordered } = readNote(home);
-  return ordered !== undefined && (await isSameHost(host, ordered.host)) ? ordered.host : undefined;
+/** What a note keeps of that. A number leads to itself. */
+export const seenAt = (host: string, at: readonly string[]): { at?: string[] } => (isIP(host) === 0 && at.length > 0 ? { at: [...at] } : {});
+
+const numbersOf = ({ host, at }: Place): readonly string[] | undefined => (isIP(host) !== 0 ? [host] : at?.length ? at : undefined);
+
+/**
+ * Whether two places are one server. Nothing else decides that: a name can lead to another server by now, so what counts is where it led when the
+ * relay was seen there, and never where it leads today. Where a note does not have that, only the same name is the same server.
+ */
+export function isOnePlace(one: Place, other: Place): boolean {
+  const [numbers, others] = [numbersOf(one), numbersOf(other)];
+  return numbers && others ? numbers.some((each) => others.includes(each)) : one.host === other.host;
+}
+
+/** What phones are told, and where that led when the relay was seen there. */
+const toldPlace = (one: Saved | Ordered): Place => ({ host: hostOf(one), at: one.at });
+
+/** Whether the note says where its address led. */
+export const isSeen = (one: Saved | Ordered): boolean => numbersOf(toldPlace(one)) !== undefined;
+
+/** Where a server in the note is. Where its address is not seen it goes by what ssh calls it, because that is the person's word for the server itself. */
+export function placeOf(one: Saved | Ordered): Place {
+  const server = serverOf(one);
+  return !isSeen(one) && server !== undefined ? { host: hostIn(server) } : toldPlace(one);
+}
+
+/** Whether the note says where it is, and not only what it is called. */
+export const isPlaced = (one: Saved | Ordered): boolean => numbersOf(placeOf(one)) !== undefined;
+
+/** Where nobody can say whether a server in the note is still the one that its name leads to. */
+export const perhapsMoved = (one: Saved): string[] =>
+  isPlaced(one) ? [] : [`monad cannot tell whether ${hostOf(one)} led to another server until now. If it did, that one goes on, and costs what it costs, until you end it at its provider.`];
+
+/** A server that was ordered and whose relay never answered. One of those that are in the note with a relay, by another name, is none. */
+export function openOrder(note: Note): Ordered | undefined {
+  const { ordered } = note;
+  return ordered && savedOnes(note).some((one) => isOnePlace(placeOf(one), placeOf(ordered))) ? undefined : ordered;
 }
 
 /**
- * Notes where the relay is now. `known` is what the note had of that server until now. Of the others the one that monadd `keeps` beside it is the one
- * from before then, or else the last one. An order of another server that is still open stays.
+ * Notes where the relay is now, which answered at `at`. `known` is what the note had of that server until now. Of the others the one that monadd
+ * `keeps` beside it is the one from before then, or else the last one. An order of another server that is still open stays.
  */
-export async function noteRelay(home: string, saved: Saved, { known, keeps }: { known?: Saved; keeps?: string }): Promise<void> {
-  const done = await orderAt(home, hostOf(saved));
-  const note = readNote(home);
-  writeNote(home, { saved, before: withFirst(othersThan(note, known, saved), keeps)[0], ordered: note.ordered?.host === done ? undefined : note.ordered });
+export function noteRelay(home: string, saved: Saved, { at, known, keeps }: { at: readonly string[]; known?: Saved; keeps?: string }): void {
+  const { ordered, ...note } = readNote(home);
+  const isDone = ordered !== undefined && isOnePlace(placeOf(ordered), { host: hostOf(saved), at });
+  writeNote(home, { saved, before: withFirst(othersThan(note, known, saved), keeps)[0], ordered: isDone ? undefined : ordered });
 }
 
-/** Takes one of the two out of the note as that is now, or the order of the server at `order`. All else in it stays, whoever noted it. */
-export function forget(home: string, { one, order }: { one?: Saved; order?: string }): void {
-  const note = readNote(home);
+/** Takes one out of the note as that is now. All else in it stays, whoever noted it. Where the server itself is gone, its order goes too, if it is surely the same. */
+export function forget(home: string, one: Saved | Ordered, isGone = false): void {
+  const { ordered, ...note } = readNote(home);
   const [saved, before] = othersThan(note, one);
-  writeNote(home, { saved, before, ordered: note.ordered?.host === order ? undefined : note.ordered });
+  writeNote(home, { saved, before, ordered: isEntry(ordered, one) || (isGone && ordered && isPlaced(one) && isOnePlace(placeOf(one), placeOf(ordered))) ? undefined : ordered });
 }
 
 /** What install noted of the server that ssh goes to for its target. */
 export async function savedOf(home: string, ssh: Ssh): Promise<Saved | undefined> {
-  for (const one of savedOnes(readNote(home))) {
-    // Without a server no name that ssh has for it is known here, only where it is.
-    if (await (one.server === undefined ? isSameHost((await ssh.host()) ?? "", hostOf(one)) : ssh.isAlso(one.server))) {
+  const relays = savedOnes(readNote(home));
+  const here = relays.length === 0 ? undefined : await ssh.way();
+  if (here === undefined) {
+    return relays.find((one) => one.server === ssh.target);
+  }
+  const now = { host: here.host, at: await addressesOf(here.host) };
+  for (const one of relays) {
+    const its = one.server === undefined ? undefined : await ssh.way(one.server);
+    // What the note says counts first. Without it only the person's settings say where ssh goes for a name of theirs, and that as they are today.
+    const place = its === undefined || one.at || its.host === hostOf(one) ? toldPlace(one) : its.host === here.host ? now : { host: its.host, at: await addressesOf(its.host) };
+    if ((its === undefined || its.over === here.over) && isOnePlace(place, now)) {
       return one;
     }
   }
@@ -135,14 +196,18 @@ export async function savedOf(home: string, ssh: Ssh): Promise<Saved | undefined
 export const addressOf = ({ saved }: Note, one: Saved | undefined): string | undefined =>
   one !== undefined && saved?.address === one.address && othersThan({ saved }, one).length > 0 ? undefined : one?.address;
 
-export const hostOf = ({ address }: Saved): string => relayPlace(address)?.host ?? address;
+export const hostOf = (one: Saved | Ordered): string => ("host" in one ? one.host : (relayPlace(one.address)?.host ?? one.address));
+
+/** The host in what ssh takes for a server. */
+export const hostIn = (server: string): string => server.slice(server.lastIndexOf("@") + 1);
 
 /** What install noted of the relay at `address`, or undefined where it did not put it there. */
-function savedAt(home: string, address: string): Saved | undefined {
+function savedAt(home: string, address: string): { one: Saved; ends(isGone?: boolean): string } | undefined {
   try {
     const note = readNote(home);
     // monadd can call the relay of an order already, where somebody ended the command before that was noted.
-    return savedOnes(note).find((one) => one.address === address) ?? (note.ordered?.host === hostOf({ address }) ? { address } : undefined);
+    const one = savedOnes(note).find((each) => each.address === address) ?? (note.ordered?.host === hostOf({ address }) ? { address } : undefined);
+    return one && { one, ends: (isGone) => uninstalls(one, allIn(note), isGone) };
   } catch {
     // Said by the commands that need the note.
     return undefined;
@@ -153,10 +218,29 @@ function savedAt(home: string, address: string): Saved | undefined {
  * The command that ends a relay that install noted. Where nobody can sign in, because the server is gone or came without ssh, it only has this computer
  * forget it.
  */
-export const uninstalls = (one: Saved, isGone = false): string => `monad relay uninstall ${nameOf(one)}${isGone || one.server === undefined ? " --gone" : ""}`;
+export const uninstalls = (one: Saved, all: ReturnType<typeof allIn>, isGone = false): string => `monad relay uninstall ${nameOf(one, all)}${isGone || one.server === undefined ? " --gone" : ""}`;
 
-/** What a command takes for a server that install noted. Without a name for ssh that is its address, which goes with --gone. */
-export const nameOf = (one: Saved): string => one.server ?? hostOf(one);
+/**
+ * What a command takes for a server out of `all` in the note. Without a name for ssh that is its address, which goes with --gone. Where a name was led
+ * from one server to another and both have it, it is the number at which this one was. By ssh the name gets to the present one, so that one keeps it.
+ */
+export function nameOf(one: Saved | Ordered, all: ReturnType<typeof allIn>): string {
+  const [server, [number]] = [serverOf(one), numbersOf(toldPlace(one)) ?? []];
+  const others = all.filter((other) => other !== undefined && !isEntry(other, one)) as (Saved | Ordered)[];
+  if (server === undefined) {
+    return number !== undefined && others.some((other) => hostOf(other) === hostOf(one)) ? number : hostOf(one);
+  }
+  return number !== undefined && !isEntry(all[0], one) && others.some((other) => serverOf(other) === server) ? byNumber(server, number) : server;
+}
+
+const byNumber = (server: string, number: string): string => `${server.slice(0, server.lastIndexOf("@") + 1)}${number}`;
+
+/** What the note has of another server by the same name as `target`, which led to that one before, and the number at which it was. */
+export function namesake(note: Note, target: string): { number: string; ends: string } | undefined {
+  const one = savedOnes(note).find((each) => each.at && (each.server === target || hostOf(each) === hostIn(target)));
+  const number = one?.at?.[0];
+  return number === undefined ? undefined : { number, ends: one?.server === undefined ? `${number} --gone` : byNumber(one.server, number) };
+}
 
 /** Behind every word to delete a server, because one that is deleted does not come back: the start script can have let in another computer too. */
 export const UNLESS_USED = "unless another computer of yours uses it";
@@ -169,27 +253,27 @@ export const UNLESS_SAME = "unless the new relay is on it, because it only got a
  * something to end (stillToEnd), and one that is `gone` takes no ssh.
  */
 export function endsOldLine(home: string, address: string, old: "answers" | "silent" | "gone"): string {
-  const one = savedAt(home, address);
-  return one && one.server === undefined && old === "answers"
-    ? `delete the server of the old one at the provider, ${UNLESS_USED}, and then this ends the line to it: ${uninstalls(one)}`
-    : `this ends the line to the old one: ${one === undefined ? `monad device unexpose --relay ${address}` : uninstalls(one, old === "gone")}`;
+  const saved = savedAt(home, address);
+  return saved && saved.one.server === undefined && old === "answers"
+    ? `delete the server of the old one at the provider, ${UNLESS_USED}, and then this ends the line to it: ${saved.ends()}`
+    : `this ends the line to the old one: ${saved?.ends(old === "gone") ?? `monad device unexpose --relay ${address}`}`;
 }
 
 /** What is to do besides where the old relay at `address` does not answer and its server can still run. `isNeeded` while a phone has not heard of the new one. */
 export function stillToEnd(home: string, address: string, isNeeded: boolean): string[] {
-  const one = savedAt(home, address);
+  const saved = savedAt(home, address);
   const ifItRuns = "If the server of the old one still runs,";
   const once = "Once every phone has heard of the new one,";
-  if (one === undefined || (one.server !== undefined && !isNeeded)) {
+  if (saved === undefined || (saved.one.server !== undefined && !isNeeded)) {
     return [];
   }
-  return one.server !== undefined
-    ? [`${ifItRuns} what monad put there is open to everybody. ${once} this takes it off and ends the line: ${uninstalls(one)}`]
-    : [`${ifItRuns} it costs what it costs. ${isNeeded ? `${once} delete` : "Delete"} it at the provider, ${UNLESS_SAME}.${isNeeded ? ` Then run: ${uninstalls(one)}` : ""}`];
+  return saved.one.server !== undefined
+    ? [`${ifItRuns} what monad put there is open to everybody. ${once} this takes it off and ends the line: ${saved.ends()}`]
+    : [`${ifItRuns} it costs what it costs. ${isNeeded ? `${once} delete` : "Delete"} it at the provider, ${UNLESS_SAME}.${isNeeded ? ` Then run: ${saved.ends()}` : ""}`];
 }
 
 /** The command that makes the relay at `address` the present one again, while monadd still calls it beside another one. */
 export function goesBackTo(home: string, address: string): string {
-  const one = savedAt(home, address);
+  const one = savedAt(home, address)?.one;
   return one === undefined ? `monad device expose --relay ${address}` : `monad relay install ${one.server ?? `--address ${hostOf(one)}`}`;
 }

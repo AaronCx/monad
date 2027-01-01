@@ -11,9 +11,10 @@ import { onFakeServer } from "./fake-server.ts";
  * for CI only, where this computer is thrown away afterwards.
  *
  * In <dir>: `host` is what `ssh -G` says for HostName, but for the targets that the file `elsewhere` names, one on a line, which lead to
- * another server; `ssh-calls` gets a line for each call, without the command; a file `ssh-fails` makes each sign-in fail; `says-only` is all that
- * the server says to everybody; `new-password` stands for a server that wants a new password first, which the first sign-in with a terminal
- * gives it, unless the file says "mistyped".
+ * another server, and with a file `as-typed` it is the host in the target, as for a person without settings of his own; `ssh-calls` gets a
+ * line for each call, without the command; a file `ssh-fails` makes each sign-in fail; `says-only` is all that the server says to everybody;
+ * `new-password` stands for a server that wants a new password first, which the first sign-in with a terminal gives it, unless the file says
+ * "mistyped".
  */
 
 const args = process.argv.slice(2);
@@ -36,7 +37,8 @@ const last = /(?:look|install|allow|uninstall)(?: [\w-]+)*$/.exec(command.join("
 appendFileSync(join(state, "ssh-calls"), `${[...shown, last].join(" ").trim()}\n`);
 if (flags.includes("-G")) {
   const elsewhere = has("elsewhere") && readFileSync(join(state, "elsewhere"), "utf8").split("\n").includes(target ?? "");
-  console.log(`user me\nhostname ${elsewhere ? "198.51.100.7" : readFileSync(join(state, "host"), "utf8").trim()}\nport 22`);
+  const host = has("as-typed") ? (target ?? "").split("@").at(-1) : readFileSync(join(state, "host"), "utf8").trim();
+  console.log(`user me\nhostname ${elsewhere ? "198.51.100.7" : host}\nport 22`);
   process.exit(0);
 }
 if (flags.some((flag) => flag.startsWith("-O "))) {

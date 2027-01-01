@@ -376,7 +376,7 @@ describe.skipIf(process.platform === "win32")("a name of one's own for the serve
     await starts(pastedScript(ports, [name]));
     expect((await order(["3", "127.0.0.1"])).code).toBe(0);
     const { code, text } = await order(["y"], { address: OWN_NAME });
-    expect({ code, told, note: note() }).toEqual({ code: 0, told: [`127.0.0.1:${port}`, `${OWN_NAME}:${port}`], note: { address: `${OWN_NAME}:${port}`, named: true } });
+    expect({ code, told, note: note() }).toEqual({ code: 0, told: [`127.0.0.1:${port}`, `${OWN_NAME}:${port}`], note: { address: `${OWN_NAME}:${port}`, named: true, at: ["127.0.0.1"] } });
     const [plan = "", end = ""] = text.split(GO_ON);
     expect(plan).not.toMatch(GONE);
     expect(plan).toContain(`\n${OWN_NAME} leads to the server that your phones know as 127.0.0.1:${port}. A phone that knows it by that goes on finding this computer there, and hears of the new name then.\nNothing is left behind by this, so keep that server.\n`);
@@ -400,7 +400,7 @@ describe.skipIf(process.platform === "win32")("a name of one's own for the serve
     const there = "root@127.0.0.1";
     expect((await say(installRelay, ["y"], { server: there, port })).code).toBe(0);
     const { code, text } = await order(["y"], { address: OWN_NAME, ports });
-    expect({ code, told: told.at(-1), note: note() }).toEqual({ code: 0, told: `${OWN_NAME}:${port}`, note: { server: there, address: `${OWN_NAME}:${port}`, named: true } });
+    expect({ code, told: told.at(-1), note: note() }).toEqual({ code: 0, told: `${OWN_NAME}:${port}`, note: { server: there, address: `${OWN_NAME}:${port}`, named: true, at: ["127.0.0.1"] } });
     expect(text).not.toMatch(GONE);
     expect(text).not.toContain("start script");
     expect(text).not.toContain("never signed in");
