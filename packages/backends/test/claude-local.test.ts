@@ -592,6 +592,8 @@ testThere("which settings of an administrator lead away, by the file that has th
     expect([name, away({ env: { [name]: "1" } })]).toEqual([name, `administrator/managed-settings.json sets ${name}.`]);
   }
   expect(away({ apiKeyHelper: "/usr/local/bin/key" })).toBe("administrator/managed-settings.json sets apiKeyHelper.");
+  // Nobody knows before the start what such a program will say.
+  expect(away({ policyHelper: { path: "/usr/local/bin/company-policy" } })).toBe("administrator/managed-settings.json sets policyHelper.");
   expect(away({ env: { ANTHROPIC_BASE_URL: "x" } }, "administrator/managed-settings.d/10-net.json")).toBe("administrator/managed-settings.d/10-net.json sets ANTHROPIC_BASE_URL.");
   expect(away({ env: { ANTHROPIC_BASE_URL: "x" } }, "home/.claude/remote-settings.json")).toBe("home/.claude/remote-settings.json sets ANTHROPIC_BASE_URL.");
   expect(away("{ not json")).toBe("monad cannot read administrator/managed-settings.json.");

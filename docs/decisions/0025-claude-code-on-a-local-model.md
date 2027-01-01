@@ -101,7 +101,8 @@ never sends the person's sign-in. With the address alone it does.
 gives back what the person had set for `NO_PROXY`.
 
 **It does not start under an administrator's settings that lead elsewhere:** an address, a key, a helper for keys, a proxy, a cloud provider or telemetry in `managed-settings.json`, its folder or
-`remote-settings.json`. These stand above all that monad can set. NOT SEEN: settings that a device management keeps in the system.
+`remote-settings.json`. These stand above all that monad can set. Since 2027-01-01 so do the same in what a device management of a Mac keeps, and a program that
+says at each start what else is set (`policyHelper`), whatever it says (record 0018).
 
 ### What such a session is not
 

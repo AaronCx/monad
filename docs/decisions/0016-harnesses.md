@@ -187,9 +187,9 @@ the words that the list of the next AIs uses too (record 0026).
 | opencode | No `receiver`. The chosen model decides it, and its `description` says it: `Anthropic gets this whole chat. ...` (record 0021) |
 | monad's own loop, Claude Code on a local model | No `receiver`. `provider` says it (records 0017 and 0025) |
 
-- **Elsewhere** is a setting of the person's or of an administrator's with another address, or a file of those that monad cannot read (`otherAddress`, record 0018),
-  read for each list. And it is a sign-in with another company that has Claude's models, or with a gateway, which the look at Claude Code hears beside
-  the word for its state. It is "may" because a file that cannot be read says nothing for certain. The phone never learns which file or address it is.
+- **Elsewhere** is a setting of the person's or of an administrator's with another address, those of a Mac's device management among them, a program that
+  says at each start what an administrator sets, or a file of those that monad cannot read (`otherAddress`, record 0018), read for each list. And it is a
+  sign-in with another company that has Claude's models, or with a gateway, which the look at Claude Code hears beside the word for its state. It is "may" because a file that cannot be read says nothing for certain. The phone never learns which file or address it is.
 - **Absent is not known:** before the first look at Claude Code has ended, of a program that `MONAD_BACKEND_CMD` put in its place, and from an older monadd.
   There is no capability for it, since an app has nothing to send.
 - **Nor is it known from an old look.** `state` is advice and can be of last week, this is not: somebody can have signed in with another company
@@ -197,8 +197,8 @@ the words that the list of the next AIs uses too (record 0026).
   second one a moment later has it, which is how the app reads the list as a session is set up (at once, and two seconds later). The sentence with "may"
   promises nothing and stays. Waiting for the look in the request would hold up each connection of a phone, whose first question is this one.
 - **No file of a project changes it,** in a registered folder, a copy or a picked folder (record 0007, "What a project brings").
-- **Not seen:** an address that a device management or the registry of Windows gives, and a proxy that opens the connection. A setting that changes
-  between the list and the start is in the next list only.
+- **Not seen:** an address that the registry of Windows gives, and a proxy that opens the connection. A setting that changes between the list and the start
+  is in the next list only.
 - **On Windows** the home folder is that of `USERPROFILE`, as Claude Code gets no `HOME` there (record 0005), and an administrator's folder is read. The profile that
   Anthropic's programs share counts in `%APPDATA%\Anthropic`, where their library looks for it there, and in `.config\anthropic`. All of it is READ, and nothing was tried there.
 

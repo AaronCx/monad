@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { delimiter, dirname, isAbsolute, join, posix, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
@@ -1167,13 +1167,22 @@ function isVendorAddress(value: unknown): boolean {
   return text === "" || URL.parse(text)?.origin === VENDOR_ORIGIN;
 }
 
+/** What a list of properties of macOS says, with the system's own program, as Claude Code reads one too. It takes some thousandths of a second. */
+function plistAsJson(path: string): string {
+  const { success, stdout } = Bun.spawnSync(["/usr/bin/plutil", "-convert", "json", "-o", "-", path], { stdin: "ignore", stderr: "ignore" });
+  if (!success) {
+    throw new Error("no list of properties that JSON can say");
+  }
+  return stdout.toString();
+}
+
 /** What `find` finds in the JSON file at `path`, undefined where there is none. Throws with no more than its name, since it can hold secrets. */
 function inFile<T>(path: string, find: (content: Record<string, unknown>) => T): T | undefined {
   if (!existsSync(path)) {
     return undefined;
   }
   try {
-    return find(JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")));
+    return find(JSON.parse(path.endsWith(".plist") ? plistAsJson(path) : readFileSync(path, "utf8").replace(/^\uFEFF/, "")));
   } catch {
     throw new Error(`monad cannot read ${path}.`);
   }
@@ -1194,15 +1203,38 @@ function settingsFiles(home: string, managed: string | undefined): string[] {
   return [...[".claude.json", ...["settings.json", ".config.json"].map((file) => join(".claude", file))].map((file) => join(home, file)), ...administratorsFiles(home, managed)];
 }
 
-/** Those of an administrator, which stand above what monad sets: what Anthropic's server gave the person's Claude Code, and those in `managed`. */
+/**
+ * Those of an administrator, which stand above what monad sets: what Anthropic's server gave the person's Claude Code, those in `managed`, and
+ * on a Mac those that a device management keeps.
+ */
 export function administratorsFiles(home: string, managed: string | undefined): string[] {
-  const more = managed && join(managed, "managed-settings.d");
+  const own = join(home, ".claude", "remote-settings.json");
+  if (managed === undefined) {
+    return [own];
+  }
+  const more = join(managed, "managed-settings.d");
   return [
-    join(home, ".claude", "remote-settings.json"),
-    ...(managed === undefined ? [] : [join(managed, "managed-settings.json")]),
-    ...(more && existsSync(more) ? readdirSync(more).map((file) => join(more, file)) : []),
+    own,
+    join(managed, "managed-settings.json"),
+    ...(existsSync(more) ? readdirSync(more).map((file) => join(more, file)) : []),
+    ...(process.platform === "darwin" ? managedPreferences(managed) : []),
   ];
 }
+
+/**
+ * The same settings from a device management of a Mac, for the computer and for this account alone. They are in the folder Library that
+ * `managed` is in too (READ in the pinned program).
+ */
+function managedPreferences(managed: string): string[] {
+  const folder = join(dirname(dirname(managed)), "Managed Preferences");
+  return [folder, join(folder, userInfo().username)].map((each) => join(each, "com.anthropic.claudecode.plist"));
+}
+
+/**
+ * The name under which an administrator's settings have a program that says at each start what else is set, another address included.
+ * Nobody knows before what that will be. Claude Code starts one for an administrator alone.
+ */
+export const policyProgram = (settings: Record<string, unknown>): string | undefined => ["policyHelper", "policyHelpers"].find((name) => settings[name] !== undefined);
 
 /** What monad gives a Claude Code that decides by itself beside what every session has, and no command that it runs. */
 function forClaudeAlone(address: string): Record<string, string> {
@@ -1280,9 +1312,8 @@ function profileFolders(env: Record<string, string | undefined>, home: string, p
  * home is (defaultChildEnv), and `managed` is the folder of an administrator's settings.
  *
  * Read are the settings that Claude Code itself reads, and the profile that it shares with Anthropic's other programs, whose
- * address counts where no setting names one. Not seen: a sign-in that leads to a gateway of a company, settings that a device
- * management keeps, and a proxy that opens the connection. Claude Code itself says there that its judge is missing
- * (VendorDecides.noJudgement).
+ * address counts where no setting names one. Not seen: a sign-in that leads to a gateway of a company, settings in the registry of
+ * Windows, and a proxy that opens the connection. Claude Code itself says there that its judge is missing (VendorDecides.noJudgement).
  */
 export function otherAddress(
   env: Record<string, string | undefined> = process.env,
@@ -1291,8 +1322,9 @@ export function otherAddress(
   const home = homeOf(env, platform);
   let looksAt = managed === undefined ? home : join(managed, "managed-settings.d");
   try {
+    const administrators = administratorsFiles(home, managed);
     for (const file of settingsFiles(home, managed)) {
-      const found = namesAddress(file, inSettings);
+      const found = namesAddress(file, (settings) => inSettings(settings) ?? (administrators.includes(file) ? policyProgram(settings) : undefined));
       if (found) {
         return found;
       }

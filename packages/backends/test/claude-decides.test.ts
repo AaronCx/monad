@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CannotDecideError } from "@aaroncx/engine";
@@ -134,6 +134,40 @@ test("nor where monad cannot read which profile is the active one, or which sett
   await removeDir(active);
   put("managed/managed-settings.d", "no folder");
   expect([can(), where()]).toEqual(["changed_address", `monad cannot read ${more}.`]);
+});
+
+test("nor where an administrator's settings name a program that says at each start what else is set", () => {
+  const helper = { path: "/usr/local/bin/company-policy" };
+  for (const [file, name] of [["managed/managed-settings.json", "policyHelper"], ["managed/managed-settings.d/10-more.json", "policyHelper"], [".claude/remote-settings.json", "policyHelpers"]] as const) {
+    put(file, { [name]: helper });
+    expect([can(), where()]).toEqual(["changed_address", `${join(root, file)} sets ${name}.`]);
+    put(file, {});
+  }
+  // Claude Code starts none that the person's own settings name.
+  put(".claude/settings.json", { policyHelper: helper, policyHelpers: {} });
+  expect([can(), where()]).toEqual([true, undefined]);
+});
+
+test.skipIf(process.platform !== "darwin")("nor where a device management of a Mac sets another address, for the computer or for this account", () => {
+  const managed = join(root, "Library", "Application Support", "ClaudeCode");
+  const says = () => [can({ managed }), otherAddress({ HOME: root }, { platform: "darwin", managed })];
+  for (const folder of [".", userInfo().username]) {
+    const file = join("Library", "Managed Preferences", folder, "com.anthropic.claudecode.plist");
+    /** In the form that macOS keeps such a file in, which is no text. */
+    const set = (settings: object) => {
+      put(file, settings);
+      expect(Bun.spawnSync(["/usr/bin/plutil", "-convert", "binary1", join(root, file)]).exitCode).toBe(0);
+    };
+    set({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" } });
+    expect(says()).toEqual(["changed_address", `${join(root, file)} sets ANTHROPIC_BASE_URL.`]);
+    set({ policyHelper: { path: "/usr/local/bin/company-policy" } });
+    expect(says()).toEqual(["changed_address", `${join(root, file)} sets policyHelper.`]);
+    put(file, "no list of properties");
+    expect(says()).toEqual(["changed_address", `monad cannot read ${join(root, file)}.`]);
+    // One that sets something else leads nowhere.
+    set({ permissions: { deny: ["WebFetch"] }, env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } });
+    expect(says()).toEqual([true, undefined]);
+  }
 });
 
 test("each settings file that counts can give Claude's memory another folder, in which every change is asked too", () => {
