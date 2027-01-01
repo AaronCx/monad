@@ -202,6 +202,46 @@ describe("Renderer replay divider", () => {
     expect(renderer.backend).toBe(qwen.backend);
   });
 
+  test("names it also where the first own message is out before the end of the replay is in, and one chosen live waits for the next message", () => {
+    const chose = (backend: string, replayed?: true) => ({ sessionId: "s", backend, ...(replayed && { replayed }) });
+    const llama = "native:ollama/llama3:8b";
+    const replay: Array<(renderer: Renderer) => void> = [
+      (renderer) => renderer.onUpdate(userChunk("hi")),
+      (renderer) => renderer.onError(passedOn("limit", claude, qwen, "qwen3:8b goes on here.")),
+      (renderer) => renderer.onUpdate(chunk("I go on.")),
+      (renderer) => renderer.onOptions(chose(llama, true)),
+      (renderer) => renderer.onUpdate(chunk(" It is done.")),
+      (renderer) => renderer.onOptions(chose(llama, true)),
+    ];
+    // What comes before the answer to session/load, what comes before the message goes out, and the rest.
+    for (let loaded = 0; loaded <= replay.length; loaded += 1) {
+      for (let sent = loaded; sent <= replay.length; sent += 1) {
+        captured = "";
+        const renderer = new Renderer({ divider: true });
+        const come = (from: number, to?: number) => replay.slice(from, to).forEach((each) => each(renderer));
+        come(0, loaded);
+        renderer.beginLive(3, "claude-acp");
+        come(loaded, sent);
+        renderer.newTurn();
+        come(sent);
+        renderer.onOptions(chose(qwen.backend));
+        renderer.onUpdate(chunk("Well."));
+        renderer.ensureLine();
+        renderer.newTurn();
+        renderer.onUpdate(chunk("So."));
+        renderer.ensureLine();
+        expect([loaded, sent, ...captured.split("\n").slice(3)]).toEqual([
+          ...[loaded, sent],
+          "[replay] qwen3:8b: I go on. It is done.",
+          "--- live ---",
+          "llama3:8b: Well.",
+          "qwen3:8b: So.",
+          "",
+        ]);
+      }
+    }
+  });
+
   test("keeps the name that the chat has for the one that stands in where only its effort is another one", () => {
     const renderer = new Renderer();
     renderer.beginLive(0);

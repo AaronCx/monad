@@ -74,13 +74,15 @@ export type PermissionsNotification = z.infer<typeof PermissionsNotificationSche
 /**
  * Extension notification the daemon sends to attached clients when somebody chose another model or effort for a session, live and in
  * the replay: the payload of the event options_changed, and the session. It holds from the next message on. A client that names who
- * speaks needs it where a model of monad's own stands in for an AI at its limit.
+ * speaks needs it where a model of monad's own stands in for an AI at its limit. `replayed` marks one of the replay: nothing else
+ * says where the replay ends, and a client's first own message can be out before that one is in. It holds for that message too.
  */
 export const OPTIONS_NOTIFICATION_METHOD = "_monad.sh/options_changed";
 
 export const OptionsNotificationSchema = z.looseObject({
   sessionId: z.string(),
   backend: z.string(),
+  replayed: z.boolean().optional(),
 });
 export type OptionsNotification = z.infer<typeof OptionsNotificationSchema>;
 

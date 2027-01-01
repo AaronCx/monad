@@ -238,7 +238,8 @@ error: ${said}`;
 
     // Another model is somebody else from the next message on, in the chat and in what Claude hears.
     expect((await on.phone.send("PUT", `/app/v1/sessions/${id}/options`, { body: { backend: "native:ollama/llama3:8b" } })).status).toBe(200);
-    expect((await on.monad(["attach", id, "-p", "And more?"])).code).toBe(0);
+    const more = await on.monad(["attach", id, "-p", "And more?"]);
+    expect([more.code, shown(more.stdout).slice(-2)]).toEqual([0, ["--- live ---", "llama3:8b: ok"]]);
     expect([ollama.chats().at(-1)?.body.model, (await session(id))?.standsIn]).toEqual(["llama3:8b", expect.objectContaining({ for: "Claude", name: "llama3:8b" })]);
 
     atLimit(false);

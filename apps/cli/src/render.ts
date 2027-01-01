@@ -139,6 +139,8 @@ export class Renderer {
   private isAnew = false;
   /** What the session runs on from the next message on, where somebody chose that since the last one. */
   private chosen?: string;
+  /** A message went out from here. Whatever the replay still brings was before it. */
+  private hasSent = false;
   private readonly useColor: boolean;
   private buffer: BufferedItem[] | undefined = [];
   private expectedReplay = 0;
@@ -176,7 +178,10 @@ export class Renderer {
   /** A message goes out. What went wrong before it says nothing about it. */
   newTurn(): void {
     this.told.clear();
-    this.takeChosen();
+    this.hasSent = true;
+    if (!this.inReplay()) {
+      this.takeChosen();
+    }
   }
 
   /** Whether the log told exactly this since then, with a full stop or without one. */
@@ -210,6 +215,9 @@ export class Renderer {
       return;
     }
     this.chosen = params.backend;
+    if (params.replayed === true && this.hasSent && !this.inReplay()) {
+      this.takeChosen(); // The message that it holds for is out already.
+    }
   }
 
   /** A message begins. One of monad's own models that stands in has its name before its texts, so another one that was chosen has its own. */
@@ -321,6 +329,9 @@ export class Renderer {
     if (this.divider) {
       this.ensureLine();
       print("--- live ---\n");
+    }
+    if (this.hasSent) {
+      this.takeChosen();
     }
     this.wentLive();
   }

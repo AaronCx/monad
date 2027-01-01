@@ -123,9 +123,9 @@ class ConnectionSessionClient implements SessionClient {
     this.enqueue(() => this.cx.notify(PERMISSIONS_NOTIFICATION_METHOD, { ...payload, sessionId: this.sessionId }));
   }
 
-  /** The same for options_changed: what answers from the next message on can have another name. */
-  sendOptions(payload: OptionsChangedPayload): void {
-    this.enqueue(() => this.cx.notify(OPTIONS_NOTIFICATION_METHOD, { ...payload, sessionId: this.sessionId }));
+  /** The same for options_changed: what answers from the next message on can have another name. `mark` is that of the replay. */
+  sendOptions(payload: OptionsChangedPayload, mark: { replayed?: true } = {}): void {
+    this.enqueue(() => this.cx.notify(OPTIONS_NOTIFICATION_METHOD, { ...payload, ...mark, sessionId: this.sessionId }));
   }
 
   /**
@@ -359,7 +359,7 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
           } else if (event.kind === "permissions_changed") {
             client.sendPermissions(event.payload as PermissionsChangedPayload);
           } else if (event.kind === "options_changed") {
-            client.sendOptions(event.payload as OptionsChangedPayload);
+            client.sendOptions(event.payload as OptionsChangedPayload, { replayed: true });
           }
         }
         const record = deps.manager.get(sessionId);
