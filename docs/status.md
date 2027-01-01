@@ -77,7 +77,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | The last phone hears that it was removed | `fix/last-phone-hears-it` | built on the computer's side, its own pull request: see below. The app needs nothing new for it |
 | `monad setup` | `feat/setup` | built, its own pull request: see below. Tried in a terminal on a Mac with a made-up home and a test phone, not on a new computer and not with an iPhone |
 | Who gets a message | `feat/who-gets-it` | built on the computer's side, its own pull request: see below. The app reads it and shows it nowhere yet |
-| The computer stays awake while a phone needs it | `feat/stays-awake` | built, its own pull request: see below. Tried with the real caffeinate of one Mac, and never on Windows, with a real systemd or on a battery |
+| The computer stays awake while a phone needs it | `feat/stays-awake` | built, its own pull request: see below. Tried with the real caffeinate of one Mac, and with the real systemd and Windows on GitHub's machines. Never on a battery |
 | 5, the rest | | what an agent changed, and how much of a plan is left: studied, not built |
 | 7, 8 and 10 | | not started |
 
@@ -117,7 +117,8 @@ Decision record 0029 has the rules, the means on each system, and why.
 - **Nothing is left behind.** What holds is `caffeinate` on a Mac, `systemd-inhibit` on Linux, and a call of monadd's own on Windows. Each ends with monadd. MEASURED on a Mac with `kill -9`: gone within 10 ms.
 - **It costs a request nothing:** the time in memory, no write to the database, and no waiting.
 - The phone is not told whether the computer may fall asleep: the answer about the machine has no place for that, and its examples belong to another branch.
-- Not tried: Windows, a real systemd, a laptop on battery, and a computer that would really have fallen asleep. The tests for Windows and for systemd run on GitHub's machines for the first time.
+- On GitHub's Ubuntu and Windows, 2027-01-01: each system says itself that it is held, and no more after monadd let go, or after the process that held was killed with -9.
+- Not tried: a laptop on battery, and a computer that would really have fallen asleep.
 - Not part of it: to wake a computer that sleeps already.
 
 ## One command from the two programs to a paired phone

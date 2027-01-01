@@ -92,4 +92,6 @@ ended, also while two programs lived on that the same process had started later.
 Windows itself, and how each power source is read. `awake-monadd.test.ts` has a real monadd that is asked, told, ended and killed. `app-server.test.ts` has who counts as a paired phone,
 `review.test.ts` a review whose checks still run, and `apps/cli/test/awake.test.ts` the command. Nothing in them waits for a computer to fall asleep.
 
-Never tried so far: Windows, a real systemd with and without a desktop, a laptop on battery on any system, and a Mac that would really have fallen asleep.
+Those for systemd and for Windows ran on GitHub's machines (2027-01-01). `systemd-inhibit --list` and `powercfg /requests` named the hold, and no longer after an end or a `kill -9`.
+
+Never tried so far: Linux with a desktop, a laptop on battery on any system, and a computer that would really have fallen asleep.
