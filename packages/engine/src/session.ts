@@ -3301,7 +3301,7 @@ export class SessionManager {
       ) {
         return false;
       }
-      // submit lets none of these wait, but a queue can be older than what it refuses.
+      // submit lets none of these wait, but a queue can be older than what it refuses, and than the AI that the session is with.
       const refused = refusesCommand(record.backend, phonePrompt(id, head).prompt);
       const kept: KeptBack | undefined = refused ? { why: "over" } : this.keepsBack(session, head);
       if (!kept) {
@@ -3320,7 +3320,9 @@ export class SessionManager {
       if (this.store.writing.withdraw(id, head.promptId)) {
         this.changed({ sessionId: id, kind: "queue" });
         if (refused) {
-          this.appendAndPublish(id, "error", { message: `A waiting message was not sent. ${commandRefusal(record.backend)}` });
+          // Written to another AI, it can be plain words that only this one takes for a command. They are nowhere else then.
+          const words = this.store.next.ofSession(id).length === 0 ? "" : ` The message was: ${head.text}`;
+          this.appendAndPublish(id, "error", { message: `A waiting message was not sent. ${commandRefusal(record.backend)}${words}` });
         }
       }
     }

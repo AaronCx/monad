@@ -1090,6 +1090,23 @@ describe("after the next one has the message", () => {
   };
   const SO_FAR = [...BEGUN, CODEX_GOES_ON, "says: I go on."];
 
+  test("a message that waited and is a command to it alone is not sent, and its words are in the chat", async () => {
+    const { id, turn, ...s } = await working();
+    s.send(id, "/ review what you did");
+    s.send(id, "And then that.");
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    const third = await s.nextTurn(() => second.end());
+    expect([wordsOf(third), s.log(id).slice(3)]).toEqual([
+      ["And then that."],
+      [
+        "end of codex-acp: end_turn",
+        "error: A waiting message was not sent. This command works only in Codex's own terminal. The message was: / review what you did",
+        "person: And then that.",
+      ],
+    ]);
+    third.end();
+  });
+
   test("a Stop is its Stop", async () => {
     const { id, ...s } = await goesOn();
     await s.manager.cancel(id);
