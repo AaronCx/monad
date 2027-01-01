@@ -69,7 +69,8 @@ the time at which the vendor says that it ends, if the vendor says one (`package
 - **Of Claude, of Codex and of xAI in opencode monad does not see whether there is a plan or a key.** So the sentence that is agreed
   to says both: with an API key, and with Claude and Codex also with paid extra usage, the person pays by use. Whoever agreed with a plan
   and signs in with a key later is not passed over, and pays. Claude cannot be on the list while a setting leads it to another address than
-  Anthropic's, because nobody could say who gets the chats.
+  Anthropic's, because nobody could say who gets the chats. Since 2027-01-01 the same holds where Claude Code does not say that it is signed in with
+  Anthropic itself: what the list of harnesses says of who gets a message (record 0016) and this list are about one Claude Code.
 - **Each harness is there once for each provider** (`aiOf`), because two models of one provider reach their limit together. So two
   models of one Ollama in monad's own loop cannot both be there, but that model in monad's own loop and the same one in Claude
   Code can.

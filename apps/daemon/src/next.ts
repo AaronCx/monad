@@ -72,6 +72,11 @@ interface Obstacle {
   hint?: string;
 }
 
+/** Why Claude may talk to another address where no setting says so: what Claude Code says of who is signed in (HarnessLook.elsewhere). */
+const SIGNED_IN_ELSEWHERE = "Claude Code does not say that it is signed in with Anthropic itself. It can be another company that has Claude's models, or a gateway.";
+/** The list of harnesses names the company that gets a message where it is certain, and here it is the same Claude Code. */
+const isSignedInElsewhere = ({ id, receiver }: ListedHarness) => id === "claude-acp" && receiver !== undefined && receiver.name === undefined;
+
 /** What is known at one moment, read once for everything that is said of it. */
 interface Known {
   /** Empty for whoever asks only who gets a chat. */
@@ -83,7 +88,7 @@ interface Known {
   list: NextAi[];
   /** The models of opencode by their names. Undefined before the first look at it has ended. */
   opencode: Map<string, OpencodeReceiver> | undefined;
-  /** What may have somebody else answer in Claude's place (otherAddress). Nobody knows who that is, so nobody can agree to it. */
+  /** What may have somebody else answer in Claude's place: a setting, or else the sign-in. Nobody knows who that is, so nobody can agree to it. */
   claudeDetail: string | undefined;
 }
 
@@ -226,7 +231,7 @@ export class NextList implements NextAis {
       hasModel: (backend) => this.options.harnesses().hasModel(backend),
       list: store.next.list(),
       opencode: models && new Map(models.map((model) => [model.id, model])),
-      claudeDetail: otherAddress(),
+      claudeDetail: otherAddress() ?? (harnesses.some(isSignedInElsewhere) ? SIGNED_IN_ELSEWHERE : undefined),
     };
   }
 

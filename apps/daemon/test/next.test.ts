@@ -470,6 +470,20 @@ describe("the list for the computer", () => {
     const { entries: [first], offers: reworded } = await next.read({ look: false });
     expect([first?.ready, first?.ask, reworded.find(({ id }) => id === "opencode-acp:openai")?.listed]).toEqual([true, CHATGPT.ask, false]);
   });
+
+  test("Claude is nobody's to agree to either where the list of harnesses says that its sign-in may lead elsewhere, and no setting is named for it", async () => {
+    agree({ ...CLAUDE, name: "Claude" });
+    now.claude = { state: "ready", version: "2.1.341", elsewhere: true };
+    const { entries, offers, claudeDetail } = NextControlResponseSchema.parse(await next.read({ look: true }));
+    expect(harnesses.seen(BOX)[0]?.receiver).toEqual({ ask: expect.stringContaining("may talk to another address") });
+    expect(entries.map(({ ready, hint }) => [ready, hint])).toEqual([[false, "Claude may talk to another address than Anthropic's."]]);
+    expect(offers.some(({ id }) => id === "claude-acp")).toBe(false);
+    expect(claudeDetail).toBe("Claude Code does not say that it is signed in with Anthropic itself. It can be another company that has Claude's models, or a gateway.");
+    expect([await whyNot(CLAUDE), next.forPhone()[0]?.ready]).toEqual(["may talk to another address than Anthropic's", false]);
+    now.claude = { state: "ready", version: "2.1.341" };
+    expect(await whyNot(CLAUDE)).toBeUndefined();
+    expect((await next.read({ look: true })).offers.find(({ id }) => id === "claude-acp")).toMatchObject({ ready: true, listed: true });
+  });
 });
 
 describe("the list for a phone", () => {
