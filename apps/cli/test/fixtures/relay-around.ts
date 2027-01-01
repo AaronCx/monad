@@ -1,0 +1,74 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { RelayStanding, WaysResponse } from "@aaroncx/protocol";
+import { removeDir } from "../../../../packages/backends/test/fixtures/remove-dir.ts";
+import type { Answer, PairingControl } from "../../src/app-control.ts";
+import type { RelayDeps } from "../../src/relay-install.ts";
+import { Ssh } from "../../src/ssh.ts";
+import { FakeServer } from "./fake-server.ts";
+import { type Answer as Typed, FakeTerminal } from "./fake-terminal.ts";
+
+/** What the tests of `monad relay install`, `status`, `allow` and `uninstall` share: a server and a terminal, and a monadd that is scripted. */
+
+export const TARGET = "me@relay.example.net";
+
+const homes: string[] = [];
+const servers: FakeServer[] = [];
+
+/** Behind all tests of a file. */
+export async function cleanUp(): Promise<void> {
+  for (const server of servers.splice(0)) {
+    await server.remove();
+  }
+  for (const home of homes.splice(0)) {
+    await removeDir(home);
+  }
+}
+
+export function newHome(): string {
+  const home = mkdtempSync(join(tmpdir(), "monad-relay-install-"));
+  homes.push(home);
+  return home;
+}
+
+/** A server on which this user is root, for which monadd is asked by `control`. */
+export function around(control: PairingControl, { home = newHome(), answers = [] as Typed[], interactive = true, platform = process.platform } = {}) {
+  const server = new FakeServer();
+  servers.push(server);
+  server.set({ "signed-in-as-root": "" });
+  const terminal = new FakeTerminal({ answers, interactive });
+  const deps = (over: FakeTerminal = terminal): RelayDeps => ({
+    terminal: over,
+    control,
+    ssh: (target) => new Ssh(target, over.interactive, server.ssh, platform),
+    isPublic: (address) => address === "127.0.0.1",
+    home,
+    comesBack: "can-install",
+    askForMs: 0,
+  });
+  const sshCalls = () => {
+    const calls = server.get("ssh-calls").split("\n").filter(Boolean);
+    server.set({ "ssh-calls": "" });
+    return calls;
+  };
+  return { server, terminal, deps, home, sshCalls };
+}
+
+export const nothing = { yes: false, all: false };
+
+/** A monadd that is scripted: no phone is paired with it, and it keeps the relay that it is told. */
+export function scripted(relay?: RelayStanding, answers: { devices?: number; ways?: Answer<{ ways: WaysResponse }>; stands?: Omit<RelayStanding, "address"> } = {}) {
+  const told: Array<string | null> = [];
+  const ways = (): Answer<{ ways: WaysResponse }> => answers.ways ?? { ok: true, ways: { home: false, relay } as unknown as WaysResponse };
+  const control = {
+    ways: async () => ways(),
+    setRelay: async (address: string | null) => {
+      told.push(address);
+      relay = address === null ? undefined : { address, ...(answers.stands ?? { state: "connected" }) };
+      return ways();
+    },
+    devices: async () => Array.from({ length: answers.devices ?? 0 }, () => ({})),
+  } as unknown as PairingControl;
+  return { control, told };
+}

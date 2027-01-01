@@ -1,90 +1,34 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appConfigPath, appKeysPath, ensureAppKeys, readAppKeys, writeAppConfig } from "@aaroncx/engine";
-import { type DaemonInfo, relayName, type RelayStanding, type WaysResponse } from "@aaroncx/protocol";
-import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { appKeysPath, readAppKeys } from "@aaroncx/engine";
+import { type DaemonInfo, relayName, type RelayStanding } from "@aaroncx/protocol";
 import { bootDaemon, ownPort, type TestDaemon } from "../../daemon/test/helpers.ts";
-import { type Answer, daemonPairingControl, type PairingControl } from "../src/app-control.ts";
+import { daemonPairingControl, type PairingControl } from "../src/app-control.ts";
 import { askRelay, isPublic, placeText } from "../src/relay-ask.ts";
-import { allowComputer, installRelay, parseRelayServerFlags, type RelayDeps, relayStatus, uninstallRelay } from "../src/relay-install.ts";
+import { installRelay, parseRelayServerFlags, type RelayDeps, uninstallRelay } from "../src/relay-install.ts";
 import { createRelay } from "../src/relay.ts";
 import { serverScript } from "../src/relay-server.ts";
 import { isSshTarget, Ssh, sshBin } from "../src/ssh.ts";
-import { FakeServer } from "./fixtures/fake-server.ts";
-import { type Answer as Typed, FakeTerminal } from "./fixtures/fake-terminal.ts";
+import type { FakeServer } from "./fixtures/fake-server.ts";
+import { FakeTerminal } from "./fixtures/fake-terminal.ts";
+import { around, cleanUp, newHome, nothing, scripted, TARGET } from "./fixtures/relay-around.ts";
 import { newKey } from "./fixtures/relay-ends.ts";
 
 /**
  * `monad relay install`, `status`, `allow` and `uninstall` (decision record 0023, "A server by one command") as the person meets them: what
  * they read before the yes, what is refused, and what is said at the end, against a real monadd in test mode, with a made-up ssh that leads
- * to a made-up server (fixtures/fake-server.ts) whose relay is a real one. The script itself: relay-server.test.ts.
+ * to a made-up server (fixtures/fake-server.ts) whose relay is a real one. What comes behind that: relay-installed.test.ts. The script itself:
+ * relay-server.test.ts.
  */
 
 setDefaultTimeout(60_000);
 
 const CLI_MAIN = join(import.meta.dir, "..", "src", "main.ts");
-const TARGET = "me@relay.example.net";
 
-const homes: string[] = [];
-const servers: FakeServer[] = [];
-afterAll(async () => {
-  for (const server of servers) {
-    await server.remove();
-  }
-  for (const home of homes) {
-    await removeDir(home);
-  }
-});
-
-function newHome(): string {
-  const home = mkdtempSync(join(tmpdir(), "monad-relay-install-"));
-  homes.push(home);
-  return home;
-}
-
-/** A server on which this user is root, for which monadd is asked by `control`. */
-function around(control: PairingControl, { home = newHome(), answers = [] as Typed[], interactive = true, platform = process.platform } = {}) {
-  const server = new FakeServer();
-  servers.push(server);
-  server.set({ "signed-in-as-root": "" });
-  const terminal = new FakeTerminal({ answers, interactive });
-  const deps = (over: FakeTerminal = terminal): RelayDeps => ({
-    terminal: over,
-    control,
-    ssh: (target) => new Ssh(target, over.interactive, server.ssh, platform),
-    isPublic: (address) => address === "127.0.0.1",
-    home,
-    comesBack: "can-install",
-    askForMs: 0,
-  });
-  const sshCalls = () => {
-    const calls = server.get("ssh-calls").split("\n").filter(Boolean);
-    server.set({ "ssh-calls": "" });
-    return calls;
-  };
-  return { server, terminal, deps, home, sshCalls };
-}
-
-const nothing = { yes: false, all: false };
-
-/** A monadd that is scripted: no phone is paired with it, and it keeps the relay that it is told. */
-function scripted(relay?: RelayStanding, answers: { devices?: number; ways?: Answer<{ ways: WaysResponse }>; stands?: Omit<RelayStanding, "address"> } = {}) {
-  const told: Array<string | null> = [];
-  const ways = (): Answer<{ ways: WaysResponse }> => answers.ways ?? { ok: true, ways: { home: false, relay } as unknown as WaysResponse };
-  const control = {
-    ways: async () => ways(),
-    setRelay: async (address: string | null) => {
-      told.push(address);
-      relay = address === null ? undefined : { address, ...(answers.stands ?? { state: "connected" }) };
-      return ways();
-    },
-    devices: async () => Array.from({ length: answers.devices ?? 0 }, () => ({})),
-  } as unknown as PairingControl;
-  return { control, told };
-}
+afterAll(cleanUp);
 
 /** Somebody who is no relay. */
 async function stranger(onSocket: (socket: Socket) => void): Promise<{ port: number; server: Server }> {
@@ -463,183 +407,6 @@ When the port is open, run the same again: monad relay install ${TARGET} --addre
     const error = await installRelay(deps(), { ...nothing, server: TARGET, address: "127.0.0.1" }).then(() => undefined, (reason: Error) => reason);
     expect(error?.message).toBe(`${appKeysPath({ MONAD_HOME: home })}, which holds this computer's keys, is missing: put it back, or pair every phone again`);
     expect(server.calls()).toEqual([]);
-  });
-});
-
-describe.skipIf(process.platform === "win32")("a relay that is there", () => {
-  async function installed(computers = 1) {
-    const { control, told } = scripted();
-    const all = around(control);
-    const port = ownPort();
-    const keys = ensureAppKeys(appKeysPath({ MONAD_HOME: all.home }));
-    const others = Array.from({ length: computers - 1 }, () => newKey().name);
-    for (const other of others) {
-      expect((await all.server.run(serverScript(), ["install", String(port), other])).code).toBe(0);
-    }
-    expect(await installRelay(all.deps(new FakeTerminal({ answers: ["y"] })), { ...nothing, server: TARGET, address: "127.0.0.1", port })).toBe(0);
-    all.server.calls();
-    const say = async (command: typeof allowComputer, answers: Typed[], flags = {}) => {
-      const terminal = new FakeTerminal({ answers });
-      return { code: await command(all.deps(terminal), { ...nothing, ...flags }), text: terminal.output };
-    };
-    return { ...all, control, told, port, name: relayName(keys.signKey), others, say };
-  }
-
-  test("allow lets one more computer in, by the server that install used, and says what to run there", async () => {
-    const { server, port, name, say } = await installed();
-    const other = newKey().name;
-    const next = `On that computer, run: monad device expose --relay 127.0.0.1:${port}\n`;
-    const no = await say(allowComputer, [""], { name: other });
-    expect({ code: no.code, end: no.text.endsWith("Nothing was changed.\n"), calls: server.calls() }).toEqual({ code: 1, end: true, calls: [] });
-    const yes = await say(allowComputer, ["y"], { name: other });
-    expect({ code: yes.code, end: yes.text.endsWith(next) }).toEqual({ code: 0, end: true });
-    expect(readFileSync(server.unit, "utf8")).toContain(` --allow ${name} --allow ${other}\n`);
-    expect(await say(allowComputer, [], { name: other })).toEqual({ code: 0, text: `That computer may use the relay at ${TARGET} already.\n${next}` });
-  });
-
-  test("uninstall takes away this computer alone where others use it, and with --all the whole", async () => {
-    const { server, name, others, say, told } = await installed(2);
-    const one = await say(uninstallRelay, ["y"]);
-    expect(one).toEqual({
-      code: 0,
-      text: `This takes this computer off the relay at ${TARGET}. It goes on for one other computer. --all takes it away for all of them.
-monadd then calls no relay, and your phones reach this computer only at home or through Tailscale, where that is set up.
-Go on? [y/N] 
-monadd calls no relay any more.
-Phones cannot reach monad here until monad device expose or monad device expose --home runs. They stay paired.
-`,
-    });
-    expect(told.at(-1)).toBe(null);
-    expect(readFileSync(server.unit, "utf8")).not.toContain(name);
-    // What install noted is gone with it, and somebody else's relay is taken away only where that is said.
-    const error = await say(uninstallRelay, []).then(() => undefined, (reason: Error) => reason);
-    expect(error?.message).toBe("monad relay uninstall needs the server, such as root@203.0.113.5: this computer has installed none");
-    const not = await say(uninstallRelay, [], { server: TARGET });
-    expect(not).toEqual({ code: 1, text: `The relay at ${TARGET} is not for this computer but for one other computer. --all takes it away for them too. Nothing was changed.\n` });
-    expect(others).toHaveLength(1);
-    const all = await say(uninstallRelay, ["y"], { server: TARGET, all: true });
-    expect({ code: all.code, lose: all.text.includes("It is there for one other computer too, which lose it."), files: server.files() }).toEqual({ code: 0, lose: true, files: [] });
-  });
-
-  test("which ways are left it reads in the home that it was given, and not in the one of whoever runs it", async () => {
-    const { say } = await installed();
-    const [before, other] = [process.env.MONAD_HOME, newHome()];
-    writeAppConfig({ machineId: crypto.randomUUID(), home: true }, appConfigPath({ MONAD_HOME: other }));
-    process.env.MONAD_HOME = other;
-    try {
-      expect((await say(uninstallRelay, ["y"])).text).toEndWith("Phones cannot reach monad here until monad device expose or monad device expose --home runs. They stay paired.\n");
-    } finally {
-      before === undefined ? delete process.env.MONAD_HOME : (process.env.MONAD_HOME = before);
-    }
-  });
-
-  test("an update keeps the address that somebody named, where ssh goes another way", async () => {
-    const { control, told } = scripted();
-    const { server, deps, home } = around(control);
-    // As through a VPN. No phone would find it there, and without the name this is refused.
-    server.set({ host: "10.0.0.5" });
-    const port = ownPort();
-    const flags = { ...nothing, yes: true, server: TARGET };
-    expect(await installRelay(deps(), { ...flags, address: "127.0.0.1", port })).toBe(0);
-    const note = { server: TARGET, address: `127.0.0.1:${port}`, named: true };
-    expect(JSON.parse(readFileSync(join(home, "relay.json"), "utf8"))).toEqual(note);
-    // As status says to do it, and by another name that ssh has for the same server.
-    for (const server of [TARGET, "srv"]) {
-      expect(await installRelay(deps(), { ...flags, server })).toBe(0);
-      expect(JSON.parse(readFileSync(join(home, "relay.json"), "utf8"))).toEqual({ ...note, server });
-    }
-    expect(told).toEqual([note.address, note.address, note.address]);
-  });
-
-  test("uninstall knows the server also by another name that ssh has for it", async () => {
-    const { told, say, home, server, port } = await installed();
-    const { code, text } = await say(uninstallRelay, ["y"], { server: "srv" });
-    expect({ code, told, files: server.files(), note: existsSync(join(home, "relay.json")) }).toEqual({ code: 0, told: [`127.0.0.1:${port}`, null], files: [], note: false });
-    expect(text).toContain("monadd calls no relay any more.\n");
-  });
-
-  test("where it cannot tell whether monadd calls the relay that it took off, it says so", async () => {
-    const { control, told, say, home } = await installed();
-    rmSync(join(home, "relay.json"));
-    await control.setRelay("relay.example.net:443");
-    const { code, text } = await say(uninstallRelay, ["y"], { server: TARGET });
-    expect({ code, told: told.at(-1) }).toEqual({ code: 0, told: "relay.example.net:443" });
-    expect(text).toEndWith("monadd still calls the relay at relay.example.net:443. If that is the one that was taken off here, monad device unexpose --relay ends that.\n");
-  });
-
-  test("uninstall for a server that has no relay leaves the one alone that monadd calls on another", async () => {
-    const { home, control, told, server: first, port } = await installed();
-    const second = around(control, { home });
-    second.server.set({ elsewhere: TARGET });
-    const terminal = new FakeTerminal({ answers: [] });
-    expect(await uninstallRelay(second.deps(terminal), { ...nothing, server: "me@other.example.net" })).toBe(0);
-    expect(terminal.output).toBe("There is no relay at me@other.example.net.\n");
-    expect({ told, there: first.files().length > 0, note: JSON.parse(readFileSync(join(home, "relay.json"), "utf8")) }).toEqual({
-      told: [`127.0.0.1:${port}`],
-      there: true,
-      note: { server: TARGET, address: `127.0.0.1:${port}`, named: true },
-    });
-  });
-
-  test("uninstall leaves monadd alone where that calls another relay by now", async () => {
-    const { server, control, told, say } = await installed();
-    await control.setRelay("other.example.net:443");
-    const { code, text } = await say(uninstallRelay, ["y"]);
-    expect({ code, told: told.at(-1), files: server.files(), says: text.includes("monadd") }).toEqual({ code: 0, told: "other.example.net:443", files: [], says: false });
-  });
-
-  test("a server that is gone: uninstall says what is left to do, and changes nothing", async () => {
-    const { server, told, say, home } = await installed();
-    server.set({ "ssh-fails": "" });
-    const { code, text } = await say(uninstallRelay, []);
-    expect({ code, end: text.endsWith("If that server is gone for good, monad device unexpose --relay is all that is left to do.\n"), told: told.length }).toEqual({ code: 1, end: true, told: 1 });
-    expect(existsSync(join(home, "relay.json"))).toBe(true);
-  });
-
-  test("status says what this computer sees, and with the server what that says, and is 0 only where it is fine", async () => {
-    const { server, name, port, say } = await installed();
-    const fine = await say(relayStatus, []);
-    expect(fine).toEqual({
-      code: 0,
-      text: `This computer's name at a relay: ${name}
-The line to the relay at 127.0.0.1:${port} stands.
-From this computer a relay of monad's answers at 127.0.0.1:${port}.
-What the server itself says: monad relay status ${TARGET}
-`,
-    });
-    writeFileSync(join(server.folder, "relay.js"), "an older one");
-    const old = await say(relayStatus, [], { server: TARGET });
-    expect(old.text).toEndWith(`  ${name}  (this computer)\nIt is not the relay that this monad would put there. To renew it: monad relay install ${TARGET}\n`);
-    await server.run(serverScript(), ["uninstall", "all"]);
-    const gone = await say(relayStatus, [], { server: TARGET });
-    expect(gone.code).toBe(1);
-    expect(gone.text).toContain(`From this computer no relay answers at 127.0.0.1:${port}: it takes no connection (ECONNREFUSED).\n`);
-    expect(gone.text).toEndWith(`At ${TARGET} (Ubuntu 24.04.5 LTS) there is no relay that monad relay install made.\n`);
-  });
-
-  test("status says the name of a computer that never had one, so that another one can let it in", async () => {
-    const { server, others, say } = await installed(2);
-    expect(others).toHaveLength(1);
-    const second = around(scripted().control);
-    const terminal = new FakeTerminal();
-    expect(await relayStatus(second.deps(terminal), nothing)).toBe(1);
-    const name = /^This computer's name at a relay: (m-[0-9a-f]{32})\n/.exec(terminal.output)?.[1] as string;
-    // It is the one that it keeps.
-    expect(name).toBe(relayName(readAppKeys(appKeysPath({ MONAD_HOME: second.home }))?.signKey ?? ""));
-    expect((await say(allowComputer, ["y"], { name })).code).toBe(0);
-    expect(readFileSync(server.unit, "utf8")).toContain(` --allow ${name}\n`);
-    // With phones and without keys it would be another computer to them.
-    const error = await relayStatus(around(scripted(undefined, { devices: 1 }).control).deps(), nothing).then(() => undefined, (reason: Error) => reason);
-    expect(error?.message).toEndWith("which holds this computer's keys, is missing: put it back, or pair every phone again");
-  });
-
-  test("a note that somebody changed is not followed", async () => {
-    const { home, say } = await installed();
-    for (const text of ["{", "null", '{"server":"-oProxyCommand=x","address":"127.0.0.1:1"}', `{"server":"${TARGET}","address":"x"}`]) {
-      writeFileSync(join(home, "relay.json"), text);
-      const error = await say(uninstallRelay, []).then(() => undefined, (reason: Error) => reason);
-      expect({ text, said: error?.message }).toEqual({ text, said: `${join(home, "relay.json")} is not what monad relay install wrote. Remove that file, and name the server in the command` });
-    }
   });
 });
 
