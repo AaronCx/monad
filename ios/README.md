@@ -505,10 +505,11 @@ its text to be copied or has more than 100 MB. The app says which it is.
 
 The files stand above the field beside the photos. Tap one to read exactly what is sent, or to take it out. A message has
 room for five photos and files, and for 256 KB of words and text files together. Of a longer file the app offers the
-beginning or the end, of a longer PDF the beginning, and the name then says that it is a part. On the screen of a file in
-the field **Keep a part** makes one of 2 KB or more shorter. The app also asks before it loads a file of more than 20 MB
-that is not on this phone yet, and whether the pages of a PDF with little text or none should go as photos. What it could
-not read, or had to guess, stands below the field for as long as the file does.
+beginning or the end, and the name then says that it is a part. It offers only the beginning of a PDF, of a file of more
+than 512 KB that is not in UTF-8, and where the end cannot be read, as after a computer lost its power. On the screen of a
+file in the field **Keep a part** makes one of 2 KB or more shorter. The app also asks before it loads a file of more than
+20 MB that is not on this phone yet, and whether the pages of a PDF with little text or none should go as photos. What it
+could not read, or had to guess, stands below the field for as long as the file does.
 
 Every model reads files, also one that sees no photos. Mixed sessions have none. On the way a file is what a photo is: it
 goes to the computer before its message, the phone keeps it until the computer has that message, and what you take back
