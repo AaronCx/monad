@@ -267,7 +267,7 @@ That a computer and a phone talk, when, how much, and the network addresses of b
   connection and a quiet line; both IP versions on one port; and the command itself, in a home that stays empty, until Ctrl-C and SIGTERM.
 - `packages/engine/test/sockets.test.ts`: how two connections become one, and who goes when too many are there.
 - `apps/cli/test/compiled-binary.test.ts` runs the compiled program as a relay. `packages/protocol/test/relay.test.ts` has the name and what is signed.
-- Every test listens on loopback, on a port that the system gives, and calls nobody else. None on 7334. The one exception is in CI ("A server by one command", below).
+- Every test listens on loopback, on a port that the system gives, and calls nobody else. None on 7334. The one exception is in CI ("A server by one command" and "A server without ssh", below).
 - Tried by hand: the compiled program in a Linux container, with no network but loopback, no rights, no environment and nothing that it could write to. Not tried: a server in the internet, a router, and a phone on
   mobile data. The app came in through monad's own relay to a real monadd in a simulator, all on one Mac (`make realtest`).
 
@@ -473,3 +473,53 @@ some 10 ms on macOS. In a Linux container without a network it says 0.0.0.0, and
 - `apps/daemon/test/direct-door.test.ts`: which addresses are in the code, in which order.
 - The app: `PairingExamplesTests`, `PairingTransportTests`, `PairingLineAtHomeTests`, `PairingFlowTests`, `PairingModelTests` and `WaysModelTests` in `ios/MonadKit/Tests`, and three tests of the screens in `ios/UITests/DemoTests.swift`.
 - Every test stays on 127.0.0.1. Not tried: an iPhone, a real network at home, a firewall, a computer in more than three networks, and Windows but by CI.
+
+## A server without ssh
+
+Date: 2027-01-01
+Status: accepted. Built on the computer's side, and the app needs nothing new for it. Not tried at a provider yet.
+
+### Question
+
+The one command above needs somebody who can sign in to a server. Who has never rented one stands before a key or a password, a question of ssh's about a fingerprint, and a terminal that shows no password. Can a server become the relay without any of that?
+
+### Decision
+
+**A start script in the order.** Most providers of small servers have a field for a script that the server runs once, as root, when it starts for the first time. `monad relay install --paste` prints one, and `monad relay install` without a word leads through the order: account, form, script, order, address. Then it waits for the relay and goes on as after the ssh way.
+
+#### The script
+
+- **It is the script that ssh runs,** with the word `start` in place of `install`. That finds the port itself, gets curl by `apt` where there is nothing to fetch with, and then calls `install`. So the folder, the unit, the sums of Bun, the rule in `ufw` and the way back are the same lines, and every other command takes that relay for monad's own. Which port is taken stands there alone too: the look for the ssh way asks the same lines.
+- **It is packed, without its comments,** because some providers take no more than 16 KB in that field. That makes about 13 KB. `install --show` prints the whole with its comments. What the script writes on the server is the same to the letter. The packing also shows a script that did not arrive whole: then it does nothing and says so.
+- **No secret is in it.** It has the names of the computers, which open nothing. A provider can keep such a script, and whoever may look at the server there can read it. So nothing else could ever go in there.
+- **Nobody watches it.** So it asks nothing, takes no input, and needs nothing of its environment. Just after a server's start `apt` can be at work and names may not be found yet. Those steps are tried 30 times, ten seconds apart, and everything else once. Each error goes to where cloud-init keeps what a script says, `/var/log/cloud-init-output.log`, and the last line there says what to do.
+
+#### The conversation
+
+- **It asks whether there is a server with ssh first,** because that way shows more and can do more later.
+- **It recommends nobody.** The README has a table with the day on which it was read, and the command names no provider.
+- **The script comes before the order,** and that is said at each step that it is about: it is the mistake that nothing can mend afterwards.
+- **The way into the form is the person's to choose,** because monad cannot know where the form is. Who sits at a phone with a terminal has another clipboard than the computer. There monad asks the terminal to take it (OSC 52, in tmux by tmux's own command). No terminal says whether it did, so monad says that it cannot know, and how the two ends of the script look. The last way is a file or the text itself.
+- **It waits for a relay that answers** at each port that the script could have taken, for ten minutes. When none does it says what to look at, the most likely first. A relay that does not know this computer is not taken for its own. Without a phone monadd calls nobody, so then the command itself proves at the relay who it is, once.
+- **The address is noted before the wait,** in `relay.json` beside the relay that monadd calls now. So a second order that fails does not lose the first relay, and the same command goes on after Ctrl-C.
+- Without a terminal nothing is asked and nothing is changed: it says what to run.
+
+### What gets worse
+
+- **monad cannot look at that server.** No update, no second computer later and no uninstall without ssh. The commands say so and what to do instead: names in the script from the start (`--allow`), a new server, and at the end to delete it and run `uninstall --gone`.
+- **A failure is only seen as silence.** The reason is in a log that the person has to open in the provider's console.
+- **The script belongs to the day of the order.** Nobody renews the relay or Bun there.
+
+### Considered
+
+- **The provider's own interface, with a key from the person:** a key that can order servers is worth more than the relay, and each provider would be one more thing to build.
+- **A short script that fetches the rest from a web page:** the person could not see what runs there, and somebody would have to keep that page.
+- **To have the server call the computer when it is ready:** the computer cannot be called, which is why there is a relay at all.
+- **A copy of the script in shorter words:** two sets of rules, of which one would be wrong one day.
+
+### Tests
+
+- `apps/cli/test/relay-paste.test.ts`: the script as a new server starts it, on the made-up server of the tests above, with no environment and closed input, with every sh that is there. What it makes is compared with what ssh makes. Twice; the second port; no name at first, and never; no curl; another system; cut off or changed. How long it is. And the clipboards, with made-up programs: no test touches a real one.
+- `apps/cli/test/relay-order.test.ts`: the conversation with a made-up terminal and a real relay on loopback, each way through it and each way out of it. The same with the real program, a real terminal and a real monadd, with Ctrl-C while it waits. Then `status`, `allow` and `uninstall` without ssh, and with it after all.
+- `apps/cli/test/relay-on-runner.ts`: the compiled monad prints the script, GitHub's machine runs it as root with an empty environment, twice, and the command finds the relay by the address alone.
+- By hand in containers without a network, Debian 12 and Ubuntu 24.04, with their own sh and tools and Bun for Linux. In a terminal of the test's own, tmux 3.6 sent the whole script on by its own command, and kept it when a program in it wrote the same by itself. Not tried: a provider's form, and the terminals of phones.

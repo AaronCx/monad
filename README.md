@@ -775,7 +775,7 @@ On the computer:
 monad device expose              # publish the app listener inside your tailnet after confirmation
 monad device pair                # show a code; type the phone's six digits here, then the four from here on the phone
 monad device expose --home       # or in place of the first: the network at home, without Tailscale
-monad relay install root@203.0.113.5                 # and from anywhere: makes a rented server your relay
+monad relay install              # and from anywhere: makes a rented server your relay, and says how to get one
 monad device list
 ```
 
@@ -831,8 +831,46 @@ it does not find the computer at home and Tailscale does not answer. It hears of
 it is set up, before you switch Tailscale off. How it chooses, and what it says of that, is in [the app's README](ios/README.md#through-a-relay-of-your-own). No
 iPhone has used it yet.
 
-You need a small server at any provider, with Ubuntu or Debian on it and a public address. The smallest one will do: the relay takes about 50 MB of memory. The provider
-gives you its address, and a password or a place for your SSH key. Then, on your computer:
+You need a small server at any provider, with Ubuntu or Debian on it and a public address. The smallest one will do: the relay takes about 50 MB of memory.
+
+**If you have never rented a server,** run this on your computer. It says each step, and waits for you in between:
+
+```sh
+monad relay install
+```
+
+1. Open an account at a provider of servers, often called VPS or cloud servers. In the form of the order there has to be a field for a script, called "User data", "Startup script" or "Cloud-init". It is often below "Advanced" or "Additional options". The table below has some providers.
+2. Fill in the form, and do not order yet. Choose Ubuntu, the smallest size, and a place near to you, with an IPv4 address of its own.
+3. If the form wants a password or an SSH key, give it one and keep it. monad needs neither and does not want to know it. It is for you, should you want to sign in there one day.
+4. Have monad hand you its start script, and paste all of it into that field. **This comes before the order:** the server runs it at its first start and never later. monad puts it into the clipboard of the computer, or asks your terminal to put it into that of the device at which you sit, such as a phone that came by ssh. Whether the terminal did that monad cannot see, so look at both ends of it in the form: it begins with `#!/bin/sh` and ends with `# The end of monad's start script.`
+5. Order the server, and type the address that the provider shows into monad. It waits up to ten minutes for the relay there, has `monadd` call it, and says how to try the phone. Ctrl-C loses nothing: `monad relay install` goes on with the same address.
+
+There is no secret in the script: only what stands for your computer at a relay, which opens nothing. `monad relay install --paste > start-script.txt` writes it into a file, and `monad relay install --address <address>` is the second half without the questions. It is about 13 KB, because some providers take no more than 16.
+
+| Provider | The smallest, a month | Takes a start script | What to know |
+|---|---|---|---|
+| DigitalOcean | $4.00, 512 MB | yes | An IPv4 address is in it |
+| RackNerd | $21.99 a year, 1 GB | not looked up | Paid for a year. One IPv4 address is in it |
+| Vultr | $3.50, 512 MB | not looked up | In one place only. The one for $2.50 has IPv6 alone |
+| OVHcloud | from $4.54 | not looked up | Whether that needs a long contract was not to be seen |
+| Amazon Lightsail | $5 | not looked up | The one for $3.50 has IPv6 alone. It has a firewall in front of the server |
+| IONOS | $6 | not looked up | |
+| Hetzner | 5.99 EUR without VAT | not looked up | "Currently unavailable" on that day |
+| Oracle Always Free | $0 | not looked up | May take a machine back that does little for 7 days, and a relay does little. It has a firewall in front of the server |
+| Google e2-micro | $0, and $3.65 for an IPv4 address | not looked up | Only 1 GB a month may leave it for nothing, and a relay sends out all that passes. It has a firewall in front of the server |
+| Fly.io | $2.19, out of $5 of use with a card | not looked up | No IPv4 address of its own on the free plan, and it needs a tool of theirs. Once the $5 are used up, the whole month is billed |
+
+These are the providers' own pages as they stood on 2027-01-01. Prices change, so look there. monad has nothing to do with any of them and recommends none. A server with IPv6 alone is not found from every network.
+
+What is different without ssh: monad never signs in to that server, so it can look at nothing there and change nothing.
+
+- **More than one computer:** their names have to be in the script from the start. Run `monad relay status` on the other one, which says its name, and here `monad relay install --allow <name>`. On the other one, `monad relay install --address <address>` finds the relay. To add one later takes ssh, or a new server.
+- **A newer relay:** there is no update without ssh. Order a new server with the new script, and delete the one before.
+- **The end:** delete the server at the provider, and then run `monad relay uninstall --gone`.
+- **No relay after ten minutes:** most often the script was not in the form before the order. Then the provider's firewall, a wrong address, or a system that is neither Ubuntu nor Debian. What the script did is in `/var/log/cloud-init-output.log` on the server, and the provider has a "Console" on the server's page to read it.
+- If you can sign in there with ssh after all, everything below works there too: the relay of the script is the same one.
+
+**If you have a server and sign in to it with ssh,** name it the way that `ssh` takes it:
 
 ```sh
 monad relay install root@203.0.113.5
@@ -853,7 +891,7 @@ your computer, has `monadd` call it, and says how to try the phone. `monad relay
 - Where ssh goes to the server by another address than a phone would, as through a VPN, `--address` takes the public one.
 - It needs systemd 239 or later, which Debian 10 and Ubuntu 20.04 have, and a processor of Intel, AMD or ARM with 64 bit. Everything else is refused before anything is changed, and can have a relay by hand.
 
-CI installs it on a machine of GitHub's that stands for the server, and takes it off again. It has not been tried on a rented one yet.
+CI installs it on a machine of GitHub's that stands for the server, in both ways, and takes it off again. It has not been tried on a rented one yet, and the start script in no provider's form.
 
 **A relay by hand.** On any Linux server, after `bun run --cwd apps/cli build:linux-x64` here (or `build:linux-arm64`):
 
