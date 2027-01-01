@@ -263,7 +263,7 @@ describe("next-examples.json", () => {
     const idOf = (id: string) => ids.get(id) ?? ids.set(id, `id ${ids.size + 1}`).get(id);
     const text = JSON.stringify(value)
       .replace(/"\d{4}-\d\d-\d\dT[\d:.]+Z"/g, '"a time"')
-      .replace(/"(lastSeq|seq|firstSeq)":\d+/g, '"$1":0')
+      .replace(/"(lastSeq|seq|firstSeq|prompt)":\d+/g, '"$1":0')
       .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => idOf(id) as string);
     return JSON.parse(text);
   };

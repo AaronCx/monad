@@ -64,6 +64,9 @@ describe("the log of a takeover and of a return", () => {
     }
     const names = handovers.map(({ payload }) => ErrorPayloadSchema.parse(payload).handover).map((handover) => [handover?.why, handover?.from.name, handover?.to.name]);
     expect(names).toEqual([["limit", "Claude", "Codex"], ["back", "Codex", "Claude"]]);
+    // The message that goes to the next one is named by its number. At a return none goes out.
+    const message = log.find(({ kind }) => kind === "prompt")?.seq;
+    expect(handovers.map(({ payload }) => ErrorPayloadSchema.parse(payload).handover?.prompt)).toEqual([message, undefined]);
     expect(log.filter(({ kind, payload }) => kind === "update" && JSON.stringify(payload).includes(CUT_OFF_META_KEY))).toHaveLength(1);
   });
 
