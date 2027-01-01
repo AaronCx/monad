@@ -249,7 +249,8 @@ While the computer does not offer the model, as when its server is off, the shee
 the message field when a message waits. A tap on the model looks again then. For another one you start a new session.
 
 A chat on an agent such as opencode stays with the one that gets it: another one would get all of it, so the
-computer refuses the models of any other. The sheet shows the marked model under who gets the chat, with its
+computer refuses the models of any other. Only at a limit can [another AI go on](../README.md#another-ai-goes-on-at-a-limit)
+in it, if you made a list for that at the computer. The sheet shows the marked model under who gets the chat, with its
 efforts. More than eight models are on a page there too, with the search. A tap on that page goes back to the
 sheet, where you see what came of it. The page cannot be pulled away, and it is there again, with what you typed,
 after you folded the phone. When the list lacks the model of the chat, nothing is said of its efforts.

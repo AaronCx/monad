@@ -52,13 +52,16 @@ the time at which the vendor says that it ends, if the vendor says one (`package
   refuse an id that is not on it.
 - **Another order and a shorter list need no word,** because nobody gets anything by them, unless there is something new to read
   about one that stays: another address, or that it costs money now.
+- **Switching it off moves no chat.** After `monad next off` nobody takes over any more. But a chat that another AI has by then stays with
+  that one, with every further message, until `monad back`.
 - **The agreement is for a receiver, by the mark of record 0017.** One whose mark is another one now is passed over, and the list
   says so, until the person agrees again. With opencode the mark has the provider and how one is signed in there, so a key in the
   place of a ChatGPT plan is noticed. For one's own servers it is the address. Behind both the list has whether it costs money, so
   that a server that got a price or a key since is passed over too.
-- **Of Claude and Codex monad does not see whether there is a plan or a key.** So the sentence that is agreed to says both: with
-  an API key, or with paid extra usage, the person pays by use. Claude cannot be on the list while a setting leads it to another
-  address than Anthropic's, because nobody could say who gets the chats.
+- **Of Claude, of Codex and of xAI in opencode monad does not see whether there is a plan or a key.** So the sentence that is agreed
+  to says both: with an API key, and with Claude and Codex also with paid extra usage, the person pays by use. Whoever agreed with a plan
+  and signs in with a key later is not passed over, and pays. Claude cannot be on the list while a setting leads it to another address than
+  Anthropic's, because nobody could say who gets the chats.
 - **Each harness is there once for each provider** (`aiOf`), because two models of one provider reach their limit together. So two
   models of one Ollama in monad's own loop cannot both be there, but that model in monad's own loop and the same one in Claude
   Code can.
@@ -97,9 +100,9 @@ whom, why and until when:
 shows it as what the computer says. `monad run` and `monad attach` add how to go back.
 
 **It always asks.** What the person gave up with one harness they did not give up with another (record 0018), so a chat in which
-nothing asked asks again, and the person can choose that anew. A message that somebody had is never sent a second time without the
-record of what was done for it, and after a crash nothing is sent by itself. Waiting messages follow the chat. The tokens of such
-a turn are said to be too few.
+nothing asked asks again. A phone can choose anew that nothing asks there, but not for Claude Code on a local model, which always asks
+(record 0025). A message that somebody had is never sent a second time without the record of what was done for it, and after a crash
+nothing is sent by itself. Waiting messages follow the chat. The tokens of such a turn are said to be too few.
 
 Who reached its limit in a chat is not chosen there again, also when its time is over, until a person brings the first AI back. It
 would be a way back that nobody asked for. This is known of each chat alone: in the next one Claude is asked first again, and says
@@ -116,10 +119,12 @@ and each call with its result, by whom.
   the background ends with Claude, and what was started with `&` or `nohup` does not.
 - **Nothing in it can pass for a word of monad's or the person's.** monad's sentences stand outside, each thing from the log is
   one line of JSON, and the last line has a number that fits only this record.
-- **What it leaves out:** the thinking, the plans but the last one, the bytes of pictures and files, and the vendor's sentence
-  about its limit. Of a picture of an earlier message there is a sentence, and not the picture.
-- **Passwords and keys** that monad knows by their form, and the keys of `providers.json`, are taken out before anything is cut.
-  Any other goes along, and the word AGREE is for that too.
+- **What it leaves out:** the thinking, the plans but the last one, pictures, and the vendor's sentence about its limit. Of a picture or a
+  text file that was sent with an earlier message it has the name and the size at most, and nothing of what is in it.
+- **Passwords and keys** that monad knows by their form, and the keys of its own models (`providers.json`), are taken out of the record
+  before anything is cut. Any other goes along, and the word AGREE is for that too.
+- **The message that failed goes out as it was written,** with its pictures and text files. Nothing is taken out of it, so a key in it gets to
+  the next company also where monad knows it as one. The same holds for every message after it, as with any AI.
 - **Its sizes:** 60,000 characters for Claude, Codex and opencode, 24,000 for monad's own loop and for Claude Code on a local
   model. What was done for the message comes first, then the first message, then the last turns. Of a call's output there are
   1,000 characters. It says how much is missing.
@@ -159,15 +164,16 @@ The owner can still decide each of these otherwise:
 
 ## What it does not do
 
-- **Nobody goes on while paid extra usage is on in the Claude account and not used up:** Claude then reports no limit, and the
-  person pays. `monad next` says so.
+- **Nobody goes on while the account can still pay beside its plan:** with Claude while paid extra usage is on and not used up, and with
+  Codex while there are credits beside the ChatGPT plan. No limit is reported then, and the person pays. Neither was seen: both follow
+  from what was read in the vendors' programs. `monad next` says it of Claude.
 - It does not know that two programs use one plan. Codex and opencode with the same ChatGPT account reach their limit together,
   and the second one says so after its first try.
 - It does not take another model of Claude's where only the week of one model is used up. The next on the list goes on.
 - A limit that comes while no answer runs moves nothing. The next message meets it.
 - It shows no percentages of a plan, and tells nobody when the first AI can work again.
 - It does not stop a command that detached itself.
-- It sends no picture of an earlier message again.
+- It sends no picture and no text file of an earlier message again.
 - A phone has no request for it yet, neither for the list nor for the way back. It sees in a chat who stands in for whom.
 
 ## What gets worse
@@ -179,15 +185,16 @@ The owner can still decide each of these otherwise:
 - **The work can be worse.** The next AI knows what was done and not why, reads files again, and can be a much smaller model.
 - **The message that failed stays in the vendor's conversation.** MEASURED with all three. After a return the vendor sends it once
   more, before the next one. So the record says first whether it was answered.
-- **An older monadd on the same database** goes on with whoever has the chat, brings no record, and has no way back. Run
-  `monad back` before going to an older one.
+- **An older monadd on the same database** goes on with whoever has the chat, brings no record, and has no way back. So run
+  `monad back` before going to an older one, and send a message: only with that the first AI hears what was done meanwhile.
 - The first message after a takeover takes longer: the look at the next AI, the end of the first and the start of the next, and
   the record as input.
 
 ## Not measured
 
 - What the vendors' real servers send at a limit: the first real one will show it, and monadd's line in the log is for that.
-- Paid extra usage that is used up, and limits of an organization: read in the programs, and not seen.
+- Paid extra usage of Claude, in use and used up, credits beside a ChatGPT plan, and limits of an organization: read in the programs,
+  and not seen.
 - What real models make of the record: 60,000 characters with each vendor, 24,000 with a local model of 32,768 tokens, and whether
   a model follows an order that stands in it as somebody's words.
 - How often the search for passwords takes out something that is none.

@@ -90,7 +90,7 @@ was measured and what the owner can still decide otherwise. It is built at the c
 - It is for chats in a registered folder, in a copy of one and without a folder. A review, a fix, a pull request and a mixed session stop at a limit as before.
 - **No real limit was seen yet.** It was tried with the real programs of the vendors against made-up servers on the same computer.
 - Not tried either: a takeover by or from the real opencode, of which only the limit was measured, what a real model makes of the record, paid extra usage
-  that is used up, Windows and Linux with the real programs, and an iPhone. An app of today should show the line in the chat as something that the computer says: read in its code, and not seen on a screen.
+  of Claude in use and used up, credits beside a ChatGPT plan, Windows and Linux with the real programs, and an iPhone. An app of today should show the line in the chat as something that the computer says: read in its code, and not seen on a screen.
 - What is missing: the list and the way back for a phone, and the app's screens for both.
 
 ## A trial with real models
