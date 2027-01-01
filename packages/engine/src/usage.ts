@@ -132,10 +132,10 @@ class OwnWork {
 
   /**
    * What there was until a turn ended. Claude Code can take a message into work that runs already. Then that work's end is the turn's, and
-   * its answer has the tokens.
+   * its answer has the tokens. Those of another AI, which went on with the message at a limit, say nothing of Claude Code's work.
    */
-  until(end: LoggedEvent, { tokens }: Turn): LoggedEvent[] {
-    const isAnswered = tokens !== undefined && !this.endedItself;
+  until(end: LoggedEvent, { backend, tokens }: Turn): LoggedEvent[] {
+    const isAnswered = isClaudeCode(backend) && tokens !== undefined && !this.endedItself;
     const last = this.work.at(-1);
     const isTheTurn = isAnswered && last !== undefined && last.seq > (this.promptOf(end)?.seq ?? 0);
     this.early = isAnswered && !isTheTurn ? end : undefined;
