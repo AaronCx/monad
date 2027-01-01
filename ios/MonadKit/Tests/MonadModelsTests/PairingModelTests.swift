@@ -265,6 +265,50 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// iOS asks about the local network over the app's cover, and whoever listens to its alert answers only after the look is over. VoiceOver says what waited
+    /// when the cover goes, so the pairing has to hear before that that the app is in front again. After a no the next look says it.
+    @Test(arguments: [true, false]) func whoJustAllowedItDoesNotHearThatItIsNotAllowed(isAllowed: Bool) async throws {
+        let studio = FakeMachine(name: "Studio", hasTailscale: false), home = FakeHome([studio]), (isHeld, patience) = (Switch(), Patience())
+        await studio.set(homes: [Self.desk])
+        home.set(isAllowed: false)
+        let app = try await phone(with: studio) { services in
+            let knock = home.net.knock
+            services.homeNet = home.net
+            services.homeNet.knock = { address, key, refused in
+                await knock(address, key) {
+                    refused()
+                    isHeld.turnOn()
+                }
+            }
+            services.homeNet.pause = { _ in while !isHeld.isOn { try await Task.sleep(for: .milliseconds(2)) } }
+            services.pause = { _ in await patience.wait() }
+        }
+        let pairing = app.pairing, code = await studio.openCode().onScreen
+        final class Heard { var said: [String] = [] }
+        let heard = Heard(), voice = Voice { words, _ in heard.said.append(words) }
+        voice.isCovered = true
+        pairing.take(code, from: .camera)
+        try await eventually("the no") { pairing.problem != nil }
+        // As the page does it.
+        voice.say { pairing.problem }
+        try await eventually("the pause") { patience.begun == 1 }
+        isHeld.turnOff()
+        home.set(isAllowed: isAllowed)
+        app.isBack()
+        voice.isCovered = false
+        #expect(heard.said.isEmpty && !pairing.canOpenSettings)
+        await app.becomeActive()
+        if isAllowed {
+            _ = try await theSix(pairing)
+            #expect(pairing.problem == nil)
+        } else {
+            try await eventually("the next no") { pairing.canOpenSettings }
+            voice.say { pairing.problem }
+            #expect(heard.said.count == 1 && heard.said[0].hasPrefix("This phone does not let monad use the local network"))
+        }
+        await app.end()
+    }
+
     /// Before anybody answered it can only be said where the code leads. After that it is the one address where somebody showed the key, for good. The name
     /// that the code has for the computer is what its maker wrote there, and it is said so.
     @Test(arguments: [false, true]) func itSaysWhoAnswered(hasTailscale: Bool) async throws {

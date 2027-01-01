@@ -120,6 +120,10 @@ public final class AppModel {
 
     // MARK: The app on screen
 
+    /// The app is in front again. At once, and only the rest in `becomeActive`: VoiceOver says what waited under the cover when that goes, and what iOS asked
+    /// the person meanwhile has its answer by then.
+    public func isBack() { if isLoaded { pairing.cameBack() } }
+
     public func becomeActive() async {
         isActive = true
         if !isLoaded { await load() }
