@@ -799,7 +799,7 @@ describe("the sentences around it", () => {
     ...ran("1", "ls", "a.ts"),
     ...command("2", "npm test"),
   );
-  const limit: StorySituation = { kind: "limit", prompt: 4 };
+  const limit: StorySituation = { kind: "limit", prompt: 4, unfinished: false };
 
   test("at a limit: the message below is not repeated, and what was done for it says so", () => {
     const { head, tail, lines } = story(events, { situation: limit });
@@ -827,6 +827,20 @@ describe("the sentences around it", () => {
     const { tail, lines } = story(events.slice(0, 4), { situation: limit, before: "codex-acp" });
     expect(lines).toHaveLength(2);
     expect(tail).toBe("[monad: Codex had begun with the message below. Nothing is known that was done for it.]");
+  });
+
+  test("at a limit right after a message that was not finished: that one has to be looked at too", () => {
+    const logged = [...events, { seq: 99, kind: "prompt", payload: prompt(SESSION, "go on") }];
+    const { lines, tail } = story(logged, { situation: { kind: "limit", prompt: 99, unfinished: true } });
+    expect(lines.at(-1)).toEqual({ who: "Claude", did: "npm test", end: "unknown" });
+    expect(tail).toBe(
+      `[monad: Claude had begun with the message below. Nothing is known that was done for it. The message before it was not finished. "unknown" was cut off and may have had an effect. ${NOT_RUNNING} Look at how things are first, and repeat nothing that is done.]`,
+    );
+    const both = log(wrote("one"), ...command("1", "make"), wrote("go on"), ...ran("2", "ls", "a.ts"));
+    const handed = both.findLast(({ kind }) => kind === "prompt")?.seq as number;
+    expect(story(both, { situation: { kind: "limit", prompt: handed, unfinished: true } }).tail).toStartWith(
+      '[monad: Claude had begun with the message below. Lines with "now" are what was done for it. The message before it was not finished. "unknown"',
+    );
   });
 
   test("for one that was here before, the record begins behind what it knows", () => {
@@ -859,7 +873,7 @@ describe("the sentences around it", () => {
       wrote("now the tests"),
     ];
     // The answer was finished, so nothing else says that what it left behind does not run.
-    const before = story(log(...claudes), { situation: { kind: "limit", prompt: 6 } });
+    const before = story(log(...claudes), { situation: { kind: "limit", prompt: 6, unfinished: false } });
     expect(before.lines[1]).toEqual({ who: "Claude", did: "npm run dev", gave: output, end: "completed" });
     expect(before.tail).toBe(
       `[monad: Claude had begun with the message below. Nothing is known that was done for it. ${NOT_RUNNING}]`,
@@ -945,7 +959,7 @@ describe("the sentences around it", () => {
 
   test("nothing to tell is no record", () => {
     expect(storyOf([], OPTIONS)).toBeUndefined();
-    expect(storyOf(log(wrote("one")), { ...OPTIONS, situation: { kind: "limit", prompt: 1 } })).toBeUndefined();
+    expect(storyOf(log(wrote("one")), { ...OPTIONS, situation: { kind: "limit", prompt: 1, unfinished: false } })).toBeUndefined();
     expect(storyOf(events, { ...OPTIONS, behind: 99 })).toBeUndefined();
   });
 
@@ -1071,7 +1085,7 @@ describe("secrets", () => {
         const all = storyOf(log(wrote("go"), ...ran("1", "cat x", text)), {
           ...OPTIONS,
           ...options,
-          situation: { kind: "limit", prompt: 1 },
+          situation: { kind: "limit", prompt: 1, unfinished: false },
         });
         expectNoPart(all, TOKEN.slice(4));
         // Nor the half of what stands for it.
@@ -1254,7 +1268,7 @@ describe("the room", () => {
     }
     const logged = log(...events);
     const from = performance.now();
-    const all = storyOf(logged, { ...OPTIONS, situation: { kind: "limit", prompt: handed } }) as string;
+    const all = storyOf(logged, { ...OPTIONS, situation: { kind: "limit", prompt: handed, unfinished: false } }) as string;
     expect(performance.now() - from).toBeLessThan(2_000);
     expect(all.length).toBeLessThanOrEqual(60_000);
     expect(all.length).toBeGreaterThan(58_000);
@@ -1279,7 +1293,7 @@ describe("the room", () => {
 
   test("what was done for the message has room that nothing else needs", () => {
     const calls = Array.from({ length: 200 }, (_, index) => ran(`${index}`, `step ${index}`, words("o", 900))).flat();
-    const all = storyOf(log(wrote("go"), ...calls), { ...OPTIONS, situation: { kind: "limit", prompt: 1 } }) as string;
+    const all = storyOf(log(wrote("go"), ...calls), { ...OPTIONS, situation: { kind: "limit", prompt: 1, unfinished: false } }) as string;
     expect(all.length).toBeGreaterThan(59_000);
     expect(read(all).lines.filter(({ did }) => did !== undefined)).toHaveLength(200);
   });
@@ -1299,7 +1313,7 @@ describe("the room", () => {
     for (const room of [24_000, 60_000]) {
       for (const count of [1, 100, 300, 2_000]) {
         const events = log(...older, wrote("go"), start("agent", "Deploy the site"), ...helped(count), cut("agent"));
-        const { lines, tail } = story(events, { room, situation: { kind: "limit", prompt: older.length + 1 } });
+        const { lines, tail } = story(events, { room, situation: { kind: "limit", prompt: older.length + 1, unfinished: false } });
         expect(lines.filter((line) => line.end === "unknown")).toEqual([
           { who: "Claude", did: "Deploy the site", end: "unknown", now: true },
         ]);
@@ -1310,12 +1324,45 @@ describe("the room", () => {
     }
     // With very many of them the others still have their part, and the newest of them come first.
     const open = Array.from({ length: 2_000 }, (_, index) => start(`open ${index}`, `Agent ${index} ${words("x", 100)}`));
-    const { lines } = story(log(wrote("go"), ...open, ...helped(50)), { situation: { kind: "limit", prompt: 1 } });
+    const { lines } = story(log(wrote("go"), ...open, ...helped(50)), { situation: { kind: "limit", prompt: 1, unfinished: false } });
     expect(lines.filter(({ did }) => String(did).startsWith("step "))).toHaveLength(50);
     expect(String(lines.at(-1)?.gave).length).toBeGreaterThan(800);
     const unknown = lines.filter(({ end }) => end === "unknown");
     expect(unknown.length).toBeGreaterThan(50);
     expect(unknown.at(-1)?.did).toStartWith("Agent 1999 ");
+  });
+
+  test("one of an earlier answer has its place too, with a limit at the first request of a later message", () => {
+    const start = (toolCallId: string, title: string) =>
+      update("tool_call", { ...claudeMeta("Agent"), toolCallId, title, kind: "think", status: "pending" });
+    const helped = (count: number) =>
+      Array.from({ length: count }, (_, index) => ran(`${index}`, `step ${index}`, words("o", 900))).flat();
+    const goOn = [wrote("go on"), ended("cancelled")];
+    const finished = Array.from({ length: 5 }, (_, turn) => [wrote(`question ${turn}`), said(`answer ${turn}`, `m${turn}`)]).flat();
+    for (const room of [24_000, 60_000]) {
+      for (const count of [1, 24, 61, 300, 2_000]) {
+        for (const later of [[], goOn, [...goOn, ...finished]]) {
+          const events = log(wrote("deploy"), start("agent", "Deploy the site"), ...helped(count), ended("cancelled"), ...later, wrote("go on"));
+          const { lines, tail } = story(events, { room, situation: { kind: "limit", prompt: events.length, unfinished: true } });
+          expect(lines.slice(0, 2)).toEqual([
+            { who: "person", wrote: "deploy" },
+            { who: "Claude", did: "Deploy the site", end: "unknown" },
+          ]);
+          expect(tail).toContain('"unknown" was cut off and may have had an effect.');
+        }
+      }
+    }
+    // Very many of long ago have no more room than one message has, so the last turns stay what they are.
+    const open = Array.from({ length: 2_000 }, (_, index) => start(`open ${index}`, `Agent ${index} ${words("x", 100)}`));
+    const question = words("q", 5_000);
+    const events = log(wrote("deploy"), ...open, ...finished, wrote(question), ...helped(20), said("done"), wrote("go on"));
+    const { lines } = story(events, { situation: { kind: "limit", prompt: events.length, unfinished: false } });
+    const unknown = lines.filter(({ end }) => end === "unknown");
+    expect(unknown.length).toBeGreaterThan(20);
+    expect(unknown.at(-1)?.did).toStartWith("Agent 1999 ");
+    expect(unknown.map((line) => JSON.stringify(line)).join("\n").length).toBeLessThan(60_000 / 8);
+    expect(lines).toContainEqual({ who: "person", wrote: question });
+    expect(lines.filter(({ gave }) => String(gave).length > 800)).toHaveLength(20);
   });
 
   test("many changed files stay in the last line", () => {
@@ -1460,7 +1507,7 @@ describe("many logs that nobody thought of", () => {
       const handed = 1 + below(events.length);
       const unfinished = below(2) === 0;
       const situation = of<StorySituation>([
-        { kind: "limit", prompt: handed },
+        { kind: "limit", prompt: handed, unfinished },
         { kind: "later", unfinished },
         { kind: "return", answered: unfinished, unfinished },
       ]);

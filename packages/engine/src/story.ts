@@ -29,10 +29,10 @@ export interface StoryAi {
  * - `later`: the reader has stood in since an earlier message, and a new one is below.
  * - `return`: the reader itself reached its limit here, and is back. `answered` says whether the message at which that was got its
  *   answer.
- * `unfinished` says that the last message of the record is not finished: after a stop, a failure or a crash.
+ * `unfinished` says that the message before the one below is not finished: after a stop, a failure or a crash.
  */
 export type StorySituation =
-  | { kind: "limit"; prompt: number }
+  | { kind: "limit"; prompt: number; unfinished: boolean }
   | { kind: "later"; unfinished: boolean }
   | { kind: "return"; answered: boolean; unfinished: boolean };
 
@@ -802,12 +802,13 @@ function frameOf(
     '"left_out" counts the lines that had no room there.',
     `The record ends with the line ${end}.`,
   ];
-  const isUnfinished = situation.kind === "limit" ? hasNow : situation.unfinished;
+  const isUnfinished = situation.unfinished || (situation.kind === "limit" && hasNow);
   const tail = [
     ...(situation.kind === "limit"
       ? [
           `${other.replace(/^a/, "A")} had begun with the message below.`,
           hasNow ? 'Lines with "now" are what was done for it.' : "Nothing is known that was done for it.",
+          ...(situation.unfinished ? ["The message before it was not finished."] : []),
         ]
       : [
           "The message below is a new one.",
@@ -1074,6 +1075,9 @@ function fill(shelf: Shelf, entries: readonly Entry[], { situation, behind }: St
 
   const first = places.find((at) => of(at).kind === "wrote");
   shelf.put(behind === 0 && first !== undefined ? [first] : [], { text: message, more: SENT_MAX });
+  // The same for calls of the answers before: after a stop the person writes "go on", and the limit can come before anything is done
+  // for that. They have no more room than one message, because the ones of long ago are of less use than the last turns.
+  shelf.put(others.flat().filter(isCutOffCall).toReversed(), { text: SHORT_CALL_MAX, more: 0 }, shelf.left - message);
 
   /** A message and the final answer to it, and the plan. */
   const main = (turn: number[]) => {
