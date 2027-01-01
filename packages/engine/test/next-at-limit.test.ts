@@ -1420,22 +1420,48 @@ describe("the way back to the first AI", () => {
     expect([await two, await codeOf(s.manager.goBack(id)), s.log(id).at(-1), s.has(id)]).toEqual([["session_closed", "session_closed"], "session_closed", "closed", "codex-acp"]);
   });
 
-  test("is refused where the first one cannot have the chat in its mode, also when that is switched meanwhile", async () => {
-    const s = monad({ list: [CLAUDE] });
-    const id = await s.session(CODEX);
-    (await s.nextTurn(() => s.ask(id, "Mend it.").then((turn) => turn.end(atLimit())))).end();
-    await until(() => s.turns.length === 2, "Claude");
-    s.turns[1]?.end();
-    await s.isOver(id);
-    const ends = gate();
-    s.vendors["claude-acp"] = { closing: ends.wait };
-    const back = codeOf(s.manager.goBack(id));
-    await ends.reached;
-    await s.manager.setMode(id, "review");
-    ends.go();
-    expect([await back, await codeOf(s.manager.goBack(id)), s.has(id), s.store.get(id)?.mode]).toEqual(["mode_refused", "mode_refused", "claude-acp", "review"]);
-    await s.manager.setMode(id, "interactive");
-    expect([await codeOf(s.manager.goBack(id)), s.has(id)]).toEqual([true, "codex-acp"]);
+  test("ends a fix or a review that the first one cannot do, also one that somebody begins meanwhile, and the line says so", async () => {
+    for (const [mode, isMeanwhile] of [["fix", false], ["review", false], ["review", true]] as const) {
+      const s = monad({ list: [CLAUDE] });
+      const id = await s.session(CODEX);
+      const turn = await s.ask(id, "Mend it.");
+      const second = await s.nextTurn(() => turn.end(atLimit()));
+      second.says("I go on.");
+      second.end();
+      await s.isOver(id);
+      if (!isMeanwhile) {
+        await s.manager.setMode(id, mode);
+      }
+      const ends = gate();
+      s.vendors["claude-acp"] = { closing: ends.wait };
+      const back = codeOf(s.manager.goBack(id));
+      await ends.reached;
+      if (isMeanwhile) {
+        await s.manager.setMode(id, mode);
+      }
+      /** The mode as whoever watches the session finds it, as they are told of a change. */
+      const seen: unknown[] = [];
+      s.manager.observe(({ kind }) => void (kind === "mode" && seen.push(s.store.get(id)?.mode)));
+      ends.go();
+      expect([await back, s.has(id), seen]).toEqual([true, "codex-acp", ["interactive"]]);
+      expect(s.log(id).at(-1)).toBe(
+        `line: Codex goes on here from your next message. It hears what Claude did. Codex has no ${mode} mode, so that has ended, and it asks before it does something.`,
+      );
+      const thanks = await s.say(id, "Thanks.");
+      expect([thanks.record.backend, thanks.record.mode, heard(thanks)]).toEqual(["codex-acp", "interactive", ["Claude: I go on."]]);
+    }
+  });
+
+  test("keeps a mode that the first one has", async () => {
+    const s = monad();
+    const id = await s.session();
+    await s.say(id, "Mend it.");
+    const on = ({ backend, name }: NextAi) => ({ backend, name });
+    const handover = { why: "limit", from: on(CLAUDE), to: on(LOOP) };
+    s.store.append(id, "error", { message: "Another one goes on.", notice: true, handover }, () => s.store.next.passOn(id, { was: CLAUDE, to: LOOP }));
+    await s.manager.setMode(id, "fix");
+    expect([await s.manager.goBack(id), s.has(id), s.store.get(id)?.mode]).toEqual([true, "claude-acp", "fix"]);
+    expect(s.log(id).at(-1)).toBe("line: Claude goes on here from your next message.");
   });
 
   test("a message that comes while the other one's program ends goes to the first one, behind the line", async () => {

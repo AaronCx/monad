@@ -1,5 +1,5 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import { type EventRecord, type HandoverAi, modelInId, parseBackendId, PICTURE_KIND } from "@aaroncx/protocol";
+import { type EventRecord, type HandoverAi, modelInId, parseBackendId, PICTURE_KIND, type SessionMode } from "@aaroncx/protocol";
 import { attachmentOf } from "./attachments.ts";
 import { harnessName } from "./gated-harness.ts";
 import { aiOf, type NextAi, type SessionAi } from "./next-tables.ts";
@@ -54,9 +54,19 @@ export const shouldWorkAgain = (name: string, id: string): string => ` ${name} s
 /** The same for those who were at their limit in this chat before: without it nobody passes the chat on to them, also once they work. */
 export const bringsBack = (names: string[], id: string): string => ` For ${names.join(" or ")} run this first: monad back ${id}`;
 
-/** The chat's line for a person as its first AI has it again, to whom nothing was sent yet. `others` is who did something meanwhile, if anybody. */
-export const comesBack = (first: string, others: string[]): string =>
-  `${first} goes on here from your next message.${others.length === 0 ? "" : ` It hears what ${new Intl.ListFormat("en-GB").format(others)} did.`}`;
+/**
+ * The chat's line for a person as its first AI has it again, to whom nothing was sent yet. `others` is who did something meanwhile, if anybody,
+ * and `ends` the mode that is over with it (endsMode).
+ */
+export const comesBack = (first: string, others: string[], ends?: SessionMode): string =>
+  [
+    `${first} goes on here from your next message.`,
+    ...(others.length === 0 ? [] : [`It hears what ${new Intl.ListFormat("en-GB").format(others)} did.`]),
+    ...(ends === undefined ? [] : [endsMode(first, ends)]),
+  ].join(" ");
+
+/** What becomes of a review or a fix in a chat whose first AI is only for a session that a person talks with. */
+export const endsMode = (first: string, mode: SessionMode): string => `${first} has no ${mode} mode, so that has ended, and it asks before it does something.`;
 
 /** What somebody can do who wants something of the first AI of a chat while another one stands in for it. */
 export const toGoBack = (id: string, first: string): string => `To go back to ${first}, on the computer: monad back ${id}`;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { methods } from "@agentclientprotocol/sdk";
 import { SessionStore } from "@aaroncx/engine";
-import { BACKEND_META_KEY, type Handover, type SessionRecord } from "@aaroncx/protocol";
+import { BACKEND_META_KEY, type Handover, type SessionMode, type SessionRecord } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { bootDaemon, connectClient, endDaemon, initialize, waitFor } from "../../daemon/test/helpers.ts";
 import { type BackControl, backUsage, daemonBackControl, runBack } from "../src/back.ts";
@@ -29,11 +29,14 @@ afterEach(async () => {
   cleanups = [];
 });
 
-/** A monadd whose session "s-1" has this backend once it has answered. */
-const standIn = (changed: boolean, backend: string): BackControl => ({ back: async () => changed, sessions: async () => [{ id: "s-1", backend } as SessionRecord] });
-async function run(control: BackControl) {
+/** A monadd whose session "s-1" has this backend and this mode once it has answered. */
+const standIn = (changed: boolean, backend: string, mode: SessionMode = "interactive"): BackControl => ({
+  back: async () => changed,
+  sessions: async () => [{ id: "s-1", backend, mode } as SessionRecord],
+});
+async function run(control: BackControl, mode: SessionMode = "interactive") {
   const terminal = new FakeTerminal({ interactive: false });
-  return { code: await runBack("s-1", control, terminal), out: terminal.output };
+  return { code: await runBack({ id: "s-1", mode }, control, terminal), out: terminal.output };
 }
 
 describe("what it says", () => {
@@ -47,6 +50,19 @@ describe("what it says", () => {
     ] as const) {
       const out = `${name} has session s-1 again. It gets your next message, and hears what was done meanwhile. To go on here: monad attach s-1\n`;
       expect(await run(standIn(true, backend))).toEqual({ code: 0, out });
+    }
+  });
+
+  test("says that a mode has ended which the first one does not have, and nothing of one that stays", async () => {
+    const begins = "Codex has session s-1 again. ";
+    const goesOn = "It gets your next message, and hears what was done meanwhile. To go on here: monad attach s-1\n";
+    for (const mode of ["fix", "review"] as const) {
+      const ended = `Codex has no ${mode} mode, so that has ended, and it asks before it does something. `;
+      expect(await run(standIn(true, "codex-acp"), mode)).toEqual({ code: 0, out: `${begins}${ended}${goesOn}` });
+    }
+    // The last one is a fix that somebody began right behind the return.
+    for (const before of ["fix", "interactive"] as const) {
+      expect((await run(standIn(true, "claude-acp", "fix"), before)).out).not.toContain("mode");
     }
   });
 
@@ -78,7 +94,7 @@ async function refused(status: number, body: unknown): Promise<unknown> {
 
 test("a refusal is what monadd says, and an older monadd is named", async () => {
   expect(await refused(409, { error: "session s-1 still works on an answer", code: "turn_running" })).toBe("session s-1 still works on an answer");
-  expect(await refused(409, { error: "a\u001b[2Jb", code: "mode_refused" })).toBe("a\\u{1b}[2Jb");
+  expect(await refused(409, { error: "a\u001b[2Jb", code: "session_closed" })).toBe("a\\u{1b}[2Jb");
   expect(await refused(404, { error: "not found" })).toBe("the running monadd does not know this: it is older than this monad. Run monad daemon stop, then try again.");
   expect(await refused(502, "not json")).toBe("/v1/sessions/s-1/back answered HTTP 502");
 });
@@ -150,4 +166,17 @@ test("against a real monadd: the way back, and what the first one hears with the
   expect(live).toContain("Now the tests.\ntool: Reading project files (pending)\n");
   // The record speaks of permissions, at which this vendor asks a question. What a person is told then is for Claude again.
   expect([attached.code, attached.stderr]).toEqual([4, expect.stringContaining(`fix mode asks less (monad attach ${id} --mode fix)`)]);
+
+  // A fix that somebody began with Claude in a session of Codex's, which has no such mode: nothing else leads back from it.
+  const { id: codexs } = store.create({ ...(store.get(id) as SessionRecord), id: crypto.randomUUID(), backend: "codex-acp", mode: "interactive", agentSessionId: undefined });
+  store.append(codexs, "error", { message: "Claude goes on here.", notice: true, handover: { ...handover, from: handover.to, to: handover.from } }, () =>
+    store.next.passOn(codexs, { was: codex, to: claude }),
+  );
+  store.setMode(codexs, "fix");
+  expect(await monad("back", codexs)).toEqual({
+    code: 0,
+    stdout: `Codex has session ${codexs} again. Codex has no fix mode, so that has ended, and it asks before it does something. It gets your next message, and hears what was done meanwhile. To go on here: monad attach ${codexs}\n`,
+    stderr: "",
+  });
+  expect(store.get(codexs)).toMatchObject({ backend: "codex-acp", mode: "interactive" });
 });

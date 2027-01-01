@@ -154,7 +154,6 @@ export class SessionWriteError extends Error {
       | "not_queued"
       | "command_refused"
       | "agreement_needed"
-      | "mode_refused"
       | "turn_running"
       | "permissions_changed",
     message: string,
@@ -3145,10 +3144,12 @@ export class SessionManager {
    *
    * It holds the lock of a turn, as a switch of the mode does (switchMode): the program of the one that stood in ends first, and a message
    * that comes meanwhile waits and goes to the first one. What nothing asked about ends as at a takeover: it was chosen for the other one.
+   * So does a review or a fix that somebody began with that one, where the first one cannot do it: every session in which another AI took
+   * over was one to talk with (mayGoOn), and nothing else leads back to that at the computer.
    *
    * Safe to repeat: false where nobody stands in, and then nothing was changed. Whoever wants it while it runs already waits for that and
    * has the same answer. Throws SessionWriteError: `turn_running` while an answer or a switch of the mode runs, here or in another monadd,
-   * `session_closed`, and `mode_refused` where the first one cannot have the session in the mode that it is in now.
+   * and `session_closed`.
    */
   async goBack(id: SessionId, by: Answerer = { kind: "computer" }): Promise<boolean> {
     this.endAbandoned(id);
@@ -3182,11 +3183,19 @@ export class SessionManager {
         if (change === undefined) {
           return false; // Another monadd did it meanwhile.
         }
-        const { was, first, now } = change;
+        const { was, first, now, ends } = change;
         const others = didMeanwhile(this.store.replay(id));
-        const line: ErrorPayload = { message: comesBack(first.name, others), notice: true, handover: { why: "back", from: now, to: first } };
+        const line: ErrorPayload = { message: comesBack(first.name, others, ends), notice: true, handover: { why: "back", from: now, to: first } };
         try {
-          this.appendAndPublish(id, "error", line, () => this.store.next.goBack(id, was));
+          this.appendAndPublish(id, "error", line, () => {
+            this.store.next.goBack(id, was);
+            if (ends) {
+              this.store.setMode(id, "interactive");
+            }
+          });
+          if (ends) {
+            this.changed({ sessionId: id, kind: "mode" });
+          }
           const waited = session.heldFor;
           session.heldFor = undefined; // Another model was for the one before. This one has its own, and goes on from the next message.
           this.waitsAnew(session, waited);
@@ -3207,9 +3216,10 @@ export class SessionManager {
   }
 
   /**
-   * What goBack changes as things are: who the session goes from and to. Undefined where nobody stands in. Throws where it cannot be.
+   * What goBack changes as things are: who the session goes from and to, and the mode that `ends` because the first one does not have it.
+   * Undefined where nobody stands in. Throws where it cannot be.
    */
-  private mayGoBack(id: SessionId): { was: RunOptions; first: HandoverAi; now: HandoverAi } | undefined {
+  private mayGoBack(id: SessionId): { was: RunOptions; first: HandoverAi; now: HandoverAi; ends?: SessionMode } | undefined {
     const record = this.mustGet(id);
     const standsIn = this.standsIn(record);
     if (standsIn === undefined) {
@@ -3222,10 +3232,8 @@ export class SessionManager {
       throw stillWorks(id);
     }
     const { first, now } = standsIn;
-    if (record.mode !== "interactive" && onlyTalks(first.backend) !== undefined) {
-      throw new SessionWriteError("mode_refused", `${first.name} is only for a session that you talk with, and this one is in ${record.mode} mode`);
-    }
-    return { was: runOptions(record), first, now };
+    const ends = record.mode !== "interactive" && onlyTalks(first.backend) !== undefined ? record.mode : undefined;
+    return { was: runOptions(record), first, now, ends };
   }
 
   /**

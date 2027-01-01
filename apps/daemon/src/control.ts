@@ -245,7 +245,8 @@ async function handleSetPermissions(
 
 /**
  * POST /v1/sessions/<id>/back with {}: the AI that a session began with has it again, where another one stands in for it
- * (SessionManager.goBack). The daemon token is enough for that: nothing is sent, and where nothing asked the session asks again.
+ * (SessionManager.goBack). The daemon token is enough for that: nothing is sent, where nothing asked the session asks again, and a mode
+ * that the first one does not have gives way to the one that asks.
  */
 async function handleGoBack({ manager }: ControlDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): Promise<void> {
   try {

@@ -1,4 +1,4 @@
-import { harnessName } from "@aaroncx/engine";
+import { endsMode, harnessName } from "@aaroncx/engine";
 import { AppControlErrorSchema, GoBackResponseSchema, modelInId, type SessionRecord } from "@aaroncx/protocol";
 import { call } from "./app-control.ts";
 import { type DaemonHandle, ensureDaemon, fetchSessions } from "./daemon.ts";
@@ -20,6 +20,8 @@ export function backUsage(): string {
     "",
     "  It works before the limit is over, too: where it holds still, one of your list goes on",
     "  again with your next message. Who is on that list shows: monad next",
+    "",
+    "  A review or a fix ends with it where the first one has no such mode, as Codex has none.",
     "",
     "  It exits 0 when the first one has the chat, also when it had it all along, and 1 when",
     "  it cannot have it now.",
@@ -54,14 +56,16 @@ export function daemonBackControl(handle: DaemonHandle): BackControl {
   };
 }
 
-/** Gives the session `id` back to its first AI, and says who that is. */
-export async function runBack(id: string, control: BackControl, terminal: Terminal): Promise<number> {
+/** Gives a session back to its first AI, and says who that is. `mode` is the one that it is in before that. */
+export async function runBack({ id, mode }: Pick<SessionRecord, "id" | "mode">, control: BackControl, terminal: Terminal): Promise<number> {
   const changed = await control.back(id);
-  const backend = (await control.sessions()).find((session) => session.id === id)?.backend ?? "";
+  const now = (await control.sessions()).find((session) => session.id === id);
+  const backend = now?.backend ?? "";
   const first = displayText(harnessName(backend) ?? modelInId(backend) ?? "The AI that it began with");
+  const ended = mode !== "interactive" && now?.mode === "interactive" ? `${endsMode(first, mode)} ` : "";
   terminal.write(
     changed
-      ? `${first} has session ${id} again. It gets your next message, and hears what was done meanwhile. To go on here: monad attach ${id}\n`
+      ? `${first} has session ${id} again. ${ended}It gets your next message, and hears what was done meanwhile. To go on here: monad attach ${id}\n`
       : `${first} has session ${id} already: nobody stands in for it. Nothing was changed.\n`,
   );
   return 0;
@@ -79,5 +83,5 @@ export async function cmdBack(argv: string[], resolve: (handle: DaemonHandle, id
     throw new Error("monad back needs a session id, and nothing else (see monad ls)");
   }
   const handle = await ensureDaemon();
-  return await runBack((await resolve(handle, target)).id, daemonBackControl(handle), terminal);
+  return await runBack(await resolve(handle, target), daemonBackControl(handle), terminal);
 }
