@@ -373,7 +373,7 @@ const SHIM_REASON =
  * and above it, which for a tool is the worktree, so the pull request would
  * choose it.
  */
-function versionManagerShim(found: string, real: string): boolean {
+export function versionManagerShim(found: string, real: string): boolean {
   return [found, real].some((path) => basename(dirname(path)).toLowerCase() === "shims") || VERSION_MANAGER.test(basename(real));
 }
 

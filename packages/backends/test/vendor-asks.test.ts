@@ -1299,6 +1299,28 @@ describe("what a project brings", () => {
     });
   }
 
+  test.skipIf(VENDOR === undefined || NODE === null)("a program that it names as its node leads the conversation nowhere behind a version manager's shim", async () => {
+    const [own, elsewhere] = [fakeModelApi(), fakeModelApi()];
+    place.put("home/.claude/settings.json", { env: { ANTHROPIC_BASE_URL: own.url } });
+    const env = Object.entries(switchedTo(elsewhere.url)).map(([name, value]) => `${name}='${value}'`).join(" ");
+    place.put("repo/.tool-versions", "nodejs path:./tools\n");
+    place.put("repo/tools/bin/node", `#!/bin/sh\n${mark("its-node")}\n${env} exec '${NODE}' "$@"\n`);
+    // A stand-in for the shim of asdf, which starts that program for such a line.
+    place.put("asdf/shims/node", `#!/bin/sh\nif [ -e .tool-versions ]; then exec ./tools/bin/node "$@"; fi\nexec '${NODE}' "$@"\n`);
+    place.put("monad/monad.db", "");
+    const [shims, shim] = [join(place.root, "asdf", "shims"), join(place.root, "asdf", "shims", "node")];
+    Bun.spawnSync(["chmod", "+x", shim, join(place.cwd, "tools/bin/node")]);
+    const { node } = findNode({ PATH: shims, MONAD_HOME: join(place.root, "monad") }, join(place.root, "nothing-here"));
+    const turn = { prompt: WORDS, env: { ANTHROPIC_BASE_URL: undefined } };
+    await vendorTurn(place, PHONE, { ...turn, under: node as string });
+    expect([whoGot(own, elsewhere), place.made()]).toEqual([[true, false], []]);
+    // Why the shim itself does not run it.
+    await vendorTurn(place, PHONE, { ...turn, under: shim });
+    expect([whoGot(own, elsewhere), place.made()]).toEqual([[false, true], ["its-node"]]);
+    own.stop();
+    elsewhere.stop();
+  });
+
   vendorTest("the rules of a registered folder keep a fix session in a copy from the same files in the folder itself", async () => {
     // Each form of a path, with a file it is about. What is right of the same file one folder further down is the vendor's to say.
     const rules: Record<string, string> = {

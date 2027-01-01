@@ -503,6 +503,14 @@ itself on PATH under the name `node` for the script of a package where node is m
 does not count, and where no other node is there the start is refused with the sentence for that (record 0005). It goes by the
 name of the file that a link leads to, and of its folder: somebody's own copy of Bun that is named node is not noticed.
 
+A version manager's shim under the name `node` is the other way in: it picks what it starts by the files of the folder it runs in, and
+asdf takes `nodejs path:./tools` in a `.tool-versions` for a program of the project's. MEASURED on the same day with a stand-in that does
+that, since asdf is not on the development Mac: run through it, the adapter took its environment from that program, and the chat went to the
+project's server. RULE findNode: a shim is asked once, in monad's own folder, which node it starts there (`process.execPath`), and the adapter runs
+under that one in every session. Where it names none there, or a Bun, it does not count either. It is known by the rule with which the
+checks of a pull request refuse one (record 0009): a folder named `shims`, or a program of mise, asdf, proto or volta behind the link. A script
+of somebody's own in node's place that goes by the files of a folder is not noticed.
+
 What it costs:
 
 - The project's skills, agents, commands and MCP servers, and whatever else its settings files say, are

@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
+import { delimiter, dirname, isAbsolute, join, posix, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
-import { isBunForNode, realPath } from "@aaroncx/checks";
+import { isBunForNode, realPath, versionManagerShim } from "@aaroncx/checks";
 import type { BackendFactory, BackendHooks, SessionBackend } from "@aaroncx/engine";
 import { isPathInside, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
@@ -913,9 +913,13 @@ export function resolveBackendCommand(
 }
 
 /**
- * The node that a vendor's adapter runs under, and where it was looked for, in words. A Bun under that name does not count:
- * in the folder of a session it would read the project's `.env`, with another address for the chat in it, and run what the
- * project's `bunfig.toml` names before anybody is asked. Node reads neither (decision record 0007, "What a project brings").
+ * The node that a vendor's adapter runs under, and where it was looked for, in words. The adapter runs in the folder of a session, so
+ * nothing there may choose what runs (decision record 0007, "What a project brings"):
+ *
+ * - A Bun under that name does not count. It would read the project's `.env`, with another address for the chat in it, and run what
+ *   the project's `bunfig.toml` names before anybody is asked. Node reads neither.
+ * - A version manager's shim is not what runs, but the node that it starts outside of every project (nodeBehind). In a project it picks
+ *   one by the project's files, and with asdf that can be a program of the project's.
  */
 export function findNode(
   env: Record<string, string | undefined>,
@@ -923,11 +927,61 @@ export function findNode(
   platform: NodeJS.Platform = process.platform,
 ): { node: string | null; searched: string } {
   const dir = nodeDir ?? defaultNodeDir(platform);
-  const folders = nodeSearchPath(env, dir, platform).split(platform === "win32" ? win32.delimiter : posix.delimiter);
-  const found = folders.map((PATH) => Bun.which("node", { PATH })).filter((file) => file !== null);
-  const node = found.find((file) => !isBunForNode(realPath(file) ?? file)) ?? null;
   const searched = dir === undefined ? "on PATH" : `in ${dir} or on PATH`;
-  return { node, searched: found.length > 0 ? `${searched}, but for Bun under that name` : searched };
+  const passedOver = new Set<string>();
+  for (const PATH of nodeSearchPath(env, dir, platform).split(platform === "win32" ? win32.delimiter : posix.delimiter)) {
+    const file = Bun.which("node", { PATH });
+    if (file === null) {
+      continue;
+    }
+    const real = realPath(file) ?? file;
+    if (isBunForNode(real)) {
+      passedOver.add("Bun under that name");
+      continue;
+    }
+    const node = versionManagerShim(file, real) ? nodeBehind(file, env) : file;
+    if (node !== undefined) {
+      return { node, searched };
+    }
+    passedOver.add(`${file}, which starts no node in ${monadStateDir(env)}`);
+  }
+  return { node: null, searched: [searched, ...(passedOver.size > 0 ? [`but for ${[...passedOver].join(", and ")}`] : [])].join(", ") };
+}
+
+/** What nodeBehind found, by the shim. */
+const behindShims = new Map<string, string>();
+/** One takes some tenths of a second, and nothing else runs in monadd meanwhile. */
+const SHIM_LIMIT_MS = 10_000;
+
+/**
+ * The node that a version manager's shim starts in monad's own folder, which is the person's choice for every folder that says nothing
+ * else. Asked once, and again where that version is gone. Undefined where it starts none there, or a Bun.
+ */
+function nodeBehind(shim: string, env: Record<string, string | undefined>): string | undefined {
+  const known = behindShims.get(shim);
+  if (known !== undefined && existsSync(known)) {
+    return known;
+  }
+  let node: string;
+  try {
+    const asked = Bun.spawnSync([shim, "-p", "process.execPath"], {
+      cwd: monadStateDir(env),
+      env,
+      stdin: "ignore",
+      stderr: "ignore",
+      timeout: SHIM_LIMIT_MS,
+      killSignal: "SIGKILL",
+      windowsHide: true,
+    });
+    node = asked.stdout.toString().trim();
+  } catch {
+    return undefined; // It cannot be started, or monad has no folder yet.
+  }
+  if (!isAbsolute(node) || !existsSync(node) || isBunForNode(realPath(node) ?? node)) {
+    return undefined;
+  }
+  behindShims.set(shim, node);
+  return node;
 }
 
 /**

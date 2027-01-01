@@ -236,6 +236,8 @@ working directory, which for the vendor is the session's worktree and for monadd
 directory started it: either can hold a pull request's own `node`. MEASURED on macOS: `Bun.which`
 found node through a relative entry before the filter. The node search drops relative entries on
 macOS and Linux too; the vendor's POSIX PATH was already fixed.
+Since 2027-01-01 a Bun under the name `node` does not count, and in place of a version manager's shim runs the node that it
+starts in monad's own folder: record 0007, "What a project brings".
 
 ### The compiled root
 

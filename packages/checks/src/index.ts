@@ -50,7 +50,7 @@ export {
 
 // How monad starts a program and waits for it
 export { execFile, timeLimit } from "./exec-file";
-export { isBunForNode, realPath } from "./exec";
+export { isBunForNode, realPath, versionManagerShim } from "./exec";
 export { withoutIgnorable } from "./ignorable";
 
 // Diff + git helpers

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -1001,6 +1001,81 @@ describe("resolveBackendCommand", () => {
     } finally {
       rmSync(scratchDir, { recursive: true, force: true });
     }
+  });
+
+  // A shim picks its node by the files of the folder it runs in, and for a session that is the project's.
+  describe.skipIf(process.platform === "win32")("a version manager's shim under the name node", () => {
+    let root: string;
+    let empty: string;
+    const previousCwd = process.cwd();
+    const program = (path: string, script: string) => {
+      const file = join(root, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `#!/bin/sh\n${script}\n`);
+      chmodSync(file, 0o755);
+      return file;
+    };
+    /** Says where it is, as node does for `process.execPath`. */
+    const node = (path: string) => program(path, 'echo "$0"');
+    /** As asdf does with `nodejs path:./tools` in a project: there it starts a program of the project's, and elsewhere the person's node. */
+    const shim = (path: string, real: string) => program(path, `echo asked >> '${join(root, "asked")}'\nif [ -e .tool-versions ]; then exec ./tools/bin/node "$@"; fi\n${real}`);
+    const asked = () => (existsSync(join(root, "asked")) ? readFileSync(join(root, "asked"), "utf8").split("\n").length - 1 : 0);
+    const env = (...folders: string[]) => ({ PATH: folders.map((folder) => join(root, folder)).join(":"), MONAD_HOME: join(root, "monad") });
+
+    beforeEach(() => {
+      root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-node-shim-")));
+      empty = join(root, "empty");
+      for (const folder of ["empty", "monad", "project"]) {
+        mkdirSync(join(root, folder));
+      }
+      writeFileSync(join(root, "project", ".tool-versions"), "nodejs path:./tools\n");
+      node("project/tools/bin/node");
+      // monadd runs in whatever folder it was started from.
+      process.chdir(join(root, "project"));
+    });
+    afterEach(() => {
+      process.chdir(previousCwd);
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    test("is asked once, in monad's own folder, and the node that it names there is the one that runs", () => {
+      const real = node("installs/22/bin/node");
+      shim("asdf/shims/node", `exec '${real}' "$@"`);
+      expect(resolveBackendCommand(env("asdf/shims"), empty)[0]).toBe(real);
+      expect(requireNode(env("asdf/shims"), empty)).toBe(real);
+      expect(asked()).toBe(1);
+      // That version was taken off since, and another one counts.
+      rmSync(real);
+      const next = node("installs/24/bin/node");
+      shim("asdf/shims/node", `exec '${next}' "$@"`);
+      expect(requireNode(env("asdf/shims"), empty)).toBe(next);
+      expect(asked()).toBe(2);
+    });
+
+    test("is known by the program that a link leads to as well", () => {
+      const real = node("installs/22/bin/node");
+      const mise = shim("bin/mise", `exec '${real}' "$@"`);
+      mkdirSync(join(root, "links"));
+      symlinkSync(mise, join(root, "links", "node"));
+      expect(requireNode(env("links"), empty)).toBe(real);
+    });
+
+    test("does not count where it names none there or a Bun, and the next node on PATH is taken", () => {
+      shim("none/shims/node", "echo 'No version is set for node' >&2; exit 126");
+      shim("gone/shims/node", "echo /no/such/node");
+      const bun = node("bun-node-0d9b296af/node");
+      shim("bun/shims/node", `exec '${bun}' "$@"`);
+      const behind = node("usual/node");
+      for (const folder of ["none/shims", "gone/shims", "bun/shims"]) {
+        expect(requireNode(env(folder, "usual"), empty)).toBe(behind);
+        for (const find of [resolveBackendCommand, requireNode]) {
+          expect(() => find(env(folder), empty)).toThrow(
+            `needs node >= 22 and none was found in ${empty} or on PATH, but for ${join(root, folder, "node")}, which starts no node in ${join(root, "monad")}; `,
+          );
+        }
+      }
+      expect(() => requireNode(env("none/shims", "bun-node-0d9b296af"), empty)).toThrow(`, but for ${join(root, "none/shims/node")}, which starts no node in ${join(root, "monad")}, and Bun under that name; `);
+    });
   });
 
   test("never finds node through a PATH entry relative to the working directory", () => {
