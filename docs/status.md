@@ -219,18 +219,18 @@ Built 2026-12-31 on `feat/phone-pair-at-home`, on top of the way home, the photo
 |---|---|
 | `make test` | 2,543 pass, 0 fail: 1,063 of the engine (`MonadKit`), 1,480 of what the screens know and do (`MonadModels`) |
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and of the code in the place of a camera is in the release |
-| the UI tests and the pictures of it | in a simulator of the iPhone Duo with iOS 27.1, folded: the three new screen tests passed, and three older ones of a pairing. The new pictures were looked at in light, not in dark. The other screen tests were only compiled, and so were all of them after the last changes to what the app says |
+| the UI tests and the pictures of it | in a simulator of the iPhone Duo with iOS 27.1 at GitHub, folded: 135 pass, 0 fail, 7 are skipped: six turn the phone, which that simulator does not do, and one opens the picker of iOS. The new pictures were looked at in light and in dark, and with the largest letters |
 | what is behind the screens, with a real `monadd` and a real `monad device` on one Mac | a program that drives the app's own models: ended before and after each step of a pairing, 26 times, and each time the computer had exactly one phone. Whoever showed another key got no byte of a request, and nothing connected to `monad.invalid` or asked for that name |
 | `make realtest`, an iPhone | not tried: the made-up computer of that test has Tailscale |
 
-- **At home nobody hears of the pairing before he has shown the key of the code.** The phone greets all addresses there at once, and Tailscale a second later where the code has a name there. The first one who says yes is asked, and at home the
+- **At home nobody hears of the pairing before they have shown the key of the code.** The phone greets all addresses there at once, and Tailscale a second later where the code has a name there. The first one who says yes is asked, and at home the
   connection that takes the question compares the key once more. Through Tailscale the system checks the name and its certificate, as with a pasted link, and what goes there is sealed to the key of the code. A pairing never goes through a relay.
 - **The screen names whoever answered by what was proved.** At home that is an address. What a code calls its computer stands below it, as a name that was not checked. Only Tailscale's certificate shows that a name is true.
   Until somebody has answered, also after a new start of the app, it names every place that the code leads to.
 - **Such a code is for the camera only.** A pasted one is not taken, and nothing else can open one in the app. A code is known by the id of its pairing, because the screen and the link to copy have different texts for the same one. Where they
   differ in more than the addresses at home, one of the two was changed. The code is over then, unless this phone had already confirmed it.
 - **The phone keeps where the pairing found the computer**, and hears at home when the computer gets Tailscale or a relay. No new pairing is needed for either. A list of ways that leaves none is not taken, because the phone could never hear a better one.
-- **Words for everything that can be in the way:** nobody there, no permission of iOS, no network, and somebody who was there a moment ago. Nobody is told to switch on a Tailscale that he does not have.
+- **Words for everything that can be in the way:** nobody there, no permission of iOS, no network, and somebody who was there a moment ago. Nobody is told to switch on a Tailscale that they do not have.
 
 Limits that remain:
 
