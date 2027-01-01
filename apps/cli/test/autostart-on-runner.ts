@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { waitFor } from "../../daemon/test/helpers.ts";
@@ -24,7 +24,8 @@ if (process.env.GITHUB_ACTIONS !== "true" || !(isWindows || process.platform ===
   process.exit(2);
 }
 
-const work = mkdtempSync(join(tmpdir(), "monad-by-itself-"));
+/** By its whole name, as a program knows its own path: TEMP on GitHub's Windows has a short one in it (C:\Users\RUNNER~1). */
+const work = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-by-itself-")));
 /** Everything that a path may have in it on this system, and that somebody has to escape. */
 const bin = join(work, isWindows ? "my 'best' & 100% $HOME programs ü 中" : `my "best" & 'other' 100% $HOME $$ %h back\\slash programs ü 中`);
 const own = (name: string) => join(bin, isWindows ? `${name}.exe` : name);
@@ -101,8 +102,8 @@ async function onWindows(): Promise<void> {
   const xml = async () => (await schtasks("/query", "/tn", name, "/xml")).out;
   const isOn = async () => !/<Enabled>false<\/Enabled>/.test((await xml()).match(/<Settings>[\s\S]*<\/Settings>/)?.[0] ?? "<Enabled>false</Enabled>");
   const lastResult = async () => Number(await powershell(`(Get-ScheduledTaskInfo -TaskName '${name}').LastTaskResult`));
-  const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-  const listed = async () => (await run(["reg", "query", RUN_KEY, "/v", "monadd"])).out.match(/REG_SZ +(.*)/)?.[1];
+  /** The value of monad's in the list of what starts at a sign-in. Not by way of reg, which has no letters such as these where its output goes into a pipe. */
+  const listed = async () => (await powershell("(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -ErrorAction SilentlyContinue).monadd")) || undefined;
   /** The programs of this folder that run now. */
   const ours = async () => JSON.parse((await powershell(`ConvertTo-Json @(Get-CimInstance Win32_Process -Filter "Name='monadd.exe'" | Select-Object ProcessId, ParentProcessId, CommandLine, Priority, SessionId)`)) || "[]") as Array<{ ProcessId: number; ParentProcessId: number; CommandLine: string; Priority: number; SessionId: number }>;
 
@@ -188,10 +189,18 @@ process.exit(Bun.spawnSync([process.env.SystemRoot + "\\\\System32\\\\" + progra
   const line = await listed();
   check("monadd is in that list", line, `"${own("monadd")}" --by-itself`);
   await daemon("status", 0, refused);
+  const signIn = () => Bun.spawn(["cmd.exe", "/d", "/s", "/c", `"${line}"`], { cwd: work, windowsVerbatimArguments: true, stdio: ["ignore", "ignore", "ignore"] });
   await daemon("stop", 0, refused);
-  const cmd = Bun.spawn(["cmd.exe", "/d", "/s", "/c", `"${line}"`], { cwd: work, windowsVerbatimArguments: true, stdio: ["ignore", "ignore", "ignore"] });
-  await waitFor(() => runs(served()), "the monadd of that list", 30_000);
-  console.log("  ok: the line of that list starts it");
+  await signIn().exited;
+  await Bun.sleep(3_000);
+  check("after a stop the line of that list starts nothing", [served(), await ours()], [undefined, []]);
+  await daemon("start", 0, refused);
+  const third = served() as number;
+  process.kill(third, "SIGKILL");
+  await isGone(third);
+  const cmd = signIn();
+  await another(third, 30_000);
+  console.log("  ok: after a crash it starts monadd");
   await daemon("uninstall", 0, refused);
   await cmd.exited;
   check("nothing of it is left", await nothing(), [1, undefined, false, []]);
@@ -225,23 +234,31 @@ async function asNobodySpecial(): Promise<void> {
 async function onLinux(): Promise<void> {
   const uid = process.getuid?.();
   const unit = join(homedir(), ".config", "systemd", "user", "monadd.service");
-  const systemctl = async (...args: string[]) => await run(["systemctl", "--user", ...args], { XDG_RUNTIME_DIR: `/run/user/${uid}` });
+  const wants = join(dirname(unit), "default.target.wants", "monadd.service");
+  const hasLink = () => lstatSync(wants, { throwIfNoEntry: false }) !== undefined; // Also one that leads nowhere.
+  /** As monad finds the systemd of an account, where nothing in the environment leads to it. */
+  const outside = { XDG_RUNTIME_DIR: undefined, DBUS_SESSION_BUS_ADDRESS: undefined };
+  const systemctl = async (...args: string[]) => await run(["systemctl", "--user", ...args], { ...outside, XDG_RUNTIME_DIR: `/run/user/${uid}` });
+  const answers = async () => (await systemctl("show-environment")).code === 0;
   const property = async (name: string) => (await systemctl("show", "monadd.service", "--value", "--property", name)).out.trim();
   const lingers = async () => (await run(["loginctl", "show-user", String(uid), "--property=Linger"])).out.trim() === "Linger=yes";
   console.log((await run(["systemctl", "--version"])).out);
 
-  if (await lingers()) {
+  // The runner is a service, and no sign-in. Whether its account has a systemd all the same is a matter of the image.
+  if (await answers()) {
     console.log("::warning::This account has a systemd of its own already, so what monad says without one was not tried here.");
   } else {
-    // The runner is a service, and no sign-in: nobody has started a systemd for its account.
-    const { err } = await daemon("install", 1, { XDG_RUNTIME_DIR: undefined, DBUS_SESSION_BUS_ADDRESS: undefined });
+    const { err } = await daemon("install", 1, outside);
     const command = err.match(/sudo loginctl enable-linger "\$\(id -un\)"/)?.[0];
     check("without a systemd for the account it says what to run, and changes nothing", [command !== undefined, existsSync(unit), existsSync(state)], [true, false, false]);
     check("and that works", (await run(["sh", "-c", command as string])).code, 0);
-    await waitFor(async () => (await systemctl("show-environment")).code === 0, "the systemd of this account", 30_000);
+    await waitFor(answers, "the systemd of this account", 30_000);
+  }
+  if (!(await lingers())) {
+    check("this account lingers from now on", (await run(["sh", "-c", 'sudo -n loginctl enable-linger "$(id -un)"'])).code, 0);
   }
 
-  await daemon("install", 0, { XDG_RUNTIME_DIR: undefined, DBUS_SESSION_BUS_ADDRESS: undefined });
+  await daemon("install", 0, outside);
   const first = served() as number;
   check("systemd started it, out of a folder with such a name", [Number(await property("MainPID")), readlinkSync(`/proc/${first}/exe`)], [first, own("monadd")]);
   const verified = await run(["systemd-analyze", "--user", "verify", unit], { XDG_RUNTIME_DIR: `/run/user/${uid}` });
@@ -275,8 +292,15 @@ async function onLinux(): Promise<void> {
   check("installed again it is the only one", [runs(hand), Number(await property("MainPID"))], [false, served()]);
   const last = served();
   await daemon("uninstall");
-  const wants = join(dirname(unit), "default.target.wants", "monadd.service");
-  check("nothing of it is left", [runs(last), existsSync(unit), existsSync(wants), await property("LoadState")], [false, false, false, "not-found"]);
+  check("nothing of it is left", [runs(last), existsSync(unit), hasLink(), await property("LoadState")], [false, false, false, "not-found"]);
+
+  console.log("\nThe same from where systemd does not answer, as after su.");
+  await daemon("install");
+  const kept = served();
+  check("systemd has a link to it", hasLink(), true);
+  const { out } = await daemon("uninstall", 0, { ...outside, XDG_RUNTIME_DIR: work });
+  check("nothing of it is left either, and it says what systemd does not know", [out.includes("systemd did not answer here"), runs(kept), existsSync(unit), hasLink()], [true, false, false, false]);
+  check("which it does once it reads its files again", [(await systemctl("daemon-reload")).code, await property("LoadState")], [0, "not-found"]);
   check("what the person switched on for the account stays", await lingers(), true);
 }
 
