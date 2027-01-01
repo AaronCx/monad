@@ -350,7 +350,9 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
             client.sendPermissions(event.payload as PermissionsChangedPayload);
           }
         }
-        return { _meta: { [REPLAY_COUNT_META_KEY]: replayCount } };
+        const record = deps.manager.get(sessionId);
+        const first = record && (deps.manager.standsIn(record)?.first ?? record);
+        return { _meta: { [REPLAY_COUNT_META_KEY]: replayCount, ...(first && { [BACKEND_META_KEY]: first.backend }) } };
       })
       .onRequest(methods.agent.session.list, () => ({
         sessions: deps.manager.list().map((record) => ({

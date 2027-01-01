@@ -94,6 +94,7 @@ export class AppSessions {
       state = summary.outcome === "failed" ? "error" : "idle";
     }
     const { permissions } = listing;
+    const standsIn = record && this.manager.standsIn(record);
     return {
       id: listing.id,
       title: listing.title ?? null,
@@ -103,6 +104,7 @@ export class AppSessions {
       backend: listing.backend,
       model: record?.model ?? modelInId(listing.backend) ?? null,
       effort: record?.effort ?? null,
+      ...(standsIn && { standsIn: { for: standsIn.first.name, name: standsIn.now.name, ...(standsIn.until === undefined ? {} : { until: standsIn.until }) } }),
       // Where not a person says yes, `mode` has that word too: an app of before knows no `permissions`, and takes
       // "interactive" for a session that asks.
       mode: permissions === "ask" ? listing.mode : permissions,

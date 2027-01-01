@@ -8,9 +8,11 @@ import {
   onlyTalks,
   runReviewPlaybook,
   type SessionManager,
+  SessionWriteError,
 } from "@aaroncx/engine";
 import {
   type DaemonStatus,
+  type GoBackResponse,
   type HarnessEntry,
   type ListHarnessesResponse,
   type ListSessionsResponse,
@@ -41,9 +43,9 @@ import {
 /**
  * The control API: plain JSON beside ACP for what the protocol does not
  * cover (cross-repo session listing, daemon introspection, the review
- * playbook, mode switches, session titles, shutdown). Runs behind the same
- * bearer check as /acp; the transport wrapper calls this only for
- * authenticated non-ACP paths.
+ * playbook, mode switches, the way back to a session's first AI, session
+ * titles, shutdown). Runs behind the same bearer check as /acp; the
+ * transport wrapper calls this only for authenticated non-ACP paths.
  */
 
 export interface ControlDeps {
@@ -238,6 +240,26 @@ async function handleSetPermissions(
     }
   } catch (error) {
     sendJson(res, 500, { error: errorMessage(error) });
+  }
+}
+
+/**
+ * POST /v1/sessions/<id>/back with {}: the AI that a session began with has it again, where another one stands in for it
+ * (SessionManager.goBack). The daemon token is enough for that: nothing is sent, and where nothing asked the session asks again.
+ */
+async function handleGoBack({ manager }: ControlDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): Promise<void> {
+  try {
+    const body: unknown = await readBody(req).then(JSON.parse).catch(() => undefined);
+    if (!EmptyBodySchema.safeParse(body).success) {
+      sendJson(res, 400, { error: "expected {}", code: "invalid_request" });
+    } else if (!manager.get(sessionId)) {
+      sendJson(res, 404, { error: `no session ${sessionId}`, code: "not_found" });
+    } else {
+      sendJson(res, 200, { changed: await manager.goBack(sessionId) } satisfies GoBackResponse);
+    }
+  } catch (error) {
+    const isRefused = error instanceof SessionWriteError;
+    sendJson(res, isRefused ? 409 : 500, { error: errorMessage(error), ...(isRefused ? { code: error.code } : {}) });
   }
 }
 
@@ -489,6 +511,11 @@ export function createControlHandler(deps: ControlDeps) {
       const permissionsMatch = pathname.match(/^\/v1\/sessions\/([^/]+)\/permissions$/);
       if (permissionsMatch && deps.askAgain) {
         void handleSetPermissions(deps.askAgain, deps, req, res, permissionsMatch[1] ?? "");
+        return;
+      }
+      const backMatch = pathname.match(/^\/v1\/sessions\/([^/]+)\/back$/);
+      if (backMatch) {
+        void handleGoBack(deps, req, res, backMatch[1] ?? "");
         return;
       }
       sendJson(res, 404, { error: "not found" });
