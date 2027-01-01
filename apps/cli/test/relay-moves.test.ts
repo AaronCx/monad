@@ -175,6 +175,39 @@ The relay that Pocket has heard of last is another one than that at ${a.address}
     expect(terminal.output).not.toContain("your phones know as");
   });
 
+  test("that got the address of the one before, as where a name was led to it: the end of the old server leaves the line alone that goes to the new one", async () => {
+    for (const gone of [undefined, true] as const) {
+      const s = await computer("Pocket");
+      const [a, b] = [s.serverAt(A), s.serverAt(B)];
+      expect((await a.install()).code).toBe(0);
+      await s.asks(s.phones[0] as TestPhone, a.port);
+      // Here both are this computer, so the old relay has to go before the new one has its place.
+      process.kill(Number(a.server.get("pid")));
+      await waitFor(async () => (await s.ways()).relay?.state === "unreachable", "the end of the line");
+      // ssh still gets to the old server, at an address of its own.
+      a.server.set({ host: "::1" });
+      const { code, text } = await b.install(["y"], { port: a.port });
+      const both = { ...s.noted(b), address: a.address, before: s.noted(a) };
+      expect({ code, places: await s.places(), note: s.note() }).toEqual({ code: 0, places: [a.address, undefined], note: both });
+      // No phone needs the old one: each finds the new one by what it knows already.
+      const [plan = "", end = ""] = text.split("Go on? [y/N] ");
+      expect(plan).toContain(`also when nobody uses it. Your phones find the new one at the same address, so take it off: monad relay uninstall ${A}\n`);
+      expect(end).toContain(`\nWhat monad put on ${A} is still there, and your phones find the new one at the same address. Take it off: monad relay uninstall ${A}\n`);
+      const status = await b.run(relayStatus, [], { server: undefined });
+      expect(status.text).toEndWith(`\nThere is a note here of the relay from before too, on ${A}, which had the same address. This takes it off its server: monad relay uninstall ${A}\n`);
+
+      // And back to the old server at an address of its own: what monadd calls now is the other one, which it goes on calling then.
+      const back = await a.install(["n"], { port: ownPort() });
+      expect(back.text).toContain(`\nmonadd calls the relay at ${a.address} now, and goes on calling it beside this one until you end that,`);
+
+      const off = await a.run(uninstallRelay, ["y"], { gone });
+      expect({ gone, code: off.code, monadd: off.text.includes("monadd"), places: await s.places(), note: s.note() }).toEqual({ gone, code: 0, monadd: false, places: [a.address, undefined], note: { ...s.noted(b), address: a.address } });
+      await s.stand();
+      expect((await b.run(uninstallRelay)).code).toBe(0);
+      expect(await s.places()).toEqual([undefined, undefined]);
+    }
+  });
+
   test("that is gone, or answers nobody: uninstall says so, and with --gone this computer forgets it and calls the other one alone", async () => {
     const { a, b, places, note, noted } = await moved(1, "Pocket");
     a.server.set({ "ssh-fails": "" });

@@ -176,23 +176,24 @@ export function whatChanges(moving: Moving, address?: string): string[] {
       ...(move.keeps === undefined ? [] : [`It goes on calling the old relay at ${move.keeps}, so a phone that has heard of no later one finds it there${isSilent(ways.relayBefore) ? " once that one answers again" : ""}.`]),
     ];
   };
-  return [...changes(), ...byHand.map((each) => `If the relay at ${each} is on another server, it goes on running there until you stop it.`), ...endings(moving).map(({ now }) => now)];
+  return [...changes(), ...byHand.map((each) => `If the relay at ${each} is on another server, it goes on running there until you stop it.`), ...endings(moving, address).map(({ now }) => now)];
 }
 
-/** How each server that is left behind is ended, in words for before and for after: what runs there goes on by itself. */
-function endings({ devices, move, left }: Moving): { address: string; now: string; after: string }[] {
+/** How each server that is left behind by the relay at `next` is ended, in words for before and for after: what runs there goes on by itself. */
+function endings({ move, left }: Moving, next?: string): { address: string; now: string; after: string }[] {
   return left.map((one, index) => {
     const { address } = one;
     const [host, ends, too] = [hostOf(one), uninstalls(one), index === 0 ? "" : " too"];
-    // The note has one place for a relay from before, so a phone can need only the first, and that not where monadd calls it no more.
-    const isNeeded = index === 0 && devices.length > 0 && address !== move.drops;
+    // The note has one place for a relay from before, so a phone can need only the first, and that only where monadd goes on calling it.
+    const isNeeded = index === 0 && address === move.keeps;
     if (one.server !== undefined) {
+      const isSame = address === next;
       return {
         address,
-        now: `What monad put on ${one.server} is not taken off by that: a relay there goes on running and stays open to everybody, also when nobody uses it. ${isNeeded ? "Once your phones know the new one" : "Nothing calls it any more then, so take it off"}: ${ends}`,
+        now: `What monad put on ${one.server} is not taken off by that: a relay there goes on running and stays open to everybody, also when nobody uses it. ${isNeeded ? "Once your phones know the new one" : isSame ? "Your phones find the new one at the same address, so take it off" : "Nothing calls it any more then, so take it off"}: ${ends}`,
         after: isNeeded
           ? `What monad put on ${one.server} is still there, and a relay there is open to everybody. Once your phones have heard of this one, take it off: ${ends}`
-          : `What monad put on ${one.server} is still there${too}, and nothing calls it any more. Take it off: ${ends}`,
+          : `What monad put on ${one.server} is still there${too}, and ${isSame ? "your phones find the new one at the same address" : "nothing calls it any more"}. Take it off: ${ends}`,
       };
     }
     // A server that is deleted does not come back, and the start script can have let in another computer of the person's too.
@@ -335,7 +336,7 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
     whoHeard(told.ways, await control.devices(), home).forEach(say);
   }
   // How the one that monadd goes on calling is ended, and when, was just said.
-  const others = endings(relay.moving).filter((one) => one.address !== relayBefore?.address);
+  const others = endings(relay.moving, address).filter((one) => one.address !== relayBefore?.address);
   [...others.map(({ after }) => after), ...words.next].forEach(say);
   return 0;
 }

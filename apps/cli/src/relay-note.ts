@@ -116,6 +116,13 @@ export async function savedOf(home: string, ssh: Ssh): Promise<Saved | undefined
   return undefined;
 }
 
+/**
+ * What phones are told of this server. Undefined where that leads to the present one by now, as a name does that was moved there: then the note has both
+ * servers with it, and whoever calls it gets to the present one.
+ */
+export const addressOf = ({ saved }: Note, one: Saved | undefined): string | undefined =>
+  one !== undefined && saved?.address === one.address && othersThan({ saved }, one).length > 0 ? undefined : one?.address;
+
 export const hostOf = ({ address }: Saved): string => relayPlace(address)?.host ?? address;
 
 /** What install noted of the relay at `address`, or undefined where it did not put it there. */
