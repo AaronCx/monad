@@ -545,7 +545,7 @@ import Testing
         await app.becomeActive()
         let talk = machine.conversation(session)
         await talk.open()
-        try await eventually("live") { talk.link == .live && talk.canSend }
+        try await eventually("live") { talk.link == .live && talk.canSend && talk.options != nil && machine.info != nil }
         #expect(talk.outbox == [.init(prompt: message, state: .failed("This message is not on Studio."))])
         #expect(talk.draft == "half" && talk.tray.attachments == before.photos && talk.tray.things == 1)
         #expect(talk.photoNotice == "1 photo was not loaded any more. Choose it again.")
