@@ -1097,6 +1097,8 @@ export class SessionManager {
   private queueGate?: (record: SessionRecord, message: SubmittedPrompt) => QueueVerdict;
   /** The daemon's word on who may choose that not a person says yes, and where (judgePermissions). */
   private permissionsJudge?: PermissionsJudge;
+  /** How the daemon takes back every open one-time number (takeBackNumbers). */
+  private takesBackNumbers?: () => void;
   /**
    * The models, by the names that sessions have them by, that turned out to have no automatic mode. Only trying says it, and
    * only until monadd ends it is kept: what a name stands for can change.
@@ -2038,6 +2040,15 @@ export class SessionManager {
    */
   judgePermissions(judge: PermissionsJudge): void {
     this.permissionsJudge = judge;
+  }
+
+  /**
+   * How the daemon takes back every one-time number that is open, so that what a phone signed over one and that is still on its way does
+   * nothing any more. Called right before a session goes back to its first AI (goBack): that nothing asks was signed for the one that
+   * stood in, and must not come behind the return and hold for the first one. Where it throws, nothing goes back.
+   */
+  takeBackNumbers(takeBack: () => void): void {
+    this.takesBackNumbers = takeBack;
   }
 
   /** Why this phone cannot choose that a session stops asking; undefined where it can (whyItAsks). Changes nothing. */
@@ -3180,7 +3191,8 @@ export class SessionManager {
    * with the record of what was done since (recordBefore), and is passed on once more where the limit holds still.
    *
    * It holds the lock of a turn, as a switch of the mode does (switchMode): the program of the one that stood in ends first, and a message
-   * that comes meanwhile waits and goes to the first one. What nothing asked about ends as at a takeover: it was chosen for the other one.
+   * that comes meanwhile waits and goes to the first one. What nothing asked about ends as at a takeover: it was chosen for the other one,
+   * and so was what somebody signed for that and has not arrived yet (takeBackNumbers).
    * So does a review or a fix that somebody began with that one, where the first one cannot do it: every session in which another AI took
    * over was one to talk with (mayGoOn), and nothing else leads back to that at the computer.
    *
@@ -3219,6 +3231,7 @@ export class SessionManager {
       await this.dropBackend(session);
       this.mustBeOpen(session, "the session was closed meanwhile");
       if (this.mayGoBack(id, judge) !== undefined) {
+        this.takesBackNumbers?.(); // Only now: until that program has ended, phones get numbers for the one that stands in.
         this.endPermissions(id, "handover", by); // Before the line, as at a takeover.
       }
       for (;;) {

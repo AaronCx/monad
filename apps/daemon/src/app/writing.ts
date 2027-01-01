@@ -1032,8 +1032,9 @@ export class AppWriting {
 
   /**
    * POST /app/v1/sessions/:id/back: the AI that the session began with has it again (SessionManager.goBack). Not signed, because
-   * that one had the chat already and nothing is asked less than before. Where nobody stands in for it nothing changes, so the
-   * same request again is safe.
+   * that one had the chat already and nothing is asked less than before: the return takes back every open number, of every phone,
+   * so no yes that was signed for the other one comes behind it. Where nobody stands in for it nothing changes, so the same
+   * request again is safe.
    *
    * What nothing asked about ends with it. So does a fix, where the first AI has none, and the session's line says so: a person is
    * then asked about each change, which was made without a question before. A mode that the first one has stays. A review a phone

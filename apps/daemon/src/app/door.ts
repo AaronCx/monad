@@ -208,6 +208,7 @@ export class AppDoor {
       devices: this.devices,
       catchUp,
     });
+    options.manager.takeBackNumbers(() => this.dropNumbers());
     this.stopObserving = options.manager.observe((change) => {
       if (change.kind === "event" && change.event.kind === "permissions_changed") {
         const { from, to, by, deviceId, reason } = change.event.payload as PermissionsChangedPayload;
@@ -466,18 +467,24 @@ export class AppDoor {
    * Has a session ask a person again (decision record 0018), for the computer and for every paired phone: nobody signs
    * that. First every open one-time number goes, also where the session asks already: a signed request that chooses
    * otherwise and that got stuck on its way must not arrive after this one and undo it, here or at another monadd on this
-   * database. Whoever wants a session to ask calls this, never the manager. False when it asked already. Where the database
-   * is locked it throws, and nothing says yes in the session from then on all the same.
+   * database. Whoever wants a session to ask calls this, never the manager, which does the same by itself only where a session
+   * goes back to its first AI (SessionManager.takeBackNumbers). False when it asked already. Where the database is locked it
+   * throws, and nothing says yes in the session from then on all the same.
    */
   askAgain(id: SessionId, by?: Answerer): boolean {
-    this.nonces.dropOpen();
     let changed = false;
     try {
-      this.devices.dropNumbers();
+      this.dropNumbers();
     } finally {
       changed = this.options.manager.askAgain(id, by);
     }
     return changed;
+  }
+
+  /** Takes back every open one-time number of every phone, here and at another monadd on this database. */
+  private dropNumbers(): void {
+    this.nonces.dropOpen();
+    this.devices.dropNumbers();
   }
 
   /** Takes the right to choose one of the two words from every phone, and ends it in every session, at once. */

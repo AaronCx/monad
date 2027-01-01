@@ -416,6 +416,41 @@ describe("the way back from a phone", () => {
     }
   });
 
+  test("takes back every open number first: what was signed for the other AI and got stuck on its way is not there for the first one", async () => {
+    for (const by of ["phone", "computer"] as const) {
+      const { manager, store, door, phone, vendors, stoodIn, back } = await setup();
+      const second = await pair(door, "Second");
+      door.devices.allow("skip", [phone, second].map(({ deviceId }) => deviceId as string));
+      const id = await stoodIn();
+      const signs = async (what: string, body: object = {}, from = phone) =>
+        from.prepare("POST", `/app/v1/sessions/${id}/${what}?permissions=skip`, { body, nonce: await from.challenge() });
+      expect((await phone.deliver(await signs("asking"))).json).toMatchObject({ backend: "codex-acp", permissions: "skip" });
+      const stuck = [
+        { from: phone, request: await signs("asking") },
+        { from: phone, request: await signs("prompt", { id: crypto.randomUUID(), text: "Mend the rest." }) },
+        { from: second, request: await signs("asking", {}, second) },
+      ];
+      const ends = gate();
+      vendors["codex-acp"] = { closing: ends.wait };
+      const answer = by === "phone" ? back(id) : manager.goBack(id);
+      await ends.reached;
+      // Codex has the chat until its program has ended, so this one is for Codex as well.
+      stuck.push({ from: phone, request: await signs("asking") });
+      ends.go();
+      await answer;
+      for (const { from, request } of stuck) {
+        expect([by, ...refusal(await from.deliver(request))]).toEqual([by, 401, "nonce_refused"]);
+      }
+      expect([store.get(id)?.backend, manager.permissionsOf(id).permissions, manager.inTurn(id)]).toEqual(["claude-acp", "ask", false]);
+      // Another monadd on this database finds it there, and its numbers are void too.
+      expect(door.devices.numbersDropped()).toBe(1);
+      // Where nobody stands in nothing goes back, and no number of anybody's is touched.
+      const anew = await signs("asking");
+      expect((await back(id)).status).toBe(200);
+      expect((await phone.deliver(anew)).json).toMatchObject({ backend: "claude-acp", permissions: "skip" });
+    }
+  });
+
   test("is refused where somebody closes the chat meanwhile", async () => {
     const s = await setup();
     const id = await s.stoodIn();
