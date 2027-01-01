@@ -1240,8 +1240,12 @@ export function otherAddress(home: string = homedir(), managed: string | undefin
   }
 }
 
-/** Where an administrator's settings of Claude Code are. */
-export const MANAGED: Partial<Record<NodeJS.Platform, string>> = { darwin: "/Library/Application Support/ClaudeCode", linux: "/etc/claude-code" };
+/** Where an administrator's settings of Claude Code are. That of Windows is READ in the pinned program, and nothing was measured there. */
+export const MANAGED: Partial<Record<NodeJS.Platform, string>> = {
+  darwin: "/Library/Application Support/ClaudeCode",
+  linux: "/etc/claude-code",
+  win32: "C:\\Program Files\\ClaudeCode",
+};
 
 /**
  * Whether Claude Code can decide by itself as monadd runs it now, or why not (decision record 0018). `env` is monadd's own.

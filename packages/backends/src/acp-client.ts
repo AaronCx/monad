@@ -39,7 +39,7 @@ import {
   USAGE_PARTIAL_META_KEY,
   WORKTREE_META_KEY,
 } from "@aaroncx/protocol";
-import type { AcpHarness, VendorDecides } from "./harness.ts";
+import type { AcpHarness, SignInState, VendorDecides } from "./harness.ts";
 import { isOfAModel, type NamedLimit, namedLimit, orLimit, type PlanPools, planPools, stillNamed, stillUsedUp, usedUpPlan } from "./limit.ts";
 import { childrenOf, endPrograms, type Running, signalTree } from "./process-tree.ts";
 
@@ -332,10 +332,19 @@ const INITIALIZE: InitializeRequest = {
 };
 
 /**
+ * Whether this account is one of the vendor's own company. claude-agent-acp says of each what it is: a plan or a key of
+ * Anthropic's, another company that has its models, or a gateway. What it does not say, or monad does not know, is not taken
+ * for its own.
+ */
+const isOfItsCompany = ({ _meta }: { _meta?: Record<string, unknown> | null }): boolean =>
+  ["account", "api_key"].includes((_meta?.claudeCode as { kind?: string } | undefined)?.kind ?? "");
+
+/**
  * Asks a vendor's agent, in a process of its own, whether it is signed in: ACP's `auth/status`, which costs no model
- * request and opens no login. Gives the vendor's word for it, or undefined where it has none. The answer names the
- * account too, and so may stderr: nothing but that word leaves this function, not even into the log. Rejects when the
- * process does not start, and when it ends, or `signal` ends it, before it answered.
+ * request and opens no login. Gives the vendor's word for it, or none where it has none, and whether whoever is signed in
+ * talks to somebody else than the vendor's own company. The answer names the account too, and so may stderr: nothing but
+ * these two leaves this function, not even into the log. Rejects when the process does not start, and when it ends, or
+ * `signal` ends it, before it answered.
  *
  * The agent starts programs of its own for the answer (Claude Code, which starts the keychain's), and one of them can
  * hang. They end with it: it leads a process group for that, and on Windows, which has none, its tree is ended before
@@ -343,7 +352,7 @@ const INITIALIZE: InitializeRequest = {
  */
 export async function askAuthStatus(
   options: Pick<AcpClientBackendOptions, "command" | "cwd" | "env"> & { signal: AbortSignal },
-): Promise<string | undefined> {
+): Promise<SignInState> {
   options.signal.throwIfAborted();
   // Not on Windows: there it would have no console, and each program it starts a window.
   const proc = spawnVendor({ ...options, stderr: "ignore", detached: process.platform !== "win32" });
@@ -357,12 +366,13 @@ export async function askAuthStatus(
   try {
     const { agentCapabilities } = await connection.agent.request(methods.agent.initialize, INITIALIZE);
     if (!agentCapabilities?.auth?.status) {
-      return undefined;
+      return {};
     }
-    return (await connection.agent.request(methods.agent.auth.status, {})).state;
+    const { state, accounts = [] } = await connection.agent.request(methods.agent.auth.status, {});
+    return { state, elsewhere: !accounts.some((account) => account.active && isOfItsCompany(account)) };
   } catch (error) {
     if (error instanceof RequestError) {
-      return undefined;
+      return {};
     }
     throw error;
   } finally {

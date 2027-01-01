@@ -103,6 +103,7 @@ async function setup(server: ServerLook = { is: "ollama", models: [{ name: "qwen
   const computer = (machine = "Build box") => ({ machine, secret: "the token of the examples" });
   const harnesses = new Harnesses({
     lookAtClaude: async (): Promise<HarnessLook> => ({ state: "ready" }),
+    otherAddress: () => undefined,
     gated: {
       "codex-acp": { look: async () => ({ state: "ready" }), isHere: true },
       "opencode-acp": { look: async () => ({ state: "ready" }), isHere: true },

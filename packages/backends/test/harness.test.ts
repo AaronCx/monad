@@ -84,6 +84,18 @@ test.each<[string, HarnessLook]>([
   expect(isGone(calls[0]?.pid as number)).toBe(true);
 });
 
+test.each([
+  ["account", false],
+  ["api_key", false],
+  ["external", true],
+  ["gateway", true],
+  ["a_kind_of_a_later_version", true],
+])("a sign-in of the kind %s: whether it may lead to another company", async (kind, elsewhere) => {
+  expect(await look(fake("--auth-status=authenticated", `--auth-kind=${kind}`))).toEqual({ state: "ready", version, ...(elsewhere ? { elsewhere } : {}) });
+  // Where nobody is signed in, nothing leads anywhere.
+  expect(await look(fake("--auth-status=unauthenticated", `--auth-kind=${kind}`))).toEqual({ state: "not_signed_in", hint: signIn, version });
+});
+
 test("a program that cannot say whether it is signed in is asked nothing more", async () => {
   expect(await look(fake())).toEqual({ state: "unknown", version });
   expect(asked().map(({ method }) => method)).toEqual(["start"]);

@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findNode } from "@aaroncx/backends";
 import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
 import { ListHarnessesResponseSchema, MachineResponseSchema, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink } from "@aaroncx/protocol";
+import { VENDOR } from "../../../packages/backends/test/fixtures/real-vendor.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
-import { alive, bootDaemon, control, endLeft, type TestDaemon, waitFor } from "./helpers.ts";
+import { alive, bootDaemon, control, endDaemon, endLeft, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
  * The list of harnesses of a real monadd (decision record 0016): src/main.ts under bun with a MONAD_HOME of its own, the
@@ -172,6 +174,23 @@ test("a phone learns what is wrong, and only the computer learns where", async (
   for (const secret of [baseURL, "127.0.0.1", root, JSON.stringify(root).slice(1, -1), '"detail":']) {
     expect(text).not.toContain(secret);
   }
+});
+
+test.skipIf(VENDOR === undefined || findNode(process.env).node === null)("who gets a message with the pinned Claude Code goes by the person's settings as they are now", async () => {
+  // Signed in with a key that is none: the question who is signed in sends nothing.
+  const settings = (env: Record<string, string> = {}) => {
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    const quiet = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", DISABLE_TELEMETRY: "1" };
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "echo made-up", env: { ...quiet, ...env } }));
+  };
+  settings();
+  daemon = await bootDaemon(home, { MONAD_BACKEND_CMD: "" });
+  const claude = async (running: TestDaemon) => ListHarnessesResponseSchema.parse(await control(running, "/v1/harness")).backends[0];
+  expect(await claude(daemon)).toMatchObject({ state: "ready", receiver: { name: "Anthropic", ask: "Anthropic gets this message and all that the session reads." } });
+  settings({ ANTHROPIC_BASE_URL: "http://127.0.0.1:9" });
+  const ask = expect.stringMatching(/^Claude Code on .+ may talk to another address than Anthropic's\. Whoever answers there gets this message and all that the session reads\.$/);
+  expect((await claude(daemon))?.receiver).toEqual({ ask });
+  await endDaemon(daemon);
 });
 
 test("monadd ends while a vendor does not answer, and leaves no program behind", async () => {

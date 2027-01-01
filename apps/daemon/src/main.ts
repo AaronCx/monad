@@ -365,6 +365,7 @@ const claudeDoorRoute = createClaudeDoorRoute({
 const harnesses = new Harnesses({
   // In the state directory, which is no project: the vendor reads the settings of the folder it starts in.
   lookAtClaude: (signal) => lookAtHarness(HARNESSES["claude-acp"], { cwd: stateDir, signal }),
+  otherAddress: () => otherAddress(process.env.HOME),
   gated: {
     "codex-acp": { look: codexLooks({ cwd: stateDir, ...codexTest }), isHere: codexUnavailable(process.platform, process.arch, codexTest.passedOn) === undefined },
     "opencode-acp": {

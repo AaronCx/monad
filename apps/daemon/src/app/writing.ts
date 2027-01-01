@@ -266,9 +266,9 @@ export class AppWriting {
     }));
   }
 
-  private forPhone({ id, name, state, harness, hint, version, provider, models, modes, readsUnasked, seesPictures }: ListedHarness): MachineBackend {
+  private forPhone({ id, name, state, harness, hint, version, receiver, provider, models, modes, readsUnasked, seesPictures }: ListedHarness): MachineBackend {
     const known = models ?? choices(this.options.store.writing.catalog(id));
-    return { id, name, state, harness, hint, version, provider, models: known, modes, readsUnasked, seesPictures };
+    return { id, name, state, harness, hint, version, receiver, provider, models: known, modes, readsUnasked, seesPictures };
   }
 
   /** GET /app/v1/projects: the registered folders that are usable now, the areas and the last picks, without their paths. */

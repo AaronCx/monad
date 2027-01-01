@@ -173,6 +173,29 @@ Since record 0017 an entry of monad's own loop has a `provider` too: who gets a 
 whether that is on this computer and paid by use, and a mark that stands for its address. With `providers-v1` a chat of monad's own loop can go to any entry of
 that loop that has `models`, and the sentence and the mark are what a person signs for that (record 0014, "Another provider in a session").
 
+### Who gets a message
+
+Since 2027-01-01 the entries of Claude Code and Codex have a `receiver` while they are `ready`: `ask`, a finished sentence that an app shows as it is right
+above what sends the message, and `name`, the company's name alone where it is certain. `apps/daemon/src/harnesses.ts` makes it, with the names and
+the words that the list of the next AIs uses too (record 0026).
+
+| Session with | The sentence |
+|---|---|
+| Claude Code | `Anthropic gets this message and all that the session reads.` |
+| Claude Code, where something may lead it elsewhere | `Claude Code on Build box may talk to another address than Anthropic's. Whoever answers there gets this message and all that the session reads.`, without `name` |
+| Codex | `OpenAI gets this message and all that the session reads.` monad starts its own copy of Codex with OpenAI as the provider, and not where settings of somebody else's are in force (record 0019) |
+| opencode | No `receiver`. The chosen model decides it, and its `description` says it: `Anthropic gets this whole chat. ...` (record 0021) |
+| monad's own loop, Claude Code on a local model | No `receiver`. `provider` says it (records 0017 and 0025) |
+
+- **Elsewhere** is a setting of the person's or of an administrator's with another address, or a file of those that monad cannot read (`otherAddress`, record 0018),
+  read for each list. And it is a sign-in with another company that has Claude's models, or with a gateway, which the look at Claude Code hears beside
+  the word for its state. It is "may" because a file that cannot be read says nothing for certain. The phone never learns which file or address it is.
+- **Absent is not known:** before the first look at Claude Code has ended, of a program that `MONAD_BACKEND_CMD` put in its place, and from an older monadd.
+  There is no capability for it, since an app has nothing to send.
+- **No file of a project changes it,** in a registered folder, a copy or a picked folder (record 0007, "What a project brings").
+- **Not seen:** an address that a device management or the registry of Windows gives, and a proxy that opens the connection. An administrator's
+  folder on Windows is read, and none of this was tried there. A setting that changes between the list and the start is in the next list only.
+
 All of these are optional for the reader, and an entry may lack any of them. Claude stays first: an app from before this record
 takes the first entry it can use. The phone sends nothing new. Whole answers are in
 `packages/protocol/src/machine-examples.json`, which monadd's tests build, with two answers of a session's options that have
@@ -214,15 +237,15 @@ tests are to read them too, with the app's own pull request for this list; until
 
 ## Tests
 
-`packages/backends/test/harness.test.ts` (every state from a fake adapter; no account, path or address in a hint; the
+`packages/backends/test/harness.test.ts` (every state from a fake adapter, and whose sign-in it is; no account, path or address in a hint; the
 environment and the folder it starts in; an end while it is asked), `vendor-harness.test.ts` (the pinned program),
 `vendor-asks.test.ts` (that program asks before it acts, also on another model, and starts nothing when it is asked for
 the sign-in state),
 `native/factory.test.ts` and `native/provider.test.ts` (an id without a row, the loop's models, each reason why one cannot
 run, and its server),
 `packages/protocol/test/app-writing.test.ts` (the examples), `apps/daemon/test/harnesses.test.ts` (the examples as monadd
-makes them, what is kept and for how long), `harnesses-monadd.test.ts` (a real monadd and a phone: what is said to whom, and
-the log), `apps/cli/test/harness.test.ts`.
+makes them, who gets a message, what is kept and for how long), `harnesses-monadd.test.ts` (a real monadd and a phone: what is said to whom, and
+the log; and who gets a message with the pinned Claude Code), `apps/cli/test/harness.test.ts`.
 
 ## Revisit when
 

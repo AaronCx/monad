@@ -33,6 +33,7 @@ beforeEach(() => {
   env = { MONAD_HOME: home, MONAD_OLLAMA_PORT: "1" }; // Nobody listens there.
   harnesses = new Harnesses({
     lookAtClaude: async () => ({ state: claude, version: CLAUDE_CODE_VERSION }),
+    otherAddress: () => undefined,
     gated: { "codex-acp": NOT_HERE, "opencode-acp": NOT_HERE },
     native: (found) => nativeSetup(env, [], found),
     isListening,

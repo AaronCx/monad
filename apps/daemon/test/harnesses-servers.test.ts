@@ -42,6 +42,7 @@ beforeEach(() => {
   now(0);
   harnesses = new Harnesses({
     lookAtClaude: async () => ({ state: "ready" }),
+    otherAddress: () => undefined,
     gated: { "codex-acp": NOT_HERE, "opencode-acp": NOT_HERE },
     native: (found) => nativeSetup(env, [], found),
     isListening,

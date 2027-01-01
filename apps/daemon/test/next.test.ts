@@ -71,6 +71,7 @@ beforeEach(() => {
   env = { MONAD_HOME: root, MONAD_OLLAMA_PORT: "1", OPENAI_API_KEY: "sk-0123456789-openai" };
   harnesses = new Harnesses({
     lookAtClaude: look("claude", () => now.claude),
+    otherAddress: () => now.otherAddress,
     gated: {
       "codex-acp": { look: look("codex", () => now.codex), get isHere() { return now.codexIsHere; } },
       "opencode-acp": { look: look("opencode", () => now.opencode), isHere: true },

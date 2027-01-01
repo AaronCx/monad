@@ -59,11 +59,16 @@ export interface AcpHarness extends Harness {
   /** The effort that gives the choice back to the vendor. Absent where it has none (AcpClientBackendOptions.effortOf). */
   ownEffort?: string;
   /**
-   * Starts it to ask whether it is signed in, and gives ACP's word for the answer, undefined where it has none. It may
-   * cost no model request and open no login, and what it learns of the account stays in it. `env` is the program's, and
-   * `own` is monad's, which says where monad keeps things.
+   * Starts it to ask whether it is signed in. It may cost no model request and open no login, and what it learns of the
+   * account stays in it. `env` is the program's, and `own` is monad's, which says where monad keeps things.
    */
-  signInState: (start: { command: string[]; cwd: string; env: Env; own: Env; signal: AbortSignal }) => Promise<string | undefined>;
+  signInState: (start: { command: string[]; cwd: string; env: Env; own: Env; signal: AbortSignal }) => Promise<SignInState>;
+}
+
+/** What a program says of its sign-in: ACP's word for it, absent where it has none, and whether it is one with somebody else than its company. */
+export interface SignInState {
+  state?: string;
+  elsewhere?: boolean;
 }
 
 /**
@@ -87,6 +92,11 @@ export interface HarnessLook {
   /** For the person at this computer: why, with the paths and commands. No phone gets it. */
   detail?: string;
   version?: string;
+  /**
+   * Of one that is ready: whoever is signed in there talks to another company that has its models, or to a gateway. It decides what
+   * the list says of who gets a message (`receiver`), and is in no answer itself.
+   */
+  elsewhere?: true;
 }
 
 /**
@@ -94,7 +104,7 @@ export interface HarnessLook {
  * does not start it here, whatever they set up in monad. With a `hint` it is about this one computer, and without one nobody can
  * change it.
  */
-export type GatedLook = Omit<HarnessLook, "state"> & {
+export type GatedLook = Omit<HarnessLook, "state" | "elsewhere"> & {
   state: HarnessState;
   /** What a session can run on, when it is ready. */
   models?: ModelChoice[];
@@ -137,17 +147,17 @@ export async function lookAtHarness(
   const version = harness.commandEnv && env[harness.commandEnv]?.trim() ? {} : { version: harness.version };
   const limit = AbortSignal.timeout(limitMs);
   try {
-    const word = await harness.signInState({
+    const signIn = await harness.signInState({
       command,
       cwd,
       env: defaultChildEnv({}, process.platform, env),
       own: env,
       signal: AbortSignal.any([signal, limit]),
     });
-    const state = stateOf(word);
+    const state = stateOf(signIn.state);
     return state === "not_signed_in"
       ? { state, hint: `${harness.name} is not signed in. On the computer run: monad harness`, ...version }
-      : { state, ...version };
+      : { state, ...version, ...(state === "ready" && signIn.elsewhere ? { elsewhere: true } : {}) };
   } catch {
     if (signal.aborted || limit.aborted) {
       return { state: "unknown", ...version };

@@ -21,18 +21,18 @@ export const SIGN_IN = "Codex is not signed in. On the computer run: monad harne
 export const signInEnv = (base: Env, own: Env): Env => ({ ...base, ...NO_REPOSITORY, CODEX_HOME: codexHome(own) });
 
 /** Asks the pinned Codex itself, which sends nothing for it. Its words can name the account, and stay here. */
-function askSignIn({ command, cwd, env, own, signal }: Parameters<AcpHarness["signInState"]>[0]): Promise<string | undefined> {
+function askSignIn({ command, cwd, env, own, signal }: Parameters<AcpHarness["signInState"]>[0]): ReturnType<AcpHarness["signInState"]> {
   if (!existsSync(codexHome(own))) {
-    return Promise.resolve("unauthenticated"); // Codex starts in no home that is not there.
+    return Promise.resolve({ state: "unauthenticated" }); // Codex starts in no home that is not there.
   }
   const [file = "", ...first] = command;
   return new Promise((resolve, reject) => {
     execFile(file, [...first, ...OWN_SIGN_IN, "login", "status"], { cwd, env: signInEnv(env, own), signal, windowsHide: true }, (error, _stdout, stderr) => {
       if (error === null) {
-        resolve("authenticated");
+        resolve({ state: "authenticated" });
       } else if (/^(not logged in\s*$|error checking login status:)/im.test(stderr)) {
         // The second one is about a file that it cannot read, and a new sign-in puts another in its place.
-        resolve("unauthenticated");
+        resolve({ state: "unauthenticated" });
       } else {
         reject(new Error("Codex did not say whether it is signed in"));
       }

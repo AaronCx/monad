@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { type OpencodeReceiver, opencodeProviderName } from "@aaroncx/backends";
 import { aiOf, COMPANY_MARK, isPicked, modelProvider, type NextAi, type NextAis, type Projects, type Receiver, type RunOptions, type SessionStore } from "@aaroncx/engine";
 import { type BackendState, type ModelProvider, type NextControlResponse, type NextEntry, type NextOffer, parseBackendId, type SessionRecord } from "@aaroncx/protocol";
-import { type Computer, type Harnesses, inOwnLoop, type ListedHarness } from "./harnesses.ts";
+import { COMPANIES, type Computer, type Harnesses, inOwnLoop, type ListedHarness, MAY_GO_ELSEWHERE } from "./harnesses.ts";
 
 /**
  * What stands behind the list of the AIs that go on where another one reached its limit (SessionStore.next): which chats it is for, who
@@ -42,8 +42,8 @@ const onPlan = (company: string, plan: string): Receiver => ({
   ask: `${company} gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. It counts toward your ${plan} plan. With an API key, or with paid extra usage, you pay by use.`,
 });
 const ON_PLAN = new Map([
-  ["claude-acp", onPlan("Anthropic", "Claude")],
-  ["codex-acp", onPlan("OpenAI", "ChatGPT")],
+  ["claude-acp", onPlan(COMPANIES["claude-acp"], "Claude")],
+  ["codex-acp", onPlan(COMPANIES["codex-acp"], "ChatGPT")],
 ]);
 const OPENCODE = "opencode-acp";
 /** Whether it is a program of a vendor's, and no model of monad's own. */
@@ -255,7 +255,7 @@ export class NextList implements NextAis {
   private inTheWay(ai: RunOptions, known: Known): Obstacle | undefined {
     const { backend } = ai;
     if (backend === "claude-acp" && known.claudeDetail !== undefined) {
-      return { why: "may talk to another address than Anthropic's" };
+      return { why: MAY_GO_ELSEWHERE };
     }
     if (known.silent.includes(backend)) {
       return { why: "does not answer" };

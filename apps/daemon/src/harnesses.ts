@@ -19,7 +19,7 @@ import {
   wholeName,
 } from "@aaroncx/backends/native";
 import { BackendSetupError, modesToStart, type Receiver } from "@aaroncx/engine";
-import { type HarnessEntry, type MachineBackend, type ModelProvider, NATIVE_PROVIDERS, parseBackendId } from "@aaroncx/protocol";
+import { type BackendReceiver, type HarnessEntry, type MachineBackend, type ModelProvider, NATIVE_PROVIDERS, parseBackendId } from "@aaroncx/protocol";
 import { SharedReadings } from "./shared-readings.ts";
 
 /**
@@ -74,6 +74,25 @@ export function receiverOf(backend: string, env: Record<string, string | undefin
   return provider && { mark: provider.mark, ask: provider.ask };
 }
 
+/** The companies whose programs these are. Codex always talks to its own, and Claude Code where nothing leads it elsewhere. */
+export const COMPANIES = { "claude-acp": "Anthropic", "codex-acp": "OpenAI" } as const;
+/** What is said of Claude Code where something on this computer may have somebody else answer in Claude's place. */
+export const MAY_GO_ELSEWHERE = `may talk to another address than ${COMPANIES["claude-acp"]}'s`;
+
+const GETS = "gets this message and all that the session reads.";
+const companyGets = (company: string): BackendReceiver => ({ name: company, ask: `${company} ${GETS}` });
+
+/**
+ * Who gets a message to a session with Claude Code. Not known before it said who is signed in there, nor of a program that
+ * somebody put in its place, which has no version here: that one can talk to anybody.
+ */
+function receiverOfClaude({ state, version, elsewhere }: HarnessLook, machine: string): BackendReceiver | undefined {
+  if (state !== "ready" || version === undefined) {
+    return undefined;
+  }
+  return elsewhere ? { ask: `Claude Code on ${machine} ${MAY_GO_ELSEWHERE}. Whoever answers there ${GETS}` } : companyGets(COMPANIES["claude-acp"]);
+}
+
 /** An entry that a phone can get too. Its `detail` is for the computer alone. */
 export type ListedHarness = MachineBackend & Pick<HarnessEntry, "detail">;
 
@@ -89,10 +108,14 @@ export type GatedKind = keyof typeof GATED;
 const GATED_KINDS = Object.keys(GATED) as GatedKind[];
 const isGatedKind = (id: string): id is GatedKind => Object.hasOwn(GATED, id);
 
-/** The entry of such a one, in the states that a list has: one that monad does not start here is as good as not set up. */
+/**
+ * The entry of such a one, in the states that a list has: one that monad does not start here is as good as not set up. With
+ * opencode the chosen model decides who gets a message, and its description says it.
+ */
 function gatedEntry(kind: GatedKind, look: GatedLook): ListedHarness {
   const { id, name, readsUnasked, seesPictures }: Harness = HARNESSES[kind];
-  return { id: kind, name, harness: { id, name }, modes: modesToStart(kind), readsUnasked, seesPictures, ...look, state: look.state === "not_available" ? "not_installed" : look.state };
+  const receiver = kind === "codex-acp" && look.state === "ready" ? companyGets(COMPANIES[kind]) : undefined;
+  return { id: kind, name, harness: { id, name }, receiver, modes: modesToStart(kind), readsUnasked, seesPictures, ...look, state: look.state === "not_available" ? "not_installed" : look.state };
 }
 
 const gatedEntries = (looks: Partial<Record<GatedKind, GatedLook>>): ListedHarness[] =>
@@ -143,7 +166,9 @@ export function harnessList(
     return place && { provider: providerOf(place, computer) };
   };
   const asked = new Map((native.servers ?? []).map(({ provider, look }) => [provider, look]));
-  const first: ListedHarness = { id: "claude-acp", name: "Claude", harness: { id, name }, modes: modesToStart("claude-acp"), readsUnasked, seesPictures, ...claude };
+  const { elsewhere: _elsewhere, ...look } = claude;
+  const receiver = receiverOfClaude(claude, computer.machine);
+  const first: ListedHarness = { id: "claude-acp", name: "Claude", harness: { id, name }, receiver, modes: modesToStart("claude-acp"), readsUnasked, seesPictures, ...look };
   const list: ListedHarness[] = [first, ...gatedEntries(gated)];
   const local: ListedHarness[] = [];
   const isLocalHere = claudeLocalUnavailable() === undefined && claude.state !== "not_installed";
@@ -314,6 +339,8 @@ export interface GatedOptions {
 export interface HarnessesOptions {
   /** Looks whether Claude Code could run a session now. Never throws, and ends its program when the signal aborts. */
   lookAtClaude: (signal: AbortSignal) => Promise<HarnessLook>;
+  /** What may have Claude Code talk to another address than its company's own (otherAddress of the backends), read each time. No phone gets it. */
+  otherAddress: () => string | undefined;
   /** Codex and opencode. */
   gated: Record<GatedKind, GatedOptions>;
   /** What providers.json sets up, and with `found` what servers have, read each time, so a change shows at once. */
@@ -547,7 +574,9 @@ export class Harnesses {
     const seen = new Map([...this.serversOf(native)].map(([baseURL, kept]) => [baseURL, of(kept) ?? UNKNOWN]));
     const here = GATED_KINDS.filter((kind) => this.options.gated[kind].isHere);
     const gated = Object.fromEntries(here.map((kind) => [kind, of(this.gated[kind]) ?? GATED[kind].unknown]));
-    return harnessList(of(this.claude) ?? UNKNOWN, native, computer, (server) => lookAt(server, seen), gated);
+    const claude = of(this.claude) ?? UNKNOWN;
+    const isLedElsewhere = this.options.otherAddress() !== undefined;
+    return harnessList(isLedElsewhere ? { ...claude, elsewhere: true } : claude, native, computer, (server) => lookAt(server, seen), gated);
   }
 
   /** What there is for monad's own loop, with what `seen` gives of each server that is asked. Any other is forgotten. */
