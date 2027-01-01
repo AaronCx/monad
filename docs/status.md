@@ -70,7 +70,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
 | A trial with real models | `fix/real-models` | its own pull request: see below. On one computer with Ollama, not from a phone |
-| The next AI goes on at a limit | `feat/typed-limit`, `feat/story-for-the-next-ai`, `feat/who-answers`, `feat/the-takeover`, `feat/next-list`, `feat/own-loop-goes-on`, `feat/first-ai-back`, `feat/phone-next`, joined in `feat/next-ai` | built on the computer's side, for a phone too (`next-v1`): see below. The app has no screen for it yet |
+| The next AI goes on at a limit | `feat/typed-limit`, `feat/story-for-the-next-ai`, `feat/who-answers`, `feat/the-takeover`, `feat/next-list`, `feat/own-loop-goes-on`, `feat/first-ai-back`, `feat/phone-next`, joined in `feat/next-ai` | built on the computer's side, for a phone too (`next-v1`, and `next-v2` on `feat/next-says`): see below. The app has no screen for it yet |
 | 5, the rest | | what an agent changed, and how much of a plan is left: studied, not built |
 | 7, 8 and 10 | | not started |
 
@@ -93,6 +93,7 @@ was measured and what the owner can still decide otherwise. It is built on the c
   monad never does that by itself.
 - **A paired phone** can read the list, sort it, shorten it and switch it off (`GET` and `PUT /app/v1/next`), and bring the first AI back
   (`POST /app/v1/sessions/:id/back`). A session's summary says who stands in for whom (`standsIn`). Only the computer puts somebody on the list.
+  With `next-v2` a phone can say which list it had shown, and changes no other one, and the error at a limit says in one word why nobody went on.
 - It is for chats at the top of a registered folder, in a copy of one and without a folder. A review, a fix, a pull request and a mixed session stop at a limit as before.
 - **No real limit was seen yet.** It was tried with the real programs of the vendors against made-up servers on the same computer.
 - Not tried either: a takeover by or from the real opencode, of which only the limit was measured, what a real model makes of the record, paid extra usage

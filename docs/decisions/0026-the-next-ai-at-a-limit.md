@@ -54,7 +54,9 @@ the time at which the vendor says that it ends, if the vendor says one (`package
   monadd's database itself, like `monad permissions` (record 0018): monadd has no request that adds somebody, because every
   program of the person's can read its token. `GET` and `PUT /v1/app/next` read the list, sort it, shorten it and empty it, and
   refuse an id that is not on it. A paired phone can do the same with `GET` and `PUT /app/v1/next` (capability `next-v1`). That needs no
-  signature, because the person agreed at the computer to everybody who is on it.
+  signature, because the person agreed at the computer to everybody who is on it. Since `next-v2` a phone can say which list it had shown (`was`),
+  and then a list that was changed meanwhile stays as it is, and the error that ends a turn at a limit says for an app in `limit` who is at it and why
+  nobody went on: nobody is on the list, none could, or the list is not for this chat or message.
 - **Another order and a shorter list need no word,** because nobody gets anything by them, unless there is something new to read
   about one that stays: another address, or that it costs money now.
 - **Neither taking one off nor switching it off moves a chat.** A chat that another AI has by then stays with that one, with every further

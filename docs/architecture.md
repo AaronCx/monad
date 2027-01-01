@@ -253,7 +253,8 @@ and again with every one after that until it has answered one. A session without
 
 What moves a session is a `LimitReachedError` of its backend (`packages/backends/src/limit.ts` says which errors of a vendor are one). Inside the
 same turn `SessionManager` chooses the next one of the list, ends the first backend, starts the other, and writes the change in the step in
-which that one takes the message (`beforeSend`); `packages/engine/src/takeover.ts` has the sentences and the rules. What the engine cannot
+which that one takes the message (`beforeSend`); `packages/engine/src/takeover.ts` has the sentences and the rules. Where nobody goes on, the error that
+ends the turn says why for an app too, in one word beside its sentence (`limit` in `ErrorPayloadSchema`). What the engine cannot
 know it asks through `NextAis`, which only monadd gives it (`apps/daemon/src/next.ts`): which sessions the list is for, who gets a
 chat there now, and why one cannot go on. `SessionManager.goBack` gives the session to its first AI again, and only a person asks for that.
 monad's own loop has no conversation of its own, so it reads the record in the place of what was before the change (`logForLoop`).
@@ -322,7 +323,7 @@ every request:
   `DELETE /v1/app/permissions/skip` or `/auto` takes it from all of them. No request lets a phone do it.
 - `GET /v1/app/next` (decision record 0026): who goes on at a limit, how each one stands after a new look, and who else can be on the list.
   `PUT` with `{"entries":[...]}` sorts it, shortens it or empties it, and refuses an id that is not on it: no request adds anybody.
-  `POST /v1/sessions/<id>/back` with `{}` gives a session to its first AI again and answers `{"changed":...}`. A phone has routes of its own for both (`next-v1`, below).
+  `POST /v1/sessions/<id>/back` with `{}` gives a session to its first AI again and answers `{"changed":...}`. A phone has routes of its own for both (`next-v1` and `next-v2`, below).
 - `PATCH /v1/sessions/<id>` (Link): `{ "title": "..." }` sets a manual title that prompt
   derivation never overwrites; `{ "title": null }` re-derives it from the first prompt.
   `session/list` over ACP carries the title in `SessionInfo.title`.
@@ -561,7 +562,13 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   chat already and asks. A takeover and a return, from the computer too, take back every open one-time number first, so that nothing signed for the other AI comes behind them
   (`SessionManager.takeBackNumbers`). It can end a fix that the first AI does not have, after which a person is asked about every change, and never a review, where no phone
   writes (`AppWriting.goBack`). In the log both changes are an `error` with `notice`, whose `message` an older app shows as it is. `next-examples.json` has the requests
-  with their answers and the log of a takeover and a return, for the tests of both sides;
+  with their answers and the log of a takeover and a return, for the tests of both sides.
+  The capability `next-v2` is said beside `next-v1` and means two things more, always both of them. `PUT /app/v1/next` takes `was`, the ids in the order that the phone had
+  shown: where the list has others by now, or another order, nothing changes, and that is `invalid_request` with a sentence of its own. It is judged in the transaction that
+  writes, because the command line writes the list beside monadd. A monadd with `next-v1` alone refuses a body that has `was`. And where nobody went on, the `error` that ends
+  the turn has `limit`: `name`, who is at the limit, `until`, where the vendor said so, and `next`, which is `off` where no other AI is on the list, `nobody` where there is one
+  and none could, and `not_here` where the list is not for this chat, or not for this message, such as a command. Its `message` is as it was before, and no other error has
+  `limit`. `next-examples.json` has all of that too;
 - small things that an app needs beside these (capability `details-v1`, decision record 0014): `shown` in a start, what the person
   saw as they signed it, which refuses the start when it is not so any more (`AppWriting.changedSince`); `becomes` beside
   every `notSent` in the log (`waits`, `goes_on` or `dropped`); `folder` and `picked` in a summary; `backend` in a session's
