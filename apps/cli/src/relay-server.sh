@@ -275,7 +275,7 @@ put_bun() {
   elif command -v wget >/dev/null; then
     wget --no-verbose --max-redirect=0 --tries=2 --timeout=20 --output-document="$new/bun.tgz" "$url" || fail "Bun could not be fetched."
   else
-    fail "neither curl nor wget is here. Run: apt-get install -y curl"
+    fail "neither curl nor wget is here. Run: apt-get update && apt-get install -y curl"
   fi
   # Before anything of it is unpacked.
   [ "$(sha256sum "$new/bun.tgz" | cut -d ' ' -f 1)" = "$sum" ] || fail "what came is not the Bun that monad knows, so it is not used."

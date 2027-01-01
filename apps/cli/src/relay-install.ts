@@ -174,6 +174,9 @@ function whyNoRights({ root }: Look, target: string, interactive: boolean): stri
   return root === "password" && !interactive ? "sudo asks for a password there, and here is no terminal to type it in. Run this in a terminal." : undefined;
 }
 
+/** In front of what the person is to type there. Root needs none, and a Debian that was set up with a password for root has no sudo. */
+const sudoThere = ({ root }: Look): string => (root === "yes" ? "" : "sudo ");
+
 /** Why a server cannot be the relay, in words for the person, or undefined. */
 function whyNotThere(look: Look, target: string, interactive: boolean): string | undefined {
   if (look.system !== "Linux" || !["debian", "ubuntu"].includes(look.id)) {
@@ -191,11 +194,13 @@ function whyNotThere(look: Look, target: string, interactive: boolean): string |
   if (no !== undefined) {
     return no;
   }
+  const sudo = sudoThere(look);
   if (look.relay === "foreign") {
-    return "A service monad-relay is there already that monad relay install did not make, for instance by hand after the README. To have this one in its place, run there first: sudo systemctl disable --now monad-relay && sudo rm /etc/systemd/system/monad-relay.service";
+    return `A service monad-relay is there already that monad relay install did not make, for instance by hand after the README. To have this one in its place, run there first: ${sudo}systemctl disable --now monad-relay && ${sudo}rm /etc/systemd/system/monad-relay.service`;
   }
   if (!look.hasBun && !look.fetches) {
-    return "There is neither curl nor wget on that server, to fetch Bun with. Run there first: sudo apt-get install -y curl";
+    // The lists of a fresh Debian can be empty, and then there is no curl to install.
+    return `There is neither curl nor wget on that server, to fetch Bun with. Run there first: ${sudo}apt-get update && ${sudo}apt-get install -y curl`;
   }
   if (!look.hasBun && look.freeMb < NEEDS_MB) {
     return `Only ${look.freeMb} MB are free on that server, and this needs ${NEEDS_MB}.`;
@@ -288,6 +293,7 @@ function plan(
 
 function whereItIsClosed({ look, host, port, again, closed }: { look: Look; host: string; port: number; again: string; closed: Asked[] }): string {
   const ownFirewall = ["other", "unknown"].includes(look.firewall);
+  const sudo = sudoThere(look);
   return [
     `The relay runs on the server, but this computer does not reach it at ${host}, port ${port}:`,
     ...closed.map(({ address, why }) => `  ${address}: ${why}`),
@@ -295,7 +301,7 @@ function whereItIsClosed({ look, host, port, again, closed }: { look: Look; host
     `  Your provider's: look on the server's page there for "Firewall", "Networking" or "Security", and let TCP port ${port} in, from everywhere (0.0.0.0/0, and ::/0 for IPv6).`,
     ...(ownFirewall
       ? [
-          `  The server's own, if it ${look.firewall === "other" ? "turns this port away" : "has one that is not ufw"}: run there sudo iptables -I INPUT -p tcp --dport ${port} -j ACCEPT, and then sudo netfilter-persistent save if it has that, so that it stays.`,
+          `  The server's own, if it ${look.firewall === "other" ? "turns this port away" : "has one that is not ufw"}: run there ${sudo}iptables -I INPUT -p tcp --dport ${port} -j ACCEPT, and then ${sudo}netfilter-persistent save if it has that, so that it stays.`,
         ]
       : []),
     "monadd was not told of this relay, so nothing has changed for your phones.",

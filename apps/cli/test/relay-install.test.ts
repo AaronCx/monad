@@ -269,6 +269,17 @@ describe.skipIf(process.platform === "win32")("what is refused, before anything 
     await refused("A service monad-relay is there already that monad relay install did not make", (server) => writeFileSync(server.unit, "[Service]\nExecStart=/bin/true\n"));
   });
 
+  test("what the person is to type there first works there: with sudo only for somebody who is not root, and apt-get with its lists", async () => {
+    // A server without curl and wget says so by saying nothing of them.
+    const says = (...lines: string[]): string => ["system=Linux", "id=debian", "systemd=252", "bun=bun-linux-x64", "free_mb=9000", ...lines, "end=yes", ""].join("\n");
+    for (const [root, sudo] of [["yes", ""], ["sudo", "sudo "]] as const) {
+      await refused(`There is neither curl nor wget on that server, to fetch Bun with. Run there first: ${sudo}apt-get update && ${sudo}apt-get install -y curl\n`, (server) =>
+        server.set({ "says-only": says(`root=${root}`) }));
+      await refused(`run there first: ${sudo}systemctl disable --now monad-relay && ${sudo}rm /etc/systemd/system/monad-relay.service\n`, (server) =>
+        server.set({ "says-only": says(`root=${root}`, "relay=foreign") }));
+    }
+  });
+
   test("a place where a phone that is out finds nobody", async () => {
     const only = "works in one network only, such as the one at home or Tailscale's, and a phone that is out finds nobody there.";
     await refused(`192.168.0.1 ${only} If the server has a public address too, name it: monad relay install ${TARGET} --address <address>`, () => {}, { address: "192.168.0.1" });
@@ -348,7 +359,7 @@ For another computer of yours, run the same there. Or run monad relay status the
   127.0.0.1: it takes no connection (ECONNREFUSED)
 Most likely a firewall is in the way.
   Your provider's: look on the server's page there for "Firewall", "Networking" or "Security", and let TCP port ${port} in, from everywhere (0.0.0.0/0, and ::/0 for IPv6).
-  The server's own, if it turns this port away: run there sudo iptables -I INPUT -p tcp --dport ${port} -j ACCEPT, and then sudo netfilter-persistent save if it has that, so that it stays.
+  The server's own, if it turns this port away: run there iptables -I INPUT -p tcp --dport ${port} -j ACCEPT, and then netfilter-persistent save if it has that, so that it stays.
 monadd was not told of this relay, so nothing has changed for your phones.
 When the port is open, run the same again: monad relay install ${TARGET} --address 127.0.0.1
 `);
