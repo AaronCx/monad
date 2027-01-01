@@ -162,6 +162,8 @@ with the Codex that the person has. monad does not open that file. The state in 
 - Codex takes an old sign-in away before it begins a new one. The command says that first, and a login that does not finish leaves nobody signed in,
   and says so. That holds for Ctrl-C, and when the program or its terminal is ended: Codex ends with it. Only a monad that is killed outright (SIGKILL) cannot
   end Codex, which then waits for the code until that is worth nothing any more, at the most 15 minutes.
+- Before Codex starts, a version manager's shim can be asked for its node (record 0007), and it leads a session of its own. So Ctrl-C ends that one too, in a
+  login and in a logout. Nothing has changed then, and the command says only where it shows whether Codex is signed in.
 - A sign-in that Codex cannot read (an empty or broken file) is none: the list names the login, which puts a new one in its place. One that Codex can read and
   that names no account is one for `login status` and for no session. So the list goes by what a session gets, and names the login too.
 - After a login and a logout, however they end, the command has the monadd that runs look again, and waits for that at most ten seconds. So the next list

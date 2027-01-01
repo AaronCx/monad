@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -20,6 +20,11 @@ import { inUse, NextList } from "../src/next.ts";
 
 const BOX = { machine: "Build box", secret: "the token of the examples" };
 const CLAUDE: RunOptions = { backend: "claude-acp" };
+/** Claude Code as monad starts it, signed in with Anthropic itself. Without a version it is another program in its place. */
+const SIGNED_IN: HarnessLook = { state: "ready", version: "2.1.341" };
+const ELSEWHERE: HarnessLook = { ...SIGNED_IN, elsewhere: true };
+/** What a look ends with where its question failed or took too long, as on a busy computer. */
+const NO_ANSWER: HarnessLook = { state: "unknown", version: "2.1.341" };
 const CODEX: RunOptions = { backend: "codex-acp" };
 const GPT: RunOptions = { backend: "opencode-acp", model: "openai/gpt-x" };
 const QWEN: RunOptions = { backend: "native:ollama/qwen3:8b" };
@@ -53,7 +58,7 @@ beforeEach(() => {
   root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-next-")));
   store = new SessionStore({ dbPath: join(root, "monad.db") });
   now = {
-    claude: { state: "ready" },
+    claude: SIGNED_IN,
     codex: { state: "ready" },
     codexIsHere: true,
     opencode: { state: "ready" },
@@ -71,6 +76,7 @@ beforeEach(() => {
   env = { MONAD_HOME: root, MONAD_OLLAMA_PORT: "1", OPENAI_API_KEY: "sk-0123456789-openai" };
   harnesses = new Harnesses({
     lookAtClaude: look("claude", () => now.claude),
+    otherAddress: () => now.otherAddress,
     gated: {
       "codex-acp": { look: look("codex", () => now.codex), get isHere() { return now.codexIsHere; } },
       "opencode-acp": { look: look("opencode", () => now.opencode), isHere: true },
@@ -207,12 +213,15 @@ describe("why one does not go on", () => {
       now.opencode = { state, hint: "For the list." };
       expect([await whyNot(CLAUDE), await whyNot(CODEX), await whyNot(GPT)]).toEqual([why, why, why]);
     }
-    // Claude Code can answer although it did not say whether it is signed in. The others start only where they are ready.
-    now.claude = now.codex = now.opencode = { state: "unknown" };
+    // Claude Code can answer although it did not say this time whether it is signed in. The others start only where they are ready.
+    now.claude = SIGNED_IN;
+    await whyNot(CLAUDE);
+    now.claude = NO_ANSWER;
+    now.codex = now.opencode = { state: "unknown" };
     expect([await whyNot(CLAUDE), await whyNot(CODEX), await whyNot(GPT)]).toEqual([undefined, "does not answer", "does not answer"]);
     now.codexIsHere = false;
     expect(await whyNot(CODEX)).toBe("is not set up here");
-    now.claude = { state: "ready" };
+    now.claude = SIGNED_IN;
     now.otherAddress = "ANTHROPIC_BASE_URL in settings.json";
     expect(await whyNot(CLAUDE)).toBe("may talk to another address than Anthropic's");
   });
@@ -468,6 +477,99 @@ describe("the list for the computer", () => {
     now.receivers = [{ ...CHATGPT, ask: "OpenAI gets everything." }];
     const { entries: [first], offers: reworded } = await next.read({ look: false });
     expect([first?.ready, first?.ask, reworded.find(({ id }) => id === "opencode-acp:openai")?.listed]).toEqual([true, CHATGPT.ask, false]);
+  });
+
+  test("Claude is nobody's to agree to either where the list of harnesses says that its sign-in may lead elsewhere, and no setting is named for it", async () => {
+    agree({ ...CLAUDE, name: "Claude" });
+    now.claude = ELSEWHERE;
+    const { entries, offers, claudeDetail } = NextControlResponseSchema.parse(await next.read({ look: true }));
+    expect(harnesses.seen(BOX)[0]?.receiver).toEqual({ ask: expect.stringContaining("may talk to another address") });
+    expect(entries.map(({ ready, hint }) => [ready, hint])).toEqual([[false, "Claude may talk to another address than Anthropic's."]]);
+    expect(offers.some(({ id }) => id === "claude-acp")).toBe(false);
+    expect(claudeDetail).toBe("Claude Code does not say that it is signed in with Anthropic itself. It can be another company that has Claude's models, or a gateway.");
+    expect([await whyNot(CLAUDE), next.forPhone()[0]?.ready]).toEqual(["may talk to another address than Anthropic's", false]);
+    now.claude = SIGNED_IN;
+    expect(await whyNot(CLAUDE)).toBeUndefined();
+    expect((await next.read({ look: true })).offers.find(({ id }) => id === "claude-acp")).toMatchObject({ ready: true, listed: true });
+  });
+});
+
+describe("whether Anthropic gets a chat with Claude goes by the last look at Claude Code that had an answer", () => {
+  const MAY = "may talk to another address than Anthropic's";
+  const NOT_KNOWN = "It is not known yet whether Claude Code is signed in with Anthropic itself. monad asks it again before a chat goes there.";
+  /** What the computer, a phone and a takeover make of Claude after a new look that ends with this. */
+  const standsWith = async (look: HarnessLook) => {
+    now.claude = look;
+    const { entries, offers, claudeDetail } = NextControlResponseSchema.parse(await next.read({ look: true }));
+    const [phones] = next.forPhone();
+    expect({ ready: phones?.ready, hint: phones?.hint }).toEqual({ ready: entries[0]?.ready, hint: entries[0]?.hint });
+    return { ready: phones?.ready, hint: phones?.hint, offered: offers.some(({ id }) => id === "claude-acp"), claudeDetail, whyNot: await whyNot(CLAUDE) };
+  };
+  const GOES_ON = { ready: true, hint: undefined, offered: true, claudeDetail: undefined, whyNot: undefined };
+  beforeEach(() => {
+    agree({ ...CLAUDE, name: "Claude" });
+  });
+
+  test("one without an answer takes nothing back of that, whichever way it was", async () => {
+    const elsewhere = { ready: false, hint: `Claude ${MAY}.`, offered: false, claudeDetail: expect.stringContaining("does not say that it is signed in with Anthropic itself"), whyNot: MAY };
+    expect(await standsWith(ELSEWHERE)).toEqual(elsewhere);
+    expect(await standsWith(NO_ANSWER)).toEqual(elsewhere);
+    expect(await standsWith(SIGNED_IN)).toEqual(GOES_ON);
+    expect(await standsWith(NO_ANSWER)).toEqual(GOES_ON);
+    // Nor does one at which it did not start, which is in the way by itself as long as that is so.
+    expect(await standsWith({ ...NO_ANSWER, state: "unreachable" })).toMatchObject({ ready: false, whyNot: "does not start" });
+    expect(await standsWith(NO_ANSWER)).toEqual(GOES_ON);
+    // Nobody is signed in: who will be is not said with that.
+    const signedOut = { ready: false, hint: "Claude is not signed in.", offered: false, claudeDetail: expect.stringContaining("has not said that it is signed in"), whyNot: "is not signed in" };
+    expect(await standsWith({ ...NO_ANSWER, state: "not_signed_in" })).toEqual(signedOut);
+    expect(await standsWith(NO_ANSWER)).toEqual(signedOut);
+  });
+
+  test("where no look ever had one the list says so, and a takeover asks once more before it passes Claude over", async () => {
+    now.claude = NO_ANSWER;
+    expect(next.forPhone().map(({ ready, hint }) => [ready, hint])).toEqual([[false, NOT_KNOWN]]);
+    expect(await standsWith(NO_ANSWER)).toEqual({
+      ready: false,
+      hint: NOT_KNOWN,
+      offered: false,
+      claudeDetail: "Claude Code has not said that it is signed in with Anthropic itself. How it stands shows: monad harness",
+      whyNot: "did not say whether it is signed in with Anthropic itself",
+    });
+    looks = [];
+    now.claude = SIGNED_IN;
+    expect([await whyNot(CLAUDE), looks]).toEqual([undefined, ["claude"]]);
+    expect(next.forPhone()[0]?.ready).toBe(true);
+  });
+
+  test("a program that somebody put in its place talks to whomever it wants, whatever it says", async () => {
+    const inItsPlace = { ready: false, hint: `Claude ${MAY}.`, offered: false, claudeDetail: expect.stringContaining("MONAD_BACKEND_CMD"), whyNot: MAY };
+    expect(await standsWith({ state: "ready" })).toEqual(inItsPlace);
+    expect(await standsWith({ state: "unknown" })).toEqual(inItsPlace);
+  });
+
+  test("an answer that only got old takes nobody off the list", async () => {
+    await standsWith(SIGNED_IN);
+    looks = [];
+    try {
+      setSystemTime(Date.now() + 7 * 86_400_000);
+      expect(next.forPhone()[0]?.ready).toBe(true);
+      expect(looks).toContain("claude"); // For whoever asks next.
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("the sentence above Start goes by the same: no name without a new answer, and never the other way round", async () => {
+    const says = async (look: HarnessLook) => {
+      await standsWith(look);
+      return harnesses.list(BOX)[0]?.receiver;
+    };
+    const may = { ask: expect.stringContaining(MAY) };
+    const name = expect.objectContaining({ name: "Anthropic" });
+    expect([await says(NO_ANSWER), await says(ELSEWHERE), await says(NO_ANSWER)]).toEqual([undefined, may, may]);
+    expect([await says(SIGNED_IN), await says(NO_ANSWER), await says(SIGNED_IN)]).toEqual([name, undefined, name]);
+    now.otherAddress = "ANTHROPIC_BASE_URL in settings.json";
+    expect([await says(SIGNED_IN), await says(NO_ANSWER), await says({ ...NO_ANSWER, state: "unreachable" })]).toEqual([may, may, undefined]);
   });
 });
 

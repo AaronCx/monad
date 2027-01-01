@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CannotDecideError } from "@aaroncx/engine";
@@ -31,7 +31,7 @@ const put = (path: string, content: unknown) => {
 const can = (more: Parameters<typeof claudeCanDecide>[1] = {}, env: Record<string, string> = {}) =>
   claudeCanDecide({ HOME: root, ...env }, { platform: "darwin", managed: join(root, "managed"), ...more });
 /** What the person at the computer is told of a changed address. */
-const where = () => otherAddress(root, join(root, "managed"));
+const where = (env: Record<string, string> = { HOME: root }, platform: NodeJS.Platform = "darwin") => otherAddress(env, { platform, managed: join(root, "managed") });
 
 test("not on Windows, where what it does was never measured, and only with a version that has a judge on the server", () => {
   expect(can()).toBe(true);
@@ -102,6 +102,31 @@ test("nor where the profile that Anthropic's programs share has another address:
   expect(can()).toBe("changed_address");
 });
 
+test("on Windows the home folder is the one that Claude Code gets there, and the shared profile is in APPDATA too", () => {
+  // A shell such as Git Bash sets HOME, which Claude Code is not given there (defaultChildEnv).
+  const env = { HOME: join(root, "of-the-shell"), UserProfile: join(root, "me"), AppData: join(root, "roaming") };
+  const on = () => where(env, "win32");
+  const [address, profile] = [{ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" } }, { base_url: "https://gateway.example.com" }];
+  put("of-the-shell/.claude/settings.json", address);
+  put("me/AppData/Roaming/Anthropic/configs/default.json", profile);
+  expect(on()).toBeUndefined();
+  // Without APPDATA it is where Windows has it by itself.
+  expect(where({ USERPROFILE: join(root, "me") }, "win32")).toBe(`${join(root, "me/AppData/Roaming/Anthropic/configs/default.json")} sets base_url.`);
+  for (const [folder, name] of [["roaming/Anthropic", "work"], ["me/.config/anthropic", "default"]] as const) {
+    if (name !== "default") {
+      put(`${folder}/active_config`, name);
+    }
+    put(`${folder}/configs/${name}.json`, profile);
+    expect(on()).toBe(`${join(root, folder, "configs", `${name}.json`)} sets base_url.`);
+    put(`${folder}/configs/${name}.json`, {});
+    expect(on()).toBeUndefined();
+  }
+  put("me/.claude/settings.json", address);
+  expect(on()).toBe(`${join(root, "me/.claude/settings.json")} sets ANTHROPIC_BASE_URL.`);
+  // Elsewhere neither counts.
+  expect(where({ ...env, HOME: join(root, "nobody"), APPDATA: join(root, "me/AppData/Roaming") })).toBeUndefined();
+});
+
 test("nor where monad cannot read which profile is the active one, or which settings an administrator has", async () => {
   const [active, more] = [join(root, ".config", "anthropic", "active_config"), join(root, "managed", "managed-settings.d")];
   mkdirSync(active, { recursive: true });
@@ -109,6 +134,55 @@ test("nor where monad cannot read which profile is the active one, or which sett
   await removeDir(active);
   put("managed/managed-settings.d", "no folder");
   expect([can(), where()]).toEqual(["changed_address", `monad cannot read ${more}.`]);
+});
+
+test("nor where an administrator's settings name a program that says at each start what else is set", () => {
+  const helper = { path: "/usr/local/bin/company-policy" };
+  for (const [file, name] of [["managed/managed-settings.json", "policyHelper"], ["managed/managed-settings.d/10-more.json", "policyHelper"], [".claude/remote-settings.json", "policyHelpers"]] as const) {
+    put(file, { [name]: helper });
+    expect([can(), where()]).toEqual(["changed_address", `${join(root, file)} sets ${name}.`]);
+    put(file, {});
+  }
+  // Claude Code starts none that the person's own settings name.
+  put(".claude/settings.json", { policyHelper: helper, policyHelpers: {} });
+  expect([can(), where()]).toEqual([true, undefined]);
+});
+
+test.skipIf(process.platform !== "darwin")("nor where a device management of a Mac sets another address, for the computer or for this account", () => {
+  const managed = join(root, "Library", "Application Support", "ClaudeCode");
+  const says = () => [can({ managed }), otherAddress({ HOME: root }, { platform: "darwin", managed })];
+  for (const folder of [".", userInfo().username]) {
+    const file = join("Library", "Managed Preferences", folder, "com.anthropic.claudecode.plist");
+    /** In the form that macOS keeps such a file in, which is no text. */
+    const set = (settings: object) => {
+      put(file, settings);
+      expect(Bun.spawnSync(["/usr/bin/plutil", "-convert", "binary1", join(root, file)]).exitCode).toBe(0);
+    };
+    set({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" } });
+    expect(says()).toEqual(["changed_address", `${join(root, file)} sets ANTHROPIC_BASE_URL.`]);
+    set({ policyHelper: { path: "/usr/local/bin/company-policy" } });
+    expect(says()).toEqual(["changed_address", `${join(root, file)} sets policyHelper.`]);
+    put(file, "no list of properties");
+    expect(says()).toEqual(["changed_address", `monad cannot read ${join(root, file)}.`]);
+    // One that sets something else leads nowhere.
+    set({ permissions: { deny: ["WebFetch"] }, env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } });
+    expect(says()).toEqual([true, undefined]);
+  }
+});
+
+test.skipIf(process.platform !== "darwin")("one that does not end is not waited for, and can set another address like every one that cannot be read", () => {
+  const managed = join(root, "Library", "Application Support", "ClaudeCode");
+  const file = join("Library", "Managed Preferences", "com.anthropic.claudecode.plist");
+  put(file, {});
+  const { spawnSync } = Bun;
+  // In the place of the system's program, which no file was found for that it hangs at.
+  const hangs = spyOn(Bun, "spawnSync").mockImplementation(((_command: string[], options: object) => spawnSync(["/bin/sleep", "300"], options)) as typeof spawnSync);
+  try {
+    expect(otherAddress({ HOME: root }, { platform: "darwin", managed })).toBe(`monad cannot read ${join(root, file)}.`);
+    expect(hangs).toHaveBeenCalledTimes(1);
+  } finally {
+    hangs.mockRestore();
+  }
 });
 
 test("each settings file that counts can give Claude's memory another folder, in which every change is asked too", () => {

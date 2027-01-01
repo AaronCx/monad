@@ -72,7 +72,8 @@ const left = () => readdirSync(on.temporary).filter((name) => name.startsWith("m
 test("the list has Codex with its models and their efforts, which cost no question to a model, and a request looks at nothing", async () => {
   await waitFor(async () => (await entry())?.state === "ready", "the first look");
   const { models, permissions: _, ...rest } = (await entry()) ?? {};
-  expect(rest).toEqual({ id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, state: "ready", version: "0.179.0", modes: ["interactive"], readsUnasked: false, seesPictures: true });
+  const receiver = { name: "OpenAI", ask: "OpenAI gets this message and all that the session reads." };
+  expect(rest).toEqual({ id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, state: "ready", version: "0.179.0", receiver, modes: ["interactive"], readsUnasked: false, seesPictures: true });
   expect(models?.length).toBeGreaterThan(3);
   expect(models?.every(({ id, name, efforts }) => /^gpt-\d/.test(id) && name !== "" && (efforts?.length ?? 0) > 1)).toBe(true);
   const others = bench.model.others.length;

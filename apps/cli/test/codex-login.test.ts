@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type CodexLoginOptions, cmdHarness, lookAgain } from "../src/harness.ts";
 import { CodexMonadd } from "../../daemon/test/fixtures/codex-monadd.ts";
 import { waitFor } from "../../daemon/test/helpers.ts";
-import { CODEX_HARNESS } from "../../../packages/backends/src/codex/harness.ts";
+import { CODEX_HARNESS, requireNode } from "../../../packages/backends/src/codex/harness.ts";
 import { madeUpSignIn, THIS_KIND } from "../../../packages/backends/test/fixtures/codex.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { stillAlive } from "../../../packages/backends/test/native/helpers.ts";
 import type { Terminal } from "../src/terminal.ts";
 
 /**
@@ -151,6 +152,32 @@ test.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("a sign-in that %s stops say
   const { polls } = issuer.state;
   await Bun.sleep(2_500);
   expect([issuer.state.polls, existsSync(signIn())]).toEqual([polls, false]);
+});
+
+// A version manager's shim under the name node leads a session of its own (shim.ts), so the terminal's Ctrl-C does not reach it.
+test.skipIf(process.platform === "win32").each(["login", "logout"])("a %s that somebody stops while a shim hangs ends the shim too, and changes nothing", async (word) => {
+  mkdirSync(home(), { recursive: true, mode: 0o700 });
+  writeFileSync(signIn(), madeUpSignIn(), { mode: 0o600 });
+  const started = join(root, "started");
+  mkdirSync(join(root, "shims"));
+  writeFileSync(join(root, "shims", "node"), `#!/bin/sh\necho $$ > '${started}'\nexec /bin/sleep 300\n`, { mode: 0o755 });
+  // The folder that is looked in before PATH can have a node on the computer that runs this.
+  const command = spyOn(CODEX_HARNESS, "command").mockImplementation(async (env, signal) => {
+    await requireNode(env, join(root, "empty"), signal);
+    throw new Error("the shim answered");
+  });
+  const listeners = process.listenerCount("SIGINT");
+  const shim = () => (existsSync(started) ? readFileSync(started, "utf8").split("\n").slice(0, -1).map(Number) : []);
+  try {
+    const running = harness([word, "codex"], { env: { ...env, PATH: join(root, "shims") } });
+    await waitFor(() => shim().length > 0, "the shim to be asked");
+    process.emit("SIGINT", "SIGINT");
+    expect(await running).toEqual({ code: 1, said: "\nStopped. Whether Codex is signed in for monad shows: monad harness\n" });
+    expect(await stillAlive(shim)).toEqual([]);
+    expect([existsSync(signIn()), issuer.asked, process.listenerCount("SIGINT")]).toEqual([true, [], listeners]);
+  } finally {
+    command.mockRestore();
+  }
 });
 
 test("the sign-in is in a file of monad's, whatever settings are there", async () => {

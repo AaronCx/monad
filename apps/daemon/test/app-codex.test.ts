@@ -45,7 +45,9 @@ test("the machine's list has it right after Claude, with its models, and only th
   const list = async () => MachineResponseSchema.parse((await phone.machine()).json).backends?.map(({ permissions: _permissions, ...entry }) => entry);
   const entry = { id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, modes: ["interactive" as const], readsUnasked: false, seesPictures: true };
   expect((await list())?.map(({ id }) => id)).toEqual(["claude-acp", "codex-acp", LOCAL]);
-  expect((await list())?.[1]).toEqual({ ...entry, state: "ready", version: "1", models: MODELS });
+  // Who gets a message is known of one that is ready: monad's own copy of Codex has no other provider.
+  const receiver = { name: "OpenAI", ask: "OpenAI gets this message and all that the session reads." };
+  expect((await list())?.[1]).toEqual({ ...entry, state: "ready", version: "1", receiver, models: MODELS });
   const { permissions } = MachineResponseSchema.parse((await phone.machine()).json).backends?.[1] ?? {};
   expect(permissions?.map(({ id, offered, reason }) => [id, offered, reason])).toEqual([
     ["ask", true, undefined],

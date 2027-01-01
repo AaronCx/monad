@@ -90,6 +90,7 @@ export class NextMonadd extends GatedMonadd<ReturnType<typeof benchOf>> {
     const bench = benchOf();
     super("claude-acp", bench, {
       MONAD_BACKEND_CMD: `/bin/sh ${bench.agent}`,
+      MONAD_CLAUDE_TEST: "1", // It is the pinned one. Another program in its place would be on nobody's list.
       MONAD_CODEX_TEST_SERVER: bench.model.url,
       MONAD_OLLAMA_PORT: bench.ollama.port,
       // opencode is only looked at, and that reaches nobody either.

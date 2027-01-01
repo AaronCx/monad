@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,6 +39,7 @@ import {
   VENDOR_ASKS,
   WINDOWS_CHILD_ENV_NAMES,
 } from "../src/index.ts";
+import { requireNode } from "../src/codex/harness.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
@@ -921,33 +923,31 @@ describe("a vendor that is already being stopped", () => {
 });
 
 describe("resolveBackendCommand", () => {
-  test("MONAD_BACKEND_CMD overrides the whole command line", () => {
-    expect(resolveBackendCommand({ [BACKEND_CMD_ENV]: "bun /tmp/fake-agent.ts" })).toEqual([
-      "bun",
-      "/tmp/fake-agent.ts",
-    ]);
+  /** Why it fails. `rejects` waits in place in Bun, which hangs on Windows after the output of a program. */
+  const failure = (asked: Promise<unknown>) => asked.then(() => "", (error: Error) => error.message);
+
+  test("MONAD_BACKEND_CMD overrides the whole command line", async () => {
+    expect(await resolveBackendCommand({ [BACKEND_CMD_ENV]: "bun /tmp/fake-agent.ts" })).toEqual({ argv: ["bun", "/tmp/fake-agent.ts"] });
   });
 
-  test("throws a clear error when no node is available", () => {
-    expect(() => resolveBackendCommand({ PATH: "/nonexistent" }, "/nonexistent-dir")).toThrow(
-      /node >= 22/,
-    );
+  test("throws a clear error when no node is available", async () => {
+    expect(await failure(resolveBackendCommand({ PATH: "/nonexistent" }, "/nonexistent-dir"))).toEndWith("needs node >= 22 and none was found in /nonexistent-dir or on PATH; install node or set MONAD_BACKEND_CMD");
   });
 
-  test("resolves the pinned local adapter entry with an absolute node", () => {
+  test("resolves the pinned local adapter entry with an absolute node", async () => {
     const node = Bun.which("node", { PATH: nodeSearchPath(process.env, defaultNodeDir()) });
     if (!node) {
       // Environment without node: covered by the throw test above.
       return;
     }
-    const command = resolveBackendCommand(process.env);
+    const { argv: command } = await resolveBackendCommand(process.env);
     expect(command).toHaveLength(2);
     expect(command[0]).toBe(node);
     expect(command[1]).toContain("claude-agent-acp");
     expect(existsSync(command[1] as string)).toBe(true);
   });
 
-  test("searches PATH split the way this OS splits it, node dir first", () => {
+  test("searches PATH split the way this OS splits it, node dir first", async () => {
     // node only in PATH's FIRST entry, behind an empty node dir. Joining the
     // two with ":" on Windows fuses them into one entry and loses it.
     const scratchDir = mkdtempSync(join(tmpdir(), "monad-node-path-"));
@@ -960,14 +960,48 @@ describe("resolveBackendCommand", () => {
       const shim = join(binDir, windows ? "node.cmd" : "node");
       writeFileSync(shim, windows ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
       chmodSync(shim, 0o755);
-      const command = resolveBackendCommand({ PATH: binDir }, emptyDir);
+      const { argv: command } = await resolveBackendCommand({ PATH: binDir }, emptyDir);
       expect(realpathSync.native(command[0] as string)).toBe(realpathSync.native(shim));
     } finally {
       rmSync(scratchDir, { recursive: true, force: true });
     }
   });
 
-  test("never finds node through a PATH entry relative to the working directory", () => {
+  test("a Bun under the name node does not count, and a node behind it is found", async () => {
+    // Bun puts one on PATH for a package's script where node is missing. It reads the .env and the bunfig.toml of the
+    // folder that it runs in, so there a project could lead the session's chat to another server (decision record 0007).
+    const scratchDir = mkdtempSync(join(tmpdir(), "monad-node-bun-"));
+    try {
+      const windows = process.platform === "win32";
+      const put = (folder: string, name = windows ? "node.cmd" : "node") => {
+        mkdirSync(join(scratchDir, folder));
+        writeFileSync(join(scratchDir, folder, name), windows ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
+        chmodSync(join(scratchDir, folder, name), 0o755);
+        return join(scratchDir, folder);
+      };
+      const [empty, real] = [put("empty", "other"), put("real")];
+      // A copy in a folder with this name is what Bun makes on Windows, and a link to itself elsewhere.
+      const buns = [put("bun-node-0d9b296af")];
+      if (!windows) {
+        mkdirSync(join(scratchDir, "linked"));
+        symlinkSync(process.execPath, join(scratchDir, "linked", "node"));
+        buns.push(join(scratchDir, "linked"));
+      }
+      for (const folder of buns) {
+        for (const find of [resolveBackendCommand, requireNode]) {
+          expect(await failure(find({ PATH: folder }, empty))).toContain(`needs node >= 22 and none was found in ${empty} or on PATH, but for Bun under that name; install node`);
+          // The folder that is looked in before PATH is no exception.
+          expect(await failure(find({ PATH: "/nonexistent" }, folder))).toContain("needs node >= 22 and none was found");
+        }
+      }
+      const [node = ""] = (await resolveBackendCommand({ PATH: [...buns, real].join(windows ? ";" : ":") }, empty)).argv;
+      expect(dirname(realpathSync.native(node))).toBe(realpathSync.native(real));
+    } finally {
+      rmSync(scratchDir, { recursive: true, force: true });
+    }
+  });
+
+  test("never finds node through a PATH entry relative to the working directory", async () => {
     // monadd's working directory is wherever the CLI started it, which can
     // be a cloned repo or a pull request's worktree carrying its own node.
     const scratchDir = mkdtempSync(join(tmpdir(), "monad-node-relative-"));
@@ -982,9 +1016,7 @@ describe("resolveBackendCommand", () => {
       chmodSync(shim, 0o755);
       process.chdir(scratchDir);
       const delimiter = windows ? ";" : ":";
-      expect(() =>
-        resolveBackendCommand({ PATH: ["rel", "", "."].join(delimiter) }, emptyDir),
-      ).toThrow(/node >= 22/);
+      expect(await failure(resolveBackendCommand({ PATH: ["rel", "", "."].join(delimiter) }, emptyDir))).toContain("node >= 22");
     } finally {
       process.chdir(previousCwd);
       rmSync(scratchDir, { recursive: true, force: true });
@@ -1119,13 +1151,10 @@ describe("nodeSearchPath", () => {
     expect(nodeSearchPath({ PATH: "" }, DEFAULT_NODE_DIR, "darwin")).toBe(DEFAULT_NODE_DIR);
   });
 
-  test("the not-found error names the node dir only where there is one", () => {
-    expect(() => resolveBackendCommand({ PATH: "" }, undefined, "win32")).toThrow(
-      "none was found on PATH;",
-    );
-    expect(() => resolveBackendCommand({ PATH: "/nonexistent" }, "/nonexistent-dir", "linux")).toThrow(
-      "none was found in /nonexistent-dir or on PATH;",
-    );
+  test("the not-found error names the node dir only where there is one", async () => {
+    const failure = (asked: Promise<unknown>) => asked.then(() => "", (error: Error) => error.message);
+    expect(await failure(resolveBackendCommand({ PATH: "" }, undefined, "win32"))).toContain("none was found on PATH;");
+    expect(await failure(resolveBackendCommand({ PATH: "/nonexistent" }, "/nonexistent-dir", "linux"))).toContain("none was found in /nonexistent-dir or on PATH;");
   });
 });
 

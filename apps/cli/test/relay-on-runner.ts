@@ -2,6 +2,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
+import { RELAY_PORT } from "@aaroncx/protocol";
 import { bootDaemon, endDaemon, type TestDaemon, waitFor } from "../../daemon/test/helpers.ts";
 import { askRelay } from "../src/relay-ask.ts";
 import { caller, computerAt, connectLine, JOINED, newKey } from "./fixtures/relay-ends.ts";
@@ -24,7 +25,11 @@ if (process.env.GITHUB_ACTIONS !== "true" || process.platform !== "linux" || !mo
 const SERVICE = "monad-relay.service";
 const UNIT = `/etc/systemd/system/${SERVICE}`;
 const TARGET = "me@this-runner";
-const [FIRST_PORT, SECOND_PORT, DENIED_PORT] = [443, 8443, 8444];
+const [USUAL_PORT, SECOND_PORT, DENIED_PORT] = [443, 8443, 8444];
+/** Some of GitHub's machines have a program of their own at 443 (`outbound-proxy`, 127.0.0.2). There it is another port that needs the right to it. */
+const isTaken = (await Bun.$`ss -Hltn sport = :${USUAL_PORT}`.text()).trim() !== "";
+const FIRST_PORT = isTaken ? 444 : USUAL_PORT;
+const AT_FIRST_PORT = isTaken ? ["--port", String(FIRST_PORT)] : [];
 /** What was in ufw before monad came, as on a server that somebody uses. */
 const RULES_BEFORE = [`deny ${DENIED_PORT}/tcp comment 'not from outside'`, "allow 22/tcp", `allow ${SECOND_PORT}/tcp comment 'my own page'`];
 
@@ -70,10 +75,14 @@ async function relay(wanted: number, ...args: string[]): Promise<string> {
 const property = async (name: string): Promise<string> => await root("systemctl", "show", SERVICE, "--value", "--property", name);
 const ufwRules = async (): Promise<string[]> => (await root("ufw", "show", "added")).split("\n").filter((line) => line.startsWith("ufw ")).sort();
 
-/** Everything on this machine with the relay's name, in any folder that lasts, and what listens at its ports. */
+/**
+ * Everything on this machine with the relay's name, and what listens at its ports. Not the empty folder that systemd makes for each such
+ * service in memory: that of Ubuntu 22.04 leaves it there until the next restart. What systemd keeps of a service is four folders deep at
+ * most (/etc/systemd/system/multi-user.target.wants), and all of GitHub's tools below that took the first look up to three minutes.
+ */
 async function traces(): Promise<{ files: string; loaded: string; listens: string }> {
   return {
-    files: await root("sh", "-c", "find /opt /etc /run /var /usr /tmp /home -xdev -name '*monad-relay*' -not -path '/home/runner/work/*' | sort"),
+    files: await root("sh", "-c", "find /opt /etc /run /var /usr /tmp /home -maxdepth 5 -xdev -name '*monad-relay*' -not -path '/home/runner/work/*' -not -path '/run/systemd/propagate/*' | sort"),
     loaded: await root("systemctl", "list-units", "--all", "--no-legend", "--plain", "monad-relay*"),
     listens: await root("sh", "-c", `ss -Hltn '( sport = :${FIRST_PORT} or sport = :${SECOND_PORT} )'`),
   };
@@ -128,7 +137,13 @@ async function everything(daemon: TestDaemon, hasUfw: boolean): Promise<void> {
   const rules = hasUfw ? await ufwRules() : [];
   check("nothing of monad's relay is here yet", before.loaded + before.listens, "");
 
-  const asked = await relay(1, "install", TARGET);
+  if (isTaken) {
+    check(`where another program has port ${USUAL_PORT}, it would take the relay's own`, (await relay(1, "install", TARGET)).includes(`at port ${RELAY_PORT}`), true);
+    await relay(1, "install", TARGET, "--port", String(USUAL_PORT), "--yes");
+    check("where somebody wants that port all the same, nothing is changed", [hasUfw ? await ufwRules() : [], await traces()], [rules, before]);
+  }
+
+  const asked = await relay(1, "install", TARGET, ...AT_FIRST_PORT);
   check("without a yes it only says what it would do", [asked.includes(`at port ${FIRST_PORT}`), await traces()], [true, before]);
 
   if (hasUfw) {
@@ -139,13 +154,13 @@ async function everything(daemon: TestDaemon, hasUfw: boolean): Promise<void> {
 
   // GitHub's machine lets everybody write there, by rules that each new folder in it gets too. No usual server does, so it is made like one.
   if (/^d.......w|^d.........\+/.test(await root("ls", "-ld", "/opt"))) {
-    await relay(1, "install", TARGET, "--yes");
+    await relay(1, "install", TARGET, ...AT_FIRST_PORT, "--yes");
     check("where others can write into /opt, nothing is changed", [hasUfw ? await ufwRules() : [], await traces()], [rules, before]);
     await root("setfacl", "--remove-all", "--remove-default", "/opt");
     await root("chmod", "755", "/opt");
   }
 
-  const installed = await relay(0, "install", TARGET, "--yes");
+  const installed = await relay(0, "install", TARGET, ...AT_FIRST_PORT, "--yes");
   check("it says where the relay is", installed.includes(`The relay runs, and this computer reaches it at 127.0.0.1:${FIRST_PORT}.`), true);
   await answersAt(FIRST_PORT);
   await limits(FIRST_PORT);
@@ -190,7 +205,7 @@ async function everything(daemon: TestDaemon, hasUfw: boolean): Promise<void> {
   };
   await takeOff();
 
-  await relay(0, "install", TARGET, "--yes");
+  await relay(0, "install", TARGET, ...AT_FIRST_PORT, "--yes");
   console.log("\nSomebody removes the service's file by hand, and the relay goes on without it.");
   await root("rm", UNIT);
   await root("systemctl", "daemon-reload");

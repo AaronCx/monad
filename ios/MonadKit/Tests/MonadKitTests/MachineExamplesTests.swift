@@ -44,6 +44,9 @@ import Testing
             "Claude Code (claude-code): Opus with low, high", "Claude Code (claude-code): Sonnet and its efforts are not known",
             "monad (monad): not monad, not_installed. No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic",
         ],
+        "Claude is ready, and may talk to another address than Anthropic's": [
+            "Claude Code (claude-code): Claude, of which no model is known", "monad (monad): qwen and its efforts are not known",
+        ],
         "Claude is not signed in, and one of two models has a server that does not answer": [
             "Claude Code (claude-code): not Claude, not_signed_in. Claude Code is not signed in. On the computer run: monad harness",
             "monad (monad): not qwen, unreachable. The model server on the computer does not answer. Start it there.",
@@ -171,7 +174,7 @@ import Testing
 
     @Test func whatCanBeChosenOfEachAnswer() throws {
         let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
-        #expect(examples.count == 25 && Set(examples.map(\.name)) == Set(Self.choices.keys))
+        #expect(examples.count == 26 && Set(examples.map(\.name)) == Set(Self.choices.keys))
         for example in examples {
             let info = try Self.read(example.answer)
             #expect(Self.lines(info) == Self.choices[example.name], "\(example.name)")
@@ -179,7 +182,7 @@ import Testing
             // Nothing of it is lost: what was read says the same again.
             #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(info)) == example.answer, "\(example.name)")
         }
-        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == Array(repeating: "2.1.341", count: 23))
+        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == Array(repeating: "2.1.341", count: 24))
     }
 
     /// What nobody can be asked for is never something to choose, whatever its state. Claude Code runs its own model until it names some.
@@ -248,6 +251,38 @@ import Testing
         }
         let one = try Self.read(backends: [["id": "native:pc/qwen", "name": "qwen", "state": "ready", "provider": .object(whole)]]).backends?.first
         #expect(one?.provider == MachineInfo.Provider(id: "pc", name: "pc", here: false, paid: false, ask: "The server pc gets it.", mark: "7c353269a6fdfb25"))
+    }
+
+    /// Only the computer knows it, and only of a program that is ready. Where another server than the company's can answer there is no name.
+    @Test func whoGetsAMessage() throws {
+        let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
+        let another = "Claude is ready, and may talk to another address than Anthropic's"
+        var names: Set<String?> = []
+        for example in examples {
+            for one in try #require(Self.read(example.answer).backends) {
+                let isProgram = ["claude-acp", "codex-acp"].contains(one.id) && one.state == .ready
+                #expect((one.receiver != nil) == isProgram, "\(example.name), \(one.id)")
+                guard let receiver = one.receiver else { continue }
+                names.insert(receiver.name)
+                #expect((receiver.name == nil) == (example.name == another && one.id == "claude-acp"), "\(example.name), \(one.id)")
+                let ask = receiver.name.map { "\($0) gets this message and all that the session reads." }
+                    ?? "Claude Code on Build box may talk to another address than Anthropic's. Whoever answers there gets this message and all that the session reads."
+                #expect(receiver.ask == ask, "\(example.name), \(one.id)")
+            }
+        }
+        #expect(names == ["Anthropic", "OpenAI", nil])
+    }
+
+    /// Without its sentence, or in a form that this version does not know, the computer has not said who gets it. The rest of the entry stays.
+    @Test(arguments: [
+        (["ask": "A gets it."], true), (["name": "A", "ask": "A gets it.", "later": 1], true),
+        (["name": "A"], false), (["name": 7, "ask": "A gets it."], false), (["ask": ["text": "A gets it."]], false), ("A gets it.", false), (.null, false),
+    ] as [(JSONValue, Bool)])
+    func whoGetsAMessageIsOnlyKnownWhereItIsSaid(value: JSONValue, isKnown: Bool) throws {
+        let entry: JSONValue = ["id": "claude-acp", "name": "Claude", "state": "ready", "version": "1", "receiver": value]
+        let one = try #require(Self.read(backends: [entry]).backends?.first)
+        #expect(one.receiver == (isKnown ? MachineInfo.Receiver(name: value["name"]?.string, ask: "A gets it.") : nil))
+        #expect(one.id == "claude-acp" && one.version == "1")
     }
 
     /// They only say more of an entry, so one that cannot be read is as if it was not there.

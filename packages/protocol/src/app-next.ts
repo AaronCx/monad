@@ -70,8 +70,9 @@ export type AgreedNextEntry = z.infer<typeof AgreedNextEntrySchema>;
 
 /**
  * Answer of GET and PUT /v1/app/next, for the computer's own token: the list, who can be on it, and the file that monadd has it from. The
- * command line writes there who is on it, because no request does. `claudeDetail` is a file, and the setting in it, by which Claude Code may
- * talk to another address than Anthropic's: absent where nothing does. No phone gets any of that, nor what AgreedNextEntry has beside NextEntry.
+ * command line writes there who is on it, because no request does. `claudeDetail` is why nobody can say for certain that Anthropic gets a chat
+ * with Claude Code: a file and the setting in it, another program in its place, its sign-in, or that it has not said yet who is signed in.
+ * Absent where that is certain. No phone gets any of that, nor what AgreedNextEntry has beside NextEntry.
  */
 export const NextControlResponseSchema = z.object({
   entries: z.array(AgreedNextEntrySchema),

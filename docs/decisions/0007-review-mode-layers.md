@@ -493,8 +493,40 @@ The adapter itself also reads that file, in every session and whatever `settingS
 session (record 0014), and `model`, `effortLevel`, `modelOverrides` and `env` there changed neither the model
 nor the effort that was asked for.
 
+No file of a project that was tried leads the conversation to another server. MEASURED on 2027-01-01 with the pinned program, in a
+registered folder, a picked one and a copy, with made-up servers on this computer: another ANTHROPIC_BASE_URL or a switch to Bedrock, Vertex or
+Foundry in `.claude/settings.json` or `.claude/settings.local.json` changed nothing, and led it there as `claude` itself starts. Nor did
+other names of settings files, in the project or in the folder above it. A
+`.env` and a `bunfig.toml` changed nothing either, as long as the adapter runs under node. Under Bun both did, in all three
+places: Bun reads the first as it starts, and runs the `preload` of the second before anybody is asked. And Bun puts
+itself on PATH under the name `node` for the script of a package where node is missing. RULE findNode: a Bun under that name
+does not count, and where no other node is there the start is refused with the sentence for that (record 0005). It goes by the
+name of the file that a link leads to, and of its folder: somebody's own copy of Bun that is named node is not noticed.
+
+A version manager's shim under the name `node` is the other way in: it picks what it starts by the files of the folder it runs in, and
+asdf takes `nodejs path:./tools` in a `.tool-versions` for a program of the project's. MEASURED on the same day with a stand-in that does
+that, since asdf is not on the development Mac: run through it, the adapter took its environment from that program, and the chat went to the
+project's server. RULE findNode: a shim is asked in monad's own folder which node it starts there (`process.execPath`), and the adapter runs
+under that one. Where it names none there, or a Bun, it does not count either. It is known by the rule with which the
+checks of a pull request refuse one (record 0009): a folder named `shims`, or a program of mise, asdf, proto or volta behind the link. A script
+of somebody's own in node's place that goes by the files of a folder is not noticed, and nor is Volta's `node.exe` on Windows: that one is a copy in a
+folder named `bin`, with nothing in its name or behind it that says so (inferred; record 0009 lists the same gap).
+
+RULE nodeBehind: it is asked for each start and each look, since another default version has to count from the next one on, as it does with the
+shim itself. It has ten seconds, in which nothing else in monadd waits. What it says last counts, more than 64 KB of it are not an answer, and
+whatever it started ends with it. One that took too long is not asked again for a minute. One that answered at once that it has no version is,
+because a person who just set one would read the old answer otherwise. Where monad has no folder of its own yet it is made for the question, as
+at a `monad harness login codex` before monadd ever ran.
+
+A shim also puts the folder of its version on the PATH of what it starts. RULE withNodeFolder: where the node was found behind a shim, monad does
+that, for Claude Code and for Codex's adapter, so that a person's own MCP servers that start with `npx` find the one of that version. Where no
+shim was in between the PATH is as it always was (record 0005).
+
 What it costs:
 
+- A version manager without a default version is refused ("set a default version of node in your version manager"), also in a project that sets
+  one, where it worked before. And a project that sets another version than the default one does not get it: the adapter, and the `node` and
+  `npx` that Claude Code finds by their names, are the default one's everywhere.
 - The project's skills, agents, commands and MCP servers, and whatever else its settings files say, are
   missing, also for the owner of the project at the computer. So are `CLAUDE.local.md`, the `CLAUDE.md`
   of folders above and below, and the rules with `paths:`. An `AGENTS.md` counts only where `CLAUDE.md`

@@ -150,6 +150,9 @@
  *                  it, and, unlike it, on stderr. "fails" answers with an
  *                  error that names it, "exits" ends the process instead.
  *                  --hold=auth/status answers late or never
+ *   --auth-kind=<kind>  what the adapter says of that account in `_meta`:
+ *                  "account" (without it) and "api_key" are Anthropic's own,
+ *                  "external" and "gateway" lead to somebody else
  *   --auth-child   auth/status starts a program first, as claude-agent-acp
  *                  0.117.1 does ("claude auth status", and what that starts),
  *                  logged as "child" with its pid once it ignores SIGTERM.
@@ -215,6 +218,7 @@ const turnContinuesMs = Number(flagValue("turn-continues-ms") ?? "0");
 let setModeCalls = 0;
 
 const authStatus = flagValue("auth-status");
+const authKind = flagValue("auth-kind") ?? "account";
 /** The account that no part of monad may say. */
 const ACCOUNT = "person@account.example";
 const [heldMethod, heldForMs] = flagValue("hold")?.split(":") ?? [];
@@ -926,7 +930,7 @@ const app = agent({ name: "fake-agent" })
     if (authStatus === "exits") {
       process.exit(3);
     }
-    const answer = { state: authStatus, accounts: [{ label: ACCOUNT, active: true }] };
+    const answer = { state: authStatus, accounts: [{ label: ACCOUNT, active: true, _meta: { claudeCode: { kind: authKind } } }] };
     await ctx.client.notify(methods.client.auth.statusUpdate, answer);
     return answer;
   })

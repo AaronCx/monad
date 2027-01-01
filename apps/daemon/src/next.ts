@@ -1,8 +1,8 @@
 import { resolve } from "node:path";
-import { type OpencodeReceiver, opencodeProviderName } from "@aaroncx/backends";
+import { BACKEND_CMD_ENV, type HarnessLook, type OpencodeReceiver, opencodeProviderName } from "@aaroncx/backends";
 import { aiOf, COMPANY_MARK, isPicked, modelProvider, type NextAi, type NextAis, type Projects, type Receiver, type RunOptions, type SessionStore } from "@aaroncx/engine";
 import { type BackendState, type ModelProvider, type NextControlResponse, type NextEntry, type NextOffer, parseBackendId, type SessionRecord } from "@aaroncx/protocol";
-import { type Computer, type Harnesses, inOwnLoop, type ListedHarness } from "./harnesses.ts";
+import { COMPANIES, type Computer, type Harnesses, inOwnLoop, type ListedHarness, MAY_GO_ELSEWHERE } from "./harnesses.ts";
 
 /**
  * What stands behind the list of the AIs that go on where another one reached its limit (SessionStore.next): which chats it is for, who
@@ -14,7 +14,7 @@ export interface NextListOptions {
   store: SessionStore;
   projects: Pick<Projects, "writable">;
   /** Asked each time: monadd has its harnesses only after the manager, which needs this. */
-  harnesses: () => Pick<Harnesses, "list" | "look" | "lookBefore" | "seen" | "hasModel">;
+  harnesses: () => Pick<Harnesses, "list" | "look" | "lookBefore" | "seen" | "hasModel" | "whatClaudeSaid">;
   /** Who gets a chat on a model of monad's own loop, or in Claude Code on one (providerNow in harnesses.ts). */
   provider: (backend: string) => ModelProvider | undefined;
   /** The same for the models of opencode (OpencodeLooks.receivers). */
@@ -42,9 +42,10 @@ const onPlan = (company: string, plan: string): Receiver => ({
   ask: `${company} gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. It counts toward your ${plan} plan. With an API key, or with paid extra usage, you pay by use.`,
 });
 const ON_PLAN = new Map([
-  ["claude-acp", onPlan("Anthropic", "Claude")],
-  ["codex-acp", onPlan("OpenAI", "ChatGPT")],
+  ["claude-acp", onPlan(COMPANIES["claude-acp"], "Claude")],
+  ["codex-acp", onPlan(COMPANIES["codex-acp"], "ChatGPT")],
 ]);
+const CLAUDE = "claude-acp";
 const OPENCODE = "opencode-acp";
 /** Whether it is a program of a vendor's, and no model of monad's own. */
 const isVendor = (backend: string) => backend === OPENCODE || ON_PLAN.has(backend);
@@ -72,6 +73,40 @@ interface Obstacle {
   hint?: string;
 }
 
+/** The same of Claude, and at length for the person at the computer alone. */
+interface NotAnthropic extends Obstacle {
+  detail: string;
+}
+
+const NOT_SAID = "Claude Code has not said that it is signed in with Anthropic itself. How it stands shows: monad harness";
+
+/**
+ * Why nobody can say that Anthropic gets a chat with Claude, or undefined where Claude Code itself said so and nothing leads it elsewhere
+ * since. `setting` is what does (otherAddress), and `said` the last look that had an answer (Harnesses.whatClaudeSaid): only its word counts
+ * for who is signed in, and where there is none nobody takes that for Anthropic.
+ */
+function notAnthropic(setting: string | undefined, said: HarnessLook | undefined): NotAnthropic | undefined {
+  if (setting !== undefined) {
+    return { why: MAY_GO_ELSEWHERE, detail: setting };
+  }
+  if (said === undefined) {
+    return {
+      why: "did not say whether it is signed in with Anthropic itself",
+      hint: "It is not known yet whether Claude Code is signed in with Anthropic itself. monad asks it again before a chat goes there.",
+      detail: NOT_SAID,
+    };
+  }
+  if (said.version === undefined) {
+    return { why: MAY_GO_ELSEWHERE, detail: `${BACKEND_CMD_ENV} has another program in the place of Claude Code, and monad does not know whom that one talks to.` };
+  }
+  if (said.state !== "ready") {
+    return { why: "is not signed in", detail: NOT_SAID };
+  }
+  return said.elsewhere
+    ? { why: MAY_GO_ELSEWHERE, detail: "Claude Code does not say that it is signed in with Anthropic itself. It can be another company that has Claude's models, or a gateway." }
+    : undefined;
+}
+
 /** What is known at one moment, read once for everything that is said of it. */
 interface Known {
   /** Empty for whoever asks only who gets a chat. */
@@ -83,8 +118,8 @@ interface Known {
   list: NextAi[];
   /** The models of opencode by their names. Undefined before the first look at it has ended. */
   opencode: Map<string, OpencodeReceiver> | undefined;
-  /** What may have somebody else answer in Claude's place (otherAddress). Nobody knows who that is, so nobody can agree to it. */
-  claudeDetail: string | undefined;
+  /** Why it is not certain that Anthropic gets a chat with Claude. Nobody can agree to Claude then. */
+  notAnthropic: NotAnthropic | undefined;
 }
 
 /**
@@ -118,10 +153,13 @@ export class NextList implements NextAis {
 
   /**
    * Of opencode this is what its last look saw. Of a model that was not in that, it is what the person agreed to: monadd may not have
-   * looked yet, and somebody can have signed in since. So ask `whyNotNow` too, which looks first and then holds the mark against that of
-   * the list.
+   * looked yet, and somebody can have signed in since. Of Claude it goes by the settings alone, for the same reason. So ask `whyNotNow`
+   * too, which looks first and then holds the mark against that of the list.
    */
   receiverOf(ai: RunOptions): Receiver | undefined {
+    if (ai.backend === CLAUDE) {
+      return this.options.otherAddress() === undefined ? ON_PLAN.get(CLAUDE) : undefined;
+    }
     return this.receiver(ai, this.known([], []));
   }
 
@@ -146,7 +184,7 @@ export class NextList implements NextAis {
     const own = store.next.list().flatMap(({ backend }) => (isVendor(backend) ? [] : [backend]));
     const [silent] = look ? await Promise.all([this.silent(own), harnesses.look(computer(), { isPatient: true })]) : [[]];
     const known = this.known(harnesses.seen(computer()), silent);
-    const { claudeDetail } = known;
+    const claudeDetail = known.notAnthropic?.detail;
     return {
       entries: known.list.map((agreed) => ({ ...this.entry(agreed, this.obstacle(agreed, known)), mark: agreed.mark, agreedAt: agreed.agreedAt })),
       offers: this.offers(known),
@@ -226,7 +264,7 @@ export class NextList implements NextAis {
       hasModel: (backend) => this.options.harnesses().hasModel(backend),
       list: store.next.list(),
       opencode: models && new Map(models.map((model) => [model.id, model])),
-      claudeDetail: otherAddress(),
+      notAnthropic: notAnthropic(otherAddress(), this.options.harnesses().whatClaudeSaid()),
     };
   }
 
@@ -237,7 +275,7 @@ export class NextList implements NextAis {
       const agreed = agreedTo(ai, known);
       return found ? receiving(found) : agreed && { mark: agreed.mark, ask: agreed.ask };
     }
-    if (backend === "claude-acp" && known.claudeDetail !== undefined) {
+    if (backend === CLAUDE && known.notAnthropic !== undefined) {
       return undefined;
     }
     const provider = this.options.provider(backend);
@@ -254,13 +292,10 @@ export class NextList implements NextAis {
   /** What is in the way of this one, whatever somebody agreed to. */
   private inTheWay(ai: RunOptions, known: Known): Obstacle | undefined {
     const { backend } = ai;
-    if (backend === "claude-acp" && known.claudeDetail !== undefined) {
-      return { why: "may talk to another address than Anthropic's" };
-    }
     if (known.silent.includes(backend)) {
       return { why: "does not answer" };
     }
-    return isVendor(backend) ? ofVendor(ai, known) : ofOwn(backend, known);
+    return (isVendor(backend) ? ofVendor(ai, known) : ofOwn(backend, known)) ?? (backend === CLAUDE ? known.notAnthropic : undefined);
   }
 
   /** Where nobody knows it, the model would get a sentence in the picture's place, which is no answer to a message with one. */
@@ -277,8 +312,8 @@ const agreedTo = ({ backend, model }: RunOptions, { list }: Known) => list.find(
 /** What is in the way of a vendor's program. */
 function ofVendor({ backend, model = "" }: RunOptions, known: Known): Obstacle | undefined {
   const { state, hint } = inList(backend, known) ?? { state: "not_installed" as const };
-  // Claude Code can have an answer although it did not say whether it is signed in, and a session begins with it all the same.
-  const why = backend === "claude-acp" && state === "unknown" ? undefined : VENDOR_WORDS[state];
+  // A session begins with Claude Code also where it did not say this time whether it is signed in. What it said before counts (notAnthropic).
+  const why = backend === CLAUDE && state === "unknown" ? undefined : VENDOR_WORDS[state];
   if (why !== undefined) {
     return { why, ...(hint === undefined ? {} : { hint }) };
   }

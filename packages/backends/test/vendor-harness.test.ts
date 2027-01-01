@@ -46,6 +46,8 @@ afterAll(async () => {
 
 test.skipIf(VENDOR === undefined).each([
   ["signed in", { ANTHROPIC_API_KEY: "test-key-for-a-loopback-api" }, { state: "ready", version: row.version }],
+  ["signed in with another company", { CLAUDE_CODE_USE_FOUNDRY: "1" }, { state: "ready", version: row.version, elsewhere: true }],
+  ["signed in with a gateway", { CLAUDE_CODE_USE_GATEWAY: "1", ANTHROPIC_AUTH_TOKEN: "made-up" }, { state: "ready", version: row.version, elsewhere: true }],
   [
     "not signed in",
     {},
@@ -65,10 +67,10 @@ test.skipIf(VENDOR === undefined).each([
   60_000,
 );
 
-function start(more: Record<string, string> = {}, cwd = "cwd"): Promise<AcpClientBackend> {
+async function start(more: Record<string, string> = {}, cwd = "cwd"): Promise<AcpClientBackend> {
   return AcpClientBackend.start({
     harness: row,
-    command: row.command(process.env),
+    command: (await row.command(process.env)).argv,
     cwd: join(root, cwd),
     env: { ...env, PATH: process.env.PATH, ANTHROPIC_API_KEY: "test-key-for-a-loopback-api", ...more },
     stderr: "ignore",

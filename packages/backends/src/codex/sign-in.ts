@@ -20,7 +20,7 @@ export interface CodexSignInOptions {
  * (defaultChildEnv), and neither this nor anything else of monad's opens the file that it keeps its sign-in in.
  */
 async function runCodex(words: string[], { env = process.env, issuer, signal }: CodexSignInOptions, hear: (text: string) => void = () => {}): Promise<{ code: number; said: string }> {
-  const command = CODEX_HARNESS.command(env);
+  const { argv: command } = await CODEX_HARNESS.command(env, signal);
   const home = codexHome(env);
   // Codex starts in no home that is not there.
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -50,9 +50,9 @@ async function runCodex(words: string[], { env = process.env, issuer, signal }: 
 /** Whether Codex keeps a sign-in for monad, whatever it is worth: only that its file is there, which nothing of monad's opens. */
 export const hasCodexSignIn = (env: Env = process.env): boolean => existsSync(join(codexHome(env), "auth.json"));
 
-/** Throws, and says how to set it up, where the pinned Codex is not there. */
-export function requireCodex(env: Env = process.env): void {
-  CODEX_HARNESS.command(env);
+/** Throws, and says how to set it up, where the pinned Codex is not there. With `signal` it ends, and throws too. */
+export async function requireCodex(env: Env = process.env, signal?: AbortSignal): Promise<void> {
+  await CODEX_HARNESS.command(env, signal);
 }
 
 /**

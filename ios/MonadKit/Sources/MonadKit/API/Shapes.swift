@@ -35,6 +35,14 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         }
     }
 
+    /// Who gets what a person sends to a session with Claude Code or Codex.
+    public struct Receiver: Codable, Hashable, Sendable {
+        /// The company's. Nil where another server than its own can answer, which only `ask` says.
+        public var name: String?
+        /// A whole sentence in the computer's words, to be shown as it is, right above what sends the message. It is for `Exact.shown`.
+        public var ask: String
+    }
+
     public struct Backend: Codable, Hashable, Sendable, Identifiable {
         public struct State: OpenEnum {
             public let rawValue: String
@@ -59,6 +67,10 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var hint: String?
         /// Of the harness. Nil where the computer does not know which one it would start.
         public var version: String?
+        /// Nil where the computer does not know it: from an older one, while the entry is not ready, and for a moment after its last look at Claude Code
+        /// became too old. That answer begins a new look, so the next one has it. Of a model on monad's own loop and of a local one `provider` says
+        /// it, and with opencode the description of the chosen model.
+        public var receiver: Receiver?
         /// Nil where they are not known before it runs, and where none can run.
         public var models: [ModelChoice]?
         /// Nil from a computer without providers-v1, for Claude Code on its own models, and where the settings give its name no address.
@@ -192,14 +204,15 @@ extension MachineInfo {
 }
 
 extension MachineInfo.Backend {
-    /// What harness-v1, providers-v1, modes-v1 and photos-v1 brought says more of an entry that is good without it, so in a form that this version does not
-    /// know it is missing.
+    /// What harness-v1, providers-v1, modes-v1 and photos-v1 brought, and who gets a message, says more of an entry that is good without it, so in a form
+    /// that this version does not know it is missing.
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             id: try fields.decode(String.self, forKey: .id), name: try fields.decode(String.self, forKey: .name),
             state: try fields.decode(State.self, forKey: .state), harness: try? fields.decodeIfPresent(MachineInfo.Harness.self, forKey: .harness),
             hint: try? fields.decodeIfPresent(String.self, forKey: .hint), version: try? fields.decodeIfPresent(String.self, forKey: .version),
+            receiver: try? fields.decodeIfPresent(MachineInfo.Receiver.self, forKey: .receiver),
             models: try fields.decodeIfPresent([ModelChoice].self, forKey: .models),
             provider: try? fields.decodeIfPresent(MachineInfo.Provider.self, forKey: .provider),
             modes: try? fields.decodeIfPresent([String].self, forKey: .modes), readsUnasked: try? fields.decodeIfPresent(Bool.self, forKey: .readsUnasked),
