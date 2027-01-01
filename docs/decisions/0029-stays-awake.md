@@ -20,7 +20,7 @@ When does monadd keep its computer from falling asleep, by what means, and when 
 - **A question that waits for an answer**, for 30 minutes from the last thing that happened in its session. A turn that waits for a person counts as its
   question and not as a turn: nobody may come back to it before the morning.
 - **A request of a paired phone**, for 10 minutes. It counts where the phone has proved itself and every other check has let it through (record 0014): not
-  a pairing, not a stranger in the network, not a request that somebody sends again, not a phone that was removed. Otherwise anybody near could drain a laptop.
+  a pairing, not a stranger in the network, not a request that somebody sends again, not a phone that was removed, whose last request counts no more from then on. Otherwise anybody near could drain a laptop.
 
 A minute or two follow the last of them, so that nothing is let go and taken again between two turns. An open event stream alone does not count: behind
 `tailscale serve` monadd cannot tell a phone that reads from one that vanished. All of these minutes are reckoned with a time that only goes forward, and not with the

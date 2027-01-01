@@ -482,6 +482,8 @@ describe("monadd's app door", () => {
     expect((await master("GET", "/v1/app/devices")).json).toEqual({ devices: [] });
     expect(said(await last.atHome(port).machine())).toEqual(refused(401, "device_revoked"));
     expect(daemonInfo().appPort).toBe(next.opened.appPort);
+    // No phone is paired any more, and one that is refused is not one either, so none needs the computer awake.
+    expect((await master("GET", "/v1/awake")).json.needs.filter(({ kind }: { kind: string }) => kind !== "moment")).toEqual([]);
   });
 
   test("the audit tells the story without a secret", () => {

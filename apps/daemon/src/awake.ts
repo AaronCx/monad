@@ -77,7 +77,8 @@ export class Awake {
   private error: string | undefined;
   /** Something needs it, and it cannot be held: then too only the next minute looks again, and not each request. */
   private blocked = false;
-  private phoneAt: number | undefined;
+  /** When each paired phone asked last. */
+  private readonly phoneAt = new Map<string, number>();
   /** The reviews that are not at their turn yet, and when each began. */
   private readonly reviews = new Set<{ at: number }>();
   /** Of each session with a question that waits: when it last did something. */
@@ -120,9 +121,14 @@ export class Awake {
   }
 
   /** A paired phone asked for something, and proved that it is the one. Nothing of this is waited for, and mostly it only keeps the time. */
-  phoneAsked(): void {
-    this.phoneAt = this.clock.now();
+  phoneAsked(deviceId: string): void {
+    this.phoneAt.set(deviceId, this.clock.now());
     this.soon();
+  }
+
+  /** It is paired no longer, so what it asked for last counts no longer. */
+  phoneRemoved(deviceId: string): void {
+    this.phoneAt.delete(deviceId);
   }
 
   /** How it is, after a look. */
@@ -229,7 +235,7 @@ export class Awake {
     if (waits.length > 0) {
       needs.push({ kind: "questions", count: waits.length, until: until(Math.max(...waits)) });
     }
-    const phoneUntil = this.phoneAt === undefined ? 0 : this.phoneAt + AWAKE_PHONE_MINUTES * MINUTE_MS;
+    const phoneUntil = Math.max(...this.phoneAt.values()) + AWAKE_PHONE_MINUTES * MINUTE_MS;
     if (phoneUntil > now) {
       needs.push({ kind: "phone", until: until(phoneUntil) });
     }

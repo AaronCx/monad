@@ -208,26 +208,42 @@ describe("by itself", () => {
 describe("a request of a phone", () => {
   test("waits for nothing, and keeps the computer awake for ten minutes", async () => {
     const { awake, clock, made, held } = setup();
-    awake.phoneAsked();
+    awake.phoneAsked("phone");
     expect({ starts: made.starts, looks: made.looks }).toEqual({ starts: 0, looks: 0 }); // Only once it is through.
     await clock.pass(0);
     expect(await awake.now()).toMatchObject({ held: true, needs: [{ kind: "phone", until: at(10) }] });
     await clock.pass(9);
-    awake.phoneAsked();
+    awake.phoneAsked("phone");
     await clock.pass(9);
     expect(held()).toBe(1);
     await clock.pass(3);
     expect({ held: held(), starts: made.starts }).toEqual({ held: 0, starts: 1 });
   });
 
+  test("counts no more once that phone is removed, and the one of another phone goes on counting", async () => {
+    const { awake, clock, held } = setup();
+    awake.phoneAsked("one");
+    await clock.pass(2);
+    awake.phoneAsked("other");
+    await clock.pass(2);
+    awake.phoneAsked("one");
+    expect((await awake.now()).needs).toEqual([{ kind: "phone", until: at(14) }]);
+    awake.phoneRemoved("one");
+    expect((await awake.now()).needs).toEqual([{ kind: "phone", until: at(12) }]);
+    awake.phoneRemoved("other");
+    expect((await awake.now()).needs).toEqual([{ kind: "moment", until: at(5) }]);
+    await clock.pass(1.1);
+    expect(held()).toBe(0);
+  });
+
   test("costs a number in memory while it is awake already, however many come, and so does what a turn says", async () => {
     const { awake, clock, sessions, made } = setup();
-    awake.phoneAsked();
+    awake.phoneAsked("phone");
     await clock.pass(0);
     const { looks, starts } = made;
     sessions.begins("a");
     for (let request = 0; request < 10_000; request += 1) {
-      awake.phoneAsked();
+      awake.phoneAsked("phone");
       sessions.says("a");
     }
     await clock.pass(0);
@@ -276,7 +292,7 @@ describe("a clock that somebody sets, or that is put right by itself", () => {
 
   test("makes nothing last longer when it is put back: no request, no question and no moment", async () => {
     const needed = [
-      { begins: ({ awake }: ReturnType<typeof setup>) => awake.phoneAsked(), minutes: 10 },
+      { begins: ({ awake }: ReturnType<typeof setup>) => awake.phoneAsked("phone"), minutes: 10 },
       { begins: ({ sessions }: ReturnType<typeof setup>) => sessions.asks("a"), minutes: 30 },
       {
         begins: async ({ awake, sessions }: ReturnType<typeof setup>) => {
@@ -301,7 +317,7 @@ describe("a clock that somebody sets, or that is put right by itself", () => {
 
   test("lets go of nothing when it is put ahead, and says the end as it shows it", async () => {
     const { awake, clock, held } = setup();
-    awake.phoneAsked();
+    awake.phoneAsked("phone");
     await clock.pass(0);
     clock.setBy(5 * HOURS);
     await clock.pass(9);
@@ -337,11 +353,11 @@ describe("on battery", () => {
 
   test("does not look at the battery for each request of a phone while that is low", async () => {
     const { awake, clock, made } = setup({ power: { source: "battery", percent: 3 } });
-    awake.phoneAsked();
+    awake.phoneAsked("phone");
     await clock.pass(0);
     const { looks } = made;
     for (let request = 0; request < 100; request += 1) {
-      awake.phoneAsked();
+      awake.phoneAsked("phone");
       await clock.pass(0);
     }
     expect(made.looks).toBe(looks);
@@ -405,7 +421,7 @@ describe("the setting", () => {
     expect(await awake.set("never")).toEqual({ setting: "never", held: false, needs: [] });
     expect({ held: held(), saved: made.saved }).toEqual({ held: 0, saved: ["never"] });
     sessions.begins("b");
-    awake.phoneAsked();
+    awake.phoneAsked("phone");
     await clock.pass(60);
     expect({ starts: made.starts, timers: clock.timers.length }).toEqual({ starts: 1, timers: 0 });
     expect(await awake.set("turns")).toMatchObject({ held: true, needs: [{ kind: "turns", count: 2 }] });
@@ -433,7 +449,7 @@ describe("the holder", () => {
     await clock.pass(0);
     expect(await awake.now()).toMatchObject({ held: false, needs: [{ kind: "turns", count: 1 }], error: "systemd-inhibit is not on this computer" });
     const { starts } = made;
-    awake.phoneAsked();
+    awake.phoneAsked("phone");
     await clock.pass(0.5);
     expect(made.starts).toBe(starts);
     made.cannot = undefined;
@@ -449,7 +465,7 @@ describe("the holder", () => {
     made.stop();
     await clock.pass(0);
     sessions.says("a");
-    awake.phoneAsked();
+    awake.phoneAsked("phone");
     await clock.pass(0);
     expect(made.starts).toBe(1); // Not at once: one that ends each time would be started without a pause.
     await clock.pass(1);
@@ -464,7 +480,7 @@ describe("the holder", () => {
     await awake.close();
     expect(held()).toBe(0);
     sessions.begins("b");
-    awake.phoneAsked();
+    awake.phoneAsked("phone");
     await clock.pass(60);
     expect({ starts: made.starts, timers: clock.timers.length }).toEqual({ starts: 1, timers: 0 });
   });

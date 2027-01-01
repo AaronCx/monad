@@ -35,8 +35,10 @@ interface Setup {
   machineId: string;
   lines: string[];
   ports: Array<number | undefined>;
-  /** One for each request of a paired phone that the computer stays awake for. */
+  /** Whose request it was, for each of a paired phone that the computer stays awake for. */
   asked: string[];
+  /** The phones that are paired no longer. */
+  removed: string[];
 }
 
 let cleanups: Array<() => Promise<void> | void> = [];
@@ -69,6 +71,7 @@ function setup(
   const lines: string[] = [];
   const ports: Array<number | undefined> = [];
   const asked: string[] = [];
+  const removed: string[] = [];
   const sessions = sessionsOf(home);
   const door = new AppDoor({
     ...sessions,
@@ -84,14 +87,15 @@ function setup(
     mixed: options.mixed,
     log: (line) => lines.push(line),
     onListening: (port) => ports.push(port),
-    onPhone: () => asked.push("phone"),
+    onPhone: (deviceId) => asked.push(deviceId),
+    onPhoneRemoved: (deviceId) => removed.push(deviceId),
   });
   cleanups.push(async () => {
     await door.close();
     sessions.store.close();
     await removeDir(home);
   });
-  return { door, home, machineId, lines, ports, asked };
+  return { door, home, machineId, lines, ports, asked, removed };
 }
 
 /** The door of the same MONAD_HOME after monadd was started again, with the devices that were paired by then. */
@@ -439,7 +443,7 @@ describe("the filters, before anything else", () => {
     expect(s.asked).toEqual([]);
     const request = phone.prepare("GET", "/app/v1/machine");
     expect((await phone.deliver(request)).status).toBe(200);
-    expect(s.asked).toHaveLength(1);
+    expect(s.asked).toEqual([phone.deviceId as string]);
     expect(said(await phone.deliver(request))).toEqual(refused(409, "request_repeated"));
     for (const options of [{ auth: false }, { headers: { "monad-device": other.deviceId as string } }, { fields: { machineId: crypto.randomUUID() } }]) {
       expect((await phone.machine({ ...options, unsigned: true })).status).toBe(401);
@@ -450,9 +454,9 @@ describe("the filters, before anything else", () => {
     phone.login = LOGIN;
     s.door.revoke(phone.deviceId as string, "computer");
     expect(said(await phone.machine())).toEqual(refused(401, "device_revoked"));
-    expect(s.asked).toHaveLength(1);
+    expect({ asked: s.asked, removed: s.removed }).toEqual({ asked: [phone.deviceId as string], removed: [phone.deviceId as string] });
     expect((await other.machine()).status).toBe(200);
-    expect(s.asked).toHaveLength(2);
+    expect(s.asked).toEqual([phone.deviceId as string, other.deviceId as string]);
   });
 
   test("a request that asks to switch protocols, or for a tunnel, is cut at once and reaches nothing", async () => {

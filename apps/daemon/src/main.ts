@@ -428,7 +428,8 @@ const door = new AppDoor({
       harnesses.list(computer());
     }
   },
-  onPhone: () => awake.phoneAsked(),
+  onPhone: (deviceId) => awake.phoneAsked(deviceId),
+  onPhoneRemoved: (deviceId) => awake.phoneRemoved(deviceId),
 });
 const appControlRoute = createAppControlRoute(door, nextAis);
 const projectRoute = createProjectControlRoute(projects, () => door.recheckPermissions());
