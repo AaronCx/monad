@@ -35,7 +35,7 @@ const NAMES = ["HOME", "USERPROFILE", "MONAD_HOME", "MONAD_APP_TEST", "MONAD_DAE
 let before: Array<[string, string | undefined]>;
 
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "monad-setup-")));
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-setup-")));
   state = join(root, "state");
   tailscale = join(root, "tailscale");
   mkdirSync(tailscale);
