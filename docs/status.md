@@ -94,6 +94,7 @@ It has only the order and the questions. Each step is done by what the single co
 
 - **It says what it does, and asks.** Each step can be left out, and what is there already is only said, so it can be run again at any time. A step that fails says what to do, and the others go on.
   Ctrl-C ends all of it. Where there is no terminal it changes nothing, starts nothing of the vendor's, and prints what it would ask.
+  So it does not know there who is signed in, and says that. Its 0 means then that it would ask nothing.
 - **Claude Code is fetched with a lockfile of monad's own** into `~/.monad/vendor` (`packages/backends/src/claude-fetch.ts`): each of its packages in the version and with the bytes that the tests here run with. A test
   compares it with the `bun.lock` of this repository, so a new version of the adapter needs a new one. No script of a package runs. Where somebody has put Codex or opencode into that folder by
   hand, the adapter comes beside them, and then only its own version is fixed. Claude Code itself is an optional package to Bun, which ends without an error where it does not get it. So monad looks for it, after the

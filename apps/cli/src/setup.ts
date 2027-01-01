@@ -395,8 +395,8 @@ export async function runSetup(terminal: Terminal, { roots = claudeAgentSearchRo
     }
   }
   if (!interactive) {
-    say(open.length === 0 ? "\nEverything is set up." : `\nNothing was changed. Run monad setup in a terminal for: ${open.join(", ")}.`);
-    return open.length === 0 ? 0 : 1;
+    say(open.length === 0 ? "\nNothing is missing here, but whether you are signed in to Claude Code was not looked at: monad harness says it." : `\nNothing was changed. Run monad setup in a terminal for: ${open.join(", ")}.`);
+    return open.length === 0 ? 0 : 1; // 0 says that it would ask nothing, and no more.
   }
   say(open.length === 0 ? "\nEverything is set up." : `\nLeft for later: ${open.join(", ")}. monad setup goes on there.`);
   say("A session in the folder of a project: monad run. What else one can run on, such as Codex, opencode or a model of your own: monad harness");

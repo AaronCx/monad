@@ -174,6 +174,12 @@ describe("monad setup", () => {
     expect(again.output).toContain(`Phones reach this computer through Tailscale, at ${ADDRESS}.`);
     expect(again.output).toContain("Paired: Pocket.");
     expect(again.output).toContain("\nEverything is set up.\n");
+    // Without a terminal nobody asks Claude Code who is signed in, so that is not promised.
+    const quiet = new FakeTerminal({ interactive: false });
+    expect(await runSetup(quiet)).toBe(0);
+    expect(quiet.output).not.toContain("It would ask:");
+    expect(quiet.output).not.toContain("Everything is set up.");
+    expect(quiet.output).toEndWith("\nNothing is missing here, but whether you are signed in to Claude Code was not looked at: monad harness says it.\n");
 
     rmSync(join(tailscale, "serve.json"));
     const gone = await setup(["n", "n"]);
