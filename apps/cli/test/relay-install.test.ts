@@ -545,7 +545,8 @@ describe("asking a relay", () => {
   test("only what a relay of monad's says counts as one", async () => {
     const quick = { forMs: 0, eachMs: 200 };
     for (const [talk, why] of [
-      [(socket: Socket) => void socket.end("AAAAAAAAAAAAAAAAAAAAAA\n"), undefined],
+      // As the relay does, which waits for more behind its number. Where somebody closes at once, Windows throws away what was said.
+      [(socket: Socket) => void socket.write("AAAAAAAAAAAAAAAAAAAAAA\n"), undefined],
       [(socket: Socket) => void socket.end("HTTP/1.1 400 Bad Request\r\n\r\n"), "something else than monad's relay answers"],
       [(socket: Socket) => void socket.write("x".repeat(200)), "something else than monad's relay answers"],
       [(socket: Socket) => void socket.end(), "something else than monad's relay answers"],
@@ -571,7 +572,7 @@ describe("asking a relay", () => {
     const port = ownPort();
     const asked = askRelay(["127.0.0.1"], port, { forMs: 20_000, eachMs: 200 });
     await Bun.sleep(300);
-    const late = createServer((socket) => void socket.on("error", () => {}).end("AAAAAAAAAAAAAAAAAAAAAA\n"));
+    const late = createServer((socket) => void socket.on("error", () => {}).write("AAAAAAAAAAAAAAAAAAAAAA\n"));
     await new Promise<void>((resolve) => late.listen(port, "127.0.0.1", resolve));
     expect(await asked).toEqual([{ address: "127.0.0.1" }]);
     await new Promise((resolve) => late.close(resolve));
