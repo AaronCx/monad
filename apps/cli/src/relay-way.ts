@@ -64,7 +64,7 @@ const have = (devices: readonly DeviceSummary[]): string => (devices.length === 
 /** The phones whose last answer did not have the relay at `address` in front, as far as monadd knows. An app that keeps one relay knows another one then, or none. */
 const unaware = (devices: readonly DeviceSummary[], address: string): DeviceSummary[] => devices.filter(({ relays }) => !relays?.some((relay) => relay.address === address && relay.heard));
 
-/** Those of which monadd has noted nothing that helps here: they have not asked since it began to, or heard last of a relay that it calls no more. */
+/** Those of which monadd has noted nothing that helps here: they have not asked since it began to, or heard last of a relay that it calls no more, and find nobody there. */
 const unnoted = (devices: readonly DeviceSummary[]): DeviceSummary[] => devices.filter(({ relays }) => !relays?.some(({ heard }) => heard));
 
 const STRANDED = "Away from home and without Tailscale, such a phone does not find this computer until it was at home or in Tailscale once.";
@@ -129,12 +129,16 @@ function howItEnds({ relay, relayBefore }: { relay: RelayStanding; relayBefore: 
   }
   const isProven = relay.state === "connected" || isTried;
   const tries = "with Wi-Fi and Tailscale off";
+  const unknown = unnoted(devices);
+  const tried = isProven ? "" : `, and one came through it ${tries}`;
   if (isLate && isSilent(relayBefore)) {
     return [`The old one does not answer, so a phone hears of the new one only at home or with Tailscale on, the next time that somebody opens monad on it. ${endsGone}`];
   }
   return [
     isLate
-      ? `A phone hears of it the next time that somebody opens monad on it, wherever it is. Once each of them has${isProven ? "" : `, and one came through it ${tries}`}, ${ends}`
+      ? unknown.length === 0
+        ? `A phone hears of it the next time that somebody opens monad on it, wherever it is. Once each of them has${tried}, ${ends}`
+        : `A phone that knows one of the two hears of it the next time that somebody opens monad on it, wherever it is. One that knows neither does so only at home or with Tailscale on, and monadd does not know whether ${names(unknown)} ${have(unknown)} heard of either. Once every phone has heard of the new one${tried}, ${ends}`
       : isProven
         ? `Every phone has heard of the new one, so ${ends}`
         : `Every phone has heard of the new one. Whether they get to it monadd cannot see from here, so try that first, ${tries}. Once one came through it, ${ends}`,
@@ -147,12 +151,14 @@ function howItEnds({ relay, relayBefore }: { relay: RelayStanding; relayBefore: 
  * calls the old relay too, the phone's own words would be the same for both, so then this computer says which one it was. An app that is open and
  * connected asks for the relay only when it is opened again, so that is a step there.
  */
-export function phoneSteps({ relayBefore }: WaysResponse, home: string): string[] {
+export function phoneSteps({ relayBefore }: WaysResponse, devices: readonly DeviceSummary[], home: string): string[] {
   const again = "If it was open there already, leave it and open it again";
+  const [near, unknown] = ["at home or with Tailscale on", unnoted(devices)];
+  const where = isSilent(relayBefore) || (unknown.length > 0 && unknown.length === devices.length) ? near : `wherever it is${unknown.length === 0 ? "" : `, and on ${names(unknown)} ${near}`}`;
   return [
     `Your phone is still to try. monad cannot see from here whether it gets to the ${relayBefore ? "new relay" : "server"}.`,
     relayBefore
-      ? `  1. Open monad on the phone${isSilent(relayBefore) ? ", at home or with Tailscale on" : ", wherever it is"}. ${again}. monad device list says here when it has heard of the new relay.`
+      ? `  1. Open monad on the phone, ${where}. ${again}. monad device list says here when it has heard of the new relay.`
       : "  1. At home, or with Tailscale on, open monad on the phone, open Settings, and leave it open until the line under this computer names the relay.",
     "  2. Switch off Wi-Fi on the phone, and Tailscale too if it is there.",
     relayBefore
@@ -294,8 +300,9 @@ export async function exposeRelay(
       : `monad device list says how it stands. ${named.ways.relayBefore ? "" : "A paired phone hears of it the next time that it reaches this computer. "}An app that knows no relays yet leaves it out.`,
   );
   if (named.ways.relayBefore) {
-    const steps = stands(relay) ? ["", ...phoneSteps(named.ways, home), ""] : [];
-    [...steps, ...whoHeard(named.ways, await control.devices(), home)].forEach(say);
+    const paired = await control.devices();
+    const steps = stands(relay) ? ["", ...phoneSteps(named.ways, paired, home), ""] : [];
+    [...steps, ...whoHeard(named.ways, paired, home)].forEach(say);
   }
   say(`monad device unexpose --relay ${named.ways.relayBefore ? "ends both lines" : "switches it off"}.`);
   return 0;

@@ -489,6 +489,7 @@ Pocket has not heard of the relay at ${second.address} yet. ${STRANDED}
       expect(await exposeRelay({ control: s.control, terminal, yes: false, address, home: s.home })).toBe(0);
     }
     expect(terminal.output).toContain("\nPocket has not heard of the new relay yet, as far as monadd knows.\n");
+    expect(terminal.output).toContain("  1. Open monad on the phone, at home or with Tailscale on. If it was open there already,");
     const end = new FakeTerminal();
     expect(await unexposeRelay({ control: s.control, terminal: end, address: second.address })).toBe(0);
     expect(end.output).toEndWith(`\nmonadd does not know whether Pocket has heard of the relay at ${first.address}. If not: ${STRANDED}\n`);

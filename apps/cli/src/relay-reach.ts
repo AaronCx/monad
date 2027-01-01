@@ -328,13 +328,14 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
     say("No phone is paired with this computer yet, and none pairs through a relay. Run monad device expose --home, then monad device pair, with the phone in the same network.");
   }
   const { relayBefore } = told.ways;
-  say(phoneSteps(told.ways, home).join("\n"));
+  const paired = relayBefore ? await control.devices() : [];
+  say(phoneSteps(told.ways, paired, home).join("\n"));
   say("");
   if (relayBefore) {
     say(
       `Until you end that, monadd calls the old relay at ${relayBefore.address} too, and whoever runs that one goes on seeing when a phone and this computer talk, and both network addresses.${isSilent(relayBefore) ? "" : " Do not end it before a phone came through the new one."}`,
     );
-    whoHeard(told.ways, await control.devices(), home).forEach(say);
+    whoHeard(told.ways, paired, home).forEach(say);
   }
   // How the one that monadd goes on calling is ended, and when, was just said.
   const others = endings(relay.moving, address).filter((one) => one.address !== relayBefore?.address);

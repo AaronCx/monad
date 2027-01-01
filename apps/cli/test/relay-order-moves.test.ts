@@ -213,6 +213,13 @@ Your server at ${ONE} is not ended by that: it goes on, and costs what it costs.
 What monad put on ${A} is not taken off by that: a relay there goes on running and stays open to everybody, also when nobody uses it. Nothing calls it any more then, so take it off: monad relay uninstall ${A}
 `);
     expect(end).toContain(`\nWhat monad put on ${A} is still there too, and nothing calls it any more. Take it off: monad relay uninstall ${A}\n`);
+    // Pad comes through neither of the two that are called now, and nobody is to wait for it.
+    expect(end).toContain("  1. Open monad on the phone, wherever it is, and on Pad at home or with Tailscale on. If it was open there already,");
+    expect(end).toContain("\nPad has not heard of the new relay yet, as far as monadd knows.\n");
+    const hears = "\nA phone that knows one of the two hears of it the next time that somebody opens monad on it, wherever it is. One that knows neither does so only at home or with Tailscale on, and monadd does not know whether Pad has heard of either. Once every phone has heard of the new one, delete the server of the old one";
+    expect(end).toContain(hears);
+    expect(await s.list()).toContain(hears);
+    expect((await c.run(relayStatus, [])).text).toContain(hears);
     expect(await s.asks(s.phones[0] as TestPhone, b.port)).toEqual([c.port, b.port]);
   });
 
