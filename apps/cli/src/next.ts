@@ -178,7 +178,8 @@ function choose(ids: string[], { offers, claudeDetail }: NextControlResponse): N
 
 async function set(ids: string[], control: NextControl, terminal: Terminal): Promise<number> {
   const before = await control.list();
-  let chosen: NextEntry[] | undefined = agreedTo(ids, before);
+  const agreed = agreedTo(ids, before);
+  let chosen: NextEntry[] | undefined = agreed;
   if (chosen === undefined) {
     const news = choose(ids, before);
     const refused = await agree(news, before, control, terminal);
@@ -187,8 +188,17 @@ async function set(ids: string[], control: NextControl, terminal: Terminal): Pro
     }
     chosen = news;
   }
-  // As monadd has it, which decides.
-  const { entries } = await control.keep(chosen.map(({ id }) => id));
+  let entries: NextEntry[];
+  try {
+    ({ entries } = await control.keep(chosen.map(({ id }) => id))); // As monadd has it, which decides.
+  } catch (error) {
+    if (agreed) {
+      throw error;
+    }
+    // Without a word of it the person takes it that nothing changed.
+    terminal.write(`What you agreed to is written and counts, but monadd did not confirm it: ${displayText((error as Error).message)}\nThe list that it has shows: monad next\n`);
+    return 1;
+  }
   if (!isDeepStrictEqual(entries.map(idOf), chosen.map(idOf))) {
     terminal.write("monadd does not have this list. See the one that it has with: monad next\n");
     return 1;

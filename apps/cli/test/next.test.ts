@@ -197,6 +197,18 @@ The list is: opencode (opencode-acp=openrouter/z/glm), Codex (codex-acp). To swi
 `);
   });
 
+  test("says that the list is written where monadd is gone by then", async () => {
+    const monadd = standIn();
+    monadd.keep = async () => {
+      throw new Error("Unable to connect.");
+    };
+    const { code, out } = await run(["set", "codex"], monadd, { answers: ["AGREE"] });
+    expect([code, monadd.list_.map(({ backend }) => backend)]).toEqual([1, ["codex-acp"]]);
+    expect(out).toEndWith("> \nWhat you agreed to is written and counts, but monadd did not confirm it: Unable to connect.\nThe list that it has shows: monad next\n");
+    // Nothing was written for another order, so there the error says it all.
+    expect(await failure(["set", "codex"], monadd)).toBe("Unable to connect.");
+  });
+
   test("says so when monadd does not have the list afterwards", async () => {
     const { code, out } = await run(["set", "codex"], standIn(ALL, { keeps: false }), { answers: ["AGREE"] });
     expect([code, out.split("\n").at(-2)]).toEqual([1, "monadd does not have this list. See the one that it has with: monad next"]);
