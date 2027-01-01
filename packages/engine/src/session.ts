@@ -59,7 +59,7 @@ import {
   resolvePhysicalPath,
 } from "./containment.ts";
 import { isClaudeCode, onlyTalks, whyNoSession, whyNotThisModel } from "./gated-harness.ts";
-import { hasMessages, ownPart, promptsLetOut, recordFor, withHandover } from "./handovers.ts";
+import { hasMessages, logForLoop, ownPart, promptsLetOut, type Reader, recordFor, withHandover } from "./handovers.ts";
 import { aiOf, type NextAi } from "./next-tables.ts";
 import { monadStateDir } from "./paths.ts";
 import {
@@ -557,7 +557,8 @@ export interface BackendHooks {
   onNoJudgement?(): void;
   /**
    * The session's prompt and update events in seq order, but no prompt that
-   * was never let out (`notSent` of the event that ended its turn). A backend that keeps
+   * was never let out (`notSent` of the event that ended its turn). Where the session came to the backend from another AI, the record
+   * of that time stands in place of its events (logForLoop). A backend that keeps
    * no state of its own (the native loop) rebuilds its conversation from this
    * at the start of every turn, which is what makes it survive a daemon restart
    * or a dropped backend.
@@ -2947,16 +2948,14 @@ export class SessionManager {
     if (behind === undefined || parseBackendId(backend)?.kind === "native" || beginsWithCommand(backend, prompt)) {
       return undefined;
     }
-    const record = recordFor(this.soFar(session, this.store.replay(id)), {
-      backend,
-      prompt: session.promptSeq as number,
-      behind,
-      folder: this.mustGet(id).cwd,
-      home: homedir(),
-      clean: this.next?.clean ?? ((text) => text),
-    });
+    const record = recordFor(this.soFar(session, this.store.replay(id)), { ...this.readerOf(id, backend), prompt: session.promptSeq as number, behind });
     session.brings = record === undefined ? undefined : { ai, behind }; // Who was told nothing is as far behind after it.
     return record;
+  }
+
+  /** What every record of this session is made with, for the AI on this backend. */
+  private readerOf(id: SessionId, backend: string): Omit<Reader, "prompt" | "behind"> {
+    return { backend, folder: this.mustGet(id).cwd, home: homedir(), clean: this.next?.clean ?? ((text) => text) };
   }
 
   /** Events of a session, with the change that is about to be written where the next AI at a limit gets its first message. */
@@ -4285,11 +4284,7 @@ export class SessionManager {
           }
           leftMode(reportedModeId);
         },
-        replayLog: () => {
-          const events = this.store.replayKinds(id, ["prompt", "update", "turn_ended", "error"]);
-          const letOut = new Set(promptsLetOut(events).map(({ seq }) => seq));
-          return events.filter(({ kind, seq }) => kind === "update" || letOut.has(seq));
-        },
+        replayLog: () => logForLoop(this.soFar(session, this.store.replay(id)), this.readerOf(id, record.backend)),
         replayTurns: () => {
           const events = ownPart(this.soFar(session, this.store.replayKinds(id, [...PROMPTS_AND_ENDS, "options_changed"])), aiOf(record.backend, record.model));
           const letOut = new Set(promptsLetOut(events).map(({ seq }) => seq));

@@ -114,6 +114,28 @@ export function recordFor(events: readonly EventRecord[], { backend, prompt, ...
   return story ?? "";
 }
 
+/**
+ * A session's log for monad's own loop, which keeps no conversation and makes its messages of this at every turn: the prompts that went out
+ * and all updates. Where the chat came to it from another AI, all before that is one made-up prompt with the record, and behind it come the
+ * message with which the chat came and what was since. So no call, picture or token count of another AI's is among its own.
+ *
+ * It goes by the last change in the log, and the record is of the log up to there. So it has the same words at every later turn, and the
+ * server need not read them again. That change is always one at a limit: the loop reaches none, so nobody brings it back.
+ */
+export function logForLoop(events: EventRecord[], reader: Omit<Reader, "prompt" | "behind">): EventRecord[] {
+  const letOut = new Set(promptsLetOut(events));
+  const at = events.findLastIndex((event) => handoverOf(event) !== undefined);
+  const before = events.slice(0, at + 1);
+  const since = events.slice(at + 1).filter((event) => event.kind === "update" || letOut.has(event));
+  const handed = before.findLast((event) => letOut.has(event));
+  if (handed === undefined) {
+    return since;
+  }
+  const record = recordFor(before, { ...reader, prompt: handed.seq, behind: 0 });
+  const told = { ...handed, payload: { sessionId: handed.sessionId, prompt: [{ type: "text", text: record }] } };
+  return [...(record ? [told] : []), handed, ...since];
+}
+
 /** The end of the turn that ran at this place of the log. */
 const turnEnd = (events: readonly EventRecord[], at: number): EventRecord | undefined =>
   events.find(({ seq, kind, payload }) => seq > at && (kind === "turn_ended" || (kind === "error" && (payload as ErrorPayload).turn !== undefined)));

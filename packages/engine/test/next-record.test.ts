@@ -393,6 +393,7 @@ describe("monad's own loop", () => {
     expect([two, three].map(textsOf)).toEqual([["two"], ["three"]]);
     // It reads the log, so what it knows is not what a message brought.
     expect([s.behind(id, LOOP), s.starts.map(({ record }) => record.backend), s.closed]).toEqual([0, ["claude-acp", LOOP.backend], ["claude-acp"]]);
-    expect(s.starts[1]?.hooks.replayLog().filter(({ kind }) => kind === "prompt")).toHaveLength(3);
+    const read = s.starts[1]?.hooks.replayLog().flatMap(({ kind, payload }) => (kind === "prompt" ? [(payload as { prompt: Array<{ text: string }> }).prompt[0]?.text] : []));
+    expect(read).toEqual([expect.stringContaining('{"who":"Claude","said":"ok","now":true}'), "one", "two", "three"]);
   });
 });
