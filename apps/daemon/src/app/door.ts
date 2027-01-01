@@ -468,7 +468,7 @@ export class AppDoor {
    * that. First every open one-time number goes, also where the session asks already: a signed request that chooses
    * otherwise and that got stuck on its way must not arrive after this one and undo it, here or at another monadd on this
    * database. Whoever wants a session to ask calls this, never the manager, which does the same by itself only where a session
-   * goes back to its first AI (SessionManager.takeBackNumbers). False when it asked already. Where the database is locked it
+   * goes to another AI (SessionManager.takeBackNumbers). False when it asked already. Where the database is locked it
    * throws, and nothing says yes in the session from then on all the same.
    */
   askAgain(id: SessionId, by?: Answerer): boolean {

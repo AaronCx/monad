@@ -1067,23 +1067,61 @@ describe("before the next one has the message, while", () => {
 });
 
 describe("as the next one takes the message", () => {
-  test("nothing is written where the chat cannot be changed, though it asks again already", async () => {
+  test("what phones signed for the first one is void before anything is written, and not before the next one takes the message", async () => {
     const s = monad({ list: [CODEX] });
     const id = await s.session();
+    const taken: unknown[] = [];
+    s.manager.takeBackNumbers(() => taken.push([s.has(id), s.log(id).at(-1)]));
     s.manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" });
+    s.world.not[CODEX.ai] = "is not signed in";
     const turn = await s.ask(id, "Mend it.", { signed: true, permissions: "skip" });
-    const passOn = spyOn(s.store.next, "passOn").mockImplementation(() => {
-      throw new Error("disk full");
-    });
     turn.end(atLimit());
     await s.isOver(id);
-    passOn.mockRestore();
-    expect(s.log(id).slice(1)).toEqual([
-      "person: Mend it.",
-      "asks: true, handover",
-      `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex could not go on. ${NOT_FINISHED}`,
-    ]);
-    expect([s.has(id), s.turns.length, s.store.next.ofSession(id), s.store.get(id)?.permissions]).toEqual(["claude-acp", 1, [], undefined]);
+    expect([taken, s.manager.permissionsOf(id).permissions]).toEqual([[], "skip"]); // Claude keeps the chat, and what was chosen for it.
+    delete s.world.not[CODEX.ai];
+    const held = gate();
+    s.vendors["codex-acp"] = { sending: held.wait };
+    (await s.ask(id, "Once more.", { signed: true, permissions: "skip" })).end(atLimit());
+    await held.reached;
+    expect(taken).toEqual([]);
+    held.go();
+    await until(() => s.turns.length === 3, "the next AI");
+    expect([taken, s.log(id).slice(-2)]).toEqual([[["claude-acp", "person: Once more."]], ["asks: true, handover", CODEX_GOES_ON]]);
+    s.turns[2]?.end();
+  });
+
+  test("where that cannot be written the chat is the first one's still, and the sentence blames nobody on the list", async () => {
+    const fails = () => {
+      throw new Error("database is locked");
+    };
+    for (const [what, asks] of [["the numbers", false], ["the change", true]] as const) {
+      const s = monad({ list: [CODEX, OPENCODE] });
+      const id = await s.session();
+      s.manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" });
+      const turn = await s.ask(id, "Mend it.", { signed: true, permissions: "skip" });
+      const passOn = what === "the change" ? spyOn(s.store.next, "passOn").mockImplementation(fails) : undefined;
+      s.manager.takeBackNumbers(passOn ? () => {} : fails);
+      turn.end(atLimit());
+      await s.isOver(id);
+      passOn?.mockRestore();
+      expect([what, ...s.log(id).slice(1)]).toEqual([
+        ...[what, "person: Mend it."],
+        ...(asks ? ["asks: true, handover"] : []),
+        `error of claude-acp: ${CLAUDE_AT_LIMIT} No other AI took over: monad could not write to its database. Your message is not finished. Send it again when you want.`,
+      ]);
+      expect([s.has(id), s.turns.length, s.store.next.ofSession(id), s.store.get(id)?.permissions]).toEqual(["claude-acp", 1, [], asks ? undefined : "skip"]);
+      expect([s.starts.map(({ record }) => record.backend), logged.at(-1)]).toEqual([
+        ["claude-acp", "codex-acp"],
+        `monadd: session ${id} could not go to codex-acp: database is locked`,
+      ]);
+      // It goes on once monad can write again.
+      s.manager.takeBackNumbers(() => {});
+      (await s.nextTurn(() => s.send(id, "Mend it now.", { signed: true, permissions: asks ? "ask" : "skip" }))).end(atLimit());
+      await until(() => s.turns.length === 3, "the next AI");
+      expect([s.has(id), s.log(id).at(-1)]).toEqual(["codex-acp", CODEX_GOES_ON]);
+      s.turns[2]?.end();
+      await s.isOver(id);
+    }
   });
 
   test("a list that was changed meanwhile counts as it is then", async () => {

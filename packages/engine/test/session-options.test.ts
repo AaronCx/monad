@@ -1670,6 +1670,30 @@ describe("another model beside what else happens to the vendor", () => {
     expect(store.get(id)?.mode).toBe("review");
   });
 
+  test("a switch that opens the vendor again starts nothing beside the turn of another monadd, which goes on with the queue", async () => {
+    const dbPath = newDb();
+    const one = open(dbPath, { pid: 1001 });
+    const { id } = await one.manager.create({ cwd: "/tmp/repo" });
+    const gate = Promise.withResolvers<void>();
+    one.vendor.closing = gate.promise;
+    one.vendor.reopens = true;
+    const switched = one.manager.setMode(id, "review");
+    await until(() => one.seen.closed === 1, "the end of the vendor");
+    const other = open(dbPath, { pid: 1002 });
+    other.manager.submit(id, message("p1"));
+    await until(() => other.seen.turns.length === 1, "the turn of the other one");
+    one.manager.submit(id, message("p2"));
+    gate.resolve();
+    expect((await switched).mode).toBe("review");
+    // A second answer beside the one that runs would have two vendors at work in one folder.
+    expect([one.manager.inTurn(id), waiting(one, id), eventsOf(one, id, "prompt").length]).toEqual([false, { held: false, prompts: ["p2"] }, 1]);
+    other.seen.turns[0]?.end();
+    await until(() => other.seen.turns.length === 2, "the second message");
+    other.seen.turns[1]?.end();
+    await idle(other, id);
+    expect([other.seen.turns.map(({ text }) => text), one.seen.turns]).toEqual([["say p1", "say p2"], []]);
+  });
+
   test("a switch of the mode sends no message that a model chosen before it did not send", async () => {
     const monad = await refusedOnce("fix");
     const { manager, seen, id } = monad;

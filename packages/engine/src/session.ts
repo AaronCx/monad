@@ -710,6 +710,8 @@ const NO_PHONE = "a phone cannot write to this session any more";
 const NOT_WANTED = "this AI is not to go on with the message any more";
 /** Why one does not go on that the person's list has no more, or with another model or place. */
 const NOT_LISTED = "was taken off the list or changed there";
+/** Why nobody goes on where the change cannot be written down, as while another program has the database locked. */
+const NOT_WRITTEN = "monad could not write to its database";
 /** How long git may take to give the package.json of a session's base (freezeExecAllowlist). */
 const GIT_WAIT_MS = 10_000;
 /** What `promptsLetOut` goes by. */
@@ -1581,9 +1583,10 @@ export class SessionManager {
     } finally {
       if (lock) {
         lock.release();
-        // A phone's message may have queued behind the reopen, which is no turn: it goes on now, unless held.
+        // A phone's message may have queued behind the reopen, which is no turn: it goes on now, unless held. Where another
+        // live monadd began to work in the session meanwhile, that one goes on with the queue as its turn ends.
         // Otherwise the idle end counts from here: the new vendor process skipped it while the reopen held the lock.
-        if (!this.startNext(id, session)) {
+        if (this.takenOver(id) || !this.startNext(id, session)) {
           this.scheduleIdleEnd(id, session);
         }
       }
@@ -2047,8 +2050,9 @@ export class SessionManager {
 
   /**
    * How the daemon takes back every one-time number that is open, so that what a phone signed over one and that is still on its way does
-   * nothing any more. Called right before a session goes back to its first AI (goBack): that nothing asks was signed for the one that
-   * stood in, and must not come behind the return and hold for the first one. Where it throws, nothing goes back.
+   * nothing any more. Called right before a session goes to another AI, the next one at a limit (handOver) or its first one (goBack): that
+   * nothing asks was signed for the one before, and must not come behind the change and hold for the other one. Where it throws, the
+   * session stays where it is.
    */
   takeBackNumbers(takeBack: () => void): void {
     this.takesBackNumbers = takeBack;
@@ -2940,14 +2944,15 @@ export class SessionManager {
 
   /**
    * The next AI takes the message, and with that the session: in one step the line that says so, who the session is with, and what it said
-   * as it started. Throws where that cannot be written. The caller has made sure that it may go on (judgeNext).
+   * as it started. First, what nothing asked about ends, and what somebody signed for the one before and has not arrived yet is void
+   * (takeBackNumbers). Throws where any of that cannot be written, and the session stays with the one before. The caller has made sure that
+   * this one may go on (judgeNext).
    */
   private handOver(session: LiveSession, agreed: Array<[string, string]>): void {
     const { id } = session;
     const takeover = session.takeover as Takeover;
     const next = takeover.next as NextToGoOn;
     const { entry } = next;
-    this.endPermissions(id, "handover");
     const { from, limit, passed, isAtNoLimit } = takeover;
     const line: ErrorPayload = {
       message: goesOn(isAtNoLimit ? undefined : limit.says, [...passed.values()], entry.name),
@@ -2955,6 +2960,8 @@ export class SessionManager {
       handover: changeTo(takeover, entry, session.promptSeq),
     };
     try {
+      this.takesBackNumbers?.(); // Only now: until here phones get numbers for the one before.
+      this.endPermissions(id, "handover");
       this.appendAndPublish(id, "error", line, () => {
         this.store.next.passOn(id, { was: from.from, to: entry, limitedUntil: from.until, isAtNoLimit, agreed });
         // The command line writes the list by itself (writeNextAis). From here on it cannot any more: this step has the database alone.
@@ -2966,6 +2973,9 @@ export class SessionManager {
     } catch (error) {
       if (error instanceof BackendChangedError) {
         takeover.isOff = "another monad gave this session to another AI meanwhile";
+      } else if (!takeover.failed.has(entry.ai)) {
+        console.error(`monadd: session ${id} could not go to ${entry.ai}: ${errorMessage(error)}`);
+        takeover.isOff = NOT_WRITTEN; // No fault of this one's, and who stands behind it would meet the same.
       }
       throw error;
     }

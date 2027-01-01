@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
 import type { HarnessLook } from "@aaroncx/backends";
 import { nativeSetup, type ServerLook } from "@aaroncx/backends/native";
-import { type BackendHooks, LimitReachedError, Projects, type RunOptions, type SessionBackend, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import { type BackendHooks, DeviceStore, LimitReachedError, type OpenQuestion, Projects, type RunOptions, type SessionBackend, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import {
   EventPageSchema,
   MachineResponseSchema,
@@ -14,8 +15,11 @@ import {
   type OpenPairingResponse,
   parseProofPairingLink,
   type ProofPairingLink,
+  type Question,
+  QuestionListSchema,
   type SessionRecord,
   SessionSummarySchema,
+  sha256Hex,
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { chunk, toolCall } from "../../../packages/engine/test/fixtures/log-events.ts";
@@ -27,9 +31,10 @@ import { type PhoneResponse, TestPhone } from "./fixtures/proof-phone.ts";
 import { waitFor } from "./helpers.ts";
 
 /**
- * The next AI at a limit, as a paired phone has it (next-v1): the list, which it can sort, shorten and switch off and nothing else, the way
- * back to the first AI, and what it reads of both in a session's log. The vendors and the looks at them are the test's, and everything
- * between them and the phone is monadd's. The rules of the list are next.test.ts's, those of the return the engine's next-at-limit.test.ts.
+ * The next AI at a limit, as a paired phone has it (next-v1): the list, which it can sort, shorten and switch off and nothing else, what
+ * becomes at a takeover of what it signed before, the way back to the first AI, and what it reads of all that in a session's log. The
+ * vendors and the looks at them are the test's, and everything between them and the phone is monadd's. The rules of the list are
+ * next.test.ts's, those of the takeover and the return the engine's next-at-limit.test.ts.
  */
 
 setDefaultTimeout(60_000);
@@ -196,20 +201,25 @@ async function setup(server: ServerLook = { is: "ollama", models: [{ name: "qwen
     expect(store.get(id)?.backend).toBe(to.backend);
     return id;
   };
+  /** The agent that has the session now wants to change a file there. */
+  const asks = (id: string) => {
+    const path = join(cwd, "a.txt");
+    return hooksOf.get(id)?.requestPermission({
+      sessionId: "vendor",
+      toolCall: { toolCallId: crypto.randomUUID(), kind: "edit", title: "Edit a.txt", status: "pending", locations: [{ path }], rawInput: { file_path: path, old_string: "a", new_string: "b" } },
+      options: [
+        { optionId: "yes", name: "Yes", kind: "allow_once" },
+        { optionId: "no", name: "No", kind: "reject_once" },
+      ],
+    });
+  };
   return {
-    ...{ cwd, store, manager, projects, project, door, phone, vendors, waits, session, say, end, stoodIn },
+    ...{ cwd, dbPath, store, manager, projects, project, door, phone, vendors, waits, session, say, end, stoodIn },
+    asks,
     /** Whether the agent that has the session now is let change a file there without a question. Ends that question, if there is one. */
     changesUnasked: async (id: string): Promise<boolean> => {
-      const path = join(cwd, "a.txt");
       const before = manager.questions().length;
-      const answer = hooksOf.get(id)?.requestPermission({
-        sessionId: "vendor",
-        toolCall: { toolCallId: crypto.randomUUID(), kind: "edit", title: "Edit a.txt", status: "pending", locations: [{ path }], rawInput: { file_path: path, old_string: "a", new_string: "b" } },
-        options: [
-          { optionId: "yes", name: "Yes", kind: "allow_once" },
-          { optionId: "no", name: "No", kind: "reject_once" },
-        ],
-      });
+      const answer = asks(id);
       const question = manager.questions()[before];
       if (question) {
         manager.answerQuestion(question.key, "no", { kind: "computer" });
@@ -219,6 +229,9 @@ async function setup(server: ServerLook = { is: "ollama", models: [{ name: "qwen
     },
     entries: () => store.next.list().map(({ ai }) => ai),
     put: (...entries: string[]) => phone.send("PUT", "/app/v1/next", { body: { entries } }),
+    /** A request that a phone signed for a session in which nothing asks, and that did not get through yet. */
+    signs: async (id: string, what: "asking" | "prompt", body: object = {}, from = phone) =>
+      from.prepare("POST", `/app/v1/sessions/${id}/${what}?permissions=skip`, { body, nonce: await from.challenge() }),
     back: (id: string, from = phone) => from.send("POST", `/app/v1/sessions/${id}/back`, { body: {} }),
     lines: (id: string) => store.replayKinds(id, ["error"]).map(({ payload }) => (payload as { message: string }).message),
     audit: () =>
@@ -263,7 +276,7 @@ describe("next-examples.json", () => {
     const idOf = (id: string) => ids.get(id) ?? ids.set(id, `id ${ids.size + 1}`).get(id);
     const text = JSON.stringify(value)
       .replace(/"\d{4}-\d\d-\d\dT[\d:.]+Z"/g, '"a time"')
-      .replace(/"(lastSeq|seq|firstSeq)":\d+/g, '"$1":0')
+      .replace(/"(lastSeq|seq|firstSeq|prompt)":\d+/g, '"$1":0')
       .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => idOf(id) as string);
     return JSON.parse(text);
   };
@@ -373,6 +386,89 @@ describe("the list on a phone", () => {
   });
 });
 
+describe("a takeover", () => {
+  test("takes back every open number first: what was signed for the first AI and got stuck on its way is not there for the next one", async () => {
+    const { manager, store, door, phone, vendors, session, say, end, signs, changesUnasked } = await setup();
+    const second = await pair(door, "Second");
+    door.devices.allow("skip", [phone, second].map(({ deviceId }) => deviceId as string));
+    const id = await session(CLAUDE);
+    const stuck = [
+      { from: phone, request: await signs(id, "asking") },
+      { from: phone, request: await signs(id, "prompt", { id: crypto.randomUUID(), text: "Mend the rest." }) },
+      { from: second, request: await signs(id, "asking", {}, second) },
+    ];
+    const ends = gate();
+    vendors["claude-acp"] = { isAtLimit: true, closing: ends.wait };
+    const goesOn = say(id, "Mend it.");
+    await ends.reached;
+    // Claude has the chat until Codex takes the message, so this one is for Claude as well.
+    stuck.push({ from: phone, request: await signs(id, "asking") });
+    expect([store.get(id)?.backend, door.devices.numbersDropped()]).toEqual(["claude-acp", 0]);
+    ends.go();
+    await goesOn;
+    await end(id);
+    for (const { from, request } of stuck) {
+      expect(refusal(await from.deliver(request))).toEqual([401, "nonce_refused"]);
+    }
+    expect([store.get(id)?.backend, manager.permissionsOf(id).permissions, manager.inTurn(id)]).toEqual(["codex-acp", "ask", false]);
+    expect([door.devices.numbersDropped(), manager.queue(id).prompts, await changesUnasked(id)]).toEqual([1, [], false]);
+    // What somebody signs from now on is for Codex.
+    expect((await phone.deliver(await signs(id, "asking"))).json).toMatchObject({ backend: "codex-acp", permissions: "skip" });
+  });
+
+  test("does not come about where the numbers cannot be taken back: the first AI keeps the chat, and the sentence says why", async () => {
+    const { manager, store, door, phone, vendors, session, say, end, lines, dbPath } = await setup();
+    door.devices.allow("skip", [phone.deviceId as string]);
+    const id = await session(CLAUDE);
+    manager.setPermissions(id, "skip", { deviceId: phone.deviceId as string, name: "Pocket" });
+    vendors["claude-acp"] = { isAtLimit: true };
+    (door.devices as unknown as { db: Database }).db.exec("PRAGMA busy_timeout = 20");
+    const other = new Database(dbPath);
+    cleanups.push(() => other.close());
+    // Another program writes at that very moment, for longer than monadd waits.
+    spyOn(door.devices, "dropNumbers").mockImplementationOnce(() => {
+      other.exec("BEGIN IMMEDIATE");
+      try {
+        DeviceStore.prototype.dropNumbers.call(door.devices);
+      } finally {
+        other.exec("ROLLBACK");
+      }
+    });
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    cleanups.push(() => logged.mockRestore());
+    const signed = { deviceId: phone.deviceId as string, signed: true, permissions: "skip" as const };
+    manager.submit(id, { promptId: crypto.randomUUID(), text: "Mend it.", ...signed });
+    await waitFor(() => !manager.inTurn(id), "the end of the turn");
+    const limit = `Claude is at its limit until ${momentOf(UNTIL)}.`;
+    expect(lines(id)).toEqual([`${limit} No other AI took over: monad could not write to its database. Your message is not finished. Send it again when you want.`]);
+    expect([store.get(id)?.backend, store.next.ofSession(id), manager.permissionsOf(id).permissions]).toEqual(["claude-acp", [], "skip"]);
+    expect(logged.mock.calls.flat().join("\n")).toContain("database is locked");
+    // The next message is passed on.
+    await say(id, "Mend it now.", signed);
+    await end(id);
+    expect([lines(id).at(-1), store.get(id)?.backend]).toEqual([`${limit} Codex goes on here with your message.`, "codex-acp"]);
+  });
+
+  test("leaves a yes to a question of the first AI without effect, though the next one asks the same", async () => {
+    const { manager, phone, vendors, session, say, end, asks } = await setup();
+    const id = await session(CLAUDE);
+    const asked = asks(id);
+    const [question] = QuestionListSchema.parse((await phone.send("GET", "/app/v1/permissions")).json).questions as [Question];
+    const yes = { body: { cardSha256: sha256Hex(question.card), choiceId: "yes" }, nonce: question.nonce };
+    const late = phone.prepare("POST", `/app/v1/sessions/${id}/permissions/${question.key}`, yes);
+    vendors["claude-acp"] = { isAtLimit: true };
+    await say(id, "Mend it.");
+    expect(await asked).toEqual({ outcome: { outcome: "cancelled" } });
+    const askedAgain = asks(id);
+    const [{ key }] = manager.questions() as [OpenQuestion];
+    expect(refusal(await phone.deliver(late))).toEqual([401, "nonce_refused"]);
+    expect(manager.questions().map((each) => each.key)).toEqual([key]);
+    manager.answerQuestion(key, "no", { kind: "computer" });
+    expect(await askedAgain).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
+    await end(id);
+  });
+});
+
 describe("the way back from a phone", () => {
   test("ends a fix that the first AI does not have, and then a person is asked about what was done without a question before", async () => {
     const { manager, stoodIn, back, lines, audit, phone, changesUnasked, say, end } = await setup();
@@ -418,24 +514,23 @@ describe("the way back from a phone", () => {
 
   test("takes back every open number first: what was signed for the other AI and got stuck on its way is not there for the first one", async () => {
     for (const by of ["phone", "computer"] as const) {
-      const { manager, store, door, phone, vendors, stoodIn, back } = await setup();
+      const { manager, store, door, phone, vendors, stoodIn, back, signs } = await setup();
       const second = await pair(door, "Second");
       door.devices.allow("skip", [phone, second].map(({ deviceId }) => deviceId as string));
       const id = await stoodIn();
-      const signs = async (what: string, body: object = {}, from = phone) =>
-        from.prepare("POST", `/app/v1/sessions/${id}/${what}?permissions=skip`, { body, nonce: await from.challenge() });
-      expect((await phone.deliver(await signs("asking"))).json).toMatchObject({ backend: "codex-acp", permissions: "skip" });
+      const dropped = door.devices.numbersDropped();
+      expect((await phone.deliver(await signs(id, "asking"))).json).toMatchObject({ backend: "codex-acp", permissions: "skip" });
       const stuck = [
-        { from: phone, request: await signs("asking") },
-        { from: phone, request: await signs("prompt", { id: crypto.randomUUID(), text: "Mend the rest." }) },
-        { from: second, request: await signs("asking", {}, second) },
+        { from: phone, request: await signs(id, "asking") },
+        { from: phone, request: await signs(id, "prompt", { id: crypto.randomUUID(), text: "Mend the rest." }) },
+        { from: second, request: await signs(id, "asking", {}, second) },
       ];
       const ends = gate();
       vendors["codex-acp"] = { closing: ends.wait };
       const answer = by === "phone" ? back(id) : manager.goBack(id);
       await ends.reached;
       // Codex has the chat until its program has ended, so this one is for Codex as well.
-      stuck.push({ from: phone, request: await signs("asking") });
+      stuck.push({ from: phone, request: await signs(id, "asking") });
       ends.go();
       await answer;
       for (const { from, request } of stuck) {
@@ -443,9 +538,9 @@ describe("the way back from a phone", () => {
       }
       expect([store.get(id)?.backend, manager.permissionsOf(id).permissions, manager.inTurn(id)]).toEqual(["claude-acp", "ask", false]);
       // Another monadd on this database finds it there, and its numbers are void too.
-      expect(door.devices.numbersDropped()).toBe(1);
+      expect(door.devices.numbersDropped()).toBe(dropped + 1);
       // Where nobody stands in nothing goes back, and no number of anybody's is touched.
-      const anew = await signs("asking");
+      const anew = await signs(id, "asking");
       expect((await back(id)).status).toBe(200);
       expect((await phone.deliver(anew)).json).toMatchObject({ backend: "claude-acp", permissions: "skip" });
     }
