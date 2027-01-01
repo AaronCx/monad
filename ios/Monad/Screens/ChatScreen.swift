@@ -592,7 +592,7 @@ struct ChatScreen: View {
                 case .failed(let why), .unsure(let why):
                     let whyNot = talk.whyNotAgain(one.prompt)
                     withWhyNot(whyNot) { Text(why).foregroundStyle(Look.failed) }
-                    if whyNot != nil { choosesForPhotos }
+                    if whyNot != nil { choosesForPhotos(of: one.prompt) }
                     small("Again") {
                         makeRoom(for: one.prompt.photos.count)
                         await talk.sendAgain(one.id)
@@ -612,7 +612,7 @@ struct ChatScreen: View {
             withWhyNot(whyNot) { Text(lost.words).foregroundStyle(Look.quiet).padding(.vertical, Look.Gap.hair).accessibilityHidden(hasWords) }
             switch lost {
             case .again:
-                if whyNot != nil { choosesForPhotos }
+                if whyNot != nil, let prompt { choosesForPhotos(of: prompt) }
                 small("Send again") {
                     makeRoom(for: prompt?.photos.count ?? 0)
                     await talk.sendAnew(row.id)
@@ -625,15 +625,15 @@ struct ChatScreen: View {
         }
     }
 
-    /// Below that: why a message with photos cannot go out once more.
+    /// Below that: why a message with photos or files cannot go out once more.
     private func withWhyNot(_ whyNot: String?, @ViewBuilder _ words: () -> some View) -> some View {
         VStack(alignment: .trailing, spacing: Look.Gap.hair) {
             words()
             if let whyNot { Text(whyNot).foregroundStyle(Look.quiet) }
         }
     }
-    @ViewBuilder private var choosesForPhotos: some View {
-        if talk.wantsAnotherModel { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
+    @ViewBuilder private func choosesForPhotos(of prompt: NewPrompt) -> some View {
+        if talk.wantsAnotherModel(for: prompt) { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
     }
 
     /// What became of a message and what can be done about it, under its text.

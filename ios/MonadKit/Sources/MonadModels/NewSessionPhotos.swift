@@ -67,7 +67,7 @@ extension NewSessionModel {
             let said = await way.value()
             // It can have arrived in the moment of that tap.
             guard let said, onItsWay != nil else {
-                nothingStarted([PhotoWords.stopped, machine.photos.stay(photos, on: machine.name)].compactMap(\.self).joined(separator: " "))
+                nothingStarted([PhotoWords.stopped, machine.photos.stay(photos, on: machine.name, as: things)].compactMap(\.self).joined(separator: " "))
                 return false
             }
             if let failure = said {
