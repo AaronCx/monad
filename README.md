@@ -847,18 +847,18 @@ monad relay install
 
 There is no secret in the script: only what stands for your computer at a relay, which opens nothing. `monad relay install --paste > start-script.txt` writes it into a file, and `monad relay install --address <address>` is the second half without the questions. It is about 14 KB, because some providers take no more than 16.
 
-| Provider | The smallest, a month | Takes a start script | What to know |
+| Provider | The smallest, a month | The field for the start script | What to know |
 |---|---|---|---|
-| DigitalOcean | $4.00, 512 MB | yes | An IPv4 address is in it |
-| RackNerd | $21.99 a year, 1 GB | not looked up | Paid for a year. One IPv4 address is in it |
-| Vultr | $3.50, 512 MB | not looked up | In one place only. The one for $2.50 has IPv6 alone |
-| OVHcloud | from $4.54 | not looked up | Whether that needs a long contract was not to be seen |
-| Amazon Lightsail | $5 | not looked up | The one for $3.50 has IPv6 alone. It has a firewall in front of the server |
-| IONOS | $6 | not looked up | |
-| Hetzner | 5.99 EUR without VAT | not looked up | "Currently unavailable" on that day |
-| Oracle Always Free | $0 | not looked up | May take a machine back that does little for 7 days, and a relay does little. It has a firewall in front of the server |
-| Google e2-micro | $0, and $3.65 for an IPv4 address | not looked up | Only 1 GB a month may leave it for nothing, and a relay sends out all that passes. It has a firewall in front of the server |
-| Fly.io | $2.19, out of $5 of use with a card | not looked up | No IPv4 address of its own on the free plan, and it needs a tool of theirs. Once the $5 are used up, the whole month is billed |
+| DigitalOcean | $4.00, 512 MB | "Startup scripts" below "Additional Options". Takes a script such as this one | An IPv4 address is in it |
+| RackNerd | $21.99 a year, 1 GB | none found in what it publishes: ask before you order | Paid for a year. One IPv4 address is in it |
+| Vultr | $3.50, 512 MB | "Enable Cloud-Init User-Data" below "Additional Features". Takes a script such as this one | In one place only. The one for $2.50 has IPv6 alone |
+| OVHcloud | from $4.54 | found for its Public Cloud only, not for the VPS at this price: ask before you order | Whether that needs a long contract was not to be seen |
+| Amazon Lightsail | $5 | "Add launch script". Its page does not say which kinds of script it takes | The one for $3.50 has IPv6 alone. It has a firewall in front of the server, which lets in 22 and 80 alone at first: open 443 there |
+| IONOS | $6 | "Cloud-Init User Data", with "Shell script" as its kind, for its Cloud Servers. Its pages do not say whether the VPS at this price has it | Its firewall is chosen in the same form |
+| Hetzner | 5.99 EUR without VAT | "Cloud config". Its page speaks of scripts, and does not say which kinds | "Currently unavailable" on that day |
+| Oracle Always Free | $0 | "Initialization script" below "Advanced options", "Management" | May take a machine back that does little for 7 days, and a relay does little. It has a firewall in front of the server |
+| Google e2-micro | $0, and $3.65 for an IPv4 address | "Startup script" below "Advanced", "Automation". Takes a script such as this one, and runs it at every start | Only 1 GB a month may leave it for nothing, and a relay sends out all that passes. It has a firewall in front of the server |
+| Fly.io | $2.19, out of $5 of use with a card | not looked for | No IPv4 address of its own on the free plan, and it needs a tool of theirs. Once the $5 are used up, the whole month is billed |
 
 These are the providers' own pages as they stood on 2027-01-01. Prices change, so look there. monad has nothing to do with any of them and recommends none. A server with IPv6 alone is not found from every network.
 
