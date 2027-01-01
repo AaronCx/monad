@@ -424,7 +424,9 @@ struct DemoScreen: View {
             }
             .onChange(of: phase) { _, now in
                 switch now {
-                case .active: Task { await demo.app.becomeActive() }
+                case .active:
+                    demo.app.isBack()
+                    Task { await demo.app.becomeActive() }
                 case .background:
                     Task {
                         await demo.app.becomeInactive()
