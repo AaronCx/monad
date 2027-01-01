@@ -361,7 +361,12 @@ describe("AcpClientBackend against the fake agent", () => {
   });
 
   test("says that monad tells the fresh one what was said before where another AI had the session too, and does so", async () => {
-    for (const [flag, why] of [["--fail-load", "vendor session/load failed"], ["--no-load", "vendor agent does not support session/load"]] as const) {
+    const tells = "starting a fresh session, and monad tells it what was said before";
+    for (const [flag, message] of [
+      // The error is a sentence of its own: right behind "what was said before" it would read as that.
+      ["--fail-load", `vendor session/load failed; ${tells}. The error was: Internal error: fake-agent: session/load failed`],
+      ["--no-load", `vendor agent does not support session/load; ${tells}`],
+    ] as const) {
       const store = makeStore();
       const first = makeManager(store);
       const { id, agentSessionId } = await first.create({ cwd: process.cwd() });
@@ -378,7 +383,6 @@ describe("AcpClientBackend against the fake agent", () => {
       second.attach(id, client);
       await second.prompt(id, textPrompt(id, "Now the tests."), client);
       const added = store.replay(id).filter(({ seq }) => seq > before);
-      const message = expect.stringMatching(new RegExp(`^${why}; starting a fresh session, and monad tells it what was said before(: .+)?$`, "s"));
       expect(added.find(({ kind }) => kind === "error")?.payload).toEqual({ message, agentSessionId });
       // The vendor here repeats what it got.
       const echo = JSON.stringify(updatePayloads(added));

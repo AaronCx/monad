@@ -1293,11 +1293,16 @@ export const CLAUDE_HARNESS: AcpHarness = {
   signInState: askAuthStatus,
 };
 
-/** What becomes of a session whose conversation could not be restored, as a clause for the log. */
-const startsFresh = (hooks: BackendHooks): string =>
-  hooks.hearsRecord?.()
-    ? "starting a fresh session, and monad tells it what was said before"
-    : "previous context was NOT restored, starting a fresh session";
+/**
+ * What becomes of a session whose conversation could not be restored, as a clause for the log, and the vendor's error where it gave one.
+ * Right behind "what was said before" that error would read as what was said.
+ */
+const startsFresh = (hooks: BackendHooks, error?: unknown): string => {
+  const [clause, leadsTo] = hooks.hearsRecord?.()
+    ? ["starting a fresh session, and monad tells it what was said before", ". The error was: "]
+    : ["previous context was NOT restored, starting a fresh session", ": "];
+  return error === undefined ? clause : `${clause}${leadsTo}${errorMessage(error)}`;
+};
 
 /**
  * BackendFactory for SessionManager. Per session it spawns the vendor agent
@@ -1411,7 +1416,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
               throw error;
             }
             hooks.onError({
-              message: `vendor session/load failed; ${startsFresh(hooks)}: ${errorMessage(error)}`,
+              message: `vendor session/load failed; ${startsFresh(hooks, error)}`,
               agentSessionId: record.agentSessionId,
             });
           }

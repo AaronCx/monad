@@ -218,7 +218,7 @@ describe.skipIf(VENDOR === undefined)("at a limit in the middle of the work", ()
     await monad.idle(id);
     expect(lines(monad, id).slice(-3)).toEqual([
       "prompt: Thanks. Is it done?",
-      expect.stringMatching(/^error: vendor session\/load failed; starting a fresh session, and monad tells it what was said before: /),
+      expect.stringMatching(/^error: vendor session\/load failed; starting a fresh session, and monad tells it what was said before\. The error was: /),
       "turn_ended: end_turn",
     ]);
     const record = last().find((text) => text.includes(STORY_BEGINS)) as string;
