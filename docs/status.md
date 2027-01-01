@@ -344,7 +344,7 @@ session, and every model reads them. The computer's half is `files-v1`, above. [
 
 | Command | Result |
 |---|---|
-| `make test` | 2,581 pass, 0 fail: 1,021 of the engine (`MonadKit`), 1,560 of what the screens show (`MonadModels`) |
+| `make test` | 2,707 pass, 0 fail: 1,115 of the engine (`MonadKit`), 1,592 of what the screens show (`MonadModels`) |
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the made-up files is in the release |
 | the UI tests of files and photos, the pictures of the gallery | on the simulator of the iPhone Duo 19 pass, and 5 skip: the picker and the browser of iOS, which run only when asked for, and the end of 3 that turn the phone, which that simulator did not do. The 92 pictures of files are drawn and looked at |
 | `make realtest` | its two tests with files and photos pass, against a real monadd with pretend models. A local model got the name and the text of a file, and after a new start of the app a photo and a file that went to Claude Code came back from the computer |
@@ -358,7 +358,7 @@ session, and every model reads them. The computer's half is `files-v1`, above. [
   lends a file only its bytes are taken, because iOS ends an app that keeps one for long in the background. All else comes after it was given back, apart from a picture, which is made into a photo in
   that time.
 - **The 256 KB are of the words and the files together.** The app says how much room is left once that is less than half, and sends nothing that is too much. A file that is longer by itself goes as its
-  beginning or its end, cut at a line near there, and its name says so. Of a PDF, of a file of more than 512 KB that is not in UTF-8, and where the end cannot be read, only the beginning goes. A model
+  beginning or its end, cut at a line near there, and its name says so. Of a PDF, and of a file of more than 512 KB that is not in UTF-8 or whose end cannot be read, only the beginning goes, and a shorter one with zero bytes in it is not taken. A model
   can have room for less, so a file of 2 KB or more can be cut in half, also more than once.
 - **Where a message is signed the card of each file has to have been on screen.** It has the whole name, the size and the first lines that have something in them, and it is so low that half of it always fits. Of
   the cards one has to be there at the finger: five can be higher than the screen, and then nobody could ever sign. A tap shows all of the file, and those are the bytes that are signed.
