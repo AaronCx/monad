@@ -419,6 +419,7 @@ describe("the words of the commands", () => {
     expect(parseRelayServerFlags("install", [TARGET, "--address", "[2001:db8::5]"]).address).toBe("2001:db8::5");
     expect(parseRelayServerFlags("allow", [name, TARGET])).toEqual({ name, server: TARGET, yes: false, all: false });
     expect(parseRelayServerFlags("uninstall", ["--all", "-y"])).toEqual({ yes: true, all: true });
+    expect(parseRelayServerFlags("uninstall", ["--gone"])).toEqual({ yes: false, all: false, gone: true });
     for (const [command, args, error] of [
       ["install", ["-oProxyCommand=x"], "unknown flag -oProxyCommand=x for monad relay install"],
       ["install", ["me@server", "other"], "monad relay install takes one server, such as root@203.0.113.5, the way that ssh takes it"],

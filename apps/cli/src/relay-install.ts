@@ -50,6 +50,8 @@ export interface RelayFlags {
   port?: number;
   yes: boolean;
   all: boolean;
+  /** The server is there no more, so only this computer has something to take back. */
+  gone?: true;
 }
 
 const USUAL_PORT = 443;
@@ -92,7 +94,7 @@ async function savedOf(home: string, ssh: Ssh): Promise<Saved | undefined> {
 
 export function parseRelayServerFlags(command: string, argv: readonly string[]): RelayFlags {
   const flags: RelayFlags = { yes: false, all: false };
-  const takes = (flag: string): boolean => (command === "install" ? flag !== "--all" : flag === "--yes" || flag === "-y" || (flag === "--all" && command === "uninstall"));
+  const takes = (flag: string): boolean => flag === "--yes" || flag === "-y" || (command === "install" ? ["--address", "--port"] : command === "uninstall" ? ["--all", "--gone"] : []).includes(flag);
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] as string;
     if (arg.startsWith("-") && !takes(arg)) {
@@ -102,6 +104,8 @@ export function parseRelayServerFlags(command: string, argv: readonly string[]):
       flags.yes = true;
     } else if (arg === "--all") {
       flags.all = true;
+    } else if (arg === "--gone") {
+      flags.gone = true;
     } else if (arg === "--address") {
       const host = (argv[++i] ?? "").toLowerCase().replace(/^\[(.*)\]$/, "$1");
       if (!relayPlace(placeText(host, USUAL_PORT))) {
@@ -114,8 +118,6 @@ export function parseRelayServerFlags(command: string, argv: readonly string[]):
         throw new Error("--port needs a port from 1 to 65535");
       }
       flags.port = Number(value);
-    } else if (arg.startsWith("-")) {
-      throw new Error(`unknown flag ${arg} for monad relay ${command}`);
     } else if (command === "allow" && flags.name === undefined) {
       if (!RELAY_NAME.test(arg)) {
         throw new Error("monad relay allow needs the name of a computer, as monad relay status prints it there: m- and 32 letters and digits");
@@ -639,15 +641,60 @@ export async function allowComputer(deps: RelayDeps, flags: RelayFlags): Promise
   }
 }
 
+const CALLS_NONE_THEN = "monadd then calls no relay, and your phones reach this computer only at home or through Tailscale, where that is set up.";
+
+/** Has monadd call no relay, and says so, or why not. */
+async function callNone({ terminal, control, home }: RelayDeps): Promise<boolean> {
+  const ended = await control.setRelay(null);
+  if (!ended.ok) {
+    terminal.write(`${whyNot(ended)}\n`);
+    return false;
+  }
+  terminal.write("monadd calls no relay any more.\n");
+  terminal.write(noWayLeft(readAppConfig(appConfigPath({ MONAD_HOME: home })) ?? null));
+  return true;
+}
+
+/** For a server that is there no more: only this computer has something to take back. */
+async function forgetServer(deps: RelayDeps, flags: RelayFlags, target: string, saved: Saved | undefined): Promise<number> {
+  const say = (text: string): void => deps.terminal.write(`${text}\n`);
+  if (saved === undefined) {
+    say(`This computer has no note of ${target}, so there is nothing to forget. What monadd calls ends with monad device unexpose --relay.`);
+    return 1;
+  }
+  const now = await deps.control.ways();
+  if (!now.ok) {
+    say(whyNot(now));
+    return 1;
+  }
+  const isTheOne = now.ways.relay?.address === saved.address;
+  say(`This computer forgets ${target}, and nothing is done there. If the server still runs, the relay on it does too, open to everybody.`);
+  if (isTheOne) {
+    say(CALLS_NONE_THEN);
+  }
+  if (!(await agreed(deps, flags.yes, "uninstall")) || (isTheOne && !(await callNone(deps)))) {
+    return 1;
+  }
+  rmSync(savedPath(deps.home), { force: true });
+  return 0;
+}
+
 export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promise<number> {
   const { terminal, control, home } = deps;
   const say = (text: string): void => terminal.write(`${text}\n`);
   const target = serverFor(deps, flags, "uninstall");
   const ssh = deps.ssh(target);
   try {
+    if (flags.gone) {
+      return await forgetServer(deps, flags, target, await savedOf(home, ssh));
+    }
     const look = await lookAt(deps, ssh, target);
     if (!look) {
-      say("If that server is gone for good, monad device unexpose --relay is all that is left to do.");
+      say(
+        (await savedOf(home, ssh))
+          ? `If that server is gone for good: monad relay uninstall ${target} --gone has this computer forget it.`
+          : "If that server is gone for good, monad device unexpose --relay is all that is left to do.",
+      );
       return 1;
     }
     if (look.relay === "foreign" || look.relay === "foreign-folder") {
@@ -684,7 +731,7 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
       say(`This takes this computer off the relay at ${target}. It goes on for ${others(rest.length)}. --all takes it away for all of them.`);
     }
     if (isTheOne) {
-      say("monadd then calls no relay, and your phones reach this computer only at home or through Tailscale, where that is set up.");
+      say(CALLS_NONE_THEN);
     }
     if ((isThere || isTheOne) && !(await agreed(deps, flags.yes, "uninstall"))) {
       return 1;
@@ -694,13 +741,9 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
       return 1;
     }
     if (isTheOne) {
-      const ended = await control.setRelay(null);
-      if (!ended.ok) {
-        say(whyNot(ended));
+      if (!(await callNone(deps))) {
         return 1;
       }
-      say("monadd calls no relay any more.");
-      terminal.write(noWayLeft(readAppConfig(appConfigPath({ MONAD_HOME: home })) ?? null));
     } else if (isThere && calls !== undefined && saved === undefined && readSaved(home)?.address !== calls) {
       // Where no note says whose address that is, the two can only be compared by what ssh says, and that is not always what phones are told.
       say(`monadd still calls the relay at ${calls}. If that is the one that was taken off here, monad device unexpose --relay ends that.`);
@@ -788,7 +831,8 @@ export function relayUsage(): string {
     "  status [me@server]          how the relay stands from here, and with a server named also there",
     "  allow <name> [me@server]    let one more computer use it, by the name that status says there",
     "  uninstall [me@server]       take it off the server again. Where other computers use it too, only this one",
-    "            [--all]           goes, unless you pass --all",
+    "            [--all]           goes, unless you pass --all. --gone is for a server that is there no more: then",
+    "            [--gone]          only this computer forgets it",
     "  --allow <name> [--port N]   run a relay here, until you end it, for the computers that you name",
     "",
     "--yes answers the question of install, allow and uninstall.",

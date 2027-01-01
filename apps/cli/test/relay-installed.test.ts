@@ -188,12 +188,36 @@ Phones cannot reach monad here until monad device expose or monad device expose 
     expect({ code, told: told.at(-1), files: server.files(), says: text.includes("monadd") }).toEqual({ code: 0, told: "other.example.net:443", files: [], says: false });
   });
 
-  test("a server that is gone: uninstall says what is left to do, and changes nothing", async () => {
-    const { server, told, say, home } = await installed();
+  test("a server that is gone: uninstall says what is left to do and changes nothing, and with --gone this computer forgets it", async () => {
+    const { server, told, say, home, port } = await installed();
     server.set({ "ssh-fails": "" });
     const { code, text } = await say(uninstallRelay, []);
-    expect({ code, end: text.endsWith("If that server is gone for good, monad device unexpose --relay is all that is left to do.\n"), told: told.length }).toEqual({ code: 1, end: true, told: 1 });
-    expect(existsSync(join(home, "relay.json"))).toBe(true);
+    expect({ code, told: told.length, note: existsSync(join(home, "relay.json")) }).toEqual({ code: 1, told: 1, note: true });
+    expect(text).toEndWith(`If that server is gone for good: monad relay uninstall ${TARGET} --gone has this computer forget it.\n`);
+
+    server.set({ "ssh-calls": "" });
+    const no = await say(uninstallRelay, ["n"], { gone: true });
+    expect({ code: no.code, told: told.length, note: existsSync(join(home, "relay.json")) }).toEqual({ code: 1, told: 1, note: true });
+    const gone = await say(uninstallRelay, ["y"], { gone: true });
+    expect({ code: gone.code, told, note: existsSync(join(home, "relay.json")) }).toEqual({ code: 0, told: [`127.0.0.1:${port}`, null], note: false });
+    expect(gone.text).toStartWith(`This computer forgets ${TARGET}, and nothing is done there. If the server still runs, the relay on it does too, open to everybody.
+monadd then calls no relay, and your phones reach this computer only at home or through Tailscale, where that is set up.
+Go on? [y/N] 
+monadd calls no relay any more.
+`);
+    // Nobody was called: -G only reads the settings, and -O speaks to a connection of this computer that there is not.
+    expect(server.get("ssh-calls").split("\n").filter((line) => line !== "" && !/^-[GO] /.test(line))).toEqual([]);
+
+    const again = await say(uninstallRelay, [], { server: TARGET, gone: true });
+    expect(again).toEqual({ code: 1, text: `This computer has no note of ${TARGET}, so there is nothing to forget. What monadd calls ends with monad device unexpose --relay.\n` });
+  });
+
+  test("to forget a server does not end the line that monadd has to another one", async () => {
+    const { control, told, say, home, server } = await installed();
+    await control.setRelay("old.example.net:7334");
+    const { code, text } = await say(uninstallRelay, ["y"], { gone: true });
+    expect({ code, monadd: text.includes("monadd"), told: told.at(-1) }).toEqual({ code: 0, monadd: false, told: "old.example.net:7334" });
+    expect({ note: existsSync(join(home, "relay.json")), stays: server.files().length > 0 }).toEqual({ note: false, stays: true });
   });
 
   test("status says what this computer sees, and with the server what that says, and is 0 only where it is fine", async () => {
