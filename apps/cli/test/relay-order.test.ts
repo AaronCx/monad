@@ -363,6 +363,16 @@ describe.skipIf(process.platform === "win32")("a name of one's own for the serve
     expect(end.replace(/^.*To end the relay, delete.*$/m, "")).not.toMatch(GONE);
   });
 
+  test("by ssh too, also where ssh goes another way: at one port of one address there is one relay", async () => {
+    const { say, server, port, note, told } = atHome();
+    server.set({ host: "198.51.100.7" });
+    expect((await say(installRelay, ["y"], { server: TARGET, port, address: "127.0.0.1" })).code).toBe(0);
+    const { code, text } = await say(installRelay, ["y"], { server: TARGET, address: OWN_NAME });
+    expect({ code, told, note: note() }).toEqual({ code: 0, told: [`127.0.0.1:${port}`, `${OWN_NAME}:${port}`], note: { server: TARGET, address: `${OWN_NAME}:${port}`, named: true } });
+    expect(text).toContain(`\n${OWN_NAME} leads to the server that your phones know as 127.0.0.1:${port}. A phone that knows it by that goes on finding this computer there, and hears of the new name then.\n`);
+    expect(text).not.toContain("will not any more");
+  });
+
   test("keeps the way by ssh for a server that monad signed in to", async () => {
     const { order, say, server, ports, port, note, told } = atHome();
     server.set({ host: "127.0.0.1" });

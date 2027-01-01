@@ -28,7 +28,7 @@ import {
   whatChanges,
 } from "./relay-reach.ts";
 import { BUN_VERSION, type Look, parseLook, RELAY_SHA256, remoteCommand, type Rights, serverScript } from "./relay-server.ts";
-import { callOnly, callsOf, relayLines, whatStays, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
+import { callOnly, callsOf, isSilent, relayLines, whatStays, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
 import { isSshTarget, Ssh } from "./ssh.ts";
 import { isUsualStateDir } from "./starter.ts";
 import { starterHere, starterInUse } from "./starters.ts";
@@ -396,7 +396,8 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
     const elsewhere = sshAddresses.some((each) => where.addresses.includes(each)) ? undefined : sshHost;
     const moving = await movingTo(deps, now.ways, address, {
       isSame: (other) => other === saved?.address || other === at,
-      isRenamed: isHere && look.port === port && elsewhere === undefined,
+      // Where the server got another address, the one from before leads nowhere. Its relay does not answer then, and no phone finds it there.
+      isRenamed: isHere && look.port === port && elsewhere === undefined && !isSilent(relay),
       saved,
     });
     if (isTooOld(deps, moving)) {

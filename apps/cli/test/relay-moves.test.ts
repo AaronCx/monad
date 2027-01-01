@@ -161,6 +161,20 @@ The relay that Pocket has heard of last is another one than that at ${a.address}
     expect(terminal.output).toContain(`\n::1 leads to the server that your phones know as 127.0.0.1:${next}. A phone that knows it by that goes on finding this computer there, and hears of the new name then.\n`);
   });
 
+  test("by another name while nobody answers at the one that phones know, as where the server got another address: nobody is promised to be found there", async () => {
+    const s = await computer("Pocket");
+    const b = s.serverAt(B);
+    expect((await b.install()).code).toBe(0);
+    await s.asks(s.phones[0] as TestPhone, b.port);
+    process.kill(Number(b.server.get("pid")));
+    await waitFor(async () => (await s.ways()).relay?.state === "unreachable", "the end of the line");
+    b.server.set({ host: "::1" });
+    const terminal = new FakeTerminal({ answers: ["n"] });
+    expect(await installRelay({ ...b.deps(terminal), isPublic: () => true }, { ...nothing, server: B, address: "::1" })).toBe(1);
+    expect(terminal.output).toContain(`\nIt calls the relay at ${b.address} now, and will not any more. A phone that is out at this moment does not find this computer until it is at home or in Tailscale once, because it hears of the new one only there.\n`);
+    expect(terminal.output).not.toContain("your phones know as");
+  });
+
   test("that is gone, or answers nobody: uninstall says so, and with --gone this computer forgets it and calls the other one alone", async () => {
     const { a, b, places, note, noted } = await moved(1, "Pocket");
     a.server.set({ "ssh-fails": "" });
