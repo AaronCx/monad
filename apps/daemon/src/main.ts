@@ -332,6 +332,7 @@ const manager: SessionManager = new SessionManager({
     }),
   }),
   receiverOf: receiver,
+  next: nextAis,
 });
 
 const startedAt = new Date();

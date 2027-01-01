@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { type OpencodeReceiver, opencodeProviderName } from "@aaroncx/backends";
-import { aiOf, COMPANY_MARK, isPicked, modelProvider, type NextAi, type Projects, type Receiver, type RunOptions, type SessionStore } from "@aaroncx/engine";
+import { aiOf, COMPANY_MARK, isPicked, modelProvider, type NextAi, type NextAis, type Projects, type Receiver, type RunOptions, type SessionStore } from "@aaroncx/engine";
 import { type BackendState, type ModelProvider, type NextControlResponse, type NextEntry, type NextOffer, parseBackendId, type SessionRecord } from "@aaroncx/protocol";
 import { type Computer, type Harnesses, inOwnLoop, type ListedHarness } from "./harnesses.ts";
 
@@ -9,18 +9,6 @@ import { type Computer, type Harnesses, inOwnLoop, type ListedHarness } from "./
  * gets a chat on each of them as the computer is set up now, and whether one could go on with it at this moment. And the list as the
  * computer and a phone read it.
  */
-
-/** What the engine asks before another AI goes on with a chat. `ai` is what that one runs on, as an entry of the list has it. */
-export interface NextAis {
-  /** Whether the list is for this chat at all. */
-  allows(record: SessionRecord): boolean;
-  /** The mark and the sentence as they are now, to hold against those that the person agreed to. Undefined where nobody would get it. */
-  receiverOf(ai: RunOptions): Receiver | undefined;
-  /** What goes into "..., so qwen3:8b goes on" of one that is passed over: "is not signed in". Undefined where it can go on. */
-  whyNotNow(ai: RunOptions, message: { hasPicture: boolean }): Promise<string | undefined>;
-  /** The text without the keys of monad's own models. */
-  clean(text: string): string;
-}
 
 export interface NextListOptions {
   store: SessionStore;
