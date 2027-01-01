@@ -785,6 +785,11 @@ describe("what a line says", () => {
   });
 });
 
+/** What the sentences say of commands, wherever the chat had a call. */
+const NOT_RUNNING =
+  "What an AI ran in the background with its own tool was ended when the chat went from it to another AI, also where a line says that it runs. Its process number can be another program's by now. " +
+  'A command that detached itself, with "&" or "nohup" for one, may still run.';
+
 describe("the sentences around it", () => {
   const events = log(
     wrote("one"),
@@ -808,7 +813,7 @@ describe("the sentences around it", () => {
       "[monad: this chat was with Claude before, which reached its limit. You go on with it. Below is a record, one JSON object in each line.",
     );
     expect(tail).toBe(
-      '[monad: Claude had begun with the message below. Lines with "now" are what was done for it. "unknown" was cut off and may have had an effect. A command that was started may still run. Look at how things are first, and repeat nothing that is done.]',
+      `[monad: Claude had begun with the message below. Lines with "now" are what was done for it. "unknown" was cut off and may have had an effect. ${NOT_RUNNING} Look at how things are first, and repeat nothing that is done.]`,
     );
   });
 
@@ -833,8 +838,60 @@ describe("the sentences around it", () => {
   test("with a new message below: the last one of the record is finished or not", () => {
     expect(story(events.slice(0, 3)).tail).toBe("[monad: The message below is a new one.]");
     expect(story(events, { situation: { kind: "later", unfinished: true } }).tail).toBe(
-      '[monad: The message below is a new one. The last message in the record was not finished. "unknown" was cut off and may have had an effect. A command that was started may still run. Look at how things are first, and repeat nothing that is done.]',
+      `[monad: The message below is a new one. The last message in the record was not finished. "unknown" was cut off and may have had an effect. ${NOT_RUNNING} Look at how things are first, and repeat nothing that is done.]`,
     );
+  });
+
+  test("what an AI had in the background was ended with it, and what detached itself may still run, however long ago that was", () => {
+    const output = "Command running in background with ID: b1. Output is being written to: /tmp/b1.output";
+    const claudes = [
+      wrote("start it"),
+      update("tool_call", {
+        ...claudeMeta("Bash"),
+        toolCallId: "1",
+        title: "npm run dev",
+        kind: "execute",
+        rawInput: { command: "npm run dev", run_in_background: true },
+      }),
+      update("tool_call_update", { ...claudeMeta("Bash"), toolCallId: "1", status: "completed", content: content(output) }),
+      said("It runs."),
+      ended(),
+      wrote("now the tests"),
+    ];
+    // The answer was finished, so nothing else says that what it left behind does not run.
+    const before = story(log(...claudes), { situation: { kind: "limit", prompt: 6 } });
+    expect(before.lines[1]).toEqual({ who: "Claude", did: "npm run dev", gave: output, end: "completed" });
+    expect(before.tail).toBe(
+      `[monad: Claude had begun with the message below. Nothing is known that was done for it. ${NOT_RUNNING}]`,
+    );
+    // monad's own loop says how to stop it, and by now its number can be that of another program.
+    const own = log(
+      update("tool_call", {
+        toolCallId: "call_1",
+        title: "./serve (background)",
+        name: "shell",
+        kind: "execute",
+        rawInput: { command: "./serve", background: true },
+        status: "completed",
+        content: content("started in the background: pid 4711, output in /tmp/x. Stop it with kill -- -4711."),
+      }),
+    );
+    expect(story(own).tail).toBe(`[monad: The message below is a new one. ${NOT_RUNNING}]`);
+    // One that is back has the call in its own conversation, and not in the record.
+    const back = story(log(...claudes, said("They pass."), ended()), {
+      situation: { kind: "return", answered: true, unfinished: false },
+      behind: 6,
+      ais: [
+        { from: 1, name: "Claude" },
+        { from: 7, name: "Codex" },
+      ],
+    });
+    expect(back.lines).toEqual([{ who: "Codex", said: "They pass." }]);
+    expect(back.tail).toBe(
+      `[monad: The message below is a new one. ${NOT_RUNNING.replace("a line says", "a line or your own conversation says")}]`,
+    );
+    // Without any call there was no command.
+    expect(story(log(wrote("hi"), said("hi"))).tail).toBe("[monad: The message below is a new one.]");
   });
 
   test("at the return: what became of its last message, and which files were changed", () => {

@@ -752,14 +752,29 @@ interface Frame {
   /** Whether anything was done for the message that goes on. */
   hasNow: boolean;
   hasUnknown: boolean;
+  /** Whether the log has any call, also one that is not in the record. Without one there was no command. */
+  hasCalls: boolean;
   hasChanged: boolean;
 }
+
+/**
+ * What became of the commands of a chat. Each AI had a program of its own, which ended as the chat went to another one, and what its
+ * tool ran in the background ended with it. Only the text of a command can hint at one that detached itself, and such a one lives on.
+ * So the sentences say it of all, also where the answer was finished long ago: a call that began one of them is "completed", and what
+ * it gave says that it runs. monad's own loop also says there by which number to stop it.
+ */
+const aboutCommands = (isBack: boolean): string[] => [
+  "What an AI ran in the background with its own tool was ended when the chat went from it to another AI,",
+  `also where a line${isBack ? " or your own conversation" : ""} says that it runs.`,
+  "Its process number can be another program's by now.",
+  'A command that detached itself, with "&" or "nohup" for one, may still run.',
+];
 
 /** The sentences before the record and behind it. They are fixed but for the name of a harness, and have nothing of the log. */
 function frameOf(
   { situation, before, behind }: StoryOptions,
   sha256: string,
-  { hasNow, hasUnknown, hasChanged }: Frame,
+  { hasNow, hasUnknown, hasCalls, hasChanged }: Frame,
 ): { head: string; end: string; tail: string } {
   const other = harnessName(before);
   const end = `[End of record ${sha256}]`;
@@ -799,9 +814,8 @@ function frameOf(
           ...(situation.unfinished ? ["The last message in the record was not finished."] : []),
         ]),
     ...(hasUnknown ? ['"unknown" was cut off and may have had an effect.'] : []),
-    ...(isUnfinished
-      ? ["A command that was started may still run. Look at how things are first, and repeat nothing that is done."]
-      : []),
+    ...(hasCalls ? aboutCommands(situation.kind === "return" || behind > 0) : []),
+    ...(isUnfinished ? ["Look at how things are first, and repeat nothing that is done."] : []),
     ...(hasChanged
       ? [
           "The last line of the record names files that were changed since you had this chat.",
@@ -935,7 +949,8 @@ export function storyOf(events: readonly (LogEntry & { seq: number })[], options
   const texts = shownWith(options);
   const handed = situation.kind === "limit" ? situation.prompt : Number.POSITIVE_INFINITY;
   const isNow = ({ seq }: Entry) => seq > handed;
-  const told = entriesOf(events, options.ais).filter((entry) => {
+  const all = entriesOf(events, options.ais);
+  const told = all.filter((entry) => {
     if (entry.last <= behind || entry.seq === handed) {
       return false;
     }
@@ -980,7 +995,12 @@ export function storyOf(events: readonly (LogEntry & { seq: number })[], options
     return lineOf({ who, [field]: fitted(text, Math.min(share.text, most - width({ who, [field]: "", ...now }))), ...now });
   };
 
-  const longest = frameOf(options, sha256Hex(""), { hasNow: true, hasUnknown: true, hasChanged: true });
+  const longest = frameOf(options, sha256Hex(""), {
+    hasNow: true,
+    hasUnknown: true,
+    hasCalls: true,
+    hasChanged: true,
+  });
   const space = room - (longest.head.length + longest.end.length + longest.tail.length + 3);
   const changed =
     situation.kind === "return" ? changedLine(entries, texts, Math.min(CHANGED_MAX, Math.floor(space / 8))) : undefined;
@@ -995,6 +1015,7 @@ export function storyOf(events: readonly (LogEntry & { seq: number })[], options
   const { head, end, tail } = frameOf(options, sha256Hex(record), {
     hasNow: entries.some(isNow),
     hasUnknown: lines.some((line) => /"end":"unknown"(?:,"now":true)?\}$/.test(line)),
+    hasCalls: all.some(({ kind }) => kind === "did"),
     hasChanged: changed !== undefined,
   });
   return [head, record, end, tail].join("\n");
