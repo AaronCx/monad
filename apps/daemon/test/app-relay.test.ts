@@ -117,8 +117,8 @@ async function openPairing(door: AppDoor): Promise<{ id: string; link: ProofPair
 }
 
 /** Pairs a phone over the listener behind Tailscale. */
-async function pairedPhone(door: AppDoor, name = "Pocket"): Promise<TestPhone> {
-  const { id, link, port } = await openPairing(door);
+async function pairedPhone(door: AppDoor, name = "Pocket", opened = openPairing(door)): Promise<TestPhone> {
+  const { id, link, port } = await opened;
   const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${port}`, name, keyKind: "secure-enclave", login: LOGIN, host: HOST });
   await phone.pair(link);
   await phone.collect();
@@ -653,5 +653,52 @@ describe("what the computer hears when it names one", () => {
     const next = openDoor(dir);
     const { body } = await next.door.setRelay("127.0.0.1:1");
     expect(body).toEqual({ home: false, ways: [], relay: { address: "127.0.0.1:1", state: "unreachable", error: expect.stringContaining("is missing: put it back, or pair every phone again") } });
+  });
+
+  test("with a new file of keys the name is that of the next phone's, also in the minute in which the door still answers with the old ones", async () => {
+    const ends = [
+      async (door: AppDoor) => door.revoke((await pairedPhone(door)).deviceId as string, "computer"),
+      async (door: AppDoor) => door.pairings.cancel((await openPairing(door)).id),
+    ];
+    for (const end of ends) {
+      const { dir, name } = tempHome();
+      const path = appKeysPath({ MONAD_HOME: dir });
+      const { door } = openDoor(dir);
+      await end(door);
+      await door.refresh();
+      expect(door.port).toBeDefined();
+      rmSync(path);
+      const { relay: told } = (await door.setRelay("127.0.0.1:1")).body as WaysResponse;
+      const next = relayName(ensureAppKeys(path).signKey);
+      expect(next).not.toBe(name);
+      expect(told).toEqual({ address: "127.0.0.1:1", name: next, state: "nobody_paired" });
+      // A relay that runs with it lets the computer in once the next phone is paired.
+      await door.setRelay((await openRelay(next)).address);
+      await pairedPhone(door, "Next");
+      await waitFor(() => standing(door) === "connected", "the line");
+    }
+  });
+
+  test("so it is while the line of the last phone still stands, and that one hears of its removal all the same", async () => {
+    const { dir, door, far, relay } = await paired();
+    const path = appKeysPath({ MONAD_HOME: dir });
+    door.revoke(far.deviceId as string, "computer");
+    rmSync(path);
+    const { body } = await door.setRelay(relay.address);
+    expect(body).toMatchObject({ relay: { name: relayName(ensureAppKeys(path).signKey), state: "connected" } });
+    expect(said(await far.machine())).toEqual(refused(401, "device_revoked"));
+  });
+
+  test("a phone that is about to pair knows the keys of its code, so until then the name stays that of these", async () => {
+    const { dir, name } = tempHome();
+    const relay = await openRelay(name);
+    const { door } = openDoor(dir);
+    const opened = openPairing(door);
+    await opened;
+    rmSync(appKeysPath({ MONAD_HOME: dir }));
+    expect((await door.setRelay(relay.address)).body).toMatchObject({ relay: { name, state: "nobody_paired" } });
+    await pairedPhone(door, "Next", opened);
+    await waitFor(() => standing(door) === "connected", "the line");
+    expect(door.waysNow().relay?.name).toBe(name);
   });
 });

@@ -276,13 +276,17 @@ export class AppDoor {
     if (address === undefined) {
       return undefined;
     }
-    let name: string | undefined;
-    try {
-      const keys = this.opening?.keys ?? readAppKeys(this.keysPath);
-      name = keys && relayName(keys.signKey);
-    } catch {
-      // What is wrong with the file is in the reason below: without it the app listener does not start either.
+    let keys = this.opening?.keys;
+    // Who is paired or pairs knows those that the door answers with. In the minute behind the last one the file can have others
+    // by now, and the next phone will know these.
+    if (!keys || (this.devices.activeCount() === 0 && !this.pairings.canPair())) {
+      try {
+        keys = readAppKeys(this.keysPath) ?? keys;
+      } catch {
+        // What is wrong with the file is in the reason below: without it the app listener does not start either.
+      }
     }
+    const name = keys && relayName(keys.signKey);
     const down: Pick<RelayStanding, "state" | "error"> =
       this.devices.activeCount() > 0
         ? { state: "unreachable", error: this.relayError ?? this.listenError ?? "it is not running" }

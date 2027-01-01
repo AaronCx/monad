@@ -134,9 +134,13 @@ export class PairingBook {
 
   /** Whether the door has to be open for a pairing: for one that can still pair, and a minute longer for its refusal. */
   needsDoor(): boolean {
+    return this.canPair() || (this.current !== undefined && this.justEnded(this.current));
+  }
+
+  /** Whether a pairing is open that can still make its device. */
+  canPair(): boolean {
     this.expire();
-    const pairing = this.current;
-    return pairing !== undefined && (LIVE.includes(pairing.state) || this.justEnded(pairing));
+    return this.current !== undefined && LIVE.includes(this.current.state);
   }
 
   /**
