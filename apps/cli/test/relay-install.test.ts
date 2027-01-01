@@ -186,6 +186,7 @@ It leaves port ${old}. Each other computer that uses it has to be told: monad de
 `);
     expect(text).not.toContain("fetch Bun");
     expect(text).toContain("It calls the relay at old.example.net:7334 now, and will not any more. A phone that is out at this moment does not find this computer until it is at home or in Tailscale once,");
+    expect(text).toContain("\nIf that one is on another server, it goes on running there until you stop it.\n");
   });
 });
 
@@ -395,7 +396,7 @@ When the port is open, run the same again: monad relay install ${TARGET} --addre
     const { server, deps, terminal } = around(control, { answers: ["y", "y"] });
     server.set({ "curl-fails": "" });
     expect(await installRelay(deps(), { ...nothing, server: TARGET, address: "127.0.0.1" })).toBe(1);
-    expect(terminal.output).toEndWith("That did not work. Above is what the server said. The same command can be run again, and monad relay uninstall makes sure that nothing is left there.\n");
+    expect(terminal.output).toEndWith(`That did not work. Above is what the server said. The same command can be run again, and monad relay uninstall ${TARGET} makes sure that nothing is left there.\n`);
     expect(await uninstallRelay(deps(), { ...nothing })).toBe(0);
     expect(terminal.output).toEndWith(`There is no relay at ${TARGET}.\n`);
     expect({ told, files: server.files() }).toEqual({ told: [], files: [] });

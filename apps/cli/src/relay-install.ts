@@ -273,13 +273,17 @@ interface Put {
   elsewhere?: string;
   /** What monadd calls now. */
   before?: string;
+  /** The other server that install was at before. What it put there stays until somebody takes it off. */
+  left?: string;
+  /** Install was at this server before. */
+  isKnown: boolean;
   /** The command, to run it once more. */
   again: string;
 }
 
 /** What the person reads before the yes. */
 function plan(
-  { look, host, port, target, mine, before, elsewhere, onlyIPv6 }: Pick<Put, "look" | "host" | "port" | "target" | "before" | "elsewhere"> & { mine: boolean; onlyIPv6: boolean },
+  { look, host, port, target, mine, before, left, isKnown, elsewhere, onlyIPv6 }: Omit<Put, "address" | "addresses" | "again"> & { mine: boolean; onlyIPv6: boolean },
 ): string {
   const there = look.computers.length - (mine ? 1 : 0);
   const script = Math.round(serverScript().length / 1024);
@@ -321,7 +325,11 @@ function plan(
       ? []
       : [
           `It calls the relay at ${before} now, and will not any more. A phone that is out at this moment does not find this computer until it is at home or in Tailscale once, because it hears of the new one only there.`,
+          ...(left === undefined && !isKnown ? ["If that one is on another server, it goes on running there until you stop it."] : []),
         ]),
+    ...(left === undefined
+      ? []
+      : [`What monad put on ${left} is not taken off by that: a relay there goes on running and stays open to everybody, also when nobody uses it. Once your phones know the new one: monad relay uninstall ${left}`]),
     "",
     `Everybody in the internet can knock at port ${port} of the server. Only the computers that you name get a line there, and only phones that you paired get through to them.`,
     "Whoever runs the server, and whoever listens on the way to it, can see when you and this computer talk, how much, and both network addresses. Never what.",
@@ -406,7 +414,7 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       say(`ssh does not take ${target}.`);
       return 1;
     }
-    const saved = await savedOf(home, ssh);
+    const [note, saved] = [readSaved(home), await savedOf(home, ssh)];
     const named = flags.address ?? (saved?.named ? relayPlace(saved.address)?.host : undefined);
     const host = named ?? sshHost;
     const where = await publicPlace(target, host, deps.isPublic);
@@ -449,6 +457,8 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       addresses: where.addresses,
       elsewhere: sshAddresses.some((each) => where.addresses.includes(each)) ? undefined : sshHost,
       before: now.ways.relay?.address,
+      left: saved === undefined ? note?.server : undefined,
+      isKnown: saved !== undefined,
       again: `monad relay install ${target}${flags.address === undefined ? "" : ` --address ${host}`}`,
     };
     const keys = keysOf(home);
@@ -458,13 +468,22 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       return 1;
     }
     const name = await ownName(deps);
-    // Before the server is touched: uninstall finds its way there then, also when this breaks off.
-    replaceOwnFile(savedPath(home), `${JSON.stringify({ server: target, address, ...(named === undefined ? {} : { named: true }) } satisfies Saved, null, 2)}\n`);
+    const keep = (): void =>
+      replaceOwnFile(savedPath(home), `${JSON.stringify({ server: target, address, ...(named === undefined ? {} : { named: true }) } satisfies Saved, null, 2)}\n`);
+    // The first one before the server is touched: uninstall finds its way there then, also when this breaks off. Any other one only when
+    // monadd calls this relay: until then the note is of the one that it does call.
+    if (note === undefined) {
+      keep();
+    }
     if (!(await change(deps, ssh, look, ["install", String(port), name]))) {
-      say("That did not work. Above is what the server said. The same command can be run again, and monad relay uninstall makes sure that nothing is left there.");
+      say(`That did not work. Above is what the server said. The same command can be run again, and monad relay uninstall ${target} makes sure that nothing is left there.`);
       return 1;
     }
-    return await tellMonadd(deps, put);
+    const code = await tellMonadd(deps, put);
+    if (code === 0) {
+      keep();
+    }
+    return code;
   } finally {
     await ssh.close();
   }
@@ -483,7 +502,7 @@ async function ownName({ control, home }: RelayDeps): Promise<string> {
 /** Behind a relay that runs: whether it is reached, and then what monadd and the person do with it. */
 async function tellMonadd(deps: RelayDeps, put: Put): Promise<number> {
   const { terminal, control } = deps;
-  const { target, host, port, address, addresses, elsewhere, before, again } = put;
+  const { target, host, port, address, addresses, elsewhere, before, left, again } = put;
   const say = (text: string): void => terminal.write(`${text}\n`);
   say("Asking the relay from this computer.");
   const answers = await askRelay(addresses, port, { forMs: deps.askForMs });
@@ -541,6 +560,9 @@ async function tellMonadd(deps: RelayDeps, put: Put): Promise<number> {
   }
   say(PHONE_STEPS.join("\n"));
   say("");
+  if (left !== undefined) {
+    say(`What monad put on ${left} is still there, and a relay there is open to everybody. Once your phones have heard of this one, take it off: monad relay uninstall ${left}`);
+  }
   say("For another computer of yours, run the same there. Or run monad relay status there, which says its name, and here monad relay allow <name>.");
   return 0;
 }
@@ -633,7 +655,8 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
     const now = await control.ways();
     const calls = now.ok ? now.ways.relay?.address : undefined;
     const saved = await savedOf(home, ssh);
-    const isTheOne = calls !== undefined && calls === (await addressThere(saved, ssh, look));
+    // The note can be of the port before, when the relay went to another one and was not reached there.
+    const isTheOne = calls !== undefined && [saved?.address, await addressThere(saved, ssh, look)].includes(calls);
     const isThere = look.relay === "ours";
     const all = rest.length === 0 || flags.all;
     const no = isThere ? whyNoRights(look, target, terminal.interactive) : undefined;
@@ -668,8 +691,8 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
       }
       say("monadd calls no relay any more.");
       terminal.write(noWayLeft(readAppConfig(appConfigPath({ MONAD_HOME: home })) ?? null));
-    } else if (isThere && calls !== undefined && saved === undefined) {
-      // Without a note the two can only be compared by what ssh says, and that is not always what phones are told.
+    } else if (isThere && calls !== undefined && saved === undefined && readSaved(home)?.address !== calls) {
+      // Where no note says whose address that is, the two can only be compared by what ssh says, and that is not always what phones are told.
       say(`monadd still calls the relay at ${calls}. If that is the one that was taken off here, monad device unexpose --relay ends that.`);
     }
     if (saved !== undefined) {
@@ -781,7 +804,7 @@ export async function cmdRelayServer(argv: string[]): Promise<number> {
   const home = monadStateDir();
   // Ctrl-C while ssh or monad works: the shared connection is not to outlive this.
   terminal.onInterrupt(() => {
-    terminal.write(`\nStopped.${command === "install" ? " To go on, run the same again. To have nothing left of it on the server, run monad relay uninstall." : ""}\n`);
+    terminal.write(`\nStopped.${command === "install" ? ` To go on, run the same again. To have nothing left of it on the server, run monad relay uninstall ${flags.server}.` : ""}\n`);
     void Promise.all([...open].map((ssh) => ssh.close())).finally(() => process.exit(130));
   });
   const control = daemonPairingControl(await ensureDaemon());

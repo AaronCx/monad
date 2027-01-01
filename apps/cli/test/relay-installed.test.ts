@@ -109,6 +109,46 @@ Phones cannot reach monad here until monad device expose or monad device expose 
     expect(told).toEqual([note.address, note.address, note.address]);
   });
 
+  test("a second server: the note is of the first one until the new one was reached, and the person reads that it goes on and how to take it off", async () => {
+    const { server, home, control, told, port, say } = await installed();
+    const other = "root@b.example.net";
+    server.set({ elsewhere: other });
+    const second = around(control, { home });
+    second.server.set({ elsewhere: TARGET, "curl-fails": "" });
+    const next = ownPort();
+    const note = () => JSON.parse(readFileSync(join(home, "relay.json"), "utf8"));
+    const first = { server: TARGET, address: `127.0.0.1:${port}`, named: true };
+    const install = async () => {
+      const terminal = new FakeTerminal({ answers: ["y"] });
+      const code = await installRelay(second.deps(terminal), { ...nothing, server: other, address: "127.0.0.1", port: next });
+      return { code, text: terminal.output };
+    };
+    const failed = await install();
+    expect({ code: failed.code, note: note(), told }).toEqual({ code: 1, note: first, told: [first.address] });
+    expect(failed.text).toEndWith(`The same command can be run again, and monad relay uninstall ${other} makes sure that nothing is left there.\n`);
+
+    second.server.set({ "curl-fails": undefined });
+    const { code, text } = await install();
+    expect({ code, note: note(), told }).toEqual({ code: 0, note: { server: other, address: `127.0.0.1:${next}`, named: true }, told: [first.address, `127.0.0.1:${next}`] });
+    const [plan = "", end = ""] = text.split("Go on? [y/N] ");
+    expect(plan).toContain(`\nWhat monad put on ${TARGET} is not taken off by that: a relay there goes on running and stays open to everybody, also when nobody uses it. Once your phones know the new one: monad relay uninstall ${TARGET}\n`);
+    expect(end).toContain(`\nWhat monad put on ${TARGET} is still there, and a relay there is open to everybody. Once your phones have heard of this one, take it off: monad relay uninstall ${TARGET}\n`);
+
+    // As it says: monadd stays with the new one, and nothing has to be said of that.
+    const off = await say(uninstallRelay, ["y"], { server: TARGET });
+    expect({ code: off.code, monadd: off.text.includes("monadd"), files: server.files(), told: told.length, note: note().server }).toEqual({ code: 0, monadd: false, files: [], told: 2, note: other });
+  });
+
+  test("a relay that moved to a port that is closed: uninstall ends the line that monadd still has to the port before", async () => {
+    const { server, told, say, port } = await installed();
+    server.set({ closed: "" });
+    const next = ownPort();
+    expect((await say(installRelay, ["y"], { server: TARGET, port: next })).code).toBe(1);
+    expect(readFileSync(server.unit, "utf8")).toContain(` --port ${next} `);
+    expect((await say(uninstallRelay, ["y"])).code).toBe(0);
+    expect(told).toEqual([`127.0.0.1:${port}`, null]);
+  });
+
   test("uninstall knows the server also by another name that ssh has for it", async () => {
     const { told, say, home, server, port } = await installed();
     const { code, text } = await say(uninstallRelay, ["y"], { server: "srv" });
