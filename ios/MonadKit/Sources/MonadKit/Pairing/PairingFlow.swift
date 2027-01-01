@@ -234,8 +234,7 @@ public struct PairingFlow: Sendable {
     private var current = State.opening
     /// As the Keychain has it, but for a door or addresses at home that could not be written.
     private var item: PairingItem?
-    /// Where the computer answered last, when that was at home. Nil also before its first answer to this code since the app was started.
-    private var place: HomeAddress?
+    private var place = Place.unknown
     private var isLate = false
     private var candidate: Candidate?
     /// The code that could not be taken last. The camera sees it many times in a second.
@@ -252,6 +251,14 @@ public struct PairingFlow: Sendable {
     private var awaited: (number: Int, what: Awaited)?
     /// What a tap does.
     private var held: Held?
+
+    /// Where the computer answered last.
+    private enum Place: Equatable {
+        /// Nowhere yet, to this code and since the app was started.
+        case unknown
+        case home(HomeAddress)
+        case tailnet
+    }
 
     /// A code that was read, before it takes the place of the one that is there.
     private struct Candidate {
@@ -304,15 +311,21 @@ public struct PairingFlow: Sendable {
     public var isHeld: Bool { held != nil || state == .opening && trouble != nil }
     /// Whom the person pairs with, by where the answer came from. At home only the key was compared, and whoever makes a false code writes his own key
     /// into it and any name that he likes. So it is the address there, which stands beside the code on the computer too. Through Tailscale it is the name,
-    /// and the system has checked that.
-    public var host: String? { item.map { place?.host ?? $0.link.host } }
-    /// What the code calls the computer, where that answers at home and so nobody has checked it.
-    public var uncheckedName: String? { place == nil ? nil : item?.link.name }
-    /// False while `host` is a list of addresses.
-    public var hasOneName: Bool {
-        guard let link = item?.link, place == nil else { return true }
-        return link.name != nil || link.homes.count == 1
+    /// and the system has checked that. Before anybody answered it is every place that the code leads to.
+    public var host: String? {
+        item.map { item in
+            switch place {
+            case .unknown: item.link.places
+            case .home(let address): address.host
+            case .tailnet: item.link.host
+            }
+        }
     }
+    private var home: HomeAddress? { if case .home(let address) = place { address } else { nil } }
+    /// What the code calls the computer, where that answers at home and so nobody has checked it.
+    public var uncheckedName: String? { home == nil ? nil : item?.link.name }
+    /// False while `host` is a list of places.
+    public var hasOneName: Bool { place != .unknown || item?.link.hasOnePlace ?? true }
     /// Whether this is the code that is under way, in either of its two texts. Whoever looked for another one has only found that one again.
     /// False while it has addresses at home that the phone cannot keep yet: the camera goes on, and sees it once more a moment later.
     public func has(_ text: String, from source: CodeSource = .text) -> Bool {
@@ -368,7 +381,7 @@ public struct PairingFlow: Sendable {
         case .answered(let answer, let door, let home, let number):
             guard case .answer(let question) = came(number) else { return [] }
             // Without a signature it can be a word of Tailscale's, as a 502 is, and that says nothing of who the computer is.
-            if home != nil || answer.isSigned { place = home }
+            if let home { place = .home(home) } else if answer.isSigned { place = .tailnet }
             return learn(door) + take(answer, to: question, door, isAtHome: home != nil)
         case .pauseIsOver(let number): return came(number) == nil ? [] : ask()
         case .entered(let text): return enter(text)
@@ -512,7 +525,7 @@ public struct PairingFlow: Sendable {
         ended.add(mark)
         last = why.map { (mark, $0) }
         (isMarkMissing, isItemLeft) = (true, true)
-        (self.item, place, isLate, awaited, held, trouble) = (nil, nil, false, nil, nil, nil)
+        (self.item, place, isLate, awaited, held, trouble) = (nil, .unknown, false, nil, nil, nil)
     }
 
     /// The mark first, then the item goes: the same code would begin anew otherwise. What does not work now is done when the app is
@@ -663,7 +676,7 @@ public struct PairingFlow: Sendable {
         case .paired(let deviceId):
             // Only the approval key makes a device.
             guard isOut else { return end(.notByUs) }
-            guard let record = PairingRecord(item, deviceId: deviceId, at: place) else { return hold(.ask, .unreadable) }
+            guard let record = PairingRecord(item, deviceId: deviceId, at: home) else { return hold(.ask, .unreadable) }
             (current, trouble) = (.recording, nil)
             return [.writeRecord(record, number: wait(for: .record(record)))]
         case .requested(let random):
