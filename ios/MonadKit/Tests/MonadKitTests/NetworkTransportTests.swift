@@ -33,9 +33,7 @@ final class Server: @unchecked Sendable {
         self.answer = answer
         self.bodyTaken = bodyTaken
         (closings, closed) = AsyncStream.makeStream()
-        let parameters = NWParameters(tls: tls)
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        listener = try NWListener(using: parameters)
+        listener = try listening(NWParameters(tls: tls))
     }
 
     func start() async throws -> URL {
@@ -83,6 +81,15 @@ final class Server: @unchecked Sendable {
         listener.cancel()
         lock.withLock { connections }.forEach { $0.cancel() }
     }
+}
+
+/// A listener on this device, at any port that is free. What comes in has a context of its own. In the one that all share, macOS keeps the two ends of each
+/// connection that came in, and a connection to where that one came from goes out from the same port here. As soon as a listener of these tests gets the port
+/// of an earlier client, that fails with "Address already in use", and NWConnection waits for good.
+func listening(_ parameters: NWParameters) throws -> NWListener {
+    parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+    parameters.setPrivacyContext(NWParameters.PrivacyContext(description: "listening"))
+    return try NWListener(using: parameters)
 }
 
 func send(_ text: String, _ connection: NWConnection) {
