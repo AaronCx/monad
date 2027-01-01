@@ -10,11 +10,16 @@ const MINUTE = 60_000;
 const NOON = Date.parse("2027-01-01T12:00:00Z");
 const at = (minutes: number) => new Date(NOON + minutes * MINUTE).toISOString();
 
-/** A clock that stands still until the test lets time pass. */
+/** A clock that stands still until the test lets time pass. What it shows can be set, as on any computer, and its time goes on all the same. */
 class OwnClock {
-  private at = NOON;
+  private at = 5_000;
+  private ahead = NOON - this.at;
   timers: Array<{ at: number; run: () => void }> = [];
   now = () => this.at;
+  date = () => this.at + this.ahead;
+  setBy(minutes: number): void {
+    this.ahead += minutes * MINUTE;
+  }
   after = (ms: number, run: () => void) => {
     const timer = { at: this.at + ms, run };
     this.timers.push(timer);
@@ -237,6 +242,45 @@ describe("a question that waits", () => {
     sessions.asks("a");
     await clock.pass(0);
     expect(await awake.now()).toMatchObject({ held: true, needs: [{ kind: "questions", count: 1, until: at(30) }] });
+  });
+});
+
+describe("a clock that somebody sets, or that is put right by itself", () => {
+  const HOURS = 60;
+
+  test("makes nothing last longer when it is put back: no request, no question and no moment", async () => {
+    const needed = [
+      { begins: ({ awake }: ReturnType<typeof setup>) => awake.phoneAsked(), minutes: 10 },
+      { begins: ({ sessions }: ReturnType<typeof setup>) => sessions.asks("a"), minutes: 30 },
+      {
+        begins: async ({ awake, sessions }: ReturnType<typeof setup>) => {
+          sessions.begins("a");
+          await awake.now();
+          sessions.ends("a");
+        },
+        minutes: 0,
+      },
+    ];
+    for (const { begins, minutes } of needed) {
+      const made = setup({ power: { source: "battery", percent: 90 } });
+      await begins(made);
+      await made.awake.now();
+      made.clock.setBy(-5 * HOURS);
+      await made.clock.pass(minutes + 0.5);
+      expect({ minutes, held: made.held() }).toEqual({ minutes, held: 1 });
+      await made.clock.pass(2);
+      expect({ minutes, held: made.held(), timers: made.clock.timers.length }).toEqual({ minutes, held: 0, timers: 0 });
+    }
+  });
+
+  test("lets go of nothing when it is put ahead, and says the end as it shows it", async () => {
+    const { awake, clock, held } = setup();
+    awake.phoneAsked();
+    await clock.pass(0);
+    clock.setBy(5 * HOURS);
+    await clock.pass(9);
+    expect(held()).toBe(1);
+    expect((await awake.now()).needs).toEqual([{ kind: "phone", until: at(5 * HOURS + 10) }]);
   });
 });
 

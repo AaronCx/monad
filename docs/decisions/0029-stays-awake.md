@@ -21,7 +21,8 @@ When does monadd keep its computer from falling asleep, by what means, and when 
   a pairing, not a stranger in the network, not a request that somebody sends again, not a phone that was removed. Otherwise anybody near could drain a laptop.
 
 A minute or two follow the last of them, so that nothing is let go and taken again between two turns. An open event stream alone does not count: behind
-`tailscale serve` monadd cannot tell a phone that reads from one that vanished.
+`tailscale serve` monadd cannot tell a phone that reads from one that vanished. All of these minutes are reckoned with a time that only goes forward, and not with the
+computer's clock: when that is put back by five hours, ten minutes stay ten.
 
 **Three words.** `monad daemon awake` says how it is now and why. `turns`, the default, is the above. `always` holds for as long as the computer is plugged in,
 for one that is to be there for the phone at any time. `never` switches all of it off. The word is in `$MONAD_HOME/awake.json`, a file of its

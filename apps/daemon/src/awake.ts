@@ -26,13 +26,17 @@ const LOOK_MS = MINUTE_MS;
 
 /** The time, and the means to be called later. Tests have one of their own. */
 export interface Clock {
+  /** What every end is reckoned with. It only goes forward: with the computer's clock, one that is put back would make each last longer. */
   now(): number;
+  /** What the computer's clock shows now, for the time at which an end is said to come. */
+  date(): number;
   /** Calls `run` after so long, unless the function that it returns is called before. */
   after(ms: number, run: () => void): () => void;
 }
 
 const systemClock: Clock = {
-  now: () => Date.now(),
+  now: () => performance.now(),
+  date: () => Date.now(),
   after: (ms, run) => {
     const timer = setTimeout(run, ms);
     return () => clearTimeout(timer);
@@ -175,7 +179,7 @@ export class Awake {
       await this.letGo();
     } else if ((depends || needs.length > 0) && !this.next) {
       // Otherwise something came since it was counted, and the next look is there already.
-      const ends = needs.flatMap((need) => ("until" in need ? [Date.parse(need.until) - this.clock.now()] : []));
+      const ends = needs.flatMap((need) => ("until" in need ? [Date.parse(need.until) - this.clock.date()] : []));
       this.lookIn(Math.max(0, Math.min(LOOK_MS, ...ends)));
     }
   }
@@ -183,7 +187,7 @@ export class Awake {
   /** What needs the computer now. The moment behind the last need is one too. */
   private count(): AwakeNeed[] {
     const now = this.clock.now();
-    const until = (at: number): string => new Date(at).toISOString();
+    const until = (at: number): string => new Date(this.clock.date() + at - now).toISOString();
     const needs: AwakeNeed[] = [];
     const asking = new Set(this.options.sessions.questions().map(({ sessionId }) => sessionId));
     for (const id of this.lastOf.keys()) {
