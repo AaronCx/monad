@@ -60,8 +60,9 @@ days, and runs on battery. Its priority is that of a program somebody starts: a 
 stands there, and stays as long as it runs: Windows then sees a task at work, and the code that monadd ended with. It does not load the daemon and takes a third
 of its memory. Where a monadd runs already, or the file is gone, it ends with 0, so the task is not shown as failed.
 
-**No window.** Windows opens a console window for each program that is made for a console, where nobody has one. So `monadd.exe` is built without (`--windows-hide-console`, which
-only a Bun on Windows takes), and `install` reads in the program itself whether it is such a one. From source it refuses. A `monadd --help` in a terminal
+**No window.** Windows opens a console window for each program that is made for a console, where nobody has one. So `monadd.exe` is built without. Bun's
+`--windows-hide-console` is for that and does nothing in 1.3.14 (READ in its source, and seen on GitHub's Windows), so monad's build writes the two bytes that say it itself
+(`apps/daemon/src/build.ts`). `install` reads in the program whether it is such a one. From source it refuses. A `monadd --help` in a terminal
 prints nothing there in return, unless its output goes into a file or a pipe.
 
 **A stop holds longer than on a Mac.** After five minutes the task would bring monadd back. So `monad daemon stop` switches it off, also for the next sign-in, and
