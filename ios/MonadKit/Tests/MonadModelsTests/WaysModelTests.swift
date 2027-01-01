@@ -1044,12 +1044,15 @@ import Testing
         await studio.set(tailnet: "studio.tail0000ab.example.ts.net")
         await machine.lookForWay()
         try await page.has("\(Self.atHome). \(Self.away)")
+        try await here.hasRead(streams: 1)
         await studio.set(tailnet: nil)
         await machine.refresh()
         try await page.has(Self.relayToo)
+        let streams = machine.feeds
         await here.leave()
         try await page.has("Through the relay")
         #expect(machine.reach == .online && machine.wayCommand == nil)
+        try await here.hasRead(streams: streams + 1)
         // The door at home is closed. The relay is a way too, so that list is taken.
         await studio.set(homes: [])
         await machine.refresh()
