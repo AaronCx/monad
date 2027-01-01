@@ -43,8 +43,9 @@ export function goesOn(limit: string | undefined, passed: string[], name: string
 export const nobodyCould = (limit: string, passed: string[], back: string): string =>
   `${limit}. Nobody could take over: ${passed.join(", ")}. Your message is not finished. Send it again when one of them works.${back}`;
 
-/** The same where nobody was to go on any more. */
-export const nobodyMay = (limit: string, why: string): string => `${limit}. No other AI took over: ${why}. Your message is not finished. Send it again when you want.`;
+/** The same where nobody was to go on any more. `when` is when the person can send the message again. */
+export const nobodyMay = (limit: string, why: string, when = "when you want"): string =>
+  `${limit}. No other AI took over: ${why}. Your message is not finished. Send it again ${when}.`;
 
 /** How the chat's first AI gets it again, where that one is past its limit by now. */
 export const shouldWorkAgain = (name: string, id: string): string => ` ${name} should work again: monad back ${id}`;

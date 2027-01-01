@@ -666,6 +666,8 @@ const SHUTTING_DOWN = "monad is shutting down, so no vendor process is started";
 const CLOSED_MEANWHILE = "the session was closed before its vendor process had started";
 /** Why no other AI goes on at a limit where somebody switched the mode meanwhile. */
 const OTHER_MODE = "the mode of this session was switched";
+/** The same where the message is a phone's and would not go out to anybody now (keepsBack). */
+const NO_PHONE = "a phone cannot write to this session any more";
 /** The same where an AI was to go on with a message (Takeover) and is not any more. */
 const NOT_WANTED = "this AI is not to go on with the message any more";
 /** How long git may take to give the package.json of a session's base (freezeExecAllowlist). */
@@ -2629,7 +2631,7 @@ export class SessionManager {
         return "stopped"; // Its phone was revoked.
       }
       if (kept) {
-        before.isOff = this.whyNobody(session) ?? "a phone cannot write to this session any more";
+        before.isOff = this.whyNobody(session) ?? NO_PHONE;
       } else if (before.isOff === undefined && !before.ends.signal.aborted && !before.failed.has(tried.entry.ai)) {
         before.failed.set(tried.entry.ai, whyNotStarted(id, tried.entry, error));
       }
@@ -2671,7 +2673,7 @@ export class SessionManager {
       }
       const isOff = takeover.isOff ?? this.whyNobody(session) ?? (ends.signal.aborted ? OTHER_MODE : undefined);
       if (isOff !== undefined) {
-        throw fails(nobodyMay(limit.says, isOff));
+        throw fails(nobodyMay(limit.says, isOff, isOff === NO_PHONE ? "once a phone may write here again" : undefined));
       }
       const entry = await this.chooseNext(session, takeover, prompt);
       if (ends.signal.aborted) {

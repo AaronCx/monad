@@ -859,15 +859,15 @@ describe("before the next one has the message, while", () => {
     });
 
     test(`${moment}, the folder is taken off the computer's list, or no phone may write there`, async () => {
-      for (const [change, why] of [
-        [(s: Monad) => Object.assign(s.world, { allowed: false }), "another AI may not go on in this folder any more"],
-        [(s: Monad) => s.manager.gateQueue(() => "hold"), "a phone cannot write to this session any more"],
+      for (const [change, why, when] of [
+        [(s: Monad) => Object.assign(s.world, { allowed: false }), "another AI may not go on in this folder any more", "when you want"],
+        [(s: Monad) => s.manager.gateQueue(() => "hold"), "a phone cannot write to this session any more", "once a phone may write here again"],
       ] as const) {
         const { id, free, ...s } = await at();
         change(s as unknown as Monad);
         free();
         await s.isOver(id);
-        expect(s.log(id).slice(3)).toEqual([`error of claude-acp: ${CLAUDE_AT_LIMIT} No other AI took over: ${why}. Your message is not finished. Send it again when you want.`]);
+        expect(s.log(id).slice(3)).toEqual([`error of claude-acp: ${CLAUDE_AT_LIMIT} No other AI took over: ${why}. Your message is not finished. Send it again ${when}.`]);
         expect([s.has(id), s.manager.queue(id).prompts]).toEqual(["claude-acp", []]);
       }
     });
