@@ -1,21 +1,20 @@
 import { afterAll, afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { lookup } from "node:dns/promises";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appConfigPath, writeAppConfig } from "@aaroncx/engine";
-import { type DaemonInfo, type DeviceSummary, parseProofPairingLink, type ProofPairingLink, relayName, type WaysResponse } from "@aaroncx/protocol";
-import { TestPhone } from "../../daemon/test/fixtures/proof-phone.ts";
-import { bootDaemon, ownPort, type TestDaemon, waitFor } from "../../daemon/test/helpers.ts";
-import { daemonPairingControl, type PairingControl } from "../src/app-control.ts";
-import { listDevices } from "../src/device.ts";
+import { appConfigPath } from "@aaroncx/engine";
+import type { DeviceSummary } from "@aaroncx/protocol";
+import type { TestPhone } from "../../daemon/test/fixtures/proof-phone.ts";
+import { ownPort, waitFor } from "../../daemon/test/helpers.ts";
+import type { PairingControl } from "../src/app-control.ts";
 import { unexposeDoor } from "../src/expose.ts";
 import { createRelay } from "../src/relay.ts";
-import { placeText } from "../src/relay-ask.ts";
-import { installRelay, type RelayFlags, relayStatus, uninstallRelay } from "../src/relay-install.ts";
+import { installRelay, relayStatus, uninstallRelay } from "../src/relay-install.ts";
 import { exposeRelay, unexposeRelay } from "../src/relay-way.ts";
 import { type Answer as Typed, FakeTerminal } from "./fixtures/fake-terminal.ts";
-import { around, cleanUp, newHome, nothing } from "./fixtures/relay-around.ts";
+import { around, cleanUp, nothing } from "./fixtures/relay-around.ts";
 import { newKey } from "./fixtures/relay-ends.ts";
+import { computer, endDaemons, TARGETS } from "./fixtures/relay-phones.ts";
 
 /**
  * The relay moves from one server to another (decision record 0023, "When the relay moves"), as the person meets it: what `monad relay install`,
@@ -28,7 +27,7 @@ setDefaultTimeout(60_000);
 /** Whether this computer has the other address of its own, at which nobody listens here. */
 const hasIPv6 = (await lookup("localhost", { all: true }).catch(() => [])).some(({ family }) => family === 6);
 const CLI_MAIN = join(import.meta.dir, "..", "src", "main.ts");
-const [A, B, C] = ["me@a.example.net", "me@b.example.net", "me@c.example.net"] as const;
+const [A, B, C] = TARGETS;
 const STRANDED = "Away from home and without Tailscale, such a phone does not find this computer until it was at home or in Tailscale once.";
 const ONLY_NEAR = "For as long as that is so, your phones reach this computer only at home or through Tailscale, where that is set up.";
 const SEES =
@@ -36,95 +35,16 @@ const SEES =
 /** Nobody answers there any more: where the line stood, and where it never did. */
 const GONE = "(?:the connection ended|it takes no connection \\(ECONN[A-Z]+\\))";
 
-let daemons: TestDaemon[] = [];
 let relays: Array<{ close(): void }> = [];
 
 afterEach(async () => {
-  for (const { proc } of daemons) {
-    if (proc.exitCode === null) {
-      proc.kill("SIGKILL");
-      await proc.exited;
-    }
-  }
+  await endDaemons();
   for (const relay of relays) {
     relay.close();
   }
-  daemons = [];
   relays = [];
 });
 afterAll(cleanUp);
-
-/** A computer with a monadd of its own and these phones, paired over Tailscale's way in, and the servers that its person has. */
-async function computer(...phoneNames: string[]) {
-  const home = newHome("monad-relay-moves-");
-  writeAppConfig({ machineId: crypto.randomUUID(), address: "https://monad-test.example.ts.net:7443" }, appConfigPath({ MONAD_HOME: home }));
-  const daemon = await bootDaemon(home, { MONAD_APP_TEST: "1" }, ["--app-port", "0"]);
-  daemons.push(daemon);
-  const info = JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo;
-  const control = daemonPairingControl({ url: `http://127.0.0.1:${daemon.port}`, token: daemon.token, info });
-  const phones: TestPhone[] = [];
-  for (const name of phoneNames) {
-    const opened = await control.openPairing();
-    if (!opened.ok) {
-      throw new Error(opened.error);
-    }
-    const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.pairing.appPort}`, name, login: "phone-owner@example.com" });
-    await phone.pair(parseProofPairingLink(opened.pairing.link) as ProofPairingLink);
-    await phone.collect();
-    expect((await control.confirm(opened.pairing.id, phone.digits())).ok).toBe(true);
-    expect((await phone.collect()).json.status).toBe("paired");
-    phones.push(phone);
-  }
-  const name = relayName(phones[0]?.link?.signKey as string);
-
-  const ways = async (): Promise<WaysResponse> => {
-    const answer = await control.ways();
-    if (!answer.ok) {
-      throw new Error(answer.error);
-    }
-    return answer.ways;
-  };
-  const places = async () => {
-    const { relay, relayBefore } = await ways();
-    return [relay?.address, relayBefore?.address];
-  };
-  const stand = () =>
-    waitFor(async () => {
-      const { relay, relayBefore } = await ways();
-      return relay?.state === "connected" && (relayBefore?.state ?? "connected") === "connected";
-    }, "every line");
-  /** The phone asks through the relay on that port, as an app that knows that one, and then monadd knows what it heard. */
-  const asks = async (phone: TestPhone, port: number): Promise<number[]> => {
-    const answer = await phone.overRelay(port, name).machine();
-    const relays = (answer.json.ways as Array<{ kind: string; host: string; port: number }>).filter(({ kind }) => kind === "relay");
-    const ports = relays.map((way) => way.port);
-    const first = placeText(relays[0]?.host as string, ports[0] as number);
-    await waitFor(async () => (await control.devices()).find(({ id }) => id === phone.deviceId)?.relays?.some(({ address, heard }) => heard && address === first) === true, "what the phone heard");
-    return ports;
-  };
-
-  /** One server of the person's. To the ssh of each the two others lead elsewhere. */
-  const serverAt = (target: string) => {
-    const one = around(control, { home });
-    one.server.set({ elsewhere: [A, B, C].filter((other) => other !== target).join("\n") });
-    const port = ownPort();
-    const run = async (command: typeof installRelay, answers: Typed[] = ["y"], flags: Partial<RelayFlags> = {}) => {
-      const terminal = new FakeTerminal({ answers });
-      const code = await command(one.deps(terminal), { ...nothing, server: target, ...flags });
-      return { code, text: terminal.output };
-    };
-    const install = (answers: Typed[] = ["y"], flags: Partial<RelayFlags> = {}) => run(installRelay, answers, { address: "127.0.0.1", port, ...flags });
-    return { ...one, target, port, address: `127.0.0.1:${port}`, run, install };
-  };
-  const note = () => JSON.parse(readFileSync(join(home, "relay.json"), "utf8"));
-  const noted = ({ target, address }: { target: string; address: string }) => ({ server: target, address, named: true });
-  const list = async (): Promise<string> => {
-    const terminal = new FakeTerminal();
-    expect(await listDevices(control, terminal, home)).toBe(0);
-    return terminal.output;
-  };
-  return { home, daemon, control, phones, name, ways, places, stand, asks, serverAt, note, noted, list };
-}
 
 /** The same, with its relay on a server and another one that it moved to. Every phone knows the first, and those with a number below `heard` the second too. */
 async function moved(heard: number, ...names: string[]) {
