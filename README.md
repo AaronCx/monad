@@ -720,7 +720,7 @@ It connects to paired computers over HTTPS: inside your Tailscale network, strai
 
 | Where to start | What this source tree supports |
 |---|---|
-| **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer, the program that does the work, its model and [the folder](ios/README.md#the-folder-of-a-session), or **No folder**. Under **Permissions**, choose [who says yes](ios/README.md#who-says-yes) before **Start**: every new session asks you unless you change that. Change the model later, in the conversation. Send or queue messages, also [with photos](ios/README.md#photos-in-a-message), and stop the current turn. |
+| **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer, the program that does the work, its model and [the folder](ios/README.md#the-folder-of-a-session), or **No folder**. Under **Permissions**, choose [who says yes](ios/README.md#who-says-yes) before **Start**: every new session asks you unless you change that. Change the model later, in the conversation. Send or queue messages, also with [photos](ios/README.md#photos-in-a-message) and [text files](ios/README.md#text-files-in-a-message), and stop the current turn. |
 | **Questions** | Read every permission question that waits on a paired computer, and allow it once or deny it, with a reason if you like. Every answer is signed on the phone for the exact text it showed. The first answer counts, at the computer or on a phone, and the others are told whose it was. In a test the app's code answered questions of a real `monadd` with a stand-in for the agent; no iPhone has yet. |
 | **Mixed sessions** | Choose a paired computer and tap **Start mixed session**. Check the destination and role, then enter an instruction for each turn. Review the outgoing text, approve a handoff, follow replies and reported token counts, or stop a specific turn. |
 
@@ -742,7 +742,7 @@ whose model Claude Code no longer offers waits until you choose another one. Whe
 send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too.
 
-A message from the phone can have up to five pictures, or text files once the app sends those too, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md). Claude Code, Codex, opencode and the models of monad's own that see get the pictures, and so does a local model that sees in Claude Code.
+A message from the phone can have up to five pictures and text files, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md). Claude Code, Codex, opencode and the models of monad's own that see get the pictures, and so does a local model that sees in Claude Code.
 Every model gets a text file: a log, code, a table, or the text of a PDF. The words and the files of a message can have 256 KB together.
 
 That is more than many a local model holds. monad then does not send the message, and says what helps.
