@@ -256,7 +256,7 @@ export const HandoverSchema = z.object({
   said: z.string().optional(),
   /**
    * With `limit`, where the one before is at none: it was to go on with the last message for another one, and its vendor never got that. Who
-   * had begun with the message and reached a limit is then in the event before this one.
+   * had begun with the message and reached a limit is in the last of these events before this one that does not say so.
    */
   neverGotIt: z.literal(true).optional(),
 });
