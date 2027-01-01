@@ -8,9 +8,10 @@ import { join } from "node:path";
  * a task itself, as Windows would (IgnoreNew). What the real ones do with the task only Windows knows (test/autostart-on-runner.ts).
  * Two words of its own are for what happens by itself there: `time` is five minutes later, and `sign-in` is a sign-in.
  *
- * In <dir>: refuses makes schtasks take no task, hangs makes it answer nothing, locked makes it change and delete none; signed-out
- * makes it start nothing, and say that it did; no-sid makes whoami fail; environment.json has what Windows gives every program; the
- * folder tasks has what it was given, run-key.json the list of what starts at a sign-in, and calls what it was asked.
+ * In <dir>: refuses makes schtasks take no task, late makes it take one and never say so, hangs makes it answer nothing, locked makes it
+ * change and delete none; signed-out makes it start nothing, and say that it did; no-sid makes whoami fail; environment.json has what
+ * Windows gives every program; the folder tasks has what it was given, run-key.json the list of what starts at a sign-in, and calls what
+ * it was asked.
  */
 const [flag, dir, program, ...args] = process.argv.slice(2);
 if (flag !== "--state" || !dir) {
@@ -92,8 +93,9 @@ if (program === "reg") {
   end(0);
 }
 
+const never = async () => await Bun.sleep(600_000);
 if (has("hangs")) {
-  await Bun.sleep(600_000);
+  await never();
 }
 const name = args[args.indexOf("/tn") + 1] as string;
 if (args[0] === "/create") {
@@ -106,6 +108,9 @@ if (args[0] === "/create") {
   }
   mkdirSync(at("tasks"), { recursive: true });
   writeFileSync(taskFile(name), bytes.subarray(2).toString("utf16le"));
+  if (has("late")) {
+    await never();
+  }
   end(0, `SUCCESS: The scheduled task "${name}" has successfully been created.`);
 }
 if (!existsSync(taskFile(name))) {

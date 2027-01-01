@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -21,6 +21,7 @@ const WHILE_SIGNED_OUT = "Before you sign in, nothing of yours runs here: after 
 const STOPPED = "monadd stopped, also for the next sign-in, until monad daemon start or another monad command that needs it\n";
 const OFF = "starts by itself: not before monad daemon start, or another monad command that needs it\n";
 const AT_SIGN_IN = "starts by itself: when you sign in, and not after a crash\n";
+const WITH_TASK = "when you sign in to this computer, and within five minutes when it ends without being asked to";
 
 let account: MadeUpAccount;
 const monad = (args: string[], more?: Record<string, string>) => account.monad(args, more);
@@ -34,6 +35,18 @@ const listed = () => JSON.parse(account.get("run-key.json") ?? "{}");
 async function passes(what: "time" | "sign-in") {
   const stand = (account.env().MONAD_WINDOWS_PROGRAMS as string).split(" ");
   expect(await Bun.spawn([...stand, what], { env: account.env() }).exited).toBe(0);
+}
+/** After a stop: whatever Windows starts by itself from now on ends at once. */
+async function staysStopped() {
+  await waitFor(() => !pidAlive(first()), "the end of what Windows started");
+  const before = first();
+  await passes("time");
+  if (!task()?.includes("<Enabled>false</Enabled>")) {
+    await waitFor(() => first() !== before && !pidAlive(first()), "the end of what Windows started again");
+  }
+  await passes("sign-in");
+  await Bun.sleep(1_500); // Nobody says what the list of what starts at a sign-in has started.
+  expect(account.served()).toBeUndefined();
 }
 const another = (than: number | undefined) => waitFor(() => account.served() !== undefined && account.served()?.pid !== than && pidAlive(account.served()?.pid as number), "another monadd", 30_000);
 
@@ -126,6 +139,40 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with Window
     expect(task()).toBeUndefined();
   });
 
+  test("a task that Windows took without saying so counts, and stays stopped too", async () => {
+    account.set("late");
+    const { out, code } = await monad(["daemon", "install"]);
+    expect([code, out]).toEqual([0, expect.stringContaining(WITH_TASK)]);
+    expect([saved().task, saved().noTask, listed()]).toEqual([TASK, undefined, {}]);
+    rmSync(join(account.system, "late"));
+    expect((await monad(["daemon", "stop"])).out).toBe(STOPPED);
+    await staysStopped();
+    expect((await monad(["daemon", "start"])).code).toBe(0);
+    expect((await monad(["daemon", "status"])).out).toStartWith("starts by itself: yes\n");
+  });
+
+  test("so does one of an administrator's terminal, which this account may neither change nor replace", async () => {
+    await monad(["daemon", "install"]);
+    account.set("locked");
+    account.set("refuses");
+    const { out, code } = await monad(["daemon", "install"], { PATH: "/usr/bin" });
+    expect([code, out]).toEqual([0, expect.stringContaining(WITH_TASK)]);
+    expect([saved().task, saved().noTask, saved().env.PATH, listed()]).toEqual([TASK, undefined, "/usr/bin", {}]);
+    expect((await monad(["daemon", "stop"])).out).toBe(STOPPED);
+    await staysStopped();
+
+    // That one starts the monadd of before, which is still there. So this one needs the list too, and a stop holds for both.
+    const moved = join(account.home, "moved");
+    cpSync(account.bin, moved, { recursive: true });
+    account.bin = moved;
+    const other = await monad(["daemon", "install"]);
+    expect([other.code, other.out]).toEqual([0, expect.stringContaining("When it ends in between, perhaps nothing starts it but the next monad command that needs it, because Windows did not take it as a task (ERROR: Access is denied.).")]);
+    expect([saved().task, listed()]).toEqual([TASK, { monadd: `"${join(moved, "monadd")}" --by-itself` }]);
+    expect((await monad(["daemon", "status"])).out).toStartWith("starts by itself: when you sign in, and perhaps not after a crash\n");
+    expect((await monad(["daemon", "stop"])).out).toBe(STOPPED);
+    await staysStopped();
+  });
+
   test("a monadd that somebody started and the one of the task do not fight", async () => {
     account.set("signed-out");
     // As over ssh: Windows says that it started the task, and did not.
@@ -183,7 +230,7 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with Window
     const { pid, port } = account.served() as { pid: number; port: number };
     expect(out.split("\n")).toEqual([
       `monadd starts by itself from now on: when you sign in to this computer (pid ${pid}, port ${port}).`,
-      "monad daemon stop stops it until you sign in to this computer again or a monad command needs it. monad daemon uninstall takes all of this back.",
+      "monad daemon stop stops it also for the next sign-in, until monad daemon start or another monad command that needs it. monad daemon uninstall takes all of this back.",
       "It finds programs where this terminal does now. When your PATH changes, or monad moves, run monad daemon install again.",
       "When it ends in between, nothing starts it but the next monad command that needs it, because Windows did not take it as a task (ERROR: Access is denied.).",
       WHILE_SIGNED_OUT,
@@ -191,9 +238,16 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with Window
     ]);
     expect([task(), listed()]).toEqual([undefined, { monadd: `"${join(account.bin, "monadd")}" --by-itself` }]);
     expect((await monad(["daemon", "status"])).out).toStartWith(AT_SIGN_IN);
-    expect((await monad(["daemon", "stop"])).out).toBe("monadd stopped, until you sign in to this computer again or a monad command needs it\n");
+    await account.crash();
     await passes("sign-in");
     await another(pid);
+    // A stop is the same as with a task.
+    expect((await monad(["daemon", "stop"])).out).toBe(STOPPED);
+    await staysStopped();
+    expect((await monad(["daemon", "status"])).out).toBe(`${OFF}monadd is not running\n`);
+    expect((await monad(["daemon", "stop"])).out).toBe("monadd is not running\n");
+    expect((await monad(["ls"])).code).toBe(0);
+    expect((await monad(["daemon", "status"])).out).toStartWith(AT_SIGN_IN);
 
     // Once it takes one, the task is in the place of that.
     rmSync(join(account.system, "refuses"));
@@ -213,7 +267,9 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with Window
     const { out, code } = await monad(["daemon", "install"]);
     expect([code, out]).toEqual([0, expect.stringContaining("because Windows did not take it as a task (no answer within 15 seconds).")]);
     expect(Object.keys(listed())).toEqual(["monadd"]);
-    expect(await monad(["daemon", "uninstall"])).toMatchObject({ code: 0, err: "" });
+    // Nobody can know whether it has one now.
+    expect((await monad(["daemon", "status"])).out).toStartWith("starts by itself: when you sign in, and perhaps not after a crash\n");
+    expect(await monad(["daemon", "uninstall"])).toMatchObject({ code: 0, err: "", out: expect.stringContaining(`\nWindows does not say whether it still has the task ${TASK} (no answer from schtasks).`) });
     expect([listed(), existsSync(file())]).toEqual([{}, false]);
   }, 180_000);
 

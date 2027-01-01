@@ -13,11 +13,14 @@ export interface ByItself {
   program: string[];
   /** What it gets on top of the account's own environment. */
   env: Record<string, string>;
-  /** The name of its task. Without one it stands in the account's list of what starts at a sign-in. */
+  /** The name of its task. */
   task?: string;
-  /** Why it has none. */
+  /**
+   * Why Windows did not take it as a task, so that it stands in the account's list of what starts at a sign-in. With a `task` beside it
+   * Windows can have one all the same, as an earlier one that this account may not change.
+   */
   noTask?: string;
-  /** Somebody stopped it, so the task starts nothing. The task is switched off then too, but not every account may do that with its own. */
+  /** Somebody stopped it, so nothing starts it by itself. The task is switched off then too, but not every account may do that with its own. */
   off?: true;
 }
 

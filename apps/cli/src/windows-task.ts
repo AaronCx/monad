@@ -99,6 +99,8 @@ export function taskText(program: string, sid: string): string {
 interface Task {
   isMonads: boolean;
   isOn: boolean;
+  /** What it starts. */
+  program?: string;
   /** schtasks did not answer, so this is only what monad made of it. */
   isGuess?: true;
 }
@@ -113,8 +115,10 @@ async function taskNow(name: string): Promise<Task | undefined> {
     return { isMonads: true, isOn: true, isGuess: true };
   }
   const settings = out.match(/<Settings>[\s\S]*<\/Settings>/)?.[0] ?? "";
-  return ok ? { isMonads: out.includes(MADE_BY), isOn: !/<Enabled>\s*false\s*<\/Enabled>/.test(settings) } : undefined;
+  const program = out.match(/<Command>([^<]*)<\/Command>/)?.[1]?.replace(/&(lt|gt|quot|apos|#x27|#39|amp);/g, (_, each) => LETTERS[each as keyof typeof LETTERS]);
+  return ok ? { isMonads: out.includes(MADE_BY), isOn: !/<Enabled>\s*false\s*<\/Enabled>/.test(settings), program } : undefined;
 }
+const LETTERS = { lt: "<", gt: ">", quot: '"', apos: "'", "#x27": "'", "#39": "'", amp: "&" };
 
 /** What the list of what starts at a sign-in has under monad's name. */
 async function inRunKey(): Promise<"monad's" | "somebody else's" | undefined> {
@@ -146,6 +150,9 @@ function saved(): ByItself | undefined {
   }
 }
 
+/** The task that starts monadd. Undefined where the list of what starts at a sign-in does that, although Windows can have a task then too. */
+const taskOf = (job: ByItself | undefined) => (job?.noTask === undefined ? job?.task : undefined);
+
 /** The task of the file, and the one that this account would have: the file can be gone. */
 async function names(): Promise<string[]> {
   const { sid } = await accountId();
@@ -172,10 +179,16 @@ async function runTask(name: string): Promise<boolean> {
   return false;
 }
 
-/** From now on the task starts monadd, whoever stopped it. */
-async function switchOn(now: ByItself): Promise<boolean> {
-  write({ ...now, off: undefined });
-  return (await run("schtasks", "/change", "/tn", now.task ?? "", "/enable")).ok;
+const change = (task: string, to: "/enable" | "/disable") => run("schtasks", "/change", "/tn", task, to);
+
+/** From now on monadd starts by itself again, whoever stopped it. Gives the task that does it, where one can. */
+async function switchOn(): Promise<string | undefined> {
+  const now = saved();
+  if (now?.off) {
+    write({ ...now, off: undefined });
+  }
+  const task = taskOf(now);
+  return task !== undefined && (await change(task, "/enable")).ok ? task : undefined;
 }
 
 async function createTask({ task = "", program }: ByItself): Promise<Said> {
@@ -220,39 +233,43 @@ export const windowsTask: Starter = {
   async load() {
     const now = saved() as ByItself;
     const made = now.task ? await createTask(now) : { ok: false, says: now.noTask ?? "" };
-    if (made.ok) {
+    // Windows can have one all the same: it did not say so in time, or an administrator's terminal made it, and only such a one may
+    // change it. That is as good where it starts this program.
+    const there = made.ok || now.task === undefined ? undefined : await taskNow(now.task);
+    const isGood = there?.isMonads && there.program === now.program[0] && (there.isOn || (await change(now.task as string, "/enable")).ok);
+    if (made.ok || isGood) {
       await run("reg", "delete", RUN_KEY, "/v", RUN_VALUE, "/f"); // From a time when Windows took no task.
-      return made;
+      return { ok: true, says: "" };
     }
     const line = `"${now.program[0]}" ${BY_ITSELF_FLAG}`;
     if (line.length > RUN_LIMIT) {
       return { ok: false, says: `${made.says}, and for the list of what starts at a sign-in its path is too long` };
     }
     const listed = await run("reg", "add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", line, "/f");
-    write({ ...now, task: undefined, noTask: made.says });
+    write({ ...now, task: there?.isMonads ? now.task : undefined, noTask: made.says });
     return listed.ok ? listed : { ok: false, says: `${made.says}, and the list of what starts at a sign-in: ${listed.says}` };
   },
   async start() {
-    const now = saved();
-    return now?.task !== undefined && (await switchOn(now)) && (await runTask(now.task));
+    const task = await switchOn();
+    return task !== undefined && (await runTask(task));
   },
   async allow() {
-    const now = saved();
-    if (now?.task !== undefined && (now.off || (await taskNow(now.task))?.isOn === false)) {
-      await switchOn(now);
-    }
+    await switchOn();
   },
   async unload() {
     const now = saved();
-    if (now?.task === undefined || now.off) {
+    if (now === undefined || now.off) {
       return false;
     }
-    write({ ...now, off: true });
-    await run("schtasks", "/change", "/tn", now.task, "/disable");
+    write({ ...now, off: true }); // That is the stop. Windows can have a task that it does not show, or does not let this account switch off.
+    const task = taskOf(now);
+    if (task !== undefined) {
+      await change(task, "/disable");
+    }
     return true;
   },
   async clear() {
-    const task = saved()?.task;
+    const task = taskOf(saved());
     if (task !== undefined) {
       await run("schtasks", "/end", "/tn", task); // It could have been about to start monadd.
     }
@@ -267,50 +284,58 @@ export const windowsTask: Starter = {
     return (await inRunKey()) === "monad's";
   },
   async remove() {
-    const own = saved()?.task;
+    const own = taskOf(saved());
     const left: string[] = [];
+    const says: string[] = [];
     for (const name of await names()) {
       const now = await taskNow(name);
-      if (!now?.isMonads || (now.isGuess && name !== own)) {
+      if (now?.isGuess && name !== own) {
+        says.push(`Windows does not say whether it still has the task ${name} (no answer from schtasks). It would start nothing now. This takes it away: schtasks /delete /tn ${name} /f`);
         continue;
       }
-      const { ok, says } = await run("schtasks", "/delete", "/tn", name, "/f");
-      if (!ok) {
-        left.push(`its task (${says}). In a terminal that runs as administrator this does it: schtasks /delete /tn ${name} /f`);
+      if (!now?.isMonads) {
+        continue;
+      }
+      const gone = await run("schtasks", "/delete", "/tn", name, "/f");
+      if (!gone.ok) {
+        left.push(`its task (${gone.says}). In a terminal that runs as administrator this does it: schtasks /delete /tn ${name} /f`);
       }
     }
     if ((await inRunKey()) === "monad's") {
-      const { ok, says } = await run("reg", "delete", RUN_KEY, "/v", RUN_VALUE, "/f");
-      if (!ok) {
-        left.push(`the value ${RUN_VALUE} in ${RUN_KEY} (${says})`);
+      const gone = await run("reg", "delete", RUN_KEY, "/v", RUN_VALUE, "/f");
+      if (!gone.ok) {
+        left.push(`the value ${RUN_VALUE} in ${RUN_KEY} (${gone.says})`);
       }
     }
     rmSync(byItselfPath(), { force: true });
     if (left.length > 0) {
       throw new Error(`monadd does not start by itself any more. But Windows did not let go of what starts nothing now: ${left.join(". And of ")}`);
     }
-    return [];
+    return says;
   },
   async not() {
     const not = notFromFile(windowsTask);
     if (not !== undefined) {
       return not;
     }
-    const { task, off } = saved() as ByItself;
-    if (task === undefined) {
-      return (await inRunKey()) === "monad's" ? undefined : "no, Windows has it no more (monad daemon install)";
+    const job = saved() as ByItself;
+    const task = taskOf(job);
+    const now = task === undefined ? undefined : await taskNow(task);
+    if (task === undefined && (await inRunKey()) !== "monad's") {
+      return "no, Windows has it no more (monad daemon install)";
     }
-    const now = await taskNow(task);
     if (now?.isGuess) {
       return "not known here, because Windows gives no answer about its task (schtasks)";
     }
-    if (!now?.isMonads) {
+    if (task !== undefined && !now?.isMonads) {
       return "no, Windows shows no task of monad's (monad daemon install)";
     }
-    return off || !now.isOn ? "not before monad daemon start, or another monad command that needs it" : undefined;
+    return job.off || now?.isOn === false ? "not before monad daemon start, or another monad command that needs it" : undefined;
   },
   async state() {
-    return (await windowsTask.not()) ?? (saved()?.task === undefined ? "when you sign in, and not after a crash" : "yes");
+    const job = saved();
+    const atSignIn = `when you sign in, and ${job?.task === undefined ? "" : "perhaps "}not after a crash`;
+    return (await windowsTask.not()) ?? (taskOf(job) === undefined ? atSignIn : "yes");
   },
   async given() {
     const env: Record<string, string> = {};
@@ -322,7 +347,8 @@ export const windowsTask: Starter = {
     return env;
   },
   async words(isItsOwn = true) {
-    const noTask = saved()?.noTask;
+    const { task, noTask } = saved() ?? {};
+    const stopped = "also for the next sign-in, until monad daemon start or another monad command that needs it";
     const also = ["Before you sign in, nothing of yours runs here: after a restart, also one for an update, a phone reaches this computer once you have signed in."];
     return noTask === undefined
       ? {
@@ -331,12 +357,12 @@ export const windowsTask: Starter = {
             ...(isItsOwn ? [] : ["Windows started nothing now, which is so while you are not signed in at the screen of this computer. So this command started monadd, and from the next sign-in on Windows does."]),
             ...also,
           ],
-          stopped: "also for the next sign-in, until monad daemon start or another monad command that needs it",
+          stopped,
         }
       : {
           when: "when you sign in to this computer",
-          also: [`When it ends in between, nothing starts it but the next monad command that needs it, because Windows did not take it as a task (${noTask}).`, ...also],
-          stopped: "until you sign in to this computer again or a monad command needs it",
+          also: [`When it ends in between, ${task === undefined ? "" : "perhaps "}nothing starts it but the next monad command that needs it, because Windows did not take it as a task (${noTask}).`, ...also],
+          stopped,
         };
   },
 };
