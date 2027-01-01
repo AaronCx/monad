@@ -417,6 +417,7 @@ not any more, while the one that chose `auto` still may, the answer is stopped a
 | `computer` | the phone lost the right or its pairing, or the folder left its list, at once | The computer does not allow it any more. This session asks again. What it has already started goes on. |
 | `mode` | a switch to review or fix begins, also one that fails | The mode of this session is being switched. It asks again. What it has already started goes on. |
 | `closed` | the session is closed | This session was closed. When it is opened again, it asks. |
+| `handover` | another AI goes on in the session, since the one before reached its limit or the first one has it back. Nobody chose it for that other AI | Another AI goes on here. This session asks again. |
 
 And as it begins, with `person`: `Nothing asks in this session from now on. Only this session: what it changes stays, also for later
 sessions, and commands that it has started can go on after it asks again.` With Codex the sentence about its sandbox that the phone read
@@ -431,9 +432,9 @@ before the choice comes after that, because the log has to say that it was off.
 | `harness` | Claude Code left the mode, reports another one, says that its judge is not there, or is not one that can do it any more | Claude Code did not decide by itself in the way that monad counts on. This session asks again. |
 
 Its sentences of the first table end with `Commands that it has started can go on.` in place of
-`What it has already started goes on.` Where an answer was stopped, `What Claude was doing was stopped.` stands before that. Three
-reasons never come with it: `hour` and `restart`, since no answer runs then, and `closed`, since a close has ended the answer before the
-session says so. And as it begins:
+`What it has already started goes on.` Where an answer was stopped, `What Claude was doing was stopped.` stands before that. Four
+reasons never come with it: `hour` and `restart`, since no answer runs then, and `closed` and `handover`, since the answer has ended before
+the session says so. And as it begins:
 `Claude decides by itself in this session from now on, and most things run without a question. The judge is Anthropic's, not monad's: it can be wrong, and it is no sandbox. The judge does not see everything: Claude can change files in the folder and read any file of yours without it, and what your own Claude settings allow runs without it too. Some things are refused, and after several refusals in one answer you are asked. What Claude still runs in the background from before ends with the next message. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again.`
 
 A session that is loaded again asks, whatever Claude Code's own file says of its mode: monad gives it the list that makes it

@@ -3,6 +3,7 @@ import {
   DaemonInfoSchema,
   DaemonStatusSchema,
   ERROR_NOTIFICATION_METHOD,
+  ErrorPayloadSchema,
   EventKindSchema,
   EventRecordSchema,
   ListSessionsResponseSchema,
@@ -169,6 +170,31 @@ describe("daemon discovery and extension notification schemas", () => {
       agentSessionId: "vendor-123",
     });
     expect(parsed.agentSessionId).toBe("vendor-123");
+  });
+});
+
+describe("the error event that says that another AI has the session", () => {
+  const handover = {
+    why: "limit",
+    from: { backend: "claude-acp", model: "opus", effort: "high", name: "Claude" },
+    to: { backend: "codex-acp", name: "Codex" },
+    until: "2027-01-07T13:00:00.000Z",
+    said: "You've hit your session limit",
+  };
+  const parse = (change: Record<string, unknown>) =>
+    ErrorPayloadSchema.safeParse({ message: "Claude is at its limit.", notice: true, handover: { ...handover, ...change } });
+
+  test("keeps both with what each runs on, and the vendor's time and words where it gave them", () => {
+    expect(parse({}).data?.handover).toEqual(handover as never);
+    expect(parse({ why: "back", until: undefined, said: undefined }).success).toBe(true);
+    // What a newer monad wrote still reads, as the backend of `turn` does.
+    expect(parse({ to: { backend: "later:future/x", name: "x" } }).success).toBe(true);
+  });
+
+  test("and nothing that a reader could not go by", () => {
+    for (const change of [{ why: "bored" }, { from: undefined }, { to: { backend: "codex-acp" } }, { to: { backend: "", name: "Codex" } }, { until: "Thursday" }, { said: 1 }]) {
+      expect([change, parse(change).success]).toEqual([change, false]);
+    }
   });
 });
 

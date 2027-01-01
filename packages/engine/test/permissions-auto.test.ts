@@ -620,6 +620,12 @@ describe("the end of it", () => {
     }
   });
 
+  test("another AI that goes on ends both, and has nothing of the first one that still runs", () => {
+    for (const from of ["skip", "auto"] as const) {
+      expect(asksAgain(from, "handover")).toBe("Another AI goes on here. This session asks again.");
+    }
+  });
+
   test("a phone that may not any more is heard while its message is answered, also where another one chose it, who still may", async () => {
     for (const when of ["within a moment", "at the next thing that Claude does"]) {
       const s = await setup(true, { lookAtDecidingMs: when === "within a moment" ? 20 : 60_000, stopDecidingMs: 60 });
