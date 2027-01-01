@@ -206,6 +206,19 @@ test("a Stop ends it with what the vendor works on, and never before: what someb
   expect([prompts, ends()]).toEqual([["one", "two"], ["cancelled"]]);
 });
 
+test("a turn that somebody stopped is none that needs the computer any more, however long its vendor takes to end it", async () => {
+  const { manager, id, answer, submit, done } = await working();
+  expect(manager.turns()).toEqual([id]);
+  await answer();
+  expect(manager.turns()).toEqual([id]); // Its vendor works on.
+  await manager.cancel(id);
+  submit("two");
+  await settled();
+  expect([manager.inTurn(id), manager.get(id)?.status, manager.turns()]).toEqual([true, "idle", []]);
+  await done();
+  expect([manager.get(id)?.status, manager.turns()]).toEqual(["running", [id]]); // The next one.
+});
+
 describe("a prompt from the computer", () => {
   const typed = (text: string) => ({ sessionId: "", prompt: [{ type: "text" as const, text }] });
 

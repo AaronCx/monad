@@ -3711,6 +3711,14 @@ export class SessionManager {
   }
 
   /**
+   * The sessions of which this process runs a turn that nobody stopped. A stopped one is idle for everybody, and lasts here until its vendor
+   * answers, which can be never.
+   */
+  turns(): SessionId[] {
+    return [...this.live.values()].filter(({ promptLock, cancelled }) => promptLock.inTurn && !cancelled).map(({ id }) => id);
+  }
+
+  /**
    * The number in the log of the prompt whose turn runs, undefined while none does. For a turn of another monadd, also
    * one that is gone, it is the last prompt of the log.
    */

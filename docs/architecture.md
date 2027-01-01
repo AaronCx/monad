@@ -313,6 +313,8 @@ every request:
   close the server and the store, remove `monadd.json` and
   `monadd.pid`, exit 0). The answer goes out before the shutdown starts, because the shutdown
   closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
+- `GET /v1/awake` (decision record 0029): whether monadd keeps this computer from falling asleep now, what needs it, and when it does that at all.
+  `PUT` with `{"setting":"always"}`, `"turns"` or `"never"` changes the last of these, for good. `monad daemon awake` calls both, and no phone has a route for them.
 - `GET /v1/harness` (decision record 0016): what sessions can run on here, how each stands (`ready`, `not_signed_in`,
   `not_installed`, `unreachable`, `unknown`, for Codex and opencode also `not_available`) and why, after a new look at each. `monad harness` prints it. A paired
   phone gets the same list in `GET /app/v1/machine`, as it was last seen and without the reasons, which have paths,
@@ -785,6 +787,9 @@ monad runs on macOS, Linux and Windows. Where the OSes differ:
   (`C:\...`, `\\server\share\...`): an empty, `.` or other relative entry would be searched from
   the session's worktree or from wherever monadd was started. The node search drops relative
   entries on macOS and Linux too.
+- **Staying awake.** While a turn or a review runs, a question waits or a phone has just asked, monadd keeps the computer from falling asleep by itself
+  (`apps/daemon/src/awake.ts` has when, `awake-hold.ts` how; decision record 0029). On macOS that is `caffeinate`, which watches monadd's process, on Linux
+  `systemd-inhibit`, which waits for the end of a pipe from monadd, and on Windows a call to Windows itself. All three end with monadd, however it ends.
 - **Console windows.** monadd runs detached with no console, so every process it starts (the
   vendor agent, git, check commands) is spawned with `windowsHide`, or each would open a
   console window of its own. `monadd.exe` itself is built as a program without one

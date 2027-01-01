@@ -14,8 +14,10 @@ import {
   MixedSessions,
   monadStateDir,
   Projects,
+  readAwake,
   replaceOwnFile,
   resolvePhysicalPath,
+  saveAwake,
   SessionManager,
   SessionStore,
   SessionStoreModeError,
@@ -59,6 +61,7 @@ import { AppDoor } from "./app/door.ts";
 import { createAppMixedRoutes } from "./app/mixed.ts";
 import { createAppControlRoute } from "./app/master.ts";
 import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
+import { Awake } from "./awake.ts";
 import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
 import { createClaudeDoorRoute, doorChats, isClaudeDoorPath } from "./claude-door.ts";
 import { createControlHandler } from "./control.ts";
@@ -425,6 +428,8 @@ const door = new AppDoor({
       harnesses.list(computer());
     }
   },
+  onPhone: (deviceId) => awake.phoneAsked(deviceId),
+  onPhoneRemoved: (deviceId) => awake.phoneRemoved(deviceId),
 });
 const appControlRoute = createAppControlRoute(door, nextAis);
 const projectRoute = createProjectControlRoute(projects, () => door.recheckPermissions());
@@ -451,7 +456,7 @@ function openMixed(): MixedSessions {
   let mixedStore: SessionStore | undefined;
   try {
     mixedStore = new SessionStore({ dbPath: mixedDbPath, mixed: true });
-    const sessions = new MixedSessions(mixedStore, mixedResolver, { projects });
+    const sessions = new MixedSessions(mixedStore, mixedResolver, { projects, onTurn: () => awake.begins() });
     sessions.recover();
     mixed = { store: mixedStore, sessions };
     return sessions;
@@ -461,6 +466,13 @@ function openMixed(): MixedSessions {
     throw error;
   }
 }
+// The computer does not fall asleep while it is needed from a phone (decision record 0029).
+const awake: Awake = new Awake({
+  sessions: manager,
+  mixedTurns: () => mixed?.sessions.turns ?? 0,
+  setting: readAwake(),
+  save: saveAwake,
+});
 const controlHandler = createControlHandler({
   manager,
   mixed: openMixed,
@@ -469,6 +481,7 @@ const controlHandler = createControlHandler({
   mixedUnavailable: mixedResolver.unavailable,
   harnesses: () => harnesses.look(computer()),
   askAgain: (id) => door.askAgain(id),
+  awake,
   version: VERSION,
   startedAt,
   // POST /v1/shutdown. Requests only arrive after listen(), by which time
@@ -551,6 +564,7 @@ console.log(`monadd ${VERSION} listening on http://127.0.0.1:${port} (state: ${s
 for (const note of providersNotes(process.env)) {
   console.error(`monadd: ${note}`);
 }
+awake.start();
 // Listens at once when a device is paired already; a port that is taken is logged, and monadd goes on.
 await door.start();
 
@@ -567,7 +581,7 @@ async function shutdown(reason: string): Promise<void> {
   shuttingDown = true;
   console.log(`monadd: ${reason} received, shutting down`);
   try {
-    await Promise.all([manager.shutdown().catch(() => {}), harnesses.close()]);
+    await Promise.all([manager.shutdown().catch(() => {}), harnesses.close(), awake.close()]);
     await mixed?.sessions.shutdown();
     await door.close().catch(() => {});
     await server.close().catch(() => {});

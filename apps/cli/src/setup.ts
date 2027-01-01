@@ -417,6 +417,7 @@ export async function runSetup(terminal: Terminal, { roots = claudeAgentSearchRo
   }
   say(open.length === 0 ? "\nEverything is set up." : `\nLeft for later: ${open.join(", ")}. monad setup goes on there.`);
   say("A session in the folder of a project: monad run. What else one can run on, such as Codex, opencode or a model of your own: monad harness");
+  say("No phone reaches a computer that sleeps. When this one may fall asleep: monad daemon awake");
   return hasFailed ? 1 : 0;
 }
 

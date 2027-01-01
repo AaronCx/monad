@@ -92,6 +92,8 @@ export interface ReviewPlaybookInput {
   env?: Record<string, string | undefined>;
   /** Streams every appended event in log order (the ndjson response). */
   onEvent?: (event: EventRecord) => void;
+  /** Its own turn begins now. Until then it works without one: it fetches, installs, runs the checks and starts the vendor. */
+  onTurn?: () => void;
 }
 
 export interface ReviewPlaybookResult {
@@ -494,6 +496,7 @@ export async function runReviewPlaybook(
   try {
     mustBeOpen();
     await manager.activate(sessionId);
+    input.onTurn?.();
     await manager.prompt(
       sessionId,
       { sessionId, prompt: [{ type: "text", text: promptText }] },

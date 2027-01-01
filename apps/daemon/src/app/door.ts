@@ -110,6 +110,10 @@ export interface AppDoorOptions {
   log?: (line: string) => void;
   /** The listener started (its port) or stopped (undefined): monadd.json says which. */
   onListening?: (port: number | undefined) => void;
+  /** A paired phone asked for something, on whichever way. The computer stays awake for a while then (awake.ts). */
+  onPhone?: (deviceId: string) => void;
+  /** That phone is paired no longer, so it needs the computer no longer either. */
+  onPhoneRemoved?: (deviceId: string) => void;
 }
 
 /** A refusal of the master listener's /v1/app routes, in the control API's shape. */
@@ -544,6 +548,7 @@ export class AppDoor {
   private endDevice({ id, pairingId }: DeviceRecord): void {
     this.options.manager.withdrawDevice(id);
     this.options.mixed?.revoke(id);
+    this.options.onPhoneRemoved?.(id);
     this.nonces.forget(id);
     this.connections.endDevice(id, "revoked");
     if (pairingId !== undefined) {
@@ -876,6 +881,7 @@ export class AppDoor {
       limiter: this.limiter,
       connections: this.connections,
       onLastAnswer: (reply) => this.waitForLastAnswer(reply),
+      onPhone: this.options.onPhone,
       requestTimeoutMs: this.options.requestTimeoutMs,
       provenTimeoutMs: this.options.provenTimeoutMs,
       log: this.log,
