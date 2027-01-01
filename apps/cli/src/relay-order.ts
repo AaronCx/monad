@@ -366,7 +366,7 @@ ${scriptFacts(script)}${
           server === undefined
             ? [
                 `For another computer of yours whose name stood in the start script too, run there: ${again}`,
-                "monad never signed in to that server, so it can look at nothing there and change nothing. To end the relay, delete the server at the provider, and then run monad relay uninstall --gone here.",
+                `monad never signed in to that server, so it can look at nothing there and change nothing. To end the relay, delete the server at the provider, and then run monad relay uninstall ${host} --gone here.`,
                 `If you can sign in there with ssh after all, all other commands work with that, such as monad relay status root@${host}.`,
               ]
             : [`For another computer of yours that uses this relay too, run there: ${again}`, `All other commands go to that server by ssh, such as monad relay status ${server}.`],

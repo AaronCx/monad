@@ -108,7 +108,7 @@ describe.skipIf(process.platform === "win32")("the order of a server", () => {
       "Your phone is still to try.",
       "  3. Open monad again.",
       "For another computer of yours whose name stood in the start script too, run there: monad relay install --address 127.0.0.1\n",
-      "delete the server at the provider, and then run monad relay uninstall --gone here.",
+      "delete the server at the provider, and then run monad relay uninstall 127.0.0.1 --gone here.",
       "monad relay status root@127.0.0.1.\n",
     );
   });
@@ -456,7 +456,7 @@ describe.skipIf(process.platform === "win32")("a server that monad never signed 
       `${NEVER} So it can let nobody in there. If you can sign in there with ssh: monad relay allow ${other} root@127.0.0.1. Without ssh the name has to be in the start script: monad relay install --allow ${other} leads through the order of another server that knows both computers, and then you delete this one at the provider`,
     );
     expect(await said(say(uninstallRelay, []))).toBe(
-      `${NEVER} So it can take nothing off there. Delete that server at the provider, which ends the relay and what the server costs, and then run: monad relay uninstall --gone. If you can sign in there with ssh and want to keep the server: monad relay uninstall root@127.0.0.1`,
+      `${NEVER} So it can take nothing off there. Delete that server at the provider, which ends the relay and what the server costs, and then run: monad relay uninstall 127.0.0.1 --gone. If you can sign in there with ssh and want to keep the server: monad relay uninstall root@127.0.0.1`,
     );
     expect(await say(relayStatus, [])).toEqual({
       code: 0,
@@ -474,6 +474,33 @@ ${NEVER} So this is all that can be seen from here. If you can sign in there wit
     const { code, text } = await say(uninstallRelay, ["y"], { ...flags, gone: true });
     expect({ code, told: told.at(-1), note: note(), ssh: server.get("ssh-calls") }).toEqual({ code: 0, told: null, note: undefined, ssh: "" });
     expect(text).toContain("monadd calls no relay any more.\n");
+  });
+
+  test("beside an order that is still open, uninstall says which server it is about, and --gone ends no relay that nobody named", async () => {
+    const forgets = "monad relay uninstall 127.0.0.1 --gone";
+    for (const [saved, name] of [[{ address: "198.51.100.7:443", named: true }, "198.51.100.7"], [{ server: TARGET, address: "198.51.100.7:443" }, TARGET]] as const) {
+      const { order, say, home, told, note } = atHome(scripted({ address: "198.51.100.7:443", state: "connected" }));
+      writeFileSync(join(home, "relay.json"), JSON.stringify(saved));
+      await order(["3", "127.0.0.1", "y"]);
+      const both = note();
+      expect(both).toMatchObject({ ...saved, ordered: { host: "127.0.0.1" } });
+      expect(await say(uninstallRelay, [], { gone: true })).toEqual({
+        code: 1,
+        text: `This computer has a note of two servers, so name the one that is gone. Nothing was changed.
+For the one with the relay at 198.51.100.7:443: monad relay uninstall ${name} --gone
+For the one that you ordered, whose relay monadd does not call yet: ${forgets}
+`,
+      });
+      if (name === TARGET) {
+        const { code, text } = await say(uninstallRelay, [""], {});
+        expect({ code, says: text.includes(`\nThis is not about the server that you ordered, 127.0.0.1. To have this computer forget that one: ${forgets}\n`) }).toEqual({ code: 1, says: true });
+      } else {
+        expect(await said(say(uninstallRelay, []))).toEndWith(`monad relay uninstall root@198.51.100.7. The server that you ordered, 127.0.0.1, is another one. To have this computer forget that one: ${forgets}`);
+      }
+      expect({ told, note: note() }).toEqual({ told: [], note: both });
+      expect((await say(uninstallRelay, ["y"], { server: "127.0.0.1", gone: true })).code).toBe(0);
+      expect({ told, note: note() }).toEqual({ told: [], note: saved });
+    }
   });
 
   test("status asks the relay of an order by itself, and says also where that does not let this computer in", async () => {
