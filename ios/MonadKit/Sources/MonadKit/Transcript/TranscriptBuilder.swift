@@ -104,10 +104,17 @@ public struct TranscriptBuilder: Sendable {
             turnIsOpen = true
             earlier.merge(tools) { max($0, $1) }
             (tools, plan) = ([:], nil)
-            let blocks = event.payload["prompt"]?.array ?? []
-            let text = blocks.map { SessionUpdate.text(of: $0) }.joined(separator: "\n")
+            var pictures: [Picture] = [], words: [String] = [], hasOtherFile = false
+            for block in event.payload["prompt"]?.array ?? [] {
+                let other = Picture.nameOfOther(block)
+                if let picture = Picture(block) { pictures.append(picture) } else { words.append(other ?? SessionUpdate.text(of: block)) }
+                if other != nil { hasOtherFile = true }
+            }
+            let text = words.joined(separator: "\n")
             begin(.prompt(text: text, id: event.payload["_meta"]?["monad.sh/promptId"]?.string), event)
             prompt = newest
+            if let newest, !pictures.isEmpty || !Picture.first(in: text).pictures.isEmpty { live[newest]?.pictures = pictures }
+            if let newest, hasOtherFile { live[newest]?.hasOtherFile = true }
         case .update:
             apply(SessionUpdate(payload: event.payload), event, after: last, find)
         case .permissionRequested:

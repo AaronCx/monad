@@ -5,6 +5,9 @@ import Testing
 
 @testable import MonadModels
 
+/// The testing library has one of its own.
+typealias Attachment = MonadKit.Attachment
+
 func environment(_ machines: [FakeMachine], secrets: FakeSecrets = FakeSecrets(), folder: URL? = nil, phoneName: String = "Duo") -> AppEnvironment {
     var environment = AppEnvironment(
         secrets: secrets, folder: folder, transport: { FakeLine(behind: FakeNetwork(machines)) }, newKey: { SoftwareKey() },

@@ -28,6 +28,8 @@ public struct AppEnvironment: Sendable {
     public var now: @Sendable () -> Date = { .now }
     /// Between two questions of a pairing, between two reads of what a session can run on, and until a touch there is over.
     public var pause: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// Asks iOS for the short time that an app can get after it was left. What it gives is called when that is not needed any more.
+    public var keepsGoing: @MainActor @Sendable () -> (@MainActor @Sendable () -> Void) = { {} }
     /// Asks who holds the phone before the app opens, and says whether it may.
     public var mayOpen: @Sendable () async -> Bool = { false }
 
