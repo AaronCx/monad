@@ -207,6 +207,8 @@ enum PhotoPicture: String, CaseIterable {
             if hasPage {
                 new.next()
                 try await reach { new.page?.canSign == true }
+            } else if self == .starting {
+                try await reach { new.isReady && !new.needsPage }
             }
             if self == .starting || self == .pageSending {
                 await demo.studio.hold("/attachments")

@@ -2080,7 +2080,7 @@ private struct SlowKey: DeviceKey {
         new.choose(new.rows[1].place)
         #expect(!new.isFix)
         new.isFix = true
-        let item = try #require(await new.start())
+        let item = try #require(await new.startInSight())
         #expect(new.problem == nil)
         #expect(item.summary.mode == .fix && item.summary.project?.name == "atlas" && item.summary.title == "Make it faster")
         try await eventually("in the list") { app.sessions.map(\.id) == [item.id] }

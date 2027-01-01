@@ -12,7 +12,7 @@ struct NewSessionScreen: View {
     @State private var height: CGFloat = 0
     @State private var isScrolling = false
     @State private var position = ScrollPosition(idType: String.self)
-    /// Which line on who gets the chat was measured above the button, and what of it was on screen.
+    /// Which line on who gets the message was measured above the button, and what of it was on screen.
     @State private var measured: (line: String, seen: Seen) = ("", Seen())
     @State private var settling: Task<Void, Never>?
     private static let folders = "folders"
@@ -117,7 +117,7 @@ struct NewSessionScreen: View {
             let news = now.filter { !before.contains($0) }
             if !news.isEmpty { announce(news.joined(separator: " ")) }
         }
-        .onChange(of: new.modelLine) { announce(new.spokenChange) }
+        .onChange(of: new.whoLine) { announce(new.spokenChange) }
         .onChange(of: new.keyNotice) { announce(new.keyNotice) }
         .onChange(of: new.machine?.absence) { announce(new.machine?.absence) }
         .navigationTitle("New session")
@@ -226,9 +226,6 @@ struct NewSessionScreen: View {
                 QuietLine(text: ModelWords.chooseAModel)
             } else if let words = new.whoGetsIt {
                 QuietLine(text: words)
-            } else if let name = new.runsOn {
-                Text(verbatim: "\(computer) · \(name)").font(.fact).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
-                QuietLine(text: "The computer chooses the endpoint. It may send messages and session context to a remote provider.")
             }
             if new.isUnchecked { QuietLine(text: ModelWords.unchecked(computer)) }
             if let notice = new.instructionsNotice { QuietLine(text: notice) }
@@ -257,16 +254,16 @@ struct NewSessionScreen: View {
                 notices
                 // The keyboard leaves room for little more than the text.
                 if !isWriting, let line = new.asksLine { asks(line) }
-                // Nothing stands between who gets the chat and where the session runs.
-                if let line = new.modelLine { LineToRead(text: line, isQuiet: new.isModelMissing) }
+                // Right above what it is about.
+                if let notice = new.changeNotice { ProblemLine(text: notice) }
+                // Nothing stands between who gets the message and where the session runs.
+                if let line = new.whoLine { LineToRead(text: line, isQuiet: new.isModelMissing) }
                 PlaceLine(new: new) { withAnimation { position.scrollTo(id: Self.folders, anchor: .top) } }
             }
             .scrolls(above: max(60, height * 0.5), isEndFirst: true)
             // With the largest letters and the keyboard up nearly all of the sheet is these lines, and nothing else would send the keyboard away.
             .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { _ in isWriting = false }, isEnabled: isWriting)
-            .saysWhatIsSeen { [line = new.modelLine] in look($0, at: line) }
-            // Another one is measured too where it has the same place.
-            .id(new.modelLine)
+            .saysWhatIsSeen(of: new.whoLine) { [line = new.whoLine] in look($0, at: line) }
             // With photos it is a pair from the tap to the answer, so nothing moves between the last photo and the finger.
             ButtonPair {
                 if new.isBusy, !new.tray.isEmpty {
@@ -298,7 +295,7 @@ struct NewSessionScreen: View {
                 Label(ModelWords.start, systemImage: "touchid")
             }
         }
-        .buttonStyle(MainButton()).disabled(!new.canStart)
+        .buttonStyle(MainButton()).disabled(!new.isReady)
         .accessibilityLabel(Text(verbatim: new.needsPage ? ModelWords.next : ModelWords.start))
         .accessibilityValue(Text(verbatim: new.isBusy ? new.sending ?? "In progress" : ""))
     }
@@ -350,8 +347,6 @@ struct NewSessionScreen: View {
         if let notice = new.effortNotice { QuietLine(text: notice) }
         if let notice = new.fixNotice { QuietLine(text: notice) }
         if let notice = new.wordNotice { QuietLine(text: notice).accessibilityIdentifier("who.notice") }
-        // Right above what it is about.
-        if let notice = new.changeNotice { ProblemLine(text: notice) }
     }
 
     private func look(_ sight: Sight, at line: String?) {
@@ -397,7 +392,7 @@ struct NewSessionScreen: View {
     }
 }
 
-/// Who gets the chat, right above the place. It has to be on screen before anybody is asked for a finger.
+/// Who gets the message, right above the place. It has to be on screen before anybody is asked for a finger.
 private struct LineToRead: View {
     var text: String
     /// No model is chosen, so it says nobody.

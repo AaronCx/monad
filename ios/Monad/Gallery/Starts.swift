@@ -214,7 +214,7 @@ enum StartStep: String, CaseIterable {
         case .cannotConfirm: new.keyNotice != nil && new.model != nil && !new.canStart
         case .unfolded: true
         case .providers: new.modelGroups.count == Offered.providers.count && new.model != nil
-        case .localModel: new.harness == "claude-local" && new.modelGroups.count == Offered.servers.count && new.whoGetsIt != nil && !new.needsPage && new.canStart
+        case .localModel: new.harness == "claude-local" && new.modelGroups.count == Offered.servers.count && new.whoLine != nil && !new.needsPage && new.canStart
         }
     }
 }

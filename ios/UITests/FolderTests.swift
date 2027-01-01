@@ -79,6 +79,7 @@ final class FolderTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Permissions"].exists, "it promises what is not so in a picked folder")
         XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS 'Look around'")).firstMatch.exists, "the text is gone")
 
+        XCTAssert(app.buttons["Start"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         app.buttons["Start"].firstMatch.tap()
         // The sheet goes and the session comes, and a Mac with much to do took 40 s for that.
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 60), "the session did not open")

@@ -50,7 +50,7 @@ import Testing
         #expect(new.isFix)
         await stage.machine.refresh()
         #expect(!new.offersFix && !new.isFix && new.placeLine == "In harbor on Studio, in a copy" && new.canStart)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let sent = try #require(try await stage.starts.first)
         #expect(sent.mode == .interactive && sent.ownCopy)
         await stage.app.end()
@@ -70,7 +70,7 @@ import Testing
         #expect(new.offersFix && !new.isFix && new.placeLine == "In harbor on Studio, in a copy" && new.fixNotice == Self.isLost)
         // It stood there at the tap on "Start", so it was read, and another tap on the same choice changes nothing.
         await stage.host.refuse("POST /sessions", 502, "start_failed")
-        #expect(await new.start() == nil && new.fixNotice == nil)
+        #expect(await new.startInSight() == nil && new.fixNotice == nil)
         new.isFix = false
         #expect(try await stage.starts.map(\.mode) == [.interactive] && new.problem == "The computer says start_failed.")
         for isFix in [true, false] {
@@ -97,14 +97,14 @@ import Testing
         try await eventually("looked twice") { await stage.asked("GET /machine") >= 3 }
         await stage.host.set(providers: [Self.studio(onlyTalks: true)])
         let said = "This model only talks. It cannot read files or run commands, and a fix has to. Choose a model that can use tools."
-        #expect(await new.start() == nil && new.problem == said)
+        #expect(await new.startInSight() == nil && new.problem == said)
         try await eventually("read again") { new.fixNotice == Self.isLost }
         for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
         #expect(!new.offersFix && !new.isFix && new.problem == said && new.canStart)
         // Whoever has read it says that they are to be asked.
         new.isFix = false
         #expect(new.problem == nil && new.fixNotice == nil)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(try await stage.starts.map(\.mode) == [.fix, .interactive])
         watching.cancel()
         await watching.value
@@ -167,7 +167,7 @@ import Testing
         try await eventually("online") { stage.machine.reach == .online }
         let new = await stage.sheet()
         new.choose(Self.notes)
-        let talk = stage.machine.conversation(try #require(await new.start()).summary.id)
+        let talk = stage.machine.conversation(try #require(await new.startInSight()).summary.id)
         try await eventually("why it is signed") { talk.isSigned && talk.whySigned == why }
         await talk.open()
         try await eventually("the first answer") { talk.link == .live && talk.canSend && !talk.isWorking }

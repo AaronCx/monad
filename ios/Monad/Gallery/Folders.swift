@@ -103,7 +103,9 @@ enum FolderPicture: String, CaseIterable {
         new.text = "Find out why the log viewer drops the last line."
         await arrange(new, studio)
         guard isReached(new) else { throw Gallery.NotReached(name: rawValue) }
-        if self == .wasNone, let machine = new.machine, let item = await new.start() {
+        if self == .wasNone {
+            new.readsItsLine()
+            guard let machine = new.machine, let item = await new.start() else { throw Gallery.NotReached(name: rawValue) }
             let talk = machine.conversation(item.summary.id)
             guard talk.startNotice != nil else { throw Gallery.NotReached(name: rawValue) }
             return Gallery.Stage(view: AnyView(NavigationStack { ChatScreen(talk: talk) }))

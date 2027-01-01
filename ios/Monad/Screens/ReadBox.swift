@@ -84,6 +84,7 @@ private struct SaysWhatIsSeen: ViewModifier {
     @State private var last = Last()
     @Environment(\.visibleArea) private var area
     @Environment(\.dynamicTypeSize) private var type
+    var id: String?
     var look: (Sight) -> Void
 
     func body(content: Content) -> some View {
@@ -98,6 +99,8 @@ private struct SaysWhatIsSeen: ViewModifier {
                     look(frame)
                     lookAgain()
                 }
+                // By its bytes: for Swift two spellings of an accent are one text, and the second one would never be measured.
+                .id(id.map { Array($0.utf8) })
             }
             .allowsHitTesting(false)
         }
@@ -127,6 +130,7 @@ extension View {
     /// The text that has to be read, all that scrolls in its box.
     func isToBeRead() -> some View { anchorPreference(key: TextBounds.self, value: .bounds) { $0 } }
 
-    /// Around the box: says where the text in it is, at each step of scrolling.
-    func saysWhatIsSeen(_ look: @escaping (Sight) -> Void) -> some View { modifier(SaysWhatIsSeen(look: look)) }
+    /// Around the box: says where the text in it is, at each step of scrolling. `id`: another text is measured too where it has the same place. Only what
+    /// measures begins anew with it, and the box stays where it was scrolled to.
+    func saysWhatIsSeen(of id: String? = nil, _ look: @escaping (Sight) -> Void) -> some View { modifier(SaysWhatIsSeen(id: id, look: look)) }
 }

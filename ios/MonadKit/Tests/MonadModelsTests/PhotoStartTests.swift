@@ -95,7 +95,7 @@ import Testing
         let stage = try await StartStage(), new = stage.new
         await stage.choose(Self.two, Self.one)
         #expect(new.canStart && new.photoNotice == nil)
-        let session = try #require(await new.start())
+        let session = try #require(await new.startInSight())
         #expect(await stage.requests() == ["photo", "photo", "number", "start"] && stage.read.reasons.count == 1)
         let prompt = try #require(try await stage.starts.first?.prompt)
         let named = [Attachment(sha256: Self.two.sha256, name: "Photo 1.jpg"), Attachment(sha256: Self.one.sha256, name: "Photo 2.jpg")]
@@ -112,7 +112,7 @@ import Testing
         #expect(!new.canStart)
         await stage.choose(Self.one)
         #expect(new.canStart)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(try await stage.starts.map(\.prompt.text) == [""])
         await stage.app.end()
     }
@@ -126,7 +126,7 @@ import Testing
         await stage.line.before("POST attachments") {}
         await stage.line.before("POST attachments") { await photo.wait() }
         await stage.line.before("POST sessions") { await start.wait() }
-        let starting = Task { await new.start() }
+        let starting = Task { await new.startInSight() }
         try await eventually("the second one") { await photo.isWaitedFor }
         #expect(new.sending == "Sending photo 2 of 2" && new.keepOpen == "Keep the app open. Your fingerprint comes after the last photo.")
         #expect(new.isBusy && !new.canStart && stage.read.reasons.isEmpty)
@@ -186,7 +186,7 @@ import Testing
             ])
             _ = await machine.readOffer()
         }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.page == nil && new.problem == nil && !new.canStart && !new.isBusy)
         #expect(new.photoNotice == "\(name) cannot see photos. Choose another model, or take the photos out.")
         #expect(await stage.requests() == ["photo"] && stage.read.reasons.isEmpty)
@@ -200,9 +200,9 @@ import Testing
         let stage = try await StartStage(), new = stage.new
         await stage.choose(Self.one, Self.two)
         await stage.line.after("POST sessions", Self.lose)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem?.hasSuffix("The session may have started all the same. Check the list of sessions.") == true)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let starts = try await stage.starts
         try #require(starts.count == 2)
         #expect(starts[0] == starts[1])
@@ -215,9 +215,9 @@ import Testing
         let stage = try await StartStage(), new = stage.new
         await stage.choose(Self.one, Self.two)
         await stage.line.before("POST sessions", Self.lose)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         new.tray.remove(new.tray.items[1].id)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(await stage.requests().count { $0 == "photo" } == 2)
         let starts = try await stage.starts
         #expect(starts.map(\.prompt.photos.count) == [1])
@@ -230,17 +230,17 @@ import Testing
         await stage.choose(Self.one, Self.two)
         if hasPage { try await stage.readPage() }
         await stage.line.before("POST sessions", Self.lose)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         await stage.line.before("POST sessions") { [host = stage.host] in await host.forget(photo: Self.two.sha256) }
         if hasPage { try await stage.readPage() }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let words = "A photo was not on Studio any more, so nothing was started. Tap Start again."
         #expect((hasPage ? new.page?.note : new.problem) == words && (new.page != nil) == hasPage)
         if hasPage {
             new.saw(.whole, of: try #require(new.page).id)
             try await eventually("read again") { new.page?.canSign == true }
         }
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let ids = try await stage.starts.map(\.prompt.id)
         try #require(ids.count == 2)
         #expect(ids[0] != ids[1])
@@ -260,7 +260,7 @@ import Testing
         new.stopPhotos()
         await stage.line.before("POST attachments") {}
         await stage.line.before("POST attachments") { await gate.wait() }
-        let starting = Task { await new.start() }
+        let starting = Task { await new.startInSight() }
         try await eventually("the second one") { await gate.isWaitedFor }
         new.stopPhotos()
         // At once, and that one is still on its way.
@@ -275,7 +275,7 @@ import Testing
             try await eventually("read again") { new.page?.canSign == true }
         }
         // The next start waits for that one too, and no photo goes there twice.
-        let again = Task { await new.start() }
+        let again = Task { await new.startInSight() }
         try await eventually("the second one") { new.onItsWay?.number == 2 }
         #expect(await stage.host.requests.contains("POST /sessions") == false)
         await gate.open()
@@ -288,7 +288,7 @@ import Testing
     @Test(arguments: 0..<8) func stopWhileTheLastOneArrives(later: Int) async throws {
         let stage = try await StartStage(), new = stage.new
         await stage.choose(Self.one)
-        let starting = Task { await new.start() }
+        let starting = Task { await new.startInSight() }
         while !stage.machine.photos.isThere(Self.one.sha256) { await Task.yield() }
         for _ in 0..<later { await Task.yield() }
         // Its answer comes from another thread, and is there before the tap this way, unread.
@@ -327,7 +327,7 @@ import Testing
             await stage.host.refuse("POST /attachments", 415, "attachment_refused")
             words = "Nothing was started: a photo did not get through. \(FakeMachine.sentence(of: "attachment_refused"))"
         }
-        let starting = Task { await new.start() }
+        let starting = Task { await new.startInSight() }
         if what == "left" {
             try await eventually("on its way") { await gate.isWaitedFor }
             await stage.app.becomeInactive()
@@ -350,7 +350,7 @@ import Testing
         await stage.choose(Self.one)
         if hasPage { try await stage.readPage() }
         await stage.line.after("POST attachments") { lock.set(.locked) }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect((hasPage ? new.page?.note : new.problem) == "Nothing was started, because this phone is locked. Unlock it and try again.")
         #expect(await !stage.requests().contains("start"))
         await stage.app.end()
@@ -360,10 +360,10 @@ import Testing
     @Test func anEarlierTryIsNotForgotten() async throws {
         let stage = try await StartStage(), new = stage.new
         await stage.line.after("POST sessions", Self.lose)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         await stage.choose(Self.one)
         await stage.line.before("POST attachments", times: 2, Self.lose)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "Nothing was started: a photo did not get through. The connection broke.\n\(Self.earlier)")
         await stage.app.end()
     }
@@ -386,7 +386,7 @@ import Testing
             }
             if what == "left" { await app.becomeInactive() }
         }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let words = "Nothing was started, because something else was on screen. Tap Start again."
         #expect((hasPage ? new.page?.note : new.problem) == words)
         #expect(stage.read.reasons.isEmpty)
@@ -402,7 +402,7 @@ import Testing
             new.saw(.whole, of: try #require(new.page).id)
             try await eventually("read again") { new.page?.canSign == true }
         }
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(await stage.requests() == ["photo", "number", "number", "start"] && stage.read.reasons.count == 1)
         await stage.app.end()
     }
@@ -417,7 +417,7 @@ import Testing
                 new.disappeared()
             }
         }
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         await stage.app.end()
     }
 
@@ -426,15 +426,15 @@ import Testing
         let stage = try await StartStage(), new = stage.new
         await stage.choose(Self.one)
         stage.read.isRefused = true
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "Not confirmed, so nothing was started. If Face ID or Touch ID was changed on this phone, pair it with Studio again.")
         #expect(await stage.requests() == ["photo", "number"])
         // An earlier try can have started one, and that counts more.
         stage.read.isRefused = false
         await stage.line.after("POST sessions", Self.lose)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         stage.read.isRefused = true
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions.")
         await stage.app.end()
     }
@@ -471,7 +471,7 @@ import Testing
         // It is not there yet, so its tile is drawn from what is here.
         #expect(try await new.photo(photo.sha256, longest: PhotoShelf.tile, isFirst: false).width == 4)
         #expect(new.readyPhoto(photo.sha256, longest: PhotoShelf.tile) != nil)
-        #expect(await new.start()?.machineId == tower.id)
+        #expect(await new.startInSight()?.machineId == tower.id)
         #expect(await tower.requests.filter { $0.contains("attachments") } == ["POST /attachments"])
         #expect(await stage.host.requests.contains("POST /attachments") == false)
         await stage.app.end()
@@ -500,7 +500,7 @@ import Testing
         // They stay where they cannot go, and only then that keeps the session from starting.
         await stage.choose(Self.one)
         #expect(!new.canStart && new.photoNotice == "Studio does not know whether mute can see photos. Choose another model, or take the photos out.")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         try stage.choose(StartStage.qwen)
         #expect(new.canStart && new.photoNotice == nil && new.tray.items.count == 1)
         new.model = nil
@@ -538,7 +538,7 @@ import Testing
         new.addPhotos([{ .tiny(1) }, { await gate.wait(); return .tiny(2) }])
         try await eventually("it loads") { await gate.isWaitedFor }
         #expect(new.tray.making == 1 && !new.canStart)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         await gate.open()
         try await eventually("made") { new.tray.making == 0 }
         #expect(new.canStart && Set(new.chosenPhotos.keys) == [Self.one.sha256, Self.two.sha256])
@@ -554,7 +554,7 @@ import Testing
     @Test func aRefusedCommandIsForgottenWithAPhoto() async throws {
         let stage = try await StartStage(), new = stage.new
         await stage.host.refuse("POST /sessions", 400, "command_refused")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem != nil)
         await stage.choose(Self.one)
         #expect(new.problem == nil)

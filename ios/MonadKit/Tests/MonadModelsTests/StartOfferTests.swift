@@ -172,7 +172,7 @@ extension FakeMachine {
         sheet.pauses.end(2)
         try await sheet.rests(5)
         #expect(new.model == nil && new.harness == nil && new.modelGroups.isEmpty && !new.canStart && new.explained.isEmpty && !new.shown.noneWorks)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(try await studio.started.isEmpty)
         // Its first model, and no effort.
         new.choose(harness: "codex")
@@ -222,7 +222,7 @@ extension FakeMachine {
             new.choosingEnded()
         case .start:
             await studio.refuse("POST /sessions", 500, "internal")
-            #expect(await new.start() == nil)
+            #expect(await new.startInSight() == nil)
         }
         // A scroll after it changes nothing about that.
         new.scrolled()
@@ -428,7 +428,7 @@ extension FakeMachine {
         try await sheet.rests(5)
         let looks = await studio.looks
         await studio.refuse("POST /sessions", 400, code)
-        #expect(await sheet.new.start() == nil)
+        #expect(await sheet.new.startInSight() == nil)
         try await sheet.rests(reads ? 2 : 5)
         #expect(await studio.looks == looks + (reads ? 1 : 0))
         #expect(sheet.new.problem != nil)
@@ -446,7 +446,7 @@ extension FakeMachine {
         let sheet = try await Sheet(studio)
         let new = sheet.new
         await studio.refuse("POST /sessions", 400, code)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let said = try #require(new.problem)
         // The same ones once more are no other ones.
         new.model = new.models[0]
@@ -471,15 +471,15 @@ extension FakeMachine {
         let sheet = try await Sheet(studio)
         let new = sheet.new
         await studio.refuse("POST /sessions", 409, "folder_changed")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let said = try #require(new.problem)
         new.model = new.models[1]
         #expect(new.problem == said)
         await studio.refuse("POST /sessions", 500, "internal", ran: true)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         new.text = "Try that"
         await studio.refuse("POST /sessions", 400, "model_unavailable")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let earlier = "An earlier try may have started a session. Check the list of sessions."
         #expect(new.problem?.hasPrefix("Studio does not offer that model here.") == true && new.problem?.hasSuffix(earlier) == true)
         new.model = new.models[0]
@@ -494,7 +494,7 @@ extension FakeMachine {
         let sheet = try await Sheet(studio)
         let new = sheet.new
         await studio.refuse("POST /sessions", 400, hint == nil ? "model_unavailable" : "backend_unavailable")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem != nil && new.modelNotice == nil)
         await studio.set(backends: [hint.map { Entry.claude("not_signed_in", nil, hint: .string($0)) } ?? Entry.claude("ready", [Entry.model("sonnet", "Sonnet")])])
         await sheet.app.machines[0].refresh()
@@ -521,11 +521,11 @@ extension FakeMachine {
         for isEarlier in [false, true] {
             if isEarlier {
                 await studio.refuse("POST /sessions", 500, "internal", ran: true)
-                #expect(await new.start() == nil)
+                #expect(await new.startInSight() == nil)
                 new.text = "Try that"
             }
             await studio.refuse("POST /sessions", 400, code)
-            #expect(await new.start() == nil)
+            #expect(await new.startInSight() == nil)
             let said = try #require(new.problem)
             // The list of before says nothing against it, and that puts nothing right.
             await machine.refresh()
@@ -559,7 +559,7 @@ extension FakeMachine {
         let sheet = try await Sheet(studio), new = sheet.new, machine = sheet.app.machines[0]
         new.model = new.models.first { $0.backend == "native:studio/qwen" }
         await studio.refuse("POST /sessions", 409, "agreement_needed")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let said = "The settings on Studio changed. Read this once more."
         #expect(new.problem == said && new.modelNotice == nil)
         for isRunning in [false, true] {
@@ -580,11 +580,11 @@ extension FakeMachine {
         for isEarlier in [false, true] {
             if isEarlier {
                 await studio.refuse("POST /sessions", 500, "internal", ran: true)
-                #expect(await new.start() == nil)
+                #expect(await new.startInSight() == nil)
                 new.text = "Try that"
             }
             await studio.look(finds: [Entry.claude(), Entry.codexIsOff])
-            #expect(await new.start() == nil)
+            #expect(await new.startInSight() == nil)
             let hint = "Codex is not signed in. On the computer run: monad harness login codex"
             #expect(new.problem?.hasPrefix(hint) == true)
             await machine.refresh()
@@ -610,7 +610,7 @@ extension FakeMachine {
         let looks = await studio.looks
         await studio.refuse("POST /sessions", 502, "start_failed")
         await studio.hold("/sessions")
-        let starting = Task { await sheet.new.start() }
+        let starting = Task { await sheet.new.startInSight() }
         try await eventually("the start is out") { await studio.isHolding }
         sheet.pauses.end(2)
         try await sheet.rests(5)
@@ -689,7 +689,7 @@ extension FakeMachine {
         await sheet.app.machines[0].refresh()
         #expect(new.shown == shown && new.modelGroups.flatMap(\.items).map(\.name) == ["Opus", "Sonnet"] && new.efforts == ["low", "high"])
         #expect(!new.canStart && new.modelNotice == "Claude Code does not start.")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(try await studio.started.isEmpty)
         // It is over, and the read that was due comes now.
         sheet.pauses.end(5)
@@ -805,17 +805,20 @@ extension FakeMachine {
         let sheet = try await Sheet(studio), new = sheet.new
         try await sheet.rests(2)
         new.effort = "high"
-        #expect(new.canStart && new.modelLine == nil && !new.isModelMissing)
+        #expect(new.canStart && new.whoLine == "Anthropic gets this message and all that the session reads." && !new.isModelMissing)
         new.choose(harness: id)
         #expect(new.harness == id && new.model == nil && new.isModelMissing && new.explained.isEmpty && new.modelNotice == nil)
         #expect(new.groupsOnSheet.flatMap(\.items).count == 2 && !new.showsEfforts && new.effortNotice == nil)
-        #expect(new.modelLine == "No model is chosen yet." && !new.canStart && !new.needsPage && new.runsOn == nil)
+        #expect(new.whoLine == "No model is chosen yet." && !new.canStart && !new.needsPage && !new.isReady)
+        // Nor is it for a page where that has no room.
+        new.saw(Reading(), ofLine: "No model is chosen yet.")
+        #expect(!new.needsPage)
         new.next()
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.page == nil && new.problem == nil)
         #expect(await !studio.requests.contains("POST /challenge"))
         new.model = try model(new, Self.gpt)
-        #expect(new.harness == id && !new.isModelMissing && new.canStart && new.modelLine == Entry.plan && new.runsOn == nil)
+        #expect(new.harness == id && !new.isModelMissing && new.canStart && new.whoLine == Entry.plan)
         #expect(new.effort == nil && new.efforts == ["low", "high"] && new.effortNotice != nil)
         await sheet.close()
     }
@@ -849,7 +852,7 @@ extension FakeMachine {
         sheet.pauses.end(2)
         try await sheet.rests(5)
         #expect(new.model?.name == name && new.canStart == (name != nil))
-        #expect(new.harness == (name == nil ? nil : "monad") && new.modelLine == nil)
+        #expect(new.harness == (name == nil ? nil : "monad") && new.whoLine == name.map { _ in "Studio does not say who gets this message." })
         await sheet.close()
     }
 
@@ -872,7 +875,7 @@ extension FakeMachine {
         new.model = try model(new, Self.gpt)
         new.effort = "high"
         await thereAndBack()
-        #expect(new.model?.choice?.id == Self.gpt && new.effort == nil && new.modelLine == Entry.plan && !new.isModelMissing)
+        #expect(new.model?.choice?.id == Self.gpt && new.effort == nil && new.whoLine == Entry.plan && !new.isModelMissing)
         await thereAndBack(Entry.claude(), Entry.opencode("ready", [Entry.opus]))
         #expect(new.model == nil && new.isModelMissing)
         await thereAndBack(Entry.claude(), Entry.opencode("ready", [Entry.opus, Entry.gpt(Entry.byUse)]))
@@ -899,7 +902,7 @@ extension FakeMachine {
         await studio.set(backends: [Entry.claude(), Entry.opencodeIsOff])
         sheet.pauses.end(2)
         try await sheet.rests(5)
-        #expect(new.explained.map(\.id) == ["opencode"] && new.harness == "opencode" && new.model == nil && !new.isModelMissing && new.modelLine == nil && !new.canStart)
+        #expect(new.explained.map(\.id) == ["opencode"] && new.harness == "opencode" && new.model == nil && !new.isModelMissing && new.whoLine == nil && !new.canStart)
         // It is being put right, perhaps, so that is read again.
         await studio.set(backends: [Entry.claude(), Entry.opencode()])
         sheet.pauses.end(5)
@@ -946,7 +949,7 @@ extension FakeMachine {
         #expect(new.explained.map(\.id) == ["codex"] && new.harness == "opencode" && new.isModelMissing && new.pickedNotice == nil)
         await studio.set(backends: [Entry.claude(), Entry.codexIsOff, Entry.opencodeIsOff])
         await sheet.app.machines[0].refresh()
-        #expect(new.harness == "opencode" && !new.isModelMissing && new.modelLine == nil && !new.canStart)
+        #expect(new.harness == "opencode" && !new.isModelMissing && new.whoLine == nil && !new.canStart)
         #expect(new.explained.flatMap(new.reasons) == [Entry.codexIsOff, Entry.opencodeIsOff].map { $0["hint"]?.string } && new.pickedNotice == Entry.opencodeIsOff["hint"]?.string)
         // Whichever was tapped last.
         for (tap, said) in [("opencode", ["opencode"]), ("codex", ["codex", "opencode"])] {
@@ -955,7 +958,7 @@ extension FakeMachine {
         }
         await studio.set(backends: [Entry.claude(), Entry.codexIsOff, Entry.opencode()])
         await sheet.app.machines[0].refresh()
-        #expect(new.explained.map(\.id) == ["codex"] && new.isModelMissing && new.modelLine == "No model is chosen yet.")
+        #expect(new.explained.map(\.id) == ["codex"] && new.isModelMissing && new.whoLine == "No model is chosen yet.")
         await sheet.close()
     }
 
@@ -982,7 +985,7 @@ extension FakeMachine {
         await studio.set(backends: [Entry.claude(), Entry.opencode(id: "newcomer")])
         await new.lookAgain()
         #expect(new.modelGroups.map(\.title) == [nil, Entry.byUse, Entry.plan] && new.modelGroups.map { $0.items.count } == [1, 1, 1])
-        #expect(new.modelGroups[0].items[0].id == new.model?.id && new.modelGroups[0].items[0].noteInRow == "Its own model." && new.modelLine == nil)
+        #expect(new.modelGroups[0].items[0].id == new.model?.id && new.modelGroups[0].items[0].noteInRow == "Its own model." && new.whoLine == "Studio does not say who gets this message.")
         #expect(Set(new.modelGroups.map(\.id)).count == 3)
         await sheet.close()
     }
@@ -1043,12 +1046,7 @@ extension FakeMachine {
         let first = await sheet()
         #expect(names(first.modelGroups) == ["GPT-6.2 Sol (ChatGPT)", "haiku", "opus"] && first.hints == [Self.planCanLack])
         first.model = first.models.first { $0.name == "haiku" }
-        if let line = first.modelLine {
-            var whole = Reading()
-            whole.saw(from: 0, to: 100, of: 100)
-            first.saw(whole, ofLine: line)
-        }
-        let session = try #require(await first.start()).summary.id
+        let session = try #require(await first.startInSight()).summary.id
         let talk = machine.conversation(session)
         await talk.open()
         try await eventually("the first list") { names(talk.modelGroups).contains("opus") }
@@ -1191,7 +1189,7 @@ extension FakeMachine {
         case "a start":
             await studio.refuse("POST /sessions", 500, "internal")
             await studio.hold("/sessions")
-            starting = Task { await new.start() }
+            starting = Task { await new.startInSight() }
             try await eventually("the start is out") { await studio.isHolding }
         default:
             new.model = new.models.first { $0.backend == "native:pc/llama" }
@@ -1291,7 +1289,7 @@ extension FakeMachine {
         let sheet = try await Sheet(studio), new = sheet.new
         try await sheet.rests(2)
         await studio.hold("/sessions")
-        let starting = Task { await new.start() }
+        let starting = Task { await new.startInSight() }
         try await eventually("the start is out") { await studio.isHolding }
         let looks = await studio.looks
         #expect(new.isBusy)
@@ -1444,12 +1442,12 @@ extension FakeMachine {
         let new = sheet.new
         #expect(new.modelGroups.map { $0.items.map(\.name) } == [["Claude"]] && new.modelGroups[0].items[0].note == "Its own model. The others are listed after a chat without a project ran here.")
         await studio.refuse("POST /sessions", 500, "internal", ran: true)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         await studio.set(backends: Self.ready)
         await sheet.app.machines[0].refresh()
         #expect(new.modelGroups.map { $0.items.map(\.name) } == [["Claude", "Opus", "Sonnet"]] && new.modelGroups[0].items.map(\.id).first == new.model?.id)
         #expect(new.modelGroups[0].items[0].note == "Its own model." && new.canStart && new.modelNotice == nil && !new.showsEfforts)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let starts = try await studio.started
         #expect(starts.count == 2 && starts[0] == starts[1] && starts[0].model == nil && starts[0].effort == nil)
         // Once another one is chosen, it stands there no more.
@@ -1576,12 +1574,12 @@ extension FakeMachine {
         new.effort = "max"
         new.model = new.models[1]
         await studio.refuse("POST /sessions", status, code)
-        #expect(await new.start() == nil && new.effortNotice == nil)
+        #expect(await new.startInSight() == nil && new.effortNotice == nil)
         new.model = new.models[0]
         #expect(new.effort == nil && new.effortNotice == "Effort is Default again.")
         // On screen at the tap on "Start", it was read.
         await studio.refuse("POST /sessions", status, code)
-        #expect(await new.start() == nil && new.effortNotice == nil)
+        #expect(await new.startInSight() == nil && new.effortNotice == nil)
         await sheet.close()
     }
 
@@ -1615,7 +1613,7 @@ extension FakeMachine {
         sheet.new.effort = "low"
         sheet.new.effort = "default"
         #expect(sheet.new.effort == nil && sheet.new.efforts == ["low"] && sheet.new.canStart)
-        #expect(await sheet.new.start()?.summary.effort == nil)
+        #expect(await sheet.new.startInSight()?.summary.effort == nil)
         #expect(try await studio.started.map(\.effort) == [nil])
         await sheet.close()
     }

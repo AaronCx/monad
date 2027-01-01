@@ -525,7 +525,8 @@ final class DemoTests: XCTestCase {
         // With a text in it, a swipe does not close it.
         app.swipeDown()
         XCTAssert(sees("Look around", timeout: 5) || app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS 'Look around'")).firstMatch.exists, "a swipe took the text away")
-        XCTAssert(app.buttons["Start"].waitForExistence(timeout: 5))
+        // Once the line above it was on screen.
+        XCTAssert(app.buttons["Start"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
         app.buttons["Start"].tap()
         // The sheet goes and the session comes, and a Mac with much to do took 40 s for that.
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 60), "the session did not open")
@@ -566,6 +567,7 @@ final class DemoTests: XCTestCase {
         XCTAssertFalse(app.buttons["Opus 5.5"].firstMatch.isSelected)
         XCTAssert(app.buttons["Effort, Default"].firstMatch.isSelected, "an effort is chosen that nobody asked for")
         XCTAssert(choose("Effort, High").wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssert(app.buttons["Start"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         app.buttons["Start"].firstMatch.tap()
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 60), "the session did not open")
         XCTAssert(sees("Look around"))

@@ -173,7 +173,7 @@ import Testing
         #expect(new.place?.id == .folder(Stage.ref("github", "loglens")) && !new.canStart && new.placeLine == nil && new.isStarred)
         #expect(new.placeNotice == (isKnown ? "github/loglens cannot be used on Studio now. Choose again." : "Studio did not say whether github/loglens is still there. Choose it again."))
         #expect(new.rows.first?.note == (isKnown ? "Cannot be used now." : "Not known whether it is still there."))
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(try await stage.starts.isEmpty)
         // The same one again is looked for again.
         await stage.host.set(areas: [(Stage.developer, Stage.tree)])
@@ -267,7 +267,7 @@ import Testing
         // It can have a row by either way. Both are chosen then, and none moves away from under the finger.
         #expect(new.rows.map(\.isChosen) == (isInTheLists ? [true, true, false] : [true, false]) && new.rows.allSatisfy { $0.note == nil })
         #expect(new.rows.map(\.id) == (isInTheLists ? rows : [.project(Stage.monad.id), .project(Stage.harbor.id)]))
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let start = try #require(try await stage.starts.first)
         #expect(start.projectId == Stage.monad.id && start.folder == nil && start.ownCopy)
         await stage.app.end()
@@ -286,7 +286,7 @@ import Testing
         new.tap(row)
         try await eventually("the folder is known") { new.canStart }
         #expect(new.place == Self.picked("github", "monad") && new.rows.map(\.id) == [.folder(Stage.ref("github", "monad")), .project(Stage.harbor.id)] && new.isStarred)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let start = try #require(try await stage.starts.first)
         #expect(start.projectId == nil && start.folder == Stage.ref("github", "monad") && !start.ownCopy && start.mode == .interactive)
         await stage.app.end()
@@ -349,7 +349,7 @@ import Testing
         await new.load()
         // What the person chose stays.
         #expect(new.place == .chat && new.foldersProblem == nil && new.rows.count == 2 && new.hasOtherFolders)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let start = try #require(try await stage.starts.first)
         #expect(start.projectId == nil && start.folder == nil && !start.ownCopy && start.mode == .interactive)
         #expect(stage.read.reasons == ["Start a chat on Studio, with Anthropic"])
@@ -565,7 +565,7 @@ import Testing
                 #expect(new.isBusy && new.placeLine == start.line)
             }
         }
-        _ = await new.start()
+        _ = await new.startInSight()
         let sent = try #require(try await stage.starts.first)
         #expect(stage.read.reasons == [start.reason])
         #expect(sent.projectId == start.place.project?.id && sent.folder == start.place.picked?.ref)
@@ -587,7 +587,7 @@ import Testing
         ] {
             new.choose(place)
             #expect(new.placeLine == line)
-            #expect(await new.start() != nil)
+            #expect(await new.startInSight() != nil)
             #expect(stage.read.reasons.last == reason)
         }
         await stage.app.end()
@@ -608,7 +608,7 @@ import Testing
             new.choose(place)
             new.inItsOwnCopy = false
             #expect(new.placeLine == line)
-            #expect(await new.start() != nil)
+            #expect(await new.startInSight() != nil)
             #expect(stage.read.reasons.last == "Start a session in \(reason) on Studio, with Anthropic")
         }
         // Beside each other, where the area is the only one, the ways tell them apart.
@@ -621,10 +621,10 @@ import Testing
         let long = String(repeating: "n", count: 80)
         let stage = try await Stage(projects: [Project(id: "p", name: "monad\u{201D} on Tower\u{202E}")], areas: [(Stage.developer, [.init("deep", [.init(long, [.init("app ", isRepository: true)])])])])
         let new = await stage.sheet()
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         new.choose(Self.picked("deep", long, "app "))
         #expect(new.placeLine == "In deep/\(long)/app\\u{20} on Studio".replacingOccurrences(of: "deep/\(long)", with: "\u{2026}"))
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(stage.read.reasons == [#"Start a session in "monad\u{201D} on Tower\u{202E}" on Studio, with Anthropic"#, #"Start a session in "…/app\u{20}" on Studio, with Anthropic"#].map { $0.replacing(/^(.* in )"(.*)"( on Studio, with Anthropic)$/) { "\($0.1)\u{201C}\($0.2)\u{201D}\($0.3)" } })
         await stage.app.end()
     }
@@ -633,9 +633,9 @@ import Testing
     @Test func anOlderComputerGetsTheSameRequest() async throws {
         let stage = try await Stage(projects: [Project(id: "p", name: "atlas")], areas: nil)
         let new = await stage.sheet()
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         new.choose(.chat)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let bodies = await stage.host.bodies.filter { $0.request == "POST /sessions" }.map { String(decoding: $0.body, as: UTF8.self).replacing(/"id":"[^"]*"/, with: #""id":"m""#) }
         #expect(bodies == [
             #"{"backend":"claude-acp","mode":"interactive","model":"opus","ownCopy":true,"projectId":"p","prompt":{"id":"m","text":"Look at the build"}}"#,

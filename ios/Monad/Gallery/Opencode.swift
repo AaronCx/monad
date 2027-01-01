@@ -69,14 +69,14 @@ enum OpencodePicture: String, CaseIterable {
         case .chosen, .chosenNext, .page, .changed, .changedPage: new.model = new.models.first { $0.name == "Qwen4 Max (OpenRouter)" }
         case .refused: new.model = new.models.first { $0.name == "Claude Opus 5.6 (GitHub Copilot)" }
         }
-        if self == .refused, let line = new.modelLine {
-            read(line, on: new)
+        if self == .refused {
+            new.readsItsLine()
             await studio.set(refusedModels: ["github-copilot/claude-opus-5.6"])
             _ = await new.start()
             await demo.app.machines.first?.refresh()
         }
-        if self == .chosenNext, let line = new.modelLine {
-            read(line, on: new)
+        if self == .chosenNext {
+            new.readsItsLine()
             await studio.set(startFails: Self.refusal)
             _ = await new.start()
         }
@@ -90,20 +90,13 @@ enum OpencodePicture: String, CaseIterable {
         return Gallery.Stage(view: isUnfolded ? AnyView(Color.clear.sheet(isPresented: .constant(true)) { sheet.tint(Look.act) }) : AnyView(sheet)) {
             // Nothing says when a sheet is all the way up.
             if isUnfolded { try await Task.sleep(for: .seconds(2)) }
-            guard [.page, .changedPage].contains(self), let line = new.modelLine else { return }
+            guard [.page, .changedPage].contains(self), let line = new.whoLine else { return }
             new.saw(Reading(), ofLine: line)
             new.next()
             guard new.page != nil else { throw Gallery.NotReached(name: rawValue) }
             // With large letters a part of it is out of sight.
             try await Task.sleep(for: .seconds(2))
         }
-    }
-
-    /// No screen is there yet, so nothing else says that all of it was seen.
-    private func read(_ line: String, on new: NewSessionModel) {
-        var whole = Reading()
-        whole.saw(from: 0, to: 1, of: 1)
-        new.saw(whole, ofLine: line)
     }
 
     private func isReached(_ new: NewSessionModel) -> Bool {
@@ -119,6 +112,15 @@ enum OpencodePicture: String, CaseIterable {
         case .chosenNext: new.canStart && new.problem == Self.refusal
         case .changed, .changedPage: new.canStart && new.changeNotice != nil
         }
+    }
+}
+
+extension NewSessionModel {
+    /// For a start before any screen is there: nothing else says then that the line above the button was seen.
+    func readsItsLine() {
+        var whole = Reading()
+        whole.saw(from: 0, to: 1, of: 1)
+        if let whoLine { saw(whole, ofLine: whoLine) }
     }
 }
 

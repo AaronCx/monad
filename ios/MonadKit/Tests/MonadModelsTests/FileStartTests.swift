@@ -20,7 +20,7 @@ import Testing
         await stage.choose(Self.one)
         await stage.choose(files: Self.log)
         #expect(new.canStart && new.photoNotice == nil && new.file(log) == KnownFile(size: 15) && new.file(Self.one.sha256) == nil)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(await stage.requests() == ["photo", "photo", "photo", "number", "start"] && stage.read.reasons.count == 1)
         let prompt = try #require(try await stage.starts.first?.prompt)
         let named = [
@@ -38,7 +38,7 @@ import Testing
         #expect(!new.canStart)
         await stage.choose(files: Self.log)
         #expect(new.canStart)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(try await stage.starts.map(\.prompt.text) == [""])
         await stage.app.end()
     }
@@ -50,7 +50,7 @@ import Testing
         #expect(new.longestSending == "Sending \(what) 2 of 2")
         await stage.line.before("POST attachments") {}
         await stage.line.before("POST attachments") { await gate.wait() }
-        let starting = Task { await new.start() }
+        let starting = Task { await new.startInSight() }
         try await eventually("the second one") { await gate.isWaitedFor }
         #expect(new.sending == "Sending \(what) 2 of 2" && new.keepOpen == "Keep the app open. Your fingerprint comes after the last \(what).")
         await gate.open()
@@ -64,8 +64,8 @@ import Testing
         await stage.choose(files: Self.log)
         await stage.choose(Self.one)
         await stage.line.after("POST sessions", Self.lose)
-        #expect(await new.start() == nil)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() == nil)
+        #expect(await new.startInSight() != nil)
         let starts = try await stage.starts
         try #require(starts.count == 2)
         #expect(starts[0] == starts[1] && starts[0].prompt.photos.map(\.name) == ["build.log", "Photo 1.jpg"])
@@ -104,7 +104,7 @@ import Testing
             await stage.line.before("POST attachments") {}
             await stage.line.before("POST attachments", times: 2, Self.lose)
         }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "Nothing was started: \(words)" && stage.read.reasons.isEmpty)
         #expect(await stage.requests().contains("start") == false)
         await stage.app.end()
@@ -116,9 +116,9 @@ import Testing
         await stage.choose(files: Self.log)
         if !isAlone { await stage.choose(Self.one) }
         await stage.line.before("POST sessions") { [host = stage.host] in await host.forget(photo: sha256) }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "A \(isAlone ? "file" : "photo or file") was not on Studio any more, so nothing was started. Tap Start again.")
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(await stage.requests().count { $0 == "photo" } == (isAlone ? 2 : 4))
         #expect(try await stage.sessions() == 1)
         await stage.app.end()
@@ -130,14 +130,14 @@ import Testing
         await stage.choose(files: Self.log)
         await stage.line.before("POST attachments") {}
         await stage.line.before("POST attachments") { await gate.wait() }
-        let starting = Task { await new.start() }
+        let starting = Task { await new.startInSight() }
         try await eventually("the second one") { await gate.isWaitedFor }
         new.stopPhotos()
         #expect(await starting.value == nil)
         #expect(new.problem == "Stopped. Nothing was started. 1 photo and 1 file may be on Studio already and stay there until their room is needed.")
         #expect(new.tray.things == Things(photos: 1, files: 1))
         await gate.open()
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(await stage.requests() == ["photo", "photo", "number", "start"])
         await stage.app.end()
     }
@@ -164,10 +164,10 @@ import Testing
         let stage = try await StartStage(takesFiles: true), new = stage.new
         await stage.choose(files: Self.log)
         await stage.line.after("POST attachments") { await MainActor.run { new.disappeared() } }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "Nothing was started, because something else was on screen. Tap Start again." && stage.read.reasons.isEmpty)
         new.appeared()
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(stage.read.reasons.count == 1)
         await stage.app.end()
     }
@@ -186,7 +186,7 @@ import Testing
         new.tray.remove(try #require(new.tray.items.last).id)
         #expect(new.whyNotThese == nil && new.photoNotice == nil && !new.canStart)
         try stage.choose(StartStage.blind)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(await stage.requests() == ["photo", "number", "start"])
         await stage.app.end()
     }
@@ -213,11 +213,11 @@ import Testing
         await new.load()
         #expect(new.photoOffer == .open && new.fileOffer == .none && !new.canStart && new.tray.things == .file)
         #expect(new.photoNotice == "monad on Tower is too old for files. Choose another computer, or take the files out.")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         await tower.set(takesFiles: true)
         await stage.app.machine(tower.id)?.refresh()
         #expect(new.photoNotice == nil && new.canStart)
-        #expect(await new.start()?.machineId == tower.id)
+        #expect(await new.startInSight()?.machineId == tower.id)
         #expect(await stage.host.requests.contains("POST /attachments") == false)
         await stage.app.end()
     }
@@ -231,7 +231,7 @@ import Testing
             await host.set(takesFiles: false)
             await machine.refresh()
         }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.photoNotice == "monad on Studio is too old for files. Update it, or take the files out." && !new.canStart && new.problem == nil)
         #expect(await stage.requests() == ["photo"] && stage.read.reasons.isEmpty)
         await stage.app.end()
@@ -251,7 +251,7 @@ import Testing
         let stage = try await StartStage(takesFiles: true), new = stage.new
         await stage.choose(files: .long("build.log"))
         #expect(new.question != nil && !new.canStart)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         new.answer(try #require(new.question), nil)
         #expect(new.tray.isEmpty && new.canStart)
         await stage.choose(files: Self.log)

@@ -79,17 +79,17 @@ import Testing
     /// plan is used, and nothing of efforts or of a fix.
     @Test(arguments: all) func theSheetOfANewSession(backend: String) async throws {
         let (stage, new) = try await sheet()
-        #expect(new.model?.backend == Self.big && !new.isModelMissing && new.modelLine == nil)
+        #expect(new.model?.backend == Self.big && !new.isModelMissing && new.whoLine?.hasPrefix("The server ollama, on Studio, gets this whole chat: ") == true)
         #expect(new.modelGroups.map(\.title) == ["ollama, on Studio", "lm-studio, on Studio"])
         new.model = new.modelGroups.flatMap(\.items).first { $0.backend == backend }
         #expect(new.markedModel == new.model?.id && new.modelGroups.flatMap(\.items).count { $0.id == new.markedModel } == 1)
         #expect(!new.showsEfforts && new.effortNote == nil && !new.offersFix && new.changeNotice == nil && new.modelNotice == nil)
         let ask = try #require(stage.machine.info?.backends?.first { $0.id == backend }?.provider?.ask)
-        #expect(!new.needsPage && new.whoGetsIt == ask && ask.hasSuffix("Claude Code does the work here, with this model in the place of Claude. Your Claude plan is not used."))
+        #expect(!new.needsPage && new.whoLine == ask && new.whoGetsIt == nil && ask.hasSuffix("Claude Code does the work here, with this model in the place of Claude. Your Claude plan is not used."))
         // What nobody decides by itself there needs no row, and the other one says why not.
         #expect(new.freeChoices.map { "\($0.id.rawValue): \($0.why ?? "free")" } == ["skip: \(Self.asks)"])
         #expect(new.canStart)
-        let item = try #require(await new.start())
+        let item = try #require(await new.startInSight())
         #expect(item.summary.backend == backend && item.summary.model == FakeHarnesses.model(in: backend))
         let start = try #require(try await stage.starts.first)
         #expect(start.backend == backend && start.model == item.summary.model && start.effort == nil && start.mode == .interactive && start.shown?.provider?.ask == ask)
@@ -99,7 +99,7 @@ import Testing
     /// On another computer it is a page, as for any server there.
     @Test func aServerOnAnotherComputerHasAPage() async throws {
         let (stage, new) = try await sheet(Self.servers(address: "one"))
-        #expect(new.needsPage && new.whoGetsIt == nil)
+        #expect(new.needsPage && new.whoLine == nil)
         new.next()
         let page = try #require(new.page)
         #expect(page.title == "qwen3:8b" && page.entry?.id == Self.big)
@@ -118,7 +118,7 @@ import Testing
         let found = try #require(new.groupsOnPage.first?.items.first)
         #expect(new.hitsNotice == "1 model" && found.backend == Self.slashed)
         new.take(found)
-        #expect(new.markedModel == found.id && new.whoGetsIt?.hasPrefix("The server lm-studio, on Studio, gets this whole chat: ") == true && new.canStart)
+        #expect(new.markedModel == found.id && new.whoLine?.hasPrefix("The server lm-studio, on Studio, gets this whole chat: ") == true && new.canStart)
         await stage.app.end()
     }
 
@@ -126,7 +126,7 @@ import Testing
     @Test func whyItDidNotStartStays() async throws {
         let (stage, new) = try await sheet(), watching = Task { await new.watch() }
         await stage.host.look(finds: Self.servers(isRunning: false))
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == Self.notThere)
         await stage.machine.refresh()
         try await eventually("the list is another one") { !new.canStart }
@@ -136,7 +136,7 @@ import Testing
         await stage.machine.refresh()
         try await eventually("nothing is said") { new.problem == nil }
         #expect(new.modelNotice == nil && new.canStart)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         watching.cancel()
         await watching.value
         await stage.app.end()

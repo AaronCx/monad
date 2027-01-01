@@ -93,6 +93,7 @@ enum StartPage: String, CaseIterable {
             await demo.studio.set(isReachable: false)
             try await reach { new.machine?.reach.isHopeful == false }
         case .underWay:
+            try await reach { new.isReady && !new.needsPage }
             await demo.studio.hold("/sessions")
             Task { await new.start() }
             try await reach { await demo.studio.isHolding && new.isBusy }
@@ -112,7 +113,7 @@ enum StartPage: String, CaseIterable {
         case .next, .pageUnfolded, .away: new.needsPage && new.allModels == nil
         case .thirty, .thirtyUnfolded, .thirtyLarge: new.allModels == ModelWords.all(30) && !new.trail.isEmpty
         case .fromTheList: true
-        case .all, .allUnfolded, .allLarge, .underWay: new.allModels == ModelWords.all(30) && !new.needsPage && new.whoGetsIt != nil
+        case .all, .allUnfolded, .allLarge, .underWay: new.allModels == ModelWords.all(30) && !new.needsPage && new.whoLine != nil
         }
     }
 

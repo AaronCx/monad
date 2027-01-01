@@ -43,6 +43,19 @@ public struct WhoGetsIt: Equatable, Sendable {
         }
     }
 
+    /// One is the fallback, and the other one names Anthropic. It says for sure what the first supposes, so that is no news.
+    func isSameCompany(as other: Self) -> Bool {
+        func namesAnthropic(_ who: Self) -> Bool { who.source == .receiver && who.whom == Whom(name: Self.anthropic) }
+        return source == .usually && namesAnthropic(other) || other.source == .usually && namesAnthropic(self)
+    }
+
+    /// What is said above this one where it came in the place of `before`.
+    func notice(after before: Self, on machine: String) -> String {
+        if isOfTheApp { return AskingWords.changedMeanwhile }
+        return before.isOfTheApp ? Self.saysNow(machine) : ModelWords.changedBeforeTheStart(machine)
+    }
+    private var isOfTheApp: Bool { [.openAI, .usually, .notSaid].contains(source) }
+
     /// By the bytes of the sentence. Two spellings of one accent are equal for Swift.
     public static func == (a: Self, b: Self) -> Bool { a.sentence.isSameId(b.sentence) }
 
@@ -54,6 +67,13 @@ public struct WhoGetsIt: Equatable, Sendable {
     /// As the computer says it. An older one does not.
     static let openAI = "OpenAI gets this message and all that the session reads."
     static func notSaid(_ machine: String) -> String { "\(machine) does not say who gets this message." }
+    /// In the place of a sentence of the app.
+    static func saysNow(_ machine: String) -> String { "\(machine) says now who gets this message. Read it before you start." }
+}
+
+extension ModelItem {
+    /// Whether nobody else says who gets a message on this entry, as at opencode.
+    func decides(on entry: MachineInfo.Backend) -> Bool { saysWhoGetsIt && entry.receiver == nil && entry.provider == nil }
 }
 
 extension MachineInfo.Backend {

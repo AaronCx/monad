@@ -114,7 +114,7 @@ final class StartTests: XCTestCase {
         XCTAssert(app.descendants(matching: .any)["chat.model"].firstMatch.label.contains("claude-sonnet-5-5"), "it runs on something else")
     }
 
-    /// The computer names nobody for it, so there is nothing to read.
+    /// Who gets the message stands above the button, and has room there.
     func testClaudeCodeStartsWithoutAPage() {
         openTheSheet()
         XCTAssert(app.buttons["Claude Code"].firstMatch.isSelected)

@@ -105,11 +105,25 @@ import Testing
         #expect(who("Caf\u{E9} gets it.") == who("Caf\u{E9} gets it.") && who("Caf\u{E9} gets it.") != who("Cafe\u{301} gets it."))
     }
 
+    /// The fallback and the computer's sentence of Anthropic, and no other two: also not where another one has that name.
+    @Test func twoOfOneCompany() {
+        func who(_ receiver: MachineInfo.Receiver?, id: String = "claude-acp") -> WhoGetsIt {
+            Self.who(Backend(id: id, name: id, state: .ready, receiver: receiver), ModelItem(ModelChoice(id: "x/sol", name: "Sol"), on: id))
+        }
+        let (usually, anthropic) = (who(nil), who(.init(name: "Anthropic", ask: "Anthropic gets it.")))
+        #expect(usually.isSameCompany(as: anthropic) && anthropic.isSameCompany(as: usually))
+        for other in [who(.init(ask: "Whoever answers there gets it.")), who(.init(name: "OpenAI", ask: "OpenAI gets it.")), who(nil, id: "codex-acp"), who(nil, id: "x-acp")] {
+            #expect(!usually.isSameCompany(as: other) && !other.isSameCompany(as: usually) && !anthropic.isSameCompany(as: other), "\(other)")
+        }
+        #expect(!usually.isSameCompany(as: usually))
+    }
+
     // MARK: The words
 
     @Test func theSentences() {
         #expect(WhoGetsIt.usually == Self.usually && WhoGetsIt.openAI == "OpenAI gets this message and all that the session reads.")
         #expect(WhoGetsIt.notSaid("Studio") == "Studio does not say who gets this message.")
-        for words in [WhoGetsIt.usually, WhoGetsIt.openAI, WhoGetsIt.notSaid("Studio")] { #expect(!words.contains("\u{2013}") && !words.contains("\u{2014}") && words.hasSuffix(".")) }
+        #expect(WhoGetsIt.saysNow("Studio") == "Studio says now who gets this message. Read it before you start.")
+        for words in [WhoGetsIt.usually, WhoGetsIt.openAI, WhoGetsIt.notSaid("Studio"), WhoGetsIt.saysNow("Studio")] { #expect(!words.contains("\u{2013}") && !words.contains("\u{2014}") && words.hasSuffix(".")) }
     }
 }

@@ -212,7 +212,7 @@ home** then takes the phone away from Tailscale too, and **Studio** is reached t
 Open **Sessions** to follow or search work across computers. Tap **New session** and enter a
 first message in **What should it do?** Choose the computer and [the folder](#the-folder-of-a-session),
 then check [what it runs on](#the-model-of-a-session) and the permissions before tapping **Start**.
-Ordinary providers can receive conversation context and use workspace tools. The computer
+Above **Start** stands [who gets your message](#the-model-of-a-session). The computer
 advertises its ordinary models separately from mixed destinations.
 
 Select a computer before typing in **Search** to keep the query on that computer. **All**
@@ -272,14 +272,21 @@ sheet with it. **Search models** above the list leaves those that have each of y
 in any order: `opus copilot` finds Claude Opus 5.6 (GitHub Copilot). It does not look at the titles, and it chooses
 nothing by itself. What you typed stays until you take a model, or go to another harness or computer.
 
-**Who gets the chat** is said before a start, in the computer's words. For a server on the computer itself they
-stand under the chosen model. When the provider is paid by use or runs elsewhere, and on a `monadd` without
-`details-v1`, the button of the sheet is **Next** and starts nothing: it opens a page with those words. **Start**
-is there, once all of them were on screen. **Not now** goes back to the sheet, where nothing has changed. Before
-it asks for your finger, the phone reads the words once more. When they are others by then, nothing is signed,
-and the page shows the new ones. What went wrong stands on the sheet once the page is gone, or on the page when
-you can try again there. For Claude Code, for Codex and on a `monadd` without `providers-v1` nobody is named.
-There is no page then, and the sheet says only that the computer chooses the endpoint and that a remote provider can get the messages.
+**Who gets your message** stands right above **Start**, for every AI, and the question of Face ID or Touch ID names
+them too. For Claude Code and Codex it is the computer's own sentence, such as "Anthropic gets this message and all
+that the session reads." Where something on the computer may lead Claude Code to another address, that sentence
+says so. The computer looks at Claude Code only now and then. When its last look is old, or on an older `monadd`,
+the app says "Claude Code sends this message and all that the session reads to the company that it is set up with,
+usually Anthropic." For a model of a server on the computer itself it is what the computer says of that server.
+Where it says something longer besides, that stands under the chosen model. When somebody else stands there than
+you read, a sentence above it says so, and the button is **Next**.
+
+When the provider is paid by use or runs elsewhere, and on a `monadd` without `details-v1`, the button of the sheet
+is **Next** and starts nothing: it opens a page with the computer's words. **Start** is there, once all of them
+were on screen. It is the same for every AI where the sentence has no room above the button, as with very large
+letters. **Not now** goes back to the sheet, where nothing has changed. Before it asks for your finger on that
+page, the phone reads the words once more. When they are others by then, nothing is signed, and the page shows the
+new ones. What went wrong stands on the sheet once the page is gone, or on the page when you can try again there.
 The name of a model alone, also one with `native:`, says nothing about where it runs.
 
 On an agent such as opencode the model decides **who gets the chat**, so the app marks none by itself. After a

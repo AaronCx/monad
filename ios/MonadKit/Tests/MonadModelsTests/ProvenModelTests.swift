@@ -764,7 +764,7 @@ private struct ConfirmedKey: DeviceKey {
                 let new = NewSessionModel(screen.app)
                 await new.load()
                 new.text = "hello"
-                #expect(await new.start() == nil)
+                #expect(await new.startInSight() == nil)
                 #expect(new.problem == removed)
             } else {
                 await send("hello", in: screen.talk)

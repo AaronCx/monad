@@ -143,7 +143,7 @@ import Testing
         let (stage, new) = try await open(), late = Gate()
         try await choose(.skip, on: new)
         await stage.host.refuse("POST /sessions", 403, "permissions_refused")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let said = try #require(why(.skip, new))
         await stage.line.before("GET machine", times: .max) {
             await late.wait()
@@ -197,7 +197,7 @@ import Testing
         #expect(new.wordOnPage == word && page.title == AskingWords.name(word) && page.entry == nil && page.note == nil)
         #expect(page.paragraphs == AskingWords.page(word, in: "monad", on: "Studio", .start))
         // Nothing starts from under it.
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         new.agreeToWord()
         #expect(new.word == .ask && new.wordPage == page)
         var half = Reading()
@@ -253,7 +253,7 @@ import Testing
         try await read(.skip, on: new)
         #expect(new.wordPage?.paragraphs.first?.hasSuffix("It works in \u{201C}github/monad\u{201D} of \u{201C}Developer\u{201D} on Studio itself, not in a copy.") == true)
         new.agreeToWord()
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(stage.read.reasons == ["Start a session in which nothing asks, in \u{201C}github/monad\u{201D} of \u{201C}Developer\u{201D} on Studio, with \u{201C}Anthropic\u{201D}"])
         await stage.app.end()
     }
@@ -263,7 +263,7 @@ import Testing
     @Test(arguments: [Word.auto, .skip]) func oneFingerWithStartAlone(word: Word) async throws {
         let (stage, new) = try await open()
         try await choose(word, on: new)
-        let item = try #require(await new.start())
+        let item = try #require(await new.startInSight())
         #expect(item.summary.permissions == word && item.summary.needsSignature)
         #expect(stage.read.reasons == ["Start a session in which \(word == .auto ? "Claude decides" : "nothing asks"), in \u{201C}monad\u{201D} on Studio, with \u{201C}Anthropic\u{201D}"])
         #expect(await stage.line.wordsOfStarts == ["permissions=\(word.rawValue)"])
@@ -274,7 +274,7 @@ import Testing
         let next = await stage.sheet()
         next.inItsOwnCopy = false
         #expect(next.word == .ask && next.freeChoices.allSatisfy { $0.why == nil })
-        #expect(await next.start()?.summary.permissions != word)
+        #expect(await next.startInSight()?.summary.permissions != word)
         #expect(await stage.line.wordsOfStarts.last == .some(nil))
         await stage.app.end()
     }
@@ -288,12 +288,12 @@ import Testing
         #expect(new.freeChoices.map(\.id) == [.skip])
         try await choose(.skip, on: new)
         #expect(new.needsPage)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let page = try #require(new.page)
         #expect(new.placeLine?.hasSuffix(Self.there(.skip)) == true)
         new.saw(.whole, of: page.id)
         try await eventually("it was read") { new.page?.canSign == true }
-        #expect(await new.start()?.summary.permissions == .skip)
+        #expect(await new.startInSight()?.summary.permissions == .skip)
         #expect(stage.read.reasons == ["Start a session in which nothing asks, in \u{201C}monad\u{201D} on Studio, with \u{201C}Anthropic, paid by use\u{201D}"])
         await stage.app.end()
     }
@@ -305,7 +305,7 @@ import Testing
         await stage.line.after("POST sessions") { [host = stage.host, client = stage.machine.client] in
             for summary in try await client.sessions().sessions { await host.end(summary.id, for: .model) }
         }
-        let item = try #require(await new.start())
+        let item = try #require(await new.startInSight())
         await stage.machine.find(item.summary.id, again: true)
         #expect(stage.machine.asking(in: item.summary.id)?.word == .ask)
         #expect(stage.machine.conversation(item.summary.id).startNotice == nil)
@@ -366,7 +366,7 @@ import Testing
         #expect(new.word == .ask && why(word, new) == nil && new.wordNotice == (change == .computer ? nil : Self.again(word)))
         // A start is made with what stands there.
         if change != .computer {
-            #expect(await new.start()?.summary.permissions != word)
+            #expect(await new.startInSight()?.summary.permissions != word)
             #expect(await stage.line.wordsOfStarts == [nil] && new.wordNotice == nil)
         }
         watching.cancel()
@@ -427,7 +427,7 @@ import Testing
             await host.forbid(.skip)
             await machine.refresh()
         }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(stage.read.reasons.isEmpty && new.word == .ask && new.wordNotice == Self.goesBack(.skip) && new.problem == nil)
         #expect(await stage.line.wordsOfStarts.isEmpty)
         await stage.app.end()
@@ -440,7 +440,7 @@ import Testing
         let (stage, new) = try await open()
         try await choose(.skip, on: new)
         await stage.host.refuse("POST /sessions", status, code)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let said = try #require(why(.skip, new))
         #expect(new.word == .ask && new.problem == "\(said)\nThe app went back to \u{201C}Ask me\u{201D}." && new.freeChoices.last?.canLookAgain == true && why(.auto, new) == nil)
         #expect(new.wordNotice == nil && new.canStart)
@@ -451,12 +451,12 @@ import Testing
         for forget in [{ new.model = new.models.last { $0.backend == "claude-acp" } }, { new.choose(.project(Stage.harbor)) }] {
             try await choose(.skip, on: new)
             await stage.host.refuse("POST /sessions", status, code)
-            #expect(await new.start() == nil)
+            #expect(await new.startInSight() == nil)
             #expect(why(.skip, new) == said)
             forget()
             #expect(why(.skip, new) == nil && new.problem == nil)
         }
-        #expect(await new.start()?.summary.permissions != .skip)
+        #expect(await new.startInSight()?.summary.permissions != .skip)
         let starts = try await stage.starts
         #expect(Set(starts.map(\.prompt.id)).count == 4 && stage.read.reasons.count == 4)
         #expect(await stage.line.wordsOfStarts == ["permissions=skip", "permissions=skip", "permissions=skip", nil])
@@ -468,10 +468,10 @@ import Testing
         let (stage, new) = try await open()
         try await choose(.auto, on: new)
         await stage.host.refuse("POST /sessions", 401, "nonce_refused")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "That did not count: it took too long, or somebody had a session ask again. Try it once more.")
         #expect(new.word == .auto && stage.read.reasons.count == 1)
-        #expect(await new.start()?.summary.permissions == .auto)
+        #expect(await new.startInSight()?.summary.permissions == .auto)
         let starts = try await stage.starts
         #expect(starts.count == 2 && Set(starts.map(\.prompt.id)).count == 1 && stage.read.reasons.count == 2)
         await stage.app.end()
@@ -481,7 +481,7 @@ import Testing
         let (stage, new) = try await open()
         try await choose(.skip, on: new)
         stage.read.isRefused = true
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.word == .skip && new.problem?.hasPrefix("Not confirmed") == true)
         #expect(await stage.line.wordsOfStarts.isEmpty)
         await stage.app.end()
@@ -496,7 +496,7 @@ import Testing
         if words.first != .ask { try await choose(words.first, on: new) }
         let lost: Line.Event = { throw URLError(.networkConnectionLost) }
         if hasArrived { await stage.line.after("POST sessions", times: 2, lost) } else { await stage.line.before("POST sessions", times: 2, lost) }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         await stage.line.forget()
         // Its log can go on for pages by now, and the message is on the first one.
         await stage.host.cutPages(to: 1)
@@ -509,7 +509,7 @@ import Testing
         #expect(new.problem?.hasSuffix(doubt) == true && new.word == words.first)
 
         if words.then == .ask { new.askMe() } else if words.then != words.first { try await choose(words.then, on: new) }
-        let item = try #require(await new.start())
+        let item = try #require(await new.startInSight())
         #expect(try await sessions(stage).count == 1)
         #expect(Set(try await stage.starts.map(\.prompt.id)).count == 1)
         let made = hasArrived ? words.first : words.then, talk = stage.machine.conversation(item.summary.id)
@@ -535,15 +535,15 @@ import Testing
             await stage.host.set(startFails: "Claude Code did not start.")
             await stage.line.after("POST sessions", times: 2) { throw URLError(.networkConnectionLost) }
         } else { await stage.host.endBeforeTheMessage() }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         await stage.line.forget()
         if words.then == .ask { new.askMe() } else { try await choose(words.then, on: new) }
 
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let said = "An earlier try made a session on Studio, but your message is not in it. Start it once more."
         #expect(new.problem == (isClosed ? "\(said)\nStudio said there: Claude Code did not start." : said))
         #expect(new.text == "Look at the build" && new.word == words.then && new.canStart)
-        let item = try #require(await new.start())
+        let item = try #require(await new.startInSight())
         #expect((item.summary.permissions ?? .ask) == words.then && item.summary.state != .closed && new.problem == nil)
         #expect(await stage.host.log(of: item.summary.id).count { $0.kind == .prompt } == 1)
         #expect(try await sessions(stage).count == 2)
@@ -556,11 +556,11 @@ import Testing
         let (stage, new) = try await open()
         try await choose(.skip, on: new)
         await stage.host.endBeforeTheMessage()
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let made = try #require(try await sessions(stage).first).id, message = try #require(try await stage.starts.first).prompt
         await stage.host.setQueueSample(in: made, signatures: true, held: true, rows: [(message.id, message.text, false)])
         new.askMe()
-        #expect(await new.start()?.summary.id == made)
+        #expect(await new.startInSight()?.summary.id == made)
         #expect(try await sessions(stage).count == 1)
         await stage.app.end()
     }
@@ -573,14 +573,14 @@ import Testing
         await stage.host.withhold("session", "event")
         let lost: Line.Event = { throw URLError(.networkConnectionLost) }, late = Gate()
         await stage.line.after("POST sessions", times: 2, lost)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         await stage.line.forget()
         let made = try #require(try await sessions(stage).first).id
         await stage.line.before("GET \(made)", times: .max, lost)
         await stage.line.before("POST ask-again") { await late.wait() }
         if words.then == .ask { new.askMe() } else { try await choose(words.then, on: new) }
 
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let there = "\(Self.there(words.first))\(words.then == .ask ? " It is made to ask you now." : "")"
         #expect(new.problem == "Studio got this message before and made a session for it. Nothing new was started. \(there) Check the list of sessions.")
         #expect(new.text == "Look at the build" && (stage.machine.wishes[made] != nil) == (words.then == .ask))
@@ -588,7 +588,7 @@ import Testing
         if words.then == .ask { try await eventually("it asks") { await stage.host.summary(of: made)?.permissions == .ask && stage.machine.wishes.isEmpty } }
         // The same start finds it as soon as it can be read.
         await stage.line.forget()
-        #expect(await new.start()?.summary.id == made)
+        #expect(await new.startInSight()?.summary.id == made)
         #expect(stage.machine.conversation(made).startNotice?.hasSuffix("It is made to ask you now.") == (words.then == .ask ? true : nil))
         #expect(try await sessions(stage).count == 1)
         #expect(try await (sessions(stage).first?.permissions ?? .ask) == (words.then == .ask ? .ask : words.first))
@@ -601,10 +601,10 @@ import Testing
         try await connect(stage)
         try await choose(.skip, on: new)
         await stage.line.after("POST sessions", times: 2) { throw URLError(.networkConnectionLost) }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         await stage.line.forget()
         new.askMe()
-        let talk = stage.machine.conversation(try #require(await new.start()).summary.id)
+        let talk = stage.machine.conversation(try #require(await new.startInSight()).summary.id)
         await talk.open()
         try await eventually("it asks") { talk.canSend && !talk.isWorking && talk.askingLine == nil }
         #expect(talk.startNotice != nil)
@@ -620,13 +620,13 @@ import Testing
         let (stage, new) = try await open()
         try await choose(.auto, on: new)
         await stage.line.after("POST sessions", times: 2) { throw URLError(.networkConnectionLost) }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         await stage.line.forget()
         new.text = "Look at the tests"
         await stage.host.refuse("POST /sessions", 403, "permissions_refused")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem?.hasSuffix(Self.checkTheList) == true && new.word == .ask)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         #expect(Set(try await stage.starts.map(\.prompt.id)).count == 3)
         #expect(try await sessions(stage).count == 2)
         await stage.app.end()
@@ -652,7 +652,7 @@ import Testing
         new.inItsOwnCopy = true
         #expect(new.effortNote == cost + asks && new.canStart)
         // It is an effort like any other for the computer.
-        let item = try #require(await new.start())
+        let item = try #require(await new.startInSight())
         #expect(item.summary.effort == "ultracode")
         await stage.app.end()
     }

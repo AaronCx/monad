@@ -32,7 +32,7 @@ import Testing
         let new = await stage.sheet()
         new.choose(place)
         await stage.host.refuse("POST /sessions", refusal.status, refusal.code)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == Words.of(.refused(status: refusal.status, code: refusal.code, message: FakeMachine.sentence(of: refusal.code)), "Studio"))
         // Whatever it was, the app takes no other folder.
         #expect(new.place?.id == place.id && new.canStart == !isOfPlace)
@@ -42,7 +42,7 @@ import Testing
             // The lists say nothing against it, and the computer looked at the folder itself.
             try await eventually("the lists are read again") { await stage.asked("GET /projects") == 2 }
             let chosen = new.rows.first { $0.isChosen }
-            #expect(await new.start() == nil && !new.canStart && chosen?.note == "Cannot be used now.")
+            #expect(await new.startInSight() == nil && !new.canStart && chosen?.note == "Cannot be used now.")
             #expect(try await stage.starts.count == 1)
             new.tap(try #require(chosen))
             // Whether a picked one is still a repository has to be seen first. A registered one is known by its id.
@@ -50,7 +50,7 @@ import Testing
             try await eventually("somebody looked") { new.canStart }
             #expect(new.place == place && new.placeNotice == nil)
         }
-        #expect(await new.start() != nil && new.problem == nil)
+        #expect(await new.startInSight() != nil && new.problem == nil)
         let starts = try await stage.starts
         try #require(starts.count == 2)
         #expect((starts[0].prompt.id == starts[1].prompt.id) == refusal.keepsId)
@@ -71,7 +71,7 @@ import Testing
         let new = await stage.sheet()
         for part in Part.allCases {
             await stage.host.refuse("POST /sessions", status, code)
-            #expect(await new.start() == nil)
+            #expect(await new.startInSight() == nil)
             let said = try #require(new.problem)
             // The same one once more is no other one.
             new.text = String(new.text)
@@ -99,10 +99,10 @@ import Testing
         await stage.machine.refresh()
         new.choose(harness: "codex")
         await stage.host.set(startFails: said)
-        #expect(await new.start() == nil && new.problem == said)
+        #expect(await new.startInSight() == nil && new.problem == said)
         new.choose(Self.loglens)
         #expect(new.problem == nil && new.canStart)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         await stage.app.end()
     }
 
@@ -111,7 +111,7 @@ import Testing
         let stage = try await Stage()
         let new = await stage.sheet()
         await stage.host.refuse("POST /sessions", 502, "start_failed")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         let said = try #require(new.problem)
         await stage.host.set(backends: [Entry.claude("unreachable", nil, hint: "Claude Code does not start.")])
         await stage.machine.refresh()
@@ -127,15 +127,10 @@ import Testing
         await stage.host.set(refusedModels: ["github-copilot/opus"])
         await stage.machine.refresh()
         let new = await stage.sheet(), watching = Task { await new.watch() }
-        func take(_ name: String) throws {
-            new.model = new.models.first { $0.name == name }
-            var whole = Reading()
-            whole.saw(from: 0, to: 100, of: 100)
-            new.saw(whole, ofLine: try #require(new.modelLine))
-        }
+        func take(_ name: String) { new.model = new.models.first { $0.name == name } }
         new.choose(harness: "opencode")
-        try take("opus")
-        #expect(await new.start() == nil)
+        take("opus")
+        #expect(await new.startInSight() == nil)
         let said = "GitHub Copilot does not offer your account the model \"github-copilot/opus\" (offered: github-copilot/haiku)."
         #expect(new.problem == said)
         await stage.machine.refresh()
@@ -149,9 +144,9 @@ import Testing
         #expect(new.problem == said && new.modelNotice == Entry.opencodeIsOff["hint"]?.string && !new.isNoticeKnown)
         await stage.host.set(backends: [Entry.claude(), Entry.opencode("ready", [model("haiku")])])
         await stage.machine.refresh()
-        try take("haiku")
+        take("haiku")
         #expect(new.problem == nil && new.modelNotice == nil && new.canStart)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let starts = try await stage.starts
         try #require(starts.count == 2)
         #expect(starts.map(\.model) == ["github-copilot/opus", "github-copilot/haiku"] && starts[0].prompt.id != starts[1].prompt.id)
@@ -169,10 +164,7 @@ import Testing
         await stage.machine.refresh()
         new.choose(harness: "opencode")
         new.model = new.models.last
-        var whole = Reading()
-        whole.saw(from: 0, to: 100, of: 100)
-        new.saw(whole, ofLine: try #require(new.modelLine))
-        #expect(await new.start() == nil && new.problem != nil)
+        #expect(await new.startInSight() == nil && new.problem != nil)
         await stage.machine.refresh()
         for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
         #expect(new.problem != nil && !new.canStart)
@@ -193,10 +185,10 @@ import Testing
         let new = await stage.sheet()
         new.choose(harness: "codex")
         await stage.line.after("POST sessions") { throw URLError(.networkConnectionLost) }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         new.text = "Look at the tests"
         await stage.host.look(finds: [Entry.claude(), Entry.codexIsOff])
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(
             new.problem == "Codex is not signed in. On the computer run: monad harness login codex\n"
                 + "An earlier try may have started a session. Check the list of sessions.")
@@ -219,7 +211,7 @@ import Testing
             await stage.host.refuse("POST /sessions", refusal.status, refusal.code)
             await stage.host.hold("/projects")
         }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         try await eventually("the lists are read again") { await stage.host.isHolding }
         #expect(!new.canStart && new.placeNotice == "github/loglens cannot be used on Studio now. Choose again.")
         new.tap(try #require(new.rows.first { $0.isChosen }))
@@ -228,7 +220,7 @@ import Testing
         #expect(new.placeLine == "In github/loglens on Studio. The agent can read all of it." && new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll(true)])
         await stage.host.letGo()
         // The sheet said it, so the conversation has nothing to add.
-        let item = try #require(await new.start())
+        let item = try #require(await new.startInSight())
         #expect(item.summary.needsSignature && stage.machine.conversation(item.summary.id).startNotice == nil)
         await stage.app.end()
     }
@@ -240,11 +232,11 @@ import Testing
         new.choose(Self.loglens)
         await stage.host.set(projects: [])
         await stage.host.set(areas: [(Stage.developer, [])])
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "A phone cannot use that folder now." && new.place?.id == Self.loglens.id && !new.canStart)
         new.choose(.chat)
         #expect(new.problem == nil && new.canStart)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let starts = try await stage.starts
         #expect(starts.map(\.folder) == [Stage.ref("github", "loglens"), nil] && starts[0].prompt.id != starts[1].prompt.id)
         await stage.app.end()
@@ -257,17 +249,17 @@ import Testing
         new.choose(Self.loglens)
         await stage.line.after("POST sessions", times: 2) { throw URLError(.networkConnectionLost) }
         for _ in 0..<2 {
-            #expect(await new.start() == nil)
+            #expect(await new.startInSight() == nil)
             #expect(new.problem?.hasSuffix("The session may have started all the same. Check the list of sessions.") == true && new.canStart && new.placeNotice == nil)
         }
         new.choose(.folder(PickedFolder(ref: Stage.ref("notes"), repository: false)))
         #expect(new.problem?.hasSuffix("Check the list of sessions.") == true)
         // Refused for its folder, and then another one is chosen: that a first one may run is still said.
         await stage.host.refuse("POST /sessions", 404, "project_unavailable")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         new.choose(.folder(PickedFolder(ref: Stage.ref("notes"), repository: false)))
         #expect(new.problem == "An earlier try may have started a session. Check the list of sessions.")
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let starts = try await stage.starts
         try #require(starts.count == 4)
         #expect(starts[0].prompt.id == starts[1].prompt.id && starts[1].prompt.id != starts[2].prompt.id && starts[2].prompt.id == starts[3].prompt.id)
@@ -284,9 +276,9 @@ import Testing
         let new = await stage.sheet()
         await stage.line.after("POST sessions") { throw URLError(.networkConnectionLost) }
         new.choose(.folder(PickedFolder(ref: one, repository: true)))
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         new.choose(.folder(PickedFolder(ref: two, repository: true)))
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let starts = try await stage.starts
         try #require(starts.count == 2)
         #expect(starts[0].prompt.id != starts[1].prompt.id && starts.map(\.folder) == [one, two])
@@ -315,7 +307,7 @@ import Testing
     @Test func theConversationSaysWhatTheSheetDidNot() async throws {
         let stage = try await Stage()
         let new = try await sheetWithoutItsRepository(stage)
-        let session = try #require(await new.start()).summary.id
+        let session = try #require(await new.startInSight()).summary.id
         #expect(stage.read.reasons == ["Start a session in \u{201C}github/loglens\u{201D} on Studio, with Anthropic"])
         let talk = stage.machine.conversation(session)
         let notice = "This folder is no repository. The agent can read everything in it without asking."
@@ -350,9 +342,9 @@ import Testing
         let stage = try await Stage()
         let new = try await sheetWithoutItsRepository(stage)
         await stage.line.after("POST sessions", times: 2) { throw URLError(.networkConnectionLost) }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         await stage.line.forget()
-        let item = try #require(await new.start())
+        let item = try #require(await new.startInSight())
         #expect(stage.machine.conversation(item.summary.id).startNotice != nil)
         #expect(try await stage.machine.client.sessions().sessions.count == 1)
         await stage.app.end()
@@ -373,7 +365,7 @@ import Testing
                 return last.kind == .turnEnded && heard.lastSeq == last.seq && heard.state == .idle
             }
         }
-        let item = try #require(await new.start())
+        let item = try #require(await new.startInSight())
         #expect(item.summary.state == .idle && stage.machine.sessions.map(\.state) == [.idle])
         #expect(!stage.machine.conversation(item.summary.id).isWorking)
         await stage.app.end()
@@ -387,7 +379,7 @@ import Testing
         new.choose(place)
         // In fix mode each message is signed too, and that stood there as well.
         if place.project != nil { new.isFix = true }
-        let item = try #require(await new.start())
+        let item = try #require(await new.startInSight())
         #expect(item.summary.needsSignature == (place.project != nil || place.picked?.repository == false))
         #expect(stage.machine.conversation(item.summary.id).startNotice == nil)
         await stage.app.end()

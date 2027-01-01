@@ -420,7 +420,7 @@ import Testing
         await new.load()
         new.text = "Try this"
         await between.next("POST /sessions", .late)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "\(Self.isLate)\nThe session may have started all the same. Check the list of sessions.")
 
         await between.next("PATCH /sessions/\(session)", .late)
@@ -516,7 +516,7 @@ import Testing
         new.text = "Try this"
         // The app asks for the finger once more by itself.
         await studio.refuse("POST /sessions", 401, "nonce_refused", times: 2)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == words)
         await app.end()
     }
